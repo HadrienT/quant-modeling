@@ -6,6 +6,7 @@
 #include "quantModeling/risk/simm_math.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
 #include "quantModeling/utils/accumulators.hpp"
+#include "quantModeling/utils/inverse_normal.hpp"
 #include "quantModeling/utils/philox.hpp"
 
 #include <algorithm>
@@ -289,6 +290,30 @@ namespace quantModeling
             if (!on_margin.empty())
                 result.weighted_margin.error = std::sqrt(result.weighted_margin.error * result.weighted_margin.error +
                                                          model.posted().fit_variance(on_margin));
+        }
+
+        /// SIMM from the exposures the trades report at time t.
+        simm::TwoSidedMargin margin_of(const simm::MarginTable &table, const std::vector<BondExposure> &bonds,
+                                       const std::vector<VolExposure> &vols, Time t)
+        {
+            simm::Sensitivities s;
+            for (const BondExposure &b : bonds)
+                if (b.maturity > t)
+                    simm::add_bond(table, s, b.maturity - t, b.amount);
+            for (const VolExposure &v : vols)
+                if (v.expiry > t)
+                    simm::add_vega(table, s, v.expiry - t, v.vega_times_vol);
+            return simm::two_sided_interest_rate_margin(s, table);
+        }
+
+        /// What each trade reports is for one unit of it.
+        void scale(std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols, std::size_t from_bond,
+                   std::size_t from_vol, Real quantity)
+        {
+            for (std::size_t j = from_bond; j < bonds.size(); ++j)
+                bonds[j].amount *= quantity;
+            for (std::size_t j = from_vol; j < vols.size(); ++j)
+                vols[j].vega_times_vol *= quantity;
         }
     } // namespace
 
@@ -656,6 +681,23 @@ namespace quantModeling
         return pilot.paths;
     }
 
+    simm::TwoSidedMargin HullWhiteExposureEngine::simm_margin_today(const simm::MarginTable &table) const
+    {
+        std::vector<BondExposure> bonds;
+        std::vector<VolExposure> vols;
+        for (std::size_t k = 0; k < trades_.size(); ++k)
+        {
+            const std::size_t nb = bonds.size(), nv = vols.size();
+            if (!trades_[k].value->sensitivities_today(bonds, vols))
+                throw InvalidInput(
+                    "exposure engine: trade " + std::to_string(k) +
+                    " is valued by regression and cannot give the sensitivities SIMM needs; "
+                    "SIMM per path covers swaps and European swaptions");
+            scale(bonds, vols, nb, nv, trades_[k].quantity);
+        }
+        return margin_of(table, bonds, vols, 0.0);
+    }
+
     ExposurePaths HullWhiteExposureEngine::simulate(const ExposureSimulationSettings &settings,
                                                     ThreadPool *pool)
     {
@@ -696,44 +738,10 @@ namespace quantModeling
             out.trade_values_today_error.push_back(std::abs(trade.quantity) * trade.value->value_today_error());
         }
 
-        // SIMM from the exposures the trades report.
         const simm::MarginTable simm_table = simm::margin_table(settings.simm_currency_group, settings.simm_version);
-        const auto margin_of = [&simm_table](const std::vector<BondExposure> &bonds,
-                                             const std::vector<VolExposure> &vols, Time t)
-        {
-            simm::Sensitivities s;
-            for (const BondExposure &b : bonds)
-                if (b.maturity > t)
-                    simm::add_bond(simm_table, s, b.maturity - t, b.amount);
-            for (const VolExposure &v : vols)
-                if (v.expiry > t)
-                    simm::add_vega(simm_table, s, v.expiry - t, v.vega_times_vol);
-            return simm::two_sided_interest_rate_margin(s, simm_table);
-        };
-        // What each trade reports is for one unit of it.
-        const auto scale = [](std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols,
-                              std::size_t from_bond, std::size_t from_vol, Real quantity)
-        {
-            for (std::size_t j = from_bond; j < bonds.size(); ++j)
-                bonds[j].amount *= quantity;
-            for (std::size_t j = from_vol; j < vols.size(); ++j)
-                vols[j].vega_times_vol *= quantity;
-        };
         if (settings.simm)
         {
-            std::vector<BondExposure> bonds;
-            std::vector<VolExposure> vols;
-            for (std::size_t k = 0; k < K; ++k)
-            {
-                const std::size_t nb = bonds.size(), nv = vols.size();
-                if (!trades_[k].value->sensitivities_today(bonds, vols))
-                    throw InvalidInput(
-                        "exposure engine: trade " + std::to_string(k) +
-                        " is valued by regression and cannot give the sensitivities SIMM needs; "
-                        "SIMM per path covers swaps and European swaptions");
-                scale(bonds, vols, nb, nv, trades_[k].quantity);
-            }
-            const simm::TwoSidedMargin today = margin_of(bonds, vols, 0.0);
+            const simm::TwoSidedMargin today = simm_margin_today(simm_table);
             out.simm_today = today.received;
             out.simm_today_posted = today.posted;
             out.simm_version = settings.simm_version;
@@ -883,7 +891,7 @@ namespace quantModeling
                             trades_[k].value->sensitivities(i, state.data(), bonds, vols);
                             scale(bonds, vols, nb, nv, trades_[k].quantity);
                         }
-                        const simm::TwoSidedMargin margin = margin_of(bonds, vols, out.times[i]);
+                        const simm::TwoSidedMargin margin = margin_of(simm_table, bonds, vols, out.times[i]);
                         out.simm[row + i] = margin.received.total();
                         out.simm_posted[row + i] = margin.posted.total();
                     }
@@ -941,6 +949,42 @@ namespace quantModeling
         if (request.contributions && margined)
             throw InvalidInput("exposure engine: the trades' contributions under initial margin need each "
                                "subset's own margin model; use xva_report() on the cube");
+        if (static_cast<int>(request.margin_model.has_value()) + static_cast<int>(request.margin_fit.has_value()) +
+                static_cast<int>(request.margin_table.has_value()) >
+            1)
+            throw InvalidInput("exposure engine: one initial margin at a time: a model, a fit on these paths, or "
+                               "the table of another run's fit");
+        if (request.margin_fit || request.margin_table)
+        {
+            if (!request.csa)
+                throw InvalidInput("exposure engine: initial margin needs a CSA");
+            if (margined)
+                throw InvalidInput("exposure engine: give the initial margin as a model or as profiles, not both");
+            if (settings.device == ComputeDevice::Cpu)
+                throw InvalidInput("exposure engine: an initial margin fitted on the run's own paths is reduced on "
+                                   "a device; on the CPU, xva_report() reads it off the cube");
+        }
+        if (request.margin_table && request.contributions)
+            throw InvalidInput("exposure engine: the trades' contributions under initial margin need each "
+                               "subset's own margin model: ask for its fit");
+        if (request.margin_fit)
+        {
+            const DimSettings &im = request.margin_fit->settings;
+            if (settings.historical)
+                throw InvalidInput("exposure engine: the margin model is fitted on a risk-neutral simulation; give "
+                                   "the historical scenarios its table");
+            if (!(im.confidence > 0.5 && im.confidence < 1.0))
+                throw InvalidInput("initial margin: the confidence level must be in (0.5, 1)");
+            if (im.im_today && !(*im.im_today >= 0.0))
+                throw InvalidInput("initial margin: today's margin must be >= 0");
+            if (im.im_today_posted && !(*im.im_today_posted >= 0.0 && im.im_today && *im.im_today > 0.0))
+                throw InvalidInput("initial margin: today's posted margin must be >= 0 and needs a positive "
+                                   "margin received today");
+            if ((request.margin_fit->anchored_on_simm || request.margin_fit->simm_per_path) &&
+                set.size() != trades_.size())
+                throw InvalidInput("exposure engine: the simulation's SIMM is that of all its trades, not of a "
+                                   "subset");
+        }
         if (request.margin_model)
         {
             if (!request.csa)
@@ -1001,7 +1045,7 @@ namespace quantModeling
                     throw InvalidInput("exposure engine: the capital weights need one value per reporting date, "
                                        "or none");
             }
-            if (request.margin_model && request.margin_weights)
+            if ((request.margin_model || request.margin_fit) && request.margin_weights)
             {
                 request.margin_weights(times, on_margin);
                 if (!on_margin.empty() && on_margin.size() != times.size())
@@ -1133,6 +1177,41 @@ namespace quantModeling
                     netting.margin_model = request.margin_model->table();
                     netting.margin_weights = on_margin;
                 }
+                if (request.margin_table)
+                {
+                    netting.dynamic_margin = true;
+                    netting.margin_model = *request.margin_table;
+                }
+                std::optional<xva::SimmMaturities> maturities;
+                if (request.margin_fit)
+                {
+                    const NettingSetMargin &asked = *request.margin_fit;
+                    netting.margin_weights = on_margin;
+                    gpu::MarginFitRequest fit;
+                    fit.regression = asked.settings.regression;
+                    fit.quantile = inverse_normal_cdf(asked.settings.confidence);
+                    fit.margin_period_of_risk = request.csa->margin_period_of_risk;
+                    fit.im_today = asked.settings.im_today;
+                    fit.im_today_posted = asked.settings.im_today_posted;
+                    fit.times = head.times;
+                    for (const std::size_t k : set)
+                        fit.trade_values_today.push_back(trades_[k].quantity * trades_[k].value->value_today());
+                    if (asked.anchored_on_simm || asked.simm_per_path)
+                    {
+                        fit.simm_table = simm::margin_table(settings.simm_currency_group, settings.simm_version);
+                        result.simm_today = simm_margin_today(fit.simm_table);
+                        result.simm_version = settings.simm_version;
+                        fit.im_today = result.simm_today->received.total();
+                        fit.im_today_posted = result.simm_today->posted.total();
+                    }
+                    if (asked.simm_per_path)
+                    {
+                        maturities.emplace(program, head.times);
+                        fit.simm = true;
+                        fit.simm_maturities = &*maturities;
+                    }
+                    netting.margin_fit = std::move(fit);
+                }
                 if (request.wrong_way)
                 {
                     netting.wrong_way = true;
@@ -1209,11 +1288,14 @@ namespace quantModeling
                 if (ran)
                 {
                     const gpu::NettingSetGpuProfile &profile = *ran;
-                    const Real dynamic_today = request.margin_model ? netting.margin_model.today : 0.0;
-                    const Real dynamic_posted_today = request.margin_model ? netting.margin_model.today_posted : 0.0;
-                    const auto margin = [&](const std::vector<Real> &im, Real dynamic)
-                    { return request.margin_model ? dynamic : im.empty() ? 0.0
-                                                                         : im.front(); };
+                    const bool dynamic = netting.dynamic_margin || netting.margin_fit;
+                    const InitialMarginTable &margin_table =
+                        netting.margin_fit ? profile.margin_model : netting.margin_model;
+                    const Real dynamic_today = dynamic ? margin_table.today : 0.0;
+                    const Real dynamic_posted_today = dynamic ? margin_table.today_posted : 0.0;
+                    const auto margin = [&](const std::vector<Real> &im, Real amount)
+                    { return dynamic ? amount : im.empty() ? 0.0
+                                                           : im.front(); };
                     s.value_today =
                         request.csa ? net_of_initial_margin(value_today - netting.plan.held_today -
                                                                 request.csa->independent_amount,
@@ -1413,6 +1495,34 @@ namespace quantModeling
                         result.weighted_margin = to_estimate(profile.margin.positive);
                         add_fit_noise(*request.margin_model, on_margin, result);
                     }
+                    if (request.margin_fit)
+                    {
+                        result.initial_margin_today = dynamic_today;
+                        result.initial_margin_posted_today = dynamic_posted_today;
+                        result.margin_table = profile.margin_model;
+                        // The posted side is the received one's regression on
+                        // another anchor, noise included; SIMM's is its own.
+                        const bool simm = request.margin_fit->simm_per_path;
+                        const Real ratio = margin_table.scaling > 0.0
+                                               ? margin_table.scaling_posted / margin_table.scaling
+                                               : 1.0;
+                        for (std::size_t r = 0; r < m; ++r)
+                        {
+                            const gpu::ExposureDateStats &d = profile.margin_dates[r];
+                            // The kernel cannot throw what the CPU's paths would.
+                            if (!std::isfinite(d.positive.mean) || !std::isfinite(d.value.mean))
+                                throw InvalidInput(simm ? "SIMM: a sensitivity is not finite"
+                                                        : "initial margin: the fitted margin is not finite");
+                            result.discounted_expected_initial_margin.push_back(d.positive.mean);
+                            result.discounted_expected_initial_margin_error.push_back(d.negative.std_error());
+                            result.expected_initial_margin.push_back(d.positive.mean / discount[r]);
+                            result.expected_initial_margin_posted.push_back(d.value.mean / discount[r]);
+                            result.expected_initial_margin_error.push_back(d.negative.std_error() / discount[r]);
+                            result.expected_initial_margin_posted_error.push_back(
+                                (simm ? d.value.std_error() : ratio * d.negative.std_error()) / discount[r]);
+                        }
+                        result.weighted_margin = {profile.margin.positive.mean, profile.margin.negative.std_error()};
+                    }
                     if (request.running_weights)
                     {
                         result.funding_positive = to_estimate(profile.funding.positive);
@@ -1429,6 +1539,10 @@ namespace quantModeling
         }
 
         // On the CPU: the cube, then the post-processing of risk/.
+        if (request.margin_fit || request.margin_table)
+            throw gpu::GpuUnavailable("exposure engine: an initial margin fitted on the run's own paths is "
+                                      "reduced on a device: " +
+                                      result.device_note);
         if (request.device_only)
             throw gpu::GpuUnavailable("exposure engine: a run on the device alone was asked of the CPU");
         settings.device = ComputeDevice::Cpu;

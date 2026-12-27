@@ -2,6 +2,7 @@
 #define GPU_EXPOSURE_HPP
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "quantModeling/core/platform.hpp"
@@ -13,6 +14,7 @@
 #include "quantModeling/risk/collateral_path.hpp"
 #include "quantModeling/risk/initial_margin_path.hpp"
 #include "quantModeling/utils/accumulators.hpp"
+#include "quantModeling/utils/bucketed_regression.hpp"
 
 /**
  * @file exposure.hpp
@@ -108,6 +110,40 @@ namespace quantModeling::gpu
         }
     };
 
+    /**
+     * @brief The initial margin of the netting set, and with
+     *        NettingSetGpuRequest::contributions of each of the 2K subsets,
+     *        fitted on the run's own paths as xva_report() fits it on the
+     *        cube (DynamicInitialMargin::fit(), fitted_margin(); #281): for
+     *        each of them and each reporting date, the drift and the residual
+     *        variance of the clean move over the margin period, regressed on
+     *        its value at the lagged date.
+     *
+     * The sums over the paths are taken on the device and the small systems
+     * solved on the host, by normal equations; a bucket whose basis is nearly
+     * rank-deficient sends its rows to the host for the CPU's pivoted QR.
+     */
+    struct MarginFitRequest
+    {
+        RegressionSettings regression;
+        /// Φ⁻¹(confidence), and the margin period of risk in years.
+        Real quantile = 0.0;
+        Time margin_period_of_risk = 0.0;
+        /// Today's amounts the netting set's margins are anchored on
+        /// (DimSettings::im_today, im_today_posted). The subsets take the
+        /// scaling of the margin received.
+        std::optional<Real> im_today, im_today_posted;
+        /// The dates of the grid, and quantity × value today per netted trade.
+        std::vector<Time> times;
+        std::vector<Real> trade_values_today;
+        /// The netting set's margin is the SIMM of each path at the lagged
+        /// date, today's `im_today` and `im_today_posted` (the subsets keep
+        /// the regression): as ExposureCubeTarget's.
+        bool simm = false;
+        const xva::SimmMaturities *simm_maturities = nullptr;
+        simm::MarginTable simm_table = {};
+    };
+
     /// A netting set on the device: which trades, under which collateral.
     struct NettingSetGpuRequest
     {
@@ -150,8 +186,8 @@ namespace quantModeling::gpu
          *        (subset 2j + 1), with the weighted sums of each. The kernel
          *        values each trade once per date and nets every subset from
          *        those values, in the order of `trades`, as the host does.
-         *        Needs no initial margin (a subset's margin is a model of its
-         *        own: lot G8).
+         *        Under initial margin each subset has its own, fitted on
+         *        these paths (`margin_fit`).
          */
         bool contributions = false;
         /// With `contributions` and `collateralised`: the balance after
@@ -190,6 +226,9 @@ namespace quantModeling::gpu
          */
         bool dynamic_margin = false;
         InitialMarginTable margin_model;
+        /// Or the margin fitted on these very paths; not both. The only one
+        /// `contributions` go with.
+        std::optional<MarginFitRequest> margin_fit;
         /// With `dynamic_margin`: weights m_r of the per-path sum
         /// Σ_r m_r D IM, IM the margin posted -- with running_cost_weights() at FS_B - s_IM, the
         /// path's MVA. Empty for zeros.
@@ -285,11 +324,16 @@ namespace quantModeling::gpu
         /// With the running-cost weights: `positive` is the collateral sum.
         ExposureDateStats collateral;
         /// With `dynamic_margin`, per reporting date: `positive` holds the
-        /// statistics of D IM, the discounted margin received.
+        /// statistics of D IM, the discounted margin received. With
+        /// `margin_fit`, `negative` holds those of D IM plus the path's
+        /// influence on the fit, whose error is the estimate's, and
+        /// `value` those of D times the margin posted.
         std::vector<ExposureDateStats> margin_dates;
         /// With `dynamic_margin`: `positive` is the sum over the margin posted (the
-        /// MVA).
+        /// MVA); `negative`, with `margin_fit`, as in `margin_dates`.
         ExposureDateStats margin;
+        /// With `margin_fit`: the netting set's fitted model.
+        InitialMarginTable margin_model;
         /// With `wrong_way`: the netting set's two wrong-way sums, then with
         /// `contributions` the 2K subsets' as `subsets` holds the others
         /// (trade j alone; the incremental sums, path by path).

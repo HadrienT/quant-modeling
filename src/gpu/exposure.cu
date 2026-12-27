@@ -1,5 +1,8 @@
 #include "quantModeling/core/strided.hpp"
 #include "quantModeling/gpu/exposure.hpp"
+#include "quantModeling/risk/initial_margin_fit.hpp"
+#include "quantModeling/scripting/exercise.hpp"
+#include "quantModeling/utils/bucketed_regression.hpp"
 #include "quantModeling/utils/philox.hpp"
 
 #include "logical_blocks.cuh"
@@ -13,7 +16,9 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 // The exposure engine on the device (blueprint/wp/23-xva.md §14.11, lot X7).
 // One thread per path: it simulates the Hull-White state on the grid, then
@@ -274,6 +279,22 @@ namespace quantModeling::gpu
             InitialMarginView margin;
             Real *discounted_margin;
             const Real *margin_weights;
+            /// The margin fitted on these paths (MarginFitRequest): the
+            /// table holds m dates per subset, the netting set first, and
+            /// `subset_margin_today` the margin each one holds today; and,
+            /// null under SIMM, the coefficients of the path's influence on
+            /// the fit (DynamicInitialMargin::influence_at()), which
+            /// `linear_margin` gets added to D IM.
+            const Real *subset_margin_today;
+            const Real *noise_mean, *noise_variance, *noise_average, *noise_expected, *noise_on_today;
+            Real noise_today_average;
+            int noise_today_date;
+            Real value_today;
+            Real *linear_margin; ///< m dates, the MVA's sum, then D IM posted, m dates
+            /// SIMM of each path and grid date, path-major, received then
+            /// posted `simm_offset` further; null for the regression.
+            const Real *simm;
+            size_t simm_offset;
             /// #281 (end of G8): wrong-way risk. Per subset s (0 the netting
             /// set, 1 + s' subset s' of the contributions) and grid date i,
             /// the step's scale exp(c_i) Δt_i and top_i at [s * n + i]; or,
@@ -337,6 +358,70 @@ namespace quantModeling::gpu
             return q;
         }
 
+        /// The margin's view for subset s of NettingView::subset_margin_today.
+        __device__ inline InitialMarginView subset_margin(const NettingView &ns, int s)
+        {
+            InitialMarginView v = ns.margin;
+            const int at = s * ns.plan.reporting_dates;
+            v.lagged += at;
+            v.mean_first += at;
+            v.mean_buckets += at;
+            v.variance_first += at;
+            v.variance_buckets += at;
+            v.average_variance += at;
+            v.today = ns.subset_margin_today[s];
+            return v;
+        }
+
+        /// The clean move of the netting set over the margin period ending
+        /// at date i: the change of its value and the flows in between.
+        __device__ inline Real clean_move(const Strided<Real> &value, const Strided<Real> &flow, int lagged, int i,
+                                          Real value_today)
+        {
+            Real m = value[i] - (lagged < 0 ? value_today : value[lagged]);
+            for (int f = lagged < 0 ? 0 : lagged + 1; f <= i; ++f)
+                m += flow[f];
+            return m;
+        }
+
+        /// The path's influence on E[D IM] at reporting date r, unscaled:
+        /// DynamicInitialMargin::influence_at() over its scaling. `today` is
+        /// the path's influence on the logarithm of today's margin.
+        __device__ inline Real margin_influence(const NettingView &ns, int r, Real v, Real move, Real today)
+        {
+            Real c = ns.noise_on_today[r] * ns.noise_expected[r] * today;
+            if (ns.margin.lagged[r] < 0)
+                return c;
+            const Real e = move - bucketed_value(ns.margin, ns.margin.mean_first[r], ns.margin.mean_buckets[r], v);
+            const Real variance =
+                bucketed_value(ns.margin, ns.margin.variance_first[r], ns.margin.variance_buckets[r], v);
+            const Real average = ns.margin.average_variance[r];
+            if (average > 0.0)
+                c += ns.noise_average[r] * (e * e - average);
+            int b = ns.margin.mean_first[r];
+            const int last = b + ns.margin.mean_buckets[r] - 1;
+            while (b < last && !(v < ns.margin.edge[b]))
+                ++b;
+            const Real z = (v - ns.margin.center[b]) / ns.margin.scale[b];
+            Real x = 1.0;
+            for (int k = 0; k < ns.margin.terms[b]; ++k)
+            {
+                const int at = ns.margin.term_first[b] + k;
+                c += x * (ns.noise_mean[at] * e + ns.noise_variance[at] * (e * e - variance));
+                x *= z;
+            }
+            return c;
+        }
+
+        /// The states of a launch, for simm_kernel.
+        __global__ void state_kernel(DynamicsView d, int n, uint64_t seed, uint64_t first_path, uint32_t count,
+                                     size_t rows, Real *state)
+        {
+            const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
+            if (local < count)
+                simulate_state(d, n, seed, first_path + local, Strided<Real>{state + local, rows});
+        }
+
         /// Scratch: four date-major blocks of n dates x `rows` slots (state,
         /// netted value, netted flow, collateral balance), then, with lot G1,
         /// one of m reporting dates (the discount weight). Out: the
@@ -397,7 +482,15 @@ namespace quantModeling::gpu
             Real positive = 0.0, negative = 0.0, unilateral = 0.0;
             // The running costs: funding on U (after variation margin,
             // before initial margin), collateral on C.
-            Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0;
+            Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0, linear_cost = 0.0;
+            const bool influenced = ns.linear_margin != nullptr && ns.noise_mean != nullptr;
+            const Strided<Real> linear_out{ns.linear_margin + local, rows};
+            Real influence_today = 0.0;
+            if (influenced && ns.noise_today_date >= 0 && ns.noise_today_average > 0.0)
+            {
+                const Real move = clean_move(value, flow, -1, ns.noise_today_date, ns.value_today);
+                influence_today = 0.5 * (move * move - ns.noise_today_average) / ns.noise_today_average;
+            }
             // Wrong-way risk: the path's survival, stepped date by date.
             Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0;
             int ww_next = 0;
@@ -426,13 +519,34 @@ namespace quantModeling::gpu
                     // Received and posted, from the value when the last
                     // call was honoured.
                     const int lagged = ns.margin.lagged[r];
-                    const InitialMarginAmounts im =
-                        initial_margins_at(ns.margin, r, lagged < 0 ? 0.0 : value[lagged]);
+                    InitialMarginAmounts im;
+                    if (ns.simm == nullptr)
+                        im = initial_margins_at(ns.margin, r, lagged < 0 ? 0.0 : value[lagged]);
+                    else if (lagged < 0)
+                        im = {ns.margin.today, ns.margin.today_posted};
+                    else
+                    {
+                        const Real *simm = ns.simm + static_cast<size_t>(local) * n + lagged;
+                        im = {simm[0], simm[ns.simm_offset]};
+                    }
                     exposure = net_of_initial_margin(exposure, im.received, im.posted);
                     margin_held = im.received;
                     margin_out[r] = w * im.received;
                     if (ns.margin_weights != nullptr)
                         margin_cost += ns.margin_weights[r] * (w * im.posted);
+                    if (ns.linear_margin != nullptr)
+                    {
+                        const Real influence =
+                            influenced ? margin_influence(ns, r, lagged < 0 ? 0.0 : value[lagged],
+                                                          clean_move(value, flow, lagged, i, ns.value_today),
+                                                          influence_today)
+                                       : 0.0;
+                        linear_out[r] = w * im.received + ns.margin.scaling * influence;
+                        linear_out[m + 1 + r] = w * im.posted;
+                        if (ns.margin_weights != nullptr)
+                            linear_cost +=
+                                ns.margin_weights[r] * (w * im.posted + ns.margin.scaling_posted * influence);
+                    }
                 }
                 else if (ns.im_received != nullptr || ns.im_posted != nullptr)
                     exposure = net_of_initial_margin(exposure, ns.im_received != nullptr ? ns.im_received[r] : 0.0,
@@ -532,8 +646,13 @@ namespace quantModeling::gpu
                 sums[at + 3] = collateral;
             }
             if (ns.dynamic_margin)
+            {
                 sums[2 + (ns.contributions ? 4 * ns.n_trades : 0) + (ns.euler ? ns.n_trades : 0) + (ns.running ? 4 : 0)] =
                     margin_cost;
+                // After every reporting date's.
+                if (ns.linear_margin != nullptr)
+                    linear_out[m] = linear_cost;
+            }
 
             if (ns.euler)
             {
@@ -619,14 +738,24 @@ namespace quantModeling::gpu
                     const Real held_today = ns.collateralised ? ns.subset_held_today[s] : 0.0;
                     if (ns.collateralised)
                         collateral_balances(ns.plan, value, held, held_today);
+                    // Its own margin: received, the side its CVA reads.
+                    const InitialMarginView own_margin =
+                        ns.subset_margin_today != nullptr ? subset_margin(ns, 1 + s) : ns.margin;
                     Real pos = 0.0, neg = 0.0, ww_pos = 0.0, ww_neg = 0.0, before = 1.0;
                     int next = 0;
                     for (int r = 0; r < m; ++r)
                     {
                         const int i = ns.plan.reporting[r];
-                        const Real exposure = ns.collateralised
-                                                  ? collateralised_value(ns.plan, r, value, flow, held, held_today)
-                                                  : value[i];
+                        Real exposure = ns.collateralised
+                                            ? collateralised_value(ns.plan, r, value, flow, held, held_today)
+                                            : value[i];
+                        if (ns.subset_margin_today != nullptr)
+                        {
+                            const int lagged = own_margin.lagged[r];
+                            const Real im =
+                                initial_margins_at(own_margin, r, lagged < 0 ? 0.0 : value[lagged]).received;
+                            exposure = net_of_initial_margin(exposure, im, im);
+                        }
                         const Real v = weight[r] * exposure;
                         if (ns.positive_weights != nullptr && v > 0.0)
                             pos += ns.positive_weights[r] * v;
@@ -678,6 +807,9 @@ namespace quantModeling::gpu
             uint64_t shares; // the Euler shares
             bool running;    // the funding and collateral sums
             const Real *margin; // D IM, date-major like `discounted`, or null
+            /// Or null: the same with the path's influence on the fit, the
+            /// MVA's sum with it, then D IM posted.
+            const Real *linear;
             uint64_t ww_pairs;  // the wrong-way sums' pairs
             const Real *ead;    // D EAD, date-major like `discounted`, or null
             const Real *unilateral; // the second positive sum per path, or null
@@ -711,9 +843,10 @@ namespace quantModeling::gpu
                 {
                     // The margin: D IM per reporting date, then the MVA's sum.
                     if (q < m)
-                        return {margin[q * rows + u], 0.0, 0.0};
+                        return {margin[q * rows + u], linear != nullptr ? linear[q * rows + u] : 0.0,
+                                linear != nullptr ? linear[(m + 1 + q) * rows + u] : 0.0};
                     if (q == m)
-                        return {weighted[at * rows + u], 0.0, 0.0};
+                        return {weighted[at * rows + u], linear != nullptr ? linear[m * rows + u] : 0.0, 0.0};
                     q -= m + 1;
                     at += 1;
                 }
@@ -854,6 +987,719 @@ namespace quantModeling::gpu
         unsigned grid_of(uint64_t count)
         {
             return static_cast<unsigned>((count + L::kThreadsPerBlock - 1) / L::kThreadsPerBlock);
+        }
+
+        // ── The regression margin fitted on the run's own paths (#281) ─────
+        //
+        // DynamicInitialMargin::fit() on the device, for the netting set
+        // (subset 0) and each of the 2K subsets (1 + s) at once. A
+        // regression on buckets of equal size reads all the paths of a date,
+        // so the cards share the dates, not the paths: each draws every path
+        // and fits its own dates, and the result does not depend on how
+        // many they are. The sums over the paths are taken here, by fixed
+        // trees; the systems they lead to, 3 x 3 by default, are solved on
+        // the host (risk/initial_margin_fit.hpp).
+
+        constexpr unsigned kFitThreads = 128;
+
+        /// Per trade and date r of the chunk, on every path: the value at
+        /// the lagged date and the move over the margin period, flows
+        /// included; and the discount weight of the date. Matrices of
+        /// [trade][date][path], N paths a row.
+        __global__ void margin_value_kernel(xva::ProgramView p, DynamicsView d, const int *trades, int n_trades,
+                                            const Real *today, const int *date, const int *lagged, int dates,
+                                            uint64_t seed, uint64_t first_path, uint32_t count, size_t rows,
+                                            size_t N, Real *state, Real *lag_value, Real *move, Real *weight)
+        {
+            const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
+            if (local >= count)
+                return;
+            const Strided<Real> x{state + local, rows};
+            const size_t path = static_cast<size_t>(first_path) + local;
+            simulate_state(d, p.n_dates, seed, first_path + local, x);
+            for (int r = 0; r < dates; ++r)
+                weight[r * N + path] = d.weight_scale[date[r]] * exp(d.weight_G[date[r]] * x[date[r]]);
+            for (int j = 0; j < n_trades; ++j)
+            {
+                const xva::ProgramTrade &trade = p.trades[trades[j]];
+                const int exercised = xva::program_exercised(p, trade, x);
+                for (int r = 0; r < dates; ++r)
+                {
+                    const int i = date[r], l = lagged[r];
+                    const Real then =
+                        l < 0 ? today[j] : trade.quantity * xva::program_value(p, trade, l, x, exercised);
+                    Real m = trade.quantity * xva::program_value(p, trade, i, x, exercised) - then;
+                    for (int f = l < 0 ? 0 : l + 1; f <= i; ++f)
+                        m += trade.quantity * xva::program_cashflow(p, trade, f, x, exercised);
+                    const size_t at = (static_cast<size_t>(j) * dates + r) * N + path;
+                    lag_value[at] = then;
+                    move[at] = m;
+                }
+            }
+        }
+
+        /// The subset's value at the lagged date and its move, path by path:
+        /// every trade (only < 0 and without < 0), trade `only` alone, or all
+        /// but `without`.
+        __global__ void margin_subset_kernel(const Real *lag_value, const Real *move, int n_trades, int only,
+                                             int without, size_t cells, Real *v, Real *m, uint32_t *index)
+        {
+            const size_t c = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+            if (c >= cells)
+                return;
+            Real value = 0.0, moved = 0.0;
+            for (int j = 0; j < n_trades; ++j)
+                if ((only < 0 || j == only) && j != without)
+                {
+                    value += lag_value[j * cells + c];
+                    moved += move[j * cells + c];
+                }
+            v[c] = value;
+            m[c] = moved;
+            index[c] = static_cast<uint32_t>(c);
+        }
+
+        __global__ void margin_date_key_kernel(const uint32_t *index, size_t cells, uint32_t N, uint16_t *key)
+        {
+            const size_t c = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+            if (c < cells)
+                key[c] = static_cast<uint16_t>(index[c] / N);
+        }
+
+        __global__ void margin_gather_kernel(const uint32_t *index, size_t cells, const Real *v, const Real *m,
+                                             Real *sorted_v, Real *sorted_m)
+        {
+            const size_t c = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+            if (c >= cells)
+                return;
+            sorted_v[c] = v[index[c]];
+            sorted_m[c] = m[index[c]];
+        }
+
+        /// The threads' values added by a fixed tree; every thread gets the sum.
+        __device__ inline Real tree_sum(Real *tree, Real x)
+        {
+            tree[threadIdx.x] = x;
+            __syncthreads();
+            for (unsigned half = kFitThreads / 2; half > 0; half /= 2)
+            {
+                if (threadIdx.x < half)
+                    tree[threadIdx.x] += tree[threadIdx.x + half];
+                __syncthreads();
+            }
+            const Real sum = tree[0];
+            __syncthreads();
+            return sum;
+        }
+
+        /// Σ over the N paths of a row, or of its squares.
+        __global__ void __launch_bounds__(kFitThreads) margin_row_sum_kernel(const Real *rows, size_t N, bool squares,
+                                                                             Real *out)
+        {
+            __shared__ Real tree[kFitThreads];
+            const Real *row = rows + blockIdx.x * N;
+            Real sum = 0.0;
+            for (size_t p = threadIdx.x; p < N; p += kFitThreads)
+                sum += squares ? row[p] * row[p] : row[p];
+            sum = tree_sum(tree, sum);
+            if (threadIdx.x == 0)
+                out[blockIdx.x] = sum;
+        }
+
+        /// What the regression of the move needs of one bucket of a date.
+        struct MoveSums
+        {
+            Real center, scale;
+            Real lowest, highest; ///< the bucket's first and last value
+            Real power[kMarginFitPowers];
+            Real move[kMarginFitTerms];
+        };
+        /// The residuals' squares e² of the bucket: Σ z^k e², and Σ e².
+        struct SquareSums
+        {
+            Real square[kMarginFitTerms];
+            Real total;
+        };
+        /// The delta method's sums, over the values the bucket's polynomial
+        /// is evaluated at (DynamicInitialMargin::fit()).
+        struct NoiseSums
+        {
+            Real power[kMarginFitPowers], residual[kMarginFitPowers];
+            Real g_mean[kMarginFitTerms], g_variance[kMarginFitTerms];
+            Real g_average, expected;
+        };
+
+        /// CUDA block r * buckets + b: bucket b of date r, whose rows are
+        /// sorted by value.
+        __global__ void __launch_bounds__(kFitThreads)
+            margin_move_kernel(const Real *v, const Real *m, size_t N, int buckets, const int *degree, MoveSums *out)
+        {
+            __shared__ Real tree[kFitThreads];
+            const int b = blockIdx.x % buckets;
+            const size_t row = (blockIdx.x / buckets) * N;
+            const size_t first = b * N / buckets, last = (b + 1) * N / buckets;
+            const Real count = static_cast<Real>(last - first);
+            Real sum = 0.0;
+            for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
+                sum += v[row + p];
+            const Real center = tree_sum(tree, sum) / count;
+            sum = 0.0;
+            for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
+                sum += (v[row + p] - center) * (v[row + p] - center);
+            const Real sd = sqrt(tree_sum(tree, sum) / count);
+            const Real scale = sd > 1e-12 * (1.0 + fabs(center)) ? sd : 1.0;
+            const int D = degree[b];
+            Real power[kMarginFitPowers] = {}, move[kMarginFitTerms] = {};
+            for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
+            {
+                const Real z = (v[row + p] - center) / scale;
+                Real x = 1.0;
+                for (int k = 0; k <= 2 * D; ++k)
+                {
+                    power[k] += x;
+                    if (k <= D)
+                        move[k] += x * m[row + p];
+                    x *= z;
+                }
+            }
+            for (int k = 0; k <= 2 * D; ++k)
+                power[k] = tree_sum(tree, power[k]);
+            for (int k = 0; k <= D; ++k)
+                move[k] = tree_sum(tree, move[k]);
+            if (threadIdx.x == 0)
+            {
+                MoveSums &o = out[blockIdx.x];
+                o.center = center;
+                o.scale = scale;
+                o.lowest = v[row + first];
+                o.highest = v[row + last - 1];
+                for (int k = 0; k < kMarginFitPowers; ++k)
+                    o.power[k] = power[k];
+                for (int k = 0; k < kMarginFitTerms; ++k)
+                    o.move[k] = move[k];
+            }
+        }
+
+        /// The same buckets: the squares of the residuals of `mean`, whose
+        /// regressions are one after the other, `buckets` a date.
+        __global__ void __launch_bounds__(kFitThreads)
+            margin_square_kernel(const Real *v, const Real *m, size_t N, int buckets, BucketView mean, SquareSums *out)
+        {
+            __shared__ Real tree[kFitThreads];
+            const int b = blockIdx.x % buckets, date = blockIdx.x / buckets, at = blockIdx.x;
+            const size_t row = date * N;
+            const size_t first = b * N / buckets, last = (b + 1) * N / buckets;
+            const int D = mean.degree[at];
+            Real square[kMarginFitTerms] = {}, total = 0.0;
+            for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
+            {
+                const Real value = v[row + p];
+                const Real e = m[row + p] - bucketed_value(mean, date * buckets, buckets, value);
+                const Real z = (value - mean.center[at]) / mean.scale[at];
+                Real x = 1.0;
+                for (int k = 0; k <= D; ++k)
+                {
+                    square[k] += x * (e * e);
+                    x *= z;
+                }
+                total += e * e;
+            }
+            for (int k = 0; k <= D; ++k)
+                square[k] = tree_sum(tree, square[k]);
+            total = tree_sum(tree, total);
+            if (threadIdx.x == 0)
+            {
+                for (int k = 0; k < kMarginFitTerms; ++k)
+                    out[blockIdx.x].square[k] = square[k];
+                out[blockIdx.x].total = total;
+            }
+        }
+
+        /// The first of the N sorted values that is not below `edge`.
+        __device__ inline size_t first_not_below(const Real *v, size_t N, Real edge)
+        {
+            size_t lo = 0, hi = N;
+            while (lo < hi)
+            {
+                const size_t mid = (lo + hi) / 2;
+                if (v[mid] < edge)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        __global__ void __launch_bounds__(kFitThreads)
+            margin_noise_kernel(const Real *v, const Real *m, const uint32_t *index, const Real *weight, size_t N,
+                                int buckets, BucketView mean, BucketView variance, const Real *average, Real quantile,
+                                NoiseSums *out)
+        {
+            __shared__ Real tree[kFitThreads];
+            const int b = blockIdx.x % buckets, date = blockIdx.x / buckets, at = blockIdx.x;
+            const size_t row = date * N;
+            const size_t first = b == 0 ? 0 : first_not_below(v + row, N, mean.edge[at - 1]);
+            const size_t last = b + 1 == buckets ? N : first_not_below(v + row, N, mean.edge[at]);
+            const int D = mean.degree[at];
+            NoiseSums s = {};
+            for (size_t p = first + threadIdx.x; p < last; p += kFitThreads)
+            {
+                const Real value = v[row + p], w = weight[index[row + p]];
+                const Real drift = bucketed_value(mean, date * buckets, buckets, value);
+                const Real var = bucketed_value(variance, date * buckets, buckets, value);
+                const bool fitted = var > 0.0;
+                const Real sd = sqrt(fitted ? var : average[date]);
+                s.expected += w * (fabs(drift) + quantile * sd);
+                if (!fitted && average[date] > 0.0)
+                    s.g_average += w * quantile / (2.0 * sd);
+                const Real e = m[row + p] - drift;
+                const Real sign = drift > 0.0 ? 1.0 : (drift < 0.0 ? -1.0 : 0.0);
+                const Real on_variance = fitted ? w * quantile / (2.0 * sd) : 0.0;
+                const Real z = (value - mean.center[at]) / mean.scale[at];
+                Real x = 1.0;
+                for (int k = 0; k <= 2 * D; ++k)
+                {
+                    s.power[k] += x;
+                    s.residual[k] += e * x;
+                    if (k <= D)
+                    {
+                        s.g_mean[k] += w * sign * x;
+                        s.g_variance[k] += on_variance * x;
+                    }
+                    x *= z;
+                }
+            }
+            for (int k = 0; k <= 2 * D; ++k)
+            {
+                s.power[k] = tree_sum(tree, s.power[k]);
+                s.residual[k] = tree_sum(tree, s.residual[k]);
+            }
+            for (int k = 0; k <= D; ++k)
+            {
+                s.g_mean[k] = tree_sum(tree, s.g_mean[k]);
+                s.g_variance[k] = tree_sum(tree, s.g_variance[k]);
+            }
+            s.g_average = tree_sum(tree, s.g_average);
+            s.expected = tree_sum(tree, s.expected);
+            if (threadIdx.x == 0)
+                out[blockIdx.x] = s;
+        }
+
+        unsigned fit_blocks(std::size_t cells)
+        {
+            return static_cast<unsigned>((cells + 255) / 256);
+        }
+
+        /// The regressions of one subset at one date, on the host.
+        struct DateFit
+        {
+            std::vector<Real> edge, center, scale;
+            std::vector<std::vector<Real>> mean, variance; ///< coefficients, by power of z
+            Real average = 0.0;
+            /// The netting set's: the coefficients of a path's influence, by
+            /// bucket and power, that of its average, and N times E[D IM].
+            std::vector<std::vector<Real>> noise_mean, noise_variance;
+            Real noise_average = 0.0, expected = 0.0;
+        };
+
+        /// The margins of the subsets, unscaled.
+        struct FittedMargins
+        {
+            std::vector<DateFit> dates;      ///< [subset * m + r]; empty where the lagged date is today
+            std::vector<Real> today_squares; ///< per subset, Σ of the squared moves over the longest period from today
+            std::vector<Real> discount;      ///< per date whose lagged date is today, Σ D
+        };
+
+        void append_polynomials(BucketTable &t, const DateFit &fit, const std::vector<std::vector<Real>> &beta)
+        {
+            for (std::size_t b = 0; b < beta.size(); ++b)
+            {
+                t.edge.push_back(b < fit.edge.size() ? fit.edge[b] : std::numeric_limits<Real>::infinity());
+                t.center.push_back(fit.center[b]);
+                t.scale.push_back(fit.scale[b]);
+                t.degree.push_back(static_cast<int>(beta[b].size()) - 1);
+                t.term_first.push_back(static_cast<int>(t.beta.size()));
+                t.terms.push_back(static_cast<int>(beta[b].size()));
+                for (std::size_t k = 0; k < beta[b].size(); ++k)
+                {
+                    t.power.push_back(static_cast<int>(k));
+                    t.beta.push_back(beta[b][k]);
+                }
+            }
+        }
+
+        /// A BucketTable on the device.
+        struct DeviceBuckets
+        {
+            explicit DeviceBuckets(const BucketTable &t)
+                : edge(t.edge), center(t.center), scale(t.scale), beta(t.beta), degree(t.degree),
+                  term_first(t.term_first), terms(t.terms), power(t.power)
+            {
+            }
+            BucketView view() const
+            {
+                return {edge.get(), center.get(), scale.get(), degree.get(),
+                        term_first.get(), terms.get(), power.get(), beta.get()};
+            }
+            DeviceArray<Real> edge, center, scale, beta;
+            DeviceArray<int> degree, term_first, terms, power;
+        };
+
+        template <class T>
+        std::vector<T> to_host(const T *device, std::size_t count)
+        {
+            std::vector<T> out(count);
+            detail::check(cudaMemcpy(out.data(), device, count * sizeof(T), cudaMemcpyDeviceToHost), "cudaMemcpy");
+            return out;
+        }
+
+        /// A bucket whose basis is nearly rank-deficient: its rows, and the
+        /// pivoted QR the CPU fits every bucket with.
+        struct BucketOnHost
+        {
+            std::size_t cell;
+            std::vector<Real> value, move;
+            std::optional<scripting::ExerciseRegressionDesign> design;
+        };
+
+        /// Dates [first, last) of the plan, for every subset.
+        void fit_margin_dates(int device, const ExposureGpuRequest &req, const NettingSetGpuRequest &netting,
+                              const std::vector<int> &date, const std::vector<int> &lagged, int longest_from_today,
+                              const BucketPlan &plan, std::size_t first, std::size_t last, FittedMargins &out)
+        {
+            detail::require_device(device);
+            detail::check(cudaSetDevice(device), "cudaSetDevice");
+            const MarginFitRequest &fit = *netting.margin_fit;
+            const std::size_t N = static_cast<std::size_t>(req.paths), n = req.program->dates, m = date.size(),
+                              K = netting.trades.size(), B = plan.buckets,
+                              subsets = 1 + (netting.contributions ? 2 * K : 0);
+            const DeviceProgram program(*req.program);
+            const DeviceDynamics dynamics(*req.dynamics);
+            const DeviceArray<int> trades(netting.trades), degree(plan.degree);
+            const DeviceArray<Real> today(fit.trade_values_today);
+
+            // Launches of the simulation: scratch for the state alone.
+            const std::size_t rows = std::min<std::size_t>(N, std::size_t{1} << 17);
+            const DeviceArray<Real> state(rows * n);
+            // Per path and date: the trades' values and moves, the weight,
+            // the subset's pair before and after the sort, the index, and
+            // the sort's own copies of the keys and of the index (twice).
+            const std::size_t per_date = N * (sizeof(Real) * (2 * K + 1 + 4 + 2) + 3 * sizeof(uint32_t));
+            const std::size_t budget = free_memory(device) / 2;
+            const std::size_t fits = std::min(budget / per_date, (std::size_t{1} << 31) / N);
+            if (fits == 0)
+                throw GpuUnavailable("exposure on GPU: fitting the initial margin on " + std::to_string(N) +
+                                     " paths of " + std::to_string(K) + " trades needs " +
+                                     std::to_string(per_date >> 20) + " MiB a date on the device and half of what "
+                                                                      "is free is " +
+                                     std::to_string(budget >> 20) + " MiB: fewer paths, or the CPU");
+            const std::size_t chunk = std::min(fits, last - first);
+            const std::size_t capacity = chunk * N;
+            const DeviceArray<Real> lag_value(K * capacity), move(K * capacity), weight(capacity), v(capacity),
+                mv(capacity), sorted_v(capacity), sorted_mv(capacity);
+            const DeviceArray<uint32_t> index(capacity);
+            const DeviceArray<uint16_t> key(capacity);
+            const DeviceArray<MoveSums> move_sums(chunk * B);
+            const DeviceArray<SquareSums> square_sums(chunk * B);
+            const DeviceArray<NoiseSums> noise_sums(chunk * B);
+            const DeviceArray<Real> row_sums(chunk);
+
+            for (std::size_t r0 = first; r0 < last; r0 += chunk)
+            {
+                const std::size_t q = std::min(chunk, last - r0), cells = q * N;
+                const DeviceArray<int> chunk_date(std::vector<int>(date.begin() + r0, date.begin() + r0 + q)),
+                    chunk_lagged(std::vector<int>(lagged.begin() + r0, lagged.begin() + r0 + q));
+                for (std::size_t at = 0; at < N; at += rows)
+                {
+                    const std::size_t count = std::min(rows, N - at);
+                    margin_value_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
+                        program.view(), dynamics.view(), trades.get(), static_cast<int>(K), today.get(),
+                        chunk_date.get(), chunk_lagged.get(), static_cast<int>(q), req.seed, at,
+                        static_cast<uint32_t>(count), rows, N, state.get(), lag_value.get(), move.get(), weight.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                }
+                margin_row_sum_kernel<<<static_cast<unsigned>(q), kFitThreads>>>(weight.get(), N, false, row_sums.get());
+                detail::check(cudaGetLastError(), "kernel launch");
+                const std::vector<Real> discount = to_host(row_sums.get(), q);
+                std::copy(discount.begin(), discount.end(), out.discount.begin() + static_cast<std::ptrdiff_t>(r0));
+
+                bool regressed = false;
+                for (std::size_t r = r0; r < r0 + q; ++r)
+                    regressed = regressed || lagged[r] >= 0;
+                for (std::size_t s = 0; s < subsets; ++s)
+                {
+                    const int only = s > 0 && s % 2 == 1 ? static_cast<int>((s - 1) / 2) : -1;
+                    const int without = s > 0 && s % 2 == 0 ? static_cast<int>((s - 1) / 2) : -1;
+                    margin_subset_kernel<<<fit_blocks(cells), 256>>>(lag_value.get(), move.get(), static_cast<int>(K),
+                                                                     only, without, cells, v.get(), mv.get(),
+                                                                     index.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    if (longest_from_today >= static_cast<int>(r0) && longest_from_today < static_cast<int>(r0 + q))
+                    {
+                        margin_row_sum_kernel<<<1, kFitThreads>>>(
+                            mv.get() + (static_cast<std::size_t>(longest_from_today) - r0) * N, N, true,
+                            row_sums.get());
+                        detail::check(cudaGetLastError(), "kernel launch");
+                        out.today_squares[s] = to_host(row_sums.get(), 1)[0];
+                    }
+                    if (!regressed)
+                        continue;
+                    // By date, then by value, ties in the order of the paths:
+                    // stable by value first, then stable by date.
+                    detail::check(cudaMemcpy(sorted_v.get(), v.get(), cells * sizeof(Real), cudaMemcpyDeviceToDevice),
+                                  "cudaMemcpy");
+                    thrust::stable_sort_by_key(thrust::device, sorted_v.get(), sorted_v.get() + cells, index.get());
+                    margin_date_key_kernel<<<fit_blocks(cells), 256>>>(index.get(), cells, static_cast<uint32_t>(N),
+                                                                       key.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    thrust::stable_sort_by_key(thrust::device, key.get(), key.get() + cells, index.get());
+                    margin_gather_kernel<<<fit_blocks(cells), 256>>>(index.get(), cells, v.get(), mv.get(),
+                                                                     sorted_v.get(), sorted_mv.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+
+                    // The drift.
+                    const unsigned blocks = static_cast<unsigned>(q * B);
+                    margin_move_kernel<<<blocks, kFitThreads>>>(sorted_v.get(), sorted_mv.get(), N,
+                                                                static_cast<int>(B), degree.get(), move_sums.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    const std::vector<MoveSums> moves = to_host(move_sums.get(), blocks);
+                    std::vector<BucketOnHost> on_host;
+                    std::vector<DateFit> fits_of(q);
+                    BucketTable mean_table;
+                    for (std::size_t r = 0; r < q; ++r)
+                    {
+                        DateFit &f = fits_of[r];
+                        for (std::size_t b = 0; b < B; ++b)
+                        {
+                            const std::size_t cell = r * B + b;
+                            const MoveSums &x = moves[cell];
+                            f.center.push_back(x.center);
+                            f.scale.push_back(x.scale);
+                            if (b + 1 < B)
+                                f.edge.push_back(0.5 * (x.highest + moves[cell + 1].lowest));
+                            const int D = plan.degree[b];
+                            f.mean.emplace_back(static_cast<std::size_t>(D) + 1);
+                            f.variance.emplace_back(static_cast<std::size_t>(D) + 1);
+                            if (lagged[r0 + r] < 0 || solve_polynomial(x.power, x.move, D, f.mean.back().data()))
+                                continue;
+                            const std::size_t from = b * N / B, count = (b + 1) * N / B - from;
+                            BucketOnHost h{cell, to_host(sorted_v.get() + r * N + from, count),
+                                           to_host(sorted_mv.get() + r * N + from, count), std::nullopt};
+                            h.design.emplace(h.value.data(), count, std::size_t{1}, D);
+                            const scripting::ExerciseRegression solved = h.design->solve(h.move.data());
+                            f.center.back() = solved.mean[0];
+                            f.scale.back() = solved.scale[0];
+                            f.mean.back() = solved.beta;
+                            on_host.push_back(std::move(h));
+                        }
+                        append_polynomials(mean_table, f, f.mean);
+                    }
+                    const DeviceBuckets mean(mean_table);
+
+                    // The variance around it.
+                    margin_square_kernel<<<blocks, kFitThreads>>>(sorted_v.get(), sorted_mv.get(), N,
+                                                                  static_cast<int>(B), mean.view(), square_sums.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    const std::vector<SquareSums> squares = to_host(square_sums.get(), blocks);
+                    BucketTable variance_table;
+                    std::vector<Real> averages;
+                    std::size_t next = 0;
+                    for (std::size_t r = 0; r < q; ++r)
+                    {
+                        DateFit &f = fits_of[r];
+                        Real total = 0.0;
+                        for (std::size_t b = 0; b < B; ++b)
+                        {
+                            const std::size_t cell = r * B + b;
+                            total += squares[cell].total;
+                            if (next < on_host.size() && on_host[next].cell == cell)
+                            {
+                                BucketOnHost &h = on_host[next++];
+                                for (std::size_t p = 0; p < h.move.size(); ++p)
+                                {
+                                    const Real e = h.move[p] - bucketed_value(bucket_view(mean_table),
+                                                                              static_cast<int>(r * B),
+                                                                              static_cast<int>(B), h.value[p]);
+                                    h.move[p] = e * e;
+                                }
+                                f.variance[b] = h.design->solve(h.move.data()).beta;
+                            }
+                            else if (lagged[r0 + r] >= 0)
+                                solve_polynomial(moves[cell].power, squares[cell].square, plan.degree[b],
+                                                 f.variance[b].data());
+                        }
+                        f.average = total / static_cast<Real>(N);
+                        averages.push_back(f.average);
+                        append_polynomials(variance_table, f, f.variance);
+                    }
+
+                    if (s == 0 && !fit.simm)
+                    {
+                        // The influence of each path on the fit (#154 P1).
+                        const DeviceBuckets variance(variance_table);
+                        const DeviceArray<Real> average(averages);
+                        margin_noise_kernel<<<blocks, kFitThreads>>>(
+                            sorted_v.get(), sorted_mv.get(), index.get(), weight.get(), N, static_cast<int>(B),
+                            mean.view(), variance.view(), average.get(), fit.quantile, noise_sums.get());
+                        detail::check(cudaGetLastError(), "kernel launch");
+                        const std::vector<NoiseSums> noise = to_host(noise_sums.get(), blocks);
+                        for (std::size_t r = 0; r < q; ++r)
+                        {
+                            DateFit &f = fits_of[r];
+                            for (std::size_t b = 0; b < B; ++b)
+                            {
+                                const NoiseSums &x = noise[r * B + b];
+                                const int terms = plan.degree[b] + 1;
+                                Real S[kMarginFitTerms * kMarginFitTerms], E[kMarginFitTerms * kMarginFitTerms];
+                                for (int i = 0; i < terms; ++i)
+                                    for (int j = 0; j < terms; ++j)
+                                    {
+                                        S[i * terms + j] = x.power[i + j];
+                                        E[i * terms + j] = x.residual[i + j];
+                                    }
+                                f.noise_mean.emplace_back(static_cast<std::size_t>(terms));
+                                f.noise_variance.emplace_back(static_cast<std::size_t>(terms));
+                                margin_noise_coefficients(terms, S, E, x.g_mean, x.g_variance,
+                                                          f.noise_mean.back().data(), f.noise_variance.back().data());
+                                f.noise_average += x.g_average;
+                                f.expected += x.expected;
+                            }
+                            f.noise_average /= static_cast<Real>(N);
+                        }
+                    }
+                    for (std::size_t r = 0; r < q; ++r)
+                        if (lagged[r0 + r] >= 0)
+                            out.dates[s * m + r0 + r] = std::move(fits_of[r]);
+                }
+            }
+        }
+
+        /// The margins of the netting set and of its subsets, ready for
+        /// netting_kernel: m dates a subset in one table.
+        struct MarginTables
+        {
+            InitialMarginTable table; ///< its scalars are the netting set's
+            std::vector<Real> today;  ///< the margin received today, per subset
+            /// The influence: coefficients beside the table's `beta`, and per
+            /// date of the netting set (empty under SIMM).
+            std::vector<Real> noise_mean, noise_variance, noise_average, expected, on_today;
+            Real today_average = 0.0; ///< mean square of the move the margin of today is read from
+            int today_date = -1;      ///< the grid date it ends at
+        };
+
+        /// The first m dates of the subsets' table: the netting set's.
+        InitialMarginTable netting_set_table(InitialMarginTable t, std::size_t m)
+        {
+            std::size_t buckets = 0, terms = 0;
+            for (std::size_t r = 0; r < m; ++r)
+                buckets = std::max<std::size_t>(buckets, t.variance_first[r] + t.variance_buckets[r]);
+            for (std::size_t b = 0; b < buckets; ++b)
+                terms = std::max<std::size_t>(terms, t.term_first[b] + t.terms[b]);
+            for (std::vector<int> *x : {&t.date, &t.lagged, &t.mean_first, &t.mean_buckets, &t.variance_first,
+                                        &t.variance_buckets})
+                x->resize(m);
+            t.average_variance.resize(m);
+            for (std::vector<int> *x : {&t.degree, &t.term_first, &t.terms})
+                x->resize(buckets);
+            for (std::vector<Real> *x : {&t.edge, &t.center, &t.scale})
+                x->resize(buckets);
+            t.power.resize(terms);
+            t.beta.resize(terms);
+            return t;
+        }
+
+        MarginTables fit_margins(const ExposureGpuRequest &req, const NettingSetGpuRequest &netting)
+        {
+            const MarginFitRequest &fit = *netting.margin_fit;
+            const std::vector<int> &date = netting.plan.reporting;
+            std::vector<int> lagged;
+            int longest_from_today = -1;
+            for (std::size_t r = 0; r < date.size(); ++r)
+            {
+                lagged.push_back(netting.plan.lagged[static_cast<std::size_t>(date[r])]);
+                if (lagged.back() < 0)
+                    longest_from_today = static_cast<int>(r);
+            }
+            const std::size_t m = date.size(), K = netting.trades.size(),
+                              subsets = 1 + (netting.contributions ? 2 * K : 0);
+            const BucketPlan plan = bucket_plan(static_cast<std::size_t>(req.paths), 1, fit.regression);
+            FittedMargins fits;
+            fits.dates.resize(subsets * m);
+            fits.today_squares.assign(subsets, 0.0);
+            fits.discount.assign(m, 0.0);
+            share_blocks(req.devices, m,
+                         [&](int device, uint64_t first, uint64_t last)
+                         { fit_margin_dates(device, req, netting, date, lagged, longest_from_today, plan,
+                                            static_cast<std::size_t>(first), static_cast<std::size_t>(last), fits); });
+
+            MarginTables out;
+            InitialMarginTable &t = out.table;
+            t.quantile = fit.quantile;
+            const Real N = static_cast<Real>(req.paths);
+            const auto raw_today = [&](std::size_t s)
+            {
+                if (longest_from_today < 0)
+                    return 0.0;
+                const Time length = fit.times[static_cast<std::size_t>(date[static_cast<std::size_t>(longest_from_today)])];
+                return fit.quantile * std::sqrt(fits.today_squares[s] / N * fit.margin_period_of_risk / length);
+            };
+            const Real today = raw_today(0);
+            const bool anchored = fit.im_today.has_value();
+            if (anchored)
+            {
+                if (!(today > 0.0))
+                    throw InvalidInput("initial margin: the model's margin today is zero, it cannot be "
+                                       "scaled to the given amount");
+                t.scaling = *fit.im_today / today;
+                t.scaling_posted = fit.im_today_posted ? *fit.im_today_posted / today : t.scaling;
+            }
+            t.today = t.scaling * today;
+            t.today_posted = t.scaling_posted * today;
+            for (std::size_t s = 0; s < subsets; ++s)
+            {
+                out.today.push_back(t.scaling * raw_today(s));
+                for (std::size_t r = 0; r < m; ++r)
+                {
+                    const DateFit &f = fits.dates[s * m + r];
+                    t.date.push_back(date[r]);
+                    t.lagged.push_back(lagged[r]);
+                    t.average_variance.push_back(f.average);
+                    t.mean_first.push_back(static_cast<int>(t.edge.size()));
+                    t.mean_buckets.push_back(static_cast<int>(f.mean.size()));
+                    append_polynomials(t, f, f.mean);
+                    if (s == 0)
+                        for (std::size_t b = 0; b < f.noise_mean.size(); ++b)
+                        {
+                            out.noise_mean.insert(out.noise_mean.end(), f.noise_mean[b].begin(), f.noise_mean[b].end());
+                            out.noise_variance.insert(out.noise_variance.end(), f.noise_variance[b].begin(),
+                                                      f.noise_variance[b].end());
+                        }
+                    t.variance_first.push_back(static_cast<int>(t.edge.size()));
+                    t.variance_buckets.push_back(static_cast<int>(f.variance.size()));
+                    append_polynomials(t, f, f.variance);
+                    if (s == 0)
+                    {
+                        // Beside the variance's coefficients: not read.
+                        out.noise_mean.resize(t.beta.size(), 0.0);
+                        out.noise_variance.resize(t.beta.size(), 0.0);
+                    }
+                }
+            }
+            if (!fit.simm)
+            {
+                for (std::size_t r = 0; r < m; ++r)
+                {
+                    const DateFit &f = fits.dates[r];
+                    // As DynamicInitialMargin::influence_at().
+                    const bool from_today = lagged[r] < 0;
+                    out.noise_average.push_back(f.noise_average);
+                    out.expected.push_back(from_today ? today * fits.discount[r] / N : f.expected / N);
+                    out.on_today.push_back(from_today ? (anchored ? 0.0 : 1.0) : (anchored ? -1.0 : 0.0));
+                }
+                out.today_average = fits.today_squares[0] / N;
+                out.today_date = longest_from_today < 0 ? -1 : date[static_cast<std::size_t>(longest_from_today)];
+            }
+            return out;
         }
 
         // ── Wrong-way risk: a(t) solved on the device (#281, end of G8) ────
@@ -1886,8 +2732,25 @@ namespace quantModeling::gpu
             throw InvalidInput("exposure on GPU: margins and weights need one value per reporting date");
         const std::size_t K = netting.trades.size();
         const bool margined = !netting.initial_margin_received.empty() || !netting.initial_margin_posted.empty();
-        const bool dynamic_margin = netting.dynamic_margin;
-        if (dynamic_margin)
+        const bool fitted_margin = netting.margin_fit.has_value();
+        const bool dynamic_margin = netting.dynamic_margin || fitted_margin;
+        if (fitted_margin)
+        {
+            const MarginFitRequest &fit = *netting.margin_fit;
+            if (!netting.collateralised || margined || netting.dynamic_margin)
+                throw InvalidInput("exposure on GPU: an initial margin fitted on the paths needs the collateral "
+                                   "and replaces the margin profiles and the margin model");
+            if (fit.times.size() != n || fit.trade_values_today.size() != K || !(fit.margin_period_of_risk > 0.0))
+                throw InvalidInput("exposure on GPU: fitting the initial margin needs the grid's times, the "
+                                   "margin period of risk and each trade's value today");
+            if (fit.simm && (fit.simm_maturities == nullptr || fit.simm_maturities->times.size() != n ||
+                             K != req.program->trades.size()))
+                throw InvalidInput("exposure on GPU: SIMM needs the bonds' maturities, on the program's grid, and "
+                                   "is that of all the trades");
+            if (!per_reporting_date(netting.margin_weights))
+                throw InvalidInput("exposure on GPU: margin weights need one value per reporting date");
+        }
+        if (netting.dynamic_margin)
         {
             const InitialMarginTable &t = netting.margin_model;
             if (!netting.collateralised || margined)
@@ -1902,7 +2765,7 @@ namespace quantModeling::gpu
             if (!per_reporting_date(netting.margin_weights))
                 throw InvalidInput("exposure on GPU: margin weights need one value per reporting date");
         }
-        if ((netting.contributions || netting.euler) && (margined || dynamic_margin))
+        if ((netting.contributions || netting.euler) && (margined || netting.dynamic_margin))
             throw InvalidInput("exposure on GPU: the trades' contributions under initial margin need each "
                                "subset's own margin model; use the cube");
         if (netting.euler && netting.collateralised)
@@ -1972,6 +2835,11 @@ namespace quantModeling::gpu
         const std::vector<BatchPiece> pieces = batch_pieces(N, netting.batches);
         const std::size_t batch_rows = m + (capital ? 1 : 0);
         std::vector<Real> piece_sums(pieces.size() * batch_rows);
+
+        // The initial margin of the netting set and of each subset, fitted on
+        // all the paths before the launch that reduces them.
+        const MarginTables margins = fitted_margin ? fit_margins(req, netting) : MarginTables{};
+        const bool simm = fitted_margin && netting.margin_fit->simm;
 
         // Wrong-way risk: a(t) of the netting set and of each subset, solved
         // on all the paths before the launch that reduces them.
@@ -2049,7 +2917,7 @@ namespace quantModeling::gpu
                 funding_positive_weights(netting.funding_positive_weights),
                 funding_negative_weights(netting.funding_negative_weights),
                 collateral_weights(netting.collateral_weights), margin_weights(netting.margin_weights);
-            const InitialMarginTable &mt = netting.margin_model;
+            const InitialMarginTable &mt = fitted_margin ? margins.table : netting.margin_model;
             const DeviceArray<int> m_lagged(mt.lagged), m_mean_first(mt.mean_first), m_mean_buckets(mt.mean_buckets),
                 m_variance_first(mt.variance_first), m_variance_buckets(mt.variance_buckets), m_degree(mt.degree),
                 m_term_first(mt.term_first), m_terms(mt.terms), m_power(mt.power);
@@ -2065,7 +2933,7 @@ namespace quantModeling::gpu
             ns.trades = trades.get();
             ns.n_trades = static_cast<int>(netting.trades.size());
             ns.collateralised = netting.collateralised;
-            ns.flows = netting.collateralised && plan.needs_cashflows();
+            ns.flows = netting.collateralised && (plan.needs_cashflows() || fitted_margin);
             ns.im_received = im_received.get();
             ns.im_posted = im_posted.get();
             ns.positive_weights = positive_weights.get();
@@ -2087,6 +2955,25 @@ namespace quantModeling::gpu
                          m_power.get(),    m_beta.get(),       mt.today,             mt.scaling,
                          mt.quantile,      mt.today_posted,    mt.scaling_posted};
             ns.margin_weights = margin_weights.get();
+            const DeviceArray<Real> m_today(margins.today), n_mean(simm ? std::vector<Real>{} : margins.noise_mean),
+                n_variance(simm ? std::vector<Real>{} : margins.noise_variance), n_average(margins.noise_average),
+                n_expected(margins.expected), n_on_today(margins.on_today);
+            ns.subset_margin_today = m_today.get();
+            ns.noise_mean = n_mean.get();
+            ns.noise_variance = n_variance.get();
+            ns.noise_average = n_average.get();
+            ns.noise_expected = n_expected.get();
+            ns.noise_on_today = n_on_today.get();
+            ns.noise_today_average = margins.today_average;
+            ns.noise_today_date = margins.today_date;
+            ns.value_today = 0.0;
+            if (fitted_margin)
+                for (const Real v : netting.margin_fit->trade_values_today)
+                    ns.value_today += v;
+            const std::vector<Time> none;
+            const xva::SimmMaturities *const maturities = simm ? netting.margin_fit->simm_maturities : nullptr;
+            const DeviceArray<Time> times(simm ? maturities->times : none), exp_to(simm ? maturities->exps : none),
+                accrued_to(simm ? maturities->accrued : none), option_bond_to(simm ? maturities->option_bonds : none);
             const DeviceArray<Real> ww_scale(tables.scale), ww_top(tables.top),
                 ww_market(wrong_way && netting.wrong_way_b == 0.0 ? netting.survival_target : std::vector<Real>{}),
                 ww_positive_weights(netting.wrong_way_positive_weights),
@@ -2133,12 +3020,19 @@ namespace quantModeling::gpu
             const std::size_t scratch_cells =
                 4 * n + (per_trade ? m : 0) + trade_cells + survival_cells + capital_options;
             const std::size_t bytes_per_path =
-                (scratch_cells + m * (1 + (dynamic_margin ? 1 : 0) + (capital ? 1 : 0)) + sums) * sizeof(Real);
+                (scratch_cells + m * (1 + (dynamic_margin ? 1 : 0) + (capital ? 1 : 0)) + sums +
+                 (fitted_margin ? 2 * m + 1 : 0) + (simm ? 2 * n : 0)) *
+                    sizeof(Real) +
+                (simm ? K * sizeof(int) : 0);
             const uint64_t per_launch =
                 blocks_per_launch(device, bytes_per_path, last - first, req.max_blocks_per_launch);
             const std::size_t rows = static_cast<std::size_t>(per_launch) * L::kUnitsPerBlock;
             const DeviceArray<Real> scratch(rows * scratch_cells), discounted(rows * m), weighted(rows * sums),
-                discounted_margin(dynamic_margin ? rows * m : 0), discounted_ead(capital ? rows * m : 0);
+                discounted_margin(dynamic_margin ? rows * m : 0), discounted_ead(capital ? rows * m : 0),
+                linear_margin(fitted_margin ? rows * (2 * m + 1) : 0), simm_margin(simm ? 2 * rows * n : 0);
+            const DeviceArray<int> simm_exercised(simm ? K * rows : 0);
+            ns.linear_margin = linear_margin.get();
+            ns.simm = simm_margin.get();
             ns.discounted_margin = discounted_margin.get();
             ns.discounted_ead = discounted_ead.get();
             const DeviceArray<BatchPiece> device_pieces(pieces);
@@ -2154,6 +3048,7 @@ namespace quantModeling::gpu
             ns.capital_at_exercise = trades_base + rows * (trade_cells + survival_cells);
             const ReduceUnit unit{discounted.get(), weighted.get(), m,       rows,
                                   1 + subsets,     shares,         running, discounted_margin.get(),
+                                  linear_margin.get(),
                                   ww_pairs,        discounted_ead.get(),
                                   unilateral ? weighted.get() + unilateral_sum * rows : nullptr};
             // (the wrong-way pairs come last, after the margin's segments)
@@ -2162,6 +3057,19 @@ namespace quantModeling::gpu
                 const uint64_t launch_blocks = std::min(per_launch, last - b);
                 const uint64_t first_path = b * L::kUnitsPerBlock;
                 const uint64_t count = std::min(N, (b + launch_blocks) * L::kUnitsPerBlock) - first_path;
+                if (simm)
+                {
+                    state_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(dynamics.view(), static_cast<int>(n), req.seed,
+                                                                          first_path, static_cast<uint32_t>(count),
+                                                                          rows, scratch.get());
+                    detail::check(cudaGetLastError(), "kernel launch");
+                    ns.simm_offset = static_cast<std::size_t>(count) * n;
+                    simm_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
+                        program.view(), {times.get(), exp_to.get(), accrued_to.get(), option_bond_to.get()},
+                        netting.margin_fit->simm_table, static_cast<uint32_t>(count), rows, scratch.get(),
+                        simm_exercised.get(), simm_margin.get(), ns.simm_offset);
+                    detail::check(cudaGetLastError(), "kernel launch");
+                }
                 netting_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(program.view(), dynamics.view(), ns,
                                                                         req.seed, first_path,
                                                                         static_cast<uint32_t>(count), rows, scratch.get(),
@@ -2289,6 +3197,8 @@ namespace quantModeling::gpu
             for (std::size_t r = 0; r < m; ++r)
                 out.margin_dates.push_back(fold(first + r));
             out.margin = fold(first + m);
+            if (fitted_margin)
+                out.margin_model = netting_set_table(margins.table, m);
         }
         if (wrong_way)
         {

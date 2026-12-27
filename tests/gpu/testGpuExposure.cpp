@@ -789,7 +789,10 @@ namespace quantModeling
         const HullWhiteCurveModel m = book::model();
         HullWhiteExposureEngine engine(m);
         const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
-        for (const book::ReportCase &c : book::report_cases(trades))
+        std::vector<book::ReportCase> cases = book::report_cases(trades);
+        for (const book::ReportCase &c : book::margin_report_cases(trades))
+            cases.push_back(c);
+        for (const book::ReportCase &c : cases)
         {
             SCOPED_TRACE(c.name);
             ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
