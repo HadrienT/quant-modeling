@@ -53,9 +53,13 @@ def warm_once(today: date) -> List[Tuple[str, float, str]]:
                     ticker, rate, today, _library_horizon() if chain_iv else None
                 )
                 sv = stochastic_vol.calibrate(market)
-                done.append(
-                    (ticker, market.rate, f"ready for {sv.snapshot.isoformat()}")
-                )
+                outcome = f"ready for {sv.snapshot.isoformat()}"
+                try:
+                    stochastic_vol.refuse_clamped_leverage(sv)
+                except stochastic_vol.CalibrationRefused as exc:
+                    # Stored all the same: Heston prices on it.
+                    outcome += f", refused under slv: {exc}"
+                done.append((ticker, market.rate, outcome))
             except (
                 market_snapshot.MarketDataUnavailable,
                 stochastic_vol.CalibrationUnavailable,

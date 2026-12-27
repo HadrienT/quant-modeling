@@ -4,7 +4,9 @@ a target there is the fit's own invention."""
 
 import dataclasses
 import math
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -186,6 +188,86 @@ def test_the_leverage_is_calibrated_by_the_fokker_planck_pde(monkeypatch):
     assert fit.leverage_clamped_share == 0.5  # the two points on the cap
     req = SimpleNamespace(steps_per_year=None)
     assert pricing_service._steps_per_year(req, "slv") == sv.SLV_STEPS_PER_YEAR
+
+
+# -- A leverage that does not reprice the surface is refused (issue #881) -----
+
+
+def _clamped(mass: float) -> sv.StochasticVol:
+    return sv.StochasticVol(
+        ticker="TEST",
+        snapshot=date(2026, 10, 2),
+        heston=dict(v0=0.04, kappa=4.0, theta=0.05, xi=2.4, rho=-0.7),
+        iv_rmse=0.005,
+        iv_worst=0.01,
+        n_quotes=40,
+        n_maturities=5,
+        feller=False,
+        leverage_flat=(1.0,) * 4,
+        leverage_K_grid=(50.0, 150.0),
+        leverage_T_grid=(0.0, 2.0),
+        leverage_min=1.0,
+        leverage_max=5.0,
+        leverage_clamped_share=0.1,
+        leverage_clamped_mass=mass,
+        leverage_method="fokker_planck_pde",
+        leverage_steps_per_year=200,
+        seconds=0.0,
+    )
+
+
+def test_a_leverage_held_at_its_cap_is_refused_for_slv_and_not_for_heston(monkeypatch):
+    monkeypatch.setattr(sv, "calibrate", lambda market: _clamped(0.0154))
+    assert sv.calibrate(_market()).heston["xi"] == 2.4
+    with pytest.raises(sv.CalibrationRefused) as refused:
+        sv.calibrate_slv(_market())
+    message = str(refused.value)
+    assert "1.5% of the probability mass" in message and "0.5% accepted" in message
+    assert "vol of vol" in message and "local_vol" in message
+
+
+def test_the_clamped_mass_limit_itself_is_accepted(monkeypatch):
+    fit = _clamped(sv.MAX_CLAMPED_MASS)
+    monkeypatch.setattr(sv, "calibrate", lambda market: fit)
+    assert sv.calibrate_slv(_market()) is fit
+
+
+def test_the_limit_separates_the_leverages_that_reprice_the_surface():
+    """SPY 2026-12-04 with the vol of vol raised, the table of #881: up to 2.2
+    the three-year at-the-money put stays 3 bp of vol from the surface, at 2.4
+    it is 73 away. The limit is between the two."""
+    root = Path(__file__).resolve().parents[2]
+    raw = {}
+    for line in (
+        (root / "benchmarks/data/slv_spy_2026-12-04.txt").read_text().splitlines()
+    ):
+        key, _, rest = line.partition(" ")
+        if key not in ("#", "ticker", "snapshot", "slice"):
+            raw[key] = [float(x) for x in rest.split()]
+    heston = dict(zip(sv.HESTON_KEYS, raw["heston"]))
+
+    def mass(xi):
+        return sv.qm.calibrate_slv_leverage_pde(
+            raw["spot"][0],
+            raw["rate"][0],
+            raw["dividend"][0],
+            {**heston, "xi": xi},
+            raw["K_grid"],
+            raw["T_grid"],
+            raw["sigma_loc"],
+            forward_times=raw["curve_times"],
+            forwards=raw["curve_forwards"],
+            forward_dfs=raw["curve_dfs"],
+            # Production's grid: the mass at the cap depends on it.
+            steps_per_year=sv.SLV_PDE_STEPS_PER_YEAR,
+            x_intervals=sv.SLV_PDE_X_INTERVALS,
+            x_concentration=sv.SLV_PDE_X_CONCENTRATION,
+            corrector_iterations=sv.SLV_PDE_CORRECTOR_ITERATIONS,
+        )["clamped_mass"]
+
+    with ThreadPoolExecutor(2) as pool:
+        reprices, does_not = pool.map(mass, (2.2, 2.4))
+    assert reprices <= sv.MAX_CLAMPED_MASS < does_not
 
 
 def test_the_kept_spot_nodes_are_the_coarser_grids():

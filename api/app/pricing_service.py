@@ -2367,7 +2367,11 @@ def price_script(
     if choice["model"] in ("heston", "slv"):
         try:
             with phase("calibration"):
-                sv = stochastic_vol.calibrate(market)
+                sv = (
+                    stochastic_vol.calibrate_slv(market)
+                    if choice["model"] == "slv"
+                    else stochastic_vol.calibrate(market)
+                )
         except stochastic_vol.CalibrationUnavailable as exc:
             if req.model != "auto":
                 raise ValueError(

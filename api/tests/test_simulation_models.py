@@ -3,6 +3,7 @@ their calibration on a stored surface (never a live source). The native
 module simulates and calibrates for real; the database is a synthetic
 surface."""
 
+import dataclasses
 import math
 
 import pytest
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 from app import market_snapshot, stochastic_vol
 from app.routers import simulation
 from app.schemas import (
+    DistributionRequest,
     ModelPathRequest,
     SimulationCalibrateRequest,
     SimulationModel,
@@ -40,6 +42,35 @@ def test_every_surface_model_simulates_from_a_ticker(store, model):
     # the risk-neutral mean stays near the forward (200 paths: loose)
     mean = sum(p[-1] for p in out.paths) / 200
     assert mean == pytest.approx(100 * math.exp(0.05), rel=0.1)
+
+
+def test_slv_paths_are_refused_when_the_leverage_misses_the_surface(store, monkeypatch):
+    """Issue #881: every SLV route refuses, Heston on the same fit does not."""
+    real = stochastic_vol._calibrate
+    monkeypatch.setattr(
+        stochastic_vol,
+        "_calibrate",
+        lambda m: dataclasses.replace(real(m), leverage_clamped_mass=0.02),
+    )
+
+    def routes(model):
+        common = dict(model=model, ticker="TEST", ttm=1.0)
+        return (
+            lambda: simulation._simulate_model(
+                ModelPathRequest(**common, n_steps=4, n_paths=10)
+            ),
+            lambda: simulation._calibrate_surface_model(
+                SimulationCalibrateRequest(**common)
+            ),
+            lambda: simulation._distribution_inputs(DistributionRequest(**common)),
+        )
+
+    for call in routes("slv"):
+        with pytest.raises(HTTPException, match="probability mass") as refused:
+            call()
+        assert refused.value.status_code == 422
+    for call in routes("heston"):
+        call()
 
 
 def test_heston_runs_on_typed_parameters_without_a_ticker():

@@ -154,6 +154,17 @@ HESTON_KEYS = ("v0", "kappa", "theta", "xi", "rho")
 MAX_IV_RMSE = 0.04
 
 
+#: Largest share of the probability mass held at the leverage's floor or cap
+#: that is priced on (issue #881). There L is not sigma_loc / sqrt(E[v|S]) but
+#: the bound, so the model no longer gives the surface's vanillas back.
+#: Measured on SPY 2026-12-04 with the vol of vol raised and the rest as
+#: fitted, the three-year at-the-money put on the calibrated leverage: 3 bp of
+#: vol off at most with 0.4 % of the mass there, 16 to 20 bp with 0.9 %, 73 bp
+#: with 1.5 to 1.8 %, 200 bp with 3.1 %. The mass is that of the calibration's
+#: own grid: a coarser one holds far more of it at the cap.
+MAX_CLAMPED_MASS = 0.005
+
+
 class CalibrationUnavailable(RuntimeError):
     """The surface does not support a stochastic-vol calibration."""
 
@@ -338,6 +349,24 @@ def _refuse_poor_fit(
         f"not reprice it: implied-vol RMSE of {iv_rmse * 100:.1f} vol points "
         f"(worst point {iv_worst * 100:.1f}) over {n_quotes} points on "
         f"{n_maturities} maturities, above the {MAX_IV_RMSE * 100:g} accepted"
+    )
+
+
+def refuse_clamped_leverage(sv: StochasticVol) -> None:
+    """Raise when too much of the distribution sits where the leverage is held
+    at its floor or cap (MAX_CLAMPED_MASS). The Heston fit under it stands, so
+    `calibrate` does not call this: only what prices on the leverage does,
+    through `calibrate_slv`."""
+    if sv.leverage_clamped_mass <= MAX_CLAMPED_MASS:
+        return
+    raise CalibrationRefused(
+        f"the stochastic-local-vol leverage of the {sv.ticker} surface of "
+        f"{sv.snapshot.isoformat()} is held at its floor or cap on "
+        f"{sv.leverage_clamped_mass:.1%} of the probability mass, above the "
+        f"{MAX_CLAMPED_MASS:.1%} accepted: the model no longer gives the "
+        f"surface's vanillas back (vol of vol fitted at "
+        f"{sv.heston['xi']:.2f}). A lower vol of vol would need less leverage; "
+        "local_vol reprices the surface without one"
     )
 
 
@@ -552,10 +581,19 @@ def calibrate(market: LocalVolMarket) -> StochasticVol:
     return result
 
 
+def calibrate_slv(market: LocalVolMarket) -> StochasticVol:
+    """`calibrate`, for a price or paths under SLV: refused when the leverage
+    does not reprice the surface (refuse_clamped_leverage)."""
+    result = calibrate(market)
+    refuse_clamped_leverage(result)
+    return result
+
+
 __all__ = [
     "CalibrationRefused",
     "CalibrationUnavailable",
     "HESTON_KEYS",
+    "MAX_CLAMPED_MASS",
     "MAX_IV_RMSE",
     "MIN_TTM",
     "SLV_PDE_STEPS_PER_YEAR",
@@ -563,10 +601,12 @@ __all__ = [
     "StochasticVol",
     "Z_POINTS",
     "calibrate",
+    "calibrate_slv",
     "fit_horizon",
     "forward_horizon",
     "heston_targets",
     "horizon_warning",
+    "refuse_clamped_leverage",
     "slices_past_horizon",
     "remembered_rates",
     "store_key",

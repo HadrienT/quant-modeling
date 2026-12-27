@@ -3,6 +3,7 @@ chosen, announced and recorded, and the stochastic-vol calibration it may
 need is run once per snapshot. The real native module prices and calibrates;
 only the database is replaced, by a synthetic market surface."""
 
+import dataclasses
 import math
 from datetime import date
 
@@ -135,6 +136,29 @@ def test_auto_falls_back_to_local_vol_when_the_calibration_fails(store, monkeypa
         "stochastic_unavailable",
     )
     assert "stochastic_calibration_failed" in {w.code for w in resp.warnings}
+
+
+def _clamp_the_leverage(monkeypatch, mass: float) -> None:
+    real = stochastic_vol._calibrate  # the store fixture's
+    monkeypatch.setattr(
+        stochastic_vol,
+        "_calibrate",
+        lambda m: dataclasses.replace(real(m), leverage_clamped_mass=mass),
+    )
+
+
+def test_slv_is_refused_when_its_leverage_misses_the_surface(store, monkeypatch):
+    # issue #881: 'slv' is an error, 'auto' takes local vol and says why,
+    # 'heston' does not read the leverage and prices.
+    _clamp_the_leverage(monkeypatch, 0.02)
+    with pytest.raises(ValueError, match="2.0% of the probability mass"):
+        pricing_service.price_script(_req(BARRIER, ticker="TEST", model="slv"))
+    resp = pricing_service.price_script(_req(BARRIER, ticker="TEST"))
+    assert resp.model_choice.model == "local_vol"
+    (w,) = [w for w in resp.warnings if w.code == "stochastic_calibration_failed"]
+    assert "probability mass" in w.message and "local_vol" in w.message
+    heston = pricing_service.price_script(_req(BARRIER, ticker="TEST", model="heston"))
+    assert heston.model_choice.model == "heston"
 
 
 def test_a_hand_picked_slv_that_cannot_calibrate_is_an_input_error(store, monkeypatch):
