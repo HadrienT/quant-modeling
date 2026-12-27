@@ -67,9 +67,24 @@ namespace quantModeling
         /// computed on its own band (VolSurfaceSliceReport::band, WP 26
         /// §9.3); a display grid built from `slices` should leave out what
         /// lies outside the bands of the two slices it interpolates.
+        ///
+        /// Under eSSVI the grid goes further down than the bands, to
+        /// essvi_grid_k_min: k_min and K_grid.size() are then the extended
+        /// grid's, which is what the superbucket rebuilds it from.
         Real k_min = 0.0;
         Real k_max = 0.0;
+        /// The low end of that union of bands, before eSSVI's extension: what
+        /// a display of the quoted surface starts at. k_min under SVI.
+        Real quoted_k_min = 0.0;
     };
+
+    /// How far down in log-moneyness the local-vol grid goes under eSSVI:
+    /// about 30 % of the spot (#880). The strikes stopped at the lowest quoted
+    /// one, 60 % of the spot at best, and GridLocalVol is flat below: the
+    /// paths that end under an autocall's 60 % protection then diffused at a
+    /// local vol lower than the surface's, and SPY's three-year 60 % put came
+    /// out 43 bp of implied vol under the surface it was built from.
+    inline constexpr Real kESSVIGridKMin = -1.3;
 
     /// What the local-vol grid is built from (#381).
     enum class SurfaceModel
@@ -152,6 +167,13 @@ namespace quantModeling
      * curvature that is a small effect at T=1 becomes a large one at T=1/52
      * -- and one range for every maturity, the intersection of the slices',
      * let the narrowest short slice cap the long ones (WP 26 §9.3).
+     *
+     * Under eSSVI there is no band, the wings being arbitrage-free, and the
+     * strikes are carried below the lowest quoted one, down to
+     * essvi_grid_k_min, at the same spacing: the n_strikes nodes asked for
+     * stay where they were and the grid returned has more. It is never
+     * carried further below the lowest quoted strike than the quoted range is
+     * wide, and nothing is added when essvi_grid_k_min is not below it.
      */
     VolSurfacePipelineResult calibrate_vol_surface(
         std::vector<RawOptionQuote> raw_quotes, Real spot, Real rate, Real dividend,
@@ -164,7 +186,8 @@ namespace quantModeling
         const SurfaceSliceSelection &selection = {},
         SurfaceModel surface_model = SurfaceModel::SVI,
         const ESSVICalibrationSettings &essvi = {},
-        const ForwardCurve *forwards = nullptr);
+        const ForwardCurve *forwards = nullptr,
+        Real essvi_grid_k_min = kESSVIGridKMin);
 
 } // namespace quantModeling
 

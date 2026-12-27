@@ -1937,16 +1937,53 @@ def _resolved_model(req, script: str, fields: dict, start_today: bool) -> str:
     """The model a library product is priced under: the request's, or what
     'auto' picks for its script on its market (price_script's choice, the
     stored market cached)."""
-    return _resolved_choice(req, script, fields, start_today)["model"]
+    return _resolved_choice(req, script, fields, start_today)[0]["model"]
 
 
-def _resolved_choice(req, script: str, fields: dict, start_today: bool) -> Dict:
-    """_resolved_model with the reason: 'auto''s recommendation (model, code,
-    reason), or the request's model chosen by hand."""
+def _stochastic_vol_of(model: str, market):
+    """The calibration `model` ('heston' or 'slv') prices on, cached. Raises
+    CalibrationUnavailable; under SLV also when the leverage does not reprice
+    the surface (issue #881)."""
+    from . import stochastic_vol
+
+    if model == "slv":
+        return stochastic_vol.calibrate_slv(market)
+    return stochastic_vol.calibrate(market)
+
+
+def _auto_choice(req: ScriptRequest, valuation_date, market, start_today: bool):
+    """What 'auto' prices `req` under, its stochastic-vol calibration (None
+    without one) and the warnings: when the model recommended cannot be
+    calibrated, the best one still available, and a warning that says so."""
+    from . import stochastic_vol
+
+    choice = _recommend(req, valuation_date, market, True, start_today)
+    sv, warnings = None, []
+    if choice["model"] in ("heston", "slv"):
+        try:
+            with phase("calibration"):
+                sv = _stochastic_vol_of(choice["model"], market)
+        except stochastic_vol.CalibrationUnavailable as exc:
+            choice = _recommend(req, valuation_date, market, False, start_today)
+            warnings.append(
+                {
+                    "code": "stochastic_calibration_failed",
+                    "severity": "warning",
+                    "message": f"Stochastic-vol calibration failed ({exc}); "
+                    f"priced under {choice['model']} instead.",
+                }
+            )
+    return {"requested": "auto", **choice}, sv, warnings
+
+
+def _resolved_choice(req, script: str, fields: dict, start_today: bool):
+    """_resolved_model with the reason, and the warnings of the choice:
+    'auto''s model once calibrated (_auto_choice), or the request's model
+    chosen by hand."""
     from . import market_snapshot
 
     if req.model != "auto":
-        return _user_choice(req.model)
+        return _user_choice(req.model), []
     probe = ScriptRequest(script=script, **fields)
     market, valuation_date = None, probe.valuation_date
     if probe.ticker:
@@ -1957,10 +1994,8 @@ def _resolved_choice(req, script: str, fields: dict, start_today: bool) -> Dict:
             _market_horizon(probe, start_today),
         )
         valuation_date = market.valuation_date
-    return {
-        "requested": "auto",
-        **_recommend(probe, valuation_date, market, True, start_today),
-    }
+    choice, _, warnings = _auto_choice(probe, valuation_date, market, start_today)
+    return choice, warnings
 
 
 def _with_greeks_of(priced: PricingResponse, risks: PricingResponse, note: str):
@@ -2065,7 +2100,7 @@ def _price_parts(req, template, script: str, parts, fields: dict) -> PricingResp
     independent)."""
     from . import product_templates
 
-    choice = _resolved_choice(req, script, fields, True)
+    choice, warnings = _resolved_choice(req, script, fields, True)
     model = choice["model"]
     runs = []
     for k, (sign, part) in enumerate(parts):
@@ -2098,7 +2133,12 @@ def _price_parts(req, template, script: str, parts, fields: dict) -> PricingResp
         )
         for sign, part, r in runs
     ]
-    return _signed_sum(runs, choice if req.model == "auto" else None)
+    summed = _signed_sum(runs, choice if req.model == "auto" else None)
+    # The parts ran under a model already chosen: a fallback of 'auto' is only
+    # known here.
+    return summed.model_copy(
+        update={"warnings": [ModelWarning(**w) for w in warnings] + summed.warnings}
+    )
 
 
 #: Risks a closed-form part under Heston does not depend on: the jumps of
@@ -2424,38 +2464,20 @@ def price_script(
         valuation_date = market.valuation_date
         market_warnings = list(market.warnings)
 
-    model = req.model
-    if model == "auto":
-        choice = {
-            "requested": "auto",
-            **_recommend(req, valuation_date, market, True, start_today),
-        }
-    else:
-        choice = _user_choice(model)
-
     sv = None
-    if choice["model"] in ("heston", "slv"):
-        try:
-            with phase("calibration"):
-                sv = stochastic_vol.calibrate(market)
-        except stochastic_vol.CalibrationUnavailable as exc:
-            if req.model != "auto":
+    if req.model == "auto":
+        choice, sv, failed = _auto_choice(req, valuation_date, market, start_today)
+        market_warnings += failed
+    else:
+        choice = _user_choice(req.model)
+        if req.model in ("heston", "slv"):
+            try:
+                with phase("calibration"):
+                    sv = _stochastic_vol_of(req.model, market)
+            except stochastic_vol.CalibrationUnavailable as exc:
                 raise ValueError(
                     f"model='{req.model}' cannot be calibrated: {exc}"
                 ) from exc
-            # 'auto' falls back to the best model still available, and says so.
-            choice = {
-                "requested": "auto",
-                **_recommend(req, valuation_date, market, False, start_today),
-            }
-            market_warnings.append(
-                {
-                    "code": "stochastic_calibration_failed",
-                    "severity": "warning",
-                    "message": f"Stochastic-vol calibration failed ({exc}); "
-                    f"priced under {choice['model']} instead.",
-                }
-            )
     model = choice["model"]
     rv = None
     if model == "rough_bergomi":

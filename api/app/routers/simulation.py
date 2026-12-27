@@ -113,8 +113,10 @@ def _market(ticker: str, rate: float):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _stochastic(market):
+def _stochastic(market, model: str):
     try:
+        if model == "slv":  # refused when its leverage misses the surface
+            return stochastic_vol.calibrate_slv(market)
         return stochastic_vol.calibrate(market)
     except stochastic_vol.CalibrationUnavailable as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -141,7 +143,7 @@ def _calibrate_surface_model(
         ),
     )
     if req.model != SimulationModel.local_vol:
-        sv = _stochastic(m)
+        sv = _stochastic(m, req.model.value)
         out["heston"] = HestonFit(
             **sv.heston,
             iv_rmse=sv.iv_rmse,
@@ -184,7 +186,7 @@ def _simulate_model(req: ModelPathRequest) -> SimulationPathsResponse:
         if req.model == "local_vol":
             kw.update(K_grid=m.K_grid, T_grid=m.T_grid, sigma_loc_flat=m.sigma_loc_flat)
         else:
-            sv = _stochastic(m)
+            sv = _stochastic(m, req.model)
             kw.update(heston=req.heston.model_dump() if req.heston else sv.heston)
             if req.model == "slv":
                 # The leverage was calibrated with the calibrated Heston
@@ -370,7 +372,7 @@ def _distribution_inputs(req: DistributionRequest):
         ):
             kw.update(heston=req.heston.model_dump())
         if m is not None and (req.heston is None or req.model == SimulationModel.slv):
-            sv = _stochastic(m)
+            sv = _stochastic(m, req.model.value)
             kw.update(heston=sv.heston)
             if req.model == SimulationModel.slv:
                 # The leverage was calibrated with the calibrated Heston
