@@ -975,6 +975,36 @@ namespace quantModeling
         EXPECT_THROW(engine.simulate_netting_set(settings(500, ComputeDevice::Gpu), {}), InvalidInput);
     }
 
+    // #903: without its only trade the set still owes its exposure to the
+    // independent amount the bank posted. The CPU takes it off the
+    // incremental CVA as the device does.
+    TEST_F(GpuExposureTest, TheOnlyTradeOfASetUnderAPostedIndependentAmountIsTheCpus)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        fill(engine, m);
+        const std::size_t paths = 2048 + 999;
+        for (const Real b : {0.0, 2e-6})
+        {
+            NettingSetRequest r = request(true);
+            r.trades = {0};
+            r.csa->independent_amount = -5e4;
+            r.contributions = true;
+            if (b != 0.0)
+                r.wrong_way = wrong_way(b);
+            const NettingSetExposure cpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Cpu), r);
+            const NettingSetExposure gpu = engine.simulate_netting_set(settings(paths, ComputeDevice::Gpu), r);
+            ASSERT_EQ(gpu.device, "gpu") << gpu.device_note;
+            ASSERT_EQ(gpu.contributions.size(), 1u);
+            const TradeContribution &g = gpu.contributions[0], &e = cpu.contributions[0];
+            const Real scale = std::abs(e.standalone_cva), rel = test_support::kCpuGpuPriceRel;
+            EXPECT_NEAR(g.standalone_cva, e.standalone_cva, rel * scale) << "b = " << b;
+            EXPECT_NEAR(g.incremental_cva, e.incremental_cva, rel * scale) << "b = " << b;
+            EXPECT_NEAR(g.incremental_cva_error, e.incremental_cva_error, rel * scale) << "b = " << b;
+            EXPECT_GT(e.incremental_cva - e.standalone_cva, 1e-3 * scale) << "b = " << b;
+        }
+    }
+
     // #281, end of lot G8: wrong-way risk reduced on the device. a(t) is
     // solved there on all the paths (Newton inside the CPU's bisection
     // bracket), then the netting set's launch steps each path's survival

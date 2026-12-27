@@ -130,6 +130,11 @@ namespace quantModeling
          *        the trade), under the same CSA. What the trade costs given
          *        what is already there — the price to charge for it. It can
          *        be positive: the trade then reduces the counterparty risk.
+         *
+         * Without its only trade the netting set is empty but keeps its CSA:
+         * an independent amount the bank posted (Csa::independent_amount < 0)
+         * is still an exposure, which the trade did not bring and which is
+         * taken off (#903).
          */
         Real incremental_cva = 0.0;
         /**
