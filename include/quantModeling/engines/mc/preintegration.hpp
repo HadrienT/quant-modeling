@@ -1,6 +1,7 @@
 #ifndef QM_ENGINES_MC_PREINTEGRATION_HPP
 #define QM_ENGINES_MC_PREINTEGRATION_HPP
 
+#include "quantModeling/aad/tangent.hpp"
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/smoothing_plan.hpp"
 #include "quantModeling/core/types.hpp"
@@ -63,6 +64,14 @@
  * U = N(the draws' own y), which nothing else of the path reads. Unbiased
  * whatever the nodes, as in numerical_smoothing.hpp; and since u* moves with
  * the piece's ends, so is its pathwise derivative.
+ *
+ * Second order. With every level on one date the roots keep their order
+ * whatever the parameters, the integral is smooth in them and its pathwise
+ * second derivative is exact (T = Tangent<Number>). With levels on several
+ * dates, the first date to knock out changes with the parameters: the
+ * integral is continuous, its derivative jumps there, and a pathwise second
+ * derivative misses that jump. twice_differentiable() tells the two apart;
+ * the second takes simulate_aad_bumped_second_order.
  */
 namespace quantModeling
 {
@@ -253,12 +262,21 @@ namespace quantModeling
         }
 
         /// The point y whose N(sign y) is u, following u.
-        static T moving(double y, [[maybe_unused]] const T &u, [[maybe_unused]] double sign)
+        template <class Y>
+        static Y moving(double y, [[maybe_unused]] const Y &u, [[maybe_unused]] double sign)
         {
-            if constexpr (std::is_same_v<T, Real>)
+            if constexpr (std::is_same_v<Y, Real>)
                 return y;
             else
-                return T(y + (u - value(u)) * (sign / norm_pdf(y)));
+                return Y(y + (u - static_cast<double>(u)) * (sign / norm_pdf(y)));
+        }
+        /// Its tangent, sign / pdf(y) times u's, moves with y: the second
+        /// order reads that slope's derivative.
+        template <class S>
+        static aad::Tangent<S> moving(double y, const aad::Tangent<S> &u, double sign)
+        {
+            const S at = moving(y, u.v, sign);
+            return {at, S(u.d * sign / normal_dens(at))};
         }
 
         /// N(b - shift) - N(a - shift), in the tail where it is precise.
@@ -370,6 +388,21 @@ namespace quantModeling
         std::vector<T> values_;
         long long evaluations_ = 0;
     };
+
+    /// Whether the preintegrated payoff has a second derivative along every
+    /// path: all of the plan's levels are on one date.
+    inline bool twice_differentiable(const SmoothingPlan &plan)
+    {
+        std::vector<SpotThreshold> levels = plan.thresholds;
+        for (const KnockOutSet &s : plan.knock_outs)
+        {
+            levels.insert(levels.end(), s.above.begin(), s.above.end());
+            levels.insert(levels.end(), s.below.begin(), s.below.end());
+        }
+        return std::all_of(levels.begin(), levels.end(),
+                           [&](const SpotThreshold &t)
+                           { return t.event == levels.front().event; });
+    }
 
     /**
      * @brief Whether a run of `product` under `model` is preintegrated: the

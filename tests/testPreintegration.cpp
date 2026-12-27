@@ -5,6 +5,7 @@
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
+#include "quantModeling/engines/mc/simulation_engine_aad2.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/market/valuation_context.hpp"
@@ -573,6 +574,103 @@ namespace quantModeling
 
     // Issue #747's acceptance: a finite-variance delta below Feller, where
     // one path in 200,000 held most of the conditioned writings' variance.
+    // ── second order ────────────────────────────────────────────────────────
+
+    TEST(Preintegration, UnderBlackScholesTheDigitalsHessianRowIsItsClosedForm)
+    {
+        // Every sample is the closed form: no Monte-Carlo error. V = 100 e^{-rT}
+        // N(d2) at T = 1 under ACT/365F.
+        const auto p = product<SecondOrderNumber>(kDigital);
+        auto m = black_scholes<SecondOrderNumber>();
+        const AADSecondOrderResults a = simulate_aad_second_order(p, m, 0, 64);
+        const double s = 100.0, r = 0.05, q = 0.02, vol = 0.2;
+        const double d2 = (std::log(s / 100.0) + r - q - 0.5 * vol * vol) / vol, d1 = d2 + vol;
+        const double df = 100.0 * std::exp(-r), pdf = norm_pdf(d2);
+        EXPECT_NEAR(a.price, df * norm_cdf(d2), 1e-9);
+        EXPECT_NEAR(a.first, df * pdf / (s * vol), 1e-10);
+        EXPECT_NEAR(a.second[0], -df * pdf * d1 / (s * s * vol * vol), 1e-11);
+        // d/d vol of the delta: delta (d1 d2 - 1) / vol
+        EXPECT_NEAR(a.second[3], a.first * (d1 * d2 - 1.0) / vol, 1e-9);
+    }
+
+    TEST(Preintegration, TheTangentsHessianRowIsTheBumpOfTheAdjoint)
+    {
+        // Same paths: they differ by the bump's O(h^2) only. The power runs
+        // the quadrature and its correction, whose nodes move with the root.
+        const std::string power = "2027-01-01\n    if spot() > 105 then pays (spot() - 90) * (spot() - 90) / 50 endIf\n";
+        const std::string one_barrier = "2027-01-01\n    knockOutAbove(130)\n    pays max(spot() - 100, 0)\n";
+        for (const std::string &script : {kDigital, power, one_barrier})
+        {
+            const auto p2 = product<SecondOrderNumber>(script);
+            const auto p1 = product<Number>(script);
+            auto m2 = heston<SecondOrderNumber>(kSpy, 1.0 / 32.0);
+            auto m1 = heston<Number>(kSpy, 1.0 / 32.0);
+            const AADSecondOrderResults a = simulate_aad_second_order(p2, m2, 0, 2048, 747);
+            const AADSecondOrderResults b = simulate_aad_bumped_second_order(p1, m1, 0, 2048, 747, 1e-5);
+            EXPECT_NEAR(a.price, b.price, 1e-10 * std::abs(b.price));
+            EXPECT_NEAR(a.first, b.first, 1e-9 * std::abs(b.first));
+            for (const std::size_t j : {0, 1, 2}) // spot, rate, dividend: finite below Feller
+                EXPECT_NEAR(a.second[j], b.second[j], 1e-5 * std::abs(b.second[j]) + 1e-9) << script << j;
+        }
+    }
+
+    TEST(Preintegration, LevelsOnSeveralDatesRefuseTheTangentAndTakeTheBump)
+    {
+        const auto p2 = product<SecondOrderNumber>(kNoTouch);
+        auto m2 = heston<SecondOrderNumber>(kSpy, 1.0 / 32.0);
+        EXPECT_THROW((void)simulate_aad_second_order(p2, m2, 0, 64), InvalidInput);
+
+        // The second difference of each path's price, spot +-1 %.
+        const auto p0 = product<Real>(kNoTouch);
+        const std::size_t paths = 20000;
+        const double h = 1.0;
+        std::vector<BatesSimModel<Real>> at;
+        std::vector<Preintegrator<Real>> price;
+        at.reserve(3), price.reserve(3); // the integrators hold references
+        for (const double shift : {-h, 0.0, h})
+        {
+            Params p = kSpy;
+            p[0] += shift;
+            at.push_back(heston<Real>(p, 1.0 / 32.0));
+            ASSERT_TRUE(preintegrates(p0, at.back()));
+            price.emplace_back(p0, at.back(), nullptr);
+        }
+
+        // The pathwise second derivative misses the derivative's jumps where
+        // the first date to knock out changes: 9 % of this gamma.
+        aad::Tape &tape = *Number::tape;
+        tape.rewind();
+        m2.parameters()[0]->v.put_on_tape();
+        m2.parameters()[0]->d = Number(1.0);
+        ASSERT_TRUE(preintegrates(p2, m2));
+        Preintegrator<SecondOrderNumber> tangent(p2, m2, nullptr);
+        tape.mark();
+        Moments difference, missed;
+        for (std::size_t n = 0; n < paths; ++n)
+        {
+            const std::vector<double> z = draws(m2.sim_dim(), 747, n, Law::Euler);
+            const double second = (price[0](z) - 2.0 * price[1](z) + price[2](z)) / (h * h);
+            tape.rewind_to_mark();
+            tape.reset_adjoints_before_mark();
+            SecondOrderNumber y = tangent(z);
+            y.d.propagate_to_mark();
+            Number::propagate_mark_to_start();
+            difference.add(second);
+            missed.add(second - m2.parameters()[0]->v.adjoint());
+        }
+        tape.clear();
+        std::printf("weekly no-touch: gamma %f, missed by the tangent %f +- %f\n", difference.mean(), missed.mean(),
+                    missed.std_error());
+        EXPECT_GT(std::abs(missed.mean()), 4.0 * missed.std_error());
+
+        // The bump of the adjoint, on the same draws, does not.
+        const auto p1 = product<Number>(kNoTouch);
+        auto m1 = heston<Number>(kSpy, 1.0 / 32.0);
+        const AADSecondOrderResults b = simulate_aad_bumped_second_order(p1, m1, 0, paths, 747, 0.01);
+        EXPECT_NEAR(b.second[0], difference.mean(), 0.5 * std::abs(missed.mean()));
+        EXPECT_NEAR(b.second[0], difference.mean(), 2.0 * b.second_std_errors[0]);
+    }
+
     TEST(Preintegration, TheDeltasKurtosisIsBoundedBelowFeller)
     {
         for (const Params &params : {kStudy, kSpy})
