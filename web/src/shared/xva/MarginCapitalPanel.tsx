@@ -21,6 +21,8 @@ const MARGIN: Record<string, string> = {
  */
 export function MarginCapitalPanel({ data }: { data: XvaResponse }) {
 	const im = data.initial_margin;
+	// SIMM on options gives each side its own amount; one line otherwise.
+	const twoSided = im != null && im.posted_today !== im.today;
 	const k = data.capital;
 	const open = data.capital_uncollateralised;
 
@@ -34,7 +36,24 @@ export function MarginCapitalPanel({ data }: { data: XvaResponse }) {
 					</div>
 					<p className="text-sm text-ink-secondary">{im.reason}</p>
 					<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-						<Figure label="Margin today" value={amount(im.today)} />
+						{twoSided ? (
+							<>
+								<Figure
+									label="Margin received today"
+									value={amount(im.today)}
+								/>
+								<Figure
+									label="Margin posted today"
+									value={amount(im.posted_today)}
+								/>
+							</>
+						) : (
+							<Figure
+								label="Margin today"
+								value={amount(im.today)}
+								note="received and posted"
+							/>
+						)}
 						<Figure
 							label="MVA"
 							value={signed(data.adjustments.mva)}
@@ -49,14 +68,39 @@ export function MarginCapitalPanel({ data }: { data: XvaResponse }) {
 								<Figure
 									label="SIMM vega + curvature"
 									value={amount(im.simm_today.vega + im.simm_today.curvature)}
+									note={
+										twoSided
+											? `received; ${amount(im.simm_today.vega + im.simm_today.curvature_posted)} posted`
+											: undefined
+									}
 								/>
 							</>
 						)}
 					</div>
+					{twoSided && (
+						<p className="text-xs text-ink-muted">
+							Each party computes what it collects from its own sensitivities.
+							The curvature of options depends on the side: the margin received
+							covers the bank&rsquo;s exposure (CVA, PFE, KVA), the margin
+							posted covers the counterparty&rsquo;s (DVA) and is what the bank
+							funds (MVA).
+						</p>
+					)}
 					<ProfileChart
 						title="Expected initial margin"
 						times={im.times}
-						lines={[{ label: "E[IM(t)]", values: im.expected }]}
+						lines={
+							twoSided
+								? [
+										{ label: "Received", values: im.expected },
+										{
+											label: "Posted",
+											values: im.expected_posted,
+											dashed: true,
+										},
+									]
+								: [{ label: "E[IM(t)]", values: im.expected }]
+						}
 						height={240}
 					/>
 				</section>
