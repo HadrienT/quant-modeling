@@ -466,7 +466,7 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
 
 _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
-        "With a second currency or shares",
+        "With a second currency or a share",
         [
             "The simulation then has more than one source of randomness — the dollar "
             "rate, and a euro rate with the exchange rate, or the shares — and so has "
