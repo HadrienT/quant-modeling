@@ -329,7 +329,7 @@ namespace quantModeling
             Real a, sigma, tolerance;
         };
         for (const Case &c : {Case{9.0, 0.03, 0.01, 2e-6}, Case{29.0, 0.03, 0.01, 1e-5}, Case{29.0, 0.001, 0.01, 2e-5},
-                              Case{29.0, -0.02, 0.02, 5e-4}})
+                              Case{29.0, -0.02, 0.02, 5e-4}, Case{29.0, -0.05, 0.02, 1e-3}})
             for (const bool payer : {true, false})
             {
                 std::vector<Time> dates;
@@ -341,6 +341,32 @@ namespace quantModeling
                 EXPECT_NEAR(hull_white_bermudan_swaption(b, m) / fine, 1.0, c.tolerance)
                     << "tenor=" << c.tenor << " a=" << c.a << " payer=" << payer;
             }
+    }
+
+    TEST(HullWhiteCurve, ALongPayerAtAHighVolKeepsItsRightTail)
+    {
+        // The deflated payer grows like e^{G x}: with the normal's right tail
+        // taken as 1 - cdf, its rounding was worth 13 times the price here,
+        // and a grid of 8 sd missed 0.3 % of a single exercise.
+        const HullWhiteCurveModel m(1e-4, 0.04, ois_curve());
+        const InterestRateSwap swap = make_swap(20.0, 30.0, 0.045, 1, 4);
+        std::vector<Time> dates;
+        for (int i = 20; i < 50; ++i)
+            dates.push_back(i);
+        const Real european = hull_white_european_swaption({swap, 20.0}, m);
+        EXPECT_NEAR(hull_white_bermudan_swaption({swap, {20.0}}, m) / european, 1.0, 1e-4);
+        const Real bermudan = hull_white_bermudan_swaption({swap, dates}, m);
+        EXPECT_GT(bermudan, european);
+        EXPECT_NEAR(bermudan / hull_white_bermudan_swaption({swap, dates}, m, {1201, 8.0}), 1.0, 2e-4);
+    }
+
+    TEST(HullWhiteCurve, ABermudanTheGridCannotHoldIsRefused)
+    {
+        const HullWhiteCurveModel m(-0.1, 0.03, ois_curve());
+        std::vector<Time> dates;
+        for (int i = 1; i < 30; ++i)
+            dates.push_back(i);
+        EXPECT_THROW(hull_white_bermudan_swaption({make_swap(1.0, 29.0, 0.045, 1, 4), dates}, m), InvalidInput);
     }
 
     TEST(HullWhiteCurve, OneExerciseBermudanIsTheEuropeanWhereverTheKinkFalls)

@@ -71,14 +71,16 @@ namespace quantModeling
 
         /// E[L(X)], X ~ N(m, s²), L the piecewise cubic of `cells` on the nodes
         /// xs, extended past both ends by the line through its end nodes --
-        /// exact.
+        /// exact. `growth`: L grows at most like e^{growth x}.
         Real expect_piecewise_cubic(const std::vector<Real> &xs, const std::vector<Real> &us,
-                                    const std::vector<std::array<Real, 4>> &cells, Real m, Real s)
+                                    const std::vector<std::array<Real, 4>> &cells, Real m, Real s,
+                                    Real growth)
         {
             const std::size_t n = xs.size();
-            // Only cells within ±10 sd of the mean carry weight; the tails beyond
-            // them go to the extrapolated end segments.
-            const Real lo_x = m - 10.0 * s, hi_x = m + 10.0 * s;
+            // Only cells within ±10 sd of the mean, of the density or of its
+            // product with the growth, carry weight; the tails beyond them go to
+            // the extrapolated end segments.
+            const Real lo_x = m - 10.0 * s, hi_x = m + (10.0 + std::max(growth, 0.0) * s) * s;
             std::size_t first = static_cast<std::size_t>(
                 std::lower_bound(xs.begin(), xs.end(), lo_x) - xs.begin());
             std::size_t last = static_cast<std::size_t>(
@@ -94,16 +96,19 @@ namespace quantModeling
                 const Real beta = (us[j + 1] - us[j]) / (xs[j + 1] - xs[j]);
                 return std::pair{us[j] + beta * (m - xs[j]), beta * s};
             };
+            // Q(z) = Φ(-|z|), the smaller tail: a deflated payer grows like
+            // e^{G x}, which far to the right would multiply the 1e-16 that a
+            // difference of two Φ near 1 leaves (30 years at 300 bp of vol).
             Real zl = (xs[first] - m) / s;
-            Real Pl = norm_cdf(zl), pl = norm_pdf(zl);
+            Real Ql = norm_cdf(-std::abs(zl)), pl = norm_pdf(zl);
             const auto [left_mean, left_slope] = line(std::min(first, n - 2));
-            Real total = left_mean * Pl - left_slope * pl;
+            Real total = left_mean * (zl > 0.0 ? 1.0 - Ql : Ql) - left_slope * pl;
             for (std::size_t j = first; j < last; ++j)
             {
                 const Real zu = (xs[j + 1] - m) / s;
-                const Real Pu = norm_cdf(zu), pu = norm_pdf(zu);
+                const Real Qu = norm_cdf(-std::abs(zu)), pu = norm_pdf(zu);
                 // ∫ z^k φ(z) dz over the cell, by parts.
-                const Real M0 = Pu - Pl, M1 = pl - pu;
+                const Real M0 = zl >= 0.0 ? Ql - Qu : (zu <= 0.0 ? Qu - Ql : 1.0 - Ql - Qu), M1 = pl - pu;
                 const Real M2 = M0 + zl * pl - zu * pu, M3 = 2.0 * M1 + zl * zl * pl - zu * zu * pu;
                 // The cell's cubic around the mean, in z: x - xs[j] = s z + e.
                 const std::array<Real, 4> &c = cells[j];
@@ -112,11 +117,11 @@ namespace quantModeling
                          s * ((c[1] + e * (2.0 * c[2] + 3.0 * e * c[3])) * M1 +
                               s * ((c[2] + 3.0 * e * c[3]) * M2 + s * c[3] * M3));
                 zl = zu;
-                Pl = Pu;
+                Ql = Qu;
                 pl = pu;
             }
             const auto [right_mean, right_slope] = line(std::max<std::size_t>(last, 1) - 1);
-            return total + right_mean * (1.0 - Pl) + right_slope * pl;
+            return total + right_mean * (zl > 0.0 ? Ql : 1.0 - Ql) + right_slope * pl;
         }
     } // namespace
 
@@ -308,13 +313,31 @@ namespace quantModeling
         for (const Time t : ex)
             exercise_bonds.push_back(swap_as_bonds(swap, t, model));
 
-        // Grid around the terminal-measure mean of x at the last exercise.
+        // Grid around the terminal-measure mean of x at the last exercise,
+        // further right where a date needs it: deflated by P(., T_N) the value
+        // grows like e^{G x}, so its weight sits G var above x's mean (the
+        // date's own forward measure).
         const auto last = model.transition(0.0, ex.back(), TN);
-        const Real centre = last.drift, half = settings.grid_std_devs * std::sqrt(last.variance);
-        const auto n = static_cast<std::size_t>(settings.grid_points);
+        const Real lo = last.drift - settings.grid_std_devs * std::sqrt(last.variance);
+        Real hi = last.drift + settings.grid_std_devs * std::sqrt(last.variance);
+        for (const Time t : ex)
+        {
+            const auto law = model.transition(0.0, t, TN);
+            hi = std::max(hi, law.drift + model.G(t, TN) * law.variance +
+                                  settings.grid_std_devs * std::sqrt(law.variance));
+        }
+        // The bonds deflated by P(., T_N) move like e^{G x}: a cell where that
+        // changes by more than a quarter is too wide for a cubic (0.1 % on 30
+        // years at 500 bp of vol, nonsense at a = -10 %).
+        const Real needed = (hi - lo) * std::abs(model.G(ex.front(), TN)) / 0.25;
+        if (!(needed <= 4000.0))
+            throw InvalidInput("Hull-White Bermudan: no reasonable lattice holds this mean reversion, volatility and "
+                               "maturity");
+        const std::size_t n = std::max(static_cast<std::size_t>(settings.grid_points),
+                                       2 * static_cast<std::size_t>(std::ceil(needed / 2.0)) + 1);
         std::vector<Real> xs(n);
         for (std::size_t j = 0; j < n; ++j)
-            xs[j] = centre - half + 2.0 * half * static_cast<Real>(j) / static_cast<Real>(n - 1);
+            xs[j] = lo + (hi - lo) * static_cast<Real>(j) / static_cast<Real>(n - 1);
 
         // Deflated exercise value max(swap, 0) / P(t, T_N) at date i on the grid.
         const auto deflated_exercise = [&](std::size_t i, Real x)
@@ -325,8 +348,8 @@ namespace quantModeling
         // Each date's value max(continuation, exercise) has a kink where the
         // two cross, which falls between nodes. The kinks are found on the true
         // functions and made nodes with their exact values, and no cell's
-        // polynomial reads a node across one (#518, #883): each piece is as
-        // smooth as the bonds, so the error is O(h^4).
+        // polynomial reads a node across one (#518, #883): the error is O(h^4)
+        // once h is below the transitions' standard deviations.
         Layer layer; // the value at date i + 1
         std::vector<std::array<Real, 4>> cells;
         const auto build_layer = [&](std::size_t i, const auto &continuation)
@@ -389,18 +412,18 @@ namespace quantModeling
         for (std::size_t i = ex.size() - 1; i-- > 0;)
         {
             const auto tr = model.transition(ex[i], ex[i + 1], TN);
-            const Real s = std::sqrt(tr.variance);
+            const Real s = std::sqrt(tr.variance), growth = model.G(ex[i + 1], TN);
             const Layer above = layer;
             const std::vector<std::array<Real, 4>> above_cells = cells;
             build_layer(i, [&](Real x)
-                        { return expect_piecewise_cubic(above.xs, above.us, above_cells, tr.decay * x + tr.drift, s); });
+                        { return expect_piecewise_cubic(above.xs, above.us, above_cells, tr.decay * x + tr.drift, s, growth); });
         }
         const auto first = model.transition(0.0, ex.front(), TN);
-        // Far out of the money the cubics' error can leave -1e-15: an option is
-        // not worth less than zero.
-        return std::max(model.discount().discount(TN) *
-                            expect_piecewise_cubic(layer.xs, layer.us, cells, first.drift, std::sqrt(first.variance)),
-                        0.0);
+        const Real value = model.discount().discount(TN) *
+                           expect_piecewise_cubic(layer.xs, layer.us, cells, first.drift, std::sqrt(first.variance), model.G(ex.front(), TN));
+        // Far out of the money the interpolation can leave -1e-15, which an
+        // option is not worth.
+        return std::max(value, 0.0);
     }
 
     void HullWhiteSwaptionEngine::visit(const InterestRateSwap &swap)

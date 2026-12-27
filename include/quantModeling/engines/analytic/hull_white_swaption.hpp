@@ -98,8 +98,8 @@ namespace quantModeling
     /// Settings of the Bermudan lattice.
     struct HullWhiteLatticeSettings
     {
-        int grid_points = 401;    ///< odd: the grid includes x = 0
-        Real grid_std_devs = 8.0; ///< half-width, in sd of x at the last exercise
+        int grid_points = 401;    ///< at least; odd: the grid includes x = 0
+        Real grid_std_devs = 8.0; ///< half-width, in sd of x at the last exercise (wider on the right at high vol)
     };
 
     /**
@@ -113,9 +113,14 @@ namespace quantModeling
      * across a kink of the exercise decision, and each conditional
      * expectation of that piecewise cubic against the Gaussian transition is
      * computed in closed form — no quadrature error, only the O(h⁴) of the
-     * interpolation. Straight lines, an upper bound of a convex value, were
-     * up to 7 % too high on the default grid (#883). With one exercise date
+     * interpolation. With straight lines a payer on 30 years was 0.2 % to
+     * 2.7 % too high on the default grid (#883). With one exercise date
      * it reproduces hull_white_european_swaption (the test).
+     *
+     * One grid serves every date. It gets more points than asked where the
+     * deflated bonds would change by more than a quarter over a cell (long
+     * maturities at a very high vol or a negative mean reversion).
+     * @throws InvalidInput when that takes more than 4001 points.
      */
     Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
                                       const HullWhiteLatticeSettings &settings = {});
