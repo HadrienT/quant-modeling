@@ -1,0 +1,309 @@
+#include "quantModeling/pricers/pnl_explain.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <utility>
+
+namespace quantModeling::book
+{
+    namespace
+    {
+        // Steps of the central differences for what value_book does not return:
+        // vanna, volga and the two rate sensitivities.
+        constexpr Real kSpotStep = 0.005; // relative
+        constexpr Real kVolStep = 0.005;
+        constexpr Real kRateStep = 1e-4;
+
+        [[noreturn]] void fail(const std::string &what)
+        {
+            throw InvalidInput("explain_pnl: " + what);
+        }
+
+        Request without_shocks(const Request &r, const Settings &settings)
+        {
+            Request out = r;
+            out.grid_spot_shocks.clear();
+            out.grid_vol_shocks.clear();
+            out.scenarios.clear();
+            out.settings = settings;
+            return out;
+        }
+
+        void check_same_position(const Position &a, const Position &b, Time elapsed)
+        {
+            const std::string who = "position " + a.key + ": ";
+            if (a.underlying != b.underlying || a.kind != b.kind || a.quantity != b.quantity ||
+                a.multiplier != b.multiplier ||
+                (a.kind == PositionKind::Option &&
+                 (a.is_call != b.is_call || a.strike != b.strike || a.american != b.american)))
+                fail(who + "it is not the same contract and quantity on the two dates (the book is held still)");
+            if (!(b.expiry > 0.0))
+                fail(who + "it expires by the close: explain its settlement apart");
+            // A second in years is 3e-8.
+            if (std::abs(a.expiry - elapsed - b.expiry) > 1e-7)
+                fail(who + "its times to expiry on the two dates do not differ by the time elapsed");
+        }
+
+        const SmileFactorCurve &factors_of(const std::map<std::string, SmileFactorCurve> &by_key,
+                                           const std::string &key, const char *date)
+        {
+            const auto it = by_key.find(key);
+            if (it == by_key.end())
+                fail("underlying " + key + " has options and no vol factors at the " + date);
+            it->second.check();
+            return it->second;
+        }
+
+        /// The dividends of the open that went ex by the close.
+        Real dividends_paid(const Underlying &u, Time elapsed)
+        {
+            Real paid = 0.0;
+            for (const CashDividend &d : u.dividends)
+                if (d.time > 0.0 && d.time <= elapsed)
+                    paid += d.amount;
+            return paid;
+        }
+
+        /// The dollar sensitivities of a position at the open, per unit of
+        /// each variable (a vol or a rate of 1, a year).
+        struct Sensitivities
+        {
+            Real theta = 0.0, delta = 0.0, gamma = 0.0;
+            Real vega = 0.0, vanna = 0.0, volga = 0.0;
+            Real rho = 0.0, dividend_rho = 0.0;
+
+            Real vol_terms(Real dS, Real dvol) const
+            {
+                return dvol * (vega + vanna * dS + 0.5 * volga * dvol);
+            }
+        };
+
+        /// The scenarios the open is valued under.
+        enum Shock : std::size_t
+        {
+            UpUp,
+            UpDown,
+            DownUp,
+            DownDown,
+            VolUp,
+            VolDown
+        };
+
+        /// `base` is the open valued with the six shocks as its scenarios.
+        std::vector<Sensitivities> sensitivities(const Request &open, const Result &base,
+                                                 const std::map<std::string, Real> &spots)
+        {
+            const std::size_t n = open.positions.size();
+            // The vols are fixed at what the marks imply: a bumped rate must
+            // not be absorbed by a new implied vol.
+            Request fixed = open;
+            fixed.scenarios.clear();
+            for (std::size_t i = 0; i < n; ++i)
+                if (fixed.positions[i].kind == PositionKind::Option)
+                {
+                    fixed.positions[i].mark.reset();
+                    fixed.positions[i].vol = base.positions[i].implied_vol;
+                }
+            const auto bumped = [&](Real rate, Real dividend)
+            {
+                Request r = fixed;
+                for (Underlying &u : r.underlyings)
+                {
+                    u.rate += rate;
+                    for (Real &z : u.zero_rates)
+                        z += rate;
+                    u.dividend_yield += dividend;
+                }
+                return value_book(r);
+            };
+            const Result rate_up = bumped(kRateStep, 0.0), rate_down = bumped(-kRateStep, 0.0);
+            const Result div_up = bumped(0.0, kRateStep), div_down = bumped(0.0, -kRateStep);
+
+            std::vector<Sensitivities> out(n);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const PositionResult &p = base.positions[i];
+                const Real units = open.positions[i].quantity * open.positions[i].multiplier;
+                Sensitivities &s = out[i];
+                s.theta = p.theta * 365.0 * units;
+                s.delta = p.delta * units;
+                s.gamma = p.gamma * units;
+                s.rho = (rate_up.positions[i].price - rate_down.positions[i].price) / (2.0 * kRateStep) * units;
+                s.dividend_rho = (div_up.positions[i].price - div_down.positions[i].price) / (2.0 * kRateStep) * units;
+                if (open.positions[i].kind == PositionKind::Future)
+                    continue;
+                const std::vector<Real> &v = p.scenario_prices;
+                // value_book floors a shocked vol: near the floor the step
+                // down is shorter.
+                const Real up = kVolStep, down = p.implied_vol - std::max(p.implied_vol - kVolStep, kMinVol);
+                if (!(down > 0.0))
+                    fail("position " + p.key + ": its implied vol is at the floor, it has no vol sensitivities");
+                const Real dS = 2.0 * kSpotStep * spots.at(p.underlying);
+                s.vega = p.vega * 100.0 * units;
+                s.vanna = ((v[UpUp] - v[UpDown]) - (v[DownUp] - v[DownDown])) / (dS * (up + down)) * units;
+                s.volga = 2.0 * ((v[VolUp] - p.price) / up - (p.price - v[VolDown]) / down) / (up + down) * units;
+            }
+            return out;
+        }
+
+        void add(PnlExplain &into, const PnlExplain &p)
+        {
+            into.value_open += p.value_open;
+            into.value_close += p.value_close;
+            into.actual += p.actual;
+            into.terms += p.terms;
+            into.unexplained_marks += p.unexplained_marks;
+        }
+
+        void finish(PnlExplain &p)
+        {
+            p.explained = p.terms.total();
+            p.unexplained = p.actual - p.explained;
+        }
+    } // namespace
+
+    Real PnlTerms::total() const
+    {
+        return theta + delta + gamma + vega_roll + vega_level + vega_skew + vega_curvature + vanna + volga + rate +
+               dividend;
+    }
+
+    PnlTerms &PnlTerms::operator+=(const PnlTerms &o)
+    {
+        theta += o.theta;
+        delta += o.delta;
+        gamma += o.gamma;
+        vega_roll += o.vega_roll;
+        vega_level += o.vega_level;
+        vega_skew += o.vega_skew;
+        vega_curvature += o.vega_curvature;
+        vanna += o.vanna;
+        volga += o.volga;
+        rate += o.rate;
+        dividend += o.dividend;
+        return *this;
+    }
+
+    ExplainResult explain_pnl(const ExplainRequest &request)
+    {
+        if (!(request.elapsed > 0.0) || !std::isfinite(request.elapsed))
+            fail("the close must come after the open");
+
+        // The close, its positions put in the open's order.
+        Request open = without_shocks(request.open, request.open.settings);
+        Request close = without_shocks(request.close, request.open.settings);
+        const std::size_t n = open.positions.size();
+        {
+            std::map<std::string, const Position *> by_key;
+            for (const Position &p : close.positions)
+                if (!by_key.emplace(p.key, &p).second)
+                    fail("position " + p.key + " is given twice at the close");
+            if (by_key.size() != n)
+                fail("the two dates do not hold the same number of positions");
+            std::vector<Position> ordered;
+            for (const Position &p : open.positions)
+            {
+                const auto it = by_key.find(p.key);
+                if (it == by_key.end())
+                    fail("position " + p.key + " is missing at the close");
+                check_same_position(p, *it->second, request.elapsed);
+                ordered.push_back(*it->second);
+            }
+            close.positions = std::move(ordered);
+        }
+
+        // In the order of the enum Shock.
+        const auto shock = [](const char *name, Real spot, Real vol)
+        {
+            Scenario s;
+            s.name = name;
+            s.spot_shock = spot;
+            s.vol_shock = vol;
+            return s;
+        };
+        open.scenarios = {shock("up_up", kSpotStep, kVolStep), shock("up_down", kSpotStep, -kVolStep),
+                          shock("down_up", -kSpotStep, kVolStep), shock("down_down", -kSpotStep, -kVolStep),
+                          shock("vol_up", 0.0, kVolStep), shock("vol_down", 0.0, -kVolStep)};
+        const Result at_open = value_book(open);
+        const Result at_close = value_book(close);
+
+        std::map<std::string, Real> spots;
+        std::map<std::string, const Underlying *> open_market, close_market;
+        for (const Underlying &u : open.underlyings)
+        {
+            spots[u.key] = u.spot;
+            open_market[u.key] = &u;
+        }
+        for (const Underlying &u : close.underlyings)
+            close_market[u.key] = &u;
+        const std::vector<Sensitivities> sens = sensitivities(open, at_open, spots);
+
+        std::map<std::string, UnderlyingExplain> per;
+        ExplainResult out;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const Position &p = open.positions[i];
+            const Underlying &u0 = *open_market.at(p.underlying), &u1 = *close_market.at(p.underlying);
+            const PositionResult &r0 = at_open.positions[i], &r1 = at_close.positions[i];
+            const Sensitivities &s = sens[i];
+
+            UnderlyingExplain &sum = per[p.underlying];
+            sum.key = p.underlying;
+            sum.spot_move = u1.spot - u0.spot;
+            sum.dividends_paid = dividends_paid(u0, request.elapsed);
+            const Real dS = sum.spot_move + sum.dividends_paid;
+
+            PositionExplain e;
+            e.key = p.key;
+            e.underlying = p.underlying;
+            e.pnl.value_open = r0.dollars.value;
+            e.pnl.value_close = r1.dollars.value;
+            e.pnl.actual = (r1.price - r0.price) * p.quantity * p.multiplier;
+            PnlTerms &t = e.pnl.terms;
+            t.theta = s.theta * request.elapsed;
+            t.delta = s.delta * dS;
+            t.gamma = 0.5 * s.gamma * dS * dS;
+            t.rate = s.rho * (r1.rate - r0.rate);
+            t.dividend = s.dividend_rho * (u1.dividend_yield - u0.dividend_yield);
+            if (p.kind == PositionKind::Option)
+            {
+                const SmileFactorCurve &c0 = factors_of(request.open_factors, p.underlying, "open");
+                const SmileFactorCurve &c1 = factors_of(request.close_factors, p.underlying, "close");
+                if (c0.expiries != c1.expiries)
+                    fail("underlying " + p.underlying + ": the vol factors must be on the same pillars on the two dates");
+                const Real x0 = smile_moneyness(p.strike, r0.forward, r0.time_to_expiry);
+                const Real x1 = smile_moneyness(p.strike, r1.forward, r1.time_to_expiry);
+                const SmileFactors before = c0.at(r0.time_to_expiry); // the open's factors, the open's expiry
+                const SmileFactors rolled = c0.at(r1.time_to_expiry); // the open's factors, the close's expiry
+                const SmileFactors after = c1.at(r1.time_to_expiry);
+                const Real roll = rolled.vol(x1) - before.vol(x0);
+                const Real level = after.level - rolled.level;
+                const Real skew = (after.skew - rolled.skew) * x1;
+                const Real curvature = (after.curvature - rolled.curvature) * x1 * x1;
+                const Real move = roll + level + skew + curvature;
+                t.vega_roll = s.vega * roll;
+                t.vega_level = s.vega * level;
+                t.vega_skew = s.vega * skew;
+                t.vega_curvature = s.vega * curvature;
+                t.vanna = s.vanna * dS * move;
+                t.volga = 0.5 * s.volga * move * move;
+                e.vol_open = r0.implied_vol;
+                e.vol_close = r1.implied_vol;
+                e.factor_vol_move = move;
+                e.pnl.unexplained_marks = s.vol_terms(dS, e.vol_close - e.vol_open) - s.vol_terms(dS, move);
+            }
+            finish(e.pnl);
+            add(sum.pnl, e.pnl);
+            out.positions.push_back(std::move(e));
+        }
+        for (auto &[key, sum] : per)
+        {
+            finish(sum.pnl);
+            add(out.total, sum.pnl);
+            out.underlyings.push_back(sum);
+        }
+        finish(out.total);
+        return out;
+    }
+} // namespace quantModeling::book
