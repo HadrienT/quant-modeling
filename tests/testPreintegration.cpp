@@ -640,8 +640,11 @@ namespace quantModeling
         // the first date to knock out changes: 9 % of this gamma.
         aad::Tape &tape = *Number::tape;
         tape.rewind();
-        m2.parameters()[0]->v.put_on_tape();
-        m2.parameters()[0]->d = Number(1.0);
+        for (std::size_t j = 0; j < m2.parameters().size(); ++j) // all: the refused run above cleared their nodes
+        {
+            m2.parameters()[j]->v.put_on_tape();
+            m2.parameters()[j]->d = Number(j == 0 ? 1.0 : 0.0);
+        }
         ASSERT_TRUE(preintegrates(p2, m2));
         Preintegrator<SecondOrderNumber> tangent(p2, m2, nullptr);
         tape.mark();
