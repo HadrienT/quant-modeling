@@ -576,26 +576,7 @@ namespace quantModeling
         {
             first.push_back(static_cast<int>(t.edge.size()));
             count.push_back(static_cast<int>(regression.buckets()));
-            for (std::size_t b = 0; b < regression.buckets(); ++b)
-            {
-                const scripting::ExerciseRegression &c = regression.bucket(b).coefficients();
-                if (!c.beta.empty() && c.mean.size() != 1)
-                    throw InvalidInput("initial margin: the device evaluates a regression on the value alone");
-                if (c.degree > 6)
-                    throw InvalidInput("initial margin: the device evaluates degrees up to 6");
-                t.edge.push_back(b < regression.edges().size() ? regression.edges()[b]
-                                                               : std::numeric_limits<Real>::infinity());
-                t.center.push_back(c.beta.empty() ? 0.0 : c.mean[0]);
-                t.scale.push_back(c.beta.empty() ? 1.0 : c.scale[0]);
-                t.degree.push_back(c.beta.empty() ? 0 : c.degree);
-                t.term_first.push_back(static_cast<int>(t.beta.size()));
-                t.terms.push_back(static_cast<int>(c.beta.size()));
-                for (std::size_t k = 0; k < c.beta.size(); ++k)
-                {
-                    t.power.push_back(c.terms[k][0]);
-                    t.beta.push_back(c.beta[k]);
-                }
-            }
+            append_buckets(t, regression);
         };
         for (const Date &date : dates_)
         {

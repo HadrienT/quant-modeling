@@ -2,6 +2,7 @@
 #define QM_RISK_CAPITAL_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/risk/capital_path.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/regulatory/ba_cva.hpp"
@@ -255,6 +256,48 @@ namespace quantModeling
      */
     CapitalProfile projected_capital(const ExposurePaths &netting_set, const CapitalInputs &inputs,
                                      const InitialMargin *margin_received = nullptr);
+
+    // ── From a reduction, without the cube (#281 step 6) ─────────────────
+
+    /**
+     * @brief projected_capital() under the internal models method from the
+     *        expected exposures alone: the method reads nothing else.
+     *
+     * @param ee               EE(t_k), undiscounted, net of all collateral.
+     * @param batch_ee         the same profile on each of the
+     *        error_batches() batches of paths, for `expected_ead_error`.
+     * @param exposure_today   max(V - C - IM, 0) today.
+     * @throws InvalidInput as projected_capital().
+     */
+    CapitalProfile internal_model_capital(const std::vector<Time> &times, const std::vector<Real> &discount,
+                                          const std::vector<Real> &ee,
+                                          const std::vector<std::vector<Real>> &batch_ee, Real exposure_today,
+                                          const CapitalInputs &inputs);
+
+    /**
+     * @brief The SA-CCR projection as arrays a path is evaluated on
+     *        (risk/capital_path.hpp, capital_path_ead()): the same EAD as
+     *        projected_capital() on the paths of the same cube.
+     *
+     * @param inputs     `option_underlying` is not read.
+     * @param times      the reporting dates.
+     * @param on_path    one entry per trade: the option's index among those
+     *        whose P the path gives, or -1 for a trade that is the same on
+     *        every path. As OptionUnderlyingPaths::exercise_by_moneyness, a
+     *        path's option is exercised where it ends in the money.
+     * @param exercise_date per trade read on the path: the index of the last
+     *        reporting date on or before its last exercise date, where P
+     *        decides the exercise (-1: today's price does). Filled.
+     * @throws InvalidInput as projected_capital(), and on a path-dependent
+     *         trade that is not an interest rate option.
+     */
+    CapitalPathTable sa_ccr_path_table(const CapitalInputs &inputs, const std::vector<Time> &times,
+                                       const std::vector<int> &on_path, std::vector<int> &exercise_date);
+
+    /// Today's EAD and capital, on V - C before initial margin and the margin
+    /// held: fills the three `_today` fields. SA-CCR only.
+    void sa_ccr_capital_today(CapitalProfile &profile, const CapitalInputs &inputs, Real value_minus_collateral,
+                              Real margin_held);
 
 } // namespace quantModeling
 

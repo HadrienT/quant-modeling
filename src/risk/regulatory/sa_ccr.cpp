@@ -1,7 +1,5 @@
 #include "quantModeling/risk/regulatory/sa_ccr.hpp"
 
-#include "quantModeling/utils/stats.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,21 +13,6 @@ namespace quantModeling::sa_ccr
         /// Rate of the supervisory duration (CRE52.34).
         constexpr Real duration_rate = 0.05;
         constexpr Time ten_business_days = 10.0 / business_days_per_year;
-
-        /// CRE52.73.
-        Real factor_scaling(HedgingSetKind kind)
-        {
-            switch (kind)
-            {
-                case HedgingSetKind::Basis:
-                    return 0.5;
-                case HedgingSetKind::Volatility:
-                    return 5.0;
-                case HedgingSetKind::Regular:
-                    break;
-            }
-            return 1.0;
-        }
 
         /// A hedging set: its kind, then its name.
         using HedgingSetKey = std::pair<HedgingSetKind, std::string>;
@@ -108,6 +91,20 @@ namespace quantModeling::sa_ccr
             return value - netting_set.collateral;
         }
     } // namespace
+
+    Real factor_scaling(HedgingSetKind kind)
+    {
+        switch (kind)
+        {
+            case HedgingSetKind::Basis:
+                return 0.5;
+            case HedgingSetKind::Volatility:
+                return 5.0;
+            case HedgingSetKind::Regular:
+                break;
+        }
+        return 1.0;
+    }
 
     SupervisoryParameters supervisory_parameters(SubClass subclass)
     {
@@ -212,10 +209,8 @@ namespace quantModeling::sa_ccr
         if (!(o.exercise > 0.0))
             throw InvalidInput("SA-CCR: option exercise date must be > 0");
         const Real sigma = supervisory_parameters(trade.subclass).option_volatility;
-        const Real d = (std::log(price / strike) + 0.5 * sigma * sigma * o.exercise) /
-                       (sigma * std::sqrt(o.exercise));
         const Real sign = o.side == OptionSide::Bought ? 1.0 : -1.0;
-        return o.type == OptionType::Call ? sign * norm_cdf(d) : -sign * norm_cdf(-d);
+        return sign * bought_option_delta(o.type == OptionType::Call, price, strike, sigma, o.exercise);
     }
 
     Real maturity_factor_unmargined(Time maturity)
@@ -246,9 +241,12 @@ namespace quantModeling::sa_ccr
         // Nothing to scale; also the limit of the formula for V - C >= 0.
         if (aggregate_add_on == 0.0)
             return 1.0;
-        const Real exponent =
-            value_minus_collateral / (2.0 * (1.0 - multiplier_floor) * aggregate_add_on);
-        return std::min(1.0, multiplier_floor + (1.0 - multiplier_floor) * std::exp(exponent));
+        return multiplier_of(value_minus_collateral, aggregate_add_on);
+    }
+
+    std::size_t rate_maturity_bucket(Time end)
+    {
+        return end < 1.0 ? 0 : (end <= 5.0 ? 1 : 2);
     }
 
     AddOns add_ons(const std::vector<Trade> &trades, const std::optional<MarginAgreement> &margin)
@@ -283,7 +281,7 @@ namespace quantModeling::sa_ccr
             {
                 case AssetClass::InterestRate:
                 {
-                    const std::size_t bucket = trade.end < 1.0 ? 0 : (trade.end <= 5.0 ? 1 : 2);
+                    const std::size_t bucket = rate_maturity_bucket(trade.end);
                     auto [it, inserted] = rate_buckets.try_emplace(
                         HedgingSetKey{trade.kind, trade.hedging_set},
                         std::array<Real, 3>{0.0, 0.0, 0.0});
@@ -321,10 +319,8 @@ namespace quantModeling::sa_ccr
         for (const auto &[key, d] : rate_buckets)
         {
             // CRE52.57 step 5: partial offset between maturity buckets.
-            const Real squared = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + 1.4 * d[0] * d[1] +
-                                 1.4 * d[1] * d[2] + 0.6 * d[0] * d[2];
             result.interest_rate +=
-                factor_scaling(key.first) * rate_factor * std::sqrt(std::max(squared, 0.0));
+                factor_scaling(key.first) * rate_factor * rate_effective_notional(d[0], d[1], d[2]);
         }
 
         const Real fx_factor = supervisory_parameters(SubClass::ForeignExchange).factor;
@@ -369,19 +365,10 @@ namespace quantModeling::sa_ccr
     {
         if (!(add_on_unmargined >= 0.0) || !(add_on_margined >= 0.0))
             throw InvalidInput("SA-CCR: an add-on must be >= 0");
-        const auto ead = [value_minus_collateral](Real rc, Real add_on)
-        {
-            // Nothing left to add on: the multiplier has nothing to scale.
-            const Real pfe = add_on > 0.0 ? multiplier(value_minus_collateral, add_on) * add_on : 0.0;
-            return alpha * (rc + pfe);
-        };
-        const Real unmargined = ead(std::max(value_minus_collateral, 0.0), add_on_unmargined);
         if (!margin)
-            return unmargined;
-        const Real rc = std::max(
-            {value_minus_collateral, margin->threshold + margin->minimum_transfer_amount - margin->nica,
-             0.0});
-        return std::min(ead(rc, add_on_margined), unmargined);
+            return unmargined_ead(value_minus_collateral, add_on_unmargined);
+        return margined_ead(value_minus_collateral, add_on_unmargined,
+                            margin->threshold + margin->minimum_transfer_amount - margin->nica, add_on_margined);
     }
 
 } // namespace quantModeling::sa_ccr

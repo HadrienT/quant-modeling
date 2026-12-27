@@ -1261,7 +1261,7 @@
 				"label": "Strike of the call and of the put, % of the initial level"
 			}
 		],
-		"script": "# The choice is an early-exercise decision (a Longstaff-Schwartz regression\n# on the spot): the price is a lower bound for the holder, priced on the CPU.\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    is_call = 0\n\n2027-07-06\n    if exercise(spot()) then\n        is_call = 1\n    endIf\n\n2028-01-04\n    if is_call = 1 then\n        pays max(spot() - strike * s0, 0)\n    else\n        pays max(strike * s0 - spot(), 0)\n    endIf\n",
+		"script": "# The choice is an early-exercise decision (a Longstaff-Schwartz regression\n# on the spot): the price is a lower bound for the holder, priced on the CPU.\n# The spot is enough under a stochastic volatility too: by put-call parity the\n# call less the put is a forward, whatever the volatility (issue 782).\n\n2027-01-04\n    strike = 1.0\n    s0 = spot()\n    is_call = 0\n\n2027-07-06\n    if exercise(spot()) then\n        is_call = 1\n    endIf\n\n2028-01-04\n    if is_call = 1 then\n        pays max(spot() - strike * s0, 0)\n    else\n        pays max(strike * s0 - spot(), 0)\n    endIf\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 0,
@@ -1431,7 +1431,7 @@
 				"label": "Premium paid on the decision date for the call, % of the initial level"
 			}
 		],
-		"script": "# The decision is an early-exercise right (a Longstaff-Schwartz regression on\n# the spot): the price is a lower bound for the holder, priced on the CPU.\n\n2027-01-04\n    strike = 1.0\n    premium = 0.05\n    s0 = spot()\n    held = 0\n\n2027-07-06\n    if exercise(spot()) then\n        pays -premium * s0\n        held = 1\n    endIf\n\n2028-01-04\n    if held = 1 then pays max(spot() - strike * s0, 0) endIf\n",
+		"script": "# The decision is an early-exercise right (a Longstaff-Schwartz regression on\n# the spot and on vol(), the model's instantaneous volatility: under a\n# stochastic volatility the call bought is worth more when it is high, issue\n# 782): the price is a lower bound for the holder, priced on the CPU.\n\n2027-01-04\n    strike = 1.0\n    premium = 0.05\n    s0 = spot()\n    held = 0\n\n2027-07-06\n    if exercise(spot(), vol()) then\n        pays -premium * s0\n        held = 1\n    endIf\n\n2028-01-04\n    if held = 1 then pays max(spot() - strike * s0, 0) endIf\n",
 		"maturity": 0.9993,
 		"schedule": {
 			"observation_schedules": 0,
