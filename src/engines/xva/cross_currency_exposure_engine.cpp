@@ -536,13 +536,10 @@ namespace quantModeling
             std::size_t working = 0;
             for (const CrossCurrencyFutureValue *trade : fitted)
                 working = std::max(working, trade->fit_memory(N));
-            // The trades are fitted side by side, one per thread.
-            const std::size_t threads = pool != nullptr ? pool->num_threads() + 1 : 1;
-            const std::size_t needed =
-                4 * N * n * sizeof(Real) + std::min(threads, fitted.size()) * working;
+            const std::size_t held = 4 * N * n * sizeof(Real), needed = held + working;
             if (needed > settings.memory_limit_bytes)
                 throw InvalidInput("two-currency engine: the pilot of " + std::to_string(N) + " paths x " +
-                                   std::to_string(n) + " dates and the regressions fitted on it need " +
+                                   std::to_string(n) + " dates and a regression fitted on it need " +
                                    std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
                                    std::to_string(settings.memory_limit_bytes >> 20) +
                                    " MiB; reduce the paths or raise memory_limit_bytes");
@@ -595,14 +592,23 @@ namespace quantModeling
                 return true;
             };
             run_in_chunks(pool, N, kChunk, draw);
-            // Each fit is its own trade's: the threads do not change it.
-            run_in_chunks(pool, fitted.size(), 1,
-                          [&](std::size_t first, std::size_t end)
-                          {
-                              for (std::size_t j = first; j < end; ++j)
-                                  fitted[j]->fit(pilot);
-                              return true;
-                          });
+            // The trades are fitted side by side, as many at once as the
+            // memory left holds. Each fit is its own trade's: neither that
+            // number nor the threads change it.
+            const std::size_t at_once =
+                std::max<std::size_t>(1, (settings.memory_limit_bytes - held) / std::max<std::size_t>(1, working));
+            for (std::size_t from = 0; from < fitted.size();)
+            {
+                const std::size_t wave = std::min(at_once, fitted.size() - from);
+                run_in_chunks(pool, wave, 1,
+                              [&](std::size_t first, std::size_t end)
+                              {
+                                  for (std::size_t j = first; j < end; ++j)
+                                      fitted[from + j]->fit(pilot);
+                                  return true;
+                              });
+                from += wave;
+            }
         }
         return used;
     }

@@ -2987,9 +2987,10 @@ is left of a cash-settled option, where the European's description would keep a
 delta near one on exactly those paths.
 
 **The adjoint refuses it**, naming the trade and its kind ("trade 1 is an American
-option, valued by regression"). As with a Bermudan swaption, the page's
-sensitivities are then refused for the whole netting set. Until now the option was
-left out of them, as it was of the valuation.
+option, valued by regression"). The API leaves the option out of a portfolio's
+sensitivities and of its SA-CVA, and says so: the rest of the netting set keeps
+them, as before this lot. The valuation, which has the option, and the
+sensitivities are then not of the same netting set.
 
 **API.** A library American in dollars enters its netting set as `american_option`,
 struck like the European on the close of its start. The library's exercise is on

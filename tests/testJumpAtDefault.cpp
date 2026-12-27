@@ -500,7 +500,7 @@ namespace quantModeling
         // An American option's exercise is decided on the spots before the jump.
         engine.add(VanillaOption(std::make_shared<PlainVanillaPayoff>(OptionType::Put, 1.1),
                                  std::make_shared<AmericanExercise>(2.0)));
-        EXPECT_NO_THROW(engine.simulate(settings(100)));
+        EXPECT_NO_THROW(engine.simulate(settings(100, {})));
         EXPECT_THROW(engine.simulate(settings(100, {-0.1})), InvalidInput);
         // One currency: there is nothing to jump, whatever the route.
         HullWhiteExposureEngine dollars(m.domestic());

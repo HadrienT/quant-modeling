@@ -902,9 +902,16 @@ def test_sensitivities_say_what_they_do_not_cover():
     digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
     r = risks(_pf(digital))
     assert r.status_code == 422 and "no such trade" in r.text
-    # An American is in the valuation and has no formula to differentiate.
-    r = risks(_pf(_swap(0.047), _option(100.0, product="american_vanilla")))
+    # An American is in the valuation and has no formula to differentiate: the
+    # rest of the netting set keeps its sensitivities, and the response says so.
+    american = _option(100.0, product="american_vanilla")
+    r = risks(_pf(american))
     assert r.status_code == 422 and "an American option, valued by" in r.text
+    alone = risks(_pf(_swap(0.047))).json()
+    mixed = risks(_pf(_swap(0.047), american)).json()
+    assert mixed["adjustments"] == alone["adjustments"]
+    assert mixed["swap_rates"] == alone["swap_rates"]
+    assert "Left out of these sensitivities" in " ".join(mixed["warnings"])
     # A swap already running has its sensitivities: its coupon in progress
     # is a known amount, differentiated like any cash flow.
     body = risks(_pf(_swap(0.045, start=date(2025, 3, 31)))).json()

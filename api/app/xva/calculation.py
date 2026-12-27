@@ -672,6 +672,16 @@ def compute_sensitivities(
         "equity_option",
         "cashflow",
     }
+    if book is not None and any(s.kind in closed for s in specs):
+        # The rest of a portfolio's netting set keeps its sensitivities.
+        for s in specs:
+            if s.kind == "american_option":
+                warnings.append(
+                    f"{s.description}: an American option, valued by regression, has "
+                    "no formula to differentiate. Left out of these sensitivities "
+                    "and of the SA-CVA, though it is in the valuation."
+                )
+        specs = [s for s in specs if s.kind != "american_option"]
     by_regression = sorted({s.kind for s in specs} - closed)
     if not specs or by_regression:
         raise XvaInputError(

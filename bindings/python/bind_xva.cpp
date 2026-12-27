@@ -835,6 +835,9 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     // and the copies the capital makes fit the production container's 2 GB.
     if (foreign)
         settings.memory_limit_bytes = std::size_t{1} << 30;
+    // Two cubes at once: the current calibration and the stressed one.
+    if (stressed_engine)
+        settings.memory_limit_bytes = std::size_t{1} << 29;
     settings.seed = seed;
     if (!jumps.empty())
         settings.jump_at_default = qm_::JumpAtDefault{jumps, inputs.counterparty, compensate_jump};
@@ -1057,6 +1060,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                                                   : std::move(inputs.capital->option_underlying);
                 uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr, under_stress);
             }
+            stressed.reset(); // before the next cube
             if (historical)
             {
                 const qm_::ExposurePaths real_world =

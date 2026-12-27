@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -482,6 +483,34 @@ namespace quantModeling
         ExposureSimulationSettings tight = settings(1000);
         tight.memory_limit_bytes = std::size_t{4} << 20;
         EXPECT_THROW(engine.simulate(tight), InvalidInput);
+    }
+
+    TEST(EarlyExerciseExposure, WhatFitsInMemoryDoesNotDependOnTheThreads)
+    {
+        const CrossCurrencyHullWhiteModel m = share(0.04, 0.02);
+        CrossCurrencyExposureEngine engine(m);
+        for (const Real strike : {90.0, 100.0, 110.0, 120.0})
+            engine.add(american(strike, false, 1.0));
+        // The least memory one fit at a time runs in.
+        ExposureSimulationSettings s = settings(1000);
+        std::optional<ExposurePaths> serial;
+        for (std::size_t mib = 8; !serial && mib < 1024; mib += 2)
+        {
+            s.memory_limit_bytes = mib << 20;
+            try
+            {
+                serial = engine.simulate(s);
+            }
+            catch (const InvalidInput &)
+            {
+            }
+        }
+        ASSERT_TRUE(serial);
+        ThreadPool pool;
+        pool.start(3);
+        const ExposurePaths together = engine.simulate(s, &pool);
+        EXPECT_EQ(together.trade_values, serial->trade_values);
+        EXPECT_EQ(together.trade_values_today, serial->trade_values_today);
     }
 
     TEST(EarlyExerciseExposure, AnAmericanDeepInTheMoneyIsWorthItsPayoffToday)
