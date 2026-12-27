@@ -1047,13 +1047,14 @@ P0, since a displayed figure must be defensible.
     the page's greek in its displayed errors, and in brackets its z (over the
     error of the measured difference; the hard references are noisy, so a
     ratio with |z| < 3 says nothing). 8 seeds under Heston and for the two
-    knock-out calls under SLV, 4 for the other SLV rows; the products priced
+    knock-out calls and athena under SLV (athena's first run, 4 seeds, read
+    +2.6 with z 1.8: noise), 4 for the other SLV rows; the products priced
     as parts on their knock-out part.
 
 | product | Heston delta | Heston gamma | SLV delta | SLV gamma |
 |---|---|---|---|---|
 | accumulator | -0.8 (-3.4) | +1.0 (1.4) | +0.4 (1.0) | -1.6 (-2.2) |
-| athena-autocall | +0.4 (0.5) | -4.7 (-0.9) | +2.6 (1.8) | +1.4 (0.3) |
+| athena-autocall | +0.4 (0.5) | -4.7 (-0.9) | +0.6 (0.9) | +0.7 (0.4) |
 | barrier-reverse-convertible | +0.3 (0.6) | +0.2 (0.4) | -0.5 (-1.6) | +1.1 (0.7) |
 | bonus-certificate | -0.7 (-1.4) | +0.0 (0.1) | -0.3 (-0.6) | -2.2 (-2.3) |
 | corridor-variance-swap | -0.2 (-0.6) | -1.3 (-2.6) | -0.9 (-2.4) | +0.5 (0.8) |

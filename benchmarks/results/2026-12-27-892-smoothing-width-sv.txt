@@ -156,3 +156,11 @@ eps 0.5 kappa exact -3.893 gap -0.0103 +- 0.065 run error 0.108 ratio -0.10
 eps 0.5 theta exact -471.4 gap -4.92 +- 2.7 run error 8.69 ratio -0.57
 eps 0.5 xi exact 14.19 gap 0.292 +- 0.13 run error 0.397 ratio 0.73
 eps 0.5 rho exact -23.33 gap 0.29 +- 0.25 run error 0.698 ratio 0.42
+
+### model=slv only=athena eps=0.02,0.05 seeds=8 ref_paths=131072 ref_seeds=16
+SPY 2026-12-04, slv (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 16 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+athena-autocall                     2.00  delta  |     2.3954      0.02 |     2.3891     0.063 |    -0.0064     -0.3%    -0.10    -0.2 |    0.0629
+athena-autocall                     2.00  gamma  |    -0.2166     0.033 |   -0.19534     0.037 |      0.021      9.8%     0.57     0.6 |    0.0429
+athena-autocall                     5.00* delta  |     2.3954      0.02 |     2.4193     0.037 |      0.024      1.0%     0.64     0.9 |    0.0442
+athena-autocall                     5.00* gamma  |    -0.2166     0.033 |   -0.20455     0.017 |      0.012      5.6%     0.70     0.4 |    0.0211
