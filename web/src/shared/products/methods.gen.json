@@ -665,7 +665,7 @@
   {
    "slug": "double-no-touch",
    "market": "SPY",
-   "eps": 0.01,
+   "eps": 0.005,
    "greeks_smoothing": "knock-out",
    "early_exercise": false,
    "model": "slv",

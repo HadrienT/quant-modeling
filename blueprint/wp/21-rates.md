@@ -52,12 +52,18 @@
   Tests : égale à la somme de puts zéro-coupon de Brigo-Mercurio à 1e-12,
   égale à un Monte-Carlo à 4 écarts-types en multi-courbe.
 - **Bermudan** (`hull_white_bermudan_swaption`) : induction arrière sur une
-  grille en x sous la mesure terminale, interpolation linéaire, espérance de
-  chaque morceau linéaire contre la transition gaussienne **en forme fermée**.
-  Tests : une date d'exercice = l'européenne (1,5e-4), ordre 2 en pas de grille
-  mesuré, bermudan > chaque européenne co-terminale. **Validé contre
+  grid in x under the terminal measure, cubic interpolation between the kinks of
+  the exercise decision, which are nodes, and the expectation of each cubic
+  against the Gaussian transition **in closed form**. Tests: one exercise date =
+  the European (1e-9 of the notional over 400 strikes), order 4 in the grid step
+  measured, bermudan > chaque européenne co-terminale. **Validé contre
   QuantLib 1.43** (arbre trinomial, 800 pas) : rapport bermudan / européenne
-  1,4393 contre 1,4385 sur un 2Y×8Y, a = 3 %, σ = 1 %.
+  1,4393 contre 1,4385 sur un 2Y×8Y, a = 3 %, σ = 1 % (measured before #883).
+  The interpolation was linear until #883: on the default 401 points it priced 0.02 % too high at 4
+  years, 0.07 % to 0.17 % at 9, 0.1 % to 0.9 % at 29 (a = 3 %, σ = 1 %); the cubic
+  leaves less than 0.001 % there, in the same time. The grid now extends to the
+  right and takes more points where the deflated bonds grow fast (high vol,
+  a < 0), and refuses what 4001 points cannot hold.
 - **Calibration** (`market/hull_white_calibration.hpp`) : (a, σ) par
   Levenberg-Marquardt sur des vols normales ATM, résidus en bp de vol ; a
   peut être fixé. Test : aller-retour exact sur des vols générées par le modèle.

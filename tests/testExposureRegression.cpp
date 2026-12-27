@@ -645,6 +645,36 @@ namespace quantModeling
         EXPECT_THROW(engine.simulate(small), InvalidInput);
     }
 
+    TEST(ExposureRegression, ASecondPilotOnTheSameGridReplacesTheFirst)
+    {
+        // The same engine and grid under the pricing measure, then under the
+        // historical one: two pilots, and each run reads its own fits.
+        const HullWhiteCurveModel m(0.03, 0.01, DiscountCurve(0.04));
+        const InterestRateSwap swap = par_swap(m, 0.0, 10.0, true);
+        AmcSettings differential;
+        differential.differential = 1.0;
+        const auto trades = [&](HullWhiteExposureEngine &engine)
+        {
+            engine.add(make_regression_future_value(make_hull_white_future_value(swap, m)));
+            engine.add(make_regression_future_value(make_hull_white_future_value(swap, m), differential));
+            engine.add(bermudan(m));
+        };
+        ExposureSimulationSettings pricing = settings(2000), historical = pricing;
+        historical.historical = HistoricalRateDynamics{1.0, 0.0, 0.006};
+        HullWhiteExposureEngine fresh(m), reused(m);
+        trades(fresh);
+        trades(reused);
+        const ExposurePaths first = reused.simulate(pricing);
+        const ExposurePaths expected = fresh.simulate(historical), again = reused.simulate(historical);
+        const ExposurePaths back = reused.simulate(pricing);
+        ASSERT_EQ(expected.times, again.times);
+        for (std::size_t k = 0; k < expected.trade_values.size(); ++k)
+        {
+            EXPECT_EQ(expected.trade_values[k], again.trade_values[k]) << "trade " << k;
+            EXPECT_EQ(first.trade_values[k], back.trade_values[k]) << "trade " << k;
+        }
+    }
+
     // ── Lot M2 (blueprint/wp/25-ml.md §3.3): the differential regression ────
 
     TEST(ExposureRegression, WithoutWeightTheDifferentialRegressionIsThePlainOne)
