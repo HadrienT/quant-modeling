@@ -58,12 +58,21 @@ namespace quantModeling::simm
         spread_on_vertices(table, &s.delta[0], years, pv01);
     }
 
-    /// Sensitivities::add_vega().
+    /// Sensitivities::add_vega(): the vega first goes to the standard expiries
+    /// (ISDA Risk Data Standards, section 2.8), then each part takes SF at
+    /// **its** expiry (SIMM, 11(a)), as a receiver does who reads those rows.
+    /// SF at the option's own expiry would give less between two vertices, SF
+    /// being convex (#825).
     QM_HOST_DEVICE inline void add_vega(const MarginTable &table, Sensitivities &s, Time expiry_years,
                                         Real vega_times_vol)
     {
-        spread_on_vertices(table, &s.vega[0], expiry_years, vega_times_vol);
-        spread_on_vertices(table, &s.curvature[0], expiry_years, curvature_scale(expiry_years) * vega_times_vol);
+        Real split[vertices] = {};
+        spread_on_vertices(table, split, expiry_years, vega_times_vol);
+        for (std::size_t k = 0; k < vertices; ++k)
+        {
+            s.vega[k] += split[k];
+            s.curvature[k] += table.vertex_scale[k] * split[k];
+        }
     }
 
     /// A zero-coupon bond worth `amount` at tenor τ loses τ × amount × 1 bp

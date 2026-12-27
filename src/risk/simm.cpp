@@ -86,6 +86,7 @@ namespace quantModeling::simm
         for (std::size_t k = 0; k < vertices; ++k)
         {
             t.vertex_years[k] = p.vertex_years[k];
+            t.vertex_scale[k] = curvature_scale(p.vertex_years[k]);
             t.risk_weight[k] = currency.risk_weight[k];
             for (std::size_t l = 0; l < vertices; ++l)
                 t.correlation[k][l] = p.correlation[k][l];

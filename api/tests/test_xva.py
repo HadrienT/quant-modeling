@@ -625,11 +625,14 @@ def test_the_replay_of_an_xva_reports_a_code_change_or_a_different_result(store)
     )
 
 
-def test_a_record_from_before_the_two_sided_margin_says_it_cannot_give_its_dva(store):
-    # #824: the engine posted what it received. On options the two differ.
+def test_a_record_from_before_the_two_sided_margin_says_what_it_cannot_give(store):
+    # #824: the engine posted what it received. #825: it scaled the curvature at
+    # the option's own expiry. Both matter on options only.
     csa = {"cashflows": "withheld", "initial_margin": True}
     event = _recorded(store, portfolio="sold_swaption", csa=csa)
-    assert event["payload"]["engine"]["scheme"] == "exact, two-sided margin"
+    assert event["payload"]["engine"]["scheme"] == (
+        "exact, two-sided margin at standard expiries"
+    )
     assert xva_record.replay(event).limits == []
 
     def before(event) -> dict:

@@ -3208,7 +3208,7 @@ The gap of 0.3 % is the delta: Hull-White's distribution is not exactly normal. 
 
 **The regression margin** (§14.9) is |μ| + zσ, a bound on both sides of the move: one amount, unchanged. When it is anchored on today's SIMM (`RegressionOnSimm`, the historical profile, the trades' shares) it now has two anchors, `DimSettings::im_today` and `im_today_posted`. A margin of today entered by hand (`initial_margin_today`) is one figure and still anchors both sides. Two currencies use the regression alone.
 
-**Results** (quotes of 30 September 2026, 5,000 paths, zero thresholds, ten-day margin period of risk, 50 bp of funding spread, BBB counterparty, A own rating):
+**Results** (quotes of 30 September 2026, 5,000 paths, zero thresholds, ten-day margin period of risk, 50 bp of funding spread, BBB counterparty, A own rating; before § #825, which moves the books with options):
 
 | Book | IM received | IM posted | CVA | DVA | FVA | MVA | KVA | Total |
 |---|---|---|---|---|---|---|---|---|
@@ -3223,4 +3223,16 @@ Swaps alone, and the books under the regression margin, do not move by a bit; no
 
 **Cost.** Below what this server can measure, with other work running on it. `qm.xva_netting_set` on one thread, 1,000 paths, best CPU time of five interleaved rounds, before and after: swap 233 and 229 ms, bought swaption 604 and 472 ms, balanced book 1,691 and 1,293 ms; the gaps between rounds of the same build are larger than those. SIMM alone (`qm_gpu_exposure_bench`, 10 trades, 198 dates, 20,000 paths, time with SIMM less time without, one round, the second being disturbed): 0.93 s before and 0.85 s after on 16 threads, 0.07 and 0.09 s on one V100, 0.03 and 0.04 s on two. Memory: one more matrix of doubles, paths × dates, on the host and per launch on the card.
 
-**Records already in the audit trail.** An `xva.valuation` record holds CVA, DVA, EPE and peak PFE. CVA, EPE and PFE are under the margin received and still replay to the same figures. The DVA of a netting set with options under SIMM does not: it was computed under the wrong margin, and the engine has no switch to bring the defect back. The replay then says `drifted_code`, gives both figures and says why in `limits`. New records under initial margin carry the scheme "exact, two-sided margin", which tells the two apart. To reproduce an old DVA exactly, run the commit the record names.
+**Records already in the audit trail.** An `xva.valuation` record holds CVA, DVA, EPE and peak PFE. For a netting set with options under SIMM, none of them replays: the DVA was computed under the wrong margin (#824), and all four under a curvature that § #825 changes. The engine has no switch to bring either defect back. The replay then says `drifted_code`, gives both figures and says why in `limits`. New records under initial margin carry the scheme "exact, two-sided margin at standard expiries", which tells them apart. To reproduce an old figure exactly, run the commit the record names.
+
+### § #825 — The curvature is scaled at the standard expiries (2026-12-27)
+
+**The defect.** SIMM's curvature multiplies a vega by SF(t) = ½ min(1, 14 days / t). The engine took t at the option's own expiry, then shared the product between the two standard expiries around it. The text defines the vega risk at the standard expiries, so a CRIF row carries only those: the vega must be shared first, and each share scaled at the expiry it sits on. SF is convex beyond 14 days, so the first order gives the smaller curvature: −22 % at 45 days, −12 % at 9 months, −6 % at 4 years, nothing at a standard expiry (WP 38, B13).
+
+**The fix.** `simm::add_vega` shares the vega and scales each share with `MarginTable::vertex_scale`, computed once per version. CPU and card read the same function. The delta and the vega margin do not move.
+
+**What changes** (quotes of 30 September 2026, 5,000 paths, the setting of § #824's table; "before" is the engine with neither #824 nor #825):
+
+@@TABLE@@
+
+**Tests.** `SimmPortfolio.AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`: random books of options at any expiry, given to the engine and as CRIF rows to `simm_portfolio`, agree on both sides and under both versions; at 45 days the curvature is the one worked out by hand. `Simm.TheFiguresOfABookUnderTheFirstVersion` holds the figure of a separate Python calculation. Both fail with the former order.

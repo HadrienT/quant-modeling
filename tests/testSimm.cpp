@@ -180,10 +180,13 @@ namespace quantModeling
         EXPECT_GT(interest_rate_margin(near).curvature, 5.0 * m.curvature);
     }
 
-    TEST(Simm, AMarginComputedBeforeVersionsWereNamedIsStillComputed)
+    TEST(Simm, TheFiguresOfABookUnderTheFirstVersion)
     {
-        // Printed by the engine as it was before WP 38, version 2.8+2512:
-        // the replay of the xVAs recorded then rests on it.
+        // Delta and vega: printed by the engine as it was before WP 38,
+        // version 2.8+2512; the replay of the xVAs recorded then rests on
+        // them. Curvature: a separate Python calculation of §11, which gives
+        // the 5,190.09 of that engine when SF is taken at the options' own
+        // expiries, and this when it is taken at the vertices (#825).
         Sensitivities s;
         s.add_delta(7.3, 7800.0);
         s.add_delta(1.2, -900.0);
@@ -192,7 +195,7 @@ namespace quantModeling
         const Margin m = interest_rate_margin(s, margin_table(CurrencyGroup::RegularWellTraded, "2.8+2512"));
         EXPECT_DOUBLE_EQ(m.delta, 419542.65192850173);
         EXPECT_DOUBLE_EQ(m.vega, 8817.8183242795385);
-        EXPECT_DOUBLE_EQ(m.curvature, 5190.0919661584749);
+        EXPECT_NEAR(m.curvature, 5756.386649589938, 1e-8);
     }
 
     // #824: the margin posted is the counterparty's own calculation.

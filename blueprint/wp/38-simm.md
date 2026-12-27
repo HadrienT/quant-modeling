@@ -197,7 +197,7 @@ netting set.
 | B10 | `Label2` of credit rows: payment currency (§15), group (§48) | An agreement between the two implementations | [CRIF] of 2017 says "Sec" for a securitisation, blank for non-qualifying; [ORE] reads the group there since SIMM 2.2, as here. A row with "Sec" is refused here | Check against the current CRIF, which is for licensees |
 | B11 | §17, §58: a delta to a volatility index (a VIX future) (review) | Both inputs are accepted: `Risk_EquityVol` in bucket 12, or `Risk_Equity` in bucket 12 at its risk weight of 16 | §17: the index risk "should be treated as equity volatility risk", so the vega. Not measured | Send it as `Risk_EquityVol`; the table has a delta weight for bucket 12, so the other row is not refused |
 | B12 | §10a, §15: credit vega has five expiries, 1y to 10y; index options are mostly under six months (review) | A shorter tenor is refused; the caller maps to 1y | Its own expiry: $SF$ is 1.9 % at one year and 23 % at one month, twelve times the curvature | **Ask ISDA**: the text gives no vertex for the usual credit option |
-| B13 | §11a: $SF$ at the standard tenor the vega is put on, or at the option's true expiry (review) | At the tenor: that is all a row carries | At the true expiry, then spread, as SIMM on every path does: the same at a tenor, less between two, $SF$ being convex. −22 % of the curvature at 45 days, −12 % at 9 months, −11 % at 18 months, −6 % at 4 years (`ThePathsCurvatureIsLowerBetweenTwoTenors`) | Keep here. The per-path engine: #825 |
+| B13 | §11a: $SF$ at the standard tenor the vega is put on, or at the option's true expiry (review) | At the tenor: that is all a row carries | At the true expiry, then spread, as SIMM on every path did until #825: the same at a tenor, less between two, $SF$ being convex. −22 % of the curvature at 45 days, −12 % at 9 months, −11 % at 18 months, −6 % at 4 years | Keep. The per-path engine does the same since #825 (`AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`) |
 | B14 | §73, §11c: is 50 % for "vega and curvature" already the curvature's, or squared like the others (review) | Squared, 25 % | 50 %: small 15 changed, −12 to +2.5 %; mixed at most 0.6 % | Keep: §11c squares every $\rho$; [ORE] does the same |
 
 B6 of the first version said that [ORE] nets an issuer's vertices before taking
@@ -225,10 +225,9 @@ Acceptance:
    cases added since, and with the sample of acceptance 4, each on its own: none
    does.**
 3. A book of one currency gives the per-path engine's figure under the same
-   version. *Done for the aggregation, given the same vector of curvature, to
-   1e-13, both versions, four currency groups. Not true of the curvature vector
-   itself between two standard tenors: B13. The first version of this file
-   claimed the whole.*
+   version. *Done: the aggregation to 1e-13, both versions, four currency
+   groups; and, since #825, options at any expiry given to both, margin
+   collected and posted, to 1e-12 of the gross vega (B13).*
 4. **An independent implementation**, written from the public document by
    someone who has not seen this code, gives the same figures on thousands of
    random portfolios: `scripts/compare_simm_oracle.py`. ISDA's own test cases
@@ -349,7 +348,7 @@ with them. The delta, vega and curvature of the margin today are also shown,
 and fall by 11 to 18 %, 15 % and 14 %.
 
 **The two swaption rows carry a defect older than this lot** (#824, found by the
-review, not fixed here). The engine uses the margin collected for
+review, not fixed in it). The engine uses the margin collected for
 the margin posted as well (section 4, "Side"). The sold swaption should post what
 the bought one collects: about 359,854 today where MVA counts 287,910, 20 % too
 little. The bought one should post about 287,910 and counts 359,854, 25 % too
@@ -357,6 +356,8 @@ much. The gap, 71,944, is the curvature, and falls by 14 % with $HVR^{-2}$. MVA
 and DVA of these two rows, and of any netting set with swaptions, are off by an
 amount not measured path by path; the change from one version to the other is
 hardly touched. Netting sets of swaps are not affected.
+Fixed since (#824, with #825 for the curvature): WP 23, last two sections. The
+figures of this section are those of the engine before both.
 
 ## 8. Sources
 

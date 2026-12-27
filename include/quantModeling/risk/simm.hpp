@@ -51,7 +51,7 @@ namespace quantModeling::simm
         /// Σ σ ∂V/∂σ over the options expiring at the vertex (§10c): vega
         /// times the implied at-the-money volatility it is taken to.
         std::array<Real, vertices> vega{};
-        /// Σ SF(expiry) σ ∂V/∂σ (§11a).
+        /// SF(t_k) times the vega above, t_k the vertex (§11a).
         std::array<Real, vertices> curvature{};
 
         /**
@@ -64,7 +64,8 @@ namespace quantModeling::simm
         void add_delta(Time years, Real pv01);
 
         /// Adds an option's vega exposure σ ∂V/∂σ at its expiry, with the
-        /// curvature that goes with it, interpolated like a delta.
+        /// curvature that goes with it: spread like a delta, then scaled by
+        /// SF at each vertex (#825).
         void add_vega(Time expiry_years, Real vega_times_vol);
     };
 
@@ -102,6 +103,8 @@ namespace quantModeling::simm
     struct MarginTable
     {
         Time vertex_years[vertices];
+        /// SF at each vertex, the standard expiry of the vega put there.
+        Real vertex_scale[vertices];
         Real correlation[vertices][vertices];
         Real risk_weight[vertices];
         Real delta_concentration_threshold;

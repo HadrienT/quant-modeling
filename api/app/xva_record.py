@@ -12,11 +12,12 @@ Three limits, stated in the response or as an explicit refusal:
   latest curve, vols and spreads, not those of a past date. A replay made
   after data-ingest has run again reports `drifted_inputs` and names them; it
   is `reproduced` only while the market inputs are unchanged.
-- A run recorded before the margin posted was computed apart from the margin
-  received (#824) used the received one on both sides. On a netting set with
-  options its DVA is not reproducible by this engine, and there is no switch
-  to bring the defect back: the replay reports `drifted_code`, gives both
-  figures and says so in `limits`. CVA, EPE and PFE are not concerned.
+- A run under initial margin recorded before 2026-12-27 took the margin received
+  for the margin posted as well (#824), and scaled an option's curvature at its
+  own expiry instead of the standard ones (#825). On a netting set with options
+  its margins, and every figure read under them, are not reproducible by this
+  engine, and there is no switch to bring the defects back: the replay reports
+  `drifted_code`, gives both figures and says so in `limits`.
 - A netting set of a portfolio is recorded with the terms of its trades, not
   with the ledger they came from: it cannot be run again, and is refused.
 """
@@ -48,10 +49,11 @@ EVENT_TYPE = "xva.valuation"
 #: computed under. A fact about the past: it does not follow the default.
 FIRST_RECORDED_SIMM_VERSION = "2.8+2512"
 #: The scheme an event names: how the state is drawn and, under initial margin,
-#: that each side has its own amount. A record under initial margin without the
-#: suffix comes from an engine that posted what it received (#824).
+#: that each side has its own amount (#824) and that an option's curvature is
+#: scaled at the standard expiries (#825). A record under initial margin without
+#: the suffix comes from an engine that did neither.
 SCHEME = "exact"
-TWO_SIDED_MARGIN = "two-sided margin"
+MARGIN_SCHEME = "two-sided margin at standard expiries"
 
 
 def _market_inputs(response: XvaResponse) -> list[MarketInput]:
@@ -79,9 +81,7 @@ def _result(response: XvaResponse) -> XvaResult:
 
 
 def _scheme(response: XvaResponse) -> str:
-    return (
-        SCHEME if response.initial_margin is None else f"{SCHEME}, {TWO_SIDED_MARGIN}"
-    )
+    return SCHEME if response.initial_margin is None else f"{SCHEME}, {MARGIN_SCHEME}"
 
 
 def payload(
@@ -156,16 +156,16 @@ def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
     recorded_scheme = body.get("engine", {}).get("scheme") or ""
     if (
         margin is None
-        or TWO_SIDED_MARGIN in recorded_scheme
+        or MARGIN_SCHEME in recorded_scheme
         or margin.expected_posted == margin.expected
     ):
         return []
     return [
         "This run was recorded by an engine that took the margin received for the "
-        "margin posted as well. The netting set holds options, for which ISDA SIMM "
-        "gives two amounts: the recorded DVA was computed under the wrong one and "
-        "cannot be reproduced. CVA, EPE and PFE are under the margin received and "
-        "are not concerned."
+        "margin posted as well, and that gave too low a curvature margin to an "
+        "option expiring between two of ISDA SIMM's standard expiries. The netting "
+        "set holds options: the recorded figures under initial margin (CVA, DVA, "
+        "EPE and PFE) were computed under those margins and cannot be reproduced."
     ]
 
 
