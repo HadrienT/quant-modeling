@@ -31,6 +31,10 @@ Tables it reads:
                                 execution_timestamp, option_type, underlier, expiry,
                                 underlier_maturity, strike, notional, notional_capped,
                                 premium, platform, …)  swaption trades as published by DTCC
+  credit.dtcc_cds_trades      (dissemination_id, original_dissemination_id, report_date,
+                                action_type, event_type, execution_timestamp, product, upi,
+                                red_entity, maturity, notional, currency, coupon, spread,
+                                upfront, …)  single-name CDS messages as published by DTCC
 
 If PGHOST is unset or the store is unreachable, callers get a clear 503 rather
 than a silent fallback to a different data source.
@@ -462,6 +466,81 @@ def dtcc_fx_option_trades(pair: str, since: date) -> List[FxOptionTrade]:
             )
             for r in cur.fetchall()
         ]
+
+
+@dataclass(frozen=True, slots=True)
+class CdsMessage:
+    """One message about a single-name CDS, as DTCC published it."""
+
+    dissemination_id: str
+    original_dissemination_id: Optional[str]
+    report_date: date
+    action_type: Optional[str]
+    event_type: Optional[str]
+    executed_at: Optional[datetime]
+    product: str
+    upi: Optional[str]
+    red_entity: Optional[str]
+    effective_date: Optional[date]
+    maturity: Optional[date]
+    notional: Optional[float]
+    currency: Optional[str]
+    coupon: Optional[float]
+    spread: Optional[float]
+    spread_notation: Optional[str]
+    upfront: Optional[float]
+    upfront_currency: Optional[str]
+    platform: Optional[str]
+    non_standard: Optional[bool]
+
+
+#: The columns of `credit.dtcc_cds_trades` a CdsMessage holds, in its order.
+CDS_MESSAGE_COLUMNS = (
+    "dissemination_id",
+    "original_dissemination_id",
+    "report_date",
+    "action_type",
+    "event_type",
+    "execution_timestamp",
+    "product",
+    "upi",
+    "red_entity",
+    "effective_date",
+    "maturity",
+    "notional",
+    "currency",
+    "coupon",
+    "spread",
+    "spread_notation",
+    "upfront",
+    "upfront_currency",
+    "platform",
+    "non_standard",
+)
+
+
+def dtcc_cds_messages(since: date, until: date) -> List[CdsMessage]:
+    """Every single-name CDS message reported from `since` to `until`, of every
+    issuer: a message may correct one of another day, and an issuer is found
+    through the messages of the others (data-ingest's dtcc-cds-trades). What
+    they mean is decided by the reader, issuer_credit.py."""
+    with _cursor() as cur:
+        # The session's time zone must not move a trade to another day.
+        columns = ", ".join(
+            (
+                "execution_timestamp AT TIME ZONE 'UTC'"
+                if c == "execution_timestamp"
+                else c
+            )
+            for c in CDS_MESSAGE_COLUMNS
+        )
+        cur.execute(
+            f"SELECT {columns} FROM credit.dtcc_cds_trades "
+            "WHERE report_date BETWEEN %s AND %s "
+            "ORDER BY report_date, dissemination_id",
+            (since, until),
+        )
+        return [CdsMessage(*row) for row in cur.fetchall()]
 
 
 # ── fundamentals.sec_* (SEC EDGAR 10-K / 10-Q, S&P 500) ──────────────────────
