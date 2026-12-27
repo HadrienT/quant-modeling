@@ -212,6 +212,24 @@ namespace quantModeling
         /// for the tests; at t = 0 the tangent of sqrt at v_0.
         static std::pair<Real, Real> sqrt_variance_regression(const HestonParams &heston, Real t);
 
+        /**
+         * How far from the model's the implied vol at the money may be, read
+         * from the moments of v alone: an estimate, from above (issue 854).
+         * With e_t = sqrt(v_t) - a - b v_t the regression's residual and D(t)
+         * = (1 - e^{-kappa (T - t)}) / kappa, the stand-in drops
+         *
+         *   2 rho_{S,r} int s e dt         from the variance of ln F,
+         *   rho_{v,r} xi int s e D dt      from int v dt (the drift of v),
+         *
+         * and as much times 1 / sqrt(V) for the covariance of ln F and v. e_t
+         * has mean 0: only its part tied to the path moves a price, so its
+         * standard deviation in place of e_t, with no cancellation in time,
+         * counts too much. The time mesh's error on V = Var(ln F), known in
+         * closed form up to one integral, is added; dV is worth dV / (2 sqrt(V T))
+         * of vol. Derived here; measured in WP 34 "§ #854".
+         */
+        Real vol_error_estimate() const;
+
       private:
         struct Mesh
         {
