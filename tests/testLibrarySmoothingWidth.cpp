@@ -26,7 +26,7 @@ namespace quantModeling
         {
             const Date start = Date::from_iso("2027-01-04"); // the templates' first event
             const ScriptedProduct<Number> p(script, ValuationContext{start}, set, {{start, {100.0}}});
-            // SPY's fit of 2026-12-04 (benchmarks/data), Feller 0.18, at the page's 64 steps a year
+            // SPY's Heston fit of 2026-12-04 (benchmarks/data), Feller 0.18, at the page's 64 steps a year
             BatesSimModel<Number> m{Number(100.0), Number(0.037), Number(0.011), Number(0.0406), Number(4.03),
                                     Number(0.0539), Number(1.569), Number(-0.746), Number(0.0), Number(0.0),
                                     Number(0.0), 1.0 / 64.0};
