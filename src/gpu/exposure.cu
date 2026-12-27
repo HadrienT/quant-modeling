@@ -224,11 +224,13 @@ namespace quantModeling::gpu
             }
         }
 
-        /// SIMM of the trades taken together (#281 step 4, lot G5), from the
+        /// SIMM of the trades taken together, received then posted `offset`
+        /// doubles further (#281 step 4, lot G5; #824), from the
         /// states the cube's launch has just left on the device: a kernel of
         /// its own, so that a cube without it compiles and runs as before.
         __global__ void simm_kernel(xva::ProgramView p, xva::SimmMaturitiesView maturity, simm::MarginTable table,
-                                    uint32_t count, size_t rows, Real *state, int *exercised, Real *margin)
+                                    uint32_t count, size_t rows, Real *state, int *exercised, Real *margin,
+                                    size_t offset)
         {
             const uint32_t local = blockIdx.x * blockDim.x + threadIdx.x;
             if (local >= count)
@@ -239,7 +241,12 @@ namespace quantModeling::gpu
                 once[k] = xva::program_exercised(p, p.trades[k], x);
             Real *out = margin + static_cast<size_t>(local) * p.n_dates;
             for (int i = 0; i < p.n_dates; ++i)
-                out[i] = xva::program_simm(p, maturity, table, i, x, [&](int k) { return once[k]; });
+            {
+                const xva::SimmTotals both =
+                    xva::program_simm(p, maturity, table, i, x, [&](int k) { return once[k]; });
+                out[i] = both.received;
+                out[offset + i] = both.posted;
+            }
         }
 
         struct NettingView
@@ -416,15 +423,16 @@ namespace quantModeling::gpu
                 Real margin_held = 0.0;
                 if (ns.dynamic_margin)
                 {
-                    // Received and posted alike, from the value when the
-                    // last call was honoured.
+                    // Received and posted, from the value when the last
+                    // call was honoured.
                     const int lagged = ns.margin.lagged[r];
-                    const Real im = initial_margin_at(ns.margin, r, lagged < 0 ? 0.0 : value[lagged]);
-                    exposure = net_of_initial_margin(exposure, im, im);
-                    margin_held = im;
-                    margin_out[r] = w * im;
+                    const InitialMarginAmounts im =
+                        initial_margins_at(ns.margin, r, lagged < 0 ? 0.0 : value[lagged]);
+                    exposure = net_of_initial_margin(exposure, im.received, im.posted);
+                    margin_held = im.received;
+                    margin_out[r] = w * im.received;
                     if (ns.margin_weights != nullptr)
-                        margin_cost += ns.margin_weights[r] * (w * im);
+                        margin_cost += ns.margin_weights[r] * (w * im.posted);
                 }
                 else if (ns.im_received != nullptr || ns.im_posted != nullptr)
                     exposure = net_of_initial_margin(exposure, ns.im_received != nullptr ? ns.im_received[r] : 0.0,
@@ -1779,6 +1787,8 @@ namespace quantModeling::gpu
         if (target.discount_weight == nullptr || target.values.size() != K || (flows && target.cashflows.size() != K))
             throw InvalidInput("exposure on GPU: the cube needs one matrix per trade");
         const bool simm = target.simm != nullptr;
+        if (simm != (target.simm_posted != nullptr))
+            throw InvalidInput("exposure on GPU: SIMM is computed received and posted, both or neither");
         if (simm && (target.simm_maturities == nullptr || target.simm_maturities->times.size() != n))
             throw InvalidInput("exposure on GPU: SIMM needs the bonds' maturities, on the program's grid");
         const uint64_t N = req.paths;
@@ -1789,14 +1799,15 @@ namespace quantModeling::gpu
             detail::check(cudaSetDevice(device), "cudaSetDevice");
             const DeviceProgram program(*req.program);
             const DeviceDynamics dynamics(*req.dynamics);
-            // State, weight, the values (and flows) of every trade, and SIMM.
-            const std::size_t matrices = 2 + K * (flows ? 2 : 1) + (simm ? 1 : 0);
+            // State, weight, the values (and flows) of every trade, and SIMM
+            // received and posted.
+            const std::size_t matrices = 2 + K * (flows ? 2 : 1) + (simm ? 2 : 0);
             const std::size_t path_bytes = matrices * n * sizeof(Real) + (simm ? K * sizeof(int) : 0);
             const uint64_t per_launch =
                 blocks_per_launch(device, path_bytes, last - first, req.max_blocks_per_launch);
             const std::size_t rows = static_cast<std::size_t>(per_launch) * L::kUnitsPerBlock;
             const DeviceArray<Real> state(rows * n), weight(rows * n), values(K * rows * n),
-                cashflows(flows ? K * rows * n : 0), margin(simm ? rows * n : 0);
+                cashflows(flows ? K * rows * n : 0), margin(simm ? 2 * rows * n : 0);
             const DeviceArray<int> exercised(simm ? K * rows : 0);
             const std::vector<Time> none;
             const DeviceArray<Time> times(simm ? target.simm_maturities->times : none),
@@ -1819,15 +1830,20 @@ namespace quantModeling::gpu
                     simm_kernel<<<grid_of(count), L::kThreadsPerBlock>>>(
                         program.view(), {times.get(), exp_to.get(), accrued_to.get(), option_bond_to.get()},
                         target.simm_table, static_cast<uint32_t>(count), rows, state.get(), exercised.get(),
-                        margin.get());
+                        margin.get(), static_cast<std::size_t>(count) * n);
                     detail::check(cudaGetLastError(), "kernel launch");
                 }
                 const std::size_t cells = static_cast<std::size_t>(count) * n;
                 const std::size_t at = static_cast<std::size_t>(first_path) * n;
                 if (simm)
+                {
                     detail::check(cudaMemcpy(target.simm + at, margin.get(), cells * sizeof(Real),
                                              cudaMemcpyDeviceToHost),
                                   "cudaMemcpy");
+                    detail::check(cudaMemcpy(target.simm_posted + at, margin.get() + cells, cells * sizeof(Real),
+                                             cudaMemcpyDeviceToHost),
+                                  "cudaMemcpy");
+                }
                 detail::check(cudaMemcpy(target.discount_weight + at, weight.get(), cells * sizeof(Real),
                                          cudaMemcpyDeviceToHost),
                               "cudaMemcpy");
@@ -2069,7 +2085,7 @@ namespace quantModeling::gpu
                          m_variance_buckets.get(), m_average.get(), m_edge.get(), m_center.get(),
                          m_scale.get(),    m_degree.get(),     m_term_first.get(),   m_terms.get(),
                          m_power.get(),    m_beta.get(),       mt.today,             mt.scaling,
-                         mt.quantile};
+                         mt.quantile,      mt.today_posted,    mt.scaling_posted};
             ns.margin_weights = margin_weights.get();
             const DeviceArray<Real> ww_scale(tables.scale), ww_top(tables.top),
                 ww_market(wrong_way && netting.wrong_way_b == 0.0 ? netting.survival_target : std::vector<Real>{}),

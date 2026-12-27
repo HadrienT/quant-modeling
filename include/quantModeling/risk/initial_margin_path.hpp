@@ -22,7 +22,10 @@ namespace quantModeling
      *
      *   IM(t_r) = s (|μ_r(V)| + q sqrt(σ²_r(V)))      (σ²_r(V) <= 0: its average)
      *
-     * and the scaled margin of today where the lagged date is today. μ_r
+     * and the scaled margin of today where the lagged date is today. The
+     * amount in brackets covers both sides; the scaling s is that of the
+     * margin received or of the margin posted, when today's amounts they are
+     * anchored on differ (DimSettings::im_today_posted, #824). μ_r
      * and σ²_r are regressions by buckets on V, each bucket a polynomial
      * in the standardised value z = (V - mean) / scale -- what
      * BucketedRegression evaluates, in the same order of operations.
@@ -43,6 +46,9 @@ namespace quantModeling
         Real today = 0.0;
         Real scaling = 1.0;
         Real quantile = 0.0;
+        /// Today's margin and the scaling of the margin posted.
+        Real today_posted = 0.0;
+        Real scaling_posted = 1.0;
 
         std::size_t dates() const { return date.size(); }
     };
@@ -61,6 +67,15 @@ namespace quantModeling
         Real today = 0.0;
         Real scaling = 1.0;
         Real quantile = 0.0;
+        Real today_posted = 0.0;
+        Real scaling_posted = 1.0;
+    };
+
+    /// The margin in place on one path at one date, each way.
+    struct InitialMarginAmounts
+    {
+        Real received = 0.0;
+        Real posted = 0.0;
     };
 
     inline InitialMarginView view(const InitialMarginTable &t)
@@ -81,18 +96,21 @@ namespace quantModeling
                 t.beta.data(),
                 t.today,
                 t.scaling,
-                t.quantile};
+                t.quantile,
+                t.today_posted,
+                t.scaling_posted};
     }
 
-    /// The margin in place at reporting date r of a path whose netting set
+    /// The margins in place at reporting date r of a path whose netting set
     /// is worth `value_lagged` at the lagged date (unread when it is today).
-    QM_HOST_DEVICE inline Real initial_margin_at(const InitialMarginView &m, int r, Real value_lagged)
+    QM_HOST_DEVICE inline InitialMarginAmounts initial_margins_at(const InitialMarginView &m, int r, Real value_lagged)
     {
         if (m.lagged[r] < 0)
-            return m.today;
+            return {m.today, m.today_posted};
         const Real fitted = bucketed_value(m, m.variance_first[r], m.variance_buckets[r], value_lagged);
-        return m.scaling * (fabs(bucketed_value(m, m.mean_first[r], m.mean_buckets[r], value_lagged)) +
-                            m.quantile * sqrt(fitted > 0.0 ? fitted : m.average_variance[r]));
+        const Real raw = fabs(bucketed_value(m, m.mean_first[r], m.mean_buckets[r], value_lagged)) +
+                         m.quantile * sqrt(fitted > 0.0 ? fitted : m.average_variance[r]);
+        return {m.scaling * raw, m.scaling_posted * raw};
     }
 
 } // namespace quantModeling

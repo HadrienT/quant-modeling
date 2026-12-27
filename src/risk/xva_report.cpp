@@ -23,6 +23,7 @@ namespace quantModeling
         {
             DimSettings settings = *in.initial_margin;
             settings.im_today.reset();
+            settings.im_today_posted.reset();
             return DynamicInitialMargin::fitted_margin(paths, in.csa->margin_period_of_risk, trades, settings,
                                                        scaling);
         }
@@ -44,24 +45,55 @@ namespace quantModeling
                                        "trades, not of a subset");
                 // Today's margin is the rule's, not the model's.
                 settings.im_today = paths.simm_today.total();
+                settings.im_today_posted.reset();
+                if (paths.simm_today_posted.total() != paths.simm_today.total())
+                    settings.im_today_posted = paths.simm_today_posted.total();
             }
             return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings, pool);
         }
 
+        /// The margins of the netting set, received and posted; `other` is
+        /// empty where the two are the same amounts.
+        struct TwoWayMargin
+        {
+            InitialMargin received;
+            std::optional<InitialMargin> other;
+            const InitialMargin &posted() const { return other ? *other : received; }
+        };
+
+        TwoWayMargin two_way_margin(const DynamicInitialMargin &model, const ExposurePaths &paths,
+                                    MarginPaths sample)
+        {
+            TwoWayMargin out{model.margin(paths, sample), {}};
+            if (model.two_sided())
+                out.other = model.posted().margin(paths, sample);
+            return out;
+        }
+
+        TwoWayMargin two_way_simm(const ExposurePaths &paths, Time mpor)
+        {
+            TwoWayMargin out{simm_initial_margin(paths, mpor), {}};
+            if (paths.simm_posted != paths.simm)
+                out.other = simm_initial_margin(paths, mpor, MarginSide::Posted);
+            return out;
+        }
+
         /// The cube of one netting set: collateralised when there is a CSA
-        /// (with the initial margin on both sides when `margin` is given),
-        /// the given trades otherwise.
+        /// (with the initial margins when they are given: our exposure is
+        /// what the margin `received` leaves, the counterparty's what the
+        /// margin `posted` does), the given trades otherwise.
         ExposurePaths netting_set_cube(const ExposurePaths &paths, const XvaInputs &in,
                                        const std::vector<std::size_t> &trades,
-                                       const InitialMargin *margin = nullptr)
+                                       const InitialMargin *received = nullptr,
+                                       const InitialMargin *posted = nullptr)
         {
             if (in.csa)
             {
-                if (margin == nullptr)
+                if (received == nullptr)
                     return collateralise(paths, *in.csa, trades, in.collateral);
                 CollateralSettings settings = in.collateral;
-                settings.initial_margin_received_paths = margin->margin;
-                settings.initial_margin_posted_paths = margin->margin;
+                settings.initial_margin_received_paths = received->margin;
+                settings.initial_margin_posted_paths = (posted != nullptr ? posted : received)->margin;
                 return collateralise(paths, *in.csa, trades, settings);
             }
             ExposurePaths out;
@@ -463,6 +495,8 @@ namespace quantModeling
             ExposurePaths cube;
             if (in.initial_margin)
             {
+                // Its CVA reads the positive exposure alone: the margin
+                // received (`margin_scaling` is that side's).
                 const InitialMargin margin = initial_margin(paths, in, trades, margin_scaling);
                 cube = netting_set_cube(paths, in, trades, &margin);
             }
@@ -592,7 +626,7 @@ namespace quantModeling
         // Without initial margin: what variation margin alone leaves, the
         // funding requirement, and the collateral that capital recognises.
         const ExposurePaths variation_only = netting_set_cube(paths, in, trades);
-        std::optional<InitialMargin> margin;
+        std::optional<TwoWayMargin> margin;
         Real margin_scaling = 1.0;
         if (in.initial_margin)
         {
@@ -600,17 +634,22 @@ namespace quantModeling
             // The factor the shares of each trade are computed with.
             margin_scaling = model.scaling();
             margin = in.margin_model == XvaInputs::MarginModel::SimmPerPath
-                         ? simm_initial_margin(paths, in.csa->margin_period_of_risk)
-                         : model.margin(paths, MarginPaths::Fitted);
-            report.initial_margin_today = margin->today;
-            report.expected_initial_margin = margin->expected;
-            report.expected_initial_margin_error = margin->expected_error;
-            report.mva = mva(margin->times, margin->discounted_expected, in.counterparty, in.own,
+                         ? two_way_simm(paths, in.csa->margin_period_of_risk)
+                         : two_way_margin(model, paths, MarginPaths::Fitted);
+            const InitialMargin &received = margin->received, &posted = margin->posted();
+            report.initial_margin_today = received.today;
+            report.expected_initial_margin = received.expected;
+            report.expected_initial_margin_error = received.expected_error;
+            report.initial_margin_posted_today = posted.today;
+            report.expected_initial_margin_posted = posted.expected;
+            report.expected_initial_margin_posted_error = posted.expected_error;
+            // The bank funds what it posts.
+            report.mva = mva(posted.times, posted.discounted_expected, in.counterparty, in.own,
                              in.initial_margin_spread);
         }
         const std::size_t N = paths.paths;
         const ExposurePaths cube =
-            margin ? netting_set_cube(paths, in, trades, &*margin) : variation_only;
+            margin ? netting_set_cube(paths, in, trades, &margin->received, &margin->posted()) : variation_only;
         report.exposure = exposure_statistics(cube, {}, in.pfe_confidence, in.quantile_levels);
         const ExposureProfile profile = report.exposure.profile();
 
@@ -682,16 +721,16 @@ namespace quantModeling
             // regression margin adds each path's influence on the fit: the
             // MVA's error then holds the regression's noise (#154 P1).
             const std::size_t n = cube.dates();
-            const std::vector<Real> &influence = margin->influence;
+            const std::vector<Real> &posted = margin->posted().margin, &influence = margin->posted().influence;
             report.mva_error = running_cost_errors<1>(
                 cube.times, N, in,
-                [&cube, &margin, &in, &influence, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
+                [&cube, &posted, &in, &influence, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
                 {
                     x[0] = influence.empty()
                                ? in.initial_margin_spread * cube.discount_weight[p * n + i] *
-                                     margin->margin[p * n + i]
+                                     posted[p * n + i]
                                : in.initial_margin_spread * (cube.discount_weight[p * n + i] *
-                                                                 margin->margin[p * n + i] +
+                                                                 posted[p * n + i] +
                                                              influence[p * n + i]);
                 })[0];
         }
@@ -716,8 +755,9 @@ namespace quantModeling
         }
         if (in.capital)
         {
+            // The EAD is our exposure: the margin received lowers it.
             auto [profile_of_capital, cost] = capital_and_cost(
-                variation_only, paths.times, *in.capital, margin ? &*margin : nullptr,
+                variation_only, paths.times, *in.capital, margin ? &margin->received : nullptr,
                 [&in](const CapitalProfile &capital)
                 {
                     return kva(capital.times, capital.discounted_capital, in.counterparty, in.own,
@@ -892,8 +932,8 @@ namespace quantModeling
         // date, fitted where the model prices; a historical scenario reaches
         // values the pricing paths cover, and the function is read there.
         const DynamicInitialMargin model = netting_set_margin_model(pricing, in, trades, pool);
-        const InitialMargin margin = model.margin(real_world, MarginPaths::Independent);
-        return exposure_statistics(netting_set_cube(real_world, in, trades, &margin), {}, in.pfe_confidence,
+        const TwoWayMargin margin = two_way_margin(model, real_world, MarginPaths::Independent);
+        return exposure_statistics(netting_set_cube(real_world, in, trades, &margin.received, &margin.posted()), {}, in.pfe_confidence,
                                    in.quantile_levels);
     }
 

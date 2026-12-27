@@ -95,16 +95,21 @@ namespace quantModeling
 
         /**
          * @brief ISDA SIMM of **all the trades together**, on each path at
-         *        each date (lot X5b): the initial margin the sensitivities
-         *        of that scenario call for. Empty unless the simulation was
+         *        each date (lot X5b): the initial margin **received** that
+         *        the sensitivities of that scenario call for. Empty unless the simulation was
          *        asked for it (ExposureSimulationSettings::simm).
          *
          * Unlike the values it is not kept per trade: a margin is not the
          * sum of the margins of its trades.
          */
         std::vector<Real> simm;
-        /// The same today, with its three parts.
+        /// The margin **posted**, on the same paths and dates: the SIMM of
+        /// the opposite sensitivities (simm::TwoSidedMargin, #824). Equal to
+        /// `simm`, bit for bit, where the trades have no option.
+        std::vector<Real> simm_posted;
+        /// The same today, with their three parts.
         simm::Margin simm_today;
+        simm::Margin simm_today_posted;
         /// The version of the methodology both were computed under; empty
         /// when no SIMM was asked for.
         std::string simm_version;
