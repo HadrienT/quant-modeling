@@ -57,6 +57,7 @@ namespace quantModeling
                 const std::size_t N = pilot.paths;
                 if (n != fits_.size())
                     throw InvalidInput("AMC: the pilot paths are not on the trade's grid");
+                fits_.assign(n, {}); // an earlier pilot's, on the same grid
 
                 if (settings_.differential > 0.0)
                 {
