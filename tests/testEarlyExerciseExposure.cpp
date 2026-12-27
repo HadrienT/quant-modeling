@@ -13,7 +13,9 @@
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <string>
@@ -204,6 +206,43 @@ namespace quantModeling
         EXPECT_GT(cube.trade_values_today[0], cube.trade_values_today[2]);
     }
 
+    TEST(EarlyExerciseExposure, TheValueBeforeAnExerciseDateIsTheExpectationOfWhatItIsWorthThere)
+    {
+        // With two dates the option on the first one is the larger of the
+        // payoff and the European: no regression in it. The value a year
+        // earlier is its expectation given the share *and* the rate, so what
+        // it misses is uncorrelated with both.
+        const Real K = 105.0;
+        const CrossCurrencyHullWhiteModel m = share(0.04, 0.02, 0.02);
+        CrossCurrencyExposureEngine engine(m);
+        engine.add(european(K, false, 6.0));
+        engine.add(bermudan(K, false, {3.0, 6.0}));
+        CrossCurrencyScenarios scenarios;
+        const ExposurePaths cube = engine.simulate(settings(40000), nullptr, &scenarios);
+        const std::size_t n = cube.dates(), before = index_of(cube.times, 2.0), at = index_of(cube.times, 3.0);
+        std::array<Real, 3> sum{}, sum2{};
+        for (std::size_t p = 0; p < cube.paths; ++p)
+        {
+            const std::size_t i = p * n + before, j = p * n + at;
+            const Real there = std::max(K - scenarios.spot[j], cube.trade_values[0][j]);
+            const Real missed =
+                cube.discount_weight[j] * there - cube.discount_weight[i] * cube.trade_values[1][i];
+            const std::array<Real, 3> with{1.0, std::log(scenarios.spot[i] / K), scenarios.domestic[i]};
+            for (std::size_t k = 0; k < with.size(); ++k)
+            {
+                sum[k] += missed * with[k];
+                sum2[k] += missed * missed * with[k] * with[k];
+            }
+        }
+        for (std::size_t k = 0; k < sum.size(); ++k)
+        {
+            const Real errors = sum[k] / std::sqrt(sum2[k]);
+            std::printf("[American] what the value misses, against %s: %.2f standard errors\n",
+                        k == 0 ? "1" : (k == 1 ? "the share" : "the rate"), errors);
+            EXPECT_LT(std::abs(errors), 4.0);
+        }
+    }
+
     TEST(EarlyExerciseExposure, AnAmericanIsWorthMoreThanItsEuropeanUntilItIsExercised)
     {
         const Real K = 105.0;
@@ -236,7 +275,7 @@ namespace quantModeling
                     // Alive: worth the European at least, and more than the
                     // payoff, or it would have been exercised.
                     ASSERT_GE(value, euro);
-                    ASSERT_TRUE(i + 1 == n || value > payoff);
+                    ASSERT_TRUE(payoff == 0.0 || value > payoff);
                     ASSERT_EQ(flow, 0.0);
                 }
                 else

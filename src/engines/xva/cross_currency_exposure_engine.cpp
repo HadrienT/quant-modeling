@@ -536,7 +536,10 @@ namespace quantModeling
             std::size_t working = 0;
             for (const CrossCurrencyFutureValue *trade : fitted)
                 working = std::max(working, trade->fit_memory(N));
-            const std::size_t needed = 4 * N * n * sizeof(Real) + working;
+            // The trades are fitted side by side, one per thread.
+            const std::size_t threads = pool != nullptr ? pool->num_threads() + 1 : 1;
+            const std::size_t needed =
+                4 * N * n * sizeof(Real) + std::min(threads, fitted.size()) * working;
             if (needed > settings.memory_limit_bytes)
                 throw InvalidInput("two-currency engine: the pilot of " + std::to_string(N) + " paths x " +
                                    std::to_string(n) + " dates and the regressions fitted on it need " +
@@ -592,8 +595,14 @@ namespace quantModeling
                 return true;
             };
             run_in_chunks(pool, N, kChunk, draw);
-            for (CrossCurrencyFutureValue *trade : fitted)
-                trade->fit(pilot);
+            // Each fit is its own trade's: the threads do not change it.
+            run_in_chunks(pool, fitted.size(), 1,
+                          [&](std::size_t first, std::size_t end)
+                          {
+                              for (std::size_t j = first; j < end; ++j)
+                                  fitted[j]->fit(pilot);
+                              return true;
+                          });
         }
         return used;
     }

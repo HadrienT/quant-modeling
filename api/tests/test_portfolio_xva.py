@@ -419,11 +419,11 @@ def test_equity_options_net_with_dollar_swaps():
 def test_an_american_put_is_worth_more_than_the_european_and_ends_when_exercised():
     """#173: before, only European options were simulated."""
     put = {"call": False, "years": 2}
-    european = ledger(_pf(_swap(0.047), _option(110.0, **put), quantity=1000.0))
+    european = ledger(_pf(_swap(0.047), _option(100.0, **put), quantity=1000.0))
     american = ledger(
         _pf(
             _swap(0.047),
-            _option(110.0, product="american_vanilla", **put),
+            _option(100.0, product="american_vanilla", **put),
             quantity=1000.0,
         )
     )
@@ -458,7 +458,8 @@ def test_an_american_with_few_dates_keeps_its_own():
     pf.transactions[0].trade_date = AS_OF
     few, daily = ledger(pf)["trades"]
     times = few["exercise_times"]
-    assert 4 <= len(times) <= 5 and times == sorted(times)
+    # The day after the start, then every six months, then the expiry.
+    assert len(times) == 6 and times == sorted(times)
     assert times[-1] == pytest.approx(few["maturity"])
     assert few["fixed_rate"] == pytest.approx(daily["fixed_rate"])
     # Fewer dates to exercise on are worth less.
@@ -851,6 +852,25 @@ def test_the_audit_record_names_every_share_and_their_correlation(store):
     names = {i.name for i in payload.market_inputs}
     assert {"spot:AAA", "spot:BBB", "volatility:BBB", "correlation:AAA:BBB"} <= names
     assert {"correlation:DGS5:AAA", "correlation:DGS5:BBB"} <= names
+
+
+def test_the_audit_record_names_an_american_and_its_dates(store):
+    booked = portfolio_scripts.book(
+        "american-call",
+        {"strike": 1.0},
+        AS_OF,
+        "AAA",
+        end=add_years(AS_OF, 1),
+        observation_frequency="3M",
+    )
+    pf = _pf(booked, _option(100.0, product="american_vanilla"))
+    pf.transactions[0].trade_date = AS_OF
+    ledger(pf)
+    ((_, payload),) = store["events"]
+    few, daily = payload.request["trades"]
+    assert few["kind"] == daily["kind"] == "american_option"
+    assert few["exercise_times"] == sorted(few["exercise_times"])
+    assert "exercise_times" not in daily
 
 
 def test_the_ledger_netting_set_is_not_a_portfolio_of_the_xva_page():

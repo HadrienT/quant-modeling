@@ -13,17 +13,11 @@ namespace quantModeling
     namespace
     {
         constexpr Real kTimeEps = 1e-10;
-        /// Of ln(S / K). The premium falls from the exercise boundary to
-        /// nothing within a few standard deviations: more buckets than a
-        /// swaption needs (WP 23 §14, "American options", has the measure).
-        constexpr int kBuckets = 8;
-
-        AmcSettings with_defaults(AmcSettings s)
+        /// The regression's own defaults; the pilot carries no sensitivities.
+        AmcSettings plain(AmcSettings s)
         {
-            if (s.buckets == 0)
-                s.buckets = kBuckets;
             s = resolved(s);
-            s.differential = 0.0; // the pilot carries no sensitivities
+            s.differential = 0.0;
             return s;
         }
 
@@ -36,7 +30,7 @@ namespace quantModeling
                   // A rate that stands for a known yield is not a variable of
                   // the state: a regressor that does not move.
                   foreign_moves_(model.foreign().sigma() > kDeterministicRateVolatility),
-                  settings_(with_defaults(settings)),
+                  settings_(plain(settings)),
                   dates_(option.exercise->dates())
             {
                 if (!std::isfinite(notional_))

@@ -136,7 +136,8 @@ namespace quantModeling
         // ── Valuation by regression (lot X4, §14 "American options") ────
 
         /// True when the values are a regression that fit() must estimate
-        /// first, after bind() and before value_today() and any path.
+        /// first, after bind() and before value_today() and any path. The
+        /// trades of a netting set are fitted side by side.
         virtual bool needs_pilot() const { return false; }
         /// Fits the trade on independent paths of its own asset. The pilot
         /// may stop before the end of the grid, not before maturity().

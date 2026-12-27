@@ -719,12 +719,14 @@ ANY_DAY = 10
 def exercise_dates(spec: ScriptSpec, d: date) -> Optional[Tuple[date, ...]]:
     """The dates after `d` on which a library American can be exercised, when
     it has few; None for one exercisable on (about) any day. A past date is a
-    right that was not used."""
+    right that was not used. (The last gap is not looked at: the library's
+    daily schedule stops some days before the expiry, more of them when the
+    product is stretched to a longer life.)"""
     left = tuple(
         e for e in event_dates(spec.script, spec.start) if e > d and e > spec.start
     )
-    gaps = [(b - a).days for a, b in zip((d,) + left[:-1], left)]
-    return None if all(gap <= ANY_DAY for gap in gaps) else left
+    gaps = [(b - a).days for a, b in zip(left[:-2], left[1:-1])]
+    return None if gaps and max(gaps) <= ANY_DAY else left
 
 
 def struck_option(spec: ScriptSpec) -> Optional[DerivativeSpec]:
