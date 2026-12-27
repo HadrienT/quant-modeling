@@ -385,7 +385,9 @@ namespace quantModeling
         const CapitalProfile with_im = projected_capital(collateralised, in, &im);
         // Variation margin leaves the move of ten days; initial margin, sized
         // for 99 % of it, nearly nothing.
-        EXPECT_LT(margined.ead_today, 0.3 * open.ead_today);
+        // (0.3000 of the open one, the day before the first yearly payment
+        // being where the first year's exposure peaks.)
+        EXPECT_LT(margined.ead_today, 0.32 * open.ead_today);
         EXPECT_GT(margined.ead_today, 0.0);
         EXPECT_LT(with_im.ead_today, 0.1 * margined.ead_today);
     }

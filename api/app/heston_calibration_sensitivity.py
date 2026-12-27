@@ -132,7 +132,8 @@ class _Objective:
             if not math.isfinite(e):
                 raise ValueError(
                     f"Heston prices the quote K={self.strikes[j]:g}, "
-                    f"T={self.ttms[j]:g} outside Black's range: no implied vol"
+                    f"T={self.ttms[j]:g} outside Black's range, or not at all: "
+                    "no implied vol"
                 )
             K, T, v, F, D = (
                 self.strikes[j],

@@ -39,6 +39,9 @@ namespace quantModeling::frtb
         const ResidualRules &r = rules.residual_risk;
         if (!std::isfinite(x.notional) || x.notional <= 0.0)
             throw InvalidInput("FRTB residual risk: the gross notional must be positive and finite");
+        if (x.simple_option && !r.simple_options_exempt)
+            throw InvalidInput("FRTB residual risk: the exclusion of simple options is not in the rule set " +
+                               rules.name);
         bool exotic = false, relieved = true;
         for (const std::string &wanted : x.risks)
         {
@@ -56,8 +59,11 @@ namespace quantModeling::frtb
         }
         if (x.risks.empty() || x.back_to_back || (r.temporary_relief && relieved))
             return 0.0;
-        // MAR23.7: listing and clearing exempt the other residual risks only;
-        // Art. 325u(4)(a) and (b): both.
+        if (x.simple_option && !exotic) // US § .211(b)(1)(iii)
+            return 0.0;
+        // MAR23.7, UK Art. 325u(4), US § .211(b)(1)(i) and (ii): listing and
+        // clearing exempt the other residual risks only; CRR Art. 325u(4)(a)
+        // and (b): both.
         if ((x.listed || x.clearable) && (!exotic || r.listing_exempts_exotic))
             return 0.0;
         // One weight: an exotic underlying is outside vega and curvature, which

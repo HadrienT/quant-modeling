@@ -11,7 +11,8 @@ grows with the core count the container is given (docker-compose.prod.yml,
 cpus: 2.0). For each of them,
 qm_multi_asset_lv_bench prices the library script with the page's
 paths, AAD greeks and Sobol RQMC on three synthetic Dupire grids of the
-page's size (100 x 50), 252 steps a year, pinned to two cores, and the
+page's order of size (100 x 50; since #880 the page's eSSVI grids carry more
+strikes below the quotes, 162 on SPY and 199 at most), 252 steps a year, pinned to two cores, and the
 median of three runs must stay under the engine's share of the route's
 timeout (routers/pricing.py's 20 s x path_budget.ENGINE_SHARE): the rest is
 for the market reads and the calibrations.

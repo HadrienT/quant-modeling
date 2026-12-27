@@ -1,5 +1,6 @@
 #include "quantModeling/risk/exposure_metrics.hpp"
 
+#include "quantModeling/risk/xva.hpp"
 #include "quantModeling/utils/inverse_normal.hpp"
 #include "quantModeling/utils/stats.hpp"
 
@@ -77,7 +78,9 @@ namespace quantModeling
         Time previous = 0.0;
         for (std::size_t i = 0; i < times.size(); ++i)
         {
-            integral += ee[i] * (times[i] - previous);
+            integral += period_mean(i, [&](std::size_t k)
+                                    { return ee[k]; }) *
+                        (times[i] - previous);
             previous = times[i];
         }
         return integral / times.back();

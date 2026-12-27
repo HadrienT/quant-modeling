@@ -86,4 +86,26 @@ namespace quantModeling
         return {v.par_rate, v.annuity};
     }
 
+    std::vector<BondCashflow> swap_as_bonds(const InterestRateSwap &swap, Time exercise,
+                                            const MultiCurve &curves)
+    {
+        const InterestRateSwap tail = swap.tail_from(exercise);
+        const Real side = swap.payer ? 1.0 : -1.0;
+        const Real N = swap.notional;
+        const DiscountCurve &d = curves.discount;
+        const DiscountCurve &p = curves.projection;
+        std::vector<BondCashflow> cfs;
+        for (const CouponPeriod &c : tail.fixed_leg)
+            cfs.push_back({c.payment, -side * N * swap.fixed_rate * c.accrual});
+        for (const CouponPeriod &c : tail.floating_leg)
+        {
+            if (std::abs(c.payment - c.end) > 1e-10)
+                throw InvalidInput("swap_as_bonds: floating coupons must pay on their period end");
+            const Real beta = (p.discount(c.start) / p.discount(c.end)) / (d.discount(c.start) / d.discount(c.end));
+            cfs.push_back({c.start, side * N * beta});
+            cfs.push_back({c.end, -side * N * (1.0 - swap.spread * c.accrual)});
+        }
+        return cfs;
+    }
+
 } // namespace quantModeling

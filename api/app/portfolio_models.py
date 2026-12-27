@@ -420,7 +420,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
     sv, sv_failure = None, ""
     if smile is not None:
         try:
-            sv = stochastic_vol.calibrate(smile.market())
+            sv = stochastic_vol.calibrate_slv(smile.market())
         except stochastic_vol.CalibrationUnavailable as exc:
             sv_failure = str(exc)
 

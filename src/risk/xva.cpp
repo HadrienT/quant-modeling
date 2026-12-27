@@ -25,8 +25,9 @@ namespace quantModeling
                 throw InvalidInput("loss given default must be in [0, 1]");
         }
 
-        /// -LGD Σ_i exposure(t_i) S_other(t_{i-1}) PD_defaulter(t_{i-1}, t_i):
-        /// the first-default sum behind both CVA and DVA.
+        /// -LGD Σ_i exposure_i S_other(t_{i-1}) PD_defaulter(t_{i-1}, t_i),
+        /// exposure_i the mean over the period: the first-default sum behind
+        /// both CVA and DVA.
         Real default_adjustment(const std::vector<Time> &times, const std::vector<Real> &exposure,
                                 const CreditCurve &defaulter, const CreditCurve *other, Real lgd)
         {
@@ -37,7 +38,9 @@ namespace quantModeling
             {
                 const Real pd = defaulter.survival(previous) - defaulter.survival(times[i]);
                 const Real survival_other = other ? other->survival(previous) : 1.0;
-                sum += exposure[i] * survival_other * pd;
+                sum += period_mean(i, [&](std::size_t k)
+                                   { return exposure[k]; }) *
+                       survival_other * pd;
                 previous = times[i];
             }
             return -lgd * sum;
@@ -129,8 +132,9 @@ namespace quantModeling
         Time previous = 0.0;
         for (std::size_t i = 0; i < times.size(); ++i)
         {
-            sum += discounted_profile[i] * counterparty.survival(times[i]) *
-                   own.survival(times[i]) * (times[i] - previous);
+            const auto surviving = [&](std::size_t k)
+            { return discounted_profile[k] * counterparty.survival(times[k]) * own.survival(times[k]); };
+            sum += period_mean(i, surviving) * (times[i] - previous);
             previous = times[i];
         }
         // + 0.0: a zero rate gives 0, not -0.
