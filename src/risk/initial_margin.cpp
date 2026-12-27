@@ -194,6 +194,10 @@ namespace quantModeling
             throw InvalidInput("initial margin: the confidence level must be in (0.5, 1)");
         if (settings.im_today && !(*settings.im_today >= 0.0))
             throw InvalidInput("initial margin: today's margin must be >= 0");
+        if (settings.im_today_posted &&
+            !(*settings.im_today_posted >= 0.0 && settings.im_today && *settings.im_today > 0.0))
+            throw InvalidInput("initial margin: today's posted margin must be >= 0 and needs a positive "
+                               "margin received today");
 
         DynamicInitialMargin model;
         model.trades_ = netted(paths, trades);
@@ -412,6 +416,8 @@ namespace quantModeling
                 throw InvalidInput("initial margin: the model's margin today is zero, it cannot be "
                                    "scaled to the given amount");
             model.scaling_ = *settings.im_today / model.today_;
+            model.posted_scaling_ = settings.im_today_posted ? *settings.im_today_posted / model.today_
+                                                             : model.scaling_;
             model.anchored_ = true;
         }
         if (raw == nullptr)
@@ -425,8 +431,16 @@ namespace quantModeling
             throw InvalidInput("initial margin: the scaling must be finite and >= 0");
         DynamicInitialMargin copy = *this;
         copy.scaling_ = scaling;
+        copy.posted_scaling_ = scaling;
         // A factor given, not estimated: its noise is the caller's.
         copy.anchored_ = false;
+        return copy;
+    }
+
+    DynamicInitialMargin DynamicInitialMargin::posted() const
+    {
+        DynamicInitialMargin copy = *this;
+        copy.scaling_ = posted_scaling_;
         return copy;
     }
 
@@ -570,6 +584,8 @@ namespace quantModeling
         InitialMarginTable t;
         t.today = today();
         t.scaling = scaling_;
+        t.today_posted = posted_scaling_ * today_;
+        t.scaling_posted = posted_scaling_;
         t.quantile = quantile_;
         const auto add = [&t](const BucketedRegression &regression, std::vector<int> &first,
                               std::vector<int> &count)
@@ -589,17 +605,19 @@ namespace quantModeling
         return t;
     }
 
-    InitialMargin simm_initial_margin(const ExposurePaths &paths, Time mpor)
+    InitialMargin simm_initial_margin(const ExposurePaths &paths, Time mpor, MarginSide side)
     {
         const std::size_t n = paths.dates(), N = paths.paths;
-        if (paths.simm.size() != N * n || N == 0)
+        const bool received = side == MarginSide::Received;
+        const std::vector<Real> &simm = received ? paths.simm : paths.simm_posted;
+        if (simm.size() != N * n || N == 0)
             throw InvalidInput("initial margin: this simulation did not compute SIMM; simulate "
                                "with settings.simm = true");
         const std::vector<MarginPeriod> pairs = periods(paths, mpor);
         const std::size_t m = pairs.size();
         InitialMargin out;
         out.paths = N;
-        out.today = paths.simm_today.total();
+        out.today = (received ? paths.simm_today : paths.simm_today_posted).total();
         out.margin.resize(N * m);
         out.expected.assign(m, 0.0);
         out.discounted_expected.assign(m, 0.0);
@@ -613,7 +631,7 @@ namespace quantModeling
             {
                 const Real im = pair.lagged == MarginPeriod::kToday
                                     ? out.today
-                                    : paths.simm[p * n + pair.lagged];
+                                    : simm[p * n + pair.lagged];
                 out.margin[p * m + r] = im;
                 const Real discounted = paths.discount_weight[p * n + pair.date] * im;
                 sum += discounted;

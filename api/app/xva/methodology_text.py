@@ -170,6 +170,16 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "its price implies. (SIMM asks for sensitivities to market rates; zero "
             "rates are used here.) SIMM is calibrated on a period of stress and "
             "comes out about one and a half times the regression model's margin.",
+            "The margin received and the margin posted are two amounts. Each party "
+            "computes what it collects from its own sensitivities, so the margin "
+            "the bank posts is the SIMM of the opposite sensitivities. Delta and "
+            "vega come out the same; the curvature, which charges the side that "
+            "faces an option holder's gains, does not: on a bought swaption the "
+            "bank receives more than it posts, on a sold one it posts more. Swaps "
+            "alone have no curvature, and one amount both ways. The regression, "
+            "which bounds the move of the value on either side, also gives one "
+            "amount. CVA, PFE and KVA are computed under the margin received; DVA "
+            "is computed under the margin posted, and the MVA is its cost.",
             "With that margin the exposure is what is left beyond it, on about one "
             "path in a hundred: the CVA almost disappears. What replaces it is the "
             "cost of funding the margin posted, MVA = −Σ E[D × IM](t) × survival of "

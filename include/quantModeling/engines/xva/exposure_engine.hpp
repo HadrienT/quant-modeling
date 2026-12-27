@@ -99,8 +99,9 @@ namespace quantModeling
         std::size_t pilot_paths = 0;
         /**
          * @brief Also compute ISDA SIMM (risk/simm.hpp) of the trades taken
-         *        together, on every path at every date: each trade gives its
-         *        sensitivities in that scenario, in closed form.
+         *        together, on every path at every date, received and posted:
+         *        each trade gives its sensitivities in that scenario, in
+         *        closed form.
          *
          * Swaps and European swaptions only: a trade valued by regression
          * (a Bermudan, a script) knows its value as a function of the
@@ -290,16 +291,17 @@ namespace quantModeling
         /**
          * @brief Initial margin per path (#281 step 4, lot G8): a dynamic
          *        initial margin, fitted by fit_initial_margin() (or on any
-         *        cube of the same grid and trades), received and posted
-         *        alike on every path, from the netting set's value at the
-         *        lagged date. Needs the CSA; replaces the margin profiles of
+         *        cube of the same grid and trades), received and posted on
+         *        every path -- the same amount unless the model has an anchor
+         *        for each side (DimSettings::im_today_posted) --, from the
+         *        netting set's value at the lagged date. Needs the CSA; replaces the margin profiles of
          *        `collateral`; not with `contributions` (each subset would
          *        need its own model). On a device it is evaluated in the
          *        kernel: no cube.
          */
         std::optional<DynamicInitialMargin> margin_model;
         /// With `margin_model`: weights m_r, one per reporting date, of the
-        /// per-path sum Σ_r m_r D IM -- with running_cost_weights() at
+        /// per-path sum Σ_r m_r D IM, IM the margin posted -- with running_cost_weights() at
         /// FS_B - s_IM, the MVA with its error.
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_margin)> margin_weights;
         /**
@@ -350,12 +352,14 @@ namespace quantModeling
         /// opposite scenarios), and the collateral's (ColVA). Zero without
         /// the weights.
         Estimate funding_positive, funding_negative, funding, weighted_collateral;
-        /// With NettingSetRequest::margin_model: the margin today, E[D IM]
-        /// per reporting date with its error, E[IM], and the margin sum (the
+        /// With NettingSetRequest::margin_model: the margin received today,
+        /// its E[D IM] per reporting date with its error and its E[IM]; the
+        /// margin posted today and its E[IM] (the received one's times the
+        /// ratio of today's amounts); and the sum over the margin posted (the
         /// MVA, with the margin weights).
-        Real initial_margin_today = 0.0;
+        Real initial_margin_today = 0.0, initial_margin_posted_today = 0.0;
         std::vector<Real> discounted_expected_initial_margin, discounted_expected_initial_margin_error,
-            expected_initial_margin;
+            expected_initial_margin, expected_initial_margin_posted;
         Estimate weighted_margin;
         /// With NettingSetRequest::wrong_way: its two sums (CVA and DVA
         /// under wrong-way risk with the weights of the report), and the
