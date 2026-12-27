@@ -165,6 +165,7 @@ target_sources(quantModeling
         src/market/sabr_calibration.cpp
         src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
+        src/market/smile_factors.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
@@ -212,6 +213,7 @@ target_sources(quantModeling
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
         src/pricers/book_valuation.cpp
+        src/pricers/pnl_explain.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -603,6 +605,7 @@ if(QM_BUILD_TESTS)
     tests/testPDEBarrier.cpp
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
+    tests/testPnlExplain.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp

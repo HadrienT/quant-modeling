@@ -151,6 +151,12 @@ worth 0.03 to 1.0; Europeans with dividends within 1e-5 of their integral; put-c
 Limits: cash dividends take a flat vol (a local-vol surface needs Buehler's pure process,
 WP 33 §4.6) and no barrier.
 
+## From one close to the next
+
+`qm.explain_book({"open": request, "close": request, "vol_factors": ...})` takes two such requests on the
+same positions and explains the change of value by greek and by risk factor
+([WP 40](../blueprint/wp/40-exotic-desk.md)).
+
 ## Replay
 
 `answer["replay"]` holds the request as given (`request`), its canonical form after parsing
