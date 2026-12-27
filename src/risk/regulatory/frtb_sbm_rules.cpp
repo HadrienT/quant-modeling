@@ -60,7 +60,8 @@ namespace quantModeling::frtb
             return m;
         }
 
-        /// Table 5 of MAR21.57, and Table 5 of Art. 325aj: the same figures.
+        /// Table 5 of MAR21.57, Table 5 of Art. 325aj of the CRR and of the UK,
+        /// Table 4 of US § .209(b)(2)(iv)(B): the same figures.
         /// Rows: sovereigns; local government; financials; basic materials,
         /// energy, industrials; consumer; technology; health care, utilities;
         /// covered bonds; other sector; IG indices; HY indices.
@@ -78,6 +79,16 @@ namespace quantModeling::frtb
                 {0, 0},
                 {75},
             });
+        }
+
+        /// Corporates, sovereigns and local governments (MAR22.22; Art. 325y(3)
+        /// of the CRR and of the UK), with one table of weights.
+        std::map<DefaultBucket, std::map<std::string, Real>> in_three_buckets(
+            const std::map<std::string, Real> &weights)
+        {
+            return {{DefaultBucket::Corporate, weights},
+                    {DefaultBucket::Sovereign, weights},
+                    {DefaultBucket::LocalGovernment, weights}};
         }
 
         RuleSet make_basel()
@@ -186,7 +197,7 @@ namespace quantModeling::frtb
 
             // Default risk. MAR22.12, by seniority; MAR22.24, Table 2.
             r.default_risk.loss_given_default = {0.25, 0.75, 1.00, 1.00};
-            r.default_risk.risk_weights = {{"AAA", 0.005}, {"AA", 0.02}, {"A", 0.03}, {"BBB", 0.06}, {"BB", 0.15}, {"B", 0.30}, {"CCC", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}};
+            r.default_risk.risk_weights = in_three_buckets({{"AAA", 0.005}, {"AA", 0.02}, {"A", 0.03}, {"BBB", 0.06}, {"BB", 0.15}, {"B", 0.30}, {"CCC", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}});
             r.default_risk.maturity_floor = 0.25; // MAR22.18
             r.default_risk.floor_when_offsetting = true;
 
@@ -277,7 +288,7 @@ namespace quantModeling::frtb
 
             // Default risk. Art. 325w(3) and (6): the figures of MAR22.12.
             // Art. 325y(1), Table 2.
-            r.default_risk.risk_weights = {{"CQS1", 0.005}, {"CQS2", 0.03}, {"CQS3", 0.06}, {"CQS4", 0.15}, {"CQS5", 0.30}, {"CQS6", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}};
+            r.default_risk.risk_weights = in_three_buckets({{"CQS1", 0.005}, {"CQS2", 0.03}, {"CQS3", 0.06}, {"CQS4", 0.15}, {"CQS5", 0.30}, {"CQS6", 0.50}, {"UNRATED", 0.15}, {"DEFAULTED", 1.00}});
             r.default_risk.floor_when_offsetting = true; // Art. 325x(3) with EBA Q&A 2024_7129
 
             // Residual risks. Art. 325u(3): the figures of MAR23.8; (4)(a), (b).
@@ -289,9 +300,10 @@ namespace quantModeling::frtb
         {
             RuleSet r = make_eu();
             r.name = "EU_RELIEF";
-            r.multiplier = 0.9;                            // Art. 495s(1)
-            r.default_risk.equity_maturity_choices = true; // Art. 495q
-            r.residual_risk.temporary_relief = true;       // Art. 495p
+            r.multiplier = 0.9;                                       // Art. 495s(1)
+            r.default_risk.shares_may_follow_hedged = true;           // Art. 495q(a)
+            r.default_risk.equity_derivatives_may_be_at_floor = true; // Art. 495q(b)
+            r.residual_risk.temporary_relief = true;                  // Art. 495p
             r.applies_from = "2027-01-01";
             r.applies_to = "2029-12-31";
             // Art. 495r: the tenor correlation divided by 99.1 % for EU ETS
@@ -299,6 +311,166 @@ namespace quantModeling::frtb
             for (CommodityBucket &b : r.commodity.buckets)
                 if (b.id == "3a")
                     b.tenor_correlation = 0.99 / 0.991;
+            return r;
+        }
+
+        RuleSet make_uk()
+        {
+            // PRA2026/1, Market Risk: Advanced Standardised Approach (CRR) Part,
+            // unless said otherwise. Every section was read against the text;
+            // what is inherited is what the comment says is the same figure as
+            // in Basel.
+            RuleSet r = make_basel();
+            r.name = "UK";
+            r.applies_from = "2027-01-01";
+
+            // GIRR. Tenors: Art. 325l(1). Weights: Art. 325ae(1), Table 3;
+            // (2), 1.6 %. Division by sqrt(2): Art. 325ae(3), mandatory, for the
+            // domestic currency and the seven of Internal Model Approach (CRR)
+            // Part, Art. 325bd(8)(a). Art. 325af(1), (3): 99.90 %; (4): 40 %;
+            // (5): 0 %; (6): 99.90 % between two inflation curves, each a factor
+            // by Art. 325l(5). Art. 325ag(1): 50 %; (2), left blank: no ERM II.
+            r.girr.tenor_correlation_rounded_to_table = false; // Art. 325af(2): the formula
+
+            // CSR. Tenors: Art. 325m(1). Art. 325ah(1), Table 4: the numbers and
+            // weights of Basel's Table 4; bucket 1 also holds the UK government
+            // and the Bank of England whatever their rating; bucket 8, 1.5 %
+            // when rated AA- or higher. Art. 325ai(1): 35 % in buckets 1 to 15,
+            // 80 % in 17 and 18; tenors 65 %; curves 99.90 %; (2): bucket 16.
+            // Art. 325aj: Table 5, and 50 % unless both buckets are of one
+            // rating category, with no limit to buckets 1 to 15, unlike
+            // MAR21.57(1): 17 and 18 are read with the quality that defines them
+            // (WP 37 §12, reading 1).
+            for (CsrBucket &b : r.csr.buckets)
+                if (b.id == "17")
+                    b.quality = IG;
+                else if (b.id == "18")
+                    b.quality = HY;
+
+            // Equity: Art. 325ap(1), Table 8; 325aq(1) to (5); 325ar; 325ax(2),
+            // Table 11: the figures of MAR21.77 to 21.80 and 21.92.
+
+            // Commodity. Tenors, zero included: Art. 325p(2). Art. 325as,
+            // Table 9, and 325at(3), Table 10, split Basel's bucket 3 in two:
+            // electricity and carbon trading. Art. 325at(2) for 3b and (2A)
+            // for the others: 99 % and 99.90 %. Art. 325au: 20 %, 0 % with bucket 11.
+            const auto third = std::find_if(r.commodity.buckets.begin(), r.commodity.buckets.end(),
+                                            [](const CommodityBucket &b)
+                                            { return b.id == "3"; });
+            *third = {"3a", 0.60, 0.40, 0.99};
+            r.commodity.buckets.insert(third + 1, {"3b", 0.60, 0.40, 0.99});
+
+            // FX: Art. 325av(1), 15 %; (4), mandatory, any pair of the twenty
+            // currencies of Internal Model Approach (CRR) Part, Art. 325bd(8)(b):
+            // those of MAR21.88; (2) and (3), left blank. Art. 325aw, 60 %;
+            // Art. 325q(5), 1.5.
+
+            // Vega: Art. 325l(7), 325m(2), 325o(3), 325p(3), 325q(2); 325ax(2);
+            // 325ay(1), 1 %: the figures of MAR21.92 and 21.93.
+
+            // Default risk. Art. 325w(3), (4): the losses of MAR22.12. Art. 325y(1),
+            // Table 2: the ratings and weights of MAR22.24. Art. 325x(2)(b) and
+            // (3): the floor of three months, whether positions offset or not.
+            r.default_risk.equity_derivatives_may_be_at_floor = true; // Art. 325x(4)
+
+            // Residual risks. Art. 325u(3): the figures of MAR23.8; (4): listing
+            // and clearing exempt the other residual risks only; (4a): both legs
+            // of an exact match; (5)(d): a future realised volatility is exotic.
+            return r;
+        }
+
+        RuleSet make_us()
+        {
+            // Common rule of the final rule of 10 December 2026. The divisions by
+            // sqrt(2) are at the bank's discretion ("may"): taken, as for Basel.
+            RuleSet r = make_basel();
+            r.name = "US";
+            r.applies_from = "2028-01-01";
+
+            // GIRR. Tenors: § .208(b)(1)(i)(B). § .209(b)(1)(ii), Table 1; (iii),
+            // 1.6 %; (iv): the seven currencies of MAR21.44. (v)(A), (C), (D):
+            // 99.9 % between curves, inflation curves included; (B), Table 2:
+            // the figures of MAR21.46, rounded as there; (E): 40 %; (F): 0 %.
+            // (vi): 50 %.
+            r.girr.reporting_currency_is_liquid = false; // (iv) names it nowhere
+            // § .208(b)(3): curvature by curve. § .209(d)(3)(i): 99.8 %, as
+            // printed (the square of 99.9 % is 99.8001 %).
+            r.girr.curvature_curve_correlation = 0.998;
+
+            // CSR. Tenors: § .208(c)(1)(ii). § .209(b)(2)(ii), Table 3: 9 to 15
+            // speculative grade, 16 the covered bonds under investment grade, 17
+            // the sovereigns under speculative grade. (iii)(A), (C): 35 %, 80 %
+            // for the indices; 65 %; 99.9 %; (B): bucket 18. (iv)(A): 50 %
+            // within buckets 1 to 17 only, speculative and sub-speculative grade
+            // being one category; (B), Table 4: the figures of MAR21.57. The
+            // cross-reference of (c)(3)(ii)(B) and (d)(3)(ii) for vega and
+            // curvature is to the 35 % alone; the indices keep their 80 %
+            // (WP 37 §12, reading 4).
+            r.csr.buckets = {
+                {"1", 0.005, 0.005, 0, IG, 0.35},
+                {"2", 0.010, 0.010, 1, IG, 0.35},
+                {"3", 0.050, 0.050, 2, IG, 0.35},
+                {"4", 0.030, 0.030, 3, IG, 0.35},
+                {"5", 0.030, 0.030, 4, IG, 0.35},
+                {"6", 0.020, 0.020, 5, IG, 0.35},
+                {"7", 0.015, 0.015, 6, IG, 0.35},
+                {"8", 0.015, 0.015, 7, IG, 0.35},
+                {"9", 0.030, 0.030, 0, HY, 0.35},
+                {"10", 0.040, 0.040, 1, HY, 0.35},
+                {"11", 0.120, 0.120, 2, HY, 0.35},
+                {"12", 0.070, 0.070, 3, HY, 0.35},
+                {"13", 0.085, 0.085, 4, HY, 0.35},
+                {"14", 0.055, 0.055, 5, HY, 0.35},
+                {"15", 0.050, 0.050, 6, HY, 0.35},
+                {"16", 0.025, 0.025, 7, HY, 0.35},
+                {"17", 0.070, 0.070, 0, HY, 0.35},
+                {"18", 0.120, 0.120, 8, NoQuality, 0.0, true},
+                {"19", 0.015, 0.015, 9, NoQuality, 0.80},
+                {"20", 0.050, 0.050, 10, NoQuality, 0.80},
+            };
+
+            // Equity: § .209(b)(5)(ii), Table 8; (iii); (iv); (c)(2), Table 11:
+            // the figures of MAR21.77 to 21.80 and 21.92.
+
+            // Commodity. Tenors: § .208(g)(1)(ii). § .209(b)(6)(ii), Table 9, and
+            // (iii)(A)(1), Table 10: bucket 3 is carbon alone, electricity is
+            // in bucket 6 with gas, bucket 12 is for indices. (iii)(A)(2),
+            // 99 %; (3), 99.9 %. (iv): 20 % within 1 to 10 and 12, 0 % with 11.
+            r.commodity.buckets.push_back({"12", 0.30, 0.50, 0.99});
+
+            // FX: § .209(b)(7)(ii), 15 %, and the currencies of MAR21.88 without
+            // the rouble; (iii), 60 %; (d)(2)(i)(A) and (B), 1.5.
+            r.fx.liquid_currencies.erase("RUB");
+
+            // Vega. § .208(b)(2), (c)(2), (f)(2), (g)(2), (h)(2); § .209(c)(2),
+            // Table 11; (c)(3)(i), 1 %. (c)(3)(ii)(A) applies the delta
+            // correlation to the vegas of inflation and of the basis.
+            r.vega.girr_delta_correlation_prescribed = true;
+
+            // Default risk. § .210(b)(1)(iv)(A), (B), (C), (F): 100 % for equity
+            // and non-senior debt, 75 % for senior debt, that of a GSE that no
+            // GSE guarantees included, 25 % for covered bonds; (A): 100 % for a
+            // defaulted position; (D) and (E).
+            r.default_risk.defaulted_loss_given_default = 1.00;
+            r.default_risk.issuer_loss_given_default = {{IssuerClass::UsPse, 0.50}, {IssuerClass::GseGuaranteed, 0.25}};
+            // § .210(b)(3)(i) and (ii), Table 1.
+            const auto weights = [](Real investment_grade)
+            {
+                return std::map<std::string, Real>{
+                    {"INVESTMENT_GRADE", investment_grade}, {"SPECULATIVE", 0.22}, {"SUB_SPECULATIVE", 0.50}};
+            };
+            r.default_risk.risk_weights = {{DefaultBucket::Sovereign, weights(0.006)},
+                                           {DefaultBucket::PseGse, weights(0.021)},
+                                           {DefaultBucket::Corporate, weights(0.041)},
+                                           {DefaultBucket::Defaulted, {{"DEFAULTED", 1.00}}}};
+            r.default_risk.zero_weight_for_sovereigns_only = true; // § .210(b)(3)(iv)
+            // § .210(a)(2)(iii)(A): the floor of three months; (A)(1) and (2).
+            r.default_risk.shares_may_follow_hedged = true;
+            r.default_risk.bonds_may_follow_hedged = true;
+
+            // Residual risks. § .211(c)(1): 1.0 % and 0.1 %; (b)(1)(i) and (ii):
+            // listing and clearing exempt the other residual risks only; (iii).
+            r.residual_risk.simple_options_exempt = true;
             return r;
         }
     } // namespace
@@ -321,12 +493,24 @@ namespace quantModeling::frtb
         return rules;
     }
 
+    const RuleSet &uk_pra_2027()
+    {
+        static const RuleSet rules = make_uk();
+        return rules;
+    }
+
+    const RuleSet &us_final_2028()
+    {
+        static const RuleSet rules = make_us();
+        return rules;
+    }
+
     const RuleSet &rule_set(const std::string &wanted)
     {
-        for (const RuleSet *r : {&basel_mar21(), &eu_crr(), &eu_crr_relief_2026()})
+        for (const RuleSet *r : {&basel_mar21(), &eu_crr(), &eu_crr_relief_2026(), &uk_pra_2027(), &us_final_2028()})
             if (wanted == r->name)
                 return *r;
-        throw InvalidInput("FRTB: unknown rule set '" + wanted + "' (BASEL, EU or EU_RELIEF)");
+        throw InvalidInput("FRTB: unknown rule set '" + wanted + "' (BASEL, EU, EU_RELIEF, UK or US)");
     }
 
 } // namespace quantModeling::frtb

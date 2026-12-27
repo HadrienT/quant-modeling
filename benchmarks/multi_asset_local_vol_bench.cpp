@@ -4,8 +4,8 @@
 // `gpu`, on the GPU's per-path adjoint (#644).
 //
 // The himalaya of the product library, three underlyings, each on a
-// 100 x 50 Dupire grid (market_snapshot.py's N_STRIKES x N_MATURITIES)
-// shaped like an SSVI surface's local vol (skewed, smile, term structure),
+// 100 x 50 Dupire grid (market_snapshot.py's N_STRIKES x N_MATURITIES; since
+// #880 an eSSVI grid adds strikes below the quotes, up to 199 in all) shaped like an SSVI surface's local vol (skewed, smile, term structure),
 // 252 steps a year, Sobol RQMC + Brownian bridge (the API's default
 // sampler), simulate_aad on `threads` threads (the production container has
 // two cores: run it under `taskset -c a,b`). Median of `reps` timed runs

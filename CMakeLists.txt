@@ -106,6 +106,9 @@ target_sources(quantModeling
         src/market/multi_curve_bootstrap.cpp
         src/engines/analytic/swap.cpp
         src/models/rates/hull_white_curve.cpp
+        src/models/rates/cheyette.cpp
+        src/models/rates/cheyette_sim_model.cpp
+        src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
@@ -611,6 +614,7 @@ if(QM_BUILD_TESTS)
     tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
+    tests/testExposureDates.cpp
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
@@ -643,6 +647,7 @@ if(QM_BUILD_TESTS)
     tests/testLsm.cpp
     tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
+    tests/testCheyette.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
@@ -717,6 +722,8 @@ if(QM_BUILD_TESTS)
   target_compile_definitions(quantModeling_tests PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
     QM_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data"
+    # SPY's frozen market (benchmarks/slv_freeze_market.py).
+    QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     # The literature reference corpus (blueprint WP 34).
     QM_LITERATURE_DIR="${PROJECT_SOURCE_DIR}/tests/literature"
     # The library's templates rendered on the tests' term sheets (WP 36 lot 6).
