@@ -424,7 +424,9 @@ namespace quantModeling
             }
             std::printf("[ALO] per price: fast %.3f ms (max error %.1e), high precision %.3f ms\n", 1e3 * best, worst,
                         1e3 * best_high);
+#ifndef __SANITIZE_ADDRESS__ // the asan preset slows every access: the bound is a release build's
             EXPECT_LT(best, 1e-3);
+#endif
         }
     } // namespace
 } // namespace quantModeling
