@@ -642,8 +642,8 @@ namespace quantModeling
         EXPECT_THROW(side_named("Call"), InvalidInput);
     }
 
-    /// Of the aggregation only: the curvature of each vertex is given here.
-    /// How the per-path engine finds it is the next test.
+    /// Of the aggregation: the curvature of each vertex is given here. How the
+    /// per-path engine finds it from an option is the next test.
     TEST(SimmPortfolio, OneCurrencyIsAggregatedAsOnThePaths)
     {
         const std::array<const char *, vertices> tenors = {"2w", "1m", "3m", "6m", "1y", "2y",
@@ -676,32 +676,75 @@ namespace quantModeling
                 }
     }
 
-    TEST(SimmPortfolio, ThePathsCurvatureIsLowerBetweenTwoTenors)
+    TEST(SimmPortfolio, AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows)
     {
-        // A row carries the vega of a standard tenor, scaled at that tenor
-        // (§11a). Sensitivities::add_vega scales at the true expiry, then
-        // spreads. The two agree at the tenors only; between them SF is
-        // convex, so the paths have less (WP 38, section 5).
+        // The per-path engine through add_vega against the rows the same
+        // options are sent as: the vega split over the standard tenors (ISDA
+        // Risk Data Standards, section 2.8), SF at each tenor (§11a). Scaling
+        // at the true expiry instead gave up to 22 % less (#825).
         const std::array<const char *, vertices> tenors = {"2w", "1m", "3m", "6m", "1y", "2y",
                                                            "3y", "5y", "10y", "15y", "20y", "30y"};
-        const auto ratio_at = [&](Time expiry)
+        struct Option
         {
-            Sensitivities s;
-            s.add_vega(expiry, 1e5);
-            std::vector<CrifRecord> rows;
-            for (std::size_t k = 0; k < vertices; ++k)
-                rows.push_back(row("RatesFX", "Risk_IRVol", "USD", "", tenors[k], "", s.vega[k]));
-            const Margin path = interest_rate_margin(s, margin_table(CurrencyGroup::RegularWellTraded, v29));
-            const RiskClassMargin r = risk(rows, RiskClass::InterestRate, ProductClass::RatesFx);
-            EXPECT_NEAR(path.vega, r.vega, 1e-12 * r.vega);
-            return path.curvature / r.curvature;
+            Time expiry;
+            Real vega;
         };
-        for (const Time t : parameter_set(v29).rates.vertex_years)
-            EXPECT_NEAR(ratio_at(t), 1.0, 1e-12) << t;
-        EXPECT_NEAR(ratio_at(45.0 / 365.0), 0.78, 0.005);
-        EXPECT_NEAR(ratio_at(0.75), 0.88, 0.005);
-        EXPECT_NEAR(ratio_at(1.5), 0.89, 0.005);
-        EXPECT_NEAR(ratio_at(4.0), 0.94, 0.005);
+        const auto check = [&](const std::vector<Option> &book, const std::string &version)
+        {
+            const auto &years = parameter_set(version).rates.vertex_years;
+            Sensitivities s;
+            std::vector<CrifRecord> rows;
+            for (const Option &o : book)
+            {
+                s.add_vega(o.expiry, o.vega);
+                // The split written again here, not read from the engine.
+                std::size_t k = 0;
+                while (k + 1 < vertices && years[k + 1] <= o.expiry)
+                    ++k;
+                const Real up = k + 1 == vertices || o.expiry <= years[0]
+                                    ? 0.0
+                                    : (o.expiry - years[k]) / (years[k + 1] - years[k]);
+                rows.push_back(row("RatesFX", "Risk_IRVol", "USD", "", tenors[k], "", (1.0 - up) * o.vega));
+                if (up > 0.0)
+                    rows.push_back(row("RatesFX", "Risk_IRVol", "USD", "", tenors[k + 1], "", up * o.vega));
+            }
+            const TwoSidedMargin path = two_sided_interest_rate_margin(
+                s, margin_table(CurrencyGroup::RegularWellTraded, version));
+            const auto rates = [&](Side side)
+            {
+                return portfolio_margin(rows, "USD", version, side)
+                    .of(ProductClass::RatesFx)
+                    .of(RiskClass::InterestRate);
+            };
+            const RiskClassMargin collected = rates(Side::Collect), posted = rates(Side::Post);
+            Real gross = 0.0;
+            for (const Option &o : book)
+                gross += std::fabs(o.vega);
+            EXPECT_NEAR(path.received.vega, collected.vega, 1e-12 * gross);
+            EXPECT_NEAR(path.received.curvature, collected.curvature, 1e-12 * gross);
+            EXPECT_NEAR(path.posted.curvature, posted.curvature, 1e-12 * gross);
+            return path.received.curvature;
+        };
+        std::mt19937_64 rng(825);
+        std::uniform_real_distribution<Real> log_expiry(std::log(0.02), std::log(35.0));
+        std::normal_distribution<Real> gauss;
+        for (const ParameterSet &set : parameter_sets())
+        {
+            for (const Time t : set.rates.vertex_years)
+                check({{t, 1e5}}, set.version);
+            for (const Time t : {0.01, 45.0 / 365.0, 4.0 / 12.0, 0.75, 1.5, 2.5, 4.0, 7.0, 40.0})
+                EXPECT_GT(check({{t, 1e5}}, set.version), 0.0) << t;
+            for (int trial = 0; trial < 200; ++trial)
+            {
+                std::vector<Option> book(1 + trial % 6);
+                for (Option &o : book)
+                    o = {std::exp(log_expiry(rng)), 1e5 * (gauss(rng) + trial % 3 - 1.0)};
+                check(book, set.version);
+            }
+        }
+        // The amount of one option of 45 days: 2.2947 times its vega (#825,
+        // a separate calculation), where the scale at 45 days gave 1.8016.
+        EXPECT_NEAR(check({{45.0 / 365.0, 1.0}}, "2.8+2512"), 2.2947, 5e-5);
     }
 
     // ── An independent implementation ───────────────────────────────────

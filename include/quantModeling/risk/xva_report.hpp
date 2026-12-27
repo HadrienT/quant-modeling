@@ -84,7 +84,8 @@ namespace quantModeling
         // ── Margin and capital (lot X5) ─────────────────────────────────
 
         /// Initial margin exchanged both ways, as the margin rules for
-        /// non-cleared derivatives require, projected by regression
+        /// non-cleared derivatives require -- each party's amount its own
+        /// (risk/initial_margin.hpp says who reads which) --, by regression
         /// (risk/initial_margin.hpp). Needs a CSA. The cube should carry
         /// the cash flows (ExposureSimulationSettings::keep_cashflows).
         std::optional<DimSettings> initial_margin;
@@ -219,12 +220,19 @@ namespace quantModeling
         Real mva_error = 0.0;
         Real kva_error = 0.0;
 
-        /// The initial margin, when there is one: in place today, and its
-        /// expected profile on the dates of `exposure`.
+        /// The initial margin **received**, when there is one: in place
+        /// today, and its expected profile on the dates of `exposure`. The
+        /// CVA, the trades' shares of it and the KVA are under it.
         Real initial_margin_today = 0.0;
         std::vector<Real> expected_initial_margin;
         /// Its Monte-Carlo error, date by date (InitialMargin::expected_error).
         std::vector<Real> expected_initial_margin_error;
+        /// The same for the margin **posted**: the DVA is under it, the MVA
+        /// is its cost. Equal to the above but for a SIMM margin on options,
+        /// whose curvature depends on the side (simm::TwoSidedMargin, #824).
+        Real initial_margin_posted_today = 0.0;
+        std::vector<Real> expected_initial_margin_posted;
+        std::vector<Real> expected_initial_margin_posted_error;
         /// The capital projection behind the KVA, on the dates of `exposure`.
         std::optional<CapitalProfile> capital;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread
