@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-22): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site still shows version 2.8+2512: changing the default is the maintainer's decision, section 7 says what it moves. Lot 2 (the back-test per netting set): protocol written, waiting for the maintainer's approval; nothing counted on market data. What remains: issue #817 |
+| **Status** | *In progress* (2026-12-27): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site shows version 2.8+2512: the maintainer kept that default on 2026-12-26, section 7 says what a change would move. Lot 2 (the back-test per netting set): protocol approved and frozen, run once on 2026-12-27. What remains (#817): the maintainer's review of the report, quant-research PR 13 |
 | **Depends on** | WP 23 (§5.3, §14.10: SIMM of the rates of one currency, on every path; §14.11: the same on the card) |
 | **Unlocks** | an initial margin for netting sets with equity options, FX or two currencies, which the xVA page projects by regression today; the SIMM of a book against its own P&L (lot 2) |
 | **Reference** | ISDA SIMM Methodology, version 2.9+2606 (based on v2.9+2606.4, 07 October 2026), in force since 5 December 2026: <https://www.isda.org/a/ZYxiE/ISDA-SIMM_v2.92606_PUBLIC.pdf>. "§n" in this file is a paragraph of that document, except §1 to §8 of this file, written "section n" |
@@ -252,8 +252,8 @@ Acceptance:
    17 `GpuExposureTest` pass on the V100s, 2.9+2606 included.*
 
 **Lot 2: the back-test per netting set** (second version of the protocol written
-2026-12-22 after a referee's report, waiting for the maintainer; no overshooting
-counted on market data). What Article 14(3)
+2026-12-22 after a referee's report, frozen by the tag `simm-backtest-protocol-v2`
+and run once on 2026-12-27; report in quant-research PR 13, under review). What Article 14(3)
 of Delegated Regulation (EU) 2016/2251 requires and Article 24 of the EBA's final
 draft RTS on the authorisation of initial margin models (EBA/RTS/2026/09, 14
 December 2026) describes. It is a final draft: not yet adopted, planned to apply
@@ -306,16 +306,18 @@ Acceptance of lot 2:
 
 1. The study's tests on series whose true margin is known, and on a market
    where SIMM is exactly right, from quotes to count. *Done (its `tests/`).*
-2. The protocol approved by the maintainer and frozen by a tag.
+2. The protocol approved by the maintainer and frozen by a tag. *Done 2026-12-27:
+   `simm-backtest-protocol-v2`, on quant-research's `2dca4cd`.*
 3. The rates, equity and FX parts of the eleven versions transcribed in the study, each
-   read twice from the PDF and compared cell by cell.
+   read twice from the PDF and compared cell by cell. *Done (its `transcription/`).*
 4. The eleven books, both sides, every reading, with the dates of the
-   overshootings, and every specification tried in the study's list.
+   overshootings, and every specification tried in the study's list. *Run 2026-12-27;
+   done when quant-research PR 13 is merged.*
 
 ## 7. What moving the default to 2.9+2606 changes on the site
 
-**Nothing moves today: the default stays 2.8+2512 and the choice is the
-maintainer's.** `POST /api/xva/netting-set` takes `simm_version`; the page does
+**Nothing moves today: the default stays 2.8+2512, by the maintainer's decision
+of 2026-12-26.** `POST /api/xva/netting-set` takes `simm_version`; the page does
 not offer it yet. Changing the default is one constant on each side
 (`default_version` in `simm_parameters.hpp`, `DEFAULT_SIMM_VERSION` in
 `xva_schemas.py`; a test keeps them equal). A valuation recorded without a
