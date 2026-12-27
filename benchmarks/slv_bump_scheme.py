@@ -14,10 +14,12 @@ import sys
 import time
 from pathlib import Path
 
+from market_settings import production_market
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "api"), str(ROOT / "api" / "tests")]
 os.environ.setdefault("JWT_SECRET", "benchmark-only")
-os.environ["QM_OPTION_DATA"], os.environ["QM_VOL_SURFACE"] = "chain_iv", "essvi"
+production_market()
 
 from app import market_snapshot  # noqa: E402
 from app import pricing_service as ps  # noqa: E402
