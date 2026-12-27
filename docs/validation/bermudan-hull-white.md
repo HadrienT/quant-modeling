@@ -7,7 +7,7 @@
 | **Model** | One-factor Hull-White: a normal short rate that reverts to today's curve, two parameters fitted to European swaptions |
 | **Products** | Bermudan swaptions on a fixed swap in dollars (SOFR): the right to enter, on any yearly date, what is left of the swap |
 | **Tested on** | The USD market of 2026-09-30 kept in the repository, two trades at the money, and 61 past days for the calibration |
-| **Code** | `quant-modeling`, library last changed in commit `340b6dc8aa` |
+| **Code** | `quant-modeling`, library last changed in commit `83926021f6` |
 | **Unit** | Every price is in basis points of the swap's notional: 100 is 1 % |
 
 ## 1. Decision

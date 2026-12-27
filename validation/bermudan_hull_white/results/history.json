@@ -1217,7 +1217,7 @@
  "ratio_of_bad": 0.8399763684016422,
  "worst_rmse_without": 6.504669545945026,
  "run": {
-  "commit": "340b6dc8aa",
-  "seconds": 19
+  "commit": "83926021f6",
+  "seconds": 12
  }
 }

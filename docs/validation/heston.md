@@ -7,7 +7,7 @@
 | **Model** | Heston: a spot whose variance is random, reverts to a mean, and is correlated with the spot. Five parameters fitted to the implied vols |
 | **Products** | European options; down-and-in put, forward-start call and locally capped cliquet, one year, as the site's library writes them |
 | **Tested on** | SPY, market of 2026-12-04, products struck that day at a spot of 728.08 |
-| **Code** | `quant-modeling`, library last changed in commit `74016fcb7e` |
+| **Code** | `quant-modeling`, library last changed in commit `83926021f6` |
 | **Unit** | Every price is per 1,000 of the spot, or of the notional for the cliquet: 1.00 is 0.1 % |
 
 ## 1. Decision
