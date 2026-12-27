@@ -800,6 +800,8 @@ namespace quantModeling
             throw InvalidInput("two-currency engine: no trade");
         if (settings.paths == 0)
             throw InvalidInput("two-currency engine: the number of paths must be > 0");
+        if (settings.jump_at_default)
+            throw InvalidInput("xVA risks: the sensitivities do not cover a jump at default");
         if (settings.historical)
             throw InvalidInput("xVA risks: adjustments are prices and need the pricing measure");
         if (!(inputs.lgd_counterparty >= 0.0 && inputs.lgd_counterparty <= 1.0) ||

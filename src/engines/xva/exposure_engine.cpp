@@ -492,6 +492,9 @@ namespace quantModeling
                     " (a jump in the discount factor); build it with a flat-forward extrapolation");
             return f;
         };
+        if (settings.jump_at_default)
+            throw InvalidInput("exposure engine: a jump at default moves an exchange rate or a share, and a "
+                               "netting set in one currency holds neither");
         if (settings.historical)
         {
             settings.historical->validate();

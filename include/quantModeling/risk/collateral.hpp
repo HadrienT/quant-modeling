@@ -118,13 +118,19 @@ namespace quantModeling
      * the exposure is no longer homogeneous in the trades (blueprint §4.1).
      *
      * @param trades the netted trades; empty means all.
+     * @param closeout when given, the cube the close-out is valued on, on the
+     *        same paths and dates: V(t) and the flows of the margin period
+     *        are read there, and the collateral stays the one called on
+     *        `paths`. What a jump at the counterparty's default does
+     *        (JumpAtDefaultPaths, #154 C1): the margin was called before it.
      * @throws InvalidInput if the grid was built without the lagged dates, if the
      *         cash-flow treatment needs flows the simulation did not keep, or
      *         if an initial-margin profile has the wrong length or sign.
      */
     ExposurePaths collateralise(const ExposurePaths &paths, const Csa &csa,
                                 const std::vector<std::size_t> &trades = {},
-                                const CollateralSettings &settings = {});
+                                const CollateralSettings &settings = {},
+                                const ExposurePaths *closeout = nullptr);
 
     /**
      * @brief E[D(t) C(t - MPoR)] on the reporting dates: the discounted

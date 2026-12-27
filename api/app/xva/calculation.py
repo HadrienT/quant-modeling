@@ -23,6 +23,7 @@ from ..xva_schemas import (
     HistoricalDynamics,
     HullWhiteInput,
     InitialMarginOut,
+    JumpAtDefaultOut,
     SaCvaOut,
     SensitivityAdjustments,
     XvaMarket,
@@ -55,7 +56,11 @@ from .capital import (
     _default_rate,
     _margin_model,
 )
-from .methodology_text import methodology, sensitivities_methodology
+from .methodology_text import (
+    jump_explanation,
+    methodology,
+    sensitivities_methodology,
+)
 
 #: The trades of a netting set that is not one of PORTFOLIOS, once the date
 #: of the market is known: (label, what to say about it, trades, warnings,
@@ -108,6 +113,30 @@ def _csa_argument(req: Union[XvaRequest, XvaSensitivitiesRequest]) -> Optional[d
     }
 
 
+def _check_jump(req: XvaRequest, names: List[str]) -> None:
+    """Refuses a jump at default the simulation cannot make. `names`: the
+    second currency or the shares the netting set is simulated with."""
+    if not req.jump_at_default:
+        return
+    if not names:
+        raise XvaInputError(
+            "A jump at default moves an exchange rate or a share when the "
+            "counterparty defaults: this netting set, in dollars alone, holds "
+            "neither. For interest rates, use wrong_way_risk."
+        )
+    if req.wrong_way_risk != 0.0:
+        raise XvaInputError(
+            "jump_at_default and wrong_way_risk are two scenarios of wrong-way "
+            "risk: ask for one at a time."
+        )
+    unknown = sorted(set(req.jump_at_default) - set(names))
+    if unknown:
+        raise XvaInputError(
+            f"jump_at_default names {', '.join(unknown)}, which this netting set is "
+            f"not simulated with: it holds {', '.join(names)}."
+        )
+
+
 def compute(
     req: XvaRequest, today: Optional[date] = None, book: Optional[Book] = None
 ) -> XvaResponse:
@@ -155,6 +184,14 @@ def compute(
         historical = _historical(req)
         trades = _trades(specs, rates)
 
+    _check_jump(
+        req,
+        (
+            [xva_fx.FOREIGN]
+            if foreign is not None
+            else equity.tickers if equity is not None and asset_argument else []
+        ),
+    )
     csa = _csa_argument(req)
     lgd = 1.0 - req.recovery
     horizon = [max(s.start + s.tenor for s in specs)]
@@ -203,6 +240,7 @@ def compute(
         wrong_way_b=req.wrong_way_risk / NOTIONAL,
         device=req.device,
         foreign=(foreign.argument() if foreign is not None else asset_argument),
+        jump_at_default=req.jump_at_default,
     )
     if equity is not None and asset_argument is not None:
         warnings.extend(_equity_warnings(equity, specs))
@@ -311,6 +349,20 @@ def compute(
         ),
         adjustments=_adjustments(result),
         adjustments_uncollateralised=_adjustments(open_set) if open_set else None,
+        jump_at_default=(
+            JumpAtDefaultOut(
+                jumps=req.jump_at_default,
+                explanation=jump_explanation(req.jump_at_default),
+                exposure=_pricing_exposure(result["exposure_at_default"]),
+                exposure_uncollateralised=(
+                    _pricing_exposure(open_set["exposure_at_default"])
+                    if open_set
+                    else None
+                ),
+            )
+            if req.jump_at_default
+            else None
+        ),
         initial_margin=(
             InitialMarginOut(
                 today=result["initial_margin"]["today"],
@@ -396,6 +448,7 @@ def compute(
             req.simm_version,
             two_currencies=foreign is not None,
             equity=asset_argument is not None,
+            jump=bool(req.jump_at_default),
         ),
     )
 

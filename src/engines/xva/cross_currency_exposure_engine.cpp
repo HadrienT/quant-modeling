@@ -520,6 +520,18 @@ namespace quantModeling
         if (settings.device == ComputeDevice::Gpu)
             throw InvalidInput("two-currency engine: it runs on the CPU only");
 
+        const bool jumps = settings.jump_at_default.has_value();
+        if (jumps)
+        {
+            const std::vector<Real> &sizes = settings.jump_at_default->sizes;
+            if (sizes.size() != assets())
+                throw InvalidInput("two-currency engine: a jump at default needs one size per asset (one for "
+                                   "the exchange rate)");
+            for (const Real J : sizes)
+                if (!(J > -1.0) || !std::isfinite(J))
+                    throw InvalidInput("two-currency engine: a jump at default must be finite and > -1");
+        }
+
         ExposurePaths out;
         out.times = grid(settings.grid);
         if (settings.device == ComputeDevice::Auto)
@@ -533,8 +545,8 @@ namespace quantModeling
             for (std::size_t k = 0; k < K; ++k)
                 if (trades_[k].value->has_underlying_price())
                     options.push_back(k);
-        const std::size_t matrices =
-            K * (settings.keep_cashflows ? 2 : 1) + 1 + (scenarios ? 2 + A : 0) + options.size();
+        const std::size_t cube = K * (settings.keep_cashflows ? 2 : 1) + 1;
+        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + options.size();
         if (N > settings.memory_limit_bytes / sizeof(Real) / n / matrices)
             throw InvalidInput("two-currency engine: " + std::to_string(K) + " trades x " +
                                std::to_string(N) + " paths x " + std::to_string(n) +
@@ -610,6 +622,38 @@ namespace quantModeling
                 out.option_underlying[k].resize(N * n);
         }
 
+        // The two cubes of a jump at default, and what multiplies the spot of
+        // asset a at date i in each, at a n + i: S_C(t_i)^J_a while the
+        // counterparty is alive, that times 1 + J_a when it defaults at t_i.
+        std::shared_ptr<JumpAtDefaultPaths> jump;
+        std::vector<Real> alive_factor, default_factor;
+        if (jumps)
+        {
+            const JumpAtDefault &j = *settings.jump_at_default;
+            jump = std::make_shared<JumpAtDefaultPaths>();
+            jump->sizes = j.sizes;
+            jump->compensated = j.compensated;
+            for (const Time t : out.times)
+                jump->survival.push_back(j.counterparty.survival(t));
+            for (const Real J : j.sizes)
+                for (const Real survival : jump->survival)
+                {
+                    alive_factor.push_back(j.compensated ? std::pow(survival, J) : 1.0);
+                    default_factor.push_back(alive_factor.back() * (1.0 + J));
+                }
+            for (ExposurePaths *with : {&jump->alive, &jump->at_default})
+            {
+                with->times = out.times;
+                with->discount = out.discount;
+                with->paths = N;
+                with->trade_values_today = out.trade_values_today;
+                with->trade_values_today_error = out.trade_values_today_error;
+                with->trade_values.assign(K, std::vector<Real>(N * n));
+                if (settings.keep_cashflows)
+                    with->trade_cashflows.assign(K, std::vector<Real>(N * n));
+            }
+        }
+
         const auto run_chunk = [&](std::size_t first, std::size_t last)
         {
             // x_f and spot: the dates of asset 0, then those of asset 1, …
@@ -625,6 +669,29 @@ namespace quantModeling
             std::vector<CrossCurrencyPath> views;
             for (std::size_t a = 0; a < A; ++a)
                 views.push_back({x_d.data(), x_f.data() + a * n, spot.data() + a * n});
+            std::vector<Real> moved(jumps ? n * A : 0);
+            // Every trade on the path whose spots are `on`, into row `row` of `into`.
+            const auto value_trades = [&](ExposurePaths &into, const std::vector<CrossCurrencyPath> &on, std::size_t row)
+            {
+                for (std::size_t k = 0; k < K; ++k)
+                {
+                    const Real quantity = trades_[k].quantity;
+                    trades_[k].value->evaluate_path(on[trades_[k].asset], n, values.data(),
+                                                    settings.keep_cashflows ? flows.data() : nullptr);
+                    std::vector<Real> &stored = into.trade_values[k];
+                    for (std::size_t i = 0; i < n; ++i)
+                        stored[row + i] = quantity * values[i];
+                    if (settings.keep_cashflows)
+                    {
+                        std::vector<Real> &stored_flows = into.trade_cashflows[k];
+                        for (std::size_t i = 0; i < n; ++i)
+                            stored_flows[row + i] = quantity * flows[i];
+                    }
+                }
+            };
+            std::vector<CrossCurrencyPath> moved_views = views;
+            for (std::size_t a = 0; jumps && a < A; ++a)
+                moved_views[a].spot = moved.data() + a * n;
             for (std::size_t p = first; p < last; ++p)
             {
                 draw_d.set_path(p);
@@ -675,20 +742,15 @@ namespace quantModeling
                     for (std::size_t i = 0; i < n; ++i)
                         stored[row + i] = trades_[k].value->underlying_price(i, views[trades_[k].asset]);
                 }
-                for (std::size_t k = 0; k < K; ++k)
+                value_trades(out, views, row);
+                if (jumps)
                 {
-                    const Real quantity = trades_[k].quantity;
-                    trades_[k].value->evaluate_path(views[trades_[k].asset], n, values.data(),
-                                                    settings.keep_cashflows ? flows.data() : nullptr);
-                    std::vector<Real> &stored = out.trade_values[k];
-                    for (std::size_t i = 0; i < n; ++i)
-                        stored[row + i] = quantity * values[i];
-                    if (settings.keep_cashflows)
-                    {
-                        std::vector<Real> &stored_flows = out.trade_cashflows[k];
-                        for (std::size_t i = 0; i < n; ++i)
-                            stored_flows[row + i] = quantity * flows[i];
-                    }
+                    for (std::size_t c = 0; c < n * A; ++c)
+                        moved[c] = spot[c] * alive_factor[c];
+                    value_trades(jump->alive, moved_views, row);
+                    for (std::size_t c = 0; c < n * A; ++c)
+                        moved[c] = spot[c] * default_factor[c];
+                    value_trades(jump->at_default, moved_views, row);
                 }
             }
             return true;
@@ -697,6 +759,12 @@ namespace quantModeling
         // Every chunk finishes before leaving, even if one failed: they all
         // write into `out`.
         run_in_chunks(pool, N, kChunk, run_chunk);
+        if (jumps)
+        {
+            jump->alive.discount_weight = out.discount_weight;
+            jump->at_default.discount_weight = out.discount_weight;
+            out.jump = std::move(jump);
+        }
         return out;
     }
 

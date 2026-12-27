@@ -18,7 +18,7 @@ response, never approximated in silence.
 from __future__ import annotations
 
 from datetime import date
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Annotated, Dict, List, Literal, Optional, Tuple
 
 import quantmodeling as qm
 from pydantic import BaseModel, Field
@@ -61,6 +61,15 @@ class PortfolioXvaRequest(BaseModel):
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     cost_of_capital: float = Field(default=0.10, ge=0, le=0.5)
     wrong_way_risk: float = Field(default=0.0, ge=-30.0, le=30.0)
+    jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=dict,
+        description="Wrong-way risk by a jump, for a netting set with euros or "
+        "shares: what the counterparty's default does to the euro ('EUR') or to a "
+        "share (its ticker), as a relative move, right after the last margin call. "
+        "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
+        "left out does not move. Not together with wrong_way_risk",
+    )
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     pfe_confidence: float = Field(default=0.95, gt=0.5, lt=1.0)
@@ -429,6 +438,7 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         lending_spread=req.lending_spread,
         capital=CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector),
         wrong_way_risk=req.wrong_way_risk,
+        jump_at_default=req.jump_at_default,
         paths=req.paths,
         seed=req.seed,
         pfe_confidence=req.pfe_confidence,

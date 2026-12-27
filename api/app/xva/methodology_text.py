@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, List, Tuple
+from typing import TYPE_CHECKING, Dict, List, Tuple
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     pass
@@ -619,14 +619,68 @@ _EQUITY_SECTIONS = [
 ]
 
 
+_JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "A jump at the counterparty's default",
+        [
+            "Under a collateral agreement the exposure is what the netting set gains "
+            "in ten days, not what it is worth, and it is no larger where the value "
+            "is high: a default probability that rises with the value changes almost "
+            "nothing. The wrong-way risk of a collateralised position is a move "
+            "caused by the default itself: the currency of the counterparty's "
+            "country, or a share tied to it, falls as it defaults.",
+            "Here, when the counterparty defaults, the exchange rate or the share is "
+            "multiplied by 1 + J right after the last margin call. The close-out "
+            "value is the netting set revalued at that price, against the collateral "
+            "called before; so are the cash flows of the margin period that were not "
+            "exchanged. Only the counterparty's default is concerned: the bank's own "
+            "moves no price.",
+            "A price that falls at default has to earn more until then, or the "
+            "forward would no longer be the market's: before the default its drift "
+            "carries −J × the counterparty's hazard rate. That rate is a known "
+            "function of time, so the correction is exact: the scenarios are "
+            "multiplied by S(t)^J, S the survival curve. The DVA, "
+            "read where the counterparty is alive, changes by that drift alone.",
+            "J is a scenario. Quanto CDS spreads — the same name, protection paid in "
+            "two currencies — would imply one: the hazard rates under the two "
+            "currencies' measures are in the ratio 1 + J. No free source is stored. "
+            "Two approximations: the volatility stays the one calibrated without a "
+            "jump, although the jump would explain part of it, and options are "
+            "valued at that volatility, before the default as after. The exposure "
+            "profile, the unilateral CVA, funding, margin and capital are without "
+            "the jump.",
+            "Source: Brigo, Pede & Petrelli, Multi currency credit default swaps, "
+            "arXiv:1512.07256, §1.4, for the drift and the ratio of the hazard rates.",
+        ],
+    ),
+]
+
+
+def jump_explanation(jumps: Dict[str, float]) -> str:
+    """What the scenario `jump_at_default` assumes, for the response."""
+    moves = ", ".join(
+        f"{name} {'loses' if j < 0 else 'gains'} {100.0 * abs(j):.3g} %"
+        for name, j in jumps.items()
+    )
+    return (
+        f"When the counterparty defaults, {moves}, after the last margin call. "
+        "Until then the price drifts the other way, so that forwards stay the "
+        "market's. A scenario, not an estimate."
+    )
+
+
 def methodology(
-    simm_version: str, two_currencies: bool = False, equity: bool = False
+    simm_version: str,
+    two_currencies: bool = False,
+    equity: bool = False,
+    jump: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
+        + (_JUMP_SECTIONS if jump else [])
     )
     return [
         MethodologySection(

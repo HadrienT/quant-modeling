@@ -1,6 +1,7 @@
 #ifndef QM_ENGINES_XVA_EXPOSURE_ENGINE_HPP
 #define QM_ENGINES_XVA_EXPOSURE_ENGINE_HPP
 
+#include "quantModeling/market/credit_curve.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/future_value.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
@@ -55,6 +56,37 @@ namespace quantModeling
      */
     std::vector<Time> exposure_grid(Time horizon, const std::vector<Time> &event_times,
                                     const ExposureGridSettings &settings = {});
+
+    /**
+     * @brief A jump of the exchange rate or of the shares at the
+     *        counterparty's default (#154 C1 and M5; blueprint/wp/23-xva.md
+     *        §8 and §14): at its default time τ each spot S_k becomes
+     *        S_k (1 + J_k), after the last margin call.
+     *
+     * Under the domestic pricing measure S_k still earns r − q_k on average,
+     * so that before τ its drift carries −J_k λ(t), λ the counterparty's
+     * hazard: dS/S = (r − q − J λ 1{t < τ}) dt + σ dW + J dN (Brigo, Pede &
+     * Petrelli 2015, "Multi currency credit default swaps", arXiv:1512.07256,
+     * §1.4, after Ehlers & Schönbucher 2006). λ is a known function of time
+     * here, so the compensator is exact and costs nothing: the paths before τ
+     * are those without the jump times exp(−J ∫_0^t λ) = S_C(t)^J, S_C the
+     * survival curve.
+     *
+     * The options stay valued with Black's formula at the volatility of the
+     * model, which is calibrated without a jump: neither the volatility nor
+     * the value before τ is computed again for it.
+     */
+    struct JumpAtDefault
+    {
+        /// J_k > -1, one per asset of the engine (one with two currencies).
+        std::vector<Real> sizes;
+        /// The counterparty's survival curve, that of the adjustments.
+        CreditCurve counterparty{0.0};
+        /// false leaves the drift before the default as it is without the
+        /// jump: what the compensator is measured against. The spots are then
+        /// no longer martingales once discounted.
+        bool compensated = true;
+    };
 
     struct ExposureSimulationSettings
     {
@@ -152,6 +184,11 @@ namespace quantModeling
         /// Logical blocks (2 048 paths) per GPU launch; 0 takes what half of
         /// the free device memory holds. The result does not depend on it.
         std::uint64_t gpu_blocks_per_launch = 0;
+        /// Also value the trades with this jump at the counterparty's default
+        /// (ExposurePaths::jump). It triples the memory, and is for
+        /// CrossCurrencyExposureEngine alone: with one currency there is
+        /// nothing to jump, and the one-currency engine refuses it.
+        std::optional<JumpAtDefault> jump_at_default;
     };
 
     /**

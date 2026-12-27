@@ -5,7 +5,7 @@ the cash-flow sign convention: a cost to the bank is negative."""
 from __future__ import annotations
 
 from datetime import date
-from typing import List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -173,6 +173,15 @@ class XvaRequest(BaseModel):
         "0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard "
         "rises by about 65 % when the value rises by 5 % of the reference notional",
     )
+    jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=dict,
+        description="Wrong-way risk by a jump, for a netting set with euros or "
+        "shares: what the counterparty's default does to the euro ('EUR') or to a "
+        "share (its ticker), as a relative move, right after the last margin call. "
+        "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
+        "left out does not move. Not together with wrong_way_risk",
+    )
     historical: HistoricalInput = Field(default_factory=HistoricalInput)
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -303,7 +312,7 @@ class Adjustments(BaseModel):
     dva: Estimate
     cva_independent: Estimate = Field(
         description="CVA with the counterparty's default independent of the "
-        "exposure; equal to cva unless wrong_way_risk is set"
+        "exposure; equal to cva unless wrong_way_risk or jump_at_default is set"
     )
     dva_independent: Estimate
     cva_unilateral: float
@@ -560,6 +569,23 @@ class XvaMarket(BaseModel):
     default_rate: Optional[HistoricalDefaultRate] = None
 
 
+class JumpAtDefaultOut(BaseModel):
+    """The scenario of the request's `jump_at_default`. `adjustments.cva`, the
+    trades' CVA and the exposure here are with the jump; `adjustments.dva` is on
+    the scenarios where the counterparty is alive; `adjustments.cva_independent`
+    and every other figure of the response are without it."""
+
+    jumps: Dict[str, float] = Field(description="Relative move at default, by name")
+    explanation: str = Field(description="What the scenario assumes, in plain terms")
+    exposure: PricingExposure = Field(
+        description="The exposure given that the counterparty defaults at each "
+        "date: the trades after the jump, the collateral called before it"
+    )
+    exposure_uncollateralised: Optional[PricingExposure] = Field(
+        description="The same without the CSA (CSA only)"
+    )
+
+
 class XvaResponse(BaseModel):
     portfolio: PortfolioId
     portfolio_label: str
@@ -582,6 +608,9 @@ class XvaResponse(BaseModel):
     risk_unavailable: Optional[str] = None
     adjustments: Adjustments
     adjustments_uncollateralised: Optional[Adjustments]
+    jump_at_default: Optional[JumpAtDefaultOut] = Field(
+        default=None, description="None unless the request asks for the scenario"
+    )
     initial_margin: Optional[InitialMarginOut]
     capital: CapitalOut
     capital_uncollateralised: Optional[CapitalOut]
