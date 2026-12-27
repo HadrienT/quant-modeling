@@ -525,6 +525,7 @@ if(QM_BUILD_TESTS)
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
+    tests/testThreadLocale.cpp
     tests/testRNGSkipTo.cpp
     tests/testParallelAAD.cpp
     tests/testScriptAnalysis.cpp
