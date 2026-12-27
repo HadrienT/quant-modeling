@@ -51,6 +51,13 @@ export type FigureCell = Schemas["FigureCell"];
 export type StructuralResponse = Schemas["StructuralResponse"];
 export type MethodologySection = Schemas["MethodologySection"];
 
+export type FrtbPortfolios = Schemas["FrtbPortfoliosResponse"];
+export type FrtbRequest = Schemas["FrtbRequest"];
+export type FrtbResponse = Schemas["FrtbResponse"];
+export type FrtbCapital = Schemas["FrtbCapital"];
+export type FrtbRulesId = FrtbCapital["rules"];
+export type FrtbPortfolioId = FrtbResponse["portfolio"];
+
 export type XvaRequest = Schemas["XvaRequest"];
 export type XvaResponse = Schemas["XvaResponse"];
 export type XvaPortfolios = Schemas["XvaPortfoliosResponse"];

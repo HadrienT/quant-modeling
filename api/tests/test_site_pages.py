@@ -49,9 +49,25 @@ def test_the_hideable_pages_are_the_navigation_of_the_front():
     assert tuple(paths) == site_pages.HIDEABLE_PAGES
 
 
-def test_every_page_is_shown_until_an_admin_hides_one(client):
+def test_only_the_pages_not_opened_yet_are_hidden_at_first(client):
     r = client.get("/api/site/pages")
-    assert r.status_code == 200 and r.json() == {"hidden": []}
+    assert r.status_code == 200 and r.json() == {"hidden": ["/frtb"]}
+
+
+def test_a_page_delivered_after_the_last_change_is_hidden_until_shown(client):
+    """The list saved before the page existed says nothing of it: the page
+    stays hidden, and what the administrator had chosen is kept."""
+    site_pages.get_storage().write_json(
+        "site/pages", {"hidden": ["/xva"], "updated_at": None, "updated_by": "boss"}
+    )
+    assert client.get("/api/site/pages").json() == {"hidden": ["/xva", "/frtb"]}
+    headers = _bearer("boss")
+    # Another page is shown again: this one, still in the list, stays hidden.
+    client.put("/api/admin/pages", json={"hidden": ["/frtb"]}, headers=headers)
+    assert client.get("/api/site/pages").json() == {"hidden": ["/frtb"]}
+    r = client.put("/api/admin/pages", json={"hidden": []}, headers=headers)
+    assert set(r.json()) == {"hidden", "updated_at", "updated_by"}
+    assert client.get("/api/site/pages").json() == {"hidden": []}
 
 
 def test_only_an_administrator_changes_the_pages(client):
@@ -60,7 +76,7 @@ def test_only_an_administrator_changes_the_pages(client):
     r = client.put("/api/admin/pages", json=body, headers=_bearer("someone"))
     assert r.status_code == 403
     assert client.get("/api/admin/pages", headers=_bearer("someone")).status_code == 403
-    assert client.get("/api/site/pages").json() == {"hidden": []}
+    assert client.get("/api/site/pages").json() == {"hidden": ["/frtb"]}
 
 
 def test_an_admin_hides_pages_and_every_visitor_sees_it(client, sink):
@@ -90,7 +106,7 @@ def test_an_unknown_page_is_refused(client):
         headers=_bearer("boss"),
     )
     assert r.status_code == 422 and "/nope" in r.json()["message"]
-    assert client.get("/api/site/pages").json() == {"hidden": []}
+    assert client.get("/api/site/pages").json() == {"hidden": ["/frtb"]}
 
 
 def test_me_says_who_is_an_administrator(client):

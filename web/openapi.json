@@ -3665,6 +3665,540 @@
         "title": "FraInput",
         "type": "object"
       },
+      "FrtbCapital": {
+        "description": "The capital of the portfolio under one rule set, in USD.",
+        "properties": {
+          "applies_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies From"
+          },
+          "applies_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies To"
+          },
+          "binding_scenario": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Binding Scenario",
+            "type": "string"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbClassCharge"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "default_buckets": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbDefaultBucket"
+            },
+            "title": "Default Buckets",
+            "type": "array"
+          },
+          "default_risk": {
+            "title": "Default Risk",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "multiplier": {
+            "title": "Multiplier",
+            "type": "number"
+          },
+          "residual_risk": {
+            "title": "Residual Risk",
+            "type": "number"
+          },
+          "rules": {
+            "enum": [
+              "BASEL",
+              "EU",
+              "EU_RELIEF",
+              "UK",
+              "US"
+            ],
+            "title": "Rules",
+            "type": "string"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbScenarioTotal"
+            },
+            "title": "Scenarios",
+            "type": "array"
+          },
+          "sensitivities": {
+            "title": "Sensitivities",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rules",
+          "label",
+          "text",
+          "applies_from",
+          "applies_to",
+          "sensitivities",
+          "binding_scenario",
+          "multiplier",
+          "scenarios",
+          "classes",
+          "default_risk",
+          "default_buckets",
+          "residual_risk",
+          "total"
+        ],
+        "title": "FrtbCapital",
+        "type": "object"
+      },
+      "FrtbCharges": {
+        "description": "The charges under one text, in the payload's currency.",
+        "properties": {
+          "default_risk": {
+            "title": "Default Risk",
+            "type": "number"
+          },
+          "residual_risk": {
+            "title": "Residual Risk",
+            "type": "number"
+          },
+          "rules": {
+            "title": "Rules",
+            "type": "string"
+          },
+          "sensitivities": {
+            "title": "Sensitivities",
+            "type": "number"
+          },
+          "total": {
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rules",
+          "sensitivities",
+          "default_risk",
+          "residual_risk",
+          "total"
+        ],
+        "title": "FrtbCharges",
+        "type": "object"
+      },
+      "FrtbClassCharge": {
+        "description": "The charges of one risk class in the binding scenario.",
+        "properties": {
+          "curvature": {
+            "title": "Curvature",
+            "type": "number"
+          },
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "risk_class": {
+            "enum": [
+              "GIRR",
+              "CSR_NON_SEC",
+              "EQUITY",
+              "COMMODITY",
+              "FX"
+            ],
+            "title": "Risk Class",
+            "type": "string"
+          },
+          "vega": {
+            "title": "Vega",
+            "type": "number"
+          }
+        },
+        "required": [
+          "risk_class",
+          "delta",
+          "vega",
+          "curvature"
+        ],
+        "title": "FrtbClassCharge",
+        "type": "object"
+      },
+      "FrtbDefaultBucket": {
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "hedge_benefit_ratio": {
+            "title": "Hedge Benefit Ratio",
+            "type": "number"
+          },
+          "net_long": {
+            "title": "Net Long",
+            "type": "number"
+          },
+          "net_short": {
+            "title": "Net Short",
+            "type": "number"
+          },
+          "requirement": {
+            "title": "Requirement",
+            "type": "number"
+          }
+        },
+        "required": [
+          "bucket",
+          "net_long",
+          "net_short",
+          "hedge_benefit_ratio",
+          "requirement"
+        ],
+        "title": "FrtbDefaultBucket",
+        "type": "object"
+      },
+      "FrtbMarketInput": {
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "stale",
+              "proxied"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "rate",
+              "price",
+              "vol"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "unit",
+          "source",
+          "as_of",
+          "status"
+        ],
+        "title": "FrtbMarketInput",
+        "type": "object"
+      },
+      "FrtbPortfolioInfo": {
+        "properties": {
+          "id": {
+            "enum": [
+              "desk",
+              "rates",
+              "credit",
+              "equity"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lesson": {
+            "title": "Lesson",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "lesson"
+        ],
+        "title": "FrtbPortfolioInfo",
+        "type": "object"
+      },
+      "FrtbPortfoliosResponse": {
+        "properties": {
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbPortfolioInfo"
+            },
+            "title": "Portfolios",
+            "type": "array"
+          }
+        },
+        "required": [
+          "portfolios"
+        ],
+        "title": "FrtbPortfoliosResponse",
+        "type": "object"
+      },
+      "FrtbReplayResponse": {
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "current_code": {
+            "$ref": "#/components/schemas/CodeBuild"
+          },
+          "differences": {
+            "items": {
+              "$ref": "#/components/schemas/api__app__xva_record__DriftedFigure"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "drifted_inputs": {
+            "items": {
+              "$ref": "#/components/schemas/DriftedInput"
+            },
+            "title": "Drifted Inputs",
+            "type": "array"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ReplayOutcome"
+          },
+          "portfolio": {
+            "title": "Portfolio",
+            "type": "string"
+          },
+          "recorded": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbCharges"
+            },
+            "title": "Recorded",
+            "type": "array"
+          },
+          "recorded_code": {
+            "$ref": "#/components/schemas/CodeBuild"
+          },
+          "replayed": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbCharges"
+            },
+            "title": "Replayed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "event_id",
+          "portfolio",
+          "as_of",
+          "outcome",
+          "recorded",
+          "replayed",
+          "differences",
+          "drifted_inputs",
+          "recorded_code",
+          "current_code"
+        ],
+        "title": "FrtbReplayResponse",
+        "type": "object"
+      },
+      "FrtbRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the trades are dealt and valued on, on the last data stored up to it; today when absent.",
+            "title": "As Of"
+          },
+          "portfolio": {
+            "default": "desk",
+            "enum": [
+              "desk",
+              "rates",
+              "credit",
+              "equity"
+            ],
+            "title": "Portfolio",
+            "type": "string"
+          }
+        },
+        "title": "FrtbRequest",
+        "type": "object"
+      },
+      "FrtbResponse": {
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "capital": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbCapital"
+            },
+            "title": "Capital",
+            "type": "array"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "currency": {
+            "const": "USD",
+            "default": "USD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "market": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbMarketInput"
+            },
+            "title": "Market",
+            "type": "array"
+          },
+          "methodology": {
+            "items": {
+              "$ref": "#/components/schemas/MethodologySection"
+            },
+            "title": "Methodology",
+            "type": "array"
+          },
+          "portfolio": {
+            "enum": [
+              "desk",
+              "rates",
+              "credit",
+              "equity"
+            ],
+            "title": "Portfolio",
+            "type": "string"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "portfolio",
+          "as_of",
+          "trades",
+          "capital",
+          "market",
+          "warnings",
+          "methodology",
+          "compute_ms"
+        ],
+        "title": "FrtbResponse",
+        "type": "object"
+      },
+      "FrtbScenarioTotal": {
+        "properties": {
+          "scenario": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Scenario",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "scenario",
+          "total"
+        ],
+        "title": "FrtbScenarioTotal",
+        "type": "object"
+      },
+      "FrtbTrade": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "terms": {
+            "title": "Terms",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "terms",
+          "value"
+        ],
+        "title": "FrtbTrade",
+        "type": "object"
+      },
       "FundamentalsResponse": {
         "properties": {
           "company": {
@@ -18817,7 +19351,7 @@
     },
     "/api/admin/replay/{event_id}": {
       "post": {
-        "description": "Re-runs the valuation, the xVA or the backtest recorded under `event_id`\nand compares: `reproduced`, `drifted_inputs` (which datum), `drifted_code`\n(from which build to which) or `not_reproduced`.",
+        "description": "Re-runs the valuation, the xVA, the capital or the backtest recorded under `event_id`\nand compares: `reproduced`, `drifted_inputs` (which datum), `drifted_code`\n(from which build to which) or `not_reproduced`.",
         "operationId": "replay_valuation",
         "parameters": [
           {
@@ -18859,6 +19393,9 @@
                       "$ref": "#/components/schemas/XvaReplayResponse"
                     },
                     {
+                      "$ref": "#/components/schemas/FrtbReplayResponse"
+                    },
+                    {
                       "$ref": "#/components/schemas/BacktestReplayResponse"
                     }
                   ],
@@ -18878,7 +19415,7 @@
             "description": "The event is not a replayable valuation."
           },
           "503": {
-            "description": "The audit database is not configured or unreachable, or the market data an xVA needs is missing."
+            "description": "The audit database is not configured or unreachable, or the market data an xVA or a capital needs is missing."
           }
         },
         "summary": "Replay Valuation Endpoint",
@@ -20568,6 +21105,63 @@
           }
         },
         "summary": "Credit Spreads Overview"
+      }
+    },
+    "/api/frtb/capital": {
+      "post": {
+        "description": "The capital of a trial portfolio under each text, on stored market data.",
+        "operationId": "frtb_capital",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FrtbRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrtbResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Frtb Capital Endpoint"
+      }
+    },
+    "/api/frtb/portfolios": {
+      "get": {
+        "operationId": "frtb_portfolios",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrtbPortfoliosResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Frtb Portfolios"
       }
     },
     "/api/local-vol/delta-surface": {

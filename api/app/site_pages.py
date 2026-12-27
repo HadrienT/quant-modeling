@@ -26,6 +26,7 @@ HIDEABLE_PAGES: tuple[str, ...] = (
     "/market",
     "/credit",
     "/xva",
+    "/frtb",
     "/simulation",
     "/portfolio",
     "/backtest",
@@ -35,6 +36,9 @@ HIDEABLE_PAGES: tuple[str, ...] = (
     "/about",
 )
 
+#: Hidden until an administrator shows them: pages delivered but not opened yet.
+HIDDEN_AT_FIRST: tuple[str, ...] = ("/frtb",)
+
 _KEY = "site/pages"
 
 
@@ -42,6 +46,12 @@ class SitePages(BaseModel):
     hidden: list[str] = Field(default_factory=list)
     updated_at: str | None = None
     updated_by: str | None = None
+
+
+class _Stored(SitePages):
+    #: The pages of `HIDDEN_AT_FIRST` that existed at the last change: a
+    #: decision was then made about them. Absent before the first of them.
+    decided: list[str] = Field(default_factory=list)
 
 
 class SitePagesUpdate(BaseModel):
@@ -54,23 +64,26 @@ class UnknownPage(ValueError):
 
 def load() -> SitePages:
     raw = get_storage().read_json(_KEY)
-    if raw is None:
-        return SitePages()
-    pages = SitePages.model_validate(raw)
-    # A page removed from the site since it was hidden must not linger.
-    pages.hidden = [p for p in pages.hidden if p in HIDEABLE_PAGES]
-    return pages
+    stored = _Stored() if raw is None else _Stored.model_validate(raw)
+    hidden = set(stored.hidden) | (set(HIDDEN_AT_FIRST) - set(stored.decided))
+    return SitePages(
+        # A page removed from the site since it was hidden must not linger.
+        hidden=[p for p in HIDEABLE_PAGES if p in hidden],
+        updated_at=stored.updated_at,
+        updated_by=stored.updated_by,
+    )
 
 
 def save(hidden: list[str], *, by: str) -> SitePages:
     unknown = sorted(set(hidden) - set(HIDEABLE_PAGES))
     if unknown:
         raise UnknownPage(f"cannot hide unknown page(s): {', '.join(unknown)}")
-    pages = SitePages(
+    pages = _Stored(
         # Navigation order, without duplicates.
         hidden=[p for p in HIDEABLE_PAGES if p in set(hidden)],
         updated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         updated_by=by,
+        decided=list(HIDDEN_AT_FIRST),
     )
     get_storage().write_json(_KEY, pages.model_dump())
-    return pages
+    return SitePages(**pages.model_dump(exclude={"decided"}))
