@@ -137,7 +137,7 @@ def test_an_incomplete_request_is_refused(break_it, message):
 @pytest.fixture(scope="module")
 def year():
     """The first year of the study, at its baseline."""
-    return study.run_year(1, late=True)
+    return study.run_year(1, broken=True)
 
 
 def test_the_hedged_book_is_in_the_green_zone(year):
@@ -161,6 +161,7 @@ def test_a_broken_explain_is_caught(year):
     v = study.variants(year["delta-hedged"])
     assert v["no vol terms"]["zone"] == "red"
     assert v["vols a day late"]["zone"] == "red"
+    assert v["no smile"]["unexplained"] > 1.5 * v["full"]["unexplained"]
     assert v["no gamma"]["unexplained"] > v["full"]["unexplained"]
 
 

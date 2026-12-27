@@ -143,8 +143,8 @@ namespace quantModeling::book
 
     TEST(PnlExplain, WhatIsLeftVanishesAtThirdOrder)
     {
-        // A wrong coefficient of any first- or second-order term leaves a
-        // residual of order 1 or 2.
+        // A wrong coefficient of a term in the spot or the vol leaves a residual
+        // of order 1 or 2. Time and carry are checked alone further down.
         const State a;
         std::vector<ExplainResult> e;
         const std::vector<Real> h = {0.5, 0.25, 0.125};
@@ -254,6 +254,137 @@ namespace quantModeling::book
         }
     }
 
+    TEST(PnlExplain, ARevisedDividendLandsInTheDividendTerm)
+    {
+        // Nothing moves but the schedule: a dividend doubled, one announced, or
+        // one that was due and is postponed (delta and dividend then cancel, but
+        // their gammas add up: less exact).
+        const State s;
+        const std::vector<CashDividend> before = {{kDay, 40.0}, {0.2, 40.0}};
+        const Time elapsed = 2.0 * kDay;
+        const std::vector<std::vector<CashDividend>> after = {
+            {{0.2 - elapsed, 80.0}}, {{0.1, 15.0}, {0.2 - elapsed, 40.0}}, {{3.0 * kDay, 40.0}, {0.2 - elapsed, 40.0}}};
+        for (std::size_t k = 0; k < after.size(); ++k)
+        {
+            ExplainRequest r;
+            r.open = valued(s, 0.0, book());
+            r.close = valued(s, elapsed, book());
+            for (std::size_t i = 0; i < r.open.positions.size(); ++i)
+                if (r.open.positions[i].kind == PositionKind::Option)
+                    r.open.positions[i].vol = r.close.positions[i].vol = 0.2;
+            r.open.underlyings[0].dividends = before;
+            r.close.underlyings[0].dividends = after[k];
+            if (k < 2) // the first dividend was paid
+                r.close.underlyings[0].spot -= 40.0;
+            r.elapsed = elapsed;
+            SmileFactorCurve flat;
+            flat.expiries = {1.0};
+            flat.factors = {{0.2, 0.0, 0.0}};
+            r.open_factors["IDX"] = r.close_factors["IDX"] = flat;
+            for (const PositionExplain &p : explain_pnl(r).positions)
+            {
+                EXPECT_GT(std::abs(p.pnl.terms.dividend), 100.0) << k << " " << p.key;
+                EXPECT_LT(std::abs(p.pnl.unexplained), (k < 2 ? 0.03 : 0.1) * std::abs(p.pnl.terms.dividend)) << k << " " << p.key;
+            }
+        }
+    }
+
+    TEST(PnlExplain, TimeAndCarryAloneOnARateCurve)
+    {
+        // First-order terms are checked against a full revaluation, at small
+        // moves: 1 % of an error in theta or rho shows.
+        const State s;
+        const auto on_curve = [&](Request r, Real shift, Real dividend)
+        {
+            r.underlyings[0].rate = 0.5; // must not be read when there is a curve
+            r.underlyings[0].rate_times = {0.1, 5.0};
+            r.underlyings[0].zero_rates = {0.04 + shift, 0.04 + shift};
+            r.underlyings[0].dividend_yield += dividend;
+            return r;
+        };
+        SmileFactorCurve flat;
+        flat.expiries = {1.0};
+        flat.factors = {{0.2, 0.0, 0.0}};
+        const auto run = [&](Time elapsed, Real shift, Real dividend)
+        {
+            ExplainRequest r;
+            r.open = on_curve(valued(s, 0.0, book()), 0.0, 0.0);
+            r.close = on_curve(valued(s, elapsed, book()), shift, dividend);
+            for (std::size_t i = 0; i < r.open.positions.size(); ++i)
+                if (r.open.positions[i].kind == PositionKind::Option)
+                    r.open.positions[i].vol = r.close.positions[i].vol = 0.2;
+            r.elapsed = elapsed;
+            r.open_factors["IDX"] = r.close_factors["IDX"] = flat;
+            return explain_pnl(r).positions;
+        };
+        for (const PositionExplain &p : run(0.1 * kDay, 0.0, 0.0))
+            EXPECT_NEAR(p.pnl.terms.theta, p.pnl.actual, 0.005 * std::abs(p.pnl.actual)) << p.key;
+        for (const PositionExplain &p : run(1e-9, 1e-5, 0.0))
+            EXPECT_NEAR(p.pnl.terms.rate, p.pnl.actual, 0.005 * std::abs(p.pnl.actual)) << p.key;
+        for (const PositionExplain &p : run(1e-9, 0.0, 1e-5))
+            EXPECT_NEAR(p.pnl.terms.dividend, p.pnl.actual, 0.005 * std::abs(p.pnl.actual)) << p.key;
+    }
+
+    TEST(PnlExplain, TwoUnderlyingsAreTheSumOfEachAlone)
+    {
+        State a, b;
+        b.spot = 200.0;
+        b.level = 0.35;
+        b.rate = 0.02;
+        const ExplainRequest one = request(a, moved(a, 1.0), kDay);
+        std::vector<Position> small = {option("x", true, 210.0, 0.6, false, 40.0), option("y", false, 180.0, 0.3, true, -20.0)};
+        ExplainRequest two = request(b, moved(b, -0.7), kDay, small);
+        two.close.positions[0].vol = *two.close.positions[0].vol + 0.003; // a mark of its own
+        for (Request *r : {&two.open, &two.close})
+        {
+            r->underlyings[0].key = "STK";
+            for (Position &p : r->positions)
+                p.underlying = "STK";
+        }
+        two.open_factors["STK"] = two.open_factors.at("IDX");
+        two.close_factors["STK"] = two.close_factors.at("IDX");
+
+        ExplainRequest both = one;
+        const auto append = [](Request &into, const Request &r)
+        {
+            into.underlyings.push_back(r.underlyings[0]);
+            into.positions.insert(into.positions.end(), r.positions.begin(), r.positions.end());
+        };
+        append(both.open, two.open);
+        append(both.close, two.close);
+        both.open_factors["STK"] = two.open_factors.at("STK");
+        both.close_factors["STK"] = two.close_factors.at("STK");
+
+        const ExplainResult e1 = explain_pnl(one), e2 = explain_pnl(two), e = explain_pnl(both);
+        ASSERT_EQ(e.underlyings.size(), 2u);
+        EXPECT_EQ(std::memcmp(&e.underlyings[0].pnl, &e1.underlyings[0].pnl, sizeof(PnlExplain)), 0);
+        EXPECT_EQ(std::memcmp(&e.underlyings[1].pnl, &e2.underlyings[0].pnl, sizeof(PnlExplain)), 0);
+        EXPECT_NEAR(e.total.unexplained, e1.total.unexplained + e2.total.unexplained, 1e-6);
+        Real marks = 0.0;
+        for (const PositionExplain &p : e.positions)
+            marks += p.pnl.unexplained_marks;
+        EXPECT_GT(std::abs(marks), 10.0);
+        EXPECT_NEAR(e.total.unexplained_marks, marks, 1e-9 * std::abs(marks));
+        EXPECT_DOUBLE_EQ(e.underlyings[1].pnl.unexplained_marks, e2.total.unexplained_marks);
+    }
+
+    TEST(PnlExplain, AnAmericanMarkedAtItsExerciseValueHasNoVolTerms)
+    {
+        const State a;
+        State b = a;
+        b.spot -= 50.0;
+        ExplainRequest r = request(a, b, kDay, {option("deep", false, 8000.0, 0.3, true, 2.0)});
+        for (Request *q : {&r.open, &r.close})
+        {
+            q->positions[0].vol.reset();
+            q->positions[0].mark = 8000.0 - q->underlyings[0].spot;
+        }
+        const PnlExplain p = explain_pnl(r).total;
+        EXPECT_NEAR(p.actual, 50.0 * 200.0, 1e-6);
+        EXPECT_NEAR(p.explained, p.actual, 1e-3 * p.actual);
+        EXPECT_EQ(p.terms.vega_roll + p.terms.vega_level + p.terms.volga + p.terms.vanna, 0.0);
+    }
+
     TEST(PnlExplain, SameBitsWhateverTheThreadsAndTheOrderOfTheClose)
     {
         const State a;
@@ -291,6 +422,10 @@ namespace quantModeling::book
                 { r.close.positions[0].quantity += 1.0; });
         refused([](ExplainRequest &r)
                 { r.close.positions[0].strike += 1.0; });
+        refused([](ExplainRequest &r)
+                { r.close.positions[0].multiplier = 10.0; });
+        refused([](ExplainRequest &r)
+                { r.close.positions[0].american = true; });
         refused([](ExplainRequest &r)
                 { r.close.positions[1].key = "c"; });
         refused([](ExplainRequest &r)

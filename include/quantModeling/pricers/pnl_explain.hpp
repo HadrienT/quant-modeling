@@ -27,7 +27,8 @@
  * The risk factors of an underlying are its spot, its zero rate to each
  * expiry, its dividend yield, and its vol surface reduced to a level, a skew
  * and a curvature per pillar maturity (market/smile_factors.hpp). The
- * position's own mark never enters the explained part, only the actual one.
+ * position's own mark sets the greeks of the open; its move enters the actual
+ * P&L only, never the explained one.
  *
  * Orchestration only: every price comes from value_book.
  */
@@ -66,10 +67,14 @@ namespace quantModeling::book
         Real vega_level = 0.0;
         Real vega_skew = 0.0;
         Real vega_curvature = 0.0;
-        Real vanna = 0.0;    ///< d2V/dSdsigma x dS x dsigma
-        Real volga = 0.0;    ///< 1/2 d2V/dsigma2 x dsigma^2
-        Real rate = 0.0;     ///< dV/dr x the move of the zero rate to expiry
-        Real dividend = 0.0; ///< dV/dq x the move of the dividend yield
+        Real vanna = 0.0; ///< d2V/dSdsigma x dS x dsigma
+        Real volga = 0.0; ///< 1/2 d2V/dsigma2 x dsigma^2
+        Real rate = 0.0;  ///< dV/dr x the move of the zero rate to expiry
+        /// dV/dq x the move of the dividend yield, plus the change of value at
+        /// the open of a cash schedule announced or revised by the close. A
+        /// dividend of the open due by the close counts as paid: if it was
+        /// postponed instead, this term cancels what `delta` then shows.
+        Real dividend = 0.0;
 
         Real total() const;
         PnlTerms &operator+=(const PnlTerms &o);
@@ -85,7 +90,8 @@ namespace quantModeling::book
         /// The part of `unexplained` that comes from the marks: the vega, vanna
         /// and volga terms at the move of the position's own implied vol, less
         /// the same terms at the move the factors see. The rest of it is what
-        /// the second-order expansion leaves out.
+        /// the expansion leaves out: third order, and the cross terms of time
+        /// and rates.
         Real unexplained_marks = 0.0;
     };
 
@@ -94,7 +100,10 @@ namespace quantModeling::book
         std::string key, underlying;
         PnlExplain pnl;
         /// The implied vol of the position's own marks (0 for a future), and
-        /// the move of the vol at its strike as the factors see it.
+        /// the move of the vol at its strike as the factors see it. Beyond the
+        /// quotes the factors were fitted on, that is a parabola extrapolated:
+        /// far enough it means nothing, and what it adds shows in
+        /// `unexplained_marks`.
         Real vol_open = 0.0, vol_close = 0.0;
         Real factor_vol_move = 0.0;
     };

@@ -311,14 +311,17 @@ class Series:
     actual: list[float] = field(default_factory=list)
     terms: list[list[float]] = field(default_factory=list)
     marks: list[float] = field(default_factory=list)
-    late: list[float] = field(default_factory=list)  # explained on vols a day late
+    # Explained on other factors than the day's: vols a day late, a flat smile.
+    late: list[float] = field(default_factory=list)
+    flat: list[float] = field(default_factory=list)
 
 
 def run_year(
-    seed: int, noise_bp: float = BASELINE_NOISE, lines: int = 30, late: bool = False
+    seed: int, noise_bp: float = BASELINE_NOISE, lines: int = 30, broken: bool = False
 ) -> dict[str, Series]:
     """One simulated year. The three books hold the same options; the hedges are
-    set at each close from value_book's greeks and held to the next."""
+    set at each close from value_book's greeks and held to the next. `broken`:
+    also explain on wrong vol factors, for the test to catch."""
     market_rng, book_rng, noise_rng = (
         np.random.default_rng([seed, k]) for k in range(3)
     )
@@ -356,13 +359,20 @@ def run_year(
         marks = np.array([explained[k]["unexplained_marks"] for k in keys])
         delta = np.array([greeks[k]["dollars"]["delta_shares"] for k in keys])
         vega = np.array([greeks[k]["dollars"]["vega_dollars"] for k in keys])
-        if late:  # the vol factors of the evening before, both ends
-            request["vol_factors"]["IDX"] = {
-                "open": closes[i - 1].factors,
-                "close": closes[i].factors,
-            }
+        if broken:
+            idx = request["vol_factors"]
+            # The vol factors of the evening before, at both ends.
+            idx["IDX"] = {"open": closes[i - 1].factors, "close": closes[i].factors}
             stale = qm.explain_book(request)["positions"]
             stale_total = np.array([stale[k]["explained"] for k in keys])
+            # No smile at all: the level alone, for every strike.
+            zero = [0.0] * len(PILLARS)
+            idx["IDX"] = {
+                end: {**closes[k].factors, "skew": zero, "curvature": zero}
+                for end, k in (("open", i), ("close", i + 1))
+            }
+            flat = qm.explain_book(request)["positions"]
+            flat_total = np.array([flat[k]["explained"] for k in keys])
         weights = np.ones(len(keys))  # of each contract, as quantities of its line
         weights[-2:] = 0.0
         for b in BOOKS:
@@ -374,8 +384,9 @@ def run_year(
             out[b].actual.append(float(x @ actual))
             out[b].terms.append((x @ terms).tolist())
             out[b].marks.append(float(x @ marks))
-            if late:
+            if broken:
                 out[b].late.append(float(x @ stale_total))
+                out[b].flat.append(float(x @ flat_total))
     return out
 
 
@@ -402,31 +413,32 @@ def explained_without(s: Series, *dropped: str) -> np.ndarray:
 
 
 def variants(s: Series) -> dict[str, dict]:
-    """The explain, and four broken ones the test should catch."""
+    """The explain, and broken ones the test should catch."""
     out = {
         "full": attribution(s.actual, explained_without(s)),
         "no vol terms": attribution(s.actual, explained_without(s, *VOL_TERMS)),
         "no gamma": attribution(s.actual, explained_without(s, "gamma")),
         "no theta": attribution(s.actual, explained_without(s, "theta")),
-        "level of vol only": attribution(
+        "no moves of skew and curvature": attribution(
             s.actual, explained_without(s, "vega_skew", "vega_curvature")
         ),
     }
     if s.late:
+        out["no smile"] = attribution(s.actual, s.flat)
         out["vols a day late"] = attribution(s.actual, s.late)
     return out
 
 
 def _job(args: tuple[int, float, bool]) -> tuple[int, float, dict]:
-    seed, noise, late = args
-    series = run_year(seed, noise, late=late)
+    seed, noise, broken = args
+    series = run_year(seed, noise, broken=broken)
     summary = {}
     for b, s in series.items():
         terms = np.array(s.terms)
         summary[b] = {
             "variants": (
                 variants(s)
-                if late
+                if broken
                 else {"full": attribution(s.actual, explained_without(s))}
             ),
             "sd": float(np.std(s.actual)),
@@ -435,6 +447,11 @@ def _job(args: tuple[int, float, bool]) -> tuple[int, float, dict]:
             "unexplained_sd": float(np.std(np.array(s.actual) - terms.sum(axis=1))),
         }
     return seed, noise, summary
+
+
+def rank_correlation(a, b) -> float:
+    ranks = [np.argsort(np.argsort(x)) for x in (a, b)]
+    return float(np.corrcoef(*ranks)[0, 1])
 
 
 def wilson(k: int, n: int) -> tuple[float, float]:
@@ -495,7 +512,7 @@ def main() -> None:
                 [{"seed": s, "noise_bp": x, "books": r} for s, x, r in results], f
             )
 
-    base = [r for (_, _, late), (_, _, r) in zip(jobs, results) if late]
+    base = [r for (_, _, broken), (_, _, r) in zip(jobs, results) if broken]
     print(
         f"\nBaseline: {len(base)} years of {DAYS} days, marks {BASELINE_NOISE:g} bp of vol off\n"
     )
@@ -507,6 +524,33 @@ def main() -> None:
         print(HEAD.format("Explain"))
         for v in base[0][b]["variants"]:
             print(row(v, [r[b]["variants"][v] for r in base]))
+    print("\nWhat goes with a year that is not green\n")
+    print(
+        "| Book | sd of the actual P&L, median (kUSD) | in the years not green | Years with an sd in or below that range: green "
+        "| sd of the unexplained, median (kUSD) | in the years not green | Rank correlation over the years of the test's "
+        "correlation with the sd of the actual | with the sd of the unexplained |\n"
+        + "|---" * 8
+        + "|"
+    )
+    for b in BOOKS[1:]:
+        full = [r[b]["variants"]["full"] for r in base]
+        corr = [x["correlation"] for x in full]
+        failed = np.array([x["zone"] != "green" for x in full])
+        sd, un = (
+            np.array([r[b][k] for r in base]) / 1e3 for k in ("sd", "unexplained_sd")
+        )
+        cells = ["none", "none", "none"]
+        if failed.any():
+            below = sd <= sd[failed].max()
+            cells = [
+                f"{sd[failed].min():.0f} to {sd[failed].max():.0f}",
+                f"{(below & ~failed).sum()} of {below.sum()}",
+                f"{un[failed].min():.0f} to {un[failed].max():.0f}",
+            ]
+        print(
+            f"| {b} | {np.median(sd):.0f} | {cells[0]} | {cells[1]} | {np.median(un):.0f} | {cells[2]} "
+            f"| {rank_correlation(corr, sd):.2f} | {rank_correlation(corr, un):.2f} |"
+        )
     print(f"\nError of the marks ({fewer} years each)\n")
     print(HEAD.format("Book, error"))
     for b in BOOKS[1:]:

@@ -14,6 +14,11 @@ namespace quantModeling::book
         constexpr Real kSpotStep = 0.005; // relative
         constexpr Real kVolStep = 0.005;
         constexpr Real kRateStep = 1e-4;
+        // Two instants closer than this are the same (a second is 3e-8 year).
+        constexpr Time kSameInstant = 1e-7;
+        // Below this distance to value_book's vol floor there is no room for a
+        // step down.
+        constexpr Real kLeastVolStep = 1e-4;
 
         [[noreturn]] void fail(const std::string &what)
         {
@@ -40,8 +45,7 @@ namespace quantModeling::book
                 fail(who + "it is not the same contract and quantity on the two dates (the book is held still)");
             if (!(b.expiry > 0.0))
                 fail(who + "it expires by the close: explain its settlement apart");
-            // A second in years is 3e-8.
-            if (std::abs(a.expiry - elapsed - b.expiry) > 1e-7)
+            if (std::abs(a.expiry - elapsed - b.expiry) > kSameInstant)
                 fail(who + "its times to expiry on the two dates do not differ by the time elapsed");
         }
 
@@ -65,6 +69,31 @@ namespace quantModeling::book
             return paid;
         }
 
+        /// The open's schedule as the close knows it: what was paid by then, and
+        /// the close's own dividends on the open's clock. The same as the open's
+        /// when nothing was announced or revised in between.
+        std::vector<CashDividend> known_at_close(const Underlying &open, const Underlying &close, Time elapsed)
+        {
+            std::vector<CashDividend> out;
+            for (const CashDividend &d : open.dividends)
+                if (d.time <= elapsed)
+                    out.push_back(d);
+            for (const CashDividend &d : close.dividends)
+                if (d.time > 0.0)
+                    out.push_back({d.time + elapsed, d.amount});
+            return out;
+        }
+
+        bool same_schedule(const std::vector<CashDividend> &a, const std::vector<CashDividend> &b)
+        {
+            if (a.size() != b.size())
+                return false;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (std::abs(a[i].time - b[i].time) > kSameInstant || a[i].amount != b[i].amount)
+                    return false;
+            return true;
+        }
+
         /// The dollar sensitivities of a position at the open, per unit of
         /// each variable (a vol or a rate of 1, a year).
         struct Sensitivities
@@ -72,6 +101,8 @@ namespace quantModeling::book
             Real theta = 0.0, delta = 0.0, gamma = 0.0;
             Real vega = 0.0, vanna = 0.0, volga = 0.0;
             Real rho = 0.0, dividend_rho = 0.0;
+            /// The change of value, at the open, of a revised dividend schedule.
+            Real revised_dividends = 0.0;
 
             Real vol_terms(Real dS, Real dvol) const
             {
@@ -92,7 +123,9 @@ namespace quantModeling::book
 
         /// `base` is the open valued with the six shocks as its scenarios.
         std::vector<Sensitivities> sensitivities(const Request &open, const Result &base,
-                                                 const std::map<std::string, Real> &spots)
+                                                 const std::map<std::string, const Underlying *> &open_market,
+                                                 const std::map<std::string, const Underlying *> &close_market,
+                                                 Time elapsed)
         {
             const std::size_t n = open.positions.size();
             // The vols are fixed at what the marks imply: a bumped rate must
@@ -121,6 +154,26 @@ namespace quantModeling::book
             const Result div_up = bumped(0.0, kRateStep), div_down = bumped(0.0, -kRateStep);
 
             std::vector<Sensitivities> out(n);
+            Request revised = fixed;
+            bool any_revised = false;
+            for (Underlying &u : revised.underlyings)
+            {
+                const auto it = close_market.find(u.key);
+                if (it == close_market.end())
+                    continue; // no position on it, or value_book would have refused
+                std::vector<CashDividend> known = known_at_close(u, *it->second, elapsed);
+                if (same_schedule(u.dividends, known))
+                    continue;
+                u.dividends = std::move(known);
+                any_revised = true;
+            }
+            if (any_revised)
+            {
+                const Result before = value_book(fixed), after = value_book(revised);
+                for (std::size_t i = 0; i < n; ++i)
+                    out[i].revised_dividends = (after.positions[i].price - before.positions[i].price) *
+                                               open.positions[i].quantity * open.positions[i].multiplier;
+            }
             for (std::size_t i = 0; i < n; ++i)
             {
                 const PositionResult &p = base.positions[i];
@@ -137,9 +190,11 @@ namespace quantModeling::book
                 // value_book floors a shocked vol: near the floor the step
                 // down is shorter.
                 const Real up = kVolStep, down = p.implied_vol - std::max(p.implied_vol - kVolStep, kMinVol);
-                if (!(down > 0.0))
-                    fail("position " + p.key + ": its implied vol is at the floor, it has no vol sensitivities");
-                const Real dS = 2.0 * kSpotStep * spots.at(p.underlying);
+                // At the floor the mark is the exercise value (a deep American
+                // put): the position has no vol sensitivity.
+                if (down < kLeastVolStep)
+                    continue;
+                const Real dS = 2.0 * kSpotStep * open_market.at(p.underlying)->spot;
                 s.vega = p.vega * 100.0 * units;
                 s.vanna = ((v[UpUp] - v[UpDown]) - (v[DownUp] - v[DownDown])) / (dS * (up + down)) * units;
                 s.volga = 2.0 * ((v[VolUp] - p.price) / up - (p.price - v[VolDown]) / down) / (up + down) * units;
@@ -228,16 +283,12 @@ namespace quantModeling::book
         const Result at_open = value_book(open);
         const Result at_close = value_book(close);
 
-        std::map<std::string, Real> spots;
         std::map<std::string, const Underlying *> open_market, close_market;
         for (const Underlying &u : open.underlyings)
-        {
-            spots[u.key] = u.spot;
             open_market[u.key] = &u;
-        }
         for (const Underlying &u : close.underlyings)
             close_market[u.key] = &u;
-        const std::vector<Sensitivities> sens = sensitivities(open, at_open, spots);
+        const std::vector<Sensitivities> sens = sensitivities(open, at_open, open_market, close_market, request.elapsed);
 
         std::map<std::string, UnderlyingExplain> per;
         ExplainResult out;
@@ -265,7 +316,7 @@ namespace quantModeling::book
             t.delta = s.delta * dS;
             t.gamma = 0.5 * s.gamma * dS * dS;
             t.rate = s.rho * (r1.rate - r0.rate);
-            t.dividend = s.dividend_rho * (u1.dividend_yield - u0.dividend_yield);
+            t.dividend = s.dividend_rho * (u1.dividend_yield - u0.dividend_yield) + s.revised_dividends;
             if (p.kind == PositionKind::Option)
             {
                 const SmileFactorCurve &c0 = factors_of(request.open_factors, p.underlying, "open");

@@ -47,12 +47,20 @@ and $d\sigma$ the move of the vol at the position's strike as the factors see it
 | delta, gamma | $\Delta\,dS$, $\tfrac12\Gamma\,dS^2$ |
 | vega: roll, level, skew, curvature | $\mathcal V\,d\sigma$, cut in four: the strike sliding along the open's smile as spot and time move, then the move of each factor |
 | vanna, volga | $V_{S\sigma}\,dS\,d\sigma$, $\tfrac12 V_{\sigma\sigma}\,d\sigma^2$ |
-| rate, dividend | $\rho\,dr$, $\partial_q V\,dq$ |
+| rate, dividend | $\rho\,dr$; $\partial_q V\,dq$, plus the change of value at the open of a cash dividend announced or revised in between |
 
 **Two sources of unexplained** are told apart. `unexplained_marks` is what the
 factors do not see of the position's own mark: the vega, vanna and volga terms at
 the move of its own implied vol, less the same at the move of the factors. The
-rest is what a second-order expansion leaves out.
+rest is what the expansion leaves out: third order, and the cross terms of time and
+rates. Beyond the strikes the factors were fitted on, their vol is a parabola
+extrapolated; far enough it means nothing, and the gap shows in
+`unexplained_marks`.
+
+**Cash dividends.** One due by the close counts as paid. If it was postponed
+instead, the dividend term cancels what delta shows, less exactly. **An American
+option marked at its exercise value** has no implied vol to speak of, and no vol
+terms.
 
 **Refused**: two books that differ in anything but time, a position that expires
 by the close (its settlement is not a mark: to be added with lot 2), an
@@ -91,7 +99,7 @@ every table of section 4.
 ## 4. Results
 
 100 simulated years, `python scripts/pnl_explain_study.py` (six minutes on four
-cores).
+cores, or three when nothing else runs).
 
 | Book | Rank correlation, median | lowest | Distance, median | highest | Unexplained / actual (sd) | Green years (95 % interval) |
 |---|---|---|---|---|---|---|
@@ -100,12 +108,17 @@ cores).
 | delta- and vega-hedged | 0.899 | 0.668 | 0.064 | 0.132 | 35 % | 80 of 100 (71 to 87 %) |
 
 **The criterion is met in the median year and in 96 years of 100, not in all.** The
-four others are amber. They are years where the hedged book earned or lost
-little: a daily sd of $126,000 to $246,000, against $312,000 for the median year,
-with an unexplained of the usual size ($36,000 to $56,000, median $44,000). Over
-the 100 years the correlation of the test follows the size of the actual P&L (rank
-correlation 0.81) more than that of the unexplained (0.30). The better the hedge,
-the harder the test: this is why the vega-hedged book passes only 80 times.
+four others are amber. In those four the hedged book moved little: a daily sd of
+$126,000 to $246,000, against $312,000 for the median year, with an unexplained of
+the usual size ($36,000 to $56,000, median $44,000). That goes with failing without
+being enough for it: of the 32 years with an sd of $246,000 or less, 28 are green.
+Over the 100 years the correlation of the test follows the size of the actual P&L
+(rank correlation 0.81) more than that of the unexplained (0.30).
+
+**The vega-hedged book passes only 80 times**, for two reasons. Its unexplained is
+larger (median sd of $81,000 against $44,000), as it holds a large position in one
+more option, with that option's own mark error; and its actual P&L is smaller
+($226,000 against $312,000).
 
 **What the test catches**, on the delta-hedged book:
 
@@ -114,16 +127,18 @@ the harder the test: this is why the vega-hedged book passes only 80 times.
 | full | 0.983 | 0.040 | 15 % | 96 of 100 |
 | without the vol terms | 0.157 | 0.348 | 98 % | 0 of 100 |
 | with vols a day late | -0.086 | 0.072 | 172 % | 0 of 100 |
+| with no smile (level only, for every strike) | 0.895 | 0.072 | 52 % | 83 of 100 |
 | without gamma | 0.959 | 0.070 | 27 % | 84 of 100 |
 | without theta | 0.978 | 0.066 | 16 % | 87 of 100 |
-| level of vol only | 0.982 | 0.040 | 15 % | 98 of 100 |
+| without the daily moves of skew and curvature | 0.982 | 0.040 | 15 % | 98 of 100 |
 
-- A green zone is not a proof: an explain without gamma stays green in 84 years
-  of 100. The unexplained has to be read beside the zone.
+- **A green zone is not a proof.** An explain that ignores the smile leaves half of
+  the P&L unexplained and is still green in 83 years of 100. The unexplained has to
+  be read beside the zone.
 - Vols a day late leave the distance green in the median year: two series with the
   same distribution on different days. Only the correlation sees it.
-- The skew and curvature factors bring nothing here: this market moves its smile
-  mostly through its level and the spot. Real surfaces may differ.
+- The smile matters because strikes slide along it as the spot moves. Its own daily
+  moves of skew and curvature add nothing here. Real surfaces may differ.
 
 **The error of the marks decides** (20 years each):
 
@@ -145,6 +160,10 @@ to three numbers per pillar. More greeks would not help; better marks would.
 - **Nothing on real data.** The real test needs the closes of `data-ingest`, which
   this lot did not read. Its marks carry errors that last several days, bid-ask
   spreads that widen in a crisis and missing strikes, none of which is simulated.
+- The factors are fitted on quotes that include some of the book's own contracts, as
+  they would be at a desk. Leaving them out hardly changes the unexplained (0.186
+  of the actual P&L's sd against 0.177, 12 years, delta-hedged; measured once by
+  the review, not by the script).
 - The market has one flat rate and one dividend yield, the marks move only at the
   close, and no position is traded during the day.
 - The explain is not on the site and records no audit event.
