@@ -102,6 +102,18 @@
             "description": "Tenor of the swap, the swaption or the spread",
             "title": "Tenor",
             "type": "number"
+          },
+          "trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a swaption volatility: the number of trades whose median it is",
+            "title": "Trades"
           }
         },
         "required": [
@@ -13673,13 +13685,19 @@
           "vega": {
             "title": "Vega",
             "type": "number"
+          },
+          "version": {
+            "description": "Version of the ISDA SIMM methodology",
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
           "delta",
           "vega",
           "curvature",
-          "total"
+          "total",
+          "version"
         ],
         "title": "SimmToday",
         "type": "object"
@@ -17721,7 +17739,7 @@
           },
           "device": {
             "default": "auto",
-            "description": "Where the paths are valued. auto: the GPU when the server has one and every trade has a closed form, the CPU otherwise; the response says which and why. gpu refuses to fall back",
+            "description": "Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back",
             "enum": [
               "auto",
               "cpu",
@@ -17811,6 +17829,15 @@
             "title": "Seed",
             "type": "integer"
           },
+          "simm_version": {
+            "description": "Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it",
+            "enum": [
+              "2.8+2512",
+              "2.9+2606"
+            ],
+            "title": "Simm Version",
+            "type": "string"
+          },
           "wrong_way_risk": {
             "default": 0.0,
             "description": "Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this \u00d7 change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional",
@@ -17867,6 +17894,20 @@
           "device_reason": {
             "description": "Why this device, in plain terms",
             "title": "Device Reason",
+            "type": "string"
+          },
+          "evaluation": {
+            "description": "How the figures were read off the paths. reduction: on the GPUs that drew them, the paths never coming back. cube: on the CPU, from the value of every trade at every date of every path. The same figures to 1e-9 on the same paths",
+            "enum": [
+              "reduction",
+              "cube"
+            ],
+            "title": "Evaluation",
+            "type": "string"
+          },
+          "evaluation_reason": {
+            "description": "Why this route, in plain terms",
+            "title": "Evaluation Reason",
             "type": "string"
           },
           "exposure": {
@@ -18021,6 +18062,8 @@
           "device",
           "gpus",
           "device_reason",
+          "evaluation",
+          "evaluation_reason",
           "compute_ms",
           "warnings",
           "methodology"
@@ -18209,6 +18252,22 @@
             "title": "Counterparty Spreads",
             "type": "array"
           },
+          "foreign_swap_rates": {
+            "description": "With a second currency: its par swap rates (Euribor)",
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentRisks"
+            },
+            "title": "Foreign Swap Rates",
+            "type": "array"
+          },
+          "foreign_swaption_vols": {
+            "description": "With a second currency: the swaption volatilities its rate model is calibrated on",
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentRisks"
+            },
+            "title": "Foreign Swaption Vols",
+            "type": "array"
+          },
           "hull_white": {
             "$ref": "#/components/schemas/HullWhiteInput"
           },
@@ -18301,7 +18360,7 @@
             "title": "Sa Cva Unavailable"
           },
           "second_factor": {
-            "description": "With a second currency or a share: the exchange rate or the share's price, its market volatility, its curve (the dividend yield, or the foreign zero rates), the foreign rate model and the correlations",
+            "description": "With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations",
             "items": {
               "$ref": "#/components/schemas/AdjustmentRisks"
             },

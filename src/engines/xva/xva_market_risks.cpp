@@ -121,6 +121,165 @@ namespace quantModeling
             }
             return map;
         }
+
+        // ── One currency's rate model, from its inputs to its quotes ────────
+
+        /// Which factors of a run are a currency's curve and Hull-White model.
+        struct RateFactors
+        {
+            XvaRiskFactor zero, mean_reversion, sigma;
+        };
+
+        /// How one currency's curve and model move with their quotes, and
+        /// where its inputs sit among the factors of the run.
+        struct RateSide
+        {
+            std::vector<std::size_t> zero_at;
+            std::size_t a_at = 0, sigma_at = 0;
+            /// dz[k][i] = d zero_k / d quote_i.
+            std::vector<std::vector<Real>> dz;
+            HullWhiteCalibrationSensitivity calibration;
+        };
+
+        RateSide rate_side(const XvaRisks &risks, const HullWhiteCurveModel &model,
+                           const XvaMarketQuotes &quotes, const RateFactors &which)
+        {
+            const std::size_t P = risks.factors.size();
+            if (quotes.swaption_vols.empty())
+                throw InvalidInput("xVA market risks: need the swaption volatilities the model was "
+                                   "calibrated to");
+            const DiscountCurve &curve = model.discount();
+            const std::vector<Time> &pillars = curve.pillar_times();
+            const std::size_t K = pillars.size();
+
+            RateSide side;
+            side.a_at = side.sigma_at = P;
+            for (std::size_t j = 0; j < P; ++j)
+                if (risks.factors[j] == which.zero)
+                    side.zero_at.push_back(j);
+                else if (risks.factors[j] == which.mean_reversion)
+                    side.a_at = j;
+                else if (risks.factors[j] == which.sigma)
+                    side.sigma_at = j;
+            if (side.zero_at.size() != K || K == 0 || side.a_at == P || side.sigma_at == P)
+                throw InvalidInput("xVA market risks: these risks are not those of this model's curve");
+
+            // The curve: dz/dq, by bumping the bootstrap.
+            const std::size_t Q = quotes.swap_rates.size();
+            const DiscountCurve rebuilt = bootstrap(quotes.swap_rates);
+            if (rebuilt.pillar_times().size() != K)
+                throw InvalidInput("xVA market risks: the model's curve is not the bootstrap of these "
+                                   "swap rates");
+            const std::vector<Real> zero = zero_rates(curve), zero_rebuilt = zero_rates(rebuilt);
+            for (std::size_t k = 0; k < K; ++k)
+                if (std::abs(rebuilt.pillar_times()[k] - pillars[k]) > kTimeEps ||
+                    std::abs(zero_rebuilt[k] - zero[k]) > 1e-9)
+                    throw InvalidInput("xVA market risks: the model's curve is not the bootstrap of these "
+                                       "swap rates");
+            side.dz.assign(K, std::vector<Real>(Q, 0.0));
+            for (std::size_t i = 0; i < Q; ++i)
+            {
+                constexpr Real h = 1e-6;
+                auto up = quotes.swap_rates, down = quotes.swap_rates;
+                up[i].second += h;
+                down[i].second -= h;
+                const std::vector<Real> high = zero_rates(bootstrap(up)), low = zero_rates(bootstrap(down));
+                for (std::size_t k = 0; k < K; ++k)
+                    side.dz[k][i] = (high[k] - low[k]) / (2.0 * h);
+            }
+
+            // The calibration: implicit function theorem at the optimum.
+            side.calibration =
+                hull_white_calibration_sensitivity(model, quotes.swaption_vols, quotes.fixed_frequency,
+                                                   quotes.float_frequency, quotes.fixed_mean_reversion.has_value());
+            return side;
+        }
+
+        /// The linear map, quote by quote: a row of weights on the factors.
+        struct Row
+        {
+            XvaQuoteRisk *target;
+            std::vector<Real> weights;
+        };
+
+        /// Hazard rates that follow the curve, at fixed credit spreads.
+        struct Followers
+        {
+            const std::vector<std::size_t> *at;
+            SpreadMap map;
+        };
+
+        /// The rows of a currency's swap rates and swaption vols, their
+        /// labels starting with `prefix`.
+        void add_rate_rows(std::vector<Row> &rows, XvaMarketRisks &out, std::size_t P, const RateSide &side,
+                           const XvaMarketQuotes &quotes, const std::string &prefix,
+                           const std::vector<Followers> &followers)
+        {
+            const std::size_t Q = quotes.swap_rates.size(), K = side.zero_at.size();
+            out.swap_rates.resize(Q);
+            for (std::size_t i = 0; i < Q; ++i)
+            {
+                XvaQuoteRisk &q = out.swap_rates[i];
+                q.tenor = quotes.swap_rates[i].first;
+                q.level = quotes.swap_rates[i].second;
+                q.label = prefix + "swap rate " + years(q.tenor);
+                std::vector<Real> w(P, 0.0);
+                for (std::size_t k = 0; k < K; ++k)
+                {
+                    // The zero rate moves, and the calibration follows it.
+                    const Real dz = side.dz[k][i];
+                    w[side.zero_at[k]] += dz;
+                    w[side.a_at] += side.calibration.to_zero_rates[k][0] * dz;
+                    w[side.sigma_at] += side.calibration.to_zero_rates[k][1] * dz;
+                    for (const Followers &f : followers)
+                        for (std::size_t j = 0; j < f.at->size() && j < f.map.dh_dzero.size(); ++j)
+                            w[(*f.at)[j]] += f.map.dh_dzero[j][k] * dz;
+                }
+                out.calibration_to_swap_rates.push_back({w[side.a_at], w[side.sigma_at]});
+                rows.push_back({&q, std::move(w)});
+            }
+            const std::size_t n = quotes.swaption_vols.size();
+            out.swaption_vols.resize(n);
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                XvaQuoteRisk &q = out.swaption_vols[j];
+                q.expiry = quotes.swaption_vols[j].expiry;
+                q.tenor = quotes.swaption_vols[j].tenor;
+                q.level = quotes.swaption_vols[j].normal_vol;
+                q.label = prefix + "swaption vol " + years(q.expiry) + " into " + years(q.tenor);
+                std::vector<Real> w(P, 0.0);
+                w[side.a_at] = side.calibration.to_vols[j][0];
+                w[side.sigma_at] = side.calibration.to_vols[j][1];
+                rows.push_back({&q, std::move(w)});
+            }
+            out.calibration = side.calibration.to_vols;
+        }
+
+        /// Applied batch by batch: the mean over the paths, and the
+        /// dispersion of the batches for the error.
+        void apply_rows(const std::vector<Row> &rows, const XvaRisks &risks)
+        {
+            const std::size_t P = risks.factors.size();
+            const std::size_t batches = risks.batches;
+            constexpr std::size_t kBatch = 64;
+            for (const Row &row : rows)
+                for (std::size_t o = 0; o < kXvaOutputs; ++o)
+                {
+                    WelfordAccumulator acc;
+                    Real sum = 0.0;
+                    for (std::size_t b = 0; b < batches; ++b)
+                    {
+                        const Real *batch = risks.batch_risks.data() + (b * kXvaOutputs + o) * P;
+                        Real x = 0.0;
+                        for (std::size_t j = 0; j < P; ++j)
+                            if (row.weights[j] != 0.0)
+                                x += row.weights[j] * batch[j];
+                        acc.add(x);
+                        sum += x * static_cast<Real>(std::min(kBatch, risks.paths - b * kBatch));
+                    }
+                    row.target->risk[o] = {sum / static_cast<Real>(risks.paths), acc.std_error()};
+                }
+        }
     } // namespace
 
     XvaMarketRisks xva_market_risks(const XvaRisks &risks, const HullWhiteCurveModel &model,
@@ -128,129 +287,27 @@ namespace quantModeling
                                     const XvaMarketQuotes &quotes)
     {
         const std::size_t P = risks.factors.size();
-        if (quotes.swaption_vols.empty())
-            throw InvalidInput("xVA market risks: need the swaption volatilities the model was "
-                               "calibrated to");
         const DiscountCurve &curve = model.discount();
-        const std::vector<Time> &pillars = curve.pillar_times();
-        const std::size_t K = pillars.size();
-
-        // Where each input sits among the factors.
-        std::vector<std::size_t> zero_at, hazard_c_at, hazard_i_at;
-        std::size_t a_at = P, sigma_at = P;
+        const RateSide side = rate_side(
+            risks, model, quotes, {XvaRiskFactor::ZeroRate, XvaRiskFactor::MeanReversion, XvaRiskFactor::Sigma});
+        std::vector<std::size_t> hazard_c_at, hazard_i_at;
         for (std::size_t j = 0; j < P; ++j)
-            switch (risks.factors[j])
-            {
-                case XvaRiskFactor::ZeroRate:
-                    zero_at.push_back(j);
-                    break;
-                case XvaRiskFactor::MeanReversion:
-                    a_at = j;
-                    break;
-                case XvaRiskFactor::Sigma:
-                    sigma_at = j;
-                    break;
-                case XvaRiskFactor::CounterpartyHazard:
-                    hazard_c_at.push_back(j);
-                    break;
-                case XvaRiskFactor::OwnHazard:
-                    hazard_i_at.push_back(j);
-                    break;
-                default:
-                    break;
-            }
-        if (zero_at.size() != K || K == 0 || a_at == P || sigma_at == P)
-            throw InvalidInput("xVA market risks: these risks are not those of this model's curve");
+            if (risks.factors[j] == XvaRiskFactor::CounterpartyHazard)
+                hazard_c_at.push_back(j);
+            else if (risks.factors[j] == XvaRiskFactor::OwnHazard)
+                hazard_i_at.push_back(j);
 
-        // ── The curve: dz/dq, by bumping the bootstrap ──────────────────────
-        const std::size_t Q = quotes.swap_rates.size();
-        const DiscountCurve rebuilt = bootstrap(quotes.swap_rates);
-        if (rebuilt.pillar_times().size() != K)
-            throw InvalidInput("xVA market risks: the model's curve is not the bootstrap of these "
-                               "swap rates");
-        const std::vector<Real> zero = zero_rates(curve), zero_rebuilt = zero_rates(rebuilt);
-        for (std::size_t k = 0; k < K; ++k)
-            if (std::abs(rebuilt.pillar_times()[k] - pillars[k]) > kTimeEps ||
-                std::abs(zero_rebuilt[k] - zero[k]) > 1e-9)
-                throw InvalidInput("xVA market risks: the model's curve is not the bootstrap of these "
-                                   "swap rates");
-        // dz[k][i] = d zero_k / d quote_i.
-        std::vector<std::vector<Real>> dz(K, std::vector<Real>(Q, 0.0));
-        for (std::size_t i = 0; i < Q; ++i)
-        {
-            constexpr Real h = 1e-6;
-            auto up = quotes.swap_rates, down = quotes.swap_rates;
-            up[i].second += h;
-            down[i].second -= h;
-            const std::vector<Real> high = zero_rates(bootstrap(up)), low = zero_rates(bootstrap(down));
-            for (std::size_t k = 0; k < K; ++k)
-                dz[k][i] = (high[k] - low[k]) / (2.0 * h);
-        }
-
-        // ── The calibration: implicit function theorem at the optimum ───────
-        const std::size_t n = quotes.swaption_vols.size();
-        const HullWhiteCalibrationSensitivity calibration =
-            hull_white_calibration_sensitivity(model, quotes.swaption_vols, quotes.fixed_frequency,
-                                               quotes.float_frequency, quotes.fixed_mean_reversion.has_value());
-        const std::vector<std::array<Real, 2>> &dtheta_dvol = calibration.to_vols;
-        const std::vector<std::array<Real, 2>> &dtheta_dzero = calibration.to_zero_rates;
-
-        // ── The linear map, quote by quote: a row of weights on the factors ─
-        struct Row
-        {
-            XvaQuoteRisk *target;
-            std::vector<Real> weights;
-        };
         XvaMarketRisks out;
         std::vector<Row> rows;
         // Credit spreads are quotes: at fixed spreads the hazard rates follow
         // the curve.
-        struct Followers
-        {
-            const std::vector<std::size_t> *at;
-            SpreadMap map;
-        };
         std::vector<Followers> followers;
         if (!quotes.counterparty_spread_tenors.empty())
             followers.push_back(
                 {&hazard_c_at, spread_map(counterparty, quotes.counterparty_spread_tenors, curve, quotes.recovery)});
         if (!quotes.own_spread_tenors.empty())
             followers.push_back({&hazard_i_at, spread_map(own, quotes.own_spread_tenors, curve, quotes.recovery)});
-        out.swap_rates.resize(Q);
-        for (std::size_t i = 0; i < Q; ++i)
-        {
-            XvaQuoteRisk &q = out.swap_rates[i];
-            q.tenor = quotes.swap_rates[i].first;
-            q.level = quotes.swap_rates[i].second;
-            q.label = "swap rate " + years(q.tenor);
-            std::vector<Real> w(P, 0.0);
-            for (std::size_t k = 0; k < K; ++k)
-            {
-                // The zero rate moves, and the calibration follows it.
-                w[zero_at[k]] += dz[k][i];
-                w[a_at] += dtheta_dzero[k][0] * dz[k][i];
-                w[sigma_at] += dtheta_dzero[k][1] * dz[k][i];
-                for (const Followers &f : followers)
-                    for (std::size_t j = 0; j < f.at->size() && j < f.map.dh_dzero.size(); ++j)
-                        w[(*f.at)[j]] += f.map.dh_dzero[j][k] * dz[k][i];
-            }
-            out.calibration_to_swap_rates.push_back({w[a_at], w[sigma_at]});
-            rows.push_back({&q, std::move(w)});
-        }
-        out.swaption_vols.resize(n);
-        for (std::size_t j = 0; j < n; ++j)
-        {
-            XvaQuoteRisk &q = out.swaption_vols[j];
-            q.expiry = quotes.swaption_vols[j].expiry;
-            q.tenor = quotes.swaption_vols[j].tenor;
-            q.level = quotes.swaption_vols[j].normal_vol;
-            q.label = "swaption vol " + years(q.expiry) + " into " + years(q.tenor);
-            std::vector<Real> w(P, 0.0);
-            w[a_at] = dtheta_dvol[j][0];
-            w[sigma_at] = dtheta_dvol[j][1];
-            rows.push_back({&q, std::move(w)});
-        }
-        out.calibration = dtheta_dvol;
+        add_rate_rows(rows, out, P, side, quotes, "", followers);
 
         const auto credit_rows = [&](const CreditCurve &credit, const std::vector<Time> &tenors,
                                      const std::vector<std::size_t> &at, std::vector<XvaQuoteRisk> &target,
@@ -308,27 +365,30 @@ namespace quantModeling
                 rows.push_back({&q, std::move(w)});
             }
 
-        // Applied batch by batch: the mean over the paths, and the dispersion
-        // of the batches for the error.
-        const std::size_t batches = risks.batches;
-        constexpr std::size_t kBatch = 64;
-        for (const Row &row : rows)
-            for (std::size_t o = 0; o < kXvaOutputs; ++o)
-            {
-                WelfordAccumulator acc;
-                Real sum = 0.0;
-                for (std::size_t b = 0; b < batches; ++b)
-                {
-                    const Real *batch = risks.batch_risks.data() + (b * kXvaOutputs + o) * P;
-                    Real x = 0.0;
-                    for (std::size_t j = 0; j < P; ++j)
-                        if (row.weights[j] != 0.0)
-                            x += row.weights[j] * batch[j];
-                    acc.add(x);
-                    sum += x * static_cast<Real>(std::min(kBatch, risks.paths - b * kBatch));
-                }
-                row.target->risk[o] = {sum / static_cast<Real>(risks.paths), acc.std_error()};
-            }
+        apply_rows(rows, risks);
+        return out;
+    }
+
+    XvaMarketRisks xva_foreign_market_risks(const XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
+                                            const XvaMarketQuotes &quotes)
+    {
+        const HullWhiteCurveModel &foreign = model.foreign();
+        const RateSide side = rate_side(risks, foreign, quotes,
+                                        {XvaRiskFactor::ForeignZeroRate, XvaRiskFactor::ForeignMeanReversion,
+                                         XvaRiskFactor::ForeignSigma});
+        // The derivatives of the calibration are taken at its optimum: they
+        // mean nothing for a model fitted to something else.
+        const HullWhiteCalibration fit =
+            calibrate_hull_white(foreign.discount(), foreign.discount(), quotes.swaption_vols,
+                                 quotes.fixed_frequency, quotes.float_frequency, quotes.fixed_mean_reversion);
+        if (std::abs(fit.mean_reversion - foreign.mean_reversion()) > 1e-6 ||
+            std::abs(fit.sigma - foreign.sigma()) > 1e-6 * foreign.sigma())
+            throw InvalidInput("xVA market risks: the foreign rate model is not the calibration to these "
+                               "swaption volatilities");
+        XvaMarketRisks out;
+        std::vector<Row> rows;
+        add_rate_rows(rows, out, risks.factors.size(), side, quotes, "foreign ", {});
+        apply_rows(rows, risks);
         return out;
     }
 

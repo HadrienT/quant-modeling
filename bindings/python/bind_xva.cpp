@@ -18,6 +18,8 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/netting_set_report.hpp"
+#include "quantModeling/gpu/device.hpp"
 #include "quantModeling/engines/xva/xva_market_risks.hpp"
 #include "quantModeling/market/historical_rate_dynamics.hpp"
 #include "quantModeling/engines/xva/script_future_value.hpp"
@@ -690,6 +692,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             throw qm_::InvalidInput("xva: unknown initial margin model '" + margin_model +
                                     "' (regression, regression_on_simm, simm)");
         settings.simm = inputs.margin_model != qm_::XvaInputs::MarginModel::Regression;
+        settings.simm_version = item_or<std::string>(m, "simm_version", qm_::simm::default_version);
     }
     if (!capital.is_none())
     {
@@ -727,7 +730,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     std::vector<qm_::Real> values_today, values_today_error;
     std::size_t pilot_paths = 0;
     std::optional<qm_::simm::Margin> simm_today;
+    std::string simm_version;
     std::string ran_on, device_note;
+    // How the figures were read off the paths, and why not on the card.
+    std::string evaluation = "cube", evaluation_note;
     int gpus = 0;
     {
         py::gil_scoped_release release;
@@ -738,42 +744,116 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             threads > 0 ? threads - 1 : std::min<std::size_t>(qm_::available_cpus(), 16) - 1;
         if (workers > 0)
             pool.start(workers);
-        const qm_::ExposurePaths cube =
-            two_currency_engine ? two_currency_engine->simulate(settings, workers > 0 ? &pool : nullptr)
-                                : engine.simulate(settings, workers > 0 ? &pool : nullptr);
-        values_today = cube.trade_values_today;
-        values_today_error = cube.trade_values_today_error;
-        pilot_paths = cube.pilot_paths;
-        ran_on = cube.device;
-        gpus = cube.gpus;
-        device_note = cube.device_note;
-        if (settings.simm)
-            simm_today = cube.simm_today;
-        if (inputs.capital && !cube.option_underlying.empty())
-            inputs.capital->option_underlying =
-                option_underlying_paths(inputs.capital->trades, regulatory_index, cube);
-        report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr);
+        // The same paths without the CSA: what the collateral is worth.
+        std::optional<qm_::XvaInputs> open;
         if (inputs.csa)
         {
-            // The same paths without the CSA: what the collateral is worth.
-            qm_::XvaInputs open = inputs;
-            open.csa.reset();
-            open.initial_margin.reset();
-            if (open.capital)
-                open.capital->margin.reset();
-            uncollateralised = qm_::xva_report(cube, open, workers > 0 ? &pool : nullptr);
+            open = inputs;
+            open->csa.reset();
+            open->initial_margin.reset();
+            if (open->capital)
+                open->capital->margin.reset();
         }
-        if (historical)
+        const auto real_world_settings = [&]
         {
             // The risk measures do not need the margin of every scenario.
-            settings.simm = false;
-            settings.option_underlying = false;
-            settings.historical =
+            qm_::ExposureSimulationSettings s = settings;
+            s.simm = false;
+            s.option_underlying = false;
+            s.historical =
                 qm_::HistoricalRateDynamics{std::get<0>(*historical), std::get<1>(*historical), std::get<2>(*historical)};
-            const qm_::ExposurePaths real_world = engine.simulate(settings, workers > 0 ? &pool : nullptr);
-            // Under the same CSA and initial margin as the report (#154 B3).
-            risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
-        }
+            return s;
+        };
+        // On the card when everything asked for is reduced there (#281 step
+        // 7): the paths never come back, and the figures are those of the
+        // cube's report. All of it or none: a request is one route.
+        const auto on_the_card = [&]
+        {
+            if (settings.device == qm_::ComputeDevice::Cpu)
+            {
+                evaluation_note = "the CPU was requested";
+                return false;
+            }
+            if (two_currency_engine)
+            {
+                evaluation_note = "a second currency or a share is simulated on the CPU";
+                return false;
+            }
+            qm_::ReducedXvaReport netted = qm_::reduced_xva_report(engine, settings, inputs);
+            evaluation_note = netted.reason;
+            if (!netted.report)
+                return false;
+            if (open)
+            {
+                qm_::ReducedXvaReport without = qm_::reduced_xva_report(engine, settings, *open);
+                evaluation_note = without.reason;
+                if (!without.report)
+                    return false;
+                uncollateralised = std::move(without.report);
+            }
+            if (historical)
+            {
+                qm_::NettingSetRequest scenarios;
+                scenarios.csa = inputs.csa;
+                scenarios.collateral = inputs.collateral;
+                scenarios.pfe_confidence = inputs.pfe_confidence;
+                scenarios.quantile_levels = inputs.quantile_levels;
+                scenarios.device_only = true;
+                try
+                {
+                    risk = engine.simulate_netting_set(real_world_settings(), scenarios).statistics;
+                }
+                catch (const qm_::gpu::GpuUnavailable &e)
+                {
+                    evaluation_note = e.what();
+                    return false;
+                }
+            }
+            report = std::move(netted.report);
+            values_today = std::move(netted.trade_values_today);
+            values_today_error = std::move(netted.trade_values_today_error);
+            ran_on = "gpu";
+            pilot_paths = netted.pilot_paths;
+            gpus = netted.gpus;
+            evaluation = "reduction";
+            return true;
+        };
+        const auto on_the_cube = [&]
+        {
+            const qm_::ExposurePaths cube =
+                two_currency_engine ? two_currency_engine->simulate(settings, workers > 0 ? &pool : nullptr)
+                                    : engine.simulate(settings, workers > 0 ? &pool : nullptr);
+            values_today = cube.trade_values_today;
+            values_today_error = cube.trade_values_today_error;
+            pilot_paths = cube.pilot_paths;
+            ran_on = cube.device;
+            gpus = cube.gpus;
+            device_note = cube.device_note;
+            if (settings.simm)
+            {
+                simm_today = cube.simm_today;
+                simm_version = cube.simm_version;
+            }
+            if (inputs.capital && !cube.option_underlying.empty())
+                inputs.capital->option_underlying =
+                    option_underlying_paths(inputs.capital->trades, regulatory_index, cube);
+            report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr);
+            if (open)
+            {
+                if (open->capital)
+                    open->capital->option_underlying = inputs.capital->option_underlying;
+                uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr);
+            }
+            if (historical)
+            {
+                const qm_::ExposurePaths real_world =
+                    engine.simulate(real_world_settings(), workers > 0 ? &pool : nullptr);
+                // Under the same CSA and initial margin as the report (#154 B3).
+                risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
+            }
+        };
+        if (!on_the_card())
+            on_the_cube();
     }
 
     py::dict out = report_dict(*report);
@@ -787,6 +867,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     out["device"] = ran_on;
     out["gpus"] = gpus;
     out["device_note"] = device_note;
+    // "reduction": every figure reduced on the card that drew the paths;
+    // "cube": read off the matrix of the trades' values on the host, and why.
+    out["evaluation"] = evaluation;
+    out["evaluation_note"] = evaluation_note;
     // Today's SIMM and its three parts, when the margin comes from it.
     if (simm_today)
     {
@@ -795,6 +879,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         margin["vega"] = simm_today->vega;
         margin["curvature"] = simm_today->curvature;
         margin["total"] = simm_today->total();
+        margin["version"] = simm_version;
         out["simm_today"] = margin;
     }
     else
@@ -869,6 +954,9 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     qm_::Time vol_expiry = 0.0;
     qm_::Real market_volatility = 0.0;
     bool asset = false;
+    // What the foreign curve and rate model were built from, when given: the
+    // foreign side's risks are then to these quotes (issue #173).
+    std::optional<qm_::XvaMarketQuotes> foreign_quotes;
     if (foreign.is_none())
         add_xva_trades(engine, trades, model, curve, true, regulatory_trades);
     else
@@ -901,6 +989,18 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
             const qm_::Real sigma_s =
                 qm_::calibrated_fx_volatility(model, other, correlations, vol_expiry, market_volatility);
             two_factors.emplace(model, other, spot, sigma_s, correlations);
+            if (f.contains("swap_rates") || f.contains("swaption_vols"))
+            {
+                if (!f.contains("swap_rates") || !f.contains("swaption_vols"))
+                    throw qm_::InvalidInput("xva: give both swap_rates and swaption_vols of the foreign "
+                                            "currency, or neither");
+                foreign_quotes.emplace();
+                foreign_quotes->swap_rates =
+                    f["swap_rates"].cast<std::vector<std::pair<qm_::Time, qm_::Real>>>();
+                for (const auto &[expiry, tenor, vol] :
+                     f["swaption_vols"].cast<std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>>>())
+                    foreign_quotes->swaption_vols.push_back({expiry, tenor, vol});
+            }
         }
         two_factor_engine.emplace(*two_factors);
         const auto currency = item_or<std::string>(f, "currency", asset ? "asset" : "EUR");
@@ -933,7 +1033,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
 
     std::optional<qm_::XvaRisks> risks;
     std::optional<qm_::XvaValues> values;
-    std::optional<qm_::XvaMarketRisks> market;
+    std::optional<qm_::XvaMarketRisks> market, foreign_market;
     std::size_t workers = 0;
     {
         py::gil_scoped_release release;
@@ -959,6 +1059,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         if (two_factors)
             qm_::fold_spot_volatility_calibration(*risks, *two_factors, vol_expiry, market_volatility);
         market = qm_::xva_market_risks(*risks, model, inputs.counterparty, inputs.own, quotes);
+        if (foreign_quotes)
+            foreign_market = qm_::xva_foreign_market_risks(*risks, *two_factors, *foreign_quotes);
     }
 
     py::dict out;
@@ -988,16 +1090,24 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     out["counterparty_spreads"] = quote_risks(market->counterparty_spreads);
     out["own_credit"] = quote_risks(market->own_spreads);
     out["others"] = quote_risks(market->others);
+    out["foreign_swap_rates"] = foreign_market ? quote_risks(foreign_market->swap_rates) : py::list();
+    out["foreign_swaption_vols"] = foreign_market ? quote_risks(foreign_market->swaption_vols) : py::list();
 
     // What the second factor is read on, or estimated: its spot, its market
     // volatility, its curve (a dividend yield, or the foreign zero rates),
-    // the foreign rate model and the correlations. Reported as they are.
+    // the foreign rate model and the correlations. Reported as they are,
+    // except a foreign curve and rate model whose quotes were given: their
+    // risks are to those quotes, above.
     if (two_factors)
     {
         std::vector<qm_::XvaQuoteRisk> second;
         for (std::size_t j = 0; j < risks->factors.size(); ++j)
         {
             const qm_::XvaRiskFactor factor = risks->factors[j];
+            if (foreign_market && (factor == qm_::XvaRiskFactor::ForeignZeroRate ||
+                                   factor == qm_::XvaRiskFactor::ForeignMeanReversion ||
+                                   factor == qm_::XvaRiskFactor::ForeignSigma))
+                continue;
             const bool of_the_asset = factor == qm_::XvaRiskFactor::Spot ||
                                       factor == qm_::XvaRiskFactor::SpotVolatility ||
                                       factor == qm_::XvaRiskFactor::ForeignZeroRate ||
@@ -1091,7 +1201,8 @@ void register_xva(py::module_ &m)
           "quantity, start | expiry, frequencies, cash_settled for a bermudan; or kind 'script' with script, valuation_date, "
           "quantity: a rates-only payoff script); hazard curves are (times, hazards); csa a dict of its "
           "terms or None; historical (a, theta, sigma) adds the risk-measure profiles. initial_margin "
-          "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm') "
+          "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm', "
+          "simm_version, one of simm_versions()) "
           "projects the margin both parties post and gives the MVA — by regression, or as ISDA SIMM "
           "from the sensitivities of each path (swaps and European swaptions only); "
           "collateral_spread (what the CSA pays over the discount rate) the ColVA; capital (a dict: pd, lgd, "
@@ -1132,7 +1243,11 @@ void register_xva(py::module_ &m)
           "spot's own volatility, which is calibrated to them) adds a second currency or an asset: the "
           "risks of the rate model's inputs are then at a fixed market volatility, second_factor holds "
           "those of the spot, its market volatility, its curve, the foreign rate model and the "
-          "correlations, and sa_cva is None (it would need the FX or equity risk classes).");
+          "correlations, and sa_cva is None (it would need the FX or equity risk classes). With "
+          "swap_rates [(tenor, rate)] and swaption_vols [(expiry, tenor, normal vol)] in foreign, the "
+          "quotes its curve and its Hull-White model were built from, foreign_swap_rates and "
+          "foreign_swaption_vols replace the foreign zero rates and the foreign rate model's "
+          "parameters in second_factor.");
     m.def("estimate_historical_rate_dynamics", &estimate_historical_rate_dynamics_impl, py::arg("rates"),
           py::arg("dt"),
           "Maximum-likelihood (a, theta, sigma) of a mean-reverting Gaussian short rate from a series "

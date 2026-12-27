@@ -52,6 +52,18 @@ namespace quantModeling
         /// 8 leave 6e-7 of an up-and-out's price, which the smoother's
         /// correction then removes.
         int nodes = 8;
+
+        // What the analytic preintegration reads besides
+        // (engines/mc/preintegration.hpp, issue #747).
+
+        /// Between two roots every payment is constant or affine in the spot
+        /// of the one event `linear_event`: two evaluations give a piece's
+        /// integral exactly.
+        bool affine_payments = false;
+        std::size_t linear_event = 0;
+        /// The events that do more than knock out: where no barrier is hit
+        /// the others leave the script's state as it was, and need not run.
+        std::vector<std::size_t> active_events;
     };
 
 } // namespace quantModeling
