@@ -1560,7 +1560,7 @@ dans `HullWhiteExposureEngine::simulate`, le type `bermudan` dans
   16 threads, contre 1 s sans régression.
 - **Non couverts** : scripts (X4b) ; bermudan à règlement en espèces ;
   régresseurs autres que l'état pour la continuation ; biais de la règle
-  d'exercice non borné par le haut (pas de dual).
+  d'exercice non borné par le haut (pas de dual ; since #154 A2 there is one).
 
 ### 14.7 Lot X5 : marge initiale dynamique, MVA, ColVA, capital projeté et KVA
 
@@ -2853,6 +2853,130 @@ intervals; the SA-CVA is still not reported (its equity class is computed by
 
 ---
 
+### 14.x A Bermudan's rule and regression against the lattice (#154 A1, A2, A8, 2026-12-27)
+
+The lattice of `hull_white_bermudan_swaption` is now kept
+(`HullWhiteBermudanLattice`): it gives the value of the Bermudan at any date and
+state, hence the exact exposure on the same paths as the regression's. Every
+figure below comes from `build/qm_bermudan_regression_bench` and is in
+`benchmarks/results/2026-12-27-154-bermudan-regression.txt`: annual rights from
+year 1, notional 100, flat 4 % curve, $\sigma$ = 1 %, $a$ = 3 % unless said.
+**With the defaults nothing moves**: the lattice prices, values, cash flows and
+pilot dispersions of Bermudans and regression twins, under both measures, are
+those of the code before, to the bit.
+
+**A2, the upper bound.** `exercise_bounds()` fits the rule `simulate()` would and
+returns its value on fresh paths (lower bound) and that value plus the duality
+gap of Andersen & Broadie (upper bound), with their standard errors
+(`engines/xva/exercise_dual.hpp`). The martingale is the rule's, its
+continuation values nested simulations; the estimator and the Hermite control
+variates are those of the scripts' `lsm_dual_bound`, on the clock of the
+Hull-White state's own Gaussian martingale. The engine sees an `ExerciseRule`
+(rights, value of exercising, decision), not a swaption. 80 000 pilot paths,
+4 000 outer × 1 000 inner paths, 2 000 000 paths for the rule:
+
+| Payer / receiver | Lattice | Rule less lattice (se) | Gap (se) | Upper less lattice (se) |
+|---|---|---|---|---|
+| payer 5Y, par | 1.8236 | −0.0002 (0.0004) | 0.0001 (0.0000) | −0.0001 (0.0004) |
+| payer 10Y, par − 100 bp | 8.6746 | +0.0001 (0.0009) | 0.0011 (0.0001) | +0.0012 (0.0009) |
+| payer 10Y, par | 4.6227 | +0.0005 (0.0010) | 0.0002 (0.0000) | +0.0007 (0.0010) |
+| payer 10Y, par + 100 bp | 2.2829 | −0.0004 (0.0009) | 0.0008 (0.0001) | +0.0005 (0.0010) |
+| payer 20Y, par | 9.8382 | −0.0040 (0.0032) | 0.0035 (0.0004) | −0.0005 (0.0032) |
+| payer 20Y, par + 100 bp | 5.6368 | −0.0057 (0.0029) | 0.0051 (0.0005) | −0.0005 (0.0030) |
+| receiver 10Y, par | 4.5032 | +0.0002 (0.0007) | 0.0004 (0.0001) | +0.0005 (0.0007) |
+| receiver 20Y, par | 9.1475 | −0.0003 (0.0014) | 0.0007 (0.0001) | +0.0004 (0.0014) |
+| receiver 20Y, par + 100 bp | 15.9164 | −0.0031 (0.0012) | 0.0011 (0.0001) | −0.0021 (0.0012) |
+
+The gap is at most 0.09 % of the price over the 18 swaptions: the rule is good
+enough, and its bias is far below the Monte-Carlo error of an exposure. The
+last row's lower bound is 2.7 standard errors below the lattice, more than its
+gap: its upper bound falls 1.8 short, the largest of the 18, which share their
+draws. The gap has a heavy tail on 20 years (300 × 200 paths gave 0.13 ± 0.12
+on a payer whose gap is 0.0035): its standard error is not to be trusted at
+few outer paths.
+
+**A8, the pilot under the historical measure: the rule fails.** Error of the
+exposure of an at-the-money Bermudan, 1 000 scenarios, 80 000 pilot paths, one
+seed. EE: root mean square gap over the dates, in % of the exact peak.
+
+| Case | Not dispersed | One dispersion (default) | Per date |
+|---|---|---|---|
+| pricing measure, for reference (worst of 6) | 0.19 | 0.19 | 0.19 |
+| 10Y, $a$ = 3 % and −2 %, 11 dynamics (worst of 44) | 97 | 1.36 | 0.56 |
+| payer 20Y, $a$ = 15 %, mild dynamics (reversion 0.10, 3 %, $\sigma$ 1 %) | 0.15 | **5.05** | 0.46 |
+| receiver 20Y, $a$ = 15 %, mild dynamics | 0.06 | **13.1** | 0.24 |
+| receiver 20Y, $a$ = 15 %, drift up (0.3, 10 %) | 2.42 | **39.7** | 0.22 |
+| receiver 20Y, $a$ = 15 %, volatility × 2 | 0.66 | **3 753** | 0.06 |
+| 20Y, $a$ = 15 %, 11 dynamics (worst of 22) | 60 | > 10⁶ | 0.76 |
+
+Three standard deviations for four do cover the scenarios. What breaks is the
+single starting dispersion: a starting state decays like $e^{-at}$, so covering
+year 20 at $a$ = 15 % asks for $s_0$ = 54 % of short rate, and the pilot's four
+buckets are then spread over states no scenario of the early years visits. The
+criterion is $aT$, not how extreme the history is. Within 10 years and small $a$
+the default holds, at up to seven times the error under the pricing measure (EE 1.4 %).
+A swap valued by its regression twin fails earlier (10 years, $a$ = 3 %,
+volatility × 4, 40 000 pilot paths: values off by 110 % root mean square, 4 %
+per date; figures recorded by the `APilotDealtToTheDates…` test).
+
+`PilotCoverage::PerDate` keeps the principle (a starting state changes no
+conditional expectation) and applies it date by date: paths are dealt to the
+dates in turn, each starting from the law that centres its date on the
+scenarios; a date is then fitted only on the paths found where its scenarios
+are, or where the pricing measure takes those of the dates before. Choosing
+paths by the state of the date is harmless for the same reason. Worst case over
+the 66 historical ones: EE 0.76 %, PFE 97.5 % 1.08 %. It is not free: where the default works it is a little
+noisier (0.32 % against 0.15 to 0.3 % under mild dynamics), each date reading
+part of the paths.
+**To decide: make it the default.** It would move the PFE, EPE and EEPE of
+netting sets holding a Bermudan or a script; no CVA.
+
+**A1, less noisy targets.** What was there: the Bermudan does not regress all
+its coupons but the exact value of the swap entered on the date the rule
+exercises, and the regression twins can add pathwise differentials (WP 25, M2;
+the Bermudan's own fit does not read them). Two options are added
+(`RegressionTarget`), default unchanged:
+
+- `ControlVariate` (Bermudans): the target less $\beta$ times the closed-form
+  European swaption on the dearest remaining right, stopped where the path
+  exercises, less its value at the date: mean zero given the state by optional
+  stopping, $\beta$ fitted bucket by bucket;
+- `NextDate`: the value fitted at the next grid date instead of the realised
+  one (Tsitsiklis & Van Roy 2001).
+
+Error of the exposure (1 000 paths, mean of 4 seeds, % as above; "values": path
+by path, where neither rule has exercised) and CPU time of the fit:
+
+| Bermudan | Pilot | EE realised / control / next | Values | Fit (s) |
+|---|---|---|---|---|
+| payer 10Y, par | 5 000 | 0.88 / 0.31 / 0.80 | 4.30 / 2.63 / 2.00 | 0.07 / 0.09 / 0.07 |
+| | 20 000 | 0.38 / 0.26 / 0.34 | 2.18 / 1.45 / 1.15 | 0.27 / 0.33 / 0.33 |
+| | 80 000 | 0.21 / 0.13 / 0.18 | 1.32 / 0.98 / 0.93 | 1.18 / 1.46 / 1.44 |
+| receiver 10Y, par | 5 000 | 0.49 / 0.25 / 0.41 | 3.52 / 2.08 / 1.53 | 0.07 / 0.09 / 0.09 |
+| | 20 000 | 0.32 / 0.26 / 0.30 | 1.93 / 1.24 / 1.06 | 0.27 / 0.34 / 0.33 |
+| | 80 000 | 0.20 / 0.11 / 0.18 | 1.06 / 0.81 / 0.81 | 1.24 / 1.47 / 1.43 |
+| receiver 20Y, par | 5 000 | 0.42 / 0.29 / 0.28 | 3.15 / 2.08 / 1.27 | 0.13 / 0.21 / 0.15 |
+| | 80 000 | 0.14 / 0.10 / 0.12 | 0.96 / 0.79 / 0.72 | 3.04 / 3.25 / 3.61 |
+
+The control variate lowers both errors for 7 % to 67 % more fitting time, 22 %
+to 27 % at 20 000 paths, less than the paths it replaces: for the EE of the two
+at-the-money 10-year ones, 5 000 paths with it do as well as 20 000 without. The
+next date's value gives the best values path by path at small pilots and
+improves the EE much less: it removes the noise of a path's future, not that of
+the pilot's average, which each date hands to the one before. No bias from
+stacking the fits is visible down to 80 000 paths. What is left at 80 000 is
+partly the basis (four quadratics). **To decide:** the control variate as the
+default for Bermudans, which would move their CVA and DVA (by how much on the
+site's portfolios is not measured). On 20 years it is not worth a pilot four
+times larger for the EE (0.29 at 5 000 paths, 0.23 without it at 20 000).
+
+Tests: `ExposureRegression.TheKeptLattice…`, `TheDualBound…` (three),
+`TheRuleReadsTheSwapEntered…`, `TheOtherTargets…`, `APilotDealtToTheDates…`.
+Left out: the bounds and both options in the bindings and the API; the bound of a
+script inside the exposure engine; a control variate for scripts; the lattice
+itself as the Bermudan's value in the engine, which would do away with its
+regression.
+
 ## 15. Tests de propriété
 
 La règle du dépôt (tester des propriétés plutôt que des égalités) s'applique
@@ -3034,14 +3158,14 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| A1 | Cible de régression moins bruitée : régresser la valeur estimée à la date suivante plutôt que tous les flux futurs, ou une variable de contrôle en forme fermée | c'est le bruit qui limite : 2 % d'écart sur l'EE à 20 000 chemins pilotes, d'où un pilote quatre fois plus gros que la simulation |
-| A2 | Borne supérieure duale de la règle d'exercice (Andersen-Broadie) | le biais du LSMC n'est borné que par le bas (4,942 pour 4,949 au réseau) |
+| A1 | Cible de régression moins bruitée : régresser la valeur estimée à la date suivante plutôt que tous les flux futurs, ou une variable de contrôle en forme fermée | c'est le bruit qui limite : 2 % d'écart sur l'EE à 20 000 chemins pilotes, d'où un pilote quatre fois plus gros que la simulation. **Options delivered (2026-12-27), default unchanged**: `RegressionTarget::ControlVariate` (Bermudans) and `NextDate` (Bermudans and regression twins); figures and the decision to take in § A Bermudan's rule and regression against the lattice. Open: the default; scripts keep their realised cash flows |
+| A2 | Borne supérieure duale de la règle d'exercice (Andersen-Broadie) | le biais du LSMC n'est borné que par le bas (4,942 pour 4,949 au réseau). **Done (2026-12-27)**: `HullWhiteExposureEngine::exercise_bounds()`; the duality gap is at most 0.09 % of the price on 18 swaptions, the lattice price within two standard errors of the bracket (§ A Bermudan's rule and regression against the lattice). Open: scripts valued in the exposure engine (their price has `lsm_dual_bound`), the API |
 | A3 | État d'exercice du bermudan calculé une fois par chemin (`evaluate_path`) au lieu d'être recalculé à chaque date | **Done (2026-11-16)**: `HullWhiteBermudanValue::evaluate_path` finds the exercise date once a path, the same evaluations as `value()`/`cashflow()` (same bits, `ExposureRegression.ABermudansWholePathIsItsDateByDateValues`). A 1Y-into-9Y payer Bermudan, nine dates, 40 000 paths, one thread: 9.0–9.3 s → 3.9 s, of which most is now the pilot's fit (160 000 paths) |
 | A4 | Bermudan réglé en espèces ; régresseurs autres que l'état (taux swap résiduel) | couverture des produits ; qualité de la continuation. **First part done (2026-12-21)**: `BermudanSwaption::cash_settled` (key `cash_settled` of a `bermudan` trade in the `xva` binding; the API and the page do not send it yet). Zero-curve, physical-equivalent cash settlement: the codebase has no cash-settled European swaption to follow, so the cash paid on the exercise date is the swap's model value, not the par-yield annuity of the EUR convention; the lattice price is then the physical one. The exercise rule is fitted on the same targets as the physical one; on exercise the path receives that value as one cash flow and the trade is worth nothing afterwards, "identical exposure until the exercise date and then zero exposure thereafter" (Gregory 2020, §11.2.6 note 15). The cash flow's state slope (−G(e, T) per bond) feeds the differential pilot. `ExposureRegression.ACashSettledBermudanHasThePhysicalPriceAndNoExposureAfterExercise`: same paths, same option to the bit before exercise, cash = the physical swap's value at exercise, discounted payoffs equal within 4 standard errors, EE* never above the physical one date by date and zero after the last exercise date; `ACashSettledBermudansWholePathIsItsDateByDateValues` holds `evaluate_path` and the slope (central difference). Open: par-yield cash settlement, regressors other than the state |
 | A5 | Scripts : rendre l'état « exercé » de l'évaluateur visible comme régime automatique | aujourd'hui le script doit poser lui-même un drapeau, sinon son exposition après exercice est fausse. **Done (2026-12-21)**: whether the right has been used is read off the evaluator after each event and is a regime of the regression, whatever the script records; `ExposureScript.ExerciseIsARegimeWithoutAFlagInTheScript`: same exposures, to the bit, with and without the flag |
 | A6 | Scripts : erreur Monte-Carlo de la valeur d'aujourd'hui ; `forward()` ; scripts actions (le modèle joint existe depuis le lot X14, pour les options européennes) | la valeur d'aujourd'hui d'un script est un prix simulé, sans son erreur. **First part done (2026-12-19)**: `FutureValue::value_today_error()`, `ExposurePaths::trade_values_today_error`, `value_today_error` of `/xva` per trade and for the netting set (the sum of the trades' errors, an upper bound: two scripts share their random numbers), shown as ± on the page. With `exercise()` it is the error of the price under the fitted rule. `ExposureScript.TodaysValueCarriesItsMonteCarloError` holds it to the dispersion over 24 seeds against the swap's closed form. Open: `forward()`, equity scripts |
 | A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas. **Done (2026-12-19)**: `FutureValue::fit_memory(paths)` says what a trade's fit works in (a script's flows by date and variables by event, one date's sample and regression; `regression_memory()`), and `HullWhiteExposureEngine::simulate` holds the pilot's two matrices plus the largest fit to `memory_limit_bytes` before it draws the pilot (the trades are fitted one after the other, and the cube is allocated once the pilot is gone). Peak resident memory of five scripts at 20 000 pilot paths, counted / measured: 65 / 64, 67 / 68, 142 / 141, 111 / 116, 147 / 147 MiB; the pilot's matrices alone, the old count, 30 to 79 MiB. `ExposureScript.TheFitsMemoryCountsAgainstTheEnginesLimit` |
-| A8 | Pilote sous la mesure historique : la règle de couverture (3 σ du pilote pour 4 σ des scénarios) est une heuristique | à valider sur des dynamiques extrêmes |
+| A8 | Pilote sous la mesure historique : la règle de couverture (3 σ du pilote pour 4 σ des scénarios) est une heuristique | à valider sur des dynamiques extrêmes. **Measured (2026-12-27): the rule fails** when the model's mean reversion times the horizon is large (a = 15 %, 20 years), even under ordinary historical dynamics (EE off by 5 % to 13 % of its peak). `PilotCoverage::PerDate` holds 0.8 % on the 72 cases; opt-in, since it moves the PFE and EEPE of the netting sets concerned (§ A Bermudan's rule and regression against the lattice). Open: the default |
 | A9 | Courbe de forwards en dents de scie sur les données DTCC (lissage, ou ajustement de la courbe aux transactions) | visible dans Market et dans tout profil d'exposition |
 
 ### Marge, financement et capital (X5)
