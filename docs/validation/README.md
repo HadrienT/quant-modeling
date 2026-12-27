@@ -37,6 +37,6 @@ refuse the model from the file alone.
 
 ## Adding a file
 
-Create `validation/<name>/` with `challenger.py`, `run.py` (one JSON per section), `tables.py` and `document.md`,
-add it to `FILES` in `validation/render.py` and to the table above. `validation/common.py` holds the frozen
+Create `validation/<name>/` with `challenger.py`, `run.py` (one JSON per section), `tables.py` and `document.md`
+(`validation/render.py` finds it), and add it to the table above. `validation/common.py` holds the frozen
 market and the library's price.
