@@ -22,7 +22,9 @@ export function XvaResultHeader({ data }: { data: XvaResponse }) {
 			<p className="text-sm leading-relaxed text-ink-secondary">
 				{data.lesson}
 			</p>
-			<p className="text-xs text-ink-muted">{data.device_reason}</p>
+			<p className="text-xs text-ink-muted">
+				{data.device_reason} {data.evaluation_reason}
+			</p>
 		</div>
 	);
 }

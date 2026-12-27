@@ -119,6 +119,8 @@ target_sources(quantModeling
         src/risk/capital.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
+        src/risk/simm_parameters.cpp
+        src/risk/simm_portfolio.cpp
         src/risk/xva_report.cpp
         src/market/historical_rate_dynamics.cpp
         src/engines/xva/hull_white_future_value.cpp
@@ -129,6 +131,7 @@ target_sources(quantModeling
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
         src/engines/xva/exposure_engine.cpp
+        src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/xva_risks.cpp
@@ -420,6 +423,10 @@ if(QM_BUILD_CLI)
   # conditioned writings on the same draws (variances, beta, cost).
   add_executable(qm_mlmc_numerical_smoothing_bench benchmarks/mlmc_numerical_smoothing.cpp)
   target_link_libraries(qm_mlmc_numerical_smoothing_bench PRIVATE quantModeling)
+  # Issue #747: the analytic preintegration of digitals and daily knock-outs
+  # against today's writings (bias, delta's variance, price, time a path).
+  add_executable(qm_preintegration_bench benchmarks/preintegration.cpp)
+  target_link_libraries(qm_preintegration_bench PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -501,6 +508,7 @@ if(QM_BUILD_TESTS)
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
     tests/testNumericalSmoothing.cpp
+    tests/testPreintegration.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -610,9 +618,11 @@ if(QM_BUILD_TESTS)
     tests/testCapitalProjection.cpp
     tests/testCapitalFutureDelta.cpp
     tests/testCapitalUnderlyingPaths.cpp
+    tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
+    tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp
@@ -626,6 +636,7 @@ if(QM_BUILD_TESTS)
     tests/testRegulatoryCapital.cpp
     tests/testRates.cpp
     tests/testLsm.cpp
+    tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
