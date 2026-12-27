@@ -261,8 +261,10 @@ namespace quantModeling
         /// True when value() is a regression that fit() must estimate first.
         virtual bool needs_pilot() const { return false; }
 
-        /// Called once by the engine, after bind() and before any path of
-        /// the main simulation, when needs_pilot().
+        /// Called by the engine after bind() and before any path of the main
+        /// simulation, when needs_pilot(). Called again without a bind() when
+        /// another run on the same grid draws another pilot (the historical
+        /// scenarios after the pricing ones): it replaces the earlier fit.
         virtual void fit(const PilotPaths & /*pilot*/) {}
 
         /**

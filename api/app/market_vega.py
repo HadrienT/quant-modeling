@@ -119,6 +119,14 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
         return heston_quote_vega.heston_market_vega(req, m, placed)
     notes: List[str] = []
     if model == "slv":
+        # The note holds only where the leverage does reprice the vanillas:
+        # refused where the price is (issue #881). Cached after the price.
+        from . import stochastic_vol
+
+        try:
+            stochastic_vol.calibrate_slv(m)
+        except stochastic_vol.CalibrationUnavailable as exc:
+            raise ValueError(f"model='slv' cannot be calibrated: {exc}") from exc
         notes.append(SLV_NOTE)
     elif model != "local_vol":
         notes.append(
