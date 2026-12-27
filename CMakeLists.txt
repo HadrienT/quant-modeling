@@ -611,6 +611,7 @@ if(QM_BUILD_TESTS)
     tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
+    tests/testExposureDates.cpp
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp

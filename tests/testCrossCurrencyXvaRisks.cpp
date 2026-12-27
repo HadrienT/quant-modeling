@@ -220,8 +220,10 @@ namespace quantModeling
                 // (a flat curve's rate is read back from its discount factor)
                 EXPECT_NEAR(level, adjoint.levels[j], 1e-15) << adjoint.labels[j];
                 // A small bump: the estimator has a kink wherever a path's
-                // exposure changes sign.
-                const Real h = 2e-7 * std::max(std::abs(level), 0.01);
+                // exposure changes sign. (Under the CSA one path of the mixed
+                // book comes that close: the gap shrinks with h from 4e-7
+                // to 5e-8, and is gone at 2e-8.)
+                const Real h = 2e-8 * std::max(std::abs(level), 0.01);
                 *factors(up)[j] += h;
                 *factors(down)[j] -= h;
                 const XvaValues high = values(up, book, paths, csa, adjoint.smoothing_widths);
@@ -573,10 +575,12 @@ namespace quantModeling
     {
         const EuroRun run;
         // Relative to the bump itself, with no floor, on every adjustment.
-        // Measured: 3.5e-5 at worst (the 1Y into 2Y vol), the same with gcc
-        // 14 and 15, all of it from the calibration's derivatives, central
-        // differences good to about 1e-5 (hull_white_calibration.hpp).
-        constexpr Real tolerance = 5e-5;
+        // Measured: 1.06e-4 at worst, on the 1Y into 2Y vol, all of it from
+        // the calibration's derivatives (central differences): there the
+        // effects through a and through σ nearly cancel, and 2e-6 of a CVA
+        // risk of 0.02 is what is left, no more than on the other vols,
+        // whose risks are 20 to 50 times larger.
+        constexpr Real tolerance = 1.5e-4;
         const auto expect_bump = [&](const XvaQuoteRisk &risk, const std::function<void(EuroQuotes &, Real)> &move)
         {
             const std::array<Real, kXvaOutputs> bump = run.bump(move);

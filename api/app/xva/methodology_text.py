@@ -39,6 +39,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "on a grid of dates that includes every payment date, and each trade "
             "repriced on each path at each date. Close-out netting is applied path by "
             "path: values add up before the positive part is taken.",
+            "The adjustments are integrals over time. The value jumps at each "
+            "payment, so the grid also has the day before it and, with collateral, "
+            "the last day and the end of the margin period that follows it. Between "
+            "two dates the exposure counts for the mean of its two values.",
         ],
     ),
     (
