@@ -867,6 +867,9 @@ class ChainIvLoad:
     checksum: Optional[str]
     method_version: int
     curve_source: Optional[str]
+    #: False when the stored NYSE calendar does not reach snapshot_date:
+    #: whether it was a session is not known (market_snapshot refuses it).
+    calendar_covers: bool = True
 
 
 def options_chain_iv_load_on_or_before(
@@ -876,14 +879,16 @@ def options_chain_iv_load_on_or_before(
     stocks' and ETFs' snapshot of a market holiday: the previous session's
     quotes again, under a later date and without the index chains (its #54),
     so SPY would lose its ^SPX surface that day (issue #936). A day outside
-    the stored calendar is kept: whether it was a session is not known."""
+    the stored calendar is returned with calendar_covers False."""
     with _cursor() as cur:
         cur.execute(
             "SELECT l.date, l.row_count, l.checksum, l.method_version, "
-            "l.curve_source FROM options.chain_iv_loads l "
-            "WHERE l.ticker = %s AND l.date <= %s AND NOT EXISTS ("
-            "SELECT 1 FROM refdata.calendar_coverage c WHERE c.exchange = 'NYSE' "
-            "AND l.date BETWEEN c.first_day AND c.last_day AND NOT EXISTS ("
+            "l.curve_source, c.exchange IS NOT NULL "
+            "FROM options.chain_iv_loads l "
+            "LEFT JOIN refdata.calendar_coverage c ON c.exchange = 'NYSE' "
+            "AND l.date BETWEEN c.first_day AND c.last_day "
+            "WHERE l.ticker = %s AND l.date <= %s "
+            "AND (c.exchange IS NULL OR EXISTS ("
             "SELECT 1 FROM refdata.exchange_sessions s "
             "WHERE s.exchange = 'NYSE' AND s.day = l.date)) "
             "ORDER BY l.date DESC LIMIT 1",
@@ -898,6 +903,7 @@ def options_chain_iv_load_on_or_before(
         checksum=row[2],
         method_version=int(row[3]),
         curve_source=row[4],
+        calendar_covers=bool(row[5]),
     )
 
 

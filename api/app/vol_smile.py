@@ -161,12 +161,17 @@ def _calibrated(ticker: str, snapshot: date, rate: float) -> Optional[Smile]:
 
 def snapshot_for(ticker: Optional[str], d: date) -> Optional[date]:
     """The option-chain snapshot valid on `d`: the latest stored on or
-    before it, at most MAX_SNAPSHOT_GAP_DAYS old; None where there is none."""
+    before it, at most MAX_SNAPSHOT_GAP_DAYS old; None where there is none.
+    Under chain_iv it is the date the surface is read on, a trading session
+    (market_snapshot.snapshot_date, issue #936)."""
     if not ticker:
         return None
     try:
-        snap = db.options_snapshot_date_on_or_before(ticker.upper(), d)
-    except db.StoreUnavailable:
+        if market_snapshot.option_data() == "chain_iv":
+            snap = market_snapshot.snapshot_date(ticker, d)
+        else:
+            snap = db.options_snapshot_date_on_or_before(ticker.upper(), d)
+    except (db.StoreUnavailable, market_snapshot.MarketDataUnavailable):
         return None
     if snap is None or (d - snap).days > market_snapshot.MAX_SNAPSHOT_GAP_DAYS:
         return None

@@ -928,10 +928,18 @@ def _load(ticker: str, valuation_date: date, data: str):
         load = read_store(db.options_chain_iv_load_on_or_before, ticker, valuation_date)
         if load is None:
             raise MarketDataUnavailable(
-                f"no computed option chain (options.chain_iv) for '{ticker}' on "
-                f"or before {valuation_date.isoformat()}. data-ingest's "
-                "options-chain-iv source computes it from the stored snapshots "
+                f"no computed option chain (options.chain_iv) for '{ticker}' "
+                "dated a trading session on or before "
+                f"{valuation_date.isoformat()}. data-ingest's options-chain-iv "
+                "source computes it from the stored snapshots "
                 f"({OPTION_DATA_ENV}=chain_iv)."
+            )
+        if not load.calendar_covers:
+            raise MarketDataUnavailable(
+                f"the stored NYSE calendar (refdata.calendar_coverage) does not "
+                f"reach {load.snapshot_date.isoformat()}, the date of the latest "
+                f"option chain of '{ticker}': whether it is a trading session is "
+                "not known. Refresh it with `ingest run exchange-calendars`."
             )
         return load
     load = read_store(db.options_chain_load_on_or_before, ticker, valuation_date)

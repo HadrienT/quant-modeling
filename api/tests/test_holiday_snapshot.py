@@ -10,15 +10,18 @@ from contextlib import contextmanager
 from datetime import date
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from app import db
+from app import db, market_snapshot, vol_smile
+from app.routers.pricing import router
 
 LOADS = [
     (ticker, day)
     for ticker, days in {
         "SPY": ("2026-12-23", "2026-12-24", "2026-12-25", "2026-12-28"),
         "^SPX": ("2026-12-23", "2026-12-24", "2026-12-28"),
-        "NEW": ("2026-12-25",),
+        "NEW": ("2026-12-26",),  # a Saturday, as A and NFLX in production
     }.items()
     for day in days
 ]
@@ -26,7 +29,7 @@ LOADS = [
 
 @pytest.fixture
 def store(monkeypatch):
-    conn = sqlite3.connect(":memory:")
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.execute("ATTACH ':memory:' AS options")
     conn.execute("ATTACH ':memory:' AS refdata")
     conn.execute(
@@ -67,6 +70,7 @@ def store(monkeypatch):
         yield Cursor()
 
     monkeypatch.setattr(db, "_cursor", cursor)
+    monkeypatch.setenv(market_snapshot.OPTION_DATA_ENV, "chain_iv")
     return conn
 
 
@@ -85,10 +89,37 @@ def test_a_session_is_served_the_day_it_is_stored(store):
     assert served("SPY", "2026-12-28") == "2026-12-28"
 
 
-def test_a_ticker_stored_on_a_holiday_only_has_no_chain(store):
+def refusal(ticker):
+    """The API's answer to the Pricing page."""
+    app = FastAPI()
+    app.include_router(router)
+    r = TestClient(app).post(
+        "/price/scripted-product",
+        json={
+            "product": "european-call",
+            "ticker": ticker,
+            "model": "auto",
+            "valuation_date": "2026-12-27",
+        },
+    )
+    return r.status_code, str(r.json()["detail"])
+
+
+def test_a_ticker_never_stored_on_a_session_is_a_clear_error(store):
     assert served("NEW", "2026-12-27") is None
+    status, detail = refusal("NEW")
+    assert status == 422
+    assert "'NEW' dated a trading session on or before 2026-12-27" in detail
 
 
-def test_a_day_outside_the_calendar_is_kept(store):
+def test_a_day_past_the_calendar_is_a_clear_error(store):
     store.execute("UPDATE refdata.calendar_coverage SET last_day = '2026-12-24'")
-    assert served("SPY", "2026-12-27") == "2026-12-25"
+    status, detail = refusal("SPY")
+    assert status == 422
+    assert "calendar" in detail and "2026-12-25" in detail
+
+
+def test_a_portfolio_mark_reads_its_rate_on_the_same_session(store):
+    asked = date(2026, 12, 27)
+    assert vol_smile.snapshot_for("SPY", asked) == date(2026, 12, 24)
+    assert vol_smile.snapshot_for("NEW", asked) is None
