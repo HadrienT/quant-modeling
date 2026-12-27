@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done. Continued by WP 26 (bytecode, batched interpreter) and WP 27 (the IR). `vol()` added 2026-12-19 (§16, #691); the rule under a stochastic volatility fitted with a control, by a regression cut in blocks, 2026-12-21 (§16, #782: a bias of 0.06 to 0.09 is left of 0.2 to 0.25). |
+| **Status** | Done. Continued by WP 26 (bytecode, batched interpreter) and WP 27 (the IR). `vol()` added 2026-12-19 (§16, #691); the rule under a stochastic volatility fitted with a control, by a regression cut in blocks, 2026-12-21; its paths hedged and its boundary fitted again, 2026-12-27 (§16, #782: the bias at the money is within the error of three million-path runs). |
 | **Dépend de** | l'architecture timeline / scénario et la couche dates, livrées sur `feature/dated-mc` — voir [§0](#0-lacquis-sur-lequel-on-branche) |
 | **Bloque** | l'AAD sur payoff quelconque, le moteur d'exposition xVA ([`etc/roadmap.md`](../../etc/roadmap.md) §4c) |
 | **Branche** | `core/scripting` |
@@ -1380,3 +1380,73 @@ the choice depends on the spot alone whatever the volatility.
 Tests: `tests/testBlockedRegression.cpp` (against the whole matrix's QR, rank
 deficient and fewer rows than monomials included),
 `ScriptVol.TheStochasticVolRuleIsTheSameBitsOnAnyThreads`.
+
+**The paths hedged, the boundary fitted again** (2026-12-27, issue #782). What was left was
+measured without the simulation's noise. A rule that differs from the PDE's at a state loses the
+PDE's own gain there, so the mean of those losses along the rule's paths is its deficit
+(performance difference), known to 0.001 to 0.008 on 20,000 to 60,000 paths where the premium's own
+error is 0.02 on a million. The PDE is a second one, written apart from the library's (prototype,
+not kept). Four changes:
+
+1. *The paths are hedged from date to date* (Potters, Bouchaud & Sestovic, "Hedged Monte-Carlo",
+   Physica A 289, 2001, arXiv cond-mat/0008147). The control was the deflated spot's move from the
+   date to where the path stops, one coefficient for the whole life. Now each date's regression
+   explains the move to the next date only, and what it explains is taken out of the path's value
+   before the date before is regressed. The paths no exercise is fitted on are hedged too, by a
+   regression of their own (degree 3, on the spot and the volatility).
+2. *The variance is a second martingale*, e^{kappa t} (v - theta), exact under the QE step
+   (`ISimulationModel::variance_reversion`; Euler's truncation breaks it, and it is not used
+   there). After 1 and 2, 400,000 pilot paths do no better than 55,000 at degree 6: the noise is
+   no longer what limits the rule, the polynomial is.
+3. *A second fit near the boundary*, on the box of the paths whose first fitted gain is above
+   minus a tenth of its root mean square (`kBoundaryBand`): the paths near the strike no longer bend
+   the polynomial where the decision is made. The box is the one the rule already carried; the
+   compiled kernels do not change.
+4. *The American put and call decide on `sqrt(vol())`*. The better rule erred on one side: too
+   late, mostly at a volatility under 5 %. That costs the price next to nothing and
+   shifts the pathwise delta by 0.0038, 1.3 % of it; before, early and late errors cancelled there.
+   The root spreads the low volatilities out and halves the shift. The compound keeps `vol()`.
+
+35,000 pilot paths instead of 55,000 keep the fit's time. With the rules of the greeks' errors, daily,
+two pinned cores, median of three: Heston 3.06 to 2.97 s, SLV 3.97 to 3.57 s.
+
+What each rule loses against the PDE's, mean of three seeds (`QE`, 252 steps a year):
+
+| | Before | Now |
+|---|---|---|
+| Heston, daily, at the money | 0.112 | 0.030 |
+| Heston, daily, 70 % strike | 0.043 | 0.021 |
+| Heston, daily, 85 % strike | 0.070 | 0.019 |
+| Heston, daily, 115 % strike | 0.150 | 0.039 |
+| Heston, weekly, at the money | 0.062 | 0.026 |
+| SLV, daily, at the money | 0.146 | 0.037 |
+
+Premium over the European, 1,048,576 pricing paths, mean of seeds 1 to 3 (about +- 0.015),
+`qm_lsm_vol_bench 1048576 3 35000 0 cpu`:
+
+| | PDE | Before | Now |
+|---|---|---|---|
+| Heston, weekly | 3.044 | 2.988 | 3.029 |
+| Heston, daily | 3.061 | 2.993 | 3.058 |
+| SLV, weekly | 2.887 | 2.824 | 2.888 |
+| SLV, daily | 2.903 | 2.815 | 2.910 |
+
+The delta (Euler's adjoint at 504 steps, 32,768 paths, mean of 8 seeds, against the PDE's):
+
+| | PDE | Before | Now |
+|---|---|---|---|
+| Heston, daily | -0.2963 | -0.2955 +- 0.0006 | -0.2947 +- 0.0004 |
+| SLV, daily | -0.3093 | -0.3088 +- 0.0008 | -0.3082 +- 0.0005 |
+
+It spreads by 0.0011 and 0.0014 from seed to seed against 0.0016 and 0.0023; the error shown, 0.0015
+and 0.0016, still covers it.
+
+Tried and dropped: more pilot paths; degree 8 (as good, twice the time); weights that favour the
+boundary instead of a box; a constant added to the gain (cancels the delta's shift in one case,
+overshoots in the next); one hedge regression for all the paths (a third worse, daily).
+
+**What remains.** 0.02 to 0.04, always low, 0.05 to 0.1 % of the price at the money and more on a
+cheap option (0.2 % of the price at a 70 % strike). The delta's shift, up to 0.7 % of it.
+
+Tests: `ScriptVol.TheVarianceRevertsAsTheModelsClaim`, `ScriptVol.TheHedgeSteadiesTheExerciseBoundary`,
+`BlockedRegression.GivesTheControlsPartApart`.

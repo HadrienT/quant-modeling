@@ -81,11 +81,11 @@ namespace quantModeling
         /// boundary: bent by the paths near the strike, where waiting is
         /// worth far more than exercising. The rule is fitted again on the
         /// box of the paths whose fitted gain is above minus this share of
-        /// its root mean square, and exercises in that box only. Measured
-        /// loss against the 2D PDE's rule, daily put at the money: 0.106
-        /// before the hedge, 0.051 with it, 0.029 with both; 0.3 is the best
-        /// of 0.03, 0.1, 0.3, 1 on most cases (WP 16 §16).
-        static constexpr double kBoundaryBand = 0.3;
+        /// its root mean square, and exercises in that box only. What the
+        /// rule loses against the 2D PDE's, daily put at the money: 0.106
+        /// before the hedge, 0.053 with it, 0.028 with both; 0.1 loses the
+        /// least of 0.03, 0.1, 0.3 and 1 in most cases (WP 16 §16).
+        static constexpr double kBoundaryBand = 0.1;
 
         /// Pilot paths of one block of the backward induction. A constant, not
         /// a share of the threads: the blocks are where the regression's sums

@@ -471,7 +471,8 @@ namespace quantModeling
         EXPECT_GT((with_vol.npv() - spot_only.npv()) / (pde - spot_only.npv()), 0.6);
     }
 
-    // Issue #782: the fit under a stochastic volatility -- the control, and
+    // Issue #782: the fit under a stochastic volatility -- the hedge, the
+    // second fit near the boundary, and
     // a date's degree lowered where few paths are in the money -- on one
     // thread and on a pool: the same bits, group rules included. Every date
     // keeps the full basis's monomials, those a lower degree left out at 0,
@@ -514,6 +515,101 @@ namespace quantModeling
                     }
             }
             EXPECT_TRUE(lowered) << "no date with few paths in the money: the test does not reach that rule";
+        }
+    }
+
+    // Issue #782: the second martingale of the hedge. Where a model claims
+    // its variance reverts exactly, the variance read back from a sample must
+    // move by a zero mean given the state before, whatever the state.
+    TEST(ScriptVol, TheVarianceRevertsAsTheModelsClaim)
+    {
+        const std::vector<Time> dates{0.1, 0.35, 1.0};
+        for (const Dyn dyn : {Dyn::Heston, Dyn::SLV})
+        {
+            const auto model = make_model<Real>(dyn, 1);
+            double kappa = 0.0, theta = 0.0;
+            ASSERT_TRUE(model->set_variance_scheme(mc::VarianceScheme::Euler));
+            EXPECT_FALSE(model->variance_reversion(kappa, theta)) << name(dyn);
+            ASSERT_TRUE(model->set_variance_scheme(mc::VarianceScheme::QE));
+            ASSERT_TRUE(model->variance_reversion(kappa, theta)) << name(dyn);
+            std::vector<SampleDef> defline(dates.size());
+            for (SampleDef &def : defline)
+                def.inst_vol = true;
+            model->init(dates, defline);
+            Scenario<Real> path;
+            allocate_scenario(path, defline, 1);
+            PhiloxGaussianSource source(17);
+            std::vector<double> z(model->sim_dim());
+            constexpr int kPaths = 40000;
+            double sum[2][3] = {}, squares[2][3] = {};
+            for (int p = 0; p < kPaths; ++p)
+            {
+                source.set_path(static_cast<std::uint64_t>(p));
+                for (double &x : z)
+                    x = source.next();
+                model->generate_path(z, path);
+                const auto v = [&](std::size_t e)
+                { return model->variance_at(dates[e], path[e].spots[0], path[e].inst_vol); };
+                for (std::size_t e = 0; e < 2; ++e)
+                {
+                    const double move = (v(e + 1) - theta) - (v(e) - theta) * std::exp(-kappa * (dates[e + 1] - dates[e]));
+                    const double by[3] = {1.0, v(e) / theta, path[e].spots[0] / path[0].spots[0]};
+                    for (int i = 0; i < 3; ++i)
+                        sum[e][i] += move * by[i], squares[e][i] += move * by[i] * move * by[i];
+                }
+            }
+            for (int e = 0; e < 2; ++e)
+                for (int i = 0; i < 3; ++i)
+                    EXPECT_LT(std::abs(sum[e][i]), 4.5 * std::sqrt(squares[e][i])) << name(dyn) << " " << e << " " << i;
+        }
+    }
+
+    // Issue #782: what the hedge is for. The exercise boundary of the weekly
+    // put, fitted on several seeds: its spread is the regressions' noise.
+    TEST(ScriptVol, TheHedgeSteadiesTheExerciseBoundary)
+    {
+        const std::string source = "schedule(2026-07-01, 2027-05-01, 1W, US, F)\n    if spot() < 100 and exercise(spot() / 100, vol()) "
+                                   "then\n        pays 100 - spot()\n        done = 1\n    endIf\n"
+                                   "2027-05-08\n    if done = 0 then\n        pays max(100 - spot(), 0)\n    endIf\n";
+        ThreadPool pool;
+        pool.start(3);
+        for (const Dyn dyn : {Dyn::Heston, Dyn::SLV})
+        {
+            const auto spread = [&](bool control)
+            {
+                constexpr int kSeeds = 5;
+                std::vector<scripting::ExercisePolicy> rules;
+                for (int seed = 1; seed <= kSeeds; ++seed)
+                {
+                    LsmSettings ls;
+                    ls.pilot_paths = 16384;
+                    ls.martingale_control = control;
+                    ScriptedProduct<Real> product(source, kCtx);
+                    const auto model = make_model<Real>(dyn, 1);
+                    model->set_variance_scheme(mc::VarianceScheme::QE);
+                    fit_exercise_policy(product, *model, 0, static_cast<std::uint64_t>(seed), ls, &pool);
+                    rules.push_back(product.exercise_policy());
+                }
+                double variance = 0.0;
+                int dates = 0;
+                for (std::size_t e = 10; e < 35; ++e, ++dates)
+                {
+                    double sum = 0.0, squares = 0.0;
+                    for (const auto &rule : rules)
+                    {
+                        // The highest spot exercised at a volatility of 20 %.
+                        double x = 0.999;
+                        while (x > 0.6 && !rule.decide(e, {x, 0.20}))
+                            x -= 0.001;
+                        sum += x, squares += x * x;
+                    }
+                    variance += squares / kSeeds - sum / kSeeds * (sum / kSeeds);
+                }
+                return std::sqrt(variance / dates);
+            };
+            const double without = spread(false), with = spread(true);
+            std::cout << "[hedge] " << name(dyn) << ": the boundary's spread " << without << ", hedged " << with << "\n";
+            EXPECT_LT(with, 0.6 * without) << name(dyn);
         }
     }
 
