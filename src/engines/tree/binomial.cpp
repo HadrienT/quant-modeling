@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -57,32 +59,47 @@ namespace quantModeling
             std::array<Real, 3> step2{}; // S / u^2, S, S u^2
         };
 
+        /// The up and down moves of a tree of n steps, and the risk-neutral
+        /// probability of the up move.
+        struct Moves
+        {
+            Real u, d, p;
+
+            Moves(const Terms &t, int n, bool leisen_reimer)
+            {
+                const Real dt = t.T / n;
+                const Real growth = std::exp((t.r - t.q) * dt);
+                if (leisen_reimer)
+                {
+                    const Real sd = t.sigma * std::sqrt(t.T);
+                    const Real d1 = (std::log(t.S / t.K) + (t.r - t.q) * t.T) / sd + 0.5 * sd;
+                    const Real pbar = peizer_pratt(d1, n);
+                    p = peizer_pratt(d1 - sd, n);
+                    u = growth * pbar / p;
+                    d = (growth - p * u) / (1.0 - p);
+                }
+                else
+                {
+                    u = std::exp(t.sigma * std::sqrt(dt));
+                    d = 1.0 / u;
+                    p = (growth - d) / (u - d);
+                }
+            }
+
+            bool valid() const { return p > 0.0 && p < 1.0 && d > 0.0; }
+        };
+
         /// One backward induction on n steps. With bbs, the values one step
         /// before maturity are the Black-Scholes price over that step (with
         /// early exercise for an American), not the tree's.
         Real induce(const Terms &t, int n, bool leisen_reimer, bool bbs, FirstNodes *first = nullptr)
         {
-            const Real dt = t.T / n;
-            const Real growth = std::exp((t.r - t.q) * dt);
-            const Real df = std::exp(-t.r * dt);
-            Real u, d, p;
-            if (leisen_reimer)
-            {
-                const Real sd = t.sigma * std::sqrt(t.T);
-                const Real d1 = (std::log(t.S / t.K) + (t.r - t.q) * t.T) / sd + 0.5 * sd;
-                const Real pbar = peizer_pratt(d1, n);
-                p = peizer_pratt(d1 - sd, n);
-                u = growth * pbar / p;
-                d = (growth - p * u) / (1.0 - p);
-            }
-            else
-            {
-                u = std::exp(t.sigma * std::sqrt(dt));
-                d = 1.0 / u;
-                p = (growth - d) / (u - d);
-            }
-            if (!(p > 0.0 && p < 1.0 && d > 0.0))
+            const Moves moves(t, n, leisen_reimer);
+            if (!moves.valid())
                 throw InvalidInput("Binomial tree: risk-neutral probability out of (0, 1); add steps");
+            const auto [u, d, p] = moves;
+            const Real dt = t.T / n;
+            const Real df = std::exp(-t.r * dt);
 
             // The node j of step i is S u^j d^(i-j); ratio u / d from one
             // node to the next.
@@ -125,6 +142,18 @@ namespace quantModeling
             return v[0];
         }
 
+        /// Leisen-Reimer's trees have an odd step count.
+        int odd_steps(int n)
+        {
+            return n % 2 == 0 ? n + 1 : n;
+        }
+
+        /// BBSR's coarse tree.
+        int half_steps(int n)
+        {
+            return std::max(1, n / 2);
+        }
+
         /// The price with the method's own step rule: Leisen-Reimer on an
         /// odd count, BBSR's Richardson (n P_n - m P_m) / (n - m) with
         /// m = n / 2, that is 2 P_n - P_{n/2} for n even.
@@ -135,16 +164,31 @@ namespace quantModeling
                 case TreeMethod::CRR:
                     return induce(t, n, false, false);
                 case TreeMethod::LeisenReimer:
-                    return induce(t, n % 2 == 0 ? n + 1 : n, true, false);
+                    return induce(t, odd_steps(n), true, false);
                 case TreeMethod::BBSR:
                 {
-                    const int m = std::max(1, n / 2);
+                    const int m = half_steps(n);
                     if (m == n)
                         return induce(t, n, false, true);
                     return (n * induce(t, n, false, true) - m * induce(t, m, false, true)) / (n - m);
                 }
             }
             throw InvalidInput("Binomial tree: unknown method");
+        }
+
+        /// Whether every tree `tree_price` builds has probabilities.
+        bool has_probabilities(const Terms &t, int n, TreeMethod method)
+        {
+            switch (method)
+            {
+                case TreeMethod::CRR:
+                    return Moves(t, n, false).valid();
+                case TreeMethod::LeisenReimer:
+                    return Moves(t, odd_steps(n), true).valid();
+                case TreeMethod::BBSR:
+                    return Moves(t, n, false).valid() && Moves(t, half_steps(n), false).valid();
+            }
+            return false;
         }
 
         std::string method_label(TreeMethod method, int n)
@@ -154,10 +198,10 @@ namespace quantModeling
                 case TreeMethod::CRR:
                     return "CRR, steps=" + std::to_string(n);
                 case TreeMethod::LeisenReimer:
-                    return "Leisen-Reimer, steps=" + std::to_string(n % 2 == 0 ? n + 1 : n);
+                    return "Leisen-Reimer, steps=" + std::to_string(odd_steps(n));
                 case TreeMethod::BBSR:
                     return "BBSR (Black-Scholes last step, Richardson on " + std::to_string(n) + " and " +
-                           std::to_string(std::max(1, n / 2)) + " steps)";
+                           std::to_string(half_steps(n)) + " steps)";
             }
             return "";
         }
@@ -202,12 +246,27 @@ namespace quantModeling
         // maturity one day (or a tenth of it when shorter). CRR's price
         // oscillates with the position of the strike between nodes, so its
         // vega and theta carry that noise; Leisen-Reimer's are smooth.
-        auto central = [&](Real Terms::*field, Real h)
+        //
+        // A bumped tree can have no probabilities where the pricing tree has
+        // some, at a low vol or on few steps: the greek is then unset, and the
+        // price is not refused for its sake (#837). No one-sided difference:
+        // the bump can be far wider than the price's own scale there, and the
+        // side that is left far off (rho under 4 for 49 in testTreeGreeks).
+        const auto bumped = [&](Real Terms::*field, Real h) -> std::optional<std::pair<Real, Real>>
         {
             Terms up = t, down = t;
             up.*field += h;
             down.*field -= h;
+            if (!has_probabilities(up, steps_, method) || !has_probabilities(down, steps_, method))
+                return std::nullopt;
             return std::pair{price_at(up), price_at(down)};
+        };
+        const auto slope = [&](Real Terms::*field, Real h) -> std::optional<Real>
+        {
+            const auto v = bumped(field, h);
+            if (!v)
+                return std::nullopt;
+            return opt.notional * (v->first - v->second) / (2.0 * h);
         };
         if (crr)
         {
@@ -224,19 +283,18 @@ namespace quantModeling
         else
         {
             const Real hS = 0.01 * t.S;
-            const auto [vu, vd] = central(&Terms::S, hS);
-            out.greeks.delta = opt.notional * (vu - vd) / (2.0 * hS);
-            out.greeks.gamma = opt.notional * (vu - 2.0 * v0 + vd) / (hS * hS);
+            if (const auto v = bumped(&Terms::S, hS))
+            {
+                const auto [vu, vd] = *v;
+                out.greeks.delta = opt.notional * (vu - vd) / (2.0 * hS);
+                out.greeks.gamma = opt.notional * (vu - 2.0 * v0 + vd) / (hS * hS);
+            }
         }
-        const Real hv = std::min(0.01, 0.5 * t.sigma);
-        const auto [su, sd] = central(&Terms::sigma, hv);
-        out.greeks.vega = opt.notional * (su - sd) / (2.0 * hv);
-        const Real hr = 1e-3;
-        const auto [ru, rd] = central(&Terms::r, hr);
-        out.greeks.rho = opt.notional * (ru - rd) / (2.0 * hr);
-        const Real hT = std::min(1.0 / 365.0, 0.1 * t.T);
-        const auto [tu, td] = central(&Terms::T, hT);
-        out.greeks.theta = -opt.notional * (tu - td) / (2.0 * hT);
+        out.greeks.vega = slope(&Terms::sigma, std::min(0.01, 0.5 * t.sigma));
+        out.greeks.rho = slope(&Terms::r, 1e-3);
+        out.greeks.theta = slope(&Terms::T, std::min(1.0 / 365.0, 0.1 * t.T));
+        if (out.greeks.theta)
+            out.greeks.theta = -*out.greeks.theta;
 
         res_ = out;
     }

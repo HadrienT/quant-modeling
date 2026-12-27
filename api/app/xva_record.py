@@ -50,12 +50,19 @@ EVENT_TYPE = "xva.valuation"
 #: The version of ISDA SIMM the runs recorded before a request named one were
 #: computed under. A fact about the past: it does not follow the default.
 FIRST_RECORDED_SIMM_VERSION = "2.8+2512"
-#: The scheme an event names: how the state is drawn and, under initial margin,
-#: that each side has its own amount (#824) and that an option's curvature is
-#: scaled at the standard expiries (#825). A record under initial margin without
-#: the suffix comes from an engine that did neither.
+#: The scheme an event names: how the state is drawn, how the exposure is
+#: integrated over the dates (#886: the mean of each period on a grid that
+#: brackets the payments; a record without it counted each period for its last
+#: date) and, under initial margin, that each side has its own amount (#824)
+#: and that an option's curvature is scaled at the standard expiries (#825). A
+#: record under initial margin without the suffix comes from an engine that did
+#: neither. Under wrong-way risk it also names what the hazard is solved for
+#: (#896: the market's CDS, period by period; a record without it averaged the
+#: survival under the measure of the simulation).
 SCHEME = "exact"
+INTEGRAL_SCHEME = "mean exposure of each period"
 MARGIN_SCHEME = "two-sided margin at standard expiries"
+HAZARD_SCHEME = "hazard solved on the CDS of each period"
 
 
 def _market_inputs(response: XvaResponse) -> list[MarketInput]:
@@ -82,8 +89,13 @@ def _result(response: XvaResponse) -> XvaResult:
     )
 
 
-def _scheme(response: XvaResponse) -> str:
-    return SCHEME if response.initial_margin is None else f"{SCHEME}, {MARGIN_SCHEME}"
+def _scheme(req: XvaRequest, response: XvaResponse) -> str:
+    parts = [SCHEME, INTEGRAL_SCHEME]
+    if response.initial_margin is not None:
+        parts.append(MARGIN_SCHEME)
+    if req.wrong_way_risk != 0.0:
+        parts.append(HAZARD_SCHEME)
+    return ", ".join(parts)
 
 
 def payload(
@@ -115,7 +127,7 @@ def payload(
             name="hull_white_exposure",
             n_paths=response.paths,
             seed=response.seed,
-            scheme=_scheme(response),
+            scheme=_scheme(req, response),
             device=response.device,
         ),
         market_inputs=_market_inputs(response),
@@ -156,13 +168,36 @@ class XvaReplayResponse(BaseModel):
 def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
     margin = response.initial_margin
     recorded_scheme = body.get("engine", {}).get("scheme") or ""
+    limits = []
+    if INTEGRAL_SCHEME not in recorded_scheme:
+        limits.append(
+            "This run was recorded by an engine that counted the exposure of each "
+            "period at its last date, on a grid without a date on either side of "
+            "each payment. Where payments are made during the margin period of a "
+            "collateral agreement its CVA was too large (by a quarter on a ten-year "
+            "swap without threshold); without an agreement, about 3 % too small. "
+            "This engine cannot give it back."
+        )
+    if (
+        body.get("request", {}).get("wrong_way_risk")
+        and HAZARD_SCHEME not in recorded_scheme
+    ):
+        limits.append(
+            "This run was recorded by an engine that solved the hazard of the "
+            "wrong-way risk scenario on the plain average of the scenarios, which "
+            "did not reprice the counterparty's CDS. Its CVA was off by about 8 % "
+            "on a ten-year swap at a parameter of 10: too large where the netting "
+            "set gains when rates rise, too small where it gains when they fall, "
+            "and the other way round for a negative parameter. This engine cannot "
+            "give it back."
+        )
     if (
         margin is None
         or MARGIN_SCHEME in recorded_scheme
         or margin.expected_posted == margin.expected
     ):
-        return []
-    return [
+        return limits
+    return limits + [
         "This run was recorded by an engine that took the margin received for the "
         "margin posted as well, and that gave too low a curvature margin to an "
         "option expiring between two of ISDA SIMM's standard expiries. The netting "

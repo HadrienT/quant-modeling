@@ -451,6 +451,12 @@ namespace quantModeling
         {
             if (periods[r].lagged == MarginPeriod::kToday || dim.times[r] > 8.5)
                 continue;
+            // Just after a yearly payment the margin was set before the
+            // floating rate of the year was fixed, on a sensitivity the
+            // regression, which sees the moves after it, no longer has.
+            if (dim.times[r] > 7.5 && dim.times[r] - std::floor(dim.times[r]) > 1e-9 &&
+                dim.times[r] - std::floor(dim.times[r]) < mpor + 1e-9)
+                continue;
             // The margin in place at the reporting date was set at the
             // lagged one.
             Real simm_mean = 0.0;

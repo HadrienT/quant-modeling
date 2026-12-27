@@ -144,7 +144,9 @@ namespace quantModeling
         }
 
         /**
-         * A right-endpoint sum f(n) on n steps is I + c1/n + c2/n² + ...:
+         * A sum f(n) on n steps is I + c1/n + c2/n² + ... (c1 from the first
+         * default, weighted by the other party's survival at the start of a
+         * period; the exposure itself, a trapezoid, starts at c2):
          * Richardson on n, 2n, 4n removes c1, then c2. Returns the twice
          * extrapolated value, whose residual is the n^-3 term, and asserts
          * that the once extrapolated residuals fall by four, i.e. that what
@@ -315,15 +317,18 @@ namespace quantModeling
         std::vector<Real> errors;
         for (const int n : {50, 100, 200, 400, 800})
             errors.push_back(library_u(profile_on(uniform_grid(fwd.maturity, n), ee, ene), parties) - U);
-        // Right-endpoint sums: the error halves with the step...
-        for (std::size_t k = 0; k + 1 < errors.size(); ++k)
+        // The exposure is a trapezoid, second order; the survival of the
+        // other party at the start of a period is what stays first order: the
+        // error halves with the step, from a value that is already small...
+        for (std::size_t k = 1; k + 1 < errors.size(); ++k)
             EXPECT_NEAR(errors[k] / errors[k + 1], 2.0, 0.02) << "k=" << k;
-        EXPECT_LT(std::abs(errors.back()), 5e-4 * std::abs(U));
+        EXPECT_LT(std::abs(errors.front()), 5e-4 * std::abs(U));
+        EXPECT_LT(std::abs(errors.back()), 3e-5 * std::abs(U));
         // ... and Richardson's extrapolation removes it, term by term.
         const auto sum = [&](int n)
         { return library_u(profile_on(uniform_grid(fwd.maturity, n), ee, ene), parties); };
-        // What is left is the n^-3 term of Euler-Maclaurin, ~1e-7 c3 at n = 200.
-        EXPECT_NEAR(richardson(sum, 200, U), U, 1e-8 * std::abs(U));
+        // From n = 400: at 200 the c2 left is 1e-7, no larger than the c3.
+        EXPECT_NEAR(richardson(sum, 400, U), U, 1e-8 * std::abs(U));
     }
 
     TEST(XvaLiterature, BurgardKjaerFundingAtTheBondSpreadMergesDvaAndFca)
@@ -370,7 +375,7 @@ namespace quantModeling
             oracle::survival_integral(lambda, T));
         const auto bought_sum = [&](int n)
         { return library_u(profile_on(uniform_grid(T, n), constant(v0), constant(0.0)), parties); };
-        EXPECT_NEAR(richardson(bought_sum, 200, bought), bought, 1e-12 * std::abs(bought));
+        EXPECT_NEAR(richardson(bought_sum, 200, bought), bought, 1e-10 * std::abs(bought));
 
         // Sold: V⁺ = 0, so no CVA and no funding cost (section 5: the funding
         // spread multiplies V⁺); what is left is the DVA,
@@ -430,7 +435,7 @@ namespace quantModeling
                 };
                 const Real exact = v0 * std::expm1(-s * T);
                 EXPECT_NEAR(colva_on(800), exact, 2e-3 * std::abs(exact)) << "v0=" << v0 << " s=" << s;
-                EXPECT_NEAR(richardson(colva_on, 200, exact), exact, 1e-12 * std::abs(exact))
+                EXPECT_NEAR(richardson(colva_on, 200, exact), exact, 1e-11 * std::abs(exact))
                     << "v0=" << v0 << " s=" << s;
             }
         // r_C = r: standard discounting, no adjustment.

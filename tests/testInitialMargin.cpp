@@ -587,7 +587,9 @@ namespace quantModeling
         Time previous = 0.0;
         for (std::size_t r = 0; r < im.times.size(); ++r)
         {
-            integral += im.discounted_expected[r] * (im.times[r] - previous);
+            integral += (r == 0 ? im.discounted_expected[0]
+                                : 0.5 * (im.discounted_expected[r - 1] + im.discounted_expected[r])) *
+                        (im.times[r] - previous);
             previous = im.times[r];
         }
         const Real cost = mva(im.times, im.discounted_expected, safe, safe, spread);
