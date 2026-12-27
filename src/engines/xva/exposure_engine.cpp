@@ -331,8 +331,9 @@ namespace quantModeling
          * e the value drops by what is paid, so the grid needs a date just
          * before e. Under a CSA the collateral still reflects the value
          * before the payment until e + MPoR (Andersen, Pykhtin & Sokol
-         * 2017): the exposure is another one on [e, e + MPoR), so the grid
-         * needs the last day of that period and its end too.
+         * 2017): the exposure is another one on [e, e + MPoR), and the
+         * initial margin set before the payment stands until e + MPoR
+         * included. The grid needs a date on either side of that end too.
          *
          * A date of the grid closer than a day to the one wanted, on the same
          * side of the jump, does its work: trades with daily events do not
@@ -360,8 +361,8 @@ namespace quantModeling
                 if (mpor <= kTimeEps)
                     continue;
                 before(e + mpor);
-                if (e + mpor < horizon && !covered(e + mpor - 2.0 * kTimeEps, e + mpor + day))
-                    added.push_back(e + mpor);
+                if (e + mpor + 0.5 * day < horizon && !covered(e + mpor, e + mpor + day))
+                    added.push_back(e + mpor + 0.5 * day);
             }
             merge_dates(grid, std::move(added));
         }

@@ -2756,14 +2756,16 @@ large. Without one it is the value after the payment, not the one held over the
 quarter: about 3 % too small.
 
 - **Dates.** For each event $e$ the grid has $e - 1$ day; with a margin period of
-  risk, also $e + MPoR - 1$ day and $e + MPoR$. A date already there within the
-  day, on the same side of the jump, does: a trade with daily events keeps its
-  grid. The lagged dates $t - MPoR$ are added after.
+  risk, also $e + MPoR - 1$ day and $e + MPoR + \frac12$ day: the exposure falls
+  back at $e + MPoR$, the initial margin just after it. A date already there
+  within the day, on the same side of the jump, does: a trade with daily events
+  keeps its grid. The lagged dates $t - MPoR$ are added after. For the ten-year
+  swap, 70 dates in place of 60 without a CSA, 90 in place of 62 with one.
 - **Integrals.** A period counts for the mean of its two ends (§7.1's second
   variant); the first one, whose start is today and not in a profile, for its
   end. This holds for CVA, DVA, FCA, FBA, ColVA, MVA, KVA, the EPE and the
   wrong-way sums, on the CPU, on the card and in the adjoint. A spike between
-  $e$ and $e + MPoR$ then weighs exactly $MPoR$.
+  $e$ and $e + MPoR$ then weighs $MPoR$ to within half a day.
 - **Not changed.** The Effective EPE and the capital read off it keep the
   regulatory sum (CRE53.13), and the first-to-default factor stays at the start
   of a period: the bilateral CVA and the DVA keep a first-order error, +0.14 %

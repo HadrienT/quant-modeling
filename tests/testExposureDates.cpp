@@ -199,7 +199,7 @@ namespace quantModeling
             }
             // Under a CSA the exposure jumps back when the margin has caught up.
             EXPECT_TRUE(on_grid(margined, e + kTenDays - day)) << e;
-            EXPECT_TRUE(on_grid(margined, e + kTenDays)) << e;
+            EXPECT_TRUE(on_grid(margined, e + kTenDays + 0.5 * day)) << e;
         }
         EXPECT_EQ(margined.back(), 10.0);
     }

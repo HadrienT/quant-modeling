@@ -168,9 +168,10 @@ def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
         limits.append(
             "This run was recorded by an engine that counted the exposure of each "
             "period at its last date, on a grid without a date on either side of "
-            "each payment: its CVA was too large under a collateral agreement (by a "
-            "quarter on a ten-year swap without threshold) and about 3 % too small "
-            "without one. This engine cannot give it back."
+            "each payment. Where payments are made during the margin period of a "
+            "collateral agreement its CVA was too large (by a quarter on a ten-year "
+            "swap without threshold); without an agreement, about 3 % too small. "
+            "This engine cannot give it back."
         )
     if (
         margin is None
