@@ -124,6 +124,32 @@ namespace quantModeling
                                        ", but the model simulates " + std::to_string(n_assets) + " asset(s)");
     }
 
+    /**
+     * @brief A path given everything it draws but y, the terminal value of
+     *        W_perp / sqrt(T): over step k, with L_k the volatility's part
+     *        that reads the spot at the step's start,
+     *
+     *   ln S += drift_k - L_k^2 half_var_k
+     *           + L_k (shock_k + perp_k (base_k + y direction_k)).
+     *
+     * The model fills it (ISimulationModel::set_log_spot_line) and alone
+     * reads the coefficients, as T and as their values.
+     */
+    template <class T>
+    struct LogSpotLine
+    {
+        template <class N>
+        struct Step
+        {
+            N half_var, shock, perp;
+            N covariance; ///< what else L_k reads of the frozen path (SLV: the step's spot-variance covariance)
+        };
+        std::vector<Step<T>> steps;
+        std::vector<Step<double>> values;
+        std::vector<double> base; ///< W_perp's draws less their terminal value's share
+        double y = 0.0;           ///< the draws' own
+    };
+
     template <class T = Real>
     struct ISimulationModel
     {
@@ -230,6 +256,38 @@ namespace quantModeling
                                      std::span<T> /*slope*/, double & /*y*/) const
         {
             throw InvalidInput("affine_log_spot: this model's log-spot is not affine in a Brownian motion of its own");
+        }
+
+        /**
+         * @brief Preintegration where the volatility reads the spot
+         *        (engines/mc/line_preintegration.hpp, issue #747): get ready
+         *        to run the path along W_perp, the part of the spot's
+         *        Brownian motion independent of the variance's.
+         *
+         * After every init() (on the tape before the mark, under AAD). False
+         * when the model does not provide it, the default.
+         */
+        virtual bool prepare_log_spot_line() { return false; }
+
+        /// One path of `gaussians` with y = W_perp(T) / sqrt(T) left free:
+        /// all it draws but y, in `line` (line.y: the draws' own value). The
+        /// law of generate_path()'s path, as affine_log_spot().
+        virtual void set_log_spot_line(std::span<const double> /*gaussians*/, LogSpotLine<T> & /*line*/) const
+        {
+            throw InvalidInput("set_log_spot_line: this model does not provide it");
+        }
+
+        /// The spots at the first spot.size() events on the line's path at y.
+        virtual void spots_on_line(const LogSpotLine<T> & /*line*/, const T & /*y*/, std::span<T> /*spot*/) const
+        {
+            throw InvalidInput("spots_on_line: this model does not provide it");
+        }
+
+        /// The same path in plain doubles: ln S and d ln S / dy.
+        virtual void log_spot_on_line(const LogSpotLine<T> & /*line*/, double /*y*/, std::span<double> /*log_spot*/,
+                                      std::span<double> /*slope*/) const
+        {
+            throw InvalidInput("log_spot_on_line: this model does not provide it");
         }
 
         /// Whether the model simulates the product's dates exactly, with no

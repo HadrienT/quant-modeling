@@ -14,7 +14,9 @@
 //           delta against a bump of the smoothed price
 //   gamma   the +-1 % bump of each delta
 //   library the library's own runs of the same products (simulate,
-//           simulate_aad on the smoothed thresholds), values and times
+//           simulate_aad on the smoothed thresholds), values and times; with
+//           reps <= 16, that many seeds of the adjoint, the smoothed
+//           thresholds against ScriptSettings::preintegration
 //   tune    nodes and root tolerance
 // keys: paths [4096] (points a replicate) reps [64] seed [1] tol [1e-6]
 // nodes [4] audit [1] particles [50000] cache [file of the leverage] only [one
@@ -107,6 +109,7 @@ namespace
     {
         const ValuationContext ctx{Date::from_iso(kStart)};
         ScriptSettings s;
+        s.preintegration = eps == 0;
         std::string text = p.today;
         if (eps > 0)
         {
@@ -818,6 +821,55 @@ namespace
             std::printf("%-11s simulate, today, %-5s     price %10.5f +- %8.5f   %7.1f us a path\n", p.name.c_str(), qe ? "QE" : "Euler",
                         r.values[0], r.std_errors[0], seconds(t0) * 1e6 / 65536);
         }
+        for (const bool gamma : {false, true})
+        {
+            // The library's adjoint, the site's width against the
+            // preintegration (ScriptSettings::preintegration), on the seeds
+            // seed .. seed + reps - 1; gamma by the adjoint bumped +-1 %.
+            if (integer("reps") > 16)
+                break;
+            std::vector<double> widths = p.eps;
+            widths.push_back(0.0);
+            std::vector<std::vector<double>> value(widths.size());
+            std::vector<double> var(widths.size(), 0.0), us(widths.size(), 0.0);
+            std::string note;
+            for (int k = 0; k < integer("reps"); ++k)
+                for (std::size_t j = 0; j < widths.size(); ++j)
+                {
+                    const ScriptedProduct<Number> s = script<Number>(p, widths[j] * s0);
+                    const auto t0 = std::chrono::steady_clock::now();
+                    std::vector<std::vector<Real>> batches[2];
+                    const std::vector<double> at = gamma ? std::vector<double>{1.01, 0.99} : std::vector<double>{1.0};
+                    for (std::size_t i = 0; i < at.size(); ++i)
+                    {
+                        SLVSimModel<Number> model = mn;
+                        *model.parameters()[0] = Number(s0 * at[i]);
+                        note = simulate_aad(s, model, 65536, static_cast<std::uint64_t>(integer("seed") + k), first_aad_payoff,
+                                            RngKind::Philox, SamplerKind::Sobol, &batches[i])
+                                   .diagnostics;
+                    }
+                    us[j] += seconds(t0) * 1e6 / 65536 / integer("reps");
+                    const Stat d = stat(batches[0].size(), [&](std::size_t b)
+                                        { return gamma ? (batches[0][b][0] - batches[1][b][0]) / 0.02 * 1e-4 * s0
+                                                       : 0.01 * s0 * batches[0][b][0]; });
+                    value[j].push_back(d.mean), var[j] += d.se * d.se / integer("reps");
+                }
+            for (std::size_t j = 0; j < widths.size(); ++j)
+            {
+                const std::size_t n = value[j].size(), ref = widths.size() - 1;
+                const Stat v = stat(n, [&](std::size_t i)
+                                    { return value[j][i]; }),
+                           gap = stat(n, [&](std::size_t i)
+                                      { return value[j][i] - value[ref][i]; });
+                std::printf("%-11s %s %-14s %10.5f +- %8.5f  a run's error %8.5f  gap %9.5f +- %8.5f  %7.1f us a path  var gain %8.1f  "
+                            "var*time %8.1f\n",
+                            p.name.c_str(), gamma ? "gamma" : "delta", widths[j] > 0 ? ("width " + number(widths[j]).substr(0, 5)).c_str() : "preintegrated",
+                            v.mean, v.se, std::sqrt(var[j]), gap.mean, gap.se, us[j], var[0] / var[j], var[0] * us[0] / (var[j] * us[j]));
+            }
+            std::printf("            [%s]\n", note.c_str());
+        }
+        if (integer("reps") <= 16)
+            return;
         for (const double w : p.eps)
         {
             SLVSimModel<Number> model = mn;
