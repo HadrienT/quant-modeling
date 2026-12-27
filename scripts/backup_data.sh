@@ -7,7 +7,7 @@
 # Installed as a systemd timer (deploy/RUNBOOK.md §5). Safe beside the live site:
 # scripts/backup_volume.py says how the databases are copied. The archive appears
 # under its name only once whole and readable, so a failed run never replaces nor
-# prunes a good one. It holds password hashes: only its owner can read it.
+# prunes a good one: when every run fails, the old archives stay. It holds password hashes: only its owner can read it.
 # Restore with scripts/restore_data.sh, and test it: a backup never restored is
 # not a backup.
 set -euo pipefail
@@ -48,4 +48,6 @@ mv "$partial" "$file"
 # An hour of slack: the timer does not start at the same second every night.
 find "$DEST" -maxdepth 1 -name 'qm_data-*.tgz' \
   -mmin "+$((KEEP_DAYS * 1440 - 60))" -delete
+# Left by a run that was killed, on another day.
+find "$DEST" -maxdepth 1 -name 'qm_data-*.tgz.partial' -mmin +1440 -delete
 echo "✓ $VOLUME → $file ($(du -h "$file" | cut -f1))"

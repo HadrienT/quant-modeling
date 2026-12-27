@@ -3,6 +3,7 @@
 # Install:
 #   sudo cp deploy/quant-modeling-backup.service deploy/quant-modeling-backup.timer /etc/systemd/system/
 #   sudo systemctl daemon-reload
+#   sudo systemctl start quant-modeling-backup.service   # a first good one
 #   sudo systemctl enable --now quant-modeling-backup.timer
 #
 # Writes to /var/backups/quant-modeling by default. Override with an OFF-machine

@@ -381,7 +381,7 @@ sudo ls -lh /var/backups/quant-modeling             # one qm_data-*.tgz
 ```
 
 (Paste one block at a time: `sudo` reads the terminal and swallows the commands
-pasted after it.) If a step fails: `journalctl -u quant-modeling-backup.service -n 30`.
+pasted after it.) If a step fails: `sudo journalctl -u quant-modeling-backup.service -n 30`.
 To undo: `sudo systemctl disable --now quant-modeling-backup.timer`.
 
 The archives go to `/var/backups/quant-modeling`, readable by root only since
@@ -393,6 +393,9 @@ NAS, USB disk, rclone target):
 echo 'BACKUP_DEST=/mnt/nas/quant' | sudo tee /etc/quant-modeling-backup.conf
 sudo systemctl start quant-modeling-backup.service     # try it now
 ```
+
+Only the current destination is pruned: after such a change, move or delete the
+archives of the former one, which hold accounts since deleted.
 
 ### Restoring: to be tested once installed
 
@@ -408,7 +411,8 @@ It lists the files (`users/`, `portfolios/`, `backtest/`). Then
 
 After an incident, the same command without `--into scratch` replaces the live
 volume (it asks for confirmation). Accounts deleted since that backup come back:
-delete them again.
+delete them again. The trial ledger is then behind the rows already stated to
+the audit trail, and quant-platform reports it (§9.3).
 
 ---
 

@@ -8,7 +8,8 @@ a database over three files, and `tar` reads them at different moments. Each
 database is therefore copied with SQLite's online backup API, which reads one
 consistent state and holds up no writer, and the copy is checked before it goes
 in. The JSON stores are replaced whole on every write (`api/app/storage.py`):
-they are read as they are.
+each is opened once, and read to the end of the version opened. An account
+deleted meanwhile is not an error.
 """
 
 from __future__ import annotations
@@ -49,6 +50,13 @@ def _add_database(tar: tarfile.TarFile, path: Path, name: str) -> None:
             tar.addfile(member, content)
 
 
+def _add_file(tar: tarfile.TarFile, path: Path, name: str) -> None:
+    """Size and content from one open file: `tar.add` takes them in two steps,
+    and a store replaced in between was cut to its former size."""
+    with path.open("rb") as content:
+        tar.addfile(tar.gettarinfo(fileobj=content, arcname=name), content)
+
+
 def write_archive(root: Path, out: BinaryIO) -> int:
     """Archives `root` and returns the number of files written."""
     files: list[Path] = []
@@ -56,13 +64,20 @@ def write_archive(root: Path, out: BinaryIO) -> int:
     with tarfile.open(fileobj=out, mode="w|gz") as tar:
 
         def unreadable(error: OSError) -> None:
-            raise error  # os.walk would skip the directory in silence
+            # os.walk would skip the directory in silence. One that is gone went
+            # with its last file (`storage.delete`); the root cannot.
+            gone = isinstance(error, FileNotFoundError)
+            if not gone or Path(error.filename) == root:
+                raise error
 
         for folder, subfolders, names in os.walk(root, onerror=unreadable):
             here = Path(folder)
             if here == root:
                 subfolders[:] = [d for d in subfolders if d not in LEFT_OUT]
-            tar.add(here, f"./{here.relative_to(root)}", recursive=False)
+            try:
+                tar.add(here, f"./{here.relative_to(root)}", recursive=False)
+            except FileNotFoundError:
+                continue
             for name in names:
                 if name.endswith(DATABASE):
                     databases.append(here / name)
@@ -73,8 +88,8 @@ def write_archive(root: Path, out: BinaryIO) -> int:
         # must not be ahead of the ledger it is restored with.
         for path in files:
             try:
-                tar.add(path, f"./{path.relative_to(root)}")
-            except FileNotFoundError:  # an account deleted meanwhile
+                _add_file(tar, path, f"./{path.relative_to(root)}")
+            except FileNotFoundError:
                 continue
             written += 1
         for path in databases:
