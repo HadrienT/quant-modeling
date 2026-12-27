@@ -163,36 +163,44 @@ namespace quantModeling
 
         /// The trades' contributions on the CPU, from the cube: the
         /// reference the device's reduction is tested against (lot G1).
-        /// `netted` is the netting set; `positive(trades, netted)` the
-        /// positive per-path sums of a subset netted alone (the CVA
-        /// weights', or the wrong-way ones with the subset's own hazard and
-        /// its calibration's noise).
+        /// `netted` is the netting set; `positive(paths, trades, netted)`
+        /// the positive per-path sums of a subset of `paths` netted alone
+        /// (the CVA weights', or the wrong-way ones with the subset's own
+        /// hazard and its calibration's noise).
         template <class Positive>
         std::vector<TradeContribution> cpu_contributions(const ExposurePaths &cube, const NettingSetRequest &request,
                                                          const std::vector<std::size_t> &set,
                                                          const ExposurePaths &netted, const std::vector<Real> &a,
                                                          const Positive &positive)
         {
-            const auto net = [&](const std::vector<std::size_t> &trades)
+            const auto net = [&](const ExposurePaths &paths, const std::vector<std::size_t> &trades)
             {
-                return request.csa ? collateralise(cube, *request.csa, trades, request.collateral)
-                                   : summed(cube, trades);
+                return request.csa ? collateralise(paths, *request.csa, trades, request.collateral)
+                                   : summed(paths, trades);
             };
-            const PathSums all = positive(set, netted);
+            const PathSums all = positive(cube, set, netted);
             std::vector<TradeContribution> out;
             for (std::size_t j = 0; j < set.size(); ++j)
             {
                 TradeContribution c;
                 c.trade = set[j];
-                const Estimate alone = mean_of(positive({set[j]}, net({set[j]})));
+                const Estimate alone = mean_of(positive(cube, {set[j]}, net(cube, {set[j]})));
                 c.standalone_cva = alone.value;
                 c.standalone_cva_error = alone.error;
                 std::vector<std::size_t> others = set;
                 others.erase(others.begin() + static_cast<std::ptrdiff_t>(j));
                 PathSums increment = all;
-                if (!others.empty())
+                // Without its only trade the set keeps its CSA: an independent
+                // amount the bank posted is an exposure the trade did not
+                // bring (#903).
+                const bool empty = others.empty();
+                if (!empty || (request.csa && request.csa->independent_amount < 0.0))
                 {
-                    const PathSums without = positive(others, net(others));
+                    const ExposurePaths nothing = empty ? without_trades(cube) : ExposurePaths{};
+                    const ExposurePaths &paths = empty ? nothing : cube;
+                    if (empty)
+                        others = {0};
+                    const PathSums without = positive(paths, others, net(paths, others));
                     for (std::size_t p = 0; p < increment.x.size(); ++p)
                         increment.x[p] -= without.x[p];
                     for (std::size_t p = 0; p < increment.noise.size(); ++p)
@@ -1807,9 +1815,10 @@ namespace quantModeling
             {
                 result.contributions = cpu_contributions(
                     cube, request, set, netted, on_positive,
-                    [&](const std::vector<std::size_t> &trades, const ExposurePaths &subset)
+                    [&](const ExposurePaths &paths, const std::vector<std::size_t> &trades,
+                        const ExposurePaths &subset)
                     {
-                        const PathwiseSurvival own = wrong_way_survival(cube, trades, ww.counterparty, ww.b);
+                        const PathwiseSurvival own = wrong_way_survival(paths, trades, ww.counterparty, ww.b);
                         PathSums s;
                         s.x = wrong_way_sums(subset, own, on_wrong_way_positive, on_wrong_way_negative).first;
                         if (noisy)
@@ -1823,7 +1832,7 @@ namespace quantModeling
         else if (request.contributions)
             result.contributions =
                 cpu_contributions(cube, request, set, netted, on_positive,
-                                  [&](const std::vector<std::size_t> &, const ExposurePaths &subset)
+                                  [&](const ExposurePaths &, const std::vector<std::size_t> &, const ExposurePaths &subset)
                                   { return PathSums{positive_sums(subset, on_positive), {}}; });
         return result;
     }
