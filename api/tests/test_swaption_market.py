@@ -88,11 +88,14 @@ def trade(
     payer: bool = True,
     notional: float = 50e6,
     platform: str = "BILT",
+    leg: bool = False,
     premium_factor: float = 1.0,
     strike_in_percent: bool = False,
     day: date = DAY,
 ) -> SwaptionTrade:
-    """A swaption traded on `day` at `vol`, struck `offset` above the forward."""
+    """A swaption traded on `day` at `vol`, struck `offset` above the forward:
+    a straddle reported as one product, or with `leg` a payer or a receiver
+    on its own."""
     expiry = day + timedelta(days=round(expiry_years * 365.25))
     maturity = expiry + timedelta(days=round(tenor * 365.25))
     exact = (expiry - day).days / 365.25
@@ -101,14 +104,17 @@ def trade(
     # Paid at expiry (a forward premium): today's value over the discount.
     premium = (
         notional
-        * _bachelier(payer, forward, strike, exact, vol, annuity)
+        * sum(
+            _bachelier(side, forward, strike, exact, vol, annuity)
+            for side in ((payer,) if leg else (True, False))
+        )
         / swaption_market._Curve(CURVE).discount(exact)
         * premium_factor
     )
     return SwaptionTrade(
         day,
         day,
-        "call" if payer else "put",
+        ("call" if payer else "put") if leg else "other",
         expiry,
         maturity,
         strike * 100.0 if strike_in_percent else strike,
@@ -168,6 +174,7 @@ def test_a_platform_straddle_counts_for_half_its_premium():
                     payer=True,
                     notional=notional,
                     platform=platform,
+                    leg=True,
                     premium_factor=factor,
                 )
             )
@@ -178,6 +185,7 @@ def test_a_platform_straddle_counts_for_half_its_premium():
                     payer=False,
                     notional=notional,
                     platform=platform,
+                    leg=True,
                     premium_factor=factor,
                 )
             )
@@ -188,33 +196,28 @@ def test_a_platform_straddle_counts_for_half_its_premium():
         on_platform.normal_vol == pytest.approx(VOL, rel=1e-6)
         and on_platform.trades == 6
     )
-    # Bilateral: each leg carries its own premium and is read as is.
-    (bilateral,) = grid(straddle("BILT", 1.0)).points
-    assert bilateral.normal_vol == pytest.approx(VOL, rel=1e-6)
-    # A single leg on a platform is not a straddle: nothing is halved.
-    (single,) = grid(
-        [trade(1.0, 10, platform="ISWV", notional=n) for n in (50e6, 75e6, 100e6)]
-    ).points
-    assert single.normal_vol == pytest.approx(VOL, rel=1e-6)
+    # Bilateral, a leg carries its own premium or both legs', and so does a
+    # leg without the other on a platform: nothing is read off them.
+    for legs in (
+        straddle("BILT", 1.0),
+        straddle("BILT", 2.0),
+        straddle("ISWV", 1.0)[::2],
+    ):
+        g = grid(legs)
+        assert g.points == [] and g.rejected == {
+            swaption_market.UNKNOWN_PREMIUM: len(legs)
+        }
 
 
 def test_a_straddle_reported_as_one_product_counts_for_half_its_premium():
     # One row whose type is neither a call nor a put: the holder chooses at
     # expiry, and the premium is that of a payer and a receiver.
-    def chooser(factor: float):
-        rows = [
-            trade(1.0, 10, notional=n, premium_factor=factor)
-            for n in (50e6, 75e6, 100e6)
-        ]
-        return [replace(t, option_type="other") for t in rows]
-
-    (point,) = grid(chooser(2.0)).points
+    rows = [trade(1.0, 10, notional=n) for n in (50e6, 75e6, 100e6)]
+    assert {t.option_type for t in rows} == {"other"}
+    (point,) = grid(rows).points
     assert point.normal_vol == pytest.approx(VOL, rel=1e-6) and point.trades == 3
-    # The same premium on a call is twice the vol: it is the type that says so.
-    (as_calls,) = grid(
-        [trade(1.0, 10, notional=n, premium_factor=2.0) for n in (50e6, 75e6, 100e6)]
-    ).points
-    assert as_calls.normal_vol == pytest.approx(2.0 * VOL, rel=1e-6)
+    # The same premium on a call says nothing: it is the type that does.
+    assert grid([replace(t, option_type="call") for t in rows]).points == []
 
 
 def test_trades_that_are_not_an_at_the_money_price_are_counted_not_used():
@@ -415,25 +418,92 @@ def test_an_unreachable_store_is_a_503(monkeypatch):
     )
 
 
-def test_the_quartiles_rest_on_the_trades_whose_convention_is_known():
-    # Issue #193: a bilateral trade may report both legs' premium. Platform
-    # singles at 100 to 110 bp, bilateral trades at twice that: the median
-    # is every trade's, the quartiles the platform trades' only.
-    platform = [
-        trade(1.0, 10, vol=v, platform="ISWV", notional=n)
-        for v, n in ((0.0100, 25e6), (0.0105, 50e6), (0.0110, 75e6))
+def test_a_bucket_where_doubled_premiums_are_the_majority():
+    """Issue #887: 3Y into 1Y on 2026-12-24. Four bilateral legs carrying the
+    premium of both legs, a straddle reported as one product and a platform
+    straddle: the median of the seven was 215.9 bp, twice the level around."""
+    doubled = [
+        trade(3.0, 1, vol=0.0111, payer=p, leg=True, notional=250e6, premium_factor=2.0)
+        for p in (True, False, True, False)
     ]
-    doubled = [trade(1.0, 10, vol=0.0210, notional=n) for n in (30e6, 40e6)]
-    (point,) = grid(platform + doubled).points
-    assert point.trades == 5 and point.quartile_trades == 3
-    assert point.quartiles_known
-    assert point.normal_vol == pytest.approx(0.0110, rel=1e-6)  # median of all five
-    assert point.low == pytest.approx(0.01025, rel=1e-6)
-    assert point.high == pytest.approx(0.01075, rel=1e-6)  # not pulled to 210 bp
+    known = [trade(3.0, 1, vol=0.0109, notional=430e6)] + [
+        trade(
+            3.0,
+            1,
+            vol=0.0111,
+            payer=p,
+            leg=True,
+            platform="ISWV",
+            notional=200e6,
+            premium_factor=2.0,
+        )
+        for p in (True, False)
+    ]
+    g = grid(doubled + known)
+    (point,) = g.points
+    assert point.normal_vol == pytest.approx(0.0111, rel=1e-6)
+    assert point.trades == 3 and point.high == pytest.approx(0.0111, rel=1e-6)
+    assert g.rejected == {swaption_market.UNKNOWN_PREMIUM: 4}
 
 
-def test_with_too_few_known_trades_the_quartiles_fall_back_on_all():
-    trades = [trade(1.0, 10, vol=v) for v in (0.0100, 0.0105, 0.0110)]  # bilateral
-    trades.append(trade(1.0, 10, vol=0.0105, platform="ISWV"))
-    (point,) = grid(trades).points
-    assert not point.quartiles_known and point.quartile_trades == 4
+def test_one_bad_point_no_longer_moves_the_model():
+    """The same bucket among the others: Hull-White is fitted to the level of
+    the trades that say what their premium is."""
+
+    def surface(e: float, n: int) -> float:
+        return 0.0125 - 0.0002 * n - 0.0002 * e
+
+    buckets = [(e, n) for e in (0.5, 1.0, 2.0, 5.0) for n in (2, 5, 10)] + [(3.0, 1)]
+    good = [trade(e, n, vol=surface(e, n)) for e, n in buckets for _ in range(3)]
+    doubled = [
+        trade(3.0, 1, vol=surface(3.0, 1), leg=True, premium_factor=2.0)
+        for _ in range(4)
+    ]
+    curve = qm.bootstrap_ois_curve([], [(float(t), r) for t, r in PAR.items()])
+    times, dfs = curve["times"], curve["discount_factors"]
+
+    def sigma(trades: List[SwaptionTrade]) -> float:
+        vols = [(p.expiry, float(p.tenor), p.normal_vol) for p in grid(trades).points]
+        assert len(vols) == len(buckets)
+        fit = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
+        assert fit["rmse_bp"] < 10.0
+        return fit["sigma"]
+
+    assert sigma(good + doubled) == pytest.approx(sigma(good), rel=1e-12)
+
+
+def test_the_page_says_how_many_trades_were_left_out(store):
+    store["trades"] += [trade(1.0, 10, leg=True, premium_factor=2.0)] * 9
+    body = client.get("/api/rates/quotes/usd-sofr").json()
+    assert body["trades"]["rejected"] == [
+        {"reason": swaption_market.UNKNOWN_PREMIUM, "trades": 9}
+    ]
+    said = " ".join(text for part in body["methodology"] for text in part["paragraphs"])
+    assert "those trades are left out" in said
+
+
+def test_a_one_product_straddle_on_a_platform_is_not_read():
+    """EUR, December 2026: on an interdealer platform the row carries one
+    leg's premium 38 times out of 41, and halving it gave 35 bp."""
+    rows = [trade(0.5, 10, platform="IOIR", premium_factor=0.5) for _ in range(4)]
+    g = grid(rows)
+    assert g.points == [] and g.rejected == {swaption_market.UNKNOWN_PREMIUM: 4}
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0])
+def test_a_point_off_by_a_factor_of_two_is_left_out(factor):
+    good = [
+        trade(e, n, vol=v)
+        for (e, n), v in {
+            (1.0, 1): 0.0125,  # the span of the USD points of 2026-12-24
+            (1.0, 10): 0.0094,
+            (2.0, 10): 0.0093,
+            (10.0, 10): 0.0088,
+        }.items()
+        for _ in range(3)
+    ]
+    off = [trade(3.0, 10, vol=0.0092, premium_factor=factor) for _ in range(3)]
+    g = grid(good + off)
+    assert len(g.points) == 4 and g.trades_used == 12
+    assert all((p.expiry, p.tenor) != (3.0, 10) for p in g.points)
+    assert g.rejected == {swaption_market.OFF_LEVEL: 3}
