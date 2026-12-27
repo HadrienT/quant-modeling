@@ -480,3 +480,30 @@ def test_the_page_says_how_many_trades_were_left_out(store):
     ]
     said = " ".join(text for part in body["methodology"] for text in part["paragraphs"])
     assert "those trades are left out" in said
+
+
+def test_a_one_product_straddle_on_a_platform_is_not_read():
+    """EUR, December 2026: on an interdealer platform the row carries one
+    leg's premium 38 times out of 41, and halving it gave 35 bp."""
+    rows = [trade(0.5, 10, platform="IOIR", premium_factor=0.5) for _ in range(4)]
+    g = grid(rows)
+    assert g.points == [] and g.rejected == {swaption_market.UNKNOWN_PREMIUM: 4}
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0])
+def test_a_point_off_by_a_factor_of_two_is_left_out(factor):
+    good = [
+        trade(e, n, vol=v)
+        for (e, n), v in {
+            (1.0, 1): 0.0125,  # the span of the USD points of 2026-12-24
+            (1.0, 10): 0.0094,
+            (2.0, 10): 0.0093,
+            (10.0, 10): 0.0088,
+        }.items()
+        for _ in range(3)
+    ]
+    off = [trade(3.0, 10, vol=0.0092, premium_factor=factor) for _ in range(3)]
+    g = grid(good + off)
+    assert len(g.points) == 4 and g.trades_used == 12
+    assert all((p.expiry, p.tenor) != (3.0, 10) for p in g.points)
+    assert g.rejected == {swaption_market.OFF_LEVEL: 3}

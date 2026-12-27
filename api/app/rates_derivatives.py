@@ -729,10 +729,12 @@ def quotes_methodology(set_id: str) -> List[MethodologySection]:
                     "most premiums sit at that level, a few at the level of a "
                     "premium paid up front. A straddle traded on a platform carries "
                     "the premium of both legs on each leg and counts for half, as does a "
-                    "straddle reported as one trade. The premium of a call or a put on "
-                    "its own, bilateral above all, may be one leg's or both legs', and "
-                    "nothing in the files says which: those trades are left out, and so "
-                    "is a point with fewer than three others. These "
+                    "bilateral straddle reported as one trade. The premium of a call or "
+                    "a put on its own, or of a straddle reported as one trade on a "
+                    "platform, may be one leg's or both legs', and nothing in the files "
+                    "says which: those trades are left out, and so is a point with fewer "
+                    "than three others, or one at half or twice the level of the other "
+                    "points. These "
                     "are medians of a handful of trades, not a dealer's surface: read the "
                     "trade counts.",
                 ],

@@ -579,6 +579,10 @@
 						"trades": 428
 					},
 					{
+						"reason": "the premium may be one leg's or a whole straddle's",
+						"trades": 74
+					},
+					{
 						"reason": "no swap curve that day",
 						"trades": 4
 					},
