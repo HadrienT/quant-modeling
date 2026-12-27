@@ -596,6 +596,7 @@ namespace quantModeling
             r.trades = {0, 2, 3, 1};
             DimSettings dim;
             dim.im_today = 4e5;
+            dim.im_today_posted = 2.5e5; // each side its own (#824)
             r.margin_model =
                 engine.fit_initial_margin(settings(paths, ComputeDevice::Cpu), *r.csa, r.trades, dim, 3000);
             r.margin_weights = [&](const std::vector<Time> &times, std::vector<Real> &on_margin)
@@ -627,8 +628,15 @@ namespace quantModeling
                 EXPECT_NEAR(gpu.expected_initial_margin[i], cpu.expected_initial_margin[i],
                             rel * cpu.expected_initial_margin[i])
                     << "date " << i;
+                EXPECT_NEAR(gpu.expected_initial_margin_posted[i], cpu.expected_initial_margin_posted[i],
+                            rel * cpu.expected_initial_margin_posted[i])
+                    << "date " << i;
+                EXPECT_LT(cpu.expected_initial_margin_posted[i], 0.7 * cpu.expected_initial_margin[i]);
             }
             EXPECT_EQ(gpu.initial_margin_today, cpu.initial_margin_today);
+            EXPECT_EQ(gpu.initial_margin_posted_today, cpu.initial_margin_posted_today);
+            EXPECT_NEAR(gpu.weighted_negative.value, cpu.weighted_negative.value,
+                        rel * std::abs(cpu.weighted_negative.value));
             const Real mva = std::abs(cpu.weighted_margin.value);
             EXPECT_NEAR(gpu.weighted_margin.value, cpu.weighted_margin.value, rel * mva);
             EXPECT_NEAR(gpu.weighted_margin.error, cpu.weighted_margin.error, rel * mva);
@@ -694,8 +702,19 @@ namespace quantModeling
                 if (c > 0)
                     r.capital->inputs.margin = book::agreement(csa());
                 if (c == 2)
-                    r.margin_model =
-                        engine.fit_initial_margin(settings(paths, ComputeDevice::Cpu), *r.csa, r.trades, {}, 3000);
+                {
+                    // Two sides: the capital reads the margin received, here
+                    // the regression's own.
+                    const auto fitted = [&](const DimSettings &sides)
+                    {
+                        return engine.fit_initial_margin(settings(paths, ComputeDevice::Cpu), *r.csa, r.trades, sides,
+                                                         3000);
+                    };
+                    DimSettings sides;
+                    sides.im_today = fitted({}).today();
+                    sides.im_today_posted = 0.6 * *sides.im_today;
+                    r.margin_model = fitted(sides);
+                }
                 if (c == 3)
                 {
                     r.contributions = true;
@@ -867,7 +886,10 @@ namespace quantModeling
         const ExposurePaths card = engine.simulate(s);
         ASSERT_EQ(card.device, "gpu");
         EXPECT_EQ(card.simm_today.total(), cpu.simm_today.total());
+        EXPECT_EQ(card.simm_today_posted.total(), cpu.simm_today_posted.total());
         ASSERT_EQ(card.simm.size(), cpu.simm.size());
+        ASSERT_EQ(card.simm_posted.size(), cpu.simm.size());
+        EXPECT_NE(cpu.simm_posted, cpu.simm);
         // SIMM is made of risks, so the risks' tolerance: an option's vega is
         // taken to the volatility its time value implies, which multiplies by
         // 1 + d² the rounding of a price that is a sum of bonds of the size of
@@ -883,6 +905,7 @@ namespace quantModeling
             EXPECT_LE(worst, rel * largest) << book;
         };
         expect_same("swaps and swaptions", card.simm, cpu.simm, test_support::kCpuGpuRiskRel);
+        expect_same("the same, posted", card.simm_posted, cpu.simm_posted, test_support::kCpuGpuRiskRel);
         HullWhiteExposureEngine linear(m);
         linear.add(book::swap(m, 0.0, 10.0, true));
         linear.add(book::swap(m, 1.0, 6.0, false, 0.004), 2.0);
@@ -890,6 +913,8 @@ namespace quantModeling
         const ExposurePaths linear_card = linear.simulate(swaps);
         swaps.device = ComputeDevice::Cpu;
         expect_same("swaps", linear_card.simm, linear.simulate(swaps).simm, test_support::kCpuGpuPriceRel);
+        // Without options the two sides are one amount.
+        EXPECT_EQ(linear_card.simm_posted, linear_card.simm);
 
         // Another version of the methodology is another table (WP 38).
         ExposureSimulationSettings newer = s;
@@ -906,9 +931,13 @@ namespace quantModeling
         EXPECT_EQ(engine.simulate(without).trade_values, card.trade_values);
 
         s.gpu_blocks_per_launch = 1;
-        EXPECT_EQ(engine.simulate(s).simm, card.simm);
+        const ExposurePaths launches = engine.simulate(s);
+        EXPECT_EQ(launches.simm, card.simm);
+        EXPECT_EQ(launches.simm_posted, card.simm_posted);
         s.max_gpus = 0;
-        EXPECT_EQ(engine.simulate(s).simm, card.simm);
+        const ExposurePaths cards = engine.simulate(s);
+        EXPECT_EQ(cards.simm, card.simm);
+        EXPECT_EQ(cards.simm_posted, card.simm_posted);
 
         // The whole report under that margin, from the card's cube.
         XvaInputs in = book::report_cases(book::fill(engine, m))[2].inputs;
