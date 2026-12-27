@@ -1816,7 +1816,7 @@
                 "type": "null"
               }
             ],
-            "description": "The initial margin actually computed today (a SIMM amount): the projected profile is scaled to start from it",
+            "description": "The initial margin actually computed today (a SIMM amount): the projected profile is scaled to start from it, the margin received and the margin posted alike",
             "title": "Initial Margin Today"
           },
           "margin_period_of_risk_days": {
@@ -6487,9 +6487,10 @@
         "type": "object"
       },
       "InitialMarginOut": {
-        "description": "The initial margin each party posts, on the dates of the exposure.",
+        "description": "The initial margins on the dates of the exposure: the one received from\nthe counterparty (CVA and KVA are under it) and the one posted to it (DVA is\nunder it, the MVA is its cost). They differ when the margin is SIMM and the\nnetting set holds options.",
         "properties": {
           "expected": {
+            "description": "E[IM(t)], margin received",
             "items": {
               "type": "number"
             },
@@ -6504,6 +6505,22 @@
             "title": "Expected Error",
             "type": "array"
           },
+          "expected_posted": {
+            "description": "E[IM(t)], margin posted",
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Posted",
+            "type": "array"
+          },
+          "expected_posted_error": {
+            "description": "Monte-Carlo standard error of expected_posted, as expected_error",
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Posted Error",
+            "type": "array"
+          },
           "model": {
             "description": "What the margin of each scenario is computed with",
             "enum": [
@@ -6512,6 +6529,11 @@
             ],
             "title": "Model",
             "type": "string"
+          },
+          "posted_today": {
+            "description": "Margin posted today",
+            "title": "Posted Today",
+            "type": "number"
           },
           "reason": {
             "description": "Why this model, in plain terms",
@@ -6546,14 +6568,18 @@
             "type": "array"
           },
           "today": {
+            "description": "Margin received today",
             "title": "Today",
             "type": "number"
           }
         },
         "required": [
           "today",
+          "posted_today",
           "times",
           "expected",
+          "expected_posted",
+          "expected_posted_error",
           "expected_error",
           "requested",
           "model",
@@ -14202,10 +14228,16 @@
         "type": "object"
       },
       "SimmToday": {
-        "description": "Today's ISDA SIMM of the netting set, by margin type.",
+        "description": "Today's ISDA SIMM of the netting set, by margin type: the margin\nreceived, and the margin posted, which is the SIMM of the opposite\nsensitivities (the counterparty's own calculation). Delta and vega are the\nsame both ways, curvature is not.",
         "properties": {
           "curvature": {
+            "description": "Of the margin received",
             "title": "Curvature",
+            "type": "number"
+          },
+          "curvature_posted": {
+            "description": "Of the margin posted",
+            "title": "Curvature Posted",
             "type": "number"
           },
           "delta": {
@@ -14213,7 +14245,13 @@
             "type": "number"
           },
           "total": {
+            "description": "Margin received",
             "title": "Total",
+            "type": "number"
+          },
+          "total_posted": {
+            "description": "Margin posted",
+            "title": "Total Posted",
             "type": "number"
           },
           "vega": {
@@ -14231,6 +14269,8 @@
           "vega",
           "curvature",
           "total",
+          "curvature_posted",
+          "total_posted",
           "version"
         ],
         "title": "SimmToday",
@@ -18186,6 +18226,13 @@
             "title": "Event Id",
             "type": "string"
           },
+          "limits": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
           "outcome": {
             "$ref": "#/components/schemas/ReplayOutcome"
           },
@@ -18228,6 +18275,7 @@
           "drifted_inputs",
           "recorded_device",
           "replayed_device",
+          "limits",
           "recorded_code",
           "current_code"
         ],

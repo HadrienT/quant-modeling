@@ -97,6 +97,11 @@ namespace quantModeling::test_support::xva_book
         scalar(got.mva_error, want.mva_error, "error of the MVA");
         scalar(got.kva_error, want.kva_error, "error of the KVA");
 
+        scalar(got.initial_margin_today, want.initial_margin_today, "margin received today");
+        scalar(got.initial_margin_posted_today, want.initial_margin_posted_today, "margin posted today");
+        profile(got.expected_initial_margin, want.expected_initial_margin, "margin received");
+        profile(got.expected_initial_margin_posted, want.expected_initial_margin_posted, "margin posted");
+
         ASSERT_EQ(got.capital.has_value(), want.capital.has_value());
         if (want.capital)
         {
