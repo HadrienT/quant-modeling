@@ -38,7 +38,8 @@ which European swaptions barely determine and on which the choice of the date de
 4. Correct for the contract's notice period and day count (§5): up to {{ table conventions_worst }} together.
 5. Run this file again for another currency. Only dollars were tested, on one curve.
 
-{{ table criteria_count }} criteria pass (§6). Each failure is behind a refusal or a condition above.
+{{ table criteria_count }} criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
+above; the last one is about the tests themselves (§10).
 
 ## 2. Scope
 
@@ -148,7 +149,9 @@ from outside gives, against the same challenger:
 {{ table lattice_points }}
 
 Doubling the points divides the gap by about four, as expected of a function taken linear between points: the value of waiting is
-convex, so a straight line lies above it. **This is a defect with a known repair**, and its cost is a fraction of a second.
+convex, so a straight line lies above it. The finer lattices converge to the challenger's price, which confirms by an independent method
+the defect first reported in issue #883. That issue finds up to 2.7 % at 30 years with a doubled vol and a negative mean reversion. A repair is being
+prepared: the figures of this file are those of the lattice before it.
 
 ### 6.4 Limit cases
 
@@ -170,8 +173,8 @@ to 2026-12-24, on DTCC's public files, with the site's own code:
 
 {{ table history }}
 
-On {{ table bad_share }} days one vol is missed by more than 40 bp, on a market where vols are near 110. It is usually a quote at up to
-twice the level of its neighbours, on {{ history.trades_of_bad | .0f }} trades (median). A premium published for two options and read as one
+On {{ table bad_share }} days one vol is missed by more than 40 bp, on a market where vols are near 110. That quote stands at
+{{ history.ratio_of_bad | .1f }} times the model's vol and rests on {{ history.trades_of_bad | .0f }} trades (medians). A premium published for two options and read as one
 gives exactly twice the vol; the site's rules catch the cases they can recognise. Its effect was measured by removing the worst quote and
 fitting again: on those days it moves the 6-year payer by {{ history.payer.effect_of_worst.min | +.0f }} to
 {{ history.payer.effect_of_worst.max | +.0f }} ({{ history.payer.effect_of_worst.median | +.0f }} in the middle), and the 10-year receiver by
@@ -198,8 +201,7 @@ model:
 
 {{ table rivals }}
 
-- **Mean reversion.** It is the main risk. The past fits went from {{ history.a.min | .3f }} to {{ history.a.max | .3f }} in three months, and nothing
-  in the market changed as much.
+- **Mean reversion.** It is the main risk. The past fits went from {{ history.a.min | .3f }} to {{ history.a.max | .3f }} in three months.
 - **Two factors.** With a second source of risk the rates of different maturities no longer move together. Fitted to the same quotes it does
   better ({{ rivals.two_factor_fit.rmse | .1f }} bp of vol on average, against {{ calibration.rmse | .1f }}) and is lower on both trades. Its second
   mean reversion stopped at the bound of the search, so the quotes do not determine it. The three sets chosen by hand are lower still: when
@@ -238,7 +240,8 @@ limits. On the library as it is, {{ table planted_alarms }} comparisons give an 
 
 {{ table planted }}
 
-{{ table planted_count }} are seen. The mistakes and the checks have the same author, which is the weak point of this section.
+{{ table planted_count }} are seen. The two that are not move no price here by more than a thousandth: the lattice reaches eight standard deviations on each side, so its centre and
+its last points carry almost no weight. They would count on a narrower lattice, and nothing in this file would notice. The mistakes and the checks have the same author, which is the weak point of this section.
 
 ## 11. Reserve
 
@@ -261,10 +264,10 @@ In basis points of notional, largest first.
 
 | Error | Size | What to do |
 |---|---:|---|
-| A strike away from the money priced without a smile, and no warning | {{ table smile_at_100 }} at 100 bp | refuse, or warn: issue #ISSUE_SMILE |
-| One wrong vol among the quotes, and the site prices all the same | up to {{ history.payer.effect_of_worst.max | .0f }} and {{ history.receiver.effect_of_worst.max | .0f }} on the two trades | clean the quotes and refuse a bad fit: issue #ISSUE_QUOTE |
-| Lattice too coarse for long swaps | {{ long.max_gap | .1f }} at 30 years | more points: issue #ISSUE_LATTICE |
-| Notice period and day count left out | {{ table conventions_worst }} | issue #ISSUE_CONVENTIONS |
+| A strike away from the money priced without a smile, and no warning | {{ table smile_at_100 }} at 100 bp | refuse, or warn: issue #889 |
+| One wrong vol among the quotes, and the site prices all the same | up to {{ history.payer.effect_of_worst.max | .0f }} and {{ history.receiver.effect_of_worst.max | .0f }} on the two trades | clean the quotes and refuse a bad fit: issue #887 |
+| Notice period and day count left out | {{ table conventions_worst }} | issue #890 |
+| Lattice too coarse for long swaps | {{ long.max_gap | .1f }} at 30 years | more points: issue #883 |
 
 The model risk itself, up to {{ table rivals_low }} on the 10-year receiver, is not an error: it is what no quote settles.
 

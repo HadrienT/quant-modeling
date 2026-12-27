@@ -276,7 +276,7 @@ def planted(d: Data) -> str:
         worst = max(abs(r["gap"]) for r in m["rows"] if r["check"] == "lattice")
         size = num(worst, 2) if math.isfinite(worst) else "no price"
         rows.append((m["label"].capitalize(), size, seen or "**nobody**"))
-    head = ("Mistake", "Worst move of a Bermudan", "Seen by")
+    head = ("Mistake", "Largest gap to the challenger", "Seen by")
     lines = table(head, rows).splitlines()
     lines[1] = "|---|---:|---|"
     return "\n".join(lines)

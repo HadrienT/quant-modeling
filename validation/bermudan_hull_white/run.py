@@ -267,6 +267,10 @@ def section_history() -> Dict:
     out["days_within_10"] = sum(r["worst"] <= 10 for r in rows)
     out["days_within_10_without"] = sum(r["without_worst"]["worst"] <= 10 for r in rows)
     out["trades_of_bad"] = float(np.median([r["trades_of_worst"] for r in bad]))
+    out["ratio_of_bad"] = float(np.median([r["ratio_of_worst"] for r in bad]))
+    # the aggregate only: a day's ratio and error would give the quote back
+    for r in rows:
+        del r["ratio_of_worst"], r["without_worst"]["ratio_of_worst"]
     out["worst_rmse_without"] = max(r["without_worst"]["rmse"] for r in rows)
     return json.loads(json.dumps(out, default=float))
 
@@ -743,7 +747,7 @@ def section_reserve() -> Dict:
 
 
 def pinned_price(name: str) -> float:
-    """The site's price: api/tests/test_validation_bermudan.py compares it
+    """The site's price: api/tests/test_validation_heston_bermudan.py compares it
     with the recorded one."""
     t = TRADES[name]
     return library(t, forward(t, curve()), *params())["bermudan"]

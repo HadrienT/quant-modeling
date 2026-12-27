@@ -85,6 +85,10 @@ def market(d: date) -> Optional[Dict]:
     }
 
 
+def vols_of(c: Dict):
+    return np.array(c["market_vols"]), np.array(c["model_vols"])
+
+
 def fit(ois, vols) -> Dict:
     curve = qm.bootstrap_ois_curve([], ois)
     T, P = curve["times"], curve["discount_factors"]
@@ -106,6 +110,9 @@ def fit(ois, vols) -> Dict:
         "sigma_bp": 1e4 * s,
         "rmse": c["rmse_bp"],
         "worst": float(np.abs(errors).max()),
+        "ratio_of_worst": float(
+            (vols_of(c)[0] / vols_of(c)[1])[np.abs(errors).argmax()]
+        ),
         "worst_at": int(np.abs(errors).argmax()),
         "payer": bermudan(5, True),
         "receiver": bermudan(9, False),

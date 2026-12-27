@@ -6,6 +6,8 @@ refuse the model from the file alone.
 | File | Model | Product |
 |---|---|---|
 | [autocall-slv.md](autocall-slv.md) | Heston stochastic local volatility | Athena and phoenix autocalls on one equity index or ETF |
+| [heston.md](heston.md) | Heston | European options, down-and-in put, forward-start call and capped cliquet on one equity index or ETF |
+| [bermudan-hull-white.md](bermudan-hull-white.md) | One-factor Hull-White | Bermudan swaptions in dollars |
 
 ## What a file holds, in this order
 

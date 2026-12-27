@@ -1215,9 +1215,10 @@
  "days_within_10": 11,
  "days_within_10_without": 34,
  "trades_of_bad": 6.0,
+ "ratio_of_bad": 1.7391497814806767,
  "worst_rmse_without": 15.549892634934135,
  "run": {
   "commit": "8e491e512c",
-  "seconds": 49
+  "seconds": 13
  }
 }

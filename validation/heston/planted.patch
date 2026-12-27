@@ -37,7 +37,7 @@ index 138dc42..2533784 100644
  
 +namespace quantModeling
 +{
-+    /// The planted mistake in force (validation/autocall_slv/planted.py).
++    /// The planted mistake in force (validation/heston/planted.py).
 +    inline int planted()
 +    {
 +        static const int n = []
