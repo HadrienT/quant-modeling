@@ -45,6 +45,9 @@ namespace quantModeling
         /// without it (WP 16 §16).
         static constexpr int kVolDegree = 6;
         static constexpr int kVolPilotPaths = 35000;
+        /// The same where nothing hedges the paths: martingale_control off, a
+        /// knock-out, a model without deflated_spot_mean (SABR, rough Bergomi).
+        static constexpr int kUnhedgedVolPilotPaths = 55000;
         /// Such a rule's degree at a date is the largest whose least squares
         /// has this many in-the-money rows a column: far from the money the
         /// first dates have a few hundred, and a full basis fits their noise
@@ -65,7 +68,7 @@ namespace quantModeling
          * at the first: regressed beside the basis, they take out of the
          * gain what they explain of it, and what they explain is taken out
          * of the path's value before the date before is regressed. The value
-         * a date sees is then that of a position hedged at every later date
+         * a date sees is then that of a position hedged until it is exercised
          * (Potters, Bouchaud & Sestovic, "Hedged Monte-Carlo", Physica A
          * 289, 2001, arXiv cond-mat/0008147), with a fraction of the noise.
          * The price stays the value of a rule on independent paths, hence a
@@ -82,8 +85,8 @@ namespace quantModeling
         /// worth far more than exercising. The rule is fitted again on the
         /// box of the paths whose fitted gain is above minus this share of
         /// its root mean square, and exercises in that box only. What the
-        /// rule loses against the 2D PDE's, daily put at the money: 0.106
-        /// before the hedge, 0.053 with it, 0.028 with both; 0.1 loses the
+        /// rule loses against the 2D PDE's, daily put at the money: 0.10
+        /// before the hedge, 0.05 with it, 0.03 with both; 0.1 loses the
         /// least of 0.03, 0.1, 0.3 and 1 in most cases (WP 16 §16).
         static constexpr double kBoundaryBand = 0.1;
 
@@ -161,12 +164,6 @@ namespace quantModeling
             model.stochastic_vol() && std::any_of(product.defline().begin(), product.defline().end(),
                                                   [](const SampleDef &def)
                                                   { return def.inst_vol; });
-        const int n_pilot =
-            settings.pilot_paths > 0
-                ? settings.pilot_paths
-                : std::min(200000, std::max(on_stochastic_vol ? LsmSettings::kVolPilotPaths : 20000, pricing_paths / 4));
-        report.pilot_paths = n_pilot;
-
         const std::size_t n_events = product.timeline().size();
         // The deflated spot over its mean at every date, when the model keeps
         // it a martingale there, and the volatility: the state and the moves
@@ -179,7 +176,8 @@ namespace quantModeling
         for (const SampleDef &def : defline)
             for (const StepMonitor &m : def.monitors)
                 control = control && m.kind != StepQuantity::KnockOut;
-        if (control)
+        const bool vol_everywhere = control;
+        if (vol_everywhere)
             for (SampleDef &def : defline)
                 def.inst_vol = true;
         model.init(product.timeline(), defline);
@@ -188,6 +186,14 @@ namespace quantModeling
             control = model.deflated_spot_mean(0, product.timeline()[e], spot_mean[e]) && spot_mean[e] > 0.0;
         double kappa = 0.0, theta = 0.0;
         const bool variance_control = control && model.variance_reversion(kappa, theta);
+        const int least_paths = control             ? LsmSettings::kVolPilotPaths
+                                : on_stochastic_vol ? LsmSettings::kUnhedgedVolPilotPaths
+                                                    : 20000;
+        const int n_pilot =
+            settings.pilot_paths > 0
+                ? settings.pilot_paths
+                : std::min(200000, std::max(least_paths, pricing_paths / 4));
+        report.pilot_paths = n_pilot;
 
         // What the pilot leaves, a row of all the paths per date (#782): the
         // value exercised there, the regressors, whether the path reached
@@ -286,7 +292,7 @@ namespace quantModeling
                                   }
                           }
                       });
-        if (control) // the product's own samples again
+        if (vol_everywhere) // the product's own samples again
             model.init(product.timeline(), product.defline());
         if (!regressor_value)
             return report; // no pilot path ever reached an exercise date
@@ -375,7 +381,9 @@ namespace quantModeling
             for (std::size_t k = 0; k < paths; ++k)
                 Y[k] = never[offset + k * stride];
             // The rule fitted again on the paths near its boundary and beyond
-            // (LsmSettings::kBoundaryBand), their targets hedged already. The
+            // (LsmSettings::kBoundaryBand), their targets hedged already unless
+            // too few to be. Only at a date that some paths reach with nothing to
+            // decide (`restrict`): the box is then one the rule carries. The
             // paths left out keep waiting: they join those the box excludes.
             const auto refit_near_boundary = [&](Regression &regression)
             {
@@ -586,6 +594,19 @@ namespace quantModeling
                     columns = regression.columns();
                 }
                 const bool restrict = in_money >= 2 * columns && in_money < count;
+                if (control && !restrict && in_money < count)
+                {
+                    // Too few paths in the money to fit: no rule at this date.
+                    // The others say nothing of exercising, and theirs is the
+                    // target `never` - Y with only Y hedged: noise, on which a
+                    // rule without a box would exercise out of the money.
+                    std::fill(fitted.begin(), fitted.end(), char{0});
+                    if (e + 1 < n_events)
+                        hedge_others(e, decay);
+                    if (dates)
+                        dates->push_back({e, static_cast<int>(count), 0.0});
+                    continue;
+                }
                 if (!restrict && in_money < count)
                     each_block([&](std::size_t b)
                                { gather(b, true); });
@@ -597,8 +618,8 @@ namespace quantModeling
                            { regression.gains(blocks[b]); });
                 if (control)
                 {
-                    // The hedge: these paths' (too few of them would fit their
-                    // own noise), then the others'.
+                    // The hedge: these paths' by their own regression, unless
+                    // they are too few for it, then the others'.
                     std::size_t rows = 0;
                     for (const Regression::Block &block : blocks)
                         rows += block.rows;
@@ -611,6 +632,8 @@ namespace quantModeling
                                 for (std::size_t row = 0; row < blocks[b].rows; ++row)
                                     blocks[b].targets[row] -= blocks[b].explained[row];
                             });
+                    else
+                        std::fill(fitted.begin(), fitted.end(), char{0});
                     if (e + 1 < n_events)
                         hedge_others(e, decay);
                     if (restrict)
