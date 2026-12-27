@@ -532,6 +532,7 @@ if(QM_BUILD_TESTS)
     tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
     tests/testPreintegrationBates.cpp
+    tests/testPreintegrationRoughBergomi.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
