@@ -3,10 +3,13 @@ the known set's seeds are valid requests, the build compiles them without a
 GPU, and the start-up warm-up does nothing it should not. (The hand-written catalogue's seeds left with
 its routes, WP 36 lot 5: the library seeds below are the ones the site needs.)"""
 
+import dataclasses
+
 import pytest
 import quantmodeling as qm
 
 from app import kernel_warmup
+from app.schemas import ScriptedProductRequest
 
 
 def test_off_unless_asked(monkeypatch):
@@ -269,6 +272,57 @@ def test_compile_page_goes_on_past_each_compiled_kernel(monkeypatch):
         for c in stand_ins
     )
     assert qm.price_script is fake_price_script  # put back
+
+
+def test_compile_page_does_not_depend_on_the_days_calibration(monkeypatch):
+    # Issue #934: SPY's surface of 2026-12-25 held 3.13 % of the mass at the
+    # leverage's cap, SLV was refused (#881) and the page's 39 SLV requests
+    # compiled nothing, deployment after deployment.
+    from app import market_snapshot, pricing_service, stochastic_vol
+    from test_heston_greeks_step import TODAY, frozen_spy
+
+    market = frozen_spy()
+    monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a, **k: market)
+    monkeypatch.setattr(market_snapshot, "snapshot_date", lambda *a, **k: TODAY)
+    clamped = dataclasses.replace(
+        kernel_warmup.stand_in_calibration(market), leverage_clamped_mass=0.0313
+    )
+    monkeypatch.setattr(stochastic_vol, "calibrate", lambda m: clamped)
+    refused = stochastic_vol.calibrate_slv
+    with pytest.raises(stochastic_vol.CalibrationRefused):
+        refused(market)
+
+    monkeypatch.setattr(qm, "gpu_compile_only_arch", lambda: 70)
+    real, kernels = qm.price_script, []
+
+    def compile_only(*args, **kw):
+        if kw.get("device") != "cpu":
+            kernels.append((args[13], args[12]))  # the model, the greeks method
+            raise qm.KernelsCompiledOnly("compile only: compiled")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(qm, "price_script", compile_only)
+    product, requests = kernel_warmup.page_requests()
+    slv = [
+        r
+        for r in requests
+        if r["product"] == "athena-autocall" and r["model"] in ("slv", "auto")
+    ]
+    assert len(slv) == 2
+    monkeypatch.setattr(kernel_warmup, "page_requests", lambda: (product, slv))
+    done = kernel_warmup.compile_page()
+    assert done["failed"] == []
+    assert "3.13%" in done["stand_ins"]["SPY"]
+    assert {("slv", "none"), ("slv", "aad")} <= set(kernels)
+
+    # the service itself still refuses, before and after
+    assert stochastic_vol.calibrate_slv is refused
+    with pytest.raises(ValueError, match="cannot be calibrated"):
+        pricing_service.price_scripted_product(
+            ScriptedProductRequest.model_validate(
+                next(r["body"] for r in slv if r["model"] == "slv")
+            )
+        )
 
 
 def test_compile_page_refuses_a_process_that_would_launch(monkeypatch):
