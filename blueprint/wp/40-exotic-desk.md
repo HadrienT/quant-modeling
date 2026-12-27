@@ -98,8 +98,8 @@ every table of section 4.
 
 ## 4. Results
 
-100 simulated years, `python scripts/pnl_explain_study.py` (six minutes on four
-cores, or three when nothing else runs).
+100 simulated years, `python scripts/pnl_explain_study.py` (three minutes on
+four cores).
 
 | Book | Rank correlation, median | lowest | Distance, median | highest | Unexplained / actual (sd) | Green years (95 % interval) |
 |---|---|---|---|---|---|---|
