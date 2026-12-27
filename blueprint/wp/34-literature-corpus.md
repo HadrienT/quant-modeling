@@ -1570,5 +1570,27 @@ its own.
 - `GpuHestonHullWhite` (`tests/gpu/testGpuHestonHullWhite.cpp`): prices and errors against the CPU engine's at
   `cpu_gpu_tolerance.hpp`, the spot control, and an American put under one fitted rule.
 
+**Results on the server** (2026-12-27, one V100, two CPU threads, `qm_heston_hull_white_gpu_bench 50000 52 2 5` at
+3194133, machine shared). Both devices give the same ten decimals on every row. `rule` is the exercise rule's
+fit, on the CPU in both cases; `first` includes the kernel's compilation when the cache does not hold it.
+
+| Product | Rule (ms) | CPU (ms) | GPU (ms) | GPU, first (ms) |
+|---|---|---|---|---|
+| European call, 1 y | 0 | 344.9 | 2.8 | 482 |
+| Asian call, 1 y | 0 | 431.4 | 3.3 | 5063 |
+| American put, 1 y | 873 | 503.5 | 3.2 | 5328 |
+| European call, 5 y | 0 | 1733.6 | 12.7 | 15.0 |
+| Asian call, 5 y | 0 | 2200.3 | 15.2 | 16.1 |
+| American put, 5 y | 4134 | 2490.2 | 14.4 | 15.2 |
+
+So a request that names no device now goes to the GPU when the server has one (`pricing_service._device`), as
+under Heston and SLV. A script shape seen for the first time waits about 5 s for its kernel. An American keeps
+its rule on the CPU, which is then nearly all of its time.
+
+**One defect the GPU test found.** With a variance started at 0, prices differed by 5e-11 to 3e-10: where the
+loading is capped, the spot's own noise is sqrt(total - load^2) = 0, and each device took the root of its own
+rounding residue, 1e-8 of the loading. Both now set it to exactly 0 there
+(`HestonHullWhiteIr.AtTheLoadingsCapTheSpotsOwnNoiseIsOut`); the tolerance did not move.
+
 **Refused by name:** adjoint greeks and knock-outs under this model. There is no interpreter version: with
 `QM_SCRIPT_JIT=0` an `auto` request stays on the CPU and says so.

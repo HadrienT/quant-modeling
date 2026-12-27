@@ -147,8 +147,8 @@ def _device(req, model: str) -> str:
     server has one ("auto") for a multilevel price, which the GPU returns
     several times faster within the same error (WP 26 §10), and for its
     AAD greeks under local vol, where they are multilevel too (§10.2), and
-    for Heston and SLV, which the CPUs cannot price in time; the CPU for
-    every other run. A request for second-order greeks goes to the
+    for Heston, SLV and Heston-Hull-White, which the CPUs cannot price in
+    time; the CPU for every other run. A request for second-order greeks goes to the
     GPU too: the bump on the adjoint runs only there, and on the CPU the
     box the user ticked would come back empty."""
     if req.device is not None:
@@ -162,7 +162,9 @@ def _device(req, model: str) -> str:
     # model or a script without a compiled kernel, a server without a GPU)
     # and says so in the diagnostics; early exercise runs there since WP 26
     # §16.
-    if model in ("heston", "slv"):
+    # Heston-Hull-White (#751): 50k paths of a 5-year call took 1.7 s on two of
+    # the server's cores and 13 ms on its GPU, on the same draws.
+    if model in ("heston", "slv", "heston_hull_white"):
         return "auto"
     multilevel = _multilevel(req, model)["mlmc_eps"] > 0.0 or (
         _multilevel(req, model)["mlmc_rel_eps"] > 0.0
