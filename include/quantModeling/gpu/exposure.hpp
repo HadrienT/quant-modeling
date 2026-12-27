@@ -69,6 +69,8 @@ namespace quantModeling::gpu
         /// or null; it needs the bonds' maturities and the parameters. A
         /// sensitivity that is not finite gives a margin that is not.
         Real *simm = nullptr;
+        /// The margin posted beside the one received above: both or neither.
+        Real *simm_posted = nullptr;
         const xva::SimmMaturities *simm_maturities = nullptr;
         simm::MarginTable simm_table = {};
     };
@@ -182,14 +184,14 @@ namespace quantModeling::gpu
          * @brief Initial margin per path (#281 step 4, lot G8): a dynamic
          *        initial margin fitted on the host, evaluated on each path
          *        from the netting set's value at the lagged date
-         *        (initial_margin_at()), received and posted alike. One date
+         *        (initial_margins_at()), received and posted. One date
          *        per reporting date, on the same grid dates. Needs the
          *        collateral, and excludes the margin profiles above.
          */
         bool dynamic_margin = false;
         InitialMarginTable margin_model;
         /// With `dynamic_margin`: weights m_r of the per-path sum
-        /// Σ_r m_r D IM -- with running_cost_weights() at FS_B - s_IM, the
+        /// Σ_r m_r D IM, IM the margin posted -- with running_cost_weights() at FS_B - s_IM, the
         /// path's MVA. Empty for zeros.
         std::vector<Real> margin_weights;
         /**
@@ -283,9 +285,10 @@ namespace quantModeling::gpu
         /// With the running-cost weights: `positive` is the collateral sum.
         ExposureDateStats collateral;
         /// With `dynamic_margin`, per reporting date: `positive` holds the
-        /// statistics of D IM, the discounted margin.
+        /// statistics of D IM, the discounted margin received.
         std::vector<ExposureDateStats> margin_dates;
-        /// With `dynamic_margin`: `positive` is the margin sum (the MVA).
+        /// With `dynamic_margin`: `positive` is the sum over the margin posted (the
+        /// MVA).
         ExposureDateStats margin;
         /// With `wrong_way`: the netting set's two wrong-way sums, then with
         /// `contributions` the 2K subsets' as `subsets` holds the others
