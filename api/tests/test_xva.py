@@ -631,7 +631,7 @@ def test_a_record_from_before_the_two_sided_margin_says_what_it_cannot_give(stor
     csa = {"cashflows": "withheld", "initial_margin": True}
     event = _recorded(store, portfolio="sold_swaption", csa=csa)
     assert event["payload"]["engine"]["scheme"] == (
-        "exact, two-sided margin at standard expiries"
+        "exact, mean exposure of each period, two-sided margin at standard expiries"
     )
     assert xva_record.replay(event).limits == []
 
@@ -646,16 +646,27 @@ def test_a_record_from_before_the_two_sided_margin_says_what_it_cannot_give(stor
     result = xva_record.replay(old)
     assert result.outcome == valuation_replay.ReplayOutcome.DRIFTED_CODE
     assert [d.name for d in result.differences] == ["dva"]
-    (limit,) = result.limits
+    _, limit = result.limits
     assert "margin posted" in limit and "may differ" in limit
 
-    # Swaps alone, or no initial margin: nothing changed, nothing to say.
+    # Swaps alone, or no initial margin: nothing changed, nothing to say of it.
     for body in (
         {"portfolio": "directional", "csa": csa},
         {"portfolio": "sold_swaption"},
     ):
         result = xva_record.replay(before(_recorded(store, **body)))
-        assert result.limits == [] and result.differences == []
+        assert len(result.limits) == 1 and "margin posted" not in result.limits[0]
+        assert result.differences == []
+
+
+def test_a_record_from_before_the_jump_dates_says_what_it_cannot_give(store):
+    # #886: a period counted for its last date, the one that carries the jump.
+    event = _recorded(store, csa={})
+    assert "mean exposure of each period" in event["payload"]["engine"]["scheme"]
+    assert xva_record.replay(event).limits == []
+    event["payload"]["engine"]["scheme"] = "exact"
+    (limit,) = xva_record.replay(event).limits
+    assert "last date" in limit and "cannot give it back" in limit
 
 
 def test_an_xva_of_a_portfolios_netting_set_is_not_replayable(store):

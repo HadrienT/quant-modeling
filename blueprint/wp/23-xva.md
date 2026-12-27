@@ -1296,7 +1296,8 @@ code. Choix à connaître pour les lots suivants :
   $\sum_i f(t_i)\,(t_i - t_{i-1})$ : c'est la formule discrète de Gregory et la
   définition bâloise de l'EEPE (CRE53.13). Erreur d'ordre 1 en pas de temps
   (mesurée dans les tests) ; la variante au point milieu du §7.1 n'est pas
-  codée.
+  codée. **No longer so since #886 (§14.18)**: every integral but the EEPE takes
+  the mean of the two ends of a period.
 - **Profils actualisés** : `risk/xva.hpp` reçoit $EE^*$, $ENE^*$,
   $\mathbb{E}[D\,IM]$, $\mathbb{E}[D\,K]$ déjà actualisés (c'est le moteur qui
   prend l'espérance de la quantité actualisée) ; aucune courbe de taux n'y
@@ -1352,7 +1353,8 @@ dans `tests/testExposureEngine.cpp`.
   écrit sa ligne ; les réductions se font en ordre de chemin sur un thread.
   Mêmes bits sur 1 ou 8 threads (testé).
 - **Grille** : hebdomadaire le premier mois, mensuelle jusqu'à 2 ans,
-  trimestrielle ensuite, plus toutes les dates d'événement.
+  trimestrielle ensuite, plus toutes les dates d'événement. Since #886, also the
+  dates that bound the jumps at the events (§14.18).
 - **Swaption** : à règlement physique ; après l'expiry c'est le swap sur les
   chemins exercés (donc une exposition négative possible). Le prix fermé a
   été généralisé à toute date future (`HullWhiteExerciseRegion` : la région
@@ -2744,6 +2746,31 @@ their fit, is refused.
 - pas de marge initiale, pas de transaction valorisée par régression, comme
   en X8 ; le coût adjoint / valorisation est renvoyé par l'API mais pas encore
   mesuré dans `qm_xva_aad_bench`.
+
+### 14.18 The dates of the exposure and its integrals (#886, 2026-12-27)
+
+Each period of the grid, a quarter past two years, stood for the exposure at its
+last date, which is a payment date. Under a CSA (`Paid`) that date carries the
+spike of the margin period: ten days counted as a quarter, a CVA 23 to 29 % too
+large. Without one it is the value after the payment, not the one held over the
+quarter: about 3 % too small.
+
+- **Dates.** For each event $e$ the grid has $e - 1$ day; with a margin period of
+  risk, also $e + MPoR - 1$ day and $e + MPoR$. A date already there within the
+  day, on the same side of the jump, does: a trade with daily events keeps its
+  grid. The lagged dates $t - MPoR$ are added after.
+- **Integrals.** A period counts for the mean of its two ends (§7.1's second
+  variant); the first one, whose start is today and not in a profile, for its
+  end. This holds for CVA, DVA, FCA, FBA, ColVA, MVA, KVA, the EPE and the
+  wrong-way sums, on the CPU, on the card and in the adjoint. A spike between
+  $e$ and $e + MPoR$ then weighs exactly $MPoR$.
+- **Not changed.** The Effective EPE and the capital read off it keep the
+  regulatory sum (CRE53.13), and the first-to-default factor stays at the start
+  of a period: the bilateral CVA and the DVA keep a first-order error, +0.14 %
+  for the CVA of the ten-year swap.
+- **Measured** by `testExposureDates.cpp`: CVA, DVA, FCA, FBA and EPE within
+  0.5 % of the same paths read on 50 dates a year or more, for the ten-year swap
+  and the balanced book, with and without a ten-day CSA.
 
 ---
 
