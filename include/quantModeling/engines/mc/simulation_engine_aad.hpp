@@ -5,6 +5,7 @@
 #include "quantModeling/core/results.hpp"
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 #include "quantModeling/pricers/context.hpp"
@@ -175,8 +176,12 @@ namespace quantModeling
         tape.rewind();                                    // 1. empty tape, memory kept
         const detail::TapeClearGuard clear_on_exit{tape}; // runs on every exit, exception included
 
-        model.put_parameters_on_tape();                    // 2. leaves: the parameters
-        model.init(product.timeline(), product.defline()); // 3. precomputations, RECORDED
+        model.put_parameters_on_tape(); // 2. leaves: the parameters
+        // 3. precomputations, RECORDED -- on the hard defline when the payoff
+        // is integrated along the spot's own Brownian motion (#747).
+        const bool pre = !Tape::is_multi() && preintegrates(product, model);
+        if (!pre)
+            model.init(product.timeline(), product.defline());
 
         const std::size_t dim = model.sim_dim();
         const std::size_t n_params = model.num_params();
@@ -191,8 +196,6 @@ namespace quantModeling
         const std::size_t total = sobol ? per_rep * static_cast<std::size_t>(kAadRqmcReplicates) : n_paths;
         const BrownianLayout layout = sobol ? model.brownian_layout() : BrownianLayout{};
         const bool bridged = sobol && layout.covers(dim);
-
-        tape.mark(); // 4. THE MARK
 
         constexpr std::size_t BATCH = 64;
         const std::size_t batch_paths = sobol ? per_rep : BATCH;
@@ -212,6 +215,7 @@ namespace quantModeling
             Scenario<Number> path;
             std::vector<Number> payoffs;
             std::vector<double> gauss, point;
+            std::optional<Preintegrator<Number>> pre;
             std::vector<Real> score, score_term;
             std::optional<BridgedGaussians> bridge;
         };
@@ -227,6 +231,8 @@ namespace quantModeling
         {
             allocate_scenario(w.path, product.defline(), w.model->n_underlyings());
             w.payoffs.resize(product.payoff_labels().size());
+            if (pre) // recorded once, before the mark
+                w.pre.emplace(product, *w.model, w.state.get());
             w.gauss.assign(std::max<std::size_t>(dim, 1), 0.0);
             w.score.assign(n_params, 0.0);
             w.score_term.assign(n_params, 0.0);
@@ -276,11 +282,17 @@ namespace quantModeling
                         w.gauss[d] = philox ? inverse_normal_cdf(
                                                   philox_uniform(seed, path_index, static_cast<std::uint32_t>(d)))
                                             : bm(rng);
-                m.generate_path(std::span<const double>(w.gauss.data(), dim), w.path); // recorded after the mark
-                if (w.state)
-                    product.payoffs_with_state(w.path, w.payoffs, *w.state);
+                // recorded after the mark
+                if (w.pre)
+                    w.payoffs[0] = (*w.pre)(std::span<const double>(w.gauss.data(), dim));
                 else
-                    product.payoffs(w.path, w.payoffs);
+                {
+                    m.generate_path(std::span<const double>(w.gauss.data(), dim), w.path);
+                    if (w.state)
+                        product.payoffs_with_state(w.path, w.payoffs, *w.state);
+                    else
+                        product.payoffs(w.path, w.payoffs);
+                }
                 Number result = agg(w.payoffs);
                 batch_price.add(result.value());
                 if (scored)
@@ -317,6 +329,7 @@ namespace quantModeling
         workers[0].model = &model;
         workers[0].state = std::move(first_state);
         prepare(workers[0]);
+        tape.mark(); // 4. THE MARK
         if (!parallel)
         {
             for (std::size_t b = 0; b < n_batches; ++b)
@@ -351,10 +364,14 @@ namespace quantModeling
                                     // precomputations, mark.
                                     w.own_tape->rewind();
                                     w.model->put_parameters_on_tape();
-                                    w.model->init(product.timeline(), product.defline());
-                                    w.own_tape->mark();
+                                    if (!pre)
+                                        w.model->init(product.timeline(), product.defline());
+                                    else if (!preintegrates(product, *w.model))
+                                        throw InvalidInput("analytic preintegration: a clone of the model refuses "
+                                                           "what the model takes");
                                     w.state = product.make_payoff_state();
                                     prepare(w);
+                                    w.own_tape->mark();
                                 }
                                 run_batch(w, b);
                             }
@@ -402,6 +419,8 @@ namespace quantModeling
         else
             res.diagnostics = "simulate_aad (adjoint, batches of " + std::to_string(BATCH) + ")" +
                               (philox ? " + Philox" : "");
+        if (pre)
+            res.diagnostics += " + analytic preintegration";
         if (parallel)
             res.diagnostics += " on " + std::to_string(workers.size()) + " threads";
 

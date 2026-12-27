@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ApiError, XvaSensitivities } from "@/shared/api";
+import type { ApiError, XvaQuoteRisk, XvaSensitivities } from "@/shared/api";
 import { Button, Methodology, Segmented, WarningList } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { Figure } from "./Explained";
@@ -14,6 +14,12 @@ const ADJUSTMENTS: { value: RiskKey; label: string }[] = [
 	{ value: "fca", label: "FCA" },
 	{ value: "fba", label: "FBA" },
 ];
+
+/** The dollar rate model's own inputs: "domestic" beside a second factor. */
+const DOLLAR_MODEL = /^(domestic )?Hull-White /;
+
+const swaptionLabel = (r: XvaQuoteRisk) =>
+	`${tenorLabel(r.expiry)} into ${tenorLabel(r.tenor)}`;
 
 /**
  * The sensitivities of the adjustments to every market quote, by adjoint
@@ -56,6 +62,9 @@ export function SensitivitiesPanel({
 	if (query.error)
 		return <ErrorState error={query.error} onRetry={() => query.refetch()} />;
 	if (!data) return <ChartSkeleton />;
+	const euroRates = data.foreign_swap_rates ?? [];
+	const euroVols = data.foreign_swaption_vols ?? [];
+	const twoCurrencies = euroRates.length > 0;
 
 	return (
 		<div className="flex flex-col gap-5">
@@ -96,17 +105,42 @@ export function SensitivitiesPanel({
 			</div>
 			<div className="grid gap-6 lg:grid-cols-2">
 				<SensitivityBars
-					title="Par swap rates"
+					title={twoCurrencies ? "Par swap rates, USD" : "Par swap rates"}
 					risks={data.swap_rates}
 					adjustment={adjustment}
 					label={(r) => tenorLabel(r.tenor)}
 				/>
+				{twoCurrencies && (
+					<SensitivityBars
+						title="Par swap rates, EUR"
+						risks={euroRates}
+						adjustment={adjustment}
+						label={(r) => tenorLabel(r.tenor)}
+					/>
+				)}
 				<SensitivityBars
-					title="Swaption volatilities"
+					title={
+						twoCurrencies
+							? "Swaption volatilities, USD"
+							: "Swaption volatilities"
+					}
 					risks={data.swaption_vols}
 					adjustment={adjustment}
-					label={(r) => `${tenorLabel(r.expiry)} into ${tenorLabel(r.tenor)}`}
+					label={swaptionLabel}
 				/>
+				{twoCurrencies && (
+					<SensitivityBars
+						title="Swaption volatilities, EUR"
+						risks={euroVols}
+						adjustment={adjustment}
+						label={swaptionLabel}
+					/>
+				)}
+				<p className="text-xs text-ink-muted lg:col-span-2">
+					A swaption volatility is the median of the trades counted beside it,
+					not a dealer's quote: the fewer the trades, the looser the hedge it
+					stands for.
+				</p>
 				<SensitivityBars
 					title="Counterparty credit spread"
 					risks={data.counterparty_spreads}
@@ -114,12 +148,10 @@ export function SensitivitiesPanel({
 					label={(r) => tenorLabel(r.tenor)}
 				/>
 				<SensitivityBars
-					title="Model inputs"
-					risks={data.model_risks.filter((r) =>
-						r.label.startsWith("Hull-White"),
-					)}
+					title={twoCurrencies ? "Model inputs, USD" : "Model inputs"}
+					risks={data.model_risks.filter((r) => DOLLAR_MODEL.test(r.label))}
 					adjustment={adjustment}
-					label={(r) => r.label.replace("Hull-White ", "")}
+					label={(r) => r.label.replace(DOLLAR_MODEL, "")}
 				/>
 			</div>
 			<SecondFactorTable

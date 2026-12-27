@@ -39,6 +39,7 @@ export function Cartesian({
 	xLabel,
 	yLabel,
 	numXTicks = 6,
+	xTickValues,
 	numYTicks = 5,
 	zeroLine = false,
 	children,
@@ -54,6 +55,8 @@ export function Cartesian({
 	xLabel?: string;
 	yLabel?: string;
 	numXTicks?: number;
+	/** Where the x ticks go, instead of the linear scale's own (`dateTicks`). */
+	xTickValues?: number[];
 	numYTicks?: number;
 	zeroLine?: boolean;
 	children: (args: {
@@ -95,7 +98,8 @@ export function Cartesian({
 	// x tick labels are centred on their tick: the first and last can sit on
 	// the plot's edges, so the side margins hold half of each (issue 720: the
 	// last label, "10y", was cut).
-	const xTicks = scaleLinear({ domain: xDomain }).ticks(numXTicks);
+	const xTicks =
+		xTickValues ?? scaleLinear({ domain: xDomain }).ticks(numXTicks);
 	const xTickFormat =
 		xFormat ?? scaleLinear({ domain: xDomain }).tickFormat(numXTicks);
 	const halfLabel = (v: number | undefined) =>
@@ -154,6 +158,7 @@ export function Cartesian({
 						scale={xScale}
 						height={innerHeight}
 						numTicks={numXTicks}
+						tickValues={xTickValues}
 						stroke={t.hairline}
 						strokeWidth={1}
 					/>
@@ -181,6 +186,7 @@ export function Cartesian({
 						top={innerHeight}
 						scale={xScale}
 						numTicks={numXTicks}
+						tickValues={xTickValues}
 						stroke={t.axis}
 						tickStroke={t.axis}
 						// A function's props replace visx's defaults, its centring

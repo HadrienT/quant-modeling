@@ -36,9 +36,8 @@ namespace quantModeling
      *
      * A script with exercise() or call() runs under the rule fitted by
      * Longstaff-Schwartz (engines/mc/lsm.hpp), as for its price. Whether a
-     * path has exercised is not visible from outside the script: **the
-     * script must record it in a variable** (`done = 1`) for its exposure
-     * after exercise to be right.
+     * path has used its right is a regime too, read off the evaluator: the
+     * script need not record it in a variable of its own.
      *
      * Its value today is a Monte-Carlo price on ScriptExposureSettings::
      * pricing_paths paths, with its standard error (value_today_error());
