@@ -8,6 +8,8 @@
 #
 # The choice is an early-exercise decision (a Longstaff-Schwartz regression
 # on the spot): the price is a lower bound for the holder, priced on the CPU.
+# The spot is enough under a stochastic volatility too: by put-call parity the
+# call less the put is a forward, whatever the volatility (issue 782).
 
 2027-01-04
     strike = 1.0

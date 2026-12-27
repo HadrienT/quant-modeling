@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/scripting/exercise.hpp"
+#include "quantModeling/utils/bucketed_table.hpp"
 
 #include <cstddef>
 #include <vector>
@@ -139,6 +140,11 @@ namespace quantModeling
         std::vector<Real> edges_;
         std::vector<scripting::ExerciseRegressionDesign> buckets_;
     };
+
+    /// Adds the regression's buckets at the end of `table`, for
+    /// bucketed_value(). @throws InvalidInput unless it has one regressor and
+    /// a degree of at most 6.
+    void append_buckets(BucketTable &table, const BucketedRegression &regression);
 
     /// What RegressionSettings' zeros stand for.
     /// @throws InvalidInput on a negative or oversized setting.
