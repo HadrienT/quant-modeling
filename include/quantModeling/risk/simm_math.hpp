@@ -58,12 +58,21 @@ namespace quantModeling::simm
         spread_on_vertices(table, &s.delta[0], years, pv01);
     }
 
-    /// Sensitivities::add_vega().
+    /// Sensitivities::add_vega(): the vega first goes to the standard expiries
+    /// (ISDA Risk Data Standards, section 2.8), then each part takes SF at
+    /// **its** expiry (SIMM, 11(a)), as a receiver does who reads those rows.
+    /// SF at the option's own expiry would give less between two vertices, SF
+    /// being convex (#825).
     QM_HOST_DEVICE inline void add_vega(const MarginTable &table, Sensitivities &s, Time expiry_years,
                                         Real vega_times_vol)
     {
-        spread_on_vertices(table, &s.vega[0], expiry_years, vega_times_vol);
-        spread_on_vertices(table, &s.curvature[0], expiry_years, curvature_scale(expiry_years) * vega_times_vol);
+        Real split[vertices] = {};
+        spread_on_vertices(table, split, expiry_years, vega_times_vol);
+        for (std::size_t k = 0; k < vertices; ++k)
+        {
+            s.vega[k] += split[k];
+            s.curvature[k] += table.vertex_scale[k] * split[k];
+        }
     }
 
     /// A zero-coupon bond worth `amount` at tenor τ loses τ × amount × 1 bp
@@ -100,12 +109,27 @@ namespace quantModeling::simm
         return 1.0 < c ? c : 1.0;
     }
 
-    /// interest_rate_margin() without its check: a sensitivity that is not
-    /// finite gives a margin that is not.
-    QM_HOST_DEVICE inline Margin margin_of(const MarginTable &table, const Sensitivities &s)
+    /// The curvature margin (§11) of exposures that sum to `total`, their
+    /// absolute values to `absolute` > 0, K = `aggregated`.
+    QM_HOST_DEVICE inline Real curvature_margin(const MarginTable &table, Real total, Real absolute,
+                                                Real aggregated)
+    {
+        const Real ratio = total / absolute;
+        const Real theta = ratio < 0.0 ? ratio : 0.0;
+        const Real lambda = table.lambda_scale * (1.0 + theta) - theta;
+        const Real sum = total + lambda * aggregated;
+        return (sum < 0.0 ? 0.0 : sum) / table.squared_volatility_ratio;
+    }
+
+    /// two_sided_interest_rate_margin() without its check: a sensitivity that
+    /// is not finite gives a margin that is not. Negating every sensitivity
+    /// leaves delta, vega and the curvature's K as they are and changes the
+    /// sign of Σ CVR: the second side costs one more evaluation of §11's λ.
+    QM_HOST_DEVICE inline TwoSidedMargin two_sided_margin_of(const MarginTable &table, const Sensitivities &s)
     {
         using std::fabs;
-        Margin margin;
+        TwoSidedMargin both;
+        Margin &margin = both.received;
         Real weighted[vertices];
 
         // Delta (§7): one currency, one sub-curve, so the margin is K.
@@ -128,17 +152,22 @@ namespace quantModeling::simm
             total += s.curvature[k];
             absolute += fabs(s.curvature[k]);
         }
+        both.posted = margin;
         if (absolute > 0.0)
         {
-            const Real ratio = total / absolute;
-            const Real theta = ratio < 0.0 ? ratio : 0.0;
-            const Real lambda = table.lambda_scale * (1.0 + theta) - theta;
-            const Real sum = total + lambda * aggregate(table, &s.curvature[0], true);
-            margin.curvature = (sum < 0.0 ? 0.0 : sum) / table.squared_volatility_ratio;
+            const Real aggregated = aggregate(table, &s.curvature[0], true);
+            margin.curvature = curvature_margin(table, total, absolute, aggregated);
+            both.posted.curvature = curvature_margin(table, -total, absolute, aggregated);
         }
         else if (!(absolute == 0.0))
-            margin.curvature = absolute; // not a number: said, not hidden
-        return margin;
+            margin.curvature = both.posted.curvature = absolute; // not a number: said, not hidden
+        return both;
+    }
+
+    /// The margin received alone.
+    QM_HOST_DEVICE inline Margin margin_of(const MarginTable &table, const Sensitivities &s)
+    {
+        return two_sided_margin_of(table, s).received;
     }
 } // namespace quantModeling::simm
 

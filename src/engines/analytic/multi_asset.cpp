@@ -83,6 +83,17 @@ namespace quantModeling::analytic
             return order == 6 ? r6 : (order == 12 ? r12 : r20);
         }
 
+        /// Bounds of the normal CDFs are taken within this. norm_cdf is 0 or 1
+        /// to the last bit from 40 on, so nothing moves; past it the products
+        /// of the bounds overflow, order b^8 in `bvnd`, and 0 x inf is NaN
+        /// (#847). A price's bounds stay under 1e20.
+        constexpr Real kLargestBound = 1e30;
+
+        Real clamp_bound(Real b)
+        {
+            return std::clamp(b, -kLargestBound, kLargestBound);
+        }
+
         /// Genz 2004's BVND: P(X > h, Y > k).
         Real bvnd(Real h, Real k, Real r)
         {
@@ -570,7 +581,7 @@ namespace quantModeling::analytic
     {
         if (!(rho >= -1.0 && rho <= 1.0))
             throw InvalidInput("bivariate_normal_cdf: rho in [-1, 1]");
-        return bvnd(-a, -b, rho);
+        return bvnd(-clamp_bound(a), -clamp_bound(b), rho);
     }
 
     QuadraturePrice linear_option(const LognormalAssets &assets, const std::vector<Real> &weights, Real strike,
@@ -619,6 +630,8 @@ namespace quantModeling::analytic
     {
         if (!(std::abs(rho) < 1.0) || !(sigma1 > 0.0) || !(sigma2 > 0.0) || !(T > 0.0))
             throw InvalidInput("min_max_option: |rho| < 1, positive vols and maturity");
+        if (!std::isfinite(K))
+            throw InvalidInput("min_max_option: a finite strike");
         // E[min] = F2 - E[(S2 - S1)^+], E[max] = F1 + E[(S2 - S1)^+].
         const Real swap21 = exchange_option(F2, F1, sigma2, sigma1, rho, T, 1.0);
         const Real level = on_max ? F1 + swap21 : F2 - swap21;
@@ -922,7 +935,7 @@ namespace quantModeling::analytic
                 return {norm_cdf(h[0]), 0.0, 0};
             if (k == 2)
                 return {bivariate_normal_cdf(h[0], h[1], R[1]), 0.0, 0};
-            return trivariate_quadrature(h[0], h[1], h[2], R[1], R[2], R[5]);
+            return trivariate_quadrature(clamp_bound(h[0]), clamp_bound(h[1]), clamp_bound(h[2]), R[1], R[2], R[5]);
         }
     } // namespace
 
@@ -948,6 +961,8 @@ namespace quantModeling::analytic
             throw InvalidInput("min_max_option: 1 to 3 assets, their vols and an n x n correlation");
         if (!(assets.maturity > 0.0) || !(assets.discount > 0.0))
             throw InvalidInput("min_max_option: positive maturity and discount factor");
+        if (!std::isfinite(K))
+            throw InvalidInput("min_max_option: a finite strike");
         const Real T = assets.maturity, sT = std::sqrt(T);
         const auto &F = assets.forwards;
         const auto &s = assets.vols;
