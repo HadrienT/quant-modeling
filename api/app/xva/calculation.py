@@ -119,7 +119,7 @@ def _csa_argument(req: Union[XvaRequest, XvaSensitivitiesRequest]) -> Optional[d
     }
 
 
-def _check_jump(req: XvaRequest, names: List[str]) -> None:
+def _check_jump(req: XvaRequest, names: List[str], specs: List[_Spec]) -> None:
     """Refuses a jump at default the simulation cannot make. `names`: the
     second currency or the shares the netting set is simulated with."""
     if not req.jump_at_default:
@@ -140,6 +140,11 @@ def _check_jump(req: XvaRequest, names: List[str]) -> None:
         raise XvaInputError(
             f"jump_at_default names {', '.join(unknown)}, which this netting set is "
             f"not simulated with: it holds {', '.join(names)}."
+        )
+    if any(s.kind == "american_option" for s in specs):
+        raise XvaInputError(
+            "A jump at default is not computed with an American option: its exercise "
+            "depends on the past of its share, before the jump."
         )
 
 
@@ -197,6 +202,7 @@ def compute(
             if foreign is not None
             else equity.tickers if equity is not None and asset_argument else []
         ),
+        specs,
     )
     csa = _csa_argument(req)
     lgd = 1.0 - req.recovery

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, and the dual bound of the Bermudans' rule (§14.16–§14.17, §14.19–§14.24). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, end of §14). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, and the dual bound of the Bermudans' rule (§14.16–§14.17, §14.19–§14.24). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -751,7 +751,7 @@ défaut de la contrepartie augmente. **Right-way risk** : l'inverse.
 | **Hazard fonction de l'exposition** | $\lambda(t) = \exp\big(a(t) + b\,V(t)\big)$, $a(t)$ calé pour retrouver la courbe de survie de marché ; $b$ règle le WWR ($b>0$) ou le right-way ($b<0$) | Hull & White 2012 |
 | **Hazard stochastique corrélé** | intensité CIR++ corrélée aux facteurs de marché | Brigo & Pallavicini 2007 |
 | **Copule / défaut corrélé** | temps de défaut gaussien corrélé au facteur de marché | Gregory (modèle « simple » à corrélation) |
-| **Saut au défaut** | la devise ou l'actif saute d'un facteur fixé au moment du défaut (done, § « A jump of the exchange rate or a share » of §14) | pour les souverains et le FX |
+| **Saut au défaut** | la devise ou l'actif saute d'un facteur fixé au moment du défaut (done, §14.23) | pour les souverains et le FX |
 
 **Choix pour le lot X6 : Hull & White 2012.** C'est le plus simple à brancher
 sur un moteur existant (le hazard est une fonction de $V$ déjà simulée), il a
@@ -1272,7 +1272,7 @@ suit les dépendances ; X0 ne demande aucune simulation.
 | **X4 — AMC** (fait : §14.6 et §14.8) | exposition par régression sur toute la grille, bermudans avec état d'exercice, scripts quelconques | sur swaps et swaptions européennes, régression = forme fermée à l'erreur MC près (EE et PFE 99 %) ; bermudan : exposition cohérente avec le prix du réseau (WP 21) à $t=0$ |
 | **X5 — FVA, ColVA, MVA, KVA** (fait : §14.7) | FCA / FBA (symétrique et asymétrique), ColVA, DIM par régression (Anfuso et al.) calée sur une SIMM d'aujourd'hui, MVA ; capital projeté SA-CCR + BA-CVA → KVA | FVA symétrique = $-FS\sum EFV^*\Delta t$ ; DIM backtestée sur un historique simulé ; KVA d'un netting set vide = 0 |
 | **X5b — SIMM par chemin** (fait : §14.10 ; sensibilités en forme fermée, CPU) | sensibilités CRIF par AAD sur chemins et dates, SIMM par chemin, sur GPU | SIMM à $t = 0$ = SIMM calculée directement ; DIM par chemin vs régression |
-| **X6 — Wrong-way risk** (fait : §14.9 ; FX jump at default done 2026-12-27, end of §14) | hazard de Hull & White 2012, $\lambda = e^{a(t) + bV}$ ; saut FX au défaut (si le multi-devise existe) | $b = 0$ redonne X3 au bit près ; survie de marché retrouvée pour tout $b$ ; CVA croissant en $b$ sur un portefeuille payeur |
+| **X6 — Wrong-way risk** (fait : §14.9 ; FX jump at default done 2026-12-27, §14.23) | hazard de Hull & White 2012, $\lambda = e^{a(t) + bV}$ ; saut FX au défaut (si le multi-devise existe) | $b = 0$ redonne X3 au bit près ; survie de marché retrouvée pour tout $b$ ; CVA croissant en $b$ sur un portefeuille payeur |
 | **X7 — GPU** (fait : §14.11 ; transactions en forme fermée, bit à bit entre cartes, à 10⁻¹³ près contre le CPU) | moteur d'exposition et collatéral sur les deux V100 | égalité bit à bit CPU / 1 GPU / 2 GPU ; tableau temps pour une erreur donnée |
 | **X8 — CVA par AAD** *(le capstone)* (fait : §14.13 ; transactions en forme fermée, CPU ; pas à travers la régression ni sur GPU) | sensibilités du CVA à tous les piliers (courbes, vols HW, hazards, financement), à travers la régression et la calibration ; sur GPU ensuite ; SA-CVA à partir de ces sensibilités | AAD = différences finies (CRN) à l'erreur MC ; coût AAD / pricing publié ; SA-CVA reproduit à la main sur un cas jouet |
 | **X9 — Page `/xva`** (fait : §14.14) | WP 15 §4 : profils EE / PFE avec enveloppe, surface chemin × temps × exposition en 3D, décomposition par ajustement et par transaction, effet des mitigants superposé, sensibilités | chaque chiffre affiché avec son erreur MC ; convention de signe cash-flow |
@@ -1729,7 +1729,7 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   valeur sur dix jours, pas son niveau, et il n'est pas plus grand là où la
   valeur est haute. C'est une limite du modèle, pas une bonne nouvelle : le
   wrong-way risk d'une position collatéralisée est un **saut au défaut**
-  (done since, 2026-12-27, for a currency or a share: end of §14).
+  (done since, 2026-12-27, for a currency or a share: §14.23).
 - **Ce que $b$ ne touche pas** : FCA, FBA, MVA, KVA gardent la courbe de
   survie de marché ; pas d'allocation d'Euler sous wrong-way risk (done since,
   2026-12-19, § « #154 C4 » at the end).
@@ -2135,8 +2135,7 @@ clamped to $[-K_b, K_b]$. The aggregation formulas are images in the corpus copy
 of MAR50 (only their prose is transcribed); the published formulas are used.
 Tests: `tests/testSaCvaFxEquity.cpp` (hand-worked cases, a perfect hedge leaves
 $\sqrt{R}$ of it, sign symmetry, homogeneity, order invariance, monotonicity).
-Fed by the two-factor adjoint since 2026-12-27: see "SA-CVA with the FX and
-equity risk classes" at the end of §14.
+Fed by the two-factor adjoint since 2026-12-27: see §14.20.
 
 **Ce que la mesure a appris sur la tape.**
 
@@ -2849,11 +2848,10 @@ side would not fit in the production container's 2 GB. The valuation takes any n
 of shares as long as its cube holds in 1 GiB, and says so otherwise.
 
 **Limits, stated in the response:** options in dollars (European until the American
-options of the section below), on the CPU, under
-the pricing measure; no second currency next to a share; one volatility per share,
+options of §14.21), on the CPU, under the pricing measure; no second currency next to a share; one volatility per share,
 no smile between its options; constant correlations, historical, with their
 intervals; no initial margin in the sensitivities. (The SA-CVA has its equity
-class since 2026-12-27, next subsection.)
+class since 2026-12-27, §14.20.)
 
 ### 14.20 SA-CVA with the FX and equity risk classes (#173, 2026-12-27)
 
@@ -3167,6 +3165,8 @@ and `/api/xva/portfolio`, none by default. The response has `adjustments.cva`
 scenario in words, the exposure given default). A netting set in dollars alone
 refuses it, as do the sensitivities. With `wrong_way_risk` it is refused too: a hazard that
 follows the value would make the compensator a function of the path.
+An American option (§14.21) refuses it as well: it is exercised, or not, on the spots
+before the jump, and valuing its path at jumped spots would move past exercises.
 
 **Measured** (20 000 paths; a 5-year EUR/USD forward on 10 M EUR struck at the
 forward, $\sigma_S = 9$ %, rates 4 % and 2.5 %, hazards 3 % and 1 %, LGD 60 %; CSA
@@ -3568,7 +3568,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A5 | Jacobiennes de calibration par AAD (formule de swaption et inversion de Bachelier génériques) | elles sont prises par différences centrées de fonctions déterministes |
 | A6 | Sensibilités du KVA, de la marge initiale, sous wrong-way risk ; deux courbes | hors périmètre de la passe adjointe |
 | A7 | Événement d'audit des sensibilités (type ou champs à ajouter au contrat de `quant-platform`) | une requête de sensibilités n'est pas tracée comme une valorisation |
-| A8 | SA-CVA : couvertures éligibles, plusieurs contreparties et devises, spreads cotés par échéance | une contrepartie, un spread par notation à toutes les échéances. **Second currency and shares done (2026-12-27, end of §14)**: the interest-rate class has one bucket per currency, the FX and equity classes are fed by the two-factor adjoint. Open: eligible hedges, several counterparties, quoted spreads by tenor, the bucket of a share from its issuer's size, region and sector |
+| A8 | SA-CVA : couvertures éligibles, plusieurs contreparties et devises, spreads cotés par échéance | une contrepartie, un spread par notation à toutes les échéances. **Second currency and shares done (2026-12-27, §14.20)**: the interest-rate class has one bucket per currency, the FX and equity classes are fed by the two-factor adjoint. Open: eligible hedges, several counterparties, quoted spreads by tenor, the bucket of a share from its issuer's size, region and sector |
 
 ### Page `/xva` (X9)
 

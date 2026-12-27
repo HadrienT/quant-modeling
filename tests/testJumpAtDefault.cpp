@@ -497,6 +497,11 @@ namespace quantModeling
         in = inputs();
         in.counterparty = CreditCurve(0.03);
         EXPECT_THROW(xva_report(cube, in), InvalidInput);
+        // An American option's exercise is decided on the spots before the jump.
+        engine.add(VanillaOption(std::make_shared<PlainVanillaPayoff>(OptionType::Put, 1.1),
+                                 std::make_shared<AmericanExercise>(2.0)));
+        EXPECT_NO_THROW(engine.simulate(settings(100)));
+        EXPECT_THROW(engine.simulate(settings(100, {-0.1})), InvalidInput);
         // One currency: there is nothing to jump, whatever the route.
         HullWhiteExposureEngine dollars(m.domestic());
         dollars.add(make_swap(0.0, 3.0, 0.04, 1, 4, 100.0, true));

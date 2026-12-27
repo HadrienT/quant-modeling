@@ -526,6 +526,10 @@ def test_each_share_has_its_own_jump_at_default():
     assert 0 > second[0] > 0.5 * second[1]
     r = post(pf, jump_at_default={"CCC": -0.4})
     assert r.status_code == 422 and "names CCC" in r.json()["message"]
+    # Whether an American was exercised is decided on the prices before the jump.
+    pf = _pf(_option(), _option(product="american_vanilla"))
+    r = post(pf, jump_at_default={"AAA": -0.4})
+    assert r.status_code == 422 and "American" in r.json()["message"]
 
 
 def test_the_first_share_does_not_see_the_others():
