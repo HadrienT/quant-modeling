@@ -28,7 +28,7 @@
 1. Hold the reserve of §11.
 2. Read the fit before the price. Refuse the price when the vols are missed by more than 0.5 point (root mean square) or when the
    expiries the product depends on are missed by more than 1 point.
-3. Refuse a cliquet when the vol of vol $\xi$ is over 2 (§9), and any price when the Feller ratio $2\kappa\theta/\xi^2$ is under 0.01 (§6.2).
+3. Refuse a cliquet when the vol of vol $\xi$ is over 2 (§9). The site itself refuses a price whose formula has not converged (§6.2).
 4. Average several runs, with different seeds, before using the put's delta: one run is {{ table put_delta_noise }} % off (one deviation).
 5. Run this file again on another underlying or another day. One market and three products on their first day were tested.
 

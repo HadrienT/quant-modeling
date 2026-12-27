@@ -37,7 +37,7 @@ which European swaptions barely determine and on which the choice of the date de
    prints that error as information and refuses nothing.
 2. Hold the reserve of §11.
 3. Stay at the money: no strike more than a few basis points from the forward.
-4. Correct for the contract's notice period and day count, which the site names but does not price (§5): up to 3.8 together.
+4. Correct for the contract's notice period and day count, which the pricing page names but does not price (§5): up to 3.8 together.
 5. Run this file again for another currency. Only dollars were tested, on one curve.
 
 13 of 18 criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
@@ -69,9 +69,9 @@ $$P(t,T) = \frac{P(0,T)}{P(0,t)}\exp\!\left(-G\,x(t) - \tfrac12 G^2 y(t)\right),
 European swaptions, all with the same weight. On the test market, 11 vols give $a$ = 0.0463 and
 $\sigma$ = 122.3 bp a year.
 
-**Pricing.** A European has a closed form (Jamshidian). The Bermudan is solved backward from the last date on 401 equally spaced
-values of $x$: at each date, the larger of the swap and of the value of waiting. The value is taken linear between two points, and the
-expectation to the previous date is exact for such a function. The point where the holder becomes indifferent is located and added.
+**Pricing.** A European has a closed form (Jamshidian). The Bermudan is solved backward from the last date on at least 401 equally spaced
+values of $x$: at each date, the larger of the swap and of the value of waiting. The point where the holder becomes indifferent is located and
+added. Between two points the value is a cubic that never crosses such a point, and the expectation to the previous date is exact for such a function.
 
 The site has a second route, the product `bermudan-swaption` of its script library: the same model, simulated on
 50,000 paths, the decision to exercise estimated by regression (Longstaff and Schwartz).
@@ -415,16 +415,16 @@ the conventions, the cost of hedging, default.
 
 ## 12. Worst errors found
 
-In basis points of notional, largest first. The first four were found by the first campaign, on commit `8e491e512c`, and were repaired or
-flagged on the site before this one.
+In basis points of notional, largest first. All but the bad fit were found by the first campaign, on commit `8e491e512c`, and were repaired
+or flagged on the site before this one.
 
 | Error | Size | Now |
 |---|---:|---|
 | A strike away from the money priced without a smile | 44 at 100 bp | the site warns (issue #889); the error remains |
 | One wrong vol among the quotes, priced all the same | 26 and 32 on the two trades | ambiguous trades left out (issue #887); up to 9 |
+| A bad fit priced without a refusal | up to 9 on past days | condition 1 of §1 |
 | Notice period and day count left out | 3.8 | the site says so (issue #890); the error remains |
 | Lattice too coarse for long swaps | 2.3 at 30 years | repaired (issue #883); 0.0012 |
-| A bad fit priced without a refusal | up to 9 on past days | condition 1 of §1 |
 
 The model risk itself, up to 48 on the 10-year receiver, is not an error: it is what no quote settles.
 
