@@ -192,9 +192,11 @@ namespace quantModeling
      *
      * Those then make a bucket of their own, fitted by its mean, and the
      * others keep their cuts; one that would leave a neighbour too thin for
-     * the polynomial asked for is dropped, and fewer than ten rows on a side
-     * join the bucket. At most one bucket more than without them. An empty
-     * range gives the plan of BucketedRegression::fit().
+     * the polynomial asked for is dropped. However few the rows on a side,
+     * they stay out of that bucket: with a mean of their own rather than
+     * their moves spread over every row worth nothing. At most one bucket
+     * more than without them. An empty range gives the plan of
+     * BucketedRegression::fit().
      */
     BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings,
                            RowRange worthless = {});

@@ -3227,10 +3227,18 @@ What is left is the pilot, four paths for each path of the run (200 000 at 50 00
 
 **The fit on an option worth almost nothing** (#899, 2026-12-27). An option alone, days before its expiry, is worth less than 1e-6 on a thousand paths out of 4,873. With several buckets the fit met rounding digits twice there: the buckets ranked those paths on them, and where every move of a bucket is its own drift the fitted variance was zero to rounding, whose sign chose between that zero and the average variance of the date. Between two cubes equal to 1.5e-8, 985 paths of one date had margins up to 1.9e5 apart (six cubics, seed 2026). Now, in `BucketedRegressionDesign` and in the card's fit alike:
 
-- a value below 1e-10 of the date's root mean square is worth nothing (`kWorthless`). When a cut would fall among such values they make one bucket, fitted by its mean (`bucket_plan()`);
+- a value below 1e-10 of the date's root mean square is worth nothing (`kWorthless`). When a cut would fall among such values they make one bucket, fitted by its mean (`bucket_plan()`), which the other paths never join, however few: eight live paths of 4,873 pooled with them gave each worthless path a margin of 1,500 (`InitialMargin.TheFewPathsWorthSomethingDoNotMarginTheOthers`);
 - a bucket whose mean squared residual is below the square of that floor has the floor for standard deviation: its margin is its drift.
 
-Margins then agree within 1e-4 on amounts of 5e5 under the same noise (`InitialMargin.RoundingNoiseOnAnOptionWorthNothingDoesNotMoveItsMargin`, four seeds, six cubics and four quadratics). **Figures that move**: the stand-alone CVA of a swaption under several buckets, smaller by 0.6 to 1.1 % on the sold one of the test book and by 0.9 to 4.4 % on the bought one (four seeds); the two settings, 3.0 to 3.4 % apart on the bought one before, now agree within 0.4 %. **Figures that do not**: the netting set's CVA and MVA and the swaps' in the same runs, and everything under one bucket, the margin's default and the site's, to the bit. The six-cubics case of `margin_report_cases()` holds that swaption again.
+Margins then agree within 1e-4 on amounts of 5e5 under the same noise (`InitialMargin.RoundingNoiseOnAnOptionWorthNothingDoesNotMoveItsMargin`, four seeds, six cubics and four quadratics). **Figures that move**: the stand-alone CVA of a swaption under several buckets (test book, 4,873 paths, seeds 2026, 1, 2 and 3, four quadratics and six cubics):
+
+| | sold swaption | bought swaption |
+|---|---|---|
+| CSA of `margin_report_cases()`, against before | larger by 23 to 33 % | smaller by 0.1 to 1.1 % |
+| CSA of the test above (no threshold, no minimum transfer), against before | smaller by 0.9 to 1.9 % | smaller by 1.9 to 6.2 % |
+| the two settings apart under the first CSA, before → now | 5.1 to 6.1 → 0.4 to 0.9 % | 1.4 to 1.9 → 0.6 to 1.1 % |
+
+**Figures that do not**: the netting set's CVA and MVA and the swaps' in the same runs, and everything under one bucket, the margin's default and the site's, to the bit. The six-cubics case of `margin_report_cases()` holds that swaption again. **What is left**: the floor follows the date's own values, so noise of a fixed size still ranks paths on a date where the whole trade is worth little. With 1.5e-8 of noise on a payer swaption struck 5.5 to 6.5 % above par, margins move by up to 1,700, on largest margins of 3e3 to 2e5; with noise in proportion to the values (1e-12), by less than 1e-5.
 
 **Measured** (the library call of the API, ten trades of which two swaptions, SA-CCR, historical scenarios, CSA; best of three warm runs on two cards, a load of about 8 on the server. Before: the module of 987b164a, the card's cube then the report on 16 threads, one or two runs. Under the regression margin the CVA, MVA and KVA are the same to the eight decimals printed; under SIMM the two versions differ by § #824's two-sided margin, so the figures were compared with this version's own CPU route, same eight decimals)
 

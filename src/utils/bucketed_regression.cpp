@@ -85,10 +85,6 @@ namespace quantModeling
         const bool apart = std::any_of(plan.cut.begin() + 1, plan.cut.end() - 1, among);
         if (apart)
         {
-            if (worthless.first < kRowsPerTerm)
-                worthless.first = 0;
-            if (count - worthless.last < kRowsPerTerm)
-                worthless.last = count;
             const std::size_t thin = kRowsPerTerm * scripting::monomials(n, s.degree).size();
             std::vector<std::size_t> cut{0};
             for (std::size_t b = 1; b < buckets; ++b)

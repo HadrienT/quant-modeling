@@ -85,9 +85,10 @@ namespace quantModeling
         // A neighbour too thin for a cubic takes the next one's rows.
         EXPECT_EQ(plan({4020, 6000}).cut, (Cuts{0, 1000, 2000, 3000, 4020, 6000}));
         EXPECT_EQ(plan({0, 2980}).cut, (Cuts{0, 2980, 4000, 5000, 6000}));
-        // A side with too few rows for a mean joins them; one with no other
-        // neighbour keeps a lower degree.
-        EXPECT_EQ(plan({9, 5995}).cut, (Cuts{0, 6000}));
+        // A side with few rows has a lower degree, down to the mean: it never
+        // joins them, or its moves would be the margin of all of them.
+        EXPECT_EQ(plan({9, 5995}).cut, (Cuts{0, 9, 5995, 6000}));
+        EXPECT_EQ(plan({9, 5995}).degree, (std::vector<int>{0, 0, 0}));
         EXPECT_EQ(plan({25, 6000}).cut, (Cuts{0, 25, 6000}));
         EXPECT_EQ(plan({25, 6000}).degree, (std::vector<int>{1, 0}));
         // One bucket, the site's setting: nothing is cut, nothing changes.
@@ -146,6 +147,50 @@ namespace quantModeling
                 EXPECT_LT(gap, 1e-9 * largest);
                 EXPECT_NEAR(cva_noisy, cva, 1e-9 * std::abs(cva));
             }
+    }
+
+    // A payer swaption far out of the money, at its expiry: eight paths of
+    // 4,873 are still worth something. Their moves are their own margin, not
+    // that of the paths worth nothing: pooled, they gave each of those 1,500
+    // and an expected margin of 1,500, against 64 and 69 on 200,000 paths.
+    TEST(InitialMargin, TheFewPathsWorthSomethingDoNotMarginTheOthers)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        const Time expiry = 3.0;
+        HullWhiteExposureEngine engine(m);
+        engine.add(Swaption{book::swap(m, expiry, 4.0, true, 0.06), expiry}, 1.0);
+        ExposureSimulationSettings s;
+        s.paths = 4873;
+        s.seed = 1;
+        s.grid.margin_period_of_risk = kMpor;
+        const ExposurePaths cube = engine.simulate(s);
+        const std::vector<MarginPeriod> periods = margin_periods(cube.times, kMpor);
+        const std::size_t M = periods.size();
+        std::size_t last = 0;
+        while (last + 1 < M && cube.times[periods[last + 1].date] <= expiry + 1e-9)
+            ++last;
+        const auto value = [&](std::size_t p)
+        { return cube.trade_values[0][p * cube.dates() + periods[last].lagged]; };
+        Real squares = 0.0;
+        for (std::size_t p = 0; p < cube.paths; ++p)
+            squares += value(p) * value(p);
+        const Real floor = kWorthless * std::sqrt(squares / static_cast<Real>(cube.paths));
+        for (const RegressionSettings regression : {RegressionSettings{3, 6}, RegressionSettings{2, 4}})
+        {
+            DimSettings dim;
+            dim.regression = regression;
+            const auto fitted = DynamicInitialMargin::fit(cube, kMpor, {0}, dim).margin(cube);
+            std::size_t live = 0;
+            for (std::size_t p = 0; p < cube.paths; ++p)
+                if (value(p) > floor)
+                    ++live;
+                else
+                    EXPECT_LT(fitted.margin[p * M + last], 1e-3);
+            EXPECT_EQ(live, 8u);
+            EXPECT_GT(fitted.expected[last], 20.0);
+            EXPECT_LT(fitted.expected[last], 200.0);
+        }
     }
 
     // ── The margin against what it is meant to cover ─────────────────────────
