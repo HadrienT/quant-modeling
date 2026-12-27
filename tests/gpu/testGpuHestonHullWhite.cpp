@@ -30,7 +30,7 @@ namespace quantModeling
             s.mc_antithetic = true;
             s.mc_rng = RngKind::Philox;
             s.mc_sampler = sampler;
-            s.mc_control_variate = control;
+            s.mc_spot_control = control;
             s.mc_device = device;
             return s;
         }
@@ -44,6 +44,8 @@ namespace quantModeling
             const SimulationMCResult gpu =
                 simulate_script(product, *gpu_model, settings(ComputeDevice::Gpu, sampler, control));
             ASSERT_EQ(gpu.device, "gpu") << gpu.diagnostics;
+            for (const SimulationMCResult *r : {&cpu, &gpu})
+                EXPECT_EQ(r->diagnostics.find(" + spot control") != std::string::npos, control) << r->diagnostics;
             EXPECT_GT(cpu.npv(), 0.0);
             EXPECT_NEAR(gpu.npv(), cpu.npv(), price_tolerance(cpu.npv())) << gpu.diagnostics;
             EXPECT_NEAR(gpu.std_error(), cpu.std_error(), price_tolerance(cpu.npv()));

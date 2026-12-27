@@ -92,7 +92,9 @@ namespace quantModeling
     }
 
     // The markets reach what they are there for: both sides of the coupling
-    // table's jump, its closed form past the last node, the loading's cap.
+    // table's jump, its closed form past the last node. (The loading's cap
+    // binds under "variance started at zero" only: without it that market
+    // fails APathIsTheCpuModels.)
     TEST(HestonHullWhiteIr, TheMarketsReachEveryBranch)
     {
         using C = DeviceModel::HhwStep;
@@ -133,6 +135,15 @@ namespace quantModeling
         std::string why;
         EXPECT_FALSE(simulate_script_aad_ir(c.product, *c.model, 64, 1, why).has_value());
         EXPECT_NE(why.find("prices only"), std::string::npos) << why;
+        // Declined with a reason, not thrown: a digital's second order.
+        const ScriptedProduct<Real> digital("2025-06-02\n    if spot() > 100 then\n        pays 1\n    endIf\n",
+                                            ValuationContext{kToday});
+        why.clear();
+        EXPECT_FALSE(simulate_script_second_order_vibrato(digital, *c.model, 64, 1, why).has_value());
+        EXPECT_FALSE(why.empty());
+        why.clear();
+        EXPECT_FALSE(simulate_script_second_order(digital, *c.model, 64, 1, why).has_value());
+        EXPECT_FALSE(why.empty());
         const ScriptedProduct<Real> barrier("2025-06-02\n    alive = 1\n    knockOutAbove(120)\n    pays 1\n",
                                             ValuationContext{kToday});
         EXPECT_FALSE(ir::path_program_unsupported(barrier.ir(), c.dm.kind, 1).empty());

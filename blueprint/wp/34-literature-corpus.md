@@ -1558,7 +1558,7 @@ variance draw is shared with Heston's and SLV's step. Two operations were added 
 a parameter read at a computed index, for the table lookup.
 
 **The state** is (D, v, x, I), D = S exp(-I) with x the rate's factor and I its integral. D over the date's
-P(0, t) is the deflated spot, which is what the kernel's spot control reads, so that control needed no case of
+1 / P(0, t) is the deflated spot, which is what the kernel's spot control reads, so that control needed no case of
 its own.
 
 **Tests.**
@@ -1570,5 +1570,5 @@ its own.
 - `GpuHestonHullWhite` (`tests/gpu/testGpuHestonHullWhite.cpp`): prices and errors against the CPU engine's at
   `cpu_gpu_tolerance.hpp`, the spot control, and an American put under one fitted rule.
 
-**Refused by name:** adjoint greeks and knock-outs under this model. There is no interpreter version: a server
-without the run-time compilation stays on the CPU and says so.
+**Refused by name:** adjoint greeks and knock-outs under this model. There is no interpreter version: with
+`QM_SCRIPT_JIT=0` an `auto` request stays on the CPU and says so.
