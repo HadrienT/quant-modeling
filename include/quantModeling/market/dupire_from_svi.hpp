@@ -57,6 +57,8 @@ namespace quantModeling
      */
     std::vector<Real> local_vol_maturities(const SVISurface &surface, std::size_t n_maturities);
     std::vector<Real> local_vol_maturities(const ESSVISurface &surface, std::size_t n_maturities);
+    /// The same from the slices' maturities, increasing.
+    std::vector<Real> local_vol_maturities(const std::vector<Real> &ends, std::size_t n_maturities);
 
     /**
      * Builds the (K_grid, T_grid, sigma_loc) grid GridLocalVol needs: T on

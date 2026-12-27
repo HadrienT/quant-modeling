@@ -73,14 +73,15 @@ def _market(
         k_max=r["k_max"],
         quoted_k_min=r["quoted_k_min"],
         n_strikes=len(r["K_grid"]),
+        n_maturities=len(r["T_grid"]),
         surface_model=r["surface_model"],
     )
 
 
-# Both surfaces (blueprint/wp/30-vol-surface.md): SVI slice by slice, and
-# eSSVI, whose superbucket goes through the term structure and the slices'
-# arbitrage bounds.
-@pytest.fixture(params=["svi", "essvi"])
+# Every surface (blueprint/wp/30-vol-surface.md): SVI slice by slice, eSSVI,
+# whose superbucket goes through the term structure and the slices' arbitrage
+# bounds, and Andreasen-Huge, through the forward equation (#917).
+@pytest.fixture(params=market_snapshot.VOL_SURFACES)
 def chain(request, monkeypatch):
     m = _market(model=request.param)
     monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a: m)
@@ -194,6 +195,20 @@ def test_a_short_slice_stays_out_of_the_surface_and_gets_no_vega(monkeypatch, mo
     assert flags == {0.02: False, 0.25: True, 0.5: True, 1.0: True, 1.5: True}
     out = market_vega.market_vega(_req())
     assert {round(q.ttm, 4) for q in out.quotes} == {0.25, 0.5, 1.0, 1.5}
+
+
+def test_andreasen_huge_fits_a_short_expiry_the_vanillas_do_not_read(monkeypatch):
+    # Its local vol starts at 0.01y (AndreasenHugeSettings::min_ttm): the
+    # 0.02y quotes get their rows, next to nothing on a one-year call, and
+    # the grid has more columns than asked for when its expiries need them.
+    m = _market(expiries=(0.02,) + EXPIRIES, model="andreasen_huge")
+    monkeypatch.setattr(market_snapshot, "local_vol_market", lambda *a: m)
+    flags = [(s["in_calibration"], s["in_surface"]) for s in m.svi_slices]
+    assert flags == [(True, False)] + [(True, True)] * 4
+    out = market_vega.market_vega(_req())
+    short = [x for x in out.maturities if x.ttm < 0.1]
+    assert len(short) == 1 and abs(short[0].vega) < 0.02 * out.total_vega
+    assert "Andreasen-Huge" in out.method
 
 
 def test_several_underlyings_are_refused():

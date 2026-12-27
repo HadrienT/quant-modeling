@@ -77,11 +77,12 @@ OPTION_DATA = ("legacy", "chain_iv")
 
 #: The implied-vol surface the local vol is built from (WP 30, E2): `svi`
 #: (SVI slices, a calendar-consistent subset) or `essvi` (extended SSVI free
-#: of static arbitrage, on spaced pillars, E4). `essvi` by default: production
+#: of static arbitrage, on spaced pillars, E4) or `andreasen_huge` (local vols
+#: fitted through the forward equation, #917: measured, not served). `essvi` by default: production
 #: and its rollback (QM_OPTION_DATA=legacy) both serve it, so a run with no
 #: variable set is on a surface production can serve (issue #762).
 VOL_SURFACE_ENV = "QM_VOL_SURFACE"
-VOL_SURFACES = ("svi", "essvi")
+VOL_SURFACES = ("svi", "essvi", "andreasen_huge")
 
 
 def vol_surface() -> str:
@@ -149,11 +150,12 @@ class LocalVolMarket:
     quoted_k_min: float = -0.6
     n_strikes: int = 100
     n_maturities: int = 50
-    #: The implied-vol surface the grid came from ("svi" or "essvi") and the
-    #: eSSVI settings: the superbucket reruns that calibration.
+    #: The surface the grid came from (VOL_SURFACES) and its calibration's
+    #: settings: what the superbucket differentiates.
     surface_model: str = "svi"
     essvi_forward_smoothing: float = 0.1
     essvi_min_forward_vol: float = 0.05
+    ah_smoothing: float = 0.2
     #: The option data the surface came from (QM_OPTION_DATA).
     option_data: str = "legacy"
     #: The native cleaning's counts per stage (raw_count ... final_count).
@@ -765,8 +767,8 @@ def _local_vol_market(
     ).hexdigest()
     cleaning = qm.CleaningParams()
     cleaning.ingestion_cleaned = data == "chain_iv"
-    # Only eSSVI is passed explicitly: the SVI call stays the one it was.
-    surface_kw = {"surface_model": "essvi"} if surface == "essvi" else {}
+    # SVI is the binding's default: its call stays the one it was.
+    surface_kw = {"surface_model": surface} if surface != "svi" else {}
     with phase("calibration"):
         result = _surfaces.get(
             surface_key,
@@ -881,10 +883,11 @@ def _local_vol_market(
         k_max=float(result.get("k_max", K_MAX)),
         quoted_k_min=float(result.get("quoted_k_min", K_MIN)),
         n_strikes=len(result["K_grid"]),
-        n_maturities=N_MATURITIES,
+        n_maturities=len(result["T_grid"]),
         surface_model=str(result.get("surface_model", "svi")),
         essvi_forward_smoothing=float(result.get("essvi_forward_smoothing", 0.1)),
         essvi_min_forward_vol=float(result.get("essvi_min_forward_vol", 0.05)),
+        ah_smoothing=float(result.get("ah_smoothing", 0.2)),
         option_data=data,
         cleaning_stats=dict(result.get("cleaning_stats", {})),
         carry=carry,
