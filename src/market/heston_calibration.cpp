@@ -24,6 +24,10 @@ namespace quantModeling
         /// Scouting iterations per start, and starts kept to convergence.
         constexpr std::size_t kScoutIterations = 10;
         constexpr std::size_t kFinalists = 2;
+        /// Iterations each polish may use, however many the search took (#862):
+        /// from a search stopped at its cap, 5 to 10 reach the exact route's
+        /// optimum, by its tolerance (WP 34 "§ #862").
+        constexpr std::size_t kPolishIterations = 20;
         /// The exact route's polish ends when every quote's gap between the
         /// exact route and the stand-in is the one predicted to within this,
         /// in vol: 0.001 bp.
@@ -101,9 +105,8 @@ namespace quantModeling
     {
         std::vector<Real> out(n_quotes_);
         const bool exact = exact_route();
-        // hhw_exact_cos_prices, except where a put is outside its bounds: the
-        // PDE's grid or the cap on the terms can still leave one (WP 34
-        // "§ #840").
+        // The route's prices, or NaN where it has none: a series that has not
+        // converged (WP 34 "§ #852", "§ #851") or a put outside its bounds.
         const auto exact_calls = [&](const Slice &s)
         {
             std::vector<Real> puts = hhw_exact_unfloored_puts(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, cos_, pde_);
@@ -111,10 +114,28 @@ namespace quantModeling
                 return std::vector<Real>(puts.size(), std::numeric_limits<Real>::quiet_NaN());
             return cos_prices_from_puts(std::move(puts), s.forward, s.strikes, s.discount, true);
         };
+        const auto heston_calls = [&](const Slice &s)
+        {
+            // A region without a value next to the optimum would hold the fit at
+            // its edge: up to eight times the terms before giving up (#851).
+            HestonCOSSettings cos = cos_;
+            for (std::size_t more = 1; more <= 8; more *= 2)
+            {
+                cos.max_terms = more * cos_.max_terms;
+                try
+                {
+                    return heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos);
+                }
+                catch (const COSSeriesNotConverged &)
+                {
+                }
+            }
+            return std::vector<Real>(s.strikes.size(), std::numeric_limits<Real>::quiet_NaN());
+        };
         for (const Slice &s : slices_)
         {
             const std::vector<Real> calls =
-                !rates_ ? heston_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, true, cos_)
+                !rates_ ? heston_calls(s)
                 : exact ? exact_calls(s)
                 : rates_->approximation == HestonHullWhiteApproximation::H2
                     ? h2hw_cos_prices(s.forward, s.strikes, s.ttm, s.discount, p, *rates_, true, cos_)
@@ -504,9 +525,10 @@ namespace quantModeling
                 // time those of every stage.
                 const calibration::CalibrationReport searched = result.report;
                 calibration::LevenbergMarquardtSettings rest = settings;
-                rest.max_iterations = std::max<std::size_t>(
-                    1, settings.max_iterations > searched.iterations ? settings.max_iterations - searched.iterations
-                                                                     : 1);
+                // What the search left of the budget, and enough to finish
+                // when it left less (#862).
+                const std::size_t left = settings.max_iterations - std::min(settings.max_iterations, searched.iterations);
+                rest.max_iterations = std::max(left, std::min(settings.max_iterations, kPolishIterations));
                 // One start: the CPUs go to the Jacobian's five columns.
                 rest.jacobian_threads = std::min<std::size_t>(objective.num_params(), multi.threads);
                 const bool on_the_gap = polish->exact_route() && previous != nullptr &&

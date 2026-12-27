@@ -7,9 +7,10 @@
 #include <cmath>
 #include <map>
 #include <random>
+#include <tuple>
 
-// The default risk charge (Basel MAR22; CRR Art. 325v to 325y) and the residual
-// risk add-on (MAR23; Art. 325u) of the FRTB standardised approach
+// The default risk charge (Basel MAR22; CRR and UK Art. 325v to 325y; US § .210)
+// and the residual risk add-on (MAR23; Art. 325u; US § .211) of the FRTB standardised approach
 // (blueprint/wp/37-frtb-sa.md, lot 3). The figures are worked by hand from the
 // text. A second implementation is compared in
 // api/tests/test_frtb_drc_reference.py.
@@ -24,6 +25,8 @@ namespace quantModeling
         const RuleSet &basel = basel_mar21();
         const RuleSet &eu = eu_crr();
         const RuleSet &relief = eu_crr_relief_2026();
+        const RuleSet &uk = uk_pra_2027();
+        const RuleSet &us = us_final_2028();
 
         DefaultExposure bond(const std::string &who, Real face, Real value, Time maturity,
                              const std::string &quality = "UNRATED", Seniority rank = Seniority::Senior)
@@ -90,7 +93,7 @@ namespace quantModeling
     // MAR22.12; Art. 325w(3) and (6).
     TEST(FrtbDefaultRisk, LossGivenDefault)
     {
-        for (const RuleSet *r : {&basel, &eu, &relief})
+        for (const RuleSet *r : {&basel, &eu, &relief, &uk, &us})
         {
             EXPECT_EQ(loss_given_default(*r, Seniority::CoveredBond), 0.25);
             EXPECT_EQ(loss_given_default(*r, Seniority::Senior), 0.75);
@@ -107,16 +110,111 @@ namespace quantModeling
         const std::vector<std::pair<const char *, Real>> printed_eu{
             {"CQS1", 0.5}, {"CQS2", 3}, {"CQS3", 6}, {"CQS4", 15}, {"CQS5", 30}, {"CQS6", 50}, {"UNRATED", 15}, {"DEFAULTED", 100}};
         for (const auto &[quality, weight] : printed_basel)
+        {
             EXPECT_NEAR(charge(basel, {share("X", 100.0, quality)}), weight, 1e-12) << quality;
+            EXPECT_NEAR(charge(uk, {share("X", 100.0, quality)}), weight, 1e-12) << quality; // Art. 325y(1), Table 2
+        }
         for (const auto &[quality, weight] : printed_eu)
         {
             EXPECT_NEAR(charge(eu, {share("X", 100.0, quality)}), weight, 1e-12) << quality;
             EXPECT_NEAR(charge(relief, {share("X", 100.0, quality)}), weight, 1e-12) << quality;
         }
-        EXPECT_EQ(basel.default_risk.risk_weights.size(), printed_basel.size());
-        EXPECT_EQ(eu.default_risk.risk_weights.size(), printed_eu.size());
+        const auto rows = [](const RuleSet &r)
+        { return r.default_risk.risk_weights.at(DefaultBucket::Corporate).size(); };
+        EXPECT_EQ(rows(basel), printed_basel.size());
+        EXPECT_EQ(rows(uk), printed_basel.size());
+        EXPECT_EQ(rows(eu), printed_eu.size());
         EXPECT_THROW(charge(basel, {share("X", 100.0, "CQS1")}), InvalidInput);
         EXPECT_THROW(charge(eu, {share("X", 100.0, "AAA")}), InvalidInput);
+    }
+
+    // US § .210(b)(3)(i) and (ii), Table 1: by bucket and by quality.
+    TEST(FrtbDefaultRisk, WeightsOfTheUnitedStates)
+    {
+        using B = DefaultBucket;
+        const std::vector<std::tuple<B, const char *, Real>> printed{
+            {B::Sovereign, "INVESTMENT_GRADE", 0.6}, {B::Sovereign, "SPECULATIVE", 22}, {B::Sovereign, "SUB_SPECULATIVE", 50}, {B::PseGse, "INVESTMENT_GRADE", 2.1}, {B::PseGse, "SPECULATIVE", 22}, {B::PseGse, "SUB_SPECULATIVE", 50}, {B::Corporate, "INVESTMENT_GRADE", 4.1}, {B::Corporate, "SPECULATIVE", 22}, {B::Corporate, "SUB_SPECULATIVE", 50}, {B::Defaulted, "DEFAULTED", 100}};
+        for (const auto &[bucket, quality, weight] : printed)
+        {
+            DefaultExposure x = cds("X", 100.0, 0.0, 5.0, quality, Seniority::NonSenior);
+            x.bucket = bucket;
+            EXPECT_NEAR(charge(us, {x}), weight, 1e-12) << name(bucket) << quality;
+            // (b)(3)(iv): 0 % for a sovereign only.
+            x.zero_weight = true;
+            if (bucket == B::Sovereign)
+                EXPECT_EQ(charge(us, {x}), 0.0);
+            else
+                EXPECT_THROW(charge(us, {x}), InvalidInput);
+        }
+        const auto refused = [](const RuleSet &r, B bucket, const char *quality)
+        {
+            DefaultExposure x = share("X", 100.0, quality);
+            x.bucket = bucket;
+            EXPECT_THROW(charge(r, {x}), InvalidInput) << r.name << name(bucket) << quality;
+        };
+        refused(us, B::Corporate, "DEFAULTED"); // it has its own bucket
+        refused(us, B::Defaulted, "SPECULATIVE");
+        refused(us, B::LocalGovernment, "INVESTMENT_GRADE");
+        refused(us, B::Corporate, "UNRATED");
+        for (const RuleSet *r : {&basel, &uk})
+        {
+            refused(*r, B::PseGse, "AAA");
+            refused(*r, B::Defaulted, "DEFAULTED");
+        }
+    }
+
+    // US § .202: a GSE's shares are not "GSE debt"; § .210(b)(2): they offset it.
+    TEST(FrtbDefaultRisk, SharesOfAGovernmentSponsoredEnterprise)
+    {
+        DefaultExposure debt = cds("G", 200.0, 0.0, 5.0, "INVESTMENT_GRADE"); // jumps by 150
+        debt.bucket = DefaultBucket::PseGse;
+        DefaultExposure stock = share("G", -100.0, "INVESTMENT_GRADE");
+        for (const auto &book : {std::vector{debt, stock}, std::vector{stock, debt}})
+        {
+            const DefaultCharge c = default_charge(us, book);
+            EXPECT_EQ(c.of(DefaultBucket::PseGse).net_long, 50.0);
+            EXPECT_EQ(c.of(DefaultBucket::Corporate).net_short, 0.0);
+            EXPECT_NEAR(c.requirement, 0.021 * 50.0, 1e-12);
+        }
+        stock.value = 100.0; // nothing offsets: each in its bucket
+        EXPECT_NEAR(charge(us, {debt, stock}), 0.021 * 150.0 + 0.041 * 100.0, 1e-12);
+        stock.bucket = DefaultBucket::PseGse;
+        EXPECT_THROW(charge(us, {stock}), InvalidInput);
+        stock.bucket = DefaultBucket::Sovereign;
+        EXPECT_THROW(charge(us, {debt, stock}), InvalidInput);
+    }
+
+    // US § .210(b)(1)(iv)(A), (D) and (E).
+    TEST(FrtbDefaultRisk, LossesOfTheUnitedStatesByIssuer)
+    {
+        const auto gross = [](Seniority rank, IssuerClass issuer, const std::string &quality)
+        {
+            DefaultExposure x = cds("X", 100.0, 0.0, 5.0, quality, rank);
+            x.bucket = quality == "DEFAULTED" ? DefaultBucket::Defaulted : DefaultBucket::PseGse;
+            x.issuer = issuer;
+            return gross_jump_to_default(us, x);
+        };
+        EXPECT_EQ(gross(Seniority::Senior, IssuerClass::Ordinary, "SPECULATIVE"), 75.0);
+        EXPECT_EQ(gross(Seniority::Senior, IssuerClass::UsPse, "SPECULATIVE"), 50.0);
+        EXPECT_EQ(gross(Seniority::Senior, IssuerClass::GseGuaranteed, "SPECULATIVE"), 25.0);
+        EXPECT_THROW(gross(Seniority::NonSenior, IssuerClass::UsPse, "SPECULATIVE"), InvalidInput);
+        for (Seniority rank : {Seniority::CoveredBond, Seniority::Senior, Seniority::NonSenior})
+            EXPECT_EQ(gross(rank, IssuerClass::Ordinary, "DEFAULTED"), 100.0);
+        EXPECT_EQ(gross(Seniority::Senior, IssuerClass::UsPse, "DEFAULTED"), 100.0);
+        for (DefaultBucket b : {DefaultBucket::Corporate, DefaultBucket::Sovereign})
+        {
+            DefaultExposure elsewhere = cds("X", 100.0, 0.0, 5.0, "SPECULATIVE");
+            elsewhere.bucket = b;
+            elsewhere.issuer = IssuerClass::GseGuaranteed;
+            EXPECT_THROW(gross_jump_to_default(us, elsewhere), InvalidInput);
+        }
+        DefaultExposure x = cds("X", 100.0, 0.0, 5.0, "DEFAULTED", Seniority::CoveredBond);
+        for (const RuleSet *r : {&basel, &uk}) // they say nothing of a defaulted bond's loss
+            EXPECT_EQ(gross_jump_to_default(*r, x), 25.0);
+        x.seniority = Seniority::Senior;
+        x.issuer = IssuerClass::UsPse;
+        for (const RuleSet *r : {&basel, &eu, &uk})
+            EXPECT_THROW(gross_jump_to_default(*r, x), InvalidInput);
     }
 
     // MAR22.11 to 22.14 and Table 1; Art. 325w; Del. Reg. 2022/2257.
@@ -228,6 +326,20 @@ namespace quantModeling
         EXPECT_EQ(net(relief, {share("X", 10.0)}, three), Net(10.0, 0.0));
         EXPECT_THROW(net(eu, {future}, three), InvalidInput);
         EXPECT_THROW(net(basel, {future}, three), InvalidInput);
+
+        // UK Art. 325x(4): the second only. US § .210(a)(2)(iii)(A)(1) and (2):
+        // the first, for a bond that can be delivered too.
+        EXPECT_EQ(net(uk, {option("X", 10.0, 0.0, 5.0)}, three), Net(2.5, 0.0));
+        EXPECT_THROW(net(uk, {hedging}), InvalidInput);
+        hedging.quality = "SPECULATIVE";
+        EXPECT_EQ(net(us, {hedging}), Net(2.5, 0.0));
+        EXPECT_THROW(net(us, {}, three), InvalidInput);
+        DefaultExposure delivered = bond("X", 100.0, 100.0, 5.0, "SPECULATIVE");
+        delivered.hedged_maturity = 0.5;
+        EXPECT_EQ(net(us, {delivered}), Net(37.5, 0.0));
+        delivered.quality = "UNRATED";
+        for (const RuleSet *r : {&basel, &uk})
+            EXPECT_THROW(net(*r, {delivered}), InvalidInput);
     }
 
     // MAR22.19 and 22.20; Art. 325x(1) and (2).
@@ -545,6 +657,24 @@ namespace quantModeling
             EXPECT_EQ(residual_risk_weight(basel, x), e.weight) << e.risk;
             EXPECT_EQ(residual_risk_weight(eu, x), e.weight) << e.risk;
             EXPECT_EQ(residual_risk_weight(relief, x), e.relieved ? 0.0 : e.weight) << e.risk;
+            for (const RuleSet *r : {&uk, &us}) // UK Art. 325u(3) to (5); US § .211(b), (c)(1)
+            {
+                EXPECT_EQ(residual_risk_weight(*r, x), e.weight) << r->name << e.risk;
+                ResidualInstrument y = x;
+                y.listed = true;
+                EXPECT_EQ(residual_risk_weight(*r, y), exotic ? 0.01 : 0.0) << r->name << e.risk;
+                y = x;
+                y.clearable = true;
+                EXPECT_EQ(residual_risk_weight(*r, y), exotic ? 0.01 : 0.0) << r->name << e.risk;
+                y.back_to_back = true;
+                EXPECT_EQ(residual_risk_weight(*r, y), 0.0) << r->name << e.risk;
+            }
+            // US § .211(b)(1)(iii), no such case elsewhere.
+            ResidualInstrument simple = x;
+            simple.simple_option = true;
+            EXPECT_EQ(residual_risk_weight(us, simple), exotic ? 0.01 : 0.0) << e.risk;
+            for (const RuleSet *r : {&basel, &eu, &relief, &uk})
+                EXPECT_THROW(residual_risk_weight(*r, simple), InvalidInput) << r->name;
             // "for other reasons": a second risk brings the add-on back.
             const ResidualInstrument two{1.0, {e.risk, "QUANTO"}}, reversed{1.0, {"QUANTO", e.risk}};
             EXPECT_EQ(residual_risk_weight(relief, two), e.weight) << e.risk;

@@ -163,7 +163,8 @@ namespace quantModeling
         /// and lastStep*() stand for their thresholds. A script outside the
         /// planner's rules (preintegration_refusal() says why), a model whose
         /// log-spot is not affine (local vol, SLV) and the other engines
-        /// (GPU, multilevel, second order) price as without it. CPU only.
+        /// (GPU, multilevel) price as without it. Second order: see
+        /// simulate_aad_second_order. CPU only.
         bool preintegration = false;
         /// A historical event holding exercise() or call() is a right that
         /// was not used: the holder (or the issuer) would have booked the

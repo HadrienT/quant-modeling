@@ -10,7 +10,8 @@
 /**
  * @file frtb_sbm.hpp
  * @brief The sensitivities-based method of the FRTB standardised approach
- *        (Basel MAR21.1 to 21.101; CRR Articles 325d to 325ay), from given
+ *        (Basel MAR21.1 to 21.101; CRR and UK Articles 325d to 325ay; US
+ *        §§ .206 to .209), from given
  *        sensitivities (blueprint/wp/37-frtb-sa.md, lot 1).
  *
  * For delta and vega, in each risk class (MAR21.4, Art. 325f):
@@ -28,7 +29,8 @@
  *   K_b  = max(K_b+, K_b-), S_b = Σ_k CVR_k of the side selected,
  *   K    = sqrt(max(0, Σ_b K_b² + Σ_b Σ_{c≠b} γ_bc S_b S_c ψ(S_b, S_c))),
  *
- * where ρ and γ are the squares of the delta ones (MAR21.100, 21.101).
+ * where ρ and γ are the squares of the delta ones (MAR21.100, 21.101); in the
+ * US, two curves of a currency are two factors, at 99.8 %.
  *
  * Everything is computed three times, with the correlations as prescribed,
  * times 1.25 capped at 1, and max(2ρ - 1, 0.75ρ) (MAR21.6, Art. 325h(2)); the
@@ -115,7 +117,10 @@ namespace quantModeling::frtb
     {
         RiskClass risk_class = RiskClass::Girr;
         std::string bucket; ///< As Sensitivity::bucket for a delta.
-        std::string name;   ///< Issuer or commodity; empty for GIRR and FX.
+        /// Issuer or commodity; empty for FX and GIRR. In the US, the curve of a
+        /// GIRR exposure, or empty for all of a currency when the bank has
+        /// elected one curve per currency (§ .209(d)(1)).
+        std::string name;
         /// Losses in the reporting currency.
         Real up = 0.0;
         Real down = 0.0;

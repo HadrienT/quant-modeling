@@ -5,6 +5,8 @@
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 
+#include <vector>
+
 namespace quantModeling
 {
 
@@ -86,6 +88,29 @@ namespace quantModeling
         Real annuity; ///< per unit notional
     };
     SwaptionForward swaption_forward(const Swaption &swaption, const MultiCurve &curves);
+
+    /// A cash amount at `time`, valued at an earlier date t as
+    /// amount · P(t, time).
+    struct BondCashflow
+    {
+        Time time;
+        Real amount;
+    };
+
+    /**
+     * @brief The coupons of `swap` starting on or after `exercise`, as a
+     *        linear combination of zero-coupon bonds seen from `exercise`:
+     *        value at `exercise` = Σ amount_k P(exercise, time_k).
+     *
+     * Fixed coupon: ∓ K δ N at its payment. Floating coupon on [s, e]:
+     * ± N (β P(·, s) − P(·, e)) plus the spread ± N m τ P(·, e), with
+     * β = (1 + τF(0)) P_d(0,e)/P_d(0,s) the deterministic basis between the
+     * projection and the discount curves (Mercurio 2009): valid under any
+     * model of the discount curve that keeps that basis. Signs are the
+     * swap's side (+ floating for a payer). Floating coupons must pay on
+     * their period end (no payment-delay convexity).
+     */
+    std::vector<BondCashflow> swap_as_bonds(const InterestRateSwap &swap, Time exercise, const MultiCurve &curves);
 
 } // namespace quantModeling
 
