@@ -7,10 +7,17 @@
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/xva.hpp"
+#include "quantModeling/risk/xva_report.hpp"
+#include "quantModeling/utils/bucketed_regression.hpp"
+
+#include "support/xva_book.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 // Lot X5 of blueprint/wp/23-xva.md: dynamic initial margin by regression,
@@ -52,6 +59,94 @@ namespace quantModeling
             return engine.simulate(s);
         }
     } // namespace
+
+    // ── Values worth nothing are not ranked (#899) ───────────────────────────
+
+    TEST(InitialMargin, ABucketIsNeverCutAmongTheRowsWorthNothing)
+    {
+        const RegressionSettings cubics{3, 6};
+        const auto plan = [&](RowRange worthless)
+        { return bucket_plan(6000, 1, cubics, worthless); };
+        using Cuts = std::vector<std::size_t>;
+        const Cuts equal{0, 1000, 2000, 3000, 4000, 5000, 6000};
+        // No cut among them: the plan of any other fit.
+        for (const RowRange none : {RowRange{}, RowRange{5100, 5900}, RowRange{4000, 5000}, RowRange{3000, 3000}})
+        {
+            EXPECT_EQ(plan(none).cut, equal);
+            EXPECT_EQ(plan(none).degree, (std::vector<int>(6, 3)));
+        }
+        // One cut among them, at the end, at the start, in the middle.
+        EXPECT_EQ(plan({4500, 6000}).cut, (Cuts{0, 1000, 2000, 3000, 4000, 4500, 6000}));
+        EXPECT_EQ(plan({4500, 6000}).degree, (std::vector<int>{3, 3, 3, 3, 3, 0}));
+        EXPECT_EQ(plan({0, 3500}).cut, (Cuts{0, 3500, 4000, 5000, 6000}));
+        EXPECT_EQ(plan({0, 3500}).degree, (std::vector<int>{0, 3, 3, 3}));
+        EXPECT_EQ(plan({2500, 3500}).cut, (Cuts{0, 1000, 2000, 2500, 3500, 4000, 5000, 6000}));
+        EXPECT_EQ(plan({2500, 3500}).degree, (std::vector<int>{3, 3, 3, 0, 3, 3, 3}));
+        // A neighbour too thin for a cubic takes the next one's rows.
+        EXPECT_EQ(plan({4020, 6000}).cut, (Cuts{0, 1000, 2000, 3000, 4020, 6000}));
+        EXPECT_EQ(plan({0, 2980}).cut, (Cuts{0, 2980, 4000, 5000, 6000}));
+        // A side with too few rows for a mean joins them; one with no other
+        // neighbour keeps a lower degree.
+        EXPECT_EQ(plan({9, 5995}).cut, (Cuts{0, 6000}));
+        EXPECT_EQ(plan({25, 6000}).cut, (Cuts{0, 25, 6000}));
+        EXPECT_EQ(plan({25, 6000}).degree, (std::vector<int>{1, 0}));
+        // One bucket, the site's setting: nothing is cut, nothing changes.
+        EXPECT_EQ(bucket_plan(6000, 1, {2, 1}, {1000, 6000}).cut, (Cuts{0, 6000}));
+        EXPECT_EQ(bucket_plan(6000, 1, {2, 1}, {1000, 6000}).degree, (std::vector<int>{2}));
+    }
+
+    // A swaption alone, days before its expiry, is worth less than 1e-6 on a
+    // thousand paths. Two cubes that differ by the rounding noise there is
+    // between the CPU and the card give the same margins and the same CVA:
+    // ranking those paths moved some margins by half the largest one and the
+    // CVA by up to 1 %.
+    TEST(InitialMargin, RoundingNoiseOnAnOptionWorthNothingDoesNotMoveItsMargin)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        book::fill(engine, m);
+        const std::size_t swaption = 3;
+        for (const std::uint64_t seed : {2026u, 1u, 2u, 3u})
+            for (const RegressionSettings regression : {RegressionSettings{3, 6}, RegressionSettings{2, 4}})
+            {
+                SCOPED_TRACE("seed " + std::to_string(seed) + ", " + std::to_string(regression.buckets) + " buckets");
+                ExposureSimulationSettings s;
+                s.paths = 4873;
+                s.seed = seed;
+                s.keep_cashflows = true;
+                s.grid.margin_period_of_risk = kMpor;
+                const ExposurePaths cube = engine.simulate(s);
+                ExposurePaths noisy = cube;
+                std::uint64_t draw = 0;
+                for (Real &v : noisy.trade_values[swaption])
+                    if (v != 0.0)
+                        v += 1.5e-8 * (2.0 * static_cast<Real>((draw++ * 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 - 1.0);
+
+                XvaInputs in;
+                in.trades = {swaption};
+                in.csa = Csa{};
+                in.csa->margin_period_of_risk = kMpor;
+                in.counterparty = CreditCurve(0.02);
+                in.own = CreditCurve(0.01);
+                in.initial_margin = DimSettings{};
+                in.initial_margin->regression = regression;
+                const auto margins = [&](const ExposurePaths &paths)
+                { return DynamicInitialMargin::fit(paths, kMpor, in.trades, *in.initial_margin).margin(paths).margin; };
+                const std::vector<Real> a = margins(cube), b = margins(noisy);
+                Real largest = 0.0, gap = 0.0;
+                for (std::size_t c = 0; c < a.size(); ++c)
+                {
+                    largest = std::max(largest, a[c]);
+                    gap = std::max(gap, std::abs(a[c] - b[c]));
+                }
+                const Real cva = xva_report(cube, in).cva.value, cva_noisy = xva_report(noisy, in).cva.value;
+                std::printf("[ margin    ] seed %d, %d buckets: CVA %.12g, moved by %.3g; largest margin %.6g, gap %.3g\n",
+                            static_cast<int>(seed), regression.buckets, cva, cva_noisy - cva, largest, gap);
+                EXPECT_LT(gap, 1e-9 * largest);
+                EXPECT_NEAR(cva_noisy, cva, 1e-9 * std::abs(cva));
+            }
+    }
 
     // ── The margin against what it is meant to cover ─────────────────────────
 
