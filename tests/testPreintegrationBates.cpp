@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -450,33 +451,68 @@ namespace quantModeling
             }
     }
 
-    TEST(PreintegrationBates, TheDeltasKurtosisIsBoundedBelowFeller)
+    // Below Feller, against the only writing Bates had: the hard script
+    // smoothed, here over a width of 3 % of the spot. The kurtosis is
+    // held to 50 for the digital and the up-and-out only. The no-touch's is
+    // not: a jump that lands next to the low barrier in the first weeks meets
+    // a slope c(t) still near 0, and the root's slope is 1 / (S0 c(t)). Over
+    // 400,000 to 1.5 million paths it is 95 to 670 by sample, 20 without jumps
+    // (WP 26 "§ #747").
+    TEST(PreintegrationBates, TheDeltasVarianceIsBelowTheSmoothedScripts)
     {
         for (const Named &n : {kProducts[0], kProducts[1], kProducts[3]})
         {
-            const ScriptedProduct<Number> p = product<Number>(n.script);
-            BatesSimModel<Number> m = bates<Number>(kSpy, 1.0 / 252.0);
-            aad::Tape &tape = *Number::tape;
-            tape.rewind();
-            m.put_parameters_on_tape();
-            ASSERT_TRUE(preintegrates(p, m));
-            Preintegrator<Number> pre(p, m, nullptr);
-            tape.mark();
-            Moments delta;
-            for (std::uint64_t k = 0; k < 10000; ++k)
+            ScriptSettings smoothed;
+            smoothed.knock_outs_as_thresholds = smoothed.fuzzy = true;
+            smoothed.default_eps = 3.0;
+            const ScriptedProduct<Number> p = product<Number>(n.script), f(n.script, ctx(), smoothed);
+            Moments delta[2];
+            for (const bool pre : {false, true})
             {
-                tape.rewind_to_mark();
-                tape.reset_adjoints_before_mark();
-                Number v = pre(draws(m.sim_dim(), 3, k));
-                v.propagate_to_mark();
-                Number::propagate_mark_to_start();
-                delta.add(m.parameters()[0]->adjoint());
+                BatesSimModel<Number> m = bates<Number>(kSpy, 1.0 / 252.0);
+                aad::Tape &tape = *Number::tape;
+                tape.rewind();
+                m.put_parameters_on_tape();
+                std::optional<Preintegrator<Number>> integral;
+                Scenario<Number> path;
+                std::vector<Number> out(1);
+                if (pre)
+                {
+                    ASSERT_TRUE(preintegrates(p, m));
+                    integral.emplace(p, m, nullptr);
+                }
+                else
+                {
+                    m.init(f.timeline(), f.defline());
+                    allocate_scenario(path, f.defline(), 1);
+                }
+                tape.mark();
+                for (std::uint64_t k = 0; k < 10000; ++k)
+                {
+                    tape.rewind_to_mark();
+                    tape.reset_adjoints_before_mark();
+                    const std::vector<double> z = draws(m.sim_dim(), 3, k);
+                    if (pre)
+                        out[0] = (*integral)(z);
+                    else
+                    {
+                        m.generate_path(z, path);
+                        f.payoffs(path, out);
+                    }
+                    out[0].propagate_to_mark();
+                    Number::propagate_mark_to_start();
+                    delta[pre].add(m.parameters()[0]->adjoint());
+                }
+                tape.clear();
             }
-            tape.clear();
-            std::printf("%s: delta %f, variance %g, kurtosis %g\n", n.name, delta.mean(), delta.variance(),
-                        delta.kurtosis());
-            EXPECT_LT(delta.kurtosis(), 50.0) << n.name;
-            EXPECT_GT(delta.variance(), 0.0);
+            std::printf("%s: variance %g smoothed, %g preintegrated, kurtosis %g\n", n.name, delta[0].variance(),
+                        delta[1].variance(), delta[1].kurtosis());
+            EXPECT_GT(delta[1].variance(), 0.0);
+            EXPECT_LT(delta[1].variance(), 0.5 * delta[0].variance()) << n.name;
+            if (n.script != kNoTouch)
+            {
+                EXPECT_LT(delta[1].kurtosis(), 50.0) << n.name;
+            }
         }
     }
 

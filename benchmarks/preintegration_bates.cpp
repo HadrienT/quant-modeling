@@ -5,9 +5,12 @@
 // Results and reading: WP 26, "§ #747".
 //
 //   check <paths> <seeds> <first seed>   preintegrated - hard on the same
-//                           paths, z-scores, Euler and QE
+//                           paths, z-scores, Euler and QE; a path's variance
 //   delta <paths> <seed>    per-path AAD risks (spot, intensity, jump mean,
 //                           jump vol): mean, error, variance, kurtosis
+//   tail  <paths> <seed>    the preintegrated no-touch's delta without and with
+//                           jumps: variance, kurtosis, and its largest paths
+//                           with the barrier date nearest a root's peak
 //   bump  <paths> <seeds>   the hard price's delta by a central bump of 1 % on
 //                           common draws: the unsmoothed reference
 //   price <paths>           Sobol RQMC (32 replicates): price, error
@@ -125,7 +128,7 @@ namespace
 
     void check(int paths, int seeds, std::uint64_t first)
     {
-        std::printf("%-6s %-11s %12s %10s   z by seed, then together\n", "", "product", "pre - hard", "error");
+        std::printf("%-6s %-11s %12s %10s   variance a path: hard, pre | z by seed, then together\n", "", "product", "pre - hard", "error");
         for (const bool qe : {false, true})
             for (const Product &pr : kProducts)
             {
@@ -139,7 +142,7 @@ namespace
                 qm::allocate_scenario(path, h.defline(), 1);
                 std::vector<double> z(m.sim_dim());
                 std::vector<Real> out;
-                Moments all;
+                Moments all, plain, smooth;
                 std::string zs;
                 const double rho = kSpy[7], rb = std::sqrt(1.0 - rho * rho);
                 for (int s = 0; s < seeds; ++s)
@@ -157,14 +160,14 @@ namespace
                             }
                         g.generate_path(z, path);
                         h.payoffs(path, out);
-                        d.add(a - out[0]), all.add(a - out[0]);
+                        d.add(a - out[0]), all.add(a - out[0]), plain.add(out[0]), smooth.add(a);
                     }
                     char b[16];
                     std::snprintf(b, sizeof b, " %5.2f", d.mean() / d.error());
                     zs += b;
                 }
-                std::printf("%-6s %-11s %12.2e %10.2e  %s | %5.2f\n", qe ? "qe" : "euler", pr.name, all.mean(),
-                            all.error(), zs.c_str(), all.mean() / all.error());
+                std::printf("%-6s %-11s %12.2e %10.2e   %8.1f %8.1f | %s | %5.2f\n", qe ? "qe" : "euler", pr.name, all.mean(),
+                            all.error(), plain.variance(), smooth.variance(), zs.c_str(), all.mean() / all.error());
             }
     }
 
@@ -227,6 +230,69 @@ namespace
                 for (const Writing w : {Eps1, Eps3, Pre})
                     std::printf("%-11s %-10s %-5s %10.5f %9.5f %11.4g %10.4g\n", pr.name, risks[r].second, kWriting[w],
                                 d[w][r].mean(), d[w][r].error(), d[w][r].variance(), d[w][r].kurtosis());
+        }
+    }
+
+    void tail(int paths, std::uint64_t seed)
+    {
+        for (const double lambda : {0.0, kSpy[8]})
+        {
+            Params law = kSpy;
+            law[8] = lambda;
+            const auto p = product<Number>(kProducts[2], Pre);
+            auto m = model<Number>(law);
+            qm::aad::Tape &tape = *Number::tape;
+            tape.rewind();
+            m.put_parameters_on_tape();
+            if (!qm::preintegrates(p, m))
+                std::abort();
+            qm::Preintegrator<Number> pre(p, m, nullptr);
+            tape.mark();
+            std::vector<double> z(m.sim_dim());
+            Moments d;
+            std::vector<std::pair<double, int>> top;
+            for (int k = 0; k < paths; ++k)
+            {
+                tape.rewind_to_mark();
+                tape.reset_adjoints_before_mark();
+                draw(z, seed, static_cast<std::uint64_t>(k));
+                Number v = pre(z);
+                v.propagate_to_mark();
+                Number::propagate_mark_to_start();
+                const double x = m.parameters()[0]->adjoint();
+                d.add(x);
+                top.push_back({x, k});
+                if (top.size() > 1000)
+                {
+                    std::sort(top.begin(), top.end(), [](const auto &a, const auto &b)
+                              { return std::fabs(a.first) > std::fabs(b.first); });
+                    top.resize(6);
+                }
+            }
+            tape.clear();
+            std::sort(top.begin(), top.end(), [](const auto &a, const auto &b)
+                      { return std::fabs(a.first) > std::fabs(b.first); });
+            std::printf("lambda %.2f: delta %.5f +- %.5f, variance %.4g, kurtosis %.4g\n", lambda, d.mean(), d.error(),
+                        d.variance(), d.kurtosis());
+            auto same = model<Real>(law);
+            const auto q = product<Real>(kProducts[2], Pre);
+            if (!qm::preintegrates(q, same))
+                std::abort();
+            const std::size_t n = q.timeline().size();
+            std::vector<Real> A(n), c(n);
+            for (std::size_t i = 0; i < std::min<std::size_t>(6, top.size()); ++i)
+            {
+                draw(z, seed, static_cast<std::uint64_t>(top[i].second));
+                double y = 0.0, peak = 0.0;
+                std::size_t at = 0;
+                same.affine_log_spot(z, A, c, y);
+                for (std::size_t e = 0; e < n; ++e)
+                    for (const double level : {80.0, 130.0})
+                        if (const double w = qm::norm_pdf((std::log(level) - A[e]) / c[e]) / c[e]; w > peak)
+                            peak = w, at = e;
+                std::printf("    delta %9.2f, date %3zu of %zu: slope c %.2e, e^A %.3f\n", top[i].first, at + 1, n, c[at],
+                            std::exp(A[at]));
+            }
         }
     }
 
@@ -372,6 +438,8 @@ int main(int argc, char **argv)
         check(number(2, 20000), number(3, 4), static_cast<std::uint64_t>(number(4, 9000)));
     else if (mode == "delta")
         delta(number(2, 50000), static_cast<std::uint64_t>(number(3, 4242)));
+    else if (mode == "tail")
+        tail(number(2, 200000), static_cast<std::uint64_t>(number(3, 1)));
     else if (mode == "bump")
         bump(number(2, 1 << 14), number(3, 8));
     else if (mode == "price")
@@ -382,7 +450,7 @@ int main(int argc, char **argv)
         merton(number(2, 1 << 17), number(3, 8));
     else
     {
-        std::fprintf(stderr, "mode: check, delta, bump, price, time or merton\n");
+        std::fprintf(stderr, "mode: check, delta, tail, bump, price, time or merton\n");
         return 2;
     }
     return 0;
