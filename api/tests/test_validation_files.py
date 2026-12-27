@@ -19,7 +19,7 @@ def test_the_document_is_what_its_results_give(name):
 def test_a_changed_result_changes_the_document(monkeypatch):
     before = render.render("autocall_slv")
     data = render.results("autocall_slv")
-    data["reserve"]["athena"]["holder_ava"] += 1.0
+    data["reserve"]["athena"]["to_local_vol"] += 1.0
     monkeypatch.setattr(render, "results", lambda name: data)
     assert render.render("autocall_slv") != before
 
