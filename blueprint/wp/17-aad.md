@@ -939,6 +939,11 @@ times the adjoint run alone. The bumped pricings take the request's device:
 with `auto` or `gpu` they run on the GPU's price kernel, whose Sobol
 replicates are paired the same way (its validation on the GPU: issue #640).
 
+**Amended for Heston (issue #888, 2026-12-27).** The bumped runs are prices, so
+nothing forces Euler on them. Under Heston the API now asks for QE at twice the
+price's steps (`variance_bump_scheme`, `variance_bump_steps_per_year`); SLV
+keeps Euler at 504 steps a year. The measurements are in WP 26 §20.
+
 **Tests:** `testVarianceRisksCrn.cpp` (brackets Lewis's derivative within four
 reported errors at 10 %, 1 % and 0.1 %, the error growing as the bump shrinks;
 pairing cuts the error seven times or more at 1 %; SLV with unit leverage;

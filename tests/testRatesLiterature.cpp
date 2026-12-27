@@ -363,13 +363,12 @@ namespace quantModeling
         const double scale = 100.0 / (1.0 + 6.0 * c);
         EXPECT_NEAR(scale * hull_white_european_swaption(swaption, model), oracle, 1e-10);
         const BermudanSwaption bermudan(one_period_swap(3.0, 9.0, c, true), {3.0});
-        // The lattice puts a breakpoint on the payoff's kink (#518): at its
-        // default grid (401 points) it is 1.9e-5 high, against 1.8090 for Hull
-        // and White's own 500-step tree, and converges at second order,
-        // monotonically (4.8e-6 at 801 points, 1.2e-6 at 1601). Before #518
-        // the kink fell between nodes: 2.9e-4, 2.3e-5, 9.8e-6.
+        // The lattice puts a breakpoint on the payoff's kink (#518) and cubics
+        // between (#883): 2.5e-11 low at its default grid (401 points),
+        // against 1.8090 for Hull and White's own 500-step tree, at fourth
+        // order. With straight lines it was 1.9e-5 high.
         double previous = 0.0;
-        for (int points : {401, 801, 1601})
+        for (int points : {101, 201, 401})
         {
             HullWhiteLatticeSettings settings;
             settings.grid_points = points;
@@ -377,15 +376,14 @@ namespace quantModeling
             const double error = lattice - oracle;
             std::cout << "[hw96_lattice] points=" << points << std::setprecision(10) << " value=" << lattice
                       << " error=" << error << "\n";
-            if (points == 401)
-                EXPECT_LT(std::abs(error), 2.5e-5);
-            else
+            if (points > 101)
             {
-                EXPECT_GT(previous / error, 3.7) << "points=" << points;
-                EXPECT_LT(previous / error, 4.3) << "points=" << points;
+                EXPECT_GT(previous / error, 13.0) << "points=" << points;
+                EXPECT_LT(previous / error, 19.0) << "points=" << points;
             }
             previous = error;
         }
+        EXPECT_LT(std::abs(previous), 1e-9);
     }
 
     TEST(RatesLiterature, ReproducesBenchopSlvHestonHullWhiteCalls)

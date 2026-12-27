@@ -21,20 +21,40 @@ The rules, found on the real files (blueprint/wp/23-xva.md §13.7, issue #137):
   leg**: a call and a put with the same dates, strike, notional and premium
   on a platform other than a bilateral one count for half the premium each.
   Left alone they come out at twice the vol;
-- **a straddle reported as one product is two options**: the rows whose type
-  is neither a call nor a put (the product's own type, "Opt": the holder
-  chooses at expiry) carry the premium of a payer and a receiver, and count
-  for half of it. Left alone they come out at twice the vol too: 186 bp
-  against 94 on the EUR trades of early October 2026, 210 against 107 in USD;
-- **a bilateral trade's premium may be one leg's or both legs'**: a call
-  and a put with the same terms reported bilaterally mostly carry their own
-  premium each (385 such pairs at the median's level against 155 at twice
-  it, USD trades of August to November 2026, issue #193), and no field
-  tells the two apart. Halving them would spoil more than it fixes, so they
-  enter the median, which a minority does not move, but not the quartiles:
-  the spread shown rests on the trades whose convention is known (platform
-  trades, straddles reported as one product), unless a bucket has fewer
-  than MIN_TRADES of them;
+- **a straddle reported as one product is two options, in a bilateral trade**:
+  the rows whose type is neither a call nor a put (the product's own type,
+  "Opt": the holder chooses at expiry) carry the premium of a payer and a
+  receiver, and count for half of it. Left alone they come out at twice the
+  vol: 186 bp against 94 on the EUR trades of early October 2026, 210
+  against 107 in USD. On a platform the same row may carry one leg's premium
+  (below);
+- **a row whose premium may be one leg's or the whole straddle's is left
+  out**, no field saying which (issues #193, #887): a call or a put on its own
+  (bilateral, or on a platform without its other leg), and a one-product
+  straddle on a platform. Trades of October to December 2026, set against the
+  median of the platform straddles of the same bucket within ten days:
+
+      read as above                      at the level   half   twice   other
+      USD platform straddle, two rows           1,946     88       2       4
+      USD bilateral, one product                   63      2       0       0
+      USD bilateral call or put                   346     15     184       2
+      USD platform, one product                    32     11       1       0
+      EUR platform straddle, two rows             418     14       0       4
+      EUR bilateral, one product                   64      7       0       0
+      EUR bilateral call or put                    73      1     111       6
+      EUR platform, one product                     3     38       0       0
+
+  The last two kinds used to enter the median, which a minority does not
+  move; in a bucket of a few trades they are the majority (3Y into 1Y on
+  2026-12-24: 215.9 bp from four doubled trades out of seven, 111.0 from the
+  three others), and the Hull-White sigma fitted that day was 1.28 % with
+  them, 1.15 % without. They are counted, and a bucket without MIN_TRADES of
+  the others gives no point;
+- **a point at half or twice the level of the others is left out**: the kinds
+  kept are still misread now and then (the table), and a thin bucket may hold
+  nothing else. A vol read off the wrong premium is off by a factor of two,
+  where the true ones stay within 0.7 to 1.3 of the median point: beyond
+  LEVEL_FACTOR either way, the bucket's trades are counted, not used;
 - **at the money, whatever "call" means**: the files do not say whether a
   call is a payer or a receiver swaption. A trade is kept only if the two
   readings give the same vol within `READING_TOLERANCE` — which is the case
@@ -48,9 +68,9 @@ The rules, found on the real files (blueprint/wp/23-xva.md §13.7, issue #137):
   trades of August to October 2026 with an expiry of five years or more
   (issue #142): 72 % sit at the level the discounted premium gives, 6 % at
   that level times P(0, expiry) (premiums paid up front, mostly bilateral
-  trades), 18 % at twice it (straddles not recognised as such). No field
-  tells them apart trade by trade; the median does not move with the two
-  minorities.
+  trades), 18 % at twice it (the unknown convention above, now left out). No
+  field tells the first two apart; the median does not move with the
+  minority.
 
 What this is not: a dealer's surface. It is the median of a handful of trades
 per point, on a curve that is itself a median of trades; the count and the
@@ -85,8 +105,15 @@ MIN_TRADES = 3
 #: Outside this range an implied normal vol is a reporting error (wrong
 #: notional, premium in another unit), not a market level.
 VOL_BOUNDS = (0.0010, 0.0400)
-#: Platforms where a trade is bilateral: its premium is the leg's own.
+#: Platforms where a trade is bilateral: a leg's premium is its own, or both
+#: legs'.
 BILATERAL = frozenset({"BILT", "XXXX", None, ""})
+#: A point further than this from the median point, either way, was read off
+#: premiums of the other convention (a factor of two), not off the market.
+LEVEL_FACTOR = 1.5
+#: Why a trade is left out (shown on the Market page).
+UNKNOWN_PREMIUM = "the premium may be one leg's or a whole straddle's"
+OFF_LEVEL = "the point is at half or twice the level of the others"
 
 _DAYS_PER_YEAR = 365.25
 
@@ -95,15 +122,10 @@ _DAYS_PER_YEAR = 365.25
 class VolPoint:
     expiry: float
     tenor: int
-    normal_vol: float  # median, over every trade
+    normal_vol: float  # median
     low: float  # lower quartile
     high: float  # upper quartile
     trades: int
-    #: The trades the quartiles rest on: those whose premium convention is
-    #: known (not bilateral), or every trade when a bucket has fewer than
-    #: MIN_TRADES of them (`quartiles_known` False).
-    quartile_trades: int = 0
-    quartiles_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -193,9 +215,6 @@ def atm_normal_vols(
     straddle = _straddle_legs(trades)
     built: Dict[date, Optional[_Curve]] = {}
     vols: Dict[Tuple[float, int], List[float]] = defaultdict(list)
-    # the same, without the bilateral trades (issue #193: their premium may
-    # be one leg's or both legs')
-    known: Dict[Tuple[float, int], List[float]] = defaultdict(list)
 
     for i, trade in enumerate(trades):
         expiry = (trade.expiry - trade.trade_date).days / _DAYS_PER_YEAR
@@ -223,7 +242,8 @@ def atm_normal_vols(
         # A few rows publish the strike as a percentage (4.9 for 0.049).
         strike = trade.strike / 100.0 if trade.strike > 0.3 else trade.strike
         forward, annuity = curve.forward_swap(expiry, int(tenor_bucket))
-        both_legs = i in straddle or trade.option_type == "other"
+        one_product = trade.option_type == "other"
+        both_legs = i in straddle or one_product
         # Paid at expiry: its value today is the premium discounted.
         price = (
             trade.premium
@@ -245,20 +265,18 @@ def atm_normal_vols(
         if not VOL_BOUNDS[0] <= vol <= VOL_BOUNDS[1]:
             rejected["implausible premium"] += 1
             continue
+        if i not in straddle and not (one_product and trade.platform in BILATERAL):
+            rejected[UNKNOWN_PREMIUM] += 1
+            continue
         vols[(expiry_bucket, int(tenor_bucket))].append(vol)
-        if trade.platform not in BILATERAL:
-            known[(expiry_bucket, int(tenor_bucket))].append(vol)
 
     points: List[VolPoint] = []
-    used = 0
     for (expiry_bucket, tenor_bucket), values in sorted(vols.items()):
         if len(values) < MIN_TRADES:
             rejected["bucket with too few trades"] += len(values)
             continue
         median = statistics.median(values)
-        clean = known[(expiry_bucket, tenor_bucket)]
-        spread = clean if len(clean) >= MIN_TRADES else values
-        low, _, high = statistics.quantiles(spread, n=4, method="inclusive")
+        low, _, high = statistics.quantiles(values, n=4, method="inclusive")
         points.append(
             VolPoint(
                 expiry_bucket,
@@ -267,9 +285,19 @@ def atm_normal_vols(
                 low,
                 high,
                 len(values),
-                quartile_trades=len(spread),
-                quartiles_known=spread is clean,
             )
         )
-        used += len(values)
+    if len(points) >= 3:  # two points do not say which one is off
+        level = statistics.median(p.normal_vol for p in points)
+        kept = [
+            p
+            for p in points
+            if level / LEVEL_FACTOR < p.normal_vol < level * LEVEL_FACTOR
+        ]
+        if len(kept) < len(points):
+            rejected[OFF_LEVEL] = sum(p.trades for p in points) - sum(
+                p.trades for p in kept
+            )
+        points = kept
+    used = sum(p.trades for p in points)
     return VolGrid(points=points, rejected=dict(rejected), trades_used=used)

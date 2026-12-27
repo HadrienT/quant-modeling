@@ -163,9 +163,13 @@ def test_a_library_swaption_has_the_exposure_of_the_same_rate_trade(product):
     assert not any("cash-settled" in w for w in by_script["warnings"])
     a, b = by_script["exposure"], by_rate["exposure"]
     peak = max(b["ee"])
+    # The two trades pay about a day apart: the date just before a payment of
+    # the script is the payment date of the other one, after the jump.
+    pay = _payments(script)
     gap = max(
         abs(x - b["ee"][k])
         for t, x in zip(a["times"], a["ee"])
+        if not any(0.0 < p - t < 1.5 / 365.0 for p in pay)
         for k in [min(range(len(b["times"])), key=lambda i: abs(b["times"][i] - t))]
         if abs(b["times"][k] - t) < 3e-3
     )

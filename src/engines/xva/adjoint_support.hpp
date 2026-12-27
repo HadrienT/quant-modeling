@@ -12,6 +12,7 @@
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
+#include "quantModeling/risk/xva.hpp"
 #include "quantModeling/utils/accumulators.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
@@ -307,7 +308,7 @@ namespace quantModeling::xva_adjoint
     }
 
     /// The default and funding weights of each reporting date (risk/xva.hpp:
-    /// first to default, and the running funding cost), appended to
+    /// first to default, and the running funding cost), written to
     /// `s.weights`. `F` holds the reporting plan, the time grid and the hazard
     /// times; `P` the hazards, losses given default and funding spreads in T.
     template <class T, class F, class P, class S>
@@ -316,21 +317,33 @@ namespace quantModeling::xva_adjoint
         using std::exp;
         T sc_before(1.0), si_before(1.0);
         Time previous = 0.0;
+        // Per period first, then shared between its two ends.
+        std::vector<T> cva, dva, unilateral, survival;
+        std::vector<Real> steps;
         for (const int i : f.plan.reporting)
         {
             const Time t = f.times[static_cast<std::size_t>(i)];
             const T sc = exp(log_survival(f.hazard_times_c, p.hazard_c, t));
             const T si = exp(log_survival(f.hazard_times_i, p.hazard_i, t));
-            const auto push = [&s](XvaOutput o, const T &w)
-            { s.weights[static_cast<std::size_t>(o)].push_back(w); };
-            push(XvaOutput::Cva, T(-p.lgd_c * si_before * (sc_before - sc)));
-            push(XvaOutput::Dva, T(-p.lgd_i * sc_before * (si_before - si)));
-            push(XvaOutput::Fca, T(-p.spread_b * sc * si * (t - previous)));
-            push(XvaOutput::Fba, T(-p.spread_l * sc * si * (t - previous)));
-            push(XvaOutput::CvaUnilateral, T(-p.lgd_c * (sc_before - sc)));
+            cva.push_back(T(-p.lgd_c * si_before * (sc_before - sc)));
+            dva.push_back(T(-p.lgd_i * sc_before * (si_before - si)));
+            unilateral.push_back(T(-p.lgd_c * (sc_before - sc)));
+            survival.push_back(T(sc * si));
+            steps.push_back(t - previous);
             sc_before = sc;
             si_before = si;
             previous = t;
+        }
+        const auto weights = [&s](XvaOutput o) -> std::vector<T> &
+        { return s.weights[static_cast<std::size_t>(o)]; };
+        weights(XvaOutput::Cva) = weights_of_dates(cva);
+        weights(XvaOutput::Dva) = weights_of_dates(dva);
+        weights(XvaOutput::CvaUnilateral) = weights_of_dates(unilateral);
+        steps = weights_of_dates(steps);
+        for (std::size_t r = 0; r < steps.size(); ++r)
+        {
+            weights(XvaOutput::Fca).push_back(T(-p.spread_b * survival[r] * steps[r]));
+            weights(XvaOutput::Fba).push_back(T(-p.spread_l * survival[r] * steps[r]));
         }
     }
 

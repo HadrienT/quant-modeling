@@ -258,8 +258,8 @@ def _mark_swaption(spec: RateFxSpec, d: date, md: Any) -> Mark:
     grid = history.vols(spec.currency, obs)
     if not grid:
         raise NoMark(
-            f"no {spec.currency} swaption traded in the {VOL_WINDOW_DAYS} days to "
-            f"{obs}: no volatility to price it with"
+            f"no volatility could be read off the {spec.currency} swaptions traded in "
+            f"the {VOL_WINDOW_DAYS} days to {obs}"
         )
     e, t, vol = min(grid, key=lambda v: (v[0] - expiry) ** 2 + (v[1] - tenor) ** 2)
     out = qm.price_swaption(

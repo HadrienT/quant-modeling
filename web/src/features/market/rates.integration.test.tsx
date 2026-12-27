@@ -102,6 +102,9 @@ describe("rates tab", () => {
 			screen.getByText(/swaption trades left out: away from the money/),
 		).toBeInTheDocument();
 		expect(
+			screen.getByText(/left out: the premium may be one leg's or a whole/),
+		).toBeInTheDocument();
+		expect(
 			screen.getByRole("link", { name: /Price a swap or a swaption/ }),
 		).toHaveAttribute("href", "/price?product=swap");
 	});
