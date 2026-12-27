@@ -274,12 +274,12 @@ namespace quantModeling::frtb
             return reduced ? rules.fx.risk_weight / std::sqrt(2.0) : rules.fx.risk_weight;
         }
 
-        /// 1 / sqrt(2) for the currencies of MAR21.44 and Art. 325ae(3), those
+        /// 1 / sqrt(2) for the currencies of MAR21.44, Art. 325ae(3) and US § .209(b)(1)(iv), those
         /// in ERM II included (Art. 325bd(5a)).
         Real girr_liquidity_factor(const RuleSet &rules, const std::string &currency, const std::string &reporting)
         {
-            const bool reduced = currency == reporting || rules.girr.liquid_currencies.contains(currency) ||
-                                 rules.erm2.bands.contains(currency);
+            const bool reduced = (rules.girr.reporting_currency_is_liquid && currency == reporting) ||
+                                 rules.girr.liquid_currencies.contains(currency) || rules.erm2.bands.contains(currency);
             return reduced ? 1.0 / std::sqrt(2.0) : 1.0;
         }
 
@@ -462,8 +462,12 @@ namespace quantModeling::frtb
             {
                 // MAR21.100: only the name is a dimension, and its correlation
                 // is squared before the scenario applies.
+                // Two curves of a currency, where they are two factors, have a
+                // figure of their own (US § .209(d)(3)(i)).
                 const Real delta_correlation = name_correlation(rules, c, id);
-                const Real rho = scenario_correlation(delta_correlation * delta_correlation, scenario);
+                const Real squared = c == RiskClass::Girr ? rules.girr.curvature_curve_correlation.value_or(1.0)
+                                                          : delta_correlation * delta_correlation;
+                const Real rho = scenario_correlation(squared, scenario);
                 const bool absolute = adds_absolute_values(rules, c, id);
                 const auto side = [&](Real CurvatureLoss::*cvr)
                 {
@@ -641,15 +645,19 @@ namespace quantModeling::frtb
             curvature_risk_weight(rules, reporting, x.risk_class, x.bucket); // validates the bucket
             const bool named = x.risk_class == RiskClass::CsrNonSecuritisation || x.risk_class == RiskClass::Equity ||
                                x.risk_class == RiskClass::Commodity;
+            const bool curves = x.risk_class == RiskClass::Girr && rules.girr.curvature_curve_correlation.has_value();
             if (named && x.name.empty())
                 refuse(std::string(name(x.risk_class)) + ": a curvature exposure has no name");
-            if (!named && !x.name.empty())
+            if (!named && !curves && !x.name.empty())
                 refuse(std::string("a ") + name(x.risk_class) + " curvature exposure has no name: its bucket says what it is to");
             if (x.fx_without_reporting_currency && x.risk_class != RiskClass::Fx)
                 refuse("the 1.5 scalar of MAR21.98 is for FX curvature only");
             const Real scalar = x.fx_without_reporting_currency ? rules.fx.curvature_scalar : 1.0;
-            CurvatureLoss &sum =
-                bent[static_cast<std::size_t>(x.risk_class)][x.bucket][named ? x.name : std::string()];
+            auto &factors = bent[static_cast<std::size_t>(x.risk_class)][x.bucket];
+            // One curve for the whole currency is an election (US § .209(d)(1)).
+            if (curves && !factors.empty() && factors.begin()->first.empty() != x.name.empty())
+                refuse(x.bucket + ": curvature exposures with and without a curve");
+            CurvatureLoss &sum = factors[x.name];
             sum.up += finite(x.up) / scalar;
             sum.down += finite(x.down) / scalar;
         }

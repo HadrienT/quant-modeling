@@ -9,7 +9,7 @@
 #include <set>
 
 // The sensitivities-based method of the FRTB standardised approach (Basel
-// MAR21; CRR Art. 325d to 325ay; blueprint/wp/37-frtb-sa.md). The figures are
+// MAR21; CRR and UK Art. 325d to 325ay; US §§ .206 to .209; blueprint/wp/37-frtb-sa.md). The figures are
 // worked by hand from the text, paragraph by paragraph; the examples of the
 // footnotes and of the FAQs are checked as printed. A second implementation and
 // the EBA's published results are compared in api/tests/test_frtb_*.py.
@@ -22,6 +22,8 @@ namespace quantModeling
 
         const RuleSet &basel = basel_mar21();
         const RuleSet &eu = eu_crr();
+        const RuleSet &uk = uk_pra_2027();
+        const RuleSet &us = us_final_2028();
 
         Sensitivity yield(const std::string &ccy, Time tenor, Real amount, const std::string &curve = "OIS")
         {
@@ -146,14 +148,17 @@ namespace quantModeling
             {
                 const Sensitivity a = yield("EUR", t[i], 1.0), b = yield("EUR", t[i + 1 + j], 1.0);
                 EXPECT_NEAR(delta_correlation(basel, a, b), table[i][j] / 100.0, 1e-15) << t[i] << " " << t[i + 1 + j];
-                // The CRR prescribes the formula, not its rounding (Art. 325af(2)).
+                EXPECT_NEAR(delta_correlation(us, a, b), table[i][j] / 100.0, 1e-15); // § .209(b)(1)(v)(B), Table 2
+                // The CRR prescribes the formula, not its rounding (Art. 325af(2)),
+                // and so does the UK.
                 EXPECT_NEAR(delta_correlation(eu, a, b), table[i][j] / 100.0, 0.5e-3 + 1e-12);
+                EXPECT_EQ(delta_correlation(uk, a, b), delta_correlation(eu, a, b));
             }
     }
 
     TEST(FrtbRules, EveryCorrelationIsSymmetricAndAtMostOne)
     {
-        for (const RuleSet *r : {&basel, &eu, &eu_crr_relief_2026()})
+        for (const RuleSet *r : {&basel, &eu, &eu_crr_relief_2026(), &uk, &us})
         {
             const auto check = [&](RiskClass c, const auto &buckets)
             {
@@ -262,6 +267,117 @@ namespace quantModeling
         EXPECT_DOUBLE_EQ(k(eu, "10", false), 25000.0); // Art. 325ah(1), Table 4
         EXPECT_DOUBLE_EQ(k(eu, "10", true), 15000.0);
         EXPECT_DOUBLE_EQ(k(eu, "9", true), 10000.0);
+    }
+
+    // PRA2026/1, Art. 325ah(1), 325as and 325at(3); US § .209(b)(2)(ii),
+    // (b)(5)(ii) and (b)(6)(ii), (iii)(A)(1): the printed tables, on one
+    // position and on two names.
+    TEST(FrtbRules, TablesOfTheUnitedKingdomAndOfTheUnitedStates)
+    {
+        struct Row
+        {
+            const char *bucket;
+            Real weight, names; ///< In percent; -1: the absolute values add up.
+        };
+        const auto check = [](const RuleSet &r, RiskClass c, const std::vector<Row> &rows, auto position)
+        {
+            for (const Row &row : rows)
+            {
+                const Real w = row.weight / 100.0, rho = row.names < 0.0 ? 1.0 : row.names / 100.0;
+                EXPECT_NEAR(delta(r, {position(row.bucket, "X")}, c), w, 1e-15) << r.name << row.bucket;
+                EXPECT_NEAR(delta(r, {position(row.bucket, "X"), position(row.bucket, "Y")}, c), pair(w, w, rho), 1e-15)
+                    << r.name << row.bucket;
+            }
+        };
+        const auto bond = [](const std::string &b, const std::string &n)
+        { return credit(b, n, Factor::Bond, 5.0, 1.0); };
+        const std::vector<Row> uk_credit{{"1", 0.5, 35}, {"2", 1, 35}, {"3", 5, 35}, {"4", 3, 35}, {"5", 3, 35}, {"6", 2, 35}, {"7", 1.5, 35}, {"8", 2.5, 35}, {"9", 2, 35}, {"10", 4, 35}, {"11", 12, 35}, {"12", 7, 35}, {"13", 8.5, 35}, {"14", 5.5, 35}, {"15", 5, 35}, {"16", 12, -1}, {"17", 1.5, 80}, {"18", 5, 80}};
+        const std::vector<Row> us_credit{{"1", 0.5, 35}, {"2", 1, 35}, {"3", 5, 35}, {"4", 3, 35}, {"5", 3, 35}, {"6", 2, 35}, {"7", 1.5, 35}, {"8", 1.5, 35}, {"9", 3, 35}, {"10", 4, 35}, {"11", 12, 35}, {"12", 7, 35}, {"13", 8.5, 35}, {"14", 5.5, 35}, {"15", 5, 35}, {"16", 2.5, 35}, {"17", 7, 35}, {"18", 12, -1}, {"19", 1.5, 80}, {"20", 5, 80}};
+        check(uk, RiskClass::CsrNonSecuritisation, uk_credit, bond);
+        check(us, RiskClass::CsrNonSecuritisation, us_credit, bond);
+        EXPECT_EQ(uk.csr.buckets.size(), uk_credit.size());
+        EXPECT_EQ(us.csr.buckets.size(), us_credit.size());
+
+        const std::vector<Row> shares{{"1", 55, 15}, {"2", 60, 15}, {"3", 45, 15}, {"4", 55, 15}, {"5", 30, 25}, {"6", 35, 25}, {"7", 40, 25}, {"8", 50, 25}, {"9", 70, 7.5}, {"10", 50, 12.5}, {"11", 70, -1}, {"12", 15, 80}, {"13", 25, 80}};
+        for (const RuleSet *r : {&uk, &us})
+        {
+            check(*r, RiskClass::Equity, shares, [](const std::string &b, const std::string &n)
+                  { return equity(b, n, 1.0); });
+            EXPECT_EQ(r->equity.buckets.size(), shares.size());
+        }
+
+        const auto good = [](const std::string &b, const std::string &n)
+        { return commodity(b, n, 1.0, "", 1.0); };
+        const std::vector<Row> uk_goods{{"1", 30, 55}, {"2", 35, 95}, {"3a", 60, 40}, {"3b", 60, 40}, {"4", 80, 80}, {"5", 40, 60}, {"6", 45, 65}, {"7", 20, 55}, {"8", 35, 45}, {"9", 25, 15}, {"10", 35, 40}, {"11", 50, 15}};
+        const std::vector<Row> us_goods{{"1", 30, 55}, {"2", 35, 95}, {"3", 60, 40}, {"4", 80, 80}, {"5", 40, 60}, {"6", 45, 65}, {"7", 20, 55}, {"8", 35, 45}, {"9", 25, 15}, {"10", 35, 40}, {"11", 50, 15}, {"12", 30, 50}};
+        check(uk, RiskClass::Commodity, uk_goods, good);
+        check(us, RiskClass::Commodity, us_goods, good);
+        EXPECT_EQ(uk.commodity.buckets.size(), uk_goods.size());
+        EXPECT_EQ(us.commodity.buckets.size(), us_goods.size());
+        EXPECT_THROW(delta(uk, {good("3", "X")}, RiskClass::Commodity), InvalidInput);
+        // Two maturities, 99 %: UK Art. 325at(2) and (2A), US § .209(b)(6)(iii)(A)(2).
+        for (const RuleSet *r : {&uk, &us})
+            for (const CommodityBucket &b : r->commodity.buckets)
+                EXPECT_DOUBLE_EQ(delta_correlation(*r, commodity(b.id, "X", 1.0, "", 1.0), commodity(b.id, "X", 2.0, "", 1.0)), 0.99)
+                    << r->name << b.id;
+        // UK Art. 325au, US § .209(b)(6)(iv).
+        EXPECT_EQ(cross_bucket_correlation(uk, RiskClass::Commodity, "3a", "3b"), 0.20);
+        EXPECT_EQ(cross_bucket_correlation(us, RiskClass::Commodity, "12", "1"), 0.20);
+        EXPECT_EQ(cross_bucket_correlation(us, RiskClass::Commodity, "12", "11"), 0.0);
+    }
+
+    TEST(FrtbRules, CreditCorrelationsOfTheUnitedKingdomAndOfTheUnitedStates)
+    {
+        const auto g = [](const RuleSet &r, const char *b, const char *c)
+        { return cross_bucket_correlation(r, RiskClass::CsrNonSecuritisation, b, c); };
+        // UK Art. 325aj: the rating factor is not limited to buckets 1 to 15.
+        EXPECT_DOUBLE_EQ(g(uk, "1", "9"), 0.50);
+        EXPECT_DOUBLE_EQ(g(uk, "3", "17"), 0.45);
+        EXPECT_DOUBLE_EQ(g(uk, "11", "17"), 0.50 * 0.45);
+        EXPECT_DOUBLE_EQ(g(uk, "11", "18"), 0.45);
+        EXPECT_DOUBLE_EQ(g(uk, "17", "18"), 0.50 * 0.75);
+        // US § .209(b)(2)(iv): buckets 1 to 17, and one category for speculative
+        // and sub-speculative grade.
+        EXPECT_DOUBLE_EQ(g(us, "1", "9"), 0.50);
+        EXPECT_DOUBLE_EQ(g(us, "9", "17"), 1.0);
+        EXPECT_DOUBLE_EQ(g(us, "1", "17"), 0.50);
+        EXPECT_DOUBLE_EQ(g(us, "8", "16"), 0.50);
+        EXPECT_DOUBLE_EQ(g(us, "2", "17"), 0.50 * 0.75);
+        EXPECT_DOUBLE_EQ(g(us, "11", "19"), 0.45);
+        EXPECT_DOUBLE_EQ(g(us, "19", "20"), 0.75);
+        EXPECT_DOUBLE_EQ(g(us, "3", "18"), 0.0);
+        // The best covered bonds: UK bucket 8; one weight in the US.
+        const auto k = [](const RuleSet &r, bool best)
+        { return delta(r, {credit("8", "X", Factor::Bond, 5.0, 1e6, best)}, RiskClass::CsrNonSecuritisation); };
+        EXPECT_DOUBLE_EQ(k(uk, true), 15000.0);
+        EXPECT_DOUBLE_EQ(k(uk, false), 25000.0);
+        EXPECT_DOUBLE_EQ(k(us, true), 15000.0);
+        EXPECT_DOUBLE_EQ(k(us, false), 15000.0);
+    }
+
+    TEST(FrtbRules, LiquidCurrenciesOfTheUnitedKingdomAndOfTheUnitedStates)
+    {
+        const Real root2 = std::sqrt(2.0);
+        const auto one = [](const RuleSet &r, const std::string &reporting, const Sensitivity &s)
+        { return capital(r, reporting, {s}, {}).requirement; };
+        for (const std::string c : {"EUR", "USD", "GBP", "AUD", "JPY", "SEK", "CAD"})
+            for (const RuleSet *r : {&uk, &us})
+                EXPECT_DOUBLE_EQ(one(*r, "CHF", yield(c, 5.0, 1e6)), 11000.0 / root2) << r->name << c;
+        // The domestic currency: UK Art. 325ae(3); on no list of the US,
+        // § .209(b)(1)(iv).
+        EXPECT_DOUBLE_EQ(one(uk, "CHF", yield("CHF", 5.0, 1e6)), 11000.0 / root2);
+        EXPECT_DOUBLE_EQ(one(us, "CHF", yield("CHF", 5.0, 1e6)), 11000.0);
+        // UK Internal Model Approach Part, Art. 325bd(8)(b): twenty. US
+        // § .209(b)(7)(ii): nineteen, no rouble.
+        for (const std::string c : {"EUR", "JPY", "GBP", "AUD", "CAD", "CHF", "MXN", "CNY", "NZD", "HKD", "SGD", "TRY",
+                                    "KRW", "SEK", "ZAR", "INR", "NOK", "BRL"})
+            for (const RuleSet *r : {&uk, &us})
+                EXPECT_DOUBLE_EQ(one(*r, "USD", fx(c, 1e6)), 150000.0 / root2) << r->name << c;
+        EXPECT_DOUBLE_EQ(one(uk, "USD", fx("RUB", 1e6)), 150000.0 / root2);
+        EXPECT_DOUBLE_EQ(one(us, "USD", fx("RUB", 1e6)), 150000.0);
+        EXPECT_DOUBLE_EQ(one(uk, "EUR", fx("DKK", 1e6)), 150000.0); // no ERM II
+        for (const RuleSet *r : {&uk, &us})
+            EXPECT_EQ(r->multiplier, 1.0);
     }
 
     TEST(FrtbRules, TemporaryReliefOfTheUnion)
@@ -578,6 +694,29 @@ namespace quantModeling
         EXPECT_NEAR(d.value, std::sqrt(k5 + k6), 1e-12);
     }
 
+    // US §§ .208(b)(3) and .209(d)(3)(i): two curves at 99.8 %, not squared.
+    TEST(FrtbCurvature, TwoCurvesOfACurrencyInTheUnitedStates)
+    {
+        const auto curve = [](const std::string &name, Real up)
+        { return CurvatureExposure{RiskClass::Girr, "USD", name, up, -up}; };
+        const auto k = [&](const std::vector<CurvatureExposure> &x, Scenario s)
+        { return curvature(us, x, RiskClass::Girr, s).value; };
+        EXPECT_NEAR(k({curve("OIS", 3.0), curve("3M", 4.0)}, Scenario::Medium), pair(3.0, 4.0, 0.998), 1e-14);
+        EXPECT_NEAR(k({curve("OIS", 3.0), curve("3M", 4.0)}, Scenario::Low), pair(3.0, 4.0, 0.996), 1e-14);
+        EXPECT_NEAR(k({curve("OIS", 3.0), curve("3M", 4.0)}, Scenario::High), 7.0, 1e-14);
+        // Exposures on one curve net; § .209(d)(1), one curve for the currency.
+        EXPECT_NEAR(k({curve("OIS", 3.0), curve("OIS", 4.0)}, Scenario::Low), 7.0, 1e-14);
+        EXPECT_NEAR(k({curve("", 3.0), curve("", 4.0)}, Scenario::Low), 7.0, 1e-14);
+        EXPECT_THROW(k({curve("", 3.0), curve("OIS", 4.0)}, Scenario::Low), InvalidInput);
+        EXPECT_THROW(k({curve("OIS", 3.0), curve("", 4.0)}, Scenario::Low), InvalidInput);
+        // Another currency may do otherwise.
+        CurvatureExposure euro = curve("", 1.0);
+        euro.bucket = "EUR";
+        EXPECT_NO_THROW(k({curve("OIS", 3.0), euro}, Scenario::Low));
+        for (const RuleSet *r : {&basel, &eu, &uk}) // one factor per currency
+            EXPECT_THROW(capital(*r, "EUR", {}, {curve("OIS", 3.0)}), InvalidInput) << r->name;
+    }
+
     TEST(FrtbCurvature, ATieGoesToTheLargerSum)
     {
         // K+ = K- = 0 in bucket 5, S+ = -1 and S- = -7: the upward side is
@@ -604,7 +743,7 @@ namespace quantModeling
 
     TEST(FrtbProperties, HomogeneousAndSymmetric)
     {
-        for (const RuleSet *r : {&basel, &eu})
+        for (const RuleSet *r : {&basel, &eu, &uk, &us})
             for (unsigned seed = 0; seed < 50; ++seed)
             {
                 const Book b = random_book(*r, seed);
@@ -747,7 +886,9 @@ namespace quantModeling
         EXPECT_NE(message("DRC").find("default risk"), std::string::npos);
         EXPECT_NE(message("RRAO").find("residual risk add-on"), std::string::npos);
         EXPECT_NE(message("RATES").find("unknown"), std::string::npos);
-        EXPECT_THROW(rule_set("UK"), InvalidInput);
+        EXPECT_THROW(rule_set("CH"), InvalidInput);
+        EXPECT_EQ(&rule_set("UK"), &uk);
+        EXPECT_EQ(&rule_set("US"), &us);
     }
 
     TEST(FrtbRefusals, MalformedPositions)
