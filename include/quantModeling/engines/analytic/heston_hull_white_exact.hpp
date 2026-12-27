@@ -44,11 +44,13 @@ namespace quantModeling
 
     /// The smallest vol of vol the PDE is solved for: the calibration's own
     /// lower bound. Below it the solve for h lost its digits (10 bp at 0.01, no
-    /// price at 0.001, WP 34 "§ #769"); ln h was not tried there. The linear
+    /// price at 0.001, WP 34 "§ #769"), and the one for ln h can be 37 bp off
+    /// without a sign of it where v_0 is far below theta ("§ #854"). The linear
     /// stand-in used there is exact in the limit xi -> 0 only. On the market
     /// point of "§ #769" it is within 0.1 bp of the solve at 0.05, but with kappa and
     /// theta small and T long it is not: 12 bp off a Monte Carlo at v0 0.0202,
-    /// kappa 0.0699, theta 0.00203, xi 0.0386, T 14.5 (issue 854).
+    /// kappa 0.0699, theta 0.00203, xi 0.0386, T 14.5. It is refused where
+    /// vol_error_estimate() is above 0.3 bp (issue 854).
     inline constexpr Real kHhwExactMinVolOfVol = 0.05;
 
     /**
@@ -181,8 +183,11 @@ namespace quantModeling
      * (WP 34 "§ #852").
      * Where every step is above 0.3 bp the grid has not converged and there is
      * no price; nor is there one where a put is outside its no-arbitrage
-     * bounds by more than 1 bp. InvalidInput in both cases. A series stopped by the cap
-     * on its terms (issue 851) is not seen.
+     * bounds by more than 1 bp, or where the cap on the terms leaves out more
+     * than 0.3 bp (cos_truncation_error, issue 851). Below kHhwExactMinVolOfVol
+     * there is none where the stand-in may be more than 0.3 bp of vol off
+     * (H1LinearHWCharacteristicFunction::vol_error_estimate, issue 854).
+     * InvalidInput in every case.
      */
     std::vector<Real> hhw_exact_cos_prices(Real forward, const std::vector<Real> &strikes, Real ttm,
                                            Real discount_factor, const HestonParams &heston,
@@ -193,7 +198,8 @@ namespace quantModeling
     /// The puts of the same series before the floor at the intrinsic value,
     /// for a caller that takes a missing price for no value instead of an
     /// exception: NaN where the extrapolation moves one of them by more than
-    /// 0.3 bp on every grid tried, and possibly outside their no-arbitrage
+    /// 0.3 bp on every grid tried or the terms left out may, or where the stand-in alone is not
+    /// accurate enough (xi < kHhwExactMinVolOfVol), and possibly outside their no-arbitrage
     /// bounds. To test with
     /// first_put_outside_its_bounds, which sees both.
     std::vector<Real> hhw_exact_unfloored_puts(Real forward, const std::vector<Real> &strikes, Real ttm,
