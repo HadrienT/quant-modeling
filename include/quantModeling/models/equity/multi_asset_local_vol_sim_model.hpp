@@ -4,7 +4,10 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/lazy_labels.hpp"
 #include "quantModeling/models/equity/correlation_factor.hpp"
+#include "quantModeling/models/equity/local_vol_step_aad.hpp"
+#include "quantModeling/models/device_model.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
@@ -14,6 +17,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace quantModeling
@@ -35,7 +39,11 @@ namespace quantModeling
      * (add_monitoring_steps with max_dt), n draws per step, mixed by the
      * correlation factor like MultiAssetBSSimModel's.
      *
-     * CPU only: describe_device declines, and the script engine says so.
+     * On the GPU (#644): describe_device gives the device each asset's grid
+     * and the correlation factor, and the script IR steps the model as
+     * generate_path does -- the draws mixed by the factor's full rows, then
+     * mc::local_vol_step on each asset's grid -- so the scripts' kernels
+     * price it and their per-path adjoint gives every risk below.
      * Every grid value is a parameter (labels "lvol[i:a,b]", asset i, grid
      * point (a, b)), so simulate_aad reports each asset's local vegas.
      */
@@ -71,12 +79,13 @@ namespace quantModeling
                                        "T_grid.size()");
             }
             chol_ = correlation_factor(corr, "MultiAssetLocalVolSimModel");
+            set_slopes();
             set_param_pointers();
         }
 
         /// params_ points into this object's members: a copy re-points them.
         MultiAssetLocalVolSimModel(const MultiAssetLocalVolSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), surfaces_(other.surfaces_), max_dt_(other.max_dt_), chol_(other.chol_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), surfaces_(other.surfaces_), max_dt_(other.max_dt_), chol_(other.chol_), slopes_(other.slopes_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_)
         {
             set_param_pointers();
         }
@@ -107,6 +116,8 @@ namespace quantModeling
             const std::size_t n = s0_.size();
             std::vector<T> S = s0_;
             std::vector<double> z(n);
+            // Each asset's last cell: the next step's search starts there.
+            std::vector<mc::GridHint> hints(n);
             Time t_prev = 0.0;
             std::size_t g = 0;
             for (std::size_t k = 0; k < sim_timeline_.size(); ++k)
@@ -122,8 +133,13 @@ namespace quantModeling
                     z[a] = acc;
                 }
                 g += n;
+                // On the tape, one node per asset and step instead of the
+                // lookup's ~29 (issue #615): the same value to the bit.
                 for (std::size_t a = 0; a < n; ++a)
-                    mc::local_vol_step(grid(a), r_, q_[a], S[a], t, dt, z[a]);
+                    if constexpr (std::is_same_v<T, aad::Number>)
+                        mc::local_vol_step_fused(grid(a), r_, q_[a], S[a], t, dt, z[a], &hints[a]);
+                    else
+                        mc::local_vol_step(grid(a), r_, q_[a], S[a], t, dt, z[a], &hints[a]);
                 t_prev = t;
 
                 const std::ptrdiff_t event = event_index_of_step_[k];
@@ -141,12 +157,54 @@ namespace quantModeling
                 smp.forwards.resize(def.forward_mats.size());
                 for (std::size_t j = 0; j < def.forward_mats.size(); ++j)
                     smp.forwards[j] = S[0] * exp((r_ - q_[0]) * (def.forward_mats[j] - t));
+                if (def.inst_vol) // of asset 0, as spot() is
+                    smp.inst_vol = mc::local_vol_bilinear(grid(0), S[0], t);
             }
         }
 
         std::unique_ptr<ISimulationModel<T>> clone() const override
         {
             return std::make_unique<MultiAssetLocalVolSimModel<T>>(*this);
+        }
+
+        /// The device's description (#644): local vol on n grids, the
+        /// correlation factor row-major, every step drawing its n gaussians.
+        bool describe_device(DeviceModel &d) const override
+        {
+            if constexpr (!std::is_same_v<T, Real>)
+                return false;
+            else
+            {
+                const std::size_t n = s0_.size();
+                if (n > 1 && chol_.rows() != static_cast<Eigen::Index>(n))
+                    return false;
+                d = DeviceModel{};
+                d.kind = DeviceModel::Kind::LocalVol;
+                d.n_assets = static_cast<int>(n);
+                d.r = r_;
+                d.q = q_[0];
+                d.s0 = s0_;
+                d.divs = q_;
+                for (std::size_t a = 0; a < n; ++a)
+                    for (std::size_t c = 0; c < n; ++c)
+                        d.chol.push_back(chol_(static_cast<Eigen::Index>(a), static_cast<Eigen::Index>(c)));
+                for (const Surface &s : surfaces_)
+                {
+                    d.K.insert(d.K.end(), s.K_grid.begin(), s.K_grid.end());
+                    d.T_grid.insert(d.T_grid.end(), s.T_grid.begin(), s.T_grid.end());
+                    d.grid.insert(d.grid.end(), s.sigma_loc.begin(), s.sigma_loc.end());
+                    d.grid_nK.push_back(static_cast<int>(s.K_grid.size()));
+                    d.grid_nT.push_back(static_cast<int>(s.T_grid.size()));
+                }
+                d.t = sim_timeline_;
+                d.draws.assign(sim_timeline_.size(), 1);
+                d.event.clear();
+                for (const std::ptrdiff_t e : event_index_of_step_)
+                    d.event.push_back(static_cast<int>(e));
+                d.factors = static_cast<int>(n);
+                d.stride = static_cast<int>(n);
+                return true;
+            }
         }
 
         /// Log-Euler is exact in mean: S_i(t) / N(t) is a martingale on the
@@ -160,44 +218,67 @@ namespace quantModeling
         }
 
         const std::vector<T *> &parameters() const override { return params_; }
-        const std::vector<std::string> &parameter_labels() const override { return labels_; }
+        const std::vector<std::string> &parameter_labels() const override
+        {
+            return labels_.get([this]
+                               { return make_labels(); });
+        }
 
       private:
         mc::GridView<T> grid(std::size_t a) const
         {
             const Surface &s = surfaces_[a];
             return {s.K_grid.data(), static_cast<int>(s.K_grid.size()), s.T_grid.data(),
-                    static_cast<int>(s.T_grid.size()), s.sigma_loc.data()};
+                    static_cast<int>(s.T_grid.size()), s.sigma_loc.data(), slopes_[a].data()};
+        }
+
+        /// Each grid's node_slopes(), once: the lookup reads them instead of
+        /// working out the strike slopes' four divisions every step (the
+        /// same expressions, so the same bits; GridView::slope).
+        void set_slopes()
+        {
+            slopes_.clear();
+            for (const Surface &s : surfaces_)
+                slopes_.push_back(mc::GridView<T>{s.K_grid.data(), static_cast<int>(s.K_grid.size()),
+                                                  s.T_grid.data(), static_cast<int>(s.T_grid.size()),
+                                                  s.sigma_loc.data()}
+                                      .node_slopes());
         }
 
         void set_param_pointers()
         {
             params_.clear();
-            labels_.clear();
             params_.push_back(&r_);
-            labels_.push_back("rate");
+            for (T &s : s0_)
+                params_.push_back(&s);
+            for (T &q : q_)
+                params_.push_back(&q);
+            for (Surface &s : surfaces_)
+                for (T &v : s.sigma_loc)
+                    params_.push_back(&v);
+            labels_.invalidate();
+        }
+
+        /// parameters()' labels, in the same order (built on request,
+        /// issue 659).
+        std::vector<std::string> make_labels() const
+        {
+            std::vector<std::string> labels{"rate"};
+            labels.reserve(params_.size());
             for (std::size_t i = 0; i < s0_.size(); ++i)
-            {
-                params_.push_back(&s0_[i]);
-                labels_.push_back("spot[" + std::to_string(i) + "]");
-            }
+                labels.push_back("spot[" + std::to_string(i) + "]");
             for (std::size_t i = 0; i < q_.size(); ++i)
-            {
-                params_.push_back(&q_[i]);
-                labels_.push_back("div[" + std::to_string(i) + "]");
-            }
+                labels.push_back("div[" + std::to_string(i) + "]");
             for (std::size_t i = 0; i < surfaces_.size(); ++i)
             {
-                Surface &s = surfaces_[i];
+                const Surface &s = surfaces_[i];
                 const std::size_t nT = s.T_grid.size();
                 for (std::size_t a = 0; a < s.K_grid.size(); ++a)
                     for (std::size_t b = 0; b < nT; ++b)
-                    {
-                        params_.push_back(&s.sigma_loc[a * nT + b]);
-                        labels_.push_back("lvol[" + std::to_string(i) + ":" + std::to_string(a) + "," +
-                                          std::to_string(b) + "]");
-                    }
+                        labels.push_back("lvol[" + std::to_string(i) + ":" + std::to_string(a) + "," +
+                                         std::to_string(b) + "]");
             }
+            return labels;
         }
 
         std::vector<T> s0_;
@@ -206,13 +287,14 @@ namespace quantModeling
         std::vector<Surface> surfaces_;
         Time max_dt_;
         Eigen::MatrixXd chol_;
+        std::vector<std::vector<double>> slopes_; ///< set_slopes(), one table per surface
 
         TimeLine timeline_;
         TimeLine sim_timeline_;
         std::vector<SampleDef> defline_;
         std::vector<std::ptrdiff_t> event_index_of_step_;
         std::vector<T *> params_;
-        std::vector<std::string> labels_;
+        LazyLabels labels_;
     };
 
 } // namespace quantModeling

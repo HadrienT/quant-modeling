@@ -281,4 +281,60 @@ describe("companies", () => {
 		).toBeInTheDocument();
 		expect(screen.queryByText("Equity value")).not.toBeInTheDocument();
 	});
+
+	it("shows Black-Cox next to Merton, by maturity", async () => {
+		const model: StructuralResponse = {
+			...structural(null),
+			inputs: {
+				price: 100,
+				price_date: "2026-12-11",
+				shares_outstanding: 1e9,
+				shares_as_of: "2026-10-30",
+				shares_source: {
+					concept: "dei:EntityCommonStockSharesOutstanding",
+					filed: "2026-11-01",
+					accession: "0001",
+					url: null,
+				},
+				equity_value: 1e11,
+				equity_vol: 0.3,
+				vol_observations: 252,
+				balance_sheet_date: "2026-09-30",
+				short_term_debt: null,
+				long_term_debt: null,
+				default_point: 5e10,
+				rate: 0.04,
+			},
+			asset_value: 1.48e11,
+			asset_vol: 0.2,
+			leverage: 0.34,
+			iterations: 4,
+			maturities: [1],
+			spreads: [0.0012],
+			default_probabilities: [0.001],
+			distances_to_default: [5.1],
+			expected_recoveries: [0.85],
+			black_cox: {
+				covenant_ratio: 0.4,
+				asset_value: 1.48e11,
+				asset_vol: 0.2,
+				iterations: 2,
+				spreads: [0.0011],
+				default_probabilities: [0.0015],
+				covenant_default_probabilities: [0.0001],
+			},
+		};
+		server.use(
+			http.get("*/api/credit/companies/ACME/structural", () =>
+				HttpResponse.json(model),
+			),
+		);
+		renderCompanies();
+		expect(
+			await screen.findByRole("columnheader", { name: "BC spread" }),
+		).toBeInTheDocument();
+		const row = screen.getAllByRole("row").at(-1)!;
+		expect(row).toHaveTextContent("12");
+		expect(row).toHaveTextContent("11");
+	});
 });

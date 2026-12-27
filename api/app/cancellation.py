@@ -13,6 +13,11 @@ no further one starts. So a pricing that plans its own runs also learns when
 the route gives up (time_left), and sizes them to end before it; a multilevel
 run, which plans its own levels inside the C++, gets that time as its
 time_limit and stops there (engine_time_limit, issue #383).
+
+A calibration to the market does stop inside the C++ (issue #846): run through
+stoppable(), its optimiser reads the flag at every iteration. calibrating()
+names it, so that the 408 says what took the time. Rough Bergomi's is named
+but not stopped (rough_vol.py says why).
 """
 
 from __future__ import annotations
@@ -20,9 +25,46 @@ from __future__ import annotations
 import contextvars
 import threading
 import time
-from typing import Callable, Optional, TypeVar
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Callable, Iterator, List, Optional, TypeVar
 
 _T = TypeVar("_T")
+
+
+@dataclass(frozen=True, eq=False)  # compared by identity: two may be alike
+class Calibration:
+    """A calibration in progress: its name, and whether it stops when its
+    route gives up or runs to its end and is kept."""
+
+    what: str
+    stops: bool
+
+
+class Flag(threading.Event):
+    """A pricing's cancellation flag, and what it is calibrating. A portfolio
+    valuation shares one between its threads (bind), whose calibrations
+    overlap and end in any order: each adds and removes its own."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._running: List[Calibration] = []
+        self._guard = threading.Lock()
+
+    def begin(self, calibration: Calibration) -> None:
+        with self._guard:
+            self._running.append(calibration)
+
+    def end(self, calibration: Calibration) -> None:
+        with self._guard:
+            self._running.remove(calibration)
+
+    @property
+    def calibrating(self) -> Optional[Calibration]:
+        """The calibration in progress, the last begun of several."""
+        with self._guard:
+            return self._running[-1] if self._running else None
+
 
 #: The flag of the pricing running in this thread (None outside a route).
 _CURRENT: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
@@ -45,6 +87,39 @@ def check() -> None:
     flag = _CURRENT.get()
     if flag is not None and flag.is_set():
         raise Cancelled("the pricing was abandoned after its timeout")
+
+
+@contextmanager
+def calibrating(what: str, stops: bool = True) -> Iterator[None]:
+    """While the block runs, the pricing is calibrating `what` ("Heston to
+    the SPY surface"): the route names it if it gives up meanwhile.
+    `stops=False`: the fit does not read the flag, it ends and is kept."""
+    flag = _CURRENT.get()
+    if not isinstance(flag, Flag):
+        yield
+        return
+    calibration = Calibration(what, stops)
+    flag.begin(calibration)
+    try:
+        yield
+    finally:
+        flag.end(calibration)
+
+
+def stoppable(fit: Callable[..., _T], *args, **kwargs) -> _T:
+    """`fit(*args, **kwargs)`, a calibration of the quantmodeling module that
+    takes `cancel`: the C++ reads the pricing's flag at every iteration of
+    its optimiser, and an abandoned one ends in Cancelled. Outside a route
+    there is no flag and the call is unchanged."""
+    flag = _CURRENT.get()
+    if flag is None:
+        return fit(*args, **kwargs)
+    import quantmodeling as qm
+
+    try:
+        return fit(*args, cancel=flag.is_set, **kwargs)
+    except qm.CalibrationStopped as exc:
+        raise Cancelled("the calibration was abandoned after its timeout") from exc
 
 
 def time_left() -> Optional[float]:

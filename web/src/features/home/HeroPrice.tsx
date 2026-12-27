@@ -7,8 +7,10 @@ const f = (x: number | null | undefined, digits: number) =>
 
 /**
  * The headline price of the hero: a live Monte-Carlo run, its standard
- * error, and its distance to the closed form in standard errors. Shows "—"
- * when the API does not answer, never a typed number.
+ * error, its adjoint greeks (the Monte Carlo has no theta; gamma comes from
+ * the GPU's second-order bump, "—" on a server without one), and its
+ * distance to the closed form in standard errors. Shows "—" when the API
+ * does not answer, never a typed number.
  */
 export function HeroPrice() {
 	const q = useTextbookCall();
@@ -21,7 +23,6 @@ export function HeroPrice() {
 		["Δ", g?.delta],
 		["Γ", g?.gamma],
 		["Vega", g?.vega],
-		["Θ /yr", g?.theta],
 		["ρ", g?.rho],
 	];
 	return (
@@ -39,8 +40,8 @@ export function HeroPrice() {
 			>
 				{mc ? `${mc.device.toUpperCase()} · ${f(mc.compute_ms, 1)} ms` : null}
 			</PanelHeader>
-			<div className="grid grid-cols-3 font-mono sm:grid-cols-6">
-				<div className="col-span-3 flex flex-col gap-1 border-b border-hairline px-4 py-3 sm:col-span-1 sm:border-r sm:border-b-0">
+			<div className="grid grid-cols-2 font-mono sm:grid-cols-5">
+				<div className="col-span-2 flex flex-col gap-1 border-b border-hairline px-4 py-3 sm:col-span-1 sm:border-r sm:border-b-0">
 					<span className="text-2xs text-ink-muted">PV</span>
 					{q.isLoading ? (
 						<Skeleton className="h-6 w-20" />

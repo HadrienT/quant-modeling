@@ -119,30 +119,26 @@ EXAMPLES: dict[str, str] = {
         "    alive = 1\n"
         "\n"
         "2027-06-10  2027-12-10\n"
-        "    if alive = 1 then\n"
-        "        if spot() >= s0 then\n"
-        "            pays 1000 * (1 + 0.05 * (miss + 1))\n"
-        "            alive = 0\n"
+        "    if spot() >= s0 then\n"
+        "        pays alive * 1000 * (1 + 0.05 * (miss + 1))\n"
+        "        alive = 0\n"
+        "    else\n"
+        "        if spot() >= 0.70 * s0 then\n"
+        "            pays alive * 1000 * 0.05 * (miss + 1)\n"
+        "            miss = 0\n"
         "        else\n"
-        "            if spot() >= 0.70 * s0 then\n"
-        "                pays 1000 * 0.05 * (miss + 1)\n"
-        "                miss = 0\n"
-        "            else\n"
-        "                miss = miss + 1\n"
-        "            endIf\n"
+        "            miss = miss + 1\n"
         "        endIf\n"
         "    endIf\n"
         "\n"
         "2028-06-10\n"
-        "    if alive = 1 then\n"
-        "        if spot() >= s0 then\n"
-        "            pays 1000 * (1 + 0.05 * (miss + 1))\n"
+        "    if spot() >= s0 then\n"
+        "        pays alive * 1000 * (1 + 0.05 * (miss + 1))\n"
+        "    else\n"
+        "        if spot() < 0.60 * s0 then\n"
+        "            pays alive * 1000 * spot() / s0\n"
         "        else\n"
-        "            if spot() < 0.60 * s0 then\n"
-        "                pays 1000 * spot() / s0\n"
-        "            else\n"
-        "                pays 1000\n"
-        "            endIf\n"
+        "            pays alive * 1000\n"
         "        endIf\n"
         "    endIf\n"
     ),
@@ -158,8 +154,8 @@ EXAMPLES: dict[str, str] = {
     ),
     "Bermudan put, strike 100, monthly exercise": (
         "schedule(2026-11-19, 2027-10-19, 1M, TARGET, MF)\n"
-        "    if exercise(max(100 - spot(), 0), spot()) then\n"
-        "        pays max(100 - spot(), 0)\n"
+        "    if spot() < 100 and exercise(spot(), vol()) then\n"
+        "        pays 100 - spot()\n"
         "    endIf\n"
     ),
     "Issuer-callable note, 6% annual coupon, capital at risk below 70%": (
@@ -191,7 +187,7 @@ EXAMPLES: dict[str, str] = {
         "    done = 0\n"
         "\n"
         "schedule(2026-12-03, 2027-11-25, 1W, US, F)\n"
-        "    if spot() > 100 and spot() - 100 > (fwd(2027-12-02) - 100) * df(2027-12-02) and exercise(spot()) then\n"
+        "    if spot() > 100 and spot() - 100 > (fwd(2027-12-02) - 100) * df(2027-12-02) and exercise(spot(), vol()) then\n"
         "        pays spot() - 100\n"
         "        done = 1\n"
         "    endIf\n"
@@ -244,7 +240,7 @@ Statements (nothing else exists):
   knockOutBelow(L[, R])             this date (<= L for Below), paying the
                                     rebate R if given; see below
 
-Expressions: numbers, variables, spot(), df(DATE), fwd(DATE), yf(DATE, DATE),
+Expressions: numbers, variables, spot(), vol(), df(DATE), fwd(DATE), yf(DATE, DATE),
 fwdRate(DATE, DATE), survivalAbove(L),
 survivalBelow(L), lastStepCall(K), lastStepPut(K), lastStepDigital(K), parentheses, + - * / and ^ (right-associative), and the
 functions min(a,b) max(a,b) log exp sqrt abs smooth(x, half_width).
@@ -327,6 +323,15 @@ maturity, and put the last observation (and the payment) in the maturity event,
 written on a business day (see the Asian example). When the user wants dates to
 stay exactly as given, use convention U.
 
+vol() is the instantaneous volatility of the underlying at the event, as the
+model has it on that path (0.2 for 20 %): the constant under Black-Scholes,
+the local volatility at the spot under local vol, the square root of the
+variance under Heston, times the leverage under SLV. No argument; in a script
+on several underlyings it is spot(0)'s. It is a model quantity, not a realized
+volatility: never use it for a variance swap or a volatility target, which are
+written on the spots' log returns. Its use is as a regressor of exercise() and
+call(), below. Not available on a date before the valuation date.
+
 Early exercise: exercise(r1, ..., rn) and call(r1, ..., rn) are CONDITIONS
 (only after `if` or inside and / or / not), true on the path and date where
 the right is used. exercise() is the holder's right (a Bermudan or American
@@ -337,10 +342,12 @@ right is used at most once per path: after that, every exercise() is false.
 The decision is a Longstaff-Schwartz regression on the arguments (the
 "regressors"): give the exercise value and the variables the decision depends
 on, e.g. exercise(max(100 - spot(), 0), spot()) for a put, call(spot() / s0)
-for a note on one stock. With no argument, the spots are used. A script has
+for a note on one stock. Under a stochastic volatility the value of waiting
+also depends on the volatility, so an American or Bermudan option passes it
+too: exercise(spot() / s0, vol()). With no argument, the spots are used. A script has
 either exercise() or call(), not both, with the same number of regressors
 everywhere, and at most one per date. The price is a lower bound for the
-holder (an estimated rule) and runs on the CPU only.
+holder (an estimated rule); it runs on the CPU and the GPU.
 
 df(DATE) is the discount factor from the CURRENT event date to DATE (a literal
 ISO date on or after the event date). It is how a payoff refers to a later
@@ -366,10 +373,15 @@ Semantics you must respect:
 - `pays` is discounted automatically from the event date. Never discount by
   hand and never write a payment date: the payment date is the event date.
   A cash flow paid at a later date needs an event on that date.
-- In this playground every event date must be STRICTLY after the valuation
-  date: the language supports historical fixings, but this page has nowhere to
-  enter them, so a past event is rejected. Events are sorted by the engine, but
-  write them in chronological order anyway.
+- In this playground every event date must be on or after the valuation
+  date. An event ON the valuation date is fixed on today's spot: write the
+  reference level of a product struck today there (`s0 = spot()` on the
+  valuation date), so that a level in % of the initial level is a % of
+  today's spot. An initial event after the valuation date makes a forward
+  start: its levels are unknown today, and the price depends on the forward
+  smile. A date before the valuation date is rejected: the language supports
+  historical fixings, but this page has nowhere to enter them. Events are
+  sorted by the engine, but write them in chronological order anyway.
 - Keywords are case-insensitive; the closing keyword is `endIf`.
 - spot() always takes parentheses.
 - Underlyings are numbered from 0 with no gaps: a script reading spot(2)
@@ -397,6 +409,16 @@ Semantics you must respect:
   the UI has a "fuzzy" option that smooths them (survivalAbove/Below are
   already smooth). Mention it when you write one, do not emulate it
   in the script.
+- A flag that ends the product (`alive`, `called` by a level): pay each flow
+  times the flag (`pays alive * ...`) and reset it under the level's test
+  alone, never inside an `if alive = 1` that also resets it. The price is the
+  same, and the fuzzy option stays unbiased (a flag tested in the `if` that
+  resets it is a price bias of the order of the smoothing width).
+- A counter (`n = n + 1`, "the third time above the level"): step it under
+  the level's test alone (`if spot() >= b then n = n + 1 ...`) and read it
+  in an `if` that does not assign it (a nested `if n = 3 then pays 100
+  endIf`), never `if n < 3 and spot() >= b then n = n + 1`: smoothed, that
+  is a bias of the order of the width too.
 """
 
 _BEHAVIOUR = """\
@@ -428,9 +450,9 @@ How to work with the user:
     maturity, 2) the autocall level (as a % of the initial level), 3) the
     coupon, with or without memory, 4) the capital protection barrier."
 
-- Never change a term the user gave. If a date is not strictly after the
-  valuation date, or a term cannot be expressed in this language, say so and
-  ask what to do; do not shift it silently.
+- Never change a term the user gave. If a date is before the valuation
+  date, or a term cannot be expressed in this language, say so and ask what
+  to do; do not shift it silently.
 - Monitoring is always discrete: "continuous" monitoring does not exist, it is
   approximated by a fine grid. For daily monitoring use
   schedule(..., 1D, TARGET, F) (business days) and say that it approximates

@@ -37,6 +37,7 @@ namespace quantModeling::scripting
         virtual void visit(Ref<NodeSpot> n) { visit_children(n); }
         virtual void visit(Ref<NodeDf> n) { visit_children(n); }
         virtual void visit(Ref<NodeFwd> n) { visit_children(n); }
+        virtual void visit(Ref<NodeVol> n) { visit_children(n); }
         virtual void visit(Ref<NodeYf> n) { visit_children(n); }
         virtual void visit(Ref<NodeStepQuantity> n) { visit_children(n); }
 

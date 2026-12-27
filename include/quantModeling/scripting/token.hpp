@@ -44,6 +44,7 @@ namespace quantModeling::scripting
         Spot,
         Df,              ///< df(DATE) -- future discount factor lookup (WP 16e)
         Fwd,             ///< fwd(DATE) -- forward of the underlying for DATE, seen at the event (dividends)
+        Vol,             ///< vol() -- instantaneous volatility of spot() at the event; `vol` alone is a name
         Yf,              ///< yf(DATE, DATE) -- year fraction between two dates, the script's day count
         FwdRate,         ///< fwdRate(DATE, DATE) -- simple forward rate, (df(S) / df(E) - 1) / yf(S, E)
         SurvivalAbove,   ///< survivalAbove(L[, i]) -- bridge survival above L since the last event (WP 26 P2)

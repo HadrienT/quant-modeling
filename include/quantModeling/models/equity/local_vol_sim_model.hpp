@@ -7,8 +7,10 @@
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/knock_out.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
+#include "quantModeling/models/equity/local_vol_step_aad.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
 #include "quantModeling/models/device_model.hpp"
+#include "quantModeling/models/lazy_labels.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace quantModeling
@@ -70,6 +73,9 @@ namespace quantModeling
                 throw InvalidInput(
                     "LocalVolSimModel: sigma_loc size must equal "
                     "K_grid.size() * T_grid.size()");
+            slopes_ = mc::GridView<T>{K_grid_.data(), static_cast<int>(K_grid_.size()), T_grid_.data(),
+                                      static_cast<int>(T_grid_.size()), nullptr}
+                          .node_slopes();
             set_param_pointers();
         }
 
@@ -77,7 +83,7 @@ namespace quantModeling
         /// caches pointers into *this* object's own members, so a naive
         /// copy would leave them pointing at the original.
         LocalVolSimModel(const LocalVolSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), K_grid_(other.K_grid_), T_grid_(other.T_grid_), sigma_loc_(other.sigma_loc_), max_dt_(other.max_dt_), refinement_(other.refinement_), milstein_(other.milstein_), milstein_before_dates_(other.milstein_before_dates_), carry_(other.carry_), has_last_step_(other.has_last_step_), has_knock_out_(other.has_knock_out_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_), sim_dim_(other.sim_dim_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), K_grid_(other.K_grid_), T_grid_(other.T_grid_), sigma_loc_(other.sigma_loc_), slopes_(other.slopes_), max_dt_(other.max_dt_), refinement_(other.refinement_), milstein_(other.milstein_), milstein_before_dates_(other.milstein_before_dates_), carry_(other.carry_), has_last_step_(other.has_last_step_), has_knock_out_(other.has_knock_out_), has_monitors_(other.has_monitors_), generic_tape_step_(other.generic_tape_step_), timeline_(other.timeline_), sim_timeline_(other.sim_timeline_), defline_(other.defline_), event_index_of_step_(other.event_index_of_step_), sim_dim_(other.sim_dim_)
         {
             set_param_pointers();
         }
@@ -95,10 +101,16 @@ namespace quantModeling
                   const std::vector<SampleDef> &defline) override
         {
             timeline_ = canonical_timeline(product_timeline);
-            sim_timeline_ = refine_steps(add_monitoring_steps(timeline_, max_dt_), refinement_);
+            sim_timeline_ = add_monitoring_steps(timeline_, max_dt_);
+            if (milstein_before_dates_)
+                sim_timeline_ = with_maturity_jumps(sim_timeline_);
+            sim_timeline_ = refine_steps(sim_timeline_, refinement_);
             defline_ = defline;
             check_barrier_assets(defline_, 1, "LocalVolSimModel");
             has_last_step_ = mc::asks_last_step(defline_);
+            has_monitors_ = false;
+            for (const SampleDef &d : defline_)
+                has_monitors_ = has_monitors_ || !d.monitors.empty();
             has_knock_out_ = false;
             for (const SampleDef &d : defline_)
                 if (mc::asks_knock_out(d))
@@ -147,9 +159,26 @@ namespace quantModeling
         /// date -- lastStep*(), a knock-out's conditioned draw, multilevel's
         /// coarse path conditioned on the fine one -- need it lognormal given
         /// its start; the steps between dates may then take the strong order
-        /// one. CPU only, like set_milstein. A bridge survival is computed on
+        /// one. Priced on the GPU too (#371 M1); its risks stay on the CPU's
+        /// tape. A bridge survival is computed on
         /// every step: with one, the coarse path is not conditioned.
+        ///
+        /// The steps also end at the grid's maturity jumps (#371 b):
+        /// build_local_vol_grid puts a column on each side of every slice
+        /// (T_i and T_i (1 + 1e-9), maturities_t), since eSSVI's dw/dT is
+        /// piecewise constant, so sigma_loc jumps in T there. A step reads
+        /// sigma_loc at its end: a jump inside a coarse step is read by the
+        /// coarse step and only by the fine path's second half, an
+        /// O(dsigma sqrt h) gap whatever the scheme, which caps beta at 1
+        /// (with_maturity_jumps). Measured on SPY's grid, WP 26 §26.5. One
+        /// more step per slice before the last date.
         void set_milstein_before_dates(bool on) { milstein_before_dates_ = on; }
+
+        /// On the CPU tape, record every step operation by operation
+        /// (mc::local_vol_step, the GPU's oracle) instead of as one node
+        /// (mc::local_vol_step_fused, issue 634): the same values to the bit,
+        /// the adjoints to their rounding. For the tests that compare them.
+        void set_generic_tape_step(bool on) { generic_tape_step_ = on; }
 
         /// Giles & Szpruch's coarse-path conditioning (WP 26 §26): the
         /// log-Euler step is lognormal given its draw's first part, so the
@@ -215,6 +244,15 @@ namespace quantModeling
                     mc::fill_last_step(defline_[e], path[e], S, T(0.0));
             };
             std::size_t next = 0; // the event the current step leads to
+            // The path's last grid cell: each step's searches start there,
+            // and find the same cell (lower_index_from; #451).
+            mc::GridHint hint;
+            // One tape node a step (issue 634) where nothing reads the step's
+            // variance or its draw's parts: no bridge survival, no last-step
+            // expectation, no knock-out, no conditioned coarse path, log-Euler.
+            constexpr bool tape = std::is_same_v<T, aad::Number>;
+            const bool fused = tape && !generic_tape_step_ && !has_monitors_ && !has_last_step_ &&
+                               !has_knock_out_ && half_.empty() && !milstein_ && !milstein_before_dates_;
             if (!defline_.empty())
                 start_event(0);
 
@@ -247,7 +285,7 @@ namespace quantModeling
                 if (ko.active())
                 {
                     using std::log;
-                    const T sig = mc::local_vol_bilinear(grid(), S, t);
+                    const T sig = mc::local_vol_bilinear(grid(), S, t, &hint);
                     const T step_drift = (rk - q_ - 0.5 * sig * sig) * dt; // local_vol_step's
                     const T vol_sqrt_dt = sig * sqrt(dt);
                     var = vol_sqrt_dt * vol_sqrt_dt;
@@ -259,14 +297,21 @@ namespace quantModeling
                     if (conditioned)
                         S = S_start * exp(mean + sd * z);
                     else // the plain step on the conditioned draw: the IR's step, bit for bit
-                        mc::local_vol_step(grid(), rk, q_, S, t, dt, z);
+                        mc::local_vol_step(grid(), rk, q_, S, t, dt, z, &hint);
+                }
+                else if (fused)
+                {
+                    if constexpr (tape) // var stays unset: nothing reads it (see `fused`)
+                        mc::local_vol_step_fused(grid(), rk, q_, S, t, dt, gaussians[k], &hint);
                 }
                 else
                     var = milstein_ || (milstein_before_dates_ && reached < 0)
                               ? mc::local_vol_milstein_step(grid(), rk, q_, S, t, dt, gaussians[k])
-                              : mc::local_vol_step(grid(), rk, q_, S, t, dt, gaussians[k]);
+                              : mc::local_vol_step(grid(), rk, q_, S, t, dt, gaussians[k], &hint);
                 t_prev = t;
-                const T drift = (rk - q_) * dt - 0.5 * var; // local_vol_step's, (r - q - sigma^2 / 2) dt
+                // local_vol_step's (r - q - sigma^2 / 2) dt, where it is read
+                const auto drift = [&]
+                { return T((rk - q_) * dt - 0.5 * var); };
 
                 if (next < defline_.size())
                 {
@@ -274,7 +319,7 @@ namespace quantModeling
                     std::vector<T> &surv = path[next].monitored;
                     T S_mid = S;
                     if (conditioned)
-                        S_mid = S_before * exp(drift * w + sqrt(var) * a);
+                        S_mid = S_before * exp(drift() * w + sqrt(var) * a);
                     for (std::size_t b = 0; b < bars.size(); ++b)
                         if (bars[b].kind == StepQuantity::Survival)
                             surv[b] *= conditioned
@@ -294,7 +339,7 @@ namespace quantModeling
                     const SampleDef &d = defline_[static_cast<std::size_t>(event)];
                     Sample<T> &smp = path[static_cast<std::size_t>(event)];
                     if (conditioned)
-                        mc::fill_last_step(d, smp, T(S_before * exp(drift + sqrt(var) * a + 0.5 * var * (1.0 - w))),
+                        mc::fill_last_step(d, smp, T(S_before * exp(drift() + sqrt(var) * a + 0.5 * var * (1.0 - w))),
                                            T(var * (1.0 - w)));
                     else
                         mc::fill_last_step(d, smp, T(S_before * exp((rk - q_) * dt)), var);
@@ -324,6 +369,52 @@ namespace quantModeling
                     const Time mat = def.forward_mats[m];
                     smp.forwards[m] = S * exp((r_ - q_) * (mat - t));
                 }
+            }
+        }
+
+        /// The step generate_path() takes without step monitors -- log-Euler,
+        /// or Milstein where the settings say so -- with its forward tangent,
+        /// through sigma(S), dsigma/dS and, on a Milstein step, d2sigma/dS2.
+        bool log_spot_tangent(std::span<const double> gaussians, std::span<const double> direction,
+                              std::span<double> log_spot, std::span<double> dlog_spot) const override
+        {
+            if constexpr (!std::is_same_v<T, Real>)
+                return false;
+            else
+            {
+                const mc::GridView<Real> g = grid();
+                double S = s0_, dL = 0.0; // dL = d ln S / dy
+                Time t_prev = 0.0;
+                std::size_t done = 0;
+                for (std::size_t k = 0; k < sim_timeline_.size() && done < log_spot.size(); ++k)
+                {
+                    const Time t = sim_timeline_[k], dt = t - t_prev;
+                    t_prev = t;
+                    const double sdt = std::sqrt(dt), z = gaussians[k], dz = direction[k];
+                    const std::ptrdiff_t event = event_index_of_step_[k];
+                    const double mu = (carry_ ? carry_->step_rate(k, r_) : r_) - q_;
+                    double slope = 0.0;
+                    const double sig = mc::local_vol_with_slope(g, S, t, slope);
+                    const double dS = S * dL, dsig = slope * dS;
+                    double inc = (mu - 0.5 * sig * sig) * dt + sig * sdt * z;
+                    double dinc = -sig * dsig * dt + sdt * (dsig * z + sig * dz);
+                    if (milstein_ || (milstein_before_dates_ && event < 0))
+                    {
+                        const double half_dt = 0.5 * dt, w = z * z - 1.0, b = sig * S * slope;
+                        const double db = (dsig * S + sig * dS) * slope + sig * S * vol_curvature(g, S, t) * dS;
+                        inc += half_dt * b * w;
+                        dinc += half_dt * (db * w + 2.0 * b * z * dz);
+                    }
+                    S *= std::exp(inc);
+                    dL += dinc;
+                    if (event >= 0 && static_cast<std::size_t>(event) < log_spot.size())
+                    {
+                        log_spot[static_cast<std::size_t>(event)] = std::log(S);
+                        dlog_spot[static_cast<std::size_t>(event)] = dL;
+                        done = static_cast<std::size_t>(event) + 1;
+                    }
+                }
+                return true;
             }
         }
 
@@ -381,46 +472,115 @@ namespace quantModeling
         const std::vector<T *> &parameters() const override { return params_; }
         const std::vector<std::string> &parameter_labels() const override
         {
-            return labels_;
+            return labels_.get([this]
+                               { return make_labels(); });
         }
 
         const std::vector<Real> &K_grid() const { return K_grid_; }
         const std::vector<Real> &T_grid() const { return T_grid_; }
 
       private:
+        /// `grid` plus the left column of each of the grid's maturity jumps
+        /// (two columns closer than 1e-6 T: build_local_vol_grid's T_i and
+        /// T_i (1 + 1e-9)) inside the product's life, for
+        /// set_milstein_before_dates. A step reads sigma_loc at its end, so
+        /// the step ending at T_i reads the left column and the next one
+        /// the right: on every level alike.
+        ///
+        /// A jump is added even within TIMELINE_EPS of a point already there
+        /// (#725 item 3): canonical_timeline would merge the two, so the
+        /// points are merged here by hand and only a point on the jump to
+        /// rounding (kOnTheJump) stands for it. Before #725 such a jump was
+        /// left out, and a point up to an hour after it (a date or a step
+        /// point) ended a step that read the right column over its whole
+        /// length while the fine path's sub-steps before the jump read the
+        /// left one: an O(dsigma sqrt h) gap on every level for that slice.
+        /// The extra step is shorter than an hour; event_indices takes the
+        /// closest point, so no date moves.
+        TimeLine with_maturity_jumps(const TimeLine &grid) const
+        {
+            // Years: 3e-5 s, far below any step and above the rounding of a
+            // date's or a slice's year fraction (~1e-16).
+            constexpr Time kOnTheJump = 1e-12;
+            TimeLine out = grid;
+            const Time last = timeline_.empty() ? 0.0 : timeline_.back();
+            for (std::size_t j = 0; j + 1 < T_grid_.size(); ++j)
+            {
+                const Time left = T_grid_[j];
+                if (T_grid_[j + 1] - left > 1e-6 * T_grid_[j + 1] || left <= kOnTheJump || left >= last - kOnTheJump)
+                    continue;
+                const auto near = std::lower_bound(grid.begin(), grid.end(), left - kOnTheJump);
+                if (near == grid.end() || *near > left + kOnTheJump)
+                    out.push_back(left);
+            }
+            std::sort(out.begin(), out.end());
+            return out;
+        }
+
+        /// d2sigma/dS2 of local_vol_with_slope's lookup (0 where its slope
+        /// is), for log_spot_tangent's Milstein steps.
+        static double vol_curvature(const mc::GridView<Real> &g, double S, double t)
+        {
+            int idx[4], j0, j1;
+            double d2w[4];
+            g.strike_hermite_curvature(S, idx, d2w);
+            t = std::clamp(t, g.T_grid[0], g.T_grid[g.nT - 1]);
+            mc::bracket(g.T_grid, g.nT, t, j0, j1);
+            const double dT = g.T_grid[j1] - g.T_grid[j0];
+            const double wT = (dT > 1e-12) ? (t - g.T_grid[j0]) / dT : 0.0;
+            double out = 0.0;
+            for (int k = 0; k < 4; ++k)
+                out += d2w[k] * ((1.0 - wT) * g.at(idx[k], j0) + wT * g.at(idx[k], j1));
+            return out;
+        }
+
         /// The grid as the shared step functors take it (path_steps.hpp).
         mc::GridView<T> grid() const
         {
             return {K_grid_.data(), static_cast<int>(K_grid_.size()), T_grid_.data(),
-                    static_cast<int>(T_grid_.size()), sigma_loc_.data()};
+                    static_cast<int>(T_grid_.size()), sigma_loc_.data(), slopes_.empty() ? nullptr : slopes_.data()};
         }
 
         void set_param_pointers()
         {
             params_.clear();
-            labels_.clear();
-            params_.push_back(&s0_);
-            labels_.push_back("spot");
-            params_.push_back(&r_);
-            labels_.push_back("rate");
-            params_.push_back(&q_);
-            labels_.push_back("div");
+            params_.reserve(3 + sigma_loc_.size());
+            for (T *p : {&s0_, &r_, &q_})
+                params_.push_back(p);
+            for (T &s : sigma_loc_)
+                params_.push_back(&s);
+            if (carry_)
+                for (T &shift : carry_->shifts())
+                    params_.push_back(&shift);
+            labels_.invalidate();
+        }
 
+        /// parameters()' labels, in the same order (built on request,
+        /// issue 659).
+        std::vector<std::string> make_labels() const
+        {
+            std::vector<std::string> labels{"spot", "rate", "div"};
+            labels.reserve(params_.size());
             const std::size_t nT = T_grid_.size();
             for (std::size_t i = 0; i < K_grid_.size(); ++i)
                 for (std::size_t j = 0; j < nT; ++j)
-                {
-                    params_.push_back(&sigma_loc_[i * nT + j]);
-                    labels_.push_back("lvol[" + std::to_string(i) + "," +
-                                      std::to_string(j) + "]");
-                }
+                    labels.push_back("lvol[" + std::to_string(i) + "," + std::to_string(j) + "]");
             if (carry_)
-                carry_->append_parameters(params_, labels_);
+                labels.insert(labels.end(), carry_->shift_labels().begin(), carry_->shift_labels().end());
+            return labels;
         }
 
         T s0_{}, r_{}, q_{};
         std::vector<Real> K_grid_, T_grid_;
         std::vector<T> sigma_loc_;
+        /// The strike nodes' Hermite slopes (GridView::node_slopes(), the
+        /// same bits as computing them at each lookup), so that a step's
+        /// lookup does no division for them (#451). With the lookup's
+        /// value-only weights and the path's grid hint, perf_matrix's
+        /// local-vol lookback (CPU PCG32, 708,562 paths, one core of the
+        /// server, 2026-12-15): 4.81-4.86 s -> 4.00-4.15 s, the same bits
+        /// (blueprint/wp/26-performance.md §29).
+        std::vector<double> slopes_;
         Time max_dt_;
         int refinement_ = 1; // multilevel Monte Carlo: each max_dt step split in r
         bool milstein_ = false;
@@ -428,6 +588,8 @@ namespace quantModeling
         std::optional<ModelCurve<T>> carry_; ///< WP 32: r_, q_ are then shifts over it
         bool has_last_step_ = false;         ///< the defline asks for a lastStep*() expectation
         bool has_knock_out_ = false;         ///< the defline asks for a knock-out (#369)
+        bool has_monitors_ = false;          ///< a bridge survival or a last step is asked somewhere
+        bool generic_tape_step_ = false;     ///< set_generic_tape_step
 
         TimeLine timeline_;     // the product's own event dates
         TimeLine sim_timeline_; // timeline_ plus internal Euler steps
@@ -441,7 +603,7 @@ namespace quantModeling
         std::span<const double> half_, share_;
 
         std::vector<T *> params_;
-        std::vector<std::string> labels_;
+        LazyLabels labels_;
     };
 
 } // namespace quantModeling

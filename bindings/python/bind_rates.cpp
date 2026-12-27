@@ -11,6 +11,8 @@
 #include "quantModeling/market/curve_bootstrap.hpp"
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/engines/analytic/cds.hpp"
+#include "quantModeling/instruments/credit/standard_cds.hpp"
+#include "quantModeling/market/calendars.hpp"
 #include "quantModeling/market/credit_bootstrap.hpp"
 #include "quantModeling/engines/analytic/hull_white_swaption.hpp"
 #include "quantModeling/engines/analytic/swap.hpp"
@@ -157,6 +159,97 @@ static py::dict cds_legs_impl(quantModeling::Time maturity, quantModeling::Real 
     return out;
 }
 
+// ── Dated CDS: the ISDA standard contract (instruments/credit/standard_cds.hpp) ──
+//
+// For the issuer curves read off traded CDS (api/app/issuer_credit.py). Dates
+// are ISO strings, times are ACT/365F from the trade date, and points upfront
+// are the buyer's clean price per unit notional (no accrued premium).
+
+namespace
+{
+    /// The payment calendar of the standard contracts in a currency. Another
+    /// currency is refused: its contracts have conventions not written here.
+    const quantModeling::Calendar &cds_calendar(const std::string &currency)
+    {
+        using namespace quantModeling;
+        static const JointCalendar usd({&UnitedStates::instance(), &UnitedKingdom::instance()});
+        static const JointCalendar eur({&TARGET::instance(), &UnitedKingdom::instance()});
+        if (currency == "USD")
+            return usd;
+        if (currency == "EUR")
+            return eur;
+        throw InvalidInput("no standard CDS calendar for the currency '" + currency + "' (USD or EUR)");
+    }
+
+    quantModeling::DatedCds standard_cds(const std::string &trade, const std::string &maturity,
+                                         quantModeling::Real coupon, const std::string &currency)
+    {
+        return quantModeling::make_standard_cds(quantModeling::Date::from_iso(trade),
+                                                quantModeling::Date::from_iso(maturity), coupon,
+                                                cds_calendar(currency));
+    }
+} // namespace
+
+static py::dict bootstrap_standard_cds_curve_impl(
+    const std::string &trade_date,
+    const std::vector<std::tuple<std::string, quantModeling::Real, quantModeling::Real>> &quotes,
+    std::vector<quantModeling::Time> discount_times, std::vector<quantModeling::Real> discount_dfs,
+    quantModeling::Real recovery, const std::string &currency)
+{
+    std::vector<quantModeling::DatedCdsQuote> dated;
+    for (const auto &[maturity, coupon, points] : quotes)
+        dated.push_back({standard_cds(trade_date, maturity, coupon, currency), points});
+    const auto curve = quantModeling::bootstrap_dated_credit_curve(
+        std::move(dated), discount_from(std::move(discount_times), std::move(discount_dfs)), recovery);
+    py::dict out;
+    out["times"] = curve.times();
+    out["hazards"] = curve.hazards();
+    return out;
+}
+
+static py::dict value_standard_cds_impl(const std::string &trade_date, const std::string &maturity,
+                                        quantModeling::Real coupon,
+                                        std::vector<quantModeling::Time> hazard_times,
+                                        std::vector<quantModeling::Real> hazards,
+                                        std::vector<quantModeling::Time> discount_times,
+                                        std::vector<quantModeling::Real> discount_dfs,
+                                        quantModeling::Real recovery, const std::string &currency)
+{
+    const auto v = quantModeling::value_dated_cds(
+        standard_cds(trade_date, maturity, coupon, currency),
+        discount_from(std::move(discount_times), std::move(discount_dfs)),
+        quantModeling::CreditCurve(std::move(hazard_times), std::move(hazards)), recovery);
+    py::dict out;
+    out["points_upfront"] = v.points_upfront;
+    out["accrued"] = v.accrued;
+    out["cash"] = v.dirty;
+    out["par_spread"] = v.par_spread;
+    out["risky_annuity"] = v.risky_annuity;
+    return out;
+}
+
+static quantModeling::Real standard_cds_quoted_spread_impl(const std::string &trade_date, const std::string &maturity,
+                                                           quantModeling::Real coupon, quantModeling::Real points_upfront,
+                                                           std::vector<quantModeling::Time> discount_times,
+                                                           std::vector<quantModeling::Real> discount_dfs,
+                                                           quantModeling::Real recovery, const std::string &currency)
+{
+    return quantModeling::quoted_spread_from_points_upfront(
+        standard_cds(trade_date, maturity, coupon, currency), points_upfront,
+        discount_from(std::move(discount_times), std::move(discount_dfs)), recovery);
+}
+
+static quantModeling::Real standard_cds_points_upfront_impl(const std::string &trade_date, const std::string &maturity,
+                                                            quantModeling::Real coupon, quantModeling::Real quoted_spread,
+                                                            std::vector<quantModeling::Time> discount_times,
+                                                            std::vector<quantModeling::Real> discount_dfs,
+                                                            quantModeling::Real recovery, const std::string &currency)
+{
+    return quantModeling::points_upfront_from_quoted_spread(
+        standard_cds(trade_date, maturity, coupon, currency), quoted_spread,
+        discount_from(std::move(discount_times), std::move(discount_dfs)), recovery);
+}
+
 static py::dict merton_calibrate_impl(quantModeling::Real equity_value,
                                       quantModeling::Real equity_vol,
                                       quantModeling::Real debt_face, quantModeling::Real rate,
@@ -193,6 +286,49 @@ static py::dict merton_term_structure_impl(quantModeling::Real asset_value,
     out["default_probability"] = pd;
     out["distance_to_default"] = dd;
     out["expected_recovery"] = recovery;
+    return out;
+}
+
+static py::dict black_cox_calibrate_impl(quantModeling::Real equity_value,
+                                         quantModeling::Real equity_vol,
+                                         quantModeling::Real debt_face, quantModeling::Real rate,
+                                         quantModeling::Real covenant_ratio,
+                                         quantModeling::Time horizon)
+{
+    // Black-Cox section III's covenant (C = ratio x D, gamma = r): the same
+    // boundary at every maturity of the term structure below.
+    const auto c = quantModeling::calibrate_black_cox(
+        equity_value, equity_vol, debt_face, rate, covenant_ratio * debt_face, rate, horizon);
+    py::dict out;
+    out["asset_value"] = c.firm.asset_value;
+    out["asset_vol"] = c.firm.asset_vol;
+    out["iterations"] = c.iterations;
+    out["converged"] = c.converged;
+    out["relative_residual"] = c.relative_residual;
+    return out;
+}
+
+static py::dict black_cox_term_structure_impl(quantModeling::Real asset_value,
+                                              quantModeling::Real asset_vol,
+                                              quantModeling::Real debt_face,
+                                              quantModeling::Real rate,
+                                              quantModeling::Real covenant_ratio,
+                                              const std::vector<quantModeling::Time> &maturities)
+{
+    const quantModeling::BlackCoxFirm firm =
+        quantModeling::black_cox_covenant(asset_value, asset_vol, debt_face, rate, covenant_ratio);
+    std::vector<quantModeling::Real> spread, pd, survival;
+    for (const quantModeling::Time T : maturities)
+    {
+        spread.push_back(firm.credit_spread(T));
+        pd.push_back(firm.default_probability(T));
+        survival.push_back(firm.survival_probability(T));
+    }
+    py::dict out;
+    out["maturities"] = maturities;
+    out["credit_spread"] = spread;
+    out["default_probability"] = pd;
+    out["covenant_survival"] = survival;
     return out;
 }
 
@@ -291,7 +427,7 @@ static py::dict price_swaption_impl(std::vector<qm_::Time> dt, std::vector<qm_::
                                     std::optional<qm_::Real> lognormal_vol, qm_::Real shift,
                                     std::optional<std::tuple<qm_::Real, qm_::Real, qm_::Real, qm_::Real>> sabr,
                                     std::optional<std::pair<qm_::Real, qm_::Real>> hull_white,
-                                    const std::vector<qm_::Time> &bermudan_exercises)
+                                    const std::vector<qm_::Time> &bermudan_exercises, bool sabr_pde)
 {
     const qm_::DiscountCurve disc = rate_curve(std::move(dt), std::move(dd));
     const qm_::DiscountCurve proj = rate_curve(std::move(pt), std::move(pd));
@@ -314,6 +450,26 @@ static py::dict price_swaption_impl(std::vector<qm_::Time> dt, std::vector<qm_::
         const qm_::SABRParams p{alpha, beta, rho, nu};
         out["sabr"] = qm_::sabr_swaption(payer, f.forward, K, expiry, p, A, shift);
         out["sabr_lognormal_vol"] = qm_::sabr_implied_vol(f.forward + shift, K + shift, expiry, p);
+        if (sabr_pde)
+        {
+            // The same SABR without Hagan's expansion: the model's 2D PDE
+            // through the registry (issue #632), a payer being a call on the
+            // swap rate under the annuity measure.
+            qm_::ForwardOptionSABRInput in{};
+            in.forward = f.forward;
+            in.strike = K;
+            in.expiry = expiry;
+            in.sabr = p;
+            in.is_call = payer;
+            in.numeraire = A;
+            in.shift = shift;
+            const auto res = qm_::default_registry().price(
+                {qm_::InstrumentKind::ForwardOption, qm_::ModelKind::SABR, qm_::EngineKind::PDEFiniteDifference, in});
+            const qm_::Real call = res.npv / A + (payer ? 0.0 : f.forward - K);
+            out["sabr_pde"] = res.npv;
+            out["sabr_pde_lognormal_vol"] = qm_::black76_implied_vol(call, f.forward + shift, K + shift, expiry, 1.0);
+            out["sabr_pde_grid"] = py::make_tuple(in.pde.x_intervals, in.pde.y_intervals, in.pde.time_steps);
+        }
     }
     if (hull_white)
     {
@@ -332,14 +488,19 @@ static py::dict calibrate_hull_white_impl(std::vector<qm_::Time> dt, std::vector
                                           std::vector<qm_::Time> pt, std::vector<qm_::Real> pd,
                                           const std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>> &quotes,
                                           int fixed_frequency, int float_frequency,
-                                          std::optional<qm_::Real> fixed_mean_reversion)
+                                          std::optional<qm_::Real> fixed_mean_reversion, const py::object &cancel)
 {
+    const qm_::calibration::StopTest stop = stop_test(cancel);
     const qm_::DiscountCurve disc = rate_curve(std::move(dt), std::move(dd));
     const qm_::DiscountCurve proj = rate_curve(std::move(pt), std::move(pd));
     std::vector<qm_::SwaptionVolQuote> q;
     for (const auto &[e, t, v] : quotes)
         q.push_back({e, t, v});
-    const auto c = qm_::calibrate_hull_white(disc, proj, q, fixed_frequency, float_frequency, fixed_mean_reversion);
+    qm_::HullWhiteCalibration c;
+    {
+        py::gil_scoped_release release;
+        c = qm_::calibrate_hull_white(disc, proj, q, fixed_frequency, float_frequency, fixed_mean_reversion, stop);
+    }
     py::dict out;
     out["mean_reversion"] = c.mean_reversion;
     out["sigma"] = c.sigma;
@@ -393,6 +554,37 @@ static py::dict hull_white_vol_errors_impl(std::vector<qm_::Time> dt, std::vecto
     return out;
 }
 
+// How Hull-White (a, sigma) calibrated to ATM swaption vols on one curve move
+// with the vols and the curve's zero rates (implicit function theorem at the
+// optimum, market/hull_white_calibration.hpp; issue #320): what turns the
+// risks to a and sigma into vegas to the quoted vols, and a DV01 into one
+// that follows the recalibration.
+static py::dict hull_white_calibration_sensitivity_impl(
+    std::vector<qm_::Time> times, std::vector<qm_::Real> dfs, qm_::Real mean_reversion, qm_::Real sigma,
+    const std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>> &quotes, int fixed_frequency,
+    int float_frequency, bool mean_reversion_fixed)
+{
+    const qm_::DiscountCurve curve = rate_curve(std::move(times), std::move(dfs));
+    const qm_::HullWhiteCurveModel model(mean_reversion, sigma, curve);
+    std::vector<qm_::SwaptionVolQuote> q;
+    for (const auto &[e, t, v] : quotes)
+        q.push_back({e, t, v});
+    const auto s = qm_::hull_white_calibration_sensitivity(model, q, fixed_frequency, float_frequency,
+                                                           mean_reversion_fixed);
+    const auto rows = [](const std::vector<std::array<qm_::Real, 2>> &x)
+    {
+        std::vector<std::pair<qm_::Real, qm_::Real>> out;
+        for (const auto &r : x)
+            out.emplace_back(r[0], r[1]);
+        return out;
+    };
+    py::dict out;
+    out["mean_reversion_free"] = s.mean_reversion_free;
+    out["to_vols"] = rows(s.to_vols);
+    out["to_zero_rates"] = rows(s.to_zero_rates);
+    return out;
+}
+
 // A swap and its swaptions on explicit dates (the script's own, issue 313
 // lot b2b): the single-curve Hull-White model the script simulates
 // (HullWhiteCurveModel on one curve, which both discounts and projects), so
@@ -438,6 +630,14 @@ static py::dict hull_white_swap_on_dates_impl(std::vector<qm_::Time> times, std:
 
 void register_rates(py::module_ &m)
 {
+    m.def("hull_white_calibration_sensitivity", &hull_white_calibration_sensitivity_impl, py::arg("times"),
+          py::arg("discount_factors"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("quotes"),
+          py::arg("fixed_frequency") = 1, py::arg("float_frequency") = 1, py::arg("mean_reversion_fixed") = false,
+          "How Hull-White (a, sigma), calibrated by calibrate_hull_white to the ATM normal vols "
+          "quotes [(expiry, tenor, vol)] on one curve (it discounts and projects), move at the "
+          "optimum: 'to_vols' [(da, dsigma) / d vol] per quote, 'to_zero_rates' [(da, dsigma) / d "
+          "zero rate] per curve pillar, 'mean_reversion_free' (False: a fixed or at a bound, da = 0); "
+          "~1e-5 relative against a recalibration.");
     m.def("hull_white_swap_on_dates", &hull_white_swap_on_dates_impl, py::arg("times"),
           py::arg("discount_factors"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("periods"),
           py::arg("strike"), py::arg("payer") = true, py::arg("notional") = 1.0,
@@ -475,6 +675,28 @@ void register_rates(py::module_ &m)
           py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("frequency") = 4,
           "Both legs of a protection buyer's CDS per unit notional: risky_annuity (incl. "
           "accrued_on_default), protection, par_spread and npv.");
+    m.def("bootstrap_standard_cds_curve", &bootstrap_standard_cds_curve_impl, py::arg("trade_date"),
+          py::arg("quotes"), py::arg("discount_times"), py::arg("discount_factors"),
+          py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "Bootstrap a piecewise-constant hazard curve from ISDA standard contracts traded on "
+          "trade_date, quotes = [(maturity, coupon, points_upfront)]: ISO dates, the buyer's clean "
+          "price per unit notional. Times are ACT/365F from trade_date. Returns {'times', "
+          "'hazards'}. Raises RuntimeError (InvalidInput) when no non-negative hazard reaches a "
+          "quote, or for a currency other than USD and EUR.");
+    m.def("value_standard_cds", &value_standard_cds_impl, py::arg("trade_date"), py::arg("maturity"),
+          py::arg("coupon"), py::arg("hazard_times"), py::arg("hazards"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "The ISDA standard contract on a hazard curve, for the buyer and per unit notional: "
+          "points_upfront (clean), accrued, cash (what the buyer pays at settlement, points_upfront "
+          "- accrued), par_spread and risky_annuity.");
+    m.def("standard_cds_quoted_spread", &standard_cds_quoted_spread_impl, py::arg("trade_date"),
+          py::arg("maturity"), py::arg("coupon"), py::arg("points_upfront"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "The ISDA converter, points upfront to quoted spread, on a flat hazard rate.");
+    m.def("standard_cds_points_upfront", &standard_cds_points_upfront_impl, py::arg("trade_date"),
+          py::arg("maturity"), py::arg("coupon"), py::arg("quoted_spread"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("recovery") = 0.4, py::arg("currency") = "USD",
+          "The ISDA converter, quoted spread to points upfront, on a flat hazard rate.");
     m.def("merton_calibrate", &merton_calibrate_impl, py::arg("equity_value"),
           py::arg("equity_vol"), py::arg("debt_face"), py::arg("rate"),
           py::arg("horizon") = 1.0,
@@ -485,6 +707,19 @@ void register_rates(py::module_ &m)
           py::arg("asset_vol"), py::arg("debt_face"), py::arg("rate"), py::arg("maturities"),
           "Risk-neutral Merton credit spread, default probability, distance to default and "
           "expected recovery at each maturity.");
+    m.def("black_cox_calibrate", &black_cox_calibrate_impl, py::arg("equity_value"),
+          py::arg("equity_vol"), py::arg("debt_face"), py::arg("rate"),
+          py::arg("covenant_ratio"), py::arg("horizon") = 1.0,
+          "Black-Cox (1976) first-passage model with the covenant covenant_ratio x debt_face x "
+          "e^{-rate (T - t)}: the asset value and asset volatility that reproduce the observed "
+          "equity value and equity volatility for a zero-coupon debt of face debt_face at "
+          "`horizon`.");
+    m.def("black_cox_term_structure", &black_cox_term_structure_impl, py::arg("asset_value"),
+          py::arg("asset_vol"), py::arg("debt_face"), py::arg("rate"), py::arg("covenant_ratio"),
+          py::arg("maturities"),
+          "Risk-neutral Black-Cox credit spread, default probability (by the covenant or at "
+          "maturity) and covenant survival at each maturity, the covenant at covenant_ratio of "
+          "the debt's riskless value.");
     m.def("bootstrap_ois_curve", &bootstrap_ois_curve_impl, py::arg("deposits"), py::arg("ois"),
           "Bootstrap the OIS discount curve from deposits [(maturity, simple rate)] and par OIS "
           "swaps [(maturity, rate)] (annual coupons). Returns {'times', 'discount_factors'}.");
@@ -508,9 +743,12 @@ void register_rates(py::module_ &m)
           py::arg("float_frequency") = 4, py::arg("notional") = 1.0, py::arg("normal_vol") = py::none(),
           py::arg("lognormal_vol") = py::none(), py::arg("shift") = 0.0, py::arg("sabr") = py::none(),
           py::arg("hull_white") = py::none(), py::arg("bermudan_exercises") = std::vector<qm_::Time>{},
+          py::arg("sabr_pde") = false,
           "A European swaption on the multi-curve forward (strike None = ATM): Bachelier, (shifted) "
           "Black, shifted SABR (alpha, beta, rho, nu) and Hull-White (a, sigma) prices, whichever are "
-          "given; with Hull-White and bermudan_exercises, also the Bermudan on the same swap.");
+          "given; with Hull-White and bermudan_exercises, also the Bermudan on the same swap. With SABR "
+          "and sabr_pde, also SABR by its 2D PDE (no Hagan expansion): sabr_pde, sabr_pde_lognormal_vol "
+          "and sabr_pde_grid (x, y, time steps).");
     m.def("hull_white_vol_errors", &hull_white_vol_errors_impl, py::arg("discount_times"),
           py::arg("discount_factors"), py::arg("projection_times"), py::arg("projection_factors"),
           py::arg("quotes"), py::arg("mean_reversion"), py::arg("sigma"), py::arg("fixed_frequency") = 1,
@@ -520,7 +758,7 @@ void register_rates(py::module_ &m)
     m.def("calibrate_hull_white", &calibrate_hull_white_impl, py::arg("discount_times"),
           py::arg("discount_factors"), py::arg("projection_times"), py::arg("projection_factors"),
           py::arg("quotes"), py::arg("fixed_frequency") = 1, py::arg("float_frequency") = 4,
-          py::arg("fixed_mean_reversion") = py::none(),
+          py::arg("fixed_mean_reversion") = py::none(), py::arg("cancel") = py::none(),
           "Calibrate Hull-White (a, sigma) to ATM swaption normal vols [(expiry, tenor, vol)]; the "
-          "report reads in bp of normal vol.");
+          "report reads in bp of normal vol. cancel: as calibrate_heston's.");
 }

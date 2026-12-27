@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include "quantModeling/core/date.hpp"
@@ -478,6 +479,92 @@ namespace quantModeling
         EXPECT_FALSE(b->condition_on_fine_half_steps(half, share));
     }
 
+    // #371 (b): a sigma_loc that jumps in T (build_local_vol_grid's two
+    // columns at each slice of the surface) caps beta at 1 whatever the
+    // scheme. A step reads sigma_loc at its end, so a jump in a coarse
+    // step's first half is read by the coarse step and by the fine path's
+    // second half only: an O(dsigma sqrt h) gap, on the levels where a jump
+    // falls there (about half of a market grid's slices on each level).
+    // Flat in S, the vol is piecewise constant in t and log-Euler is exact
+    // on every step that does not straddle a jump: with a step ending at
+    // each jump (Milstein before the dates), the fine and coarse paths
+    // agree to rounding on every level.
+    TEST(Mlmc, MilsteinBeforeTheDatesStepsOnTheMaturityJumps)
+    {
+        ScriptedProduct<Real> product(kCall, ctx());
+        ScriptModelSpec spec = local_vol(false);
+        // jumps at three maturities: 0.2 -> 0.4 -> 0.25 -> 0.35
+        spec.K_grid = {50.0, 150.0};
+        spec.T_grid = {0.3, 0.3 * (1.0 + 1e-9), 0.47, 0.47 * (1.0 + 1e-9), 0.71, 0.71 * (1.0 + 1e-9)};
+        const std::vector<double> column = {0.2, 0.4, 0.4, 0.25, 0.25, 0.35};
+        spec.sigma_loc_flat = column;
+        spec.sigma_loc_flat.insert(spec.sigma_loc_flat.end(), column.begin(), column.end());
+        const std::vector<long long> n = {1000, 20000, 20000, 20000, 20000};
+        const MlmcResult euler = simulate_mlmc_fixed(product, *make_script_model<Real>(spec), n, 37);
+        spec.milstein_before_dates = true;
+        auto m = make_script_model<Real>(spec);
+        m->init(product.timeline(), product.defline());
+        for (const double left : {0.3, 0.47, 0.71}) // a step ends at each jump's left column
+            EXPECT_NE(std::find(m->sim_timeline().begin(), m->sim_timeline().end(), left), m->sim_timeline().end());
+        const MlmcResult before = simulate_mlmc_fixed(product, *make_script_model<Real>(spec), n, 37);
+        double straddled = 0.0;
+        for (std::size_t l = 1; l < n.size(); ++l)
+        {
+            // Rounding only: measured 1.6e-27 to 1.3e-26 on 2026-12-17,
+            // against log-Euler's 24, 2.7e-27 (no jump in a first half on
+            // level 2), 1.8 and 1.7 on the same draws.
+            EXPECT_LT(before.levels[l].variance(), 1e-20) << l << before.diagnostics;
+            straddled = std::max(straddled, euler.levels[l].variance());
+        }
+        EXPECT_GT(straddled, 1.0) << euler.diagnostics;
+        EXPECT_NEAR(before.value, euler.value, 4.0 * std::hypot(before.std_error, euler.std_error) + 0.05);
+    }
+
+    TEST(Mlmc, MilsteinBeforeTheDatesStepsOnAJumpWithinAnHourOfAPoint)
+    {
+        // #725 item 3: three jumps within half an hour of a point of level 0
+        // (monthly steps, T = 1): just before the third step point (the step
+        // ending there read the right column while the fine sub-steps before
+        // the jump read the left one), just after the seventh, and just
+        // before the date. Each gets its own step, shorter than
+        // TIMELINE_EPS, and no point moves.
+        ScriptedProduct<Real> product(kCall, ctx());
+        ScriptModelSpec spec = local_vol(false);
+        auto plain_model = make_script_model<Real>(spec);
+        plain_model->init(product.timeline(), product.defline());
+        const TimeLine level0 = plain_model->sim_timeline();
+        ASSERT_GE(level0.size(), 12u);
+        const double half_hour = 0.5 * TIMELINE_EPS;
+        const std::vector<double> points = {level0[2], level0[6], level0.back()};
+        const std::vector<double> lefts = {points[0] - half_hour, points[1] + half_hour, points[2] - half_hour};
+        spec.K_grid = {50.0, 150.0};
+        spec.T_grid = {};
+        for (const double t : lefts)
+            spec.T_grid.insert(spec.T_grid.end(), {t, t * (1.0 + 1e-9)});
+        const std::vector<double> column = {0.2, 0.4, 0.4, 0.25, 0.25, 0.35};
+        spec.sigma_loc_flat = column;
+        spec.sigma_loc_flat.insert(spec.sigma_loc_flat.end(), column.begin(), column.end());
+        spec.milstein_before_dates = true;
+        auto m = make_script_model<Real>(spec);
+        m->init(product.timeline(), product.defline());
+        const TimeLine &grid = m->sim_timeline();
+        for (const double t : lefts)
+            EXPECT_NE(std::find(grid.begin(), grid.end(), t), grid.end()) << t;
+        for (const double t : level0) // nothing moved
+            EXPECT_NE(std::find(grid.begin(), grid.end(), t), grid.end()) << t;
+        EXPECT_EQ(grid.size(), level0.size() + 3u);
+        EXPECT_EQ(event_indices(grid, product.timeline()).back(), grid.size() - 1);
+
+        const std::vector<long long> n = {1000, 20000, 20000, 20000, 20000};
+        const MlmcResult before = simulate_mlmc_fixed(product, *make_script_model<Real>(spec), n, 37);
+        for (std::size_t l = 1; l < n.size(); ++l)
+            // Rounding only, as MilsteinBeforeTheDatesStepsOnTheMaturityJumps.
+            // With #725's rule ablated (no jump within TIMELINE_EPS of a
+            // point), measured on 2026-12-17: V_l = 16.4, 8.38, 4.18, 2.07 on
+            // levels 1 to 4, halving per level (beta 1).
+            EXPECT_LT(before.levels[l].variance(), 1e-20) << l << before.diagnostics;
+    }
+
     TEST(Mlmc, MilsteinCostGrowsAsEpsToTheMinusTwo)
     {
         // beta = 2 > gamma = 1: the MLMC cost is O(eps^-2) (Giles 2008,
@@ -660,15 +747,47 @@ namespace quantModeling
         EXPECT_GT(slope, -1.5);
     }
 
-    TEST(Mlmc, MultilevelQmcRefusesWhatSobolCannotDraw)
+    // Past the Joe-Kuo table's 21 201 dimensions (issue #707) a multilevel
+    // QMC level is no longer refused: its points are padded with Philox,
+    // the same uniforms for the coarse and the fine grid of a level, so the
+    // two paths stay one Brownian path. 11 000 coarse steps, two factors:
+    // 22 000 coarse and 44 000 fine coordinates, both past the table.
+    TEST(Mlmc, CoupledSobolTablesPastTheTableStillCouple)
     {
-        ScriptedProduct<Real> product(kCall, ctx());
-        ScriptModelSpec spec = local_vol(false);
-        spec.max_dt = 1.0 / 30000.0; // level 0 alone draws 30 000 numbers a path
-        auto m = make_script_model<Real>(spec);
-        MlqmcSettings s;
-        s.eps = 0.1;
-        EXPECT_THROW(simulate_mlqmc(product, *m, s), InvalidInput);
+        BrownianLayout coarse{{}, 2, 2}, fine{{}, 2, 2};
+        constexpr std::size_t nc = 11000;
+        Time prev = 0.0;
+        for (std::size_t s = 1; s <= nc; ++s)
+        {
+            const Time t = 15.0 * static_cast<double>(s) / nc;
+            coarse.times.push_back(t);
+            fine.times.push_back(0.5 * (prev + t));
+            fine.times.push_back(t);
+            prev = t;
+        }
+        const std::vector<uint64_t> keys{21, 22};
+        const mc::CoupledSobolTables t = mc::coupled_sobol_tables(fine, coarse, keys);
+        const std::size_t nf = fine.times.size();
+        ASSERT_GT(t.coarse.dim, sobol_detail::kMaxDimension);
+        std::vector<double> zf(2 * nf), zc(2 * nc), pt(2 * nf);
+        for (uint64_t b = 0; b < keys.size(); ++b)
+            for (uint32_t p = 0; p < 6; ++p)
+            {
+                mc::sobol_bridged_gaussians(t.fine.view(), b, p, pt.data(), 1, zf.data(), 1);
+                mc::sobol_bridged_gaussians(t.coarse.view(), b, p, pt.data(), 1, zc.data(), 1);
+                Time t0 = 0.0;
+                for (std::size_t s = 0; s < nc; ++s)
+                {
+                    const Time tm = fine.times[2 * s], t1 = fine.times[2 * s + 1];
+                    for (std::size_t f = 0; f < 2; ++f)
+                        ASSERT_NEAR(zc[2 * s + f] * std::sqrt(t1 - t0),
+                                    zf[2 * (2 * s) + f] * std::sqrt(tm - t0) +
+                                        zf[2 * (2 * s + 1) + f] * std::sqrt(t1 - tm),
+                                    1e-12)
+                            << "replicate " << b << " point " << p << " step " << s;
+                    t0 = t1;
+                }
+            }
     }
 
     TEST(Mlmc, TheBiasTestReadsTheLastThreeCorrections)

@@ -104,6 +104,12 @@ travail C++ séparé qui devra être rebasé sur `main`.)
   faire une fois installé.
 - **Auto-guérison** : `restart: unless-stopped` sur les conteneurs — si l'app
   ou le tunnel plante, Docker les relance.
+- **Stopping the app** (issue #865): `docker stop`, or the swap of a deployment,
+  gives the requests in progress 8 s, then runs the API's shutdown hooks (audit
+  events flushed to Kafka, or written to the spool). An idle container stops in
+  under a second; about 10 s when Kafka does not answer. Docker kills it after
+  `stop_grace_period` (60 s). `docker logs` must end with `Application shutdown
+  complete` and `entrypoint: stopped`.
 - **Calibrations Heston/SLV** : un fil de l'API calibre chaque nouveau
   snapshot de chaîne d'options avant la première requête
   (`QM_CALIBRATION_WARMUP=1`, `api/app/calibration_warmup.py`) et les range
@@ -506,6 +512,25 @@ puis `./scripts/deploy.sh`. Sans ces deux variables, l'endpoint répond 503
 `OTEL_EXPORTER_OTLP_ENDPOINT=` (vide) dans `.env`, puis `./scripts/deploy.sh`.
 L'API revient au comportement du lot 18a (spool local seul).
 
+### 9.3 — The trial ledger's statements
+
+(New content, in English.) The API states each row of the trial ledger to the
+audit trail, and its last row at each start and every 12 hours, with what
+`verify()` answers (`api/app/backtest/statements.py`). quant-platform compares
+them and alerts with `qp-trial-ledger`; its runbook (§8, "Trial ledger") says
+what each finding means.
+
+| Question | Command |
+|---|---|
+| Does the ledger verify, was a head stated? | `dc logs app \| grep "trial ledger:"` — nothing = all well; otherwise the first bad row, or why no head was sent |
+| How far are the statements safe? | `dc exec app cat /app/data/backtest/trial_ledger.stated.json` |
+| Send rows again (`missing_event`, `run_cites_unknown_row`, not in the spool) | `dc exec app python -m api.app.backtest.resend 41 43-45` |
+
+`resend` reads the hashes from the ledger, computes none, and leaves the events
+in the spool, which the running API sends within about 30 seconds. After a
+**restore of the data volume**, change nothing: the next start states the last
+row as it is, and a restore that lost rows is reported.
+
 ---
 
 ## Opérations courantes
@@ -529,49 +554,80 @@ Depuis `~/quant-modeling-prod`. `dc` = `docker compose -f docker-compose.prod.ym
 
 ---
 
-## GPU script kernels: the cache on the data volume
+## GPU script kernels: compiled with the image, cached on the data volume
 
 (New content, in English as the repository's convention now asks.)
 
 The GPU prices a script with a kernel compiled at run time (about three
 seconds each, and a pricing with greeks needs two: the price's and the
-adjoint's). Compiled kernels are kept in `/app/data/kernels`
-(`QM_KERNEL_CACHE_DIR`, on the `qm_data` volume): a restart or a deployment
-reads them back. A kernel depends on the product's shape, the model and the
-market's layout: the forward curve and its number of pillars (WP 32), which
-changes with each day's option chain. So the warm-up (issue #403) works from
-the Pricing page's own requests, `api/app/page_requests.json` (every product
-at its defaults under each model the page offers; the front-end test
-`web/src/features/pricing/pageRequests.test.ts` writes it from the page's
-request builder and fails when it is out of date):
+adjoint's). A kernel depends on the product's shape, the model and the
+library's build only: the product's terms, its dates and the market's
+numbers -- the forward curve's number of pillars included since issue #560
+-- are data. So the known set is compiled once, **on the CPU, while the
+image builds** (issue #560):
 
-1. **Before the swap**: `scripts/deploy.sh` runs
-   `python -m api.app.kernel_warmup --page` in the new image while the old
-   container keeps serving (only when a container is running another image:
-   not on boot). It prices those requests on the default ticker's market and
-   prints `page shapes: N of M ready (K compiled), F failed, S s`. With the
-   kernels already on disk this takes a few minutes; after a change of the
-   embedded kernel, up to the 40 min timeout (`QM_PREWARM_TIMEOUT`).
-   `QM_PREWARM=0` in the environment of `deploy.sh` skips it.
-2. **At start** (`QM_KERNEL_WARMUP=1`): the page's requests again (default
-   ticker first, then the default model on every ticker with an option
-   chain), then the kernels a new image made stale, then the synthetic
-   seeds (typed inputs, the classic catalogue). Logs
-   `kernel warm-up, at start: ... page shapes ready ...` and
-   `kernel warm-up: ... rebuilt ..., ... seeds priced ...`.
-3. **Every 30 minutes** it looks for a ticker's new snapshot (data-ingest
-   adds one after the close) and prices that ticker's page requests again,
-   logged as `kernel warm-up, new snapshot of ...`.
+1. **Image build** (`web/Dockerfile.prod`, stage `kernel-builder`):
+   `python -m api.app.kernel_warmup --compile --arch 70 --out /app/kernels`
+   compiles every library product (`api/app/product_library/*.qms`, the
+   products of `api/app/page_requests.json`) under each model the Pricing
+   page offers and each run the page makes of it, on synthetic inputs with a
+   forward curve, in a compile-only process (`QM_KERNEL_COMPILE_ONLY=70`):
+   NVRTC and nvJitLink for sm_70, no GPU, no driver, nothing launched. It
+   prints `known set for sm_70: N runs, ... K kernels in /app/kernels, S s`
+   and the runs that failed (those then compile live). A BuildKit cache
+   mount keeps the previous build's kernels, so only the kernels a change
+   touched compile again. `QM_KERNEL_COMPILE_JOBS` (build arg, default 4)
+   bounds the parallel compilations.
+2. **Runtime**: the image's kernels are in `/app/kernels`
+   (`QM_KERNEL_BAKED_DIR`, read-only). A kernel the cache on the data volume
+   (`/app/data/kernels`, `QM_KERNEL_CACHE_DIR`) lacks is read there before it
+   is compiled, and copied into the cache.
+3. **At start** (`QM_KERNEL_WARMUP=1`): the kernels the cache holds from an
+   older build (the scripts users wrote) are compiled again from the source
+   stored with them, on the CPU, each read from `/app/kernels` when the image
+   has it, last used first. One that nobody used for 14 days
+   (`MAX_AGE_DAYS`) is removed instead, and a rebuilt one keeps its date of
+   last use (issue #786: on 2026-12-19 the cache held 3,645 kernels against
+   the image's 371, and compiling them all again held one of the container's
+   two cores for hours). Nothing is priced and no GPU memory is taken. Logs
+   `kernel warm-up: N stale kernels rebuilt (...), the image's kernels in
+   /app/kernels, S s`.
 
-A library product's numbers are its terms, read as data by its kernel, so
-one kernel serves every term sheet. Nothing depends on the warm-up: a missing
-kernel is compiled by the request that needs it.
+4. **Before the swap**: `scripts/deploy.sh` runs
+   `python -m api.app.kernel_warmup --compile --page` in the new image
+   while the old container keeps serving (only on a swap, `QM_PREWARM=0`
+   skips it, `QM_PREWARM_TIMEOUT` bounds it, 20 min by default). It sends
+   the Pricing page's own requests (`api/app/page_requests.json`) through
+   the pricing service on the default ticker's real market, in a
+   compile-only process: every kernel they read and the image lacks is
+   compiled on the CPU into the cache, nothing is launched, no GPU memory is
+   taken (a run whose kernel is ready is priced again on the CPU on 256
+   paths, so that the request's next runs are reached too). This covers what
+   the image's synthetic inputs cannot: the service's rewriting of a request
+   on the market (a product's signed parts, a smoothed price run, a term at
+   0 folded into the script). Measured 2026-12-14: the image's set alone
+   left 26 of the page's 219 requests to compile live, 3 to 5 s each on a
+   visitor's first pricing; after this pass, none. It prints
+   `page requests for sm_70: N priced, K runs reached their kernel, F
+   failed, S s`.
 
-- The directory can be deleted at any time (`rm -rf` inside the volume): the
-  next start refills it in the background (about 6 minutes from empty on the
-  V100s: some 190 kernels; a minute when they are all on disk).
-- `QM_KERNEL_CACHE=0` turns the disk cache off; `QM_KERNEL_WARMUP=0` the
-  warm-up.
+Nothing prices on the GPUs for the warm-up any more, and the API no longer
+prices the page's requests at start nor when a ticker's snapshot changes:
+the deployment's GPU warm-up held up to `QM_GPU_POOL_RETAIN_MB` per card for
+its own process (11.8 GB of the 32 GB after the reboot of 2026-12-11).
+Scripts a user writes, and kernels neither pass covers (the
+`QM_OPTION_DATA=legacy` rollback's flat carry, for instance), are compiled
+by the request that needs them, a few seconds each.
+
+- The cache directory can be deleted at any time (`rm -rf` inside the
+  volume): the image's kernels are read again from `/app/kernels`.
+- `QM_KERNEL_CACHE=0` turns the disk cache off (the image's kernels are then
+  not read either); `QM_KERNEL_WARMUP=0` the start-up rebuild.
+- To compile the known set by hand (on the server, outside Docker):
+  `QM_KERNEL_CACHE_DIR=/tmp/kernels python -m api.app.kernel_warmup --compile`,
+  with a CUDA build of the module and the GPUs visible: nvJitLink loads the
+  driver when one is installed and fails under `CUDA_VISIBLE_DEVICES=`
+  (every run then reports it needs no kernel). Nothing is launched.
 
 ## Scripting assistant: the Anthropic API key
 
@@ -602,7 +658,14 @@ the `llama-bridge` socket.
 ## Pricing slots: concurrency, 429 and 408
 
 The API is one uvicorn process in a container of 2 CPUs and 2 GB, so the
-pricing routes take a slot before they compute (issue #347):
+pricing routes take a slot before they compute (issue #347). Since #358 the
+other heavy routes take one from the same pool (`api/app/compute_slots.py`):
+xVA, path simulation and its calibrations, the local-vol surfaces, and the
+portfolio's valuation, history, stress test and booking quotes. They get
+120 s of computing (the front end's long timeout) instead of 20 s, and stop
+at their own checks (between days of a history, between revaluations of a
+stress test, before the xVA engine runs). Backtests and VaR keep their task
+queue (`api/app/tasks.py`).
 
 - `QM_PRICING_SLOTS` (default 3) pricings compute at once. Another waits for
   a slot up to `QM_PRICING_SLOT_WAIT_S` (default 10 s), then gets a **429**
@@ -650,6 +713,7 @@ size their launches smaller and run slower, but they do not fail. A pause of
 | Boucle de redirection HTTPS | Mode SSL/TLS Cloudflare sur *Flexible* → passer à **Full (strict)**. |
 | Page blanche / JS non exécuté | **Rocket Loader** encore activé → Off. Vider le cache Cloudflare (Caching → Purge Everything). |
 | Violations CSP dans la console | Une ressource externe s'est glissée dans le build. La CSP interdit toute origine tierce — c'est voulu (blueprint WP 14 §3). |
+| CSP violation on an inline script that calls `/cdn-cgi/challenge-platform/` | Cloudflare's JavaScript detections (Bot Fight Mode). The CSP carries a per-response `'nonce-$request_id'` that Cloudflare copies onto the scripts it injects (#511, `web/nginx-security-headers.conf`); check that the response's CSP header still has the nonce and that the page is not cached (`index.html` is `no-store`). Never add `'unsafe-inline'`. |
 | `cloudflared` refuse de démarrer | `CLOUDFLARE_TUNNEL_TOKEN` absent/mauvais dans `.env`. Recopie le jeton depuis la page du tunnel (§3.1). |
 | `https://…` → erreur 1016 / DNS | l'hôte public n'est pas ajouté dans le tunnel (§3.3), ou le DNS de l'ancien site n'a pas été écrasé. |
 | Market en erreur, le reste OK | `data-ingest-postgres` down ou pas sur le réseau `dataplatform`. |

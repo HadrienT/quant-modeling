@@ -20,9 +20,13 @@
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "support/bond_yield_oracle.hpp"
+
+#include <Eigen/Dense>
 
 #include <cmath>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace quantModeling;
@@ -58,10 +62,93 @@ TEST(ShortRateModels, CIRConstruction)
     EXPECT_TRUE(m.feller_satisfied());
 }
 
-TEST(ShortRateModels, CIRFellerViolation)
+TEST(ShortRateModels, CIRBelowFellerIsAcceptedByTheMonteCarloToo)
 {
-    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0
-    EXPECT_THROW(CIRModel(0.5, 0.05, 1.0, 0.04), InvalidInput);
+    // sigma^2 = 1.0, 2ab = 2*0.5*0.05 = 0.05 < 1.0: a valid CIR (#544), which
+    // the short-rate Monte Carlo now steps exactly (#605) instead of refusing.
+    auto m = std::make_shared<CIRModel>(0.5, 0.05, 1.0, 0.04);
+    EXPECT_FALSE(m->feller_satisfied());
+    EXPECT_NO_THROW(ShortRateSimModel{m});
+    EXPECT_NO_THROW(ShortRateSimModel{std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04)});
+}
+
+namespace
+{
+    /// Probabilists' Gauss-Hermite nodes and weights (summing to 1), Golub-Welsch.
+    void gauss_hermite_nodes(int m, std::vector<double> &x, std::vector<double> &w)
+    {
+        Eigen::MatrixXd J = Eigen::MatrixXd::Zero(m, m);
+        for (int k = 1; k < m; ++k)
+            J(k, k - 1) = J(k - 1, k) = std::sqrt(static_cast<double>(k));
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(J);
+        x.resize(m);
+        w.resize(m);
+        for (int k = 0; k < m; ++k)
+        {
+            x[k] = es.eigenvalues()(k);
+            w[k] = es.eigenvectors()(0, k) * es.eigenvectors()(0, k);
+        }
+    }
+} // namespace
+
+// #605: the exact CIR step and its conditional discount. Averaged over the
+// step's end by Gauss-Hermite in the gaussian that draws it, the transition
+// has the CIR mean and the conditional discount gives back the bond
+// P(s, s + dt | r_s): E[E[exp(-int r) | r_s, r_t] | r_s] = P. From one-day
+// steps (terms of order r / (sigma^2 dt) ~ 1e6, which the differences must
+// not cancel) to five years, with Feller's condition and without (index
+// 2ab/sigma^2 - 1 = -0.9 and -0.6), and from r_s = 0.
+TEST(CIRExactStep, ConditionalDiscountAveragesToTheBondAndTheStepToTheMean)
+{
+    struct Case
+    {
+        Real a, b, sigma, r;
+    };
+    const Case cases[] = {{0.5, 0.05, 0.01, 0.04}, {0.1, 0.1, 0.1, 0.05}, {0.5, 0.05, 0.3, 0.04}, {0.1, 0.02, 0.1, 0.03}, {0.5, 0.05, 0.1, 0.0}, {2.0, 0.03, 0.2, 0.15}};
+    std::vector<double> z, w;
+    gauss_hermite_nodes(160, z, w);
+    for (const Case &c : cases)
+    {
+        const CIRModel m(c.a, c.b, c.sigma, c.r);
+        // Measured (2026-12-13): 1e-15 to 9e-14 on the discount with Feller;
+        // below it the quadrature, not the code, limits: r_t(z) has an
+        // algebraic tail at 0 that Gauss-Hermite resolves to 1.8e-10.
+        const bool smooth = m.feller_satisfied();
+        for (const Time dt : {1.0 / 252.0, 1.0 / 12.0, 0.25, 1.0, 5.0})
+        {
+            Real disc = 0.0, mean = 0.0;
+            for (std::size_t i = 0; i < z.size(); ++i)
+            {
+                const Real rt = m.exact_step(c.r, dt, z[i]);
+                ASSERT_TRUE(rt >= 0.0 && std::isfinite(rt));
+                const Real ld = m.log_conditional_discount(c.r, rt, dt);
+                ASSERT_TRUE(std::isfinite(ld)) << c.sigma << " " << dt << " " << z[i];
+                disc += w[i] * std::exp(ld);
+                mean += w[i] * rt;
+            }
+            const Real P = m.zcb_price(0.0, dt, c.r);
+            const Real want_mean = c.b + (c.r - c.b) * std::exp(-c.a * dt);
+            EXPECT_NEAR(disc, P, (smooth ? 2e-13 : 5e-10) * P) << c.a << " " << c.sigma << " r=" << c.r << " dt=" << dt;
+            EXPECT_NEAR(mean, want_mean, (smooth ? 1e-14 : 1e-9) * want_mean + 1e-17) // + rounding at r = 0
+                << c.a << " " << c.sigma << " r=" << c.r << " dt=" << dt;
+        }
+    }
+}
+
+// Over a short step the conditional discount tends to the trapezoid,
+// -(r_s + r_t) dt / 2, with an O(dt^2) correction; and it is symmetric in
+// its two ends (the bridge is reversible given both).
+TEST(CIRExactStep, ConditionalDiscountTendsToTheTrapezoidAndIsSymmetric)
+{
+    const CIRModel m(0.5, 0.05, 0.1, 0.04);
+    for (const Real dt : {1e-2, 1e-3, 1e-4})
+    {
+        const Real rs = 0.04, rt = 0.043;
+        const Real ld = m.log_conditional_discount(rs, rt, dt);
+        EXPECT_NEAR(ld, -0.5 * (rs + rt) * dt, 2.0 * dt * dt) << dt;
+        EXPECT_EQ(m.log_conditional_discount(rt, rs, dt), ld) << dt;
+    }
+    EXPECT_EQ(m.log_conditional_discount(0.04, 0.05, 0.0), 0.0);
 }
 
 TEST(ShortRateModels, CIRNegativeR0)
@@ -333,6 +420,133 @@ TEST(ShortRateAnalyticEngine, VasicekZCB)
     EXPECT_NEAR(*res.bond_analytics.macaulay_duration, 5.0, 1e-12);
 }
 
+// Durations, convexity and DV01 (#822, #831): at the bond's own yield, the one
+// that gives the model's price back, not at the short rate of today. Each flow
+// is priced by the model as a zero coupon of its own.
+TEST(ShortRateAnalyticEngine, BondAnalyticsAreAtTheBondsOwnYield)
+{
+    const std::shared_ptr<const IShortRateModel> models[] = {
+        std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03), std::make_shared<CIRModel>(0.5, 0.05, 0.05, 0.04),
+        std::make_shared<HullWhiteModel>(0.1, 0.01, 0.0, 0.004), std::make_shared<VasicekModel>(0.2, 0.005, 0.01, -0.01)};
+    for (const auto &model : models)
+        for (const Real T : {0.25, 0.5, 2.4, 5.0, 30.0})
+            for (const int f : {1, 2, 4})
+                for (const Real c : {0.0, 0.06, -0.01})
+                    for (const Real notional : {100.0, -100.0})
+                    {
+                        PricingContext ctx{MarketView{}, PricingSettings{}, model};
+                        ShortRateAnalyticEngine engine(ctx);
+                        const auto flows = bond_yield_oracle::payments(T, c, f, notional);
+                        const long double pv = bond_yield_oracle::price_on(flows, [&](Real t)
+                                                                           { return price(ZeroCouponBond(t, 1.0), engine).npv; });
+                        const auto check = [&](const PricingResult &res, const char *kind)
+                        {
+                            const std::string what = std::string(kind) + " " + model->model_name() + " T=" + std::to_string(T) +
+                                                     " f=" + std::to_string(f) + " c=" + std::to_string(c);
+                            const BondAnalytics &a = res.bond_analytics;
+                            ASSERT_TRUE(a.macaulay_duration && a.modified_duration && a.convexity && a.dv01) << what;
+                            EXPECT_NEAR(res.npv / static_cast<Real>(pv), 1.0, 1e-14) << what;
+                            // the weighted times at the oracle's yield: rounding only, 3e-15 at most as measured
+                            const auto w = bond_yield_oracle::weighted_times(flows, f, pv);
+                            EXPECT_NEAR(*a.macaulay_duration / w.macaulay, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.modified_duration / w.modified, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.convexity / w.convexity, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.dv01 / w.dv01, 1.0, 1e-14) << what;
+                            EXPECT_NEAR(*a.dv01 / (*a.modified_duration * static_cast<Real>(pv) * 1e-4), 1.0, 1e-14) << what;
+                            // five-point differences of the price in that yield: 3e-10 of truncation, a third on the convexity
+                            const auto d = bond_yield_oracle::numbers(flows, f, pv);
+                            EXPECT_NEAR(*a.macaulay_duration / d.macaulay, 1.0, 5e-10) << what;
+                            EXPECT_NEAR(*a.modified_duration / d.modified, 1.0, 5e-10) << what;
+                            EXPECT_NEAR(*a.convexity / d.convexity, 1.0, 2e-10) << what;
+                            EXPECT_NEAR(*a.dv01 / d.dv01, 1.0, 5e-10) << what;
+                        };
+                        check(price(FixedRateBond(c, T, f, notional), engine), "fixed");
+                        if (c == 0.0 && f == 1)
+                            check(price(ZeroCouponBond(T, notional), engine), "zero coupon");
+                    }
+}
+
+// A short rate that starts at its mean and does not move is a flat rate: the
+// numbers of the flat-rate engine. The volatility has to be positive; at 1e-9
+// its weight in ln P, sigma^2 T^3 / 6 at most, is under 5e-15 at 30 years, and
+// what is measured is 1.1e-15. (CIR's closed form multiplies 2ab / sigma^2 by a
+// difference, so it has no such limit in double precision.)
+TEST(ShortRateAnalyticEngine, WithoutVolatilityAFlatRateGivesTheFlatEnginesNumbers)
+{
+    for (const Real r : {-0.01, 0.0, 0.05, 0.12})
+        for (const char *type : {"vasicek", "hull_white"})
+            for (const Real T : {0.25, 2.0, 30.0})
+                for (const int f : {0, 1, 2, 4}) // 0: the zero coupon
+                {
+                    const std::string what = std::string(type) + " r=" + std::to_string(r) + " T=" + std::to_string(T) +
+                                             " f=" + std::to_string(f);
+                    const BondAnalytics moving =
+                        f == 0 ? price_zcb_short_rate({type, 0.1, r, 1e-9, r, T, 100.0}).bond_analytics
+                               : price_fixed_bond_short_rate({type, 0.1, r, 1e-9, r, T, 0.04, f, 100.0}).bond_analytics;
+                    const PricingInput input = f == 0 ? PricingInput{ZeroCouponBondInput{T, r, 100.0, {}, {}}}
+                                                      : PricingInput{FixedRateBondInput{T, r, 0.04, f, 100.0, {}, {}}};
+                    const BondAnalytics flat =
+                        default_registry()
+                            .price({f == 0 ? InstrumentKind::ZeroCouponBond : InstrumentKind::FixedRateBond,
+                                    ModelKind::FlatRate, EngineKind::Analytic, input})
+                            .bond_analytics;
+                    EXPECT_NEAR(*moving.macaulay_duration / *flat.macaulay_duration, 1.0, 1e-14) << what;
+                    EXPECT_NEAR(*moving.modified_duration / *flat.modified_duration, 1.0, 1e-14) << what;
+                    EXPECT_NEAR(*moving.convexity / *flat.convexity, 1.0, 1e-14) << what;
+                    EXPECT_NEAR(*moving.dv01 / *flat.dv01, 1.0, 1e-14) << what;
+                }
+}
+
+// Coupons so negative that the bond is worth less than nothing: two yields give
+// that price back, or none, so there is no duration to report (#831). The price
+// is right all the same: it is returned, and the diagnostics say what is missing.
+TEST(ShortRateAnalyticEngine, ABondWithoutOneYieldKeepsItsPrice)
+{
+    const std::shared_ptr<const IShortRateModel> models[] = {
+        std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03), std::make_shared<CIRModel>(0.5, 0.05, 0.05, 0.04),
+        std::make_shared<HullWhiteModel>(0.5, 0.01, 0.03, 0.025)};
+    for (const auto &model : models)
+        for (const Real notional : {100.0, -100.0})
+            for (const FixedRateBond &bond : {FixedRateBond(-0.02, 30.0, 2, notional), FixedRateBond(-0.4, 5.0, 1, notional)})
+            {
+                PricingContext ctx{MarketView{}, PricingSettings{}, model};
+                ShortRateAnalyticEngine engine(ctx);
+                const PricingResult res = price(bond, engine);
+                const auto flows = bond_yield_oracle::payments(bond.maturity, bond.coupon_rate, bond.coupon_frequency, notional);
+                const Real pv = static_cast<Real>(bond_yield_oracle::price_on(flows, [&](Real t)
+                                                                              { return model->zcb_price(t); }));
+                ASSERT_LT(pv / notional, 0.0);
+                EXPECT_NEAR(res.npv / pv, 1.0, 1e-13) << model->model_name() << " " << bond.maturity;
+                const BondAnalytics &a = res.bond_analytics;
+                EXPECT_FALSE(a.macaulay_duration || a.modified_duration || a.convexity || a.dv01);
+                EXPECT_NE(res.diagnostics.find("no duration, convexity or DV01"), std::string::npos) << res.diagnostics;
+                EXPECT_NE(res.diagnostics.find("change sign 2 times"), std::string::npos) << res.diagnostics;
+            }
+}
+
+TEST(ShortRateAnalyticEngine, BondContractEdges)
+{
+    PricingContext ctx{MarketView{}, PricingSettings{}, std::make_shared<VasicekModel>(0.5, 0.05, 0.01, 0.03)};
+    ShortRateAnalyticEngine engine(ctx);
+    // Not a contract: refused before anything is priced, as the flat engine does.
+    for (const int f : {0, -1})
+        try
+        {
+            price(FixedRateBond(0.04, 5.0, f, 100.0), engine);
+            ADD_FAILURE() << "priced with a frequency of " << f;
+        }
+        catch (const InvalidInput &e)
+        {
+            EXPECT_STREQ(e.what(), "ShortRateAnalyticEngine: FixedRateBond coupon frequency must be >= 1");
+        }
+    // No notional: the bond's durations, and no money.
+    const PricingResult none = price(FixedRateBond(0.04, 5.0, 2, 0.0), engine);
+    const PricingResult one = price(FixedRateBond(0.04, 5.0, 2, 1.0), engine);
+    EXPECT_EQ(none.npv, 0.0);
+    EXPECT_EQ(*none.bond_analytics.dv01, 0.0);
+    EXPECT_EQ(*none.bond_analytics.modified_duration, *one.bond_analytics.modified_duration);
+}
+
 TEST(ShortRateAnalyticEngine, CIRZCB)
 {
     auto model = std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04);
@@ -492,7 +706,8 @@ TEST(ShortRateScript, CIRZCBConvergence)
     auto model = std::make_shared<CIRModel>(0.5, 0.05, 0.01, 0.04);
     const auto res = short_rate_script(model, on(2) + "\n    pays 100\n");
     const Real analytic = 100.0 * model->zcb_price(2.0);
-    EXPECT_NEAR(res.npv(), analytic, 4.0 * res.std_error() + 1e-4 * analytic);
+    // Exact since #605: no discretisation slack.
+    EXPECT_NEAR(res.npv(), analytic, 4.0 * res.std_error());
 }
 
 // df() reads the model's closed-form bond P(t, S, r_t) at the event.
@@ -502,14 +717,6 @@ TEST(ShortRateScript, VasicekBondOptionConvergence)
     const auto res = short_rate_script(model, on(1) + "\n    pays 100 * max(df(" + on(5) + ") - 0.8, 0)\n", 1 << 18, 123);
     const Real analytic = 100.0 * model->bond_option_price(true, 0.8, 1.0, 5.0);
     EXPECT_NEAR(res.npv(), analytic, 4.0 * res.std_error() + 1e-3 * analytic);
-}
-
-TEST(ShortRateScript, CIRBondOptionThroughTheRoute)
-{
-    ShortRateBondOptionInput in{"cir", 0.5, 0.05, 0.01, 0.04, 1.0, 5.0, 0.8, true, 100.0, 50000, 42};
-    const PricingResult res = price_bond_option_short_rate_mc(in);
-    EXPECT_GE(res.npv, 0.0);
-    EXPECT_GT(res.mc_std_error, 0.0);
 }
 
 TEST(ShortRateScript, VasicekFixedBondConvergence)
@@ -629,31 +836,6 @@ TEST(ShortRateRegistry, VasicekZCBRegistered)
     EXPECT_NEAR(res.npv, 100.0 * m.zcb_price(5.0), 1e-10);
 }
 
-TEST(ShortRateRegistry, CIRBondOptionMCRegistered)
-{
-    const auto &reg = default_registry();
-
-    ShortRateBondOptionInput in;
-    in.model_type = "cir";
-    in.a = 0.5;
-    in.b = 0.05;
-    in.sigma = 0.01;
-    in.r0 = 0.04;
-    in.option_maturity = 1.0;
-    in.bond_maturity = 3.0;
-    in.strike = 0.9;
-    in.is_call = true;
-    in.notional = 100.0;
-    in.n_paths = 10000;
-    in.seed = 42;
-
-    PricingRequest req{InstrumentKind::BondOption, ModelKind::CIR,
-                       EngineKind::MonteCarlo, in};
-    auto res = reg.price(req);
-
-    EXPECT_GE(res.npv, 0.0);
-}
-
 TEST(ShortRateRegistry, CapFloorAnalyticRegistered)
 {
     const auto &reg = default_registry();
@@ -739,5 +921,99 @@ TEST(CIRZCB, MonotonicInMaturity)
         const Real P = m.zcb_price(T);
         EXPECT_LT(P, prev) << "ZCB price should decrease with maturity";
         prev = P;
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  CIR below the Feller condition (#544)
+// ─────────────────────────────────────────────────────────────────────────
+
+// a = 0.1, b = 0.02, sigma = 0.1: 2ab = 0.004 < sigma^2 = 0.01, so k =
+// 4ab / sigma^2 = 0.8 degrees of freedom. Zero-coupon bonds, bond options,
+// caplets and caps price analytically and match the same closed forms
+// evaluated in mpmath at 50 digits (2026-12-12; the Poisson mixture of
+// regularized gammas summed past its mode to 1e-70), at the same double
+// strikes. The bound is 1e-13 relative or 5e-16 absolute: an option is
+// P(S) Q1 - K P(T) Q2 with Q1, Q2 distribution functions of order 1, each
+// to ~eps, so a few eps on a notional of 1 is the formula's conditioning
+// (2.9e-16 measured on the 1.01 call at T = 1, 1.4e-16 on the 5 % caplet).
+TEST(CIRBelowFeller, ClosedFormsMatchAHighPrecisionReference)
+{
+    constexpr Real a = 0.1, b = 0.02, sigma = 0.1, r0 = 0.03;
+    const CIRModel m(a, b, sigma, r0);
+    ASSERT_FALSE(m.feller_satisfied());
+
+    const std::pair<Real, Real> zcb[] = {{0.5, 0.9852389636897954215},
+                                         {1.0, 0.97095970331536456458},
+                                         {5.0, 0.87344084251526359402},
+                                         {10.0, 0.78461994214890423881},
+                                         {30.0, 0.56953289849022843662}};
+    for (const auto &[T, want] : zcb)
+    {
+        ShortRateZCBInput in{"cir", a, b, sigma, r0, T};
+        EXPECT_NEAR(price_zcb_short_rate(in).npv, want, 4e-16) << "T=" << T;
+    }
+
+    struct Option
+    {
+        Real T, S, moneyness;
+        bool call;
+        Real value;
+    };
+    const Option options[] = {
+        {1, 2, 0.8, true, 0.18876965555811896536},
+        {1, 2, 0.8, false, 1.7052858512856704545e-15},
+        {1, 2, 1.0, true, 0.0057491634806377421202},
+        {1, 2, 1.0, false, 0.0057491634806377611518},
+        {1, 2, 1.01, true, 0.0017604934110553469621},
+        {1, 2, 1.01, false, 0.011198976188961149101},
+        {1, 5, 0.8, true, 0.1747096264213940984},
+        {1, 5, 0.8, false, 0.000021457918341352378916},
+        {1, 5, 1.0, true, 0.017922011510746953751},
+        {1, 5, 1.0, false, 0.017922011510746919729},
+        {1, 5, 1.01, true, 0.01346600883689677407},
+        {1, 5, 1.01, false, 0.022200417262049359478},
+        {5, 10, 0.8, true, 0.15970740364043818164},
+        {5, 10, 0.8, false, 0.0027834152106574025927},
+        {5, 10, 1.0, true, 0.029424459884804466636},
+        {5, 10, 1.0, false, 0.029424459884804528286},
+        {5, 10, 1.01, true, 0.024699570959251454278},
+        {5, 10, 1.01, false, 0.032545770380740557963},
+    };
+    for (const Option &o : options)
+    {
+        ShortRateBondOptionInput in{};
+        in.model_type = "cir";
+        in.a = a;
+        in.b = b;
+        in.sigma = sigma;
+        in.r0 = r0;
+        in.option_maturity = o.T;
+        in.bond_maturity = o.S;
+        in.strike = o.moneyness * m.zcb_price(o.S) / m.zcb_price(o.T);
+        in.is_call = o.call;
+        const Real got = price_bond_option_short_rate_analytic(in).npv;
+        EXPECT_NEAR(got, o.value, std::max(1e-13 * o.value, 5e-16))
+            << "T=" << o.T << " S=" << o.S << " m=" << o.moneyness << (o.call ? " call" : " put");
+    }
+
+    // A caplet on [1, 1.5] and a cap with semiannual caplets from 0.5 to 5.
+    const Real strikes[3] = {0.02, 0.03, 0.05};
+    const Real caplets[3] = {0.0053744381213699975399, 0.0028001773453101117838, 0.00057153019095257829804};
+    const Real caps[3] = {0.048561218123145552696, 0.029594676239742475074, 0.010609550254159904806};
+    for (int i = 0; i < 3; ++i)
+    {
+        ShortRateCapletInput c{"cir", a, b, sigma, r0, 1.0, 1.5, strikes[i]};
+        EXPECT_NEAR(price_caplet_short_rate_analytic(c).npv, caplets[i], std::max(1e-13 * caplets[i], 5e-16)) << strikes[i];
+        ShortRateCapFloorInput cf{};
+        cf.model_type = "cir";
+        cf.a = a;
+        cf.b = b;
+        cf.sigma = sigma;
+        cf.r0 = r0;
+        for (int j = 1; j <= 10; ++j)
+            cf.schedule.push_back(0.5 * j);
+        cf.strike = strikes[i];
+        EXPECT_NEAR(price_capfloor_short_rate_analytic(cf).npv, caps[i], std::max(1e-13 * caps[i], 5e-16)) << strikes[i];
     }
 }

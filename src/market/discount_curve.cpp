@@ -39,6 +39,13 @@ namespace quantModeling
                 return dfs_.back() * std::exp(-f * (t - times_.back()));
             }
         }
+        if (extrapolation_ == CurveExtrapolation::FlatZeroRate)
+        {
+            if (t <= times_.front())
+                return std::exp(std::log(dfs_.front()) * t / times_.front());
+            if (t >= times_.back())
+                return std::exp(std::log(dfs_.back()) * t / times_.back());
+        }
         if (t <= times_.front())
             return dfs_.front();
         if (t >= times_.back())
@@ -80,6 +87,19 @@ namespace quantModeling
                 const Real k = (t - times_[n - 1]) / (times_[n - 1] - times_[n - 2]);
                 weights.emplace_back(n - 1, 1.0 + k);
                 weights.emplace_back(n - 2, -k);
+                return;
+            }
+        }
+        if (extrapolation_ == CurveExtrapolation::FlatZeroRate)
+        {
+            if (t <= times_.front())
+            {
+                weights.emplace_back(0, t / times_.front());
+                return;
+            }
+            if (t >= times_.back())
+            {
+                weights.emplace_back(n - 1, t / times_.back());
                 return;
             }
         }

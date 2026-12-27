@@ -1,20 +1,19 @@
-"""Which model marks each derivative of a portfolio — the choice an equity
-derivatives desk makes — and the record of that choice shown on the
+"""Which model marks each script position of a portfolio -- the choice an
+equity derivatives desk makes -- and the record of that choice shown on the
 position.
 
-The market inputs (spot, time to expiry, rate curves, dividend) are set by
-portfolio_valuation._mark_derivative; this module adds the volatility and
-runs the model. Everything rests on the day's smile when one exists
-(vol_smile.py: the SVI surface fitted to the stored option chain) and says
-so when it does not:
+A script position (portfolio_scripts) reaches this module as a view whose
+market inputs (spot, time to expiry, rate curves, dividend) are set by
+portfolio_valuation; this module adds the volatility and runs the model.
+Everything rests on the day's smile when one exists (vol_smile.py: the SVI
+surface fitted to the stored option chain) and says so when it does not:
 
 | Product | With a smile | Without one |
 |---|---|---|
-| European, American vanilla | Black-Scholes at the smile's implied vol for that strike and maturity (closed form; CRR tree for early exercise) — a vanilla is marked, not modelled | same, at the realised-vol proxy |
+| European (its strike fixed on its first date) | Black-Scholes at the smile's implied vol for that strike and maturity -- a vanilla is marked, not modelled -- on the option market's forward F(T) and discount when the chain gives them (Black-76, as the Pricing page's closed forms, #687) | same, at the realised-vol proxy, on the trade's rate and dividend |
 | Digital | Black-Scholes at the strike's implied vol, minus vega × skew: the limit of a tight call spread on the smile, which a flat-vol digital misprices by the whole skew term | flat Black-Scholes |
-| Asian, barrier, lookback | Stochastic-local volatility — Heston fitted to the surface, times a leverage that makes it reprice every vanilla of it (stochastic_vol.py): the desk standard for barriers, whose price rests on the forward smile that local vol flattens — by Monte-Carlo on the product's script (Savine), past fixings replayed; Dupire local volatility where Heston cannot be fitted | same script, Black-Scholes at the realised-vol proxy |
-| Quanto | Black-Scholes with the quanto drift adjustment, asset vol from the smile, FX vol and asset/FX correlation estimated from history (no FX options stored) | same, asset vol proxied |
-| Future | cost of carry, no volatility | — |
+| Any other script (Americans, Asians, barriers, autocalls...) | Stochastic-local volatility -- Heston fitted to the surface, times a leverage that makes it reprice every vanilla of it (stochastic_vol.py): the desk standard for barriers, whose price rests on the forward smile that local vol flattens -- by Monte-Carlo on the product's script (Savine), past fixings replayed; Dupire local volatility where Heston cannot be fitted | same script, Black-Scholes at the realised-vol proxy |
+| Forward | cost of carry, no volatility | -- |
 
 Not used, and why: rough Bergomi exists in the C++ core but is not
 calibrated to stored data. Heston alone does not reprice the day's vanillas,
@@ -29,12 +28,13 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from datetime import date
-from functools import lru_cache
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import scripted_payoffs, stochastic_vol, valuation, vol_smile
+from . import stochastic_vol, vol_smile
+from . import fixings as fixings_of
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import DerivativeSpec
 
@@ -48,11 +48,25 @@ SCRIPT_PATHS = 20_000
 SCRIPT_SEED = 7
 #: Relative spot bump of the finite-difference delta and gamma.
 BUMP = 0.01
-SCRIPTED = frozenset(scripted_payoffs.BUILDERS)
 
 
 def _rate(params: dict) -> float:
     return float(params.get("rate", params.get("rate_domestic", 0.0)))
+
+
+def _smile(
+    spec: DerivativeSpec, params: dict, d: date, md: "MarketData"
+) -> Optional[vol_smile.Smile]:
+    """The underlying's smile valid on `d`, its forwards discounted at the
+    currency's one-year zero rate on the snapshot date (the trade's rate
+    when the curve has none), or None: no option chain stored."""
+    fallback = _rate(params)
+
+    def one_year(snap: date) -> float:
+        got = md.zero_rate(spec.currency, snap, 1.0)
+        return got[1] if got else fallback
+
+    return vol_smile.smile_for(spec.underlying, d, one_year)
 
 
 def _asset_vol(
@@ -62,17 +76,12 @@ def _asset_vol(
     A stress scenario (portfolio_risk.py) shifts it in parallel through the
     market it hands in (`vol_shift`, absolute, 0 for a mark)."""
     u = spec.underlying
-    fallback = _rate(params)
     shift = float(getattr(md, "vol_shift", 0.0))
 
     def moved(v: float) -> float:
         return max(v + shift, 0.01) if shift else v
 
-    def one_year(snap: date) -> float:
-        got = md.zero_rate(spec.currency, snap, 1.0)
-        return got[1] if got else fallback
-
-    smile = vol_smile.smile_for(u, d, one_year)
+    smile = _smile(spec, params, d, md)
     if smile is not None:
         s = moved(smile.implied_vol(K, T))
         src = f"SVI surface of the {u} option chain of {smile.snapshot}"
@@ -141,9 +150,57 @@ def _greeks(g) -> Dict[str, Optional[float]]:
     }
 
 
-def _catalog(product: str, params: dict):
-    req = valuation.PRODUCTS[product].request.model_validate(params)
-    return valuation.price(product, req).response
+def _on_curve(smile: Optional[vol_smile.Smile], spot: float):
+    """The smile's forward curve priced from `spot` (F / S held, as
+    Smile.curve_kwargs moves it), or None: legacy, or no smile."""
+    if smile is None or smile.curve is None:
+        return None
+    scale = spot / smile.spot
+    return replace(smile.curve, forwards=tuple(f * scale for f in smile.curve.forwards))
+
+
+def _catalog(product: str, params: dict, curve=None) -> SimpleNamespace:
+    """The closed form of a fixed-strike view (vanilla, cash-or-nothing
+    digital, forward): the term sheet's own analytic pricer
+    (`pricing_service._black_scholes`), the strike K in money. With the
+    market's forward curve (`_on_curve`), Black-76 on its F(T), discounted
+    at its DF(T) or at the trade's rate when the rate is typed, as the
+    Pricing page's closed forms read it (WP 32 F6, #687): the flat (r, q)
+    that reprice F(T) and DF(T) replace the trade's rate and dividend."""
+    from .pricing_service import _black_scholes, _on_the_curve
+
+    S, K = float(params["spot"]), float(params["strike"])
+    T, r, q = (
+        float(params["maturity"]),
+        float(params["rate"]),
+        float(params["dividend"]),
+    )
+    side = "call" if params.get("is_call", True) else "put"
+    if product == "future":
+        n = float(params.get("notional", 1.0))
+        if curve is not None and T > 0.0:
+            # the forward's (r, q) on the curve, as the page's equity
+            # forward reads them (#710); the vol does not enter
+            terms = {"strike": K / S, "notional": n}
+            r, q, _ = _on_the_curve("equity-forward", terms, S, r, 0.2, T, curve)
+        dq, dr = math.exp(-q * T), math.exp(-r * T)
+        greeks = dict(
+            delta=n * dq,
+            gamma=0.0,
+            vega=0.0,
+            rho=n * K * T * dr,
+            theta=n * (q * S * dq - r * K * dr),
+        )
+        return SimpleNamespace(
+            npv=n * (S * dq - K * dr), greeks=SimpleNamespace(**greeks)
+        )
+    slug = f"european-{side}" if product == "vanilla" else f"digital-{side}"
+    terms = {"strike": K / S, "payout": float(params.get("cash_amount", 1.0))}
+    sigma = float(params["vol"])
+    if curve is not None:
+        r, q, _ = _on_the_curve(slug, terms, S, r, sigma, T, curve)
+    npv, greeks, _ = _black_scholes(slug, terms, S, r, q, sigma, T)
+    return SimpleNamespace(npv=npv, greeks=SimpleNamespace(**greeks))
 
 
 # ── Vanillas ─────────────────────────────────────────────────────────────────
@@ -153,13 +210,9 @@ def _vanilla(spec, d, md, params, inputs) -> Mark:
     K, T = float(params["strike"]), float(params["maturity"])
     sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
     params["vol"] = sigma
-    american = spec.product == "american_vanilla"
-    resp = _catalog(spec.product, params)
-    engine = (
-        f"CRR binomial tree, {params.get('tree_steps', 100)} steps"
-        if american
-        else "Black-Scholes closed form"
-    )
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog(spec.product, params, curve)
+    engine = "Black-Scholes closed form"
     why = (
         "A vanilla is marked at its implied volatility: Black-Scholes is only the "
         "quoting convention, the vol is read at this strike and maturity on the "
@@ -181,16 +234,36 @@ def _vanilla(spec, d, md, params, inputs) -> Mark:
             ),
             engine,
             why,
-            _market_params(params, inputs) + [vparam],
+            _market_params(params, inputs) + [vparam] + _curve_params(smile, spec),
         ),
     )
+
+
+def _curve_params(smile: Optional[vol_smile.Smile], spec) -> List[ModelParam]:
+    """What a mark on the market's forward curve read in place of the
+    trade's rate and dividend (#679, #687)."""
+    if smile is None or smile.curve is None:
+        return []
+    c = smile.curve
+    return [
+        ModelParam(
+            "forward curve",
+            text=f"{c.n_expiries} expiries to {c.times[-1]:.2f}y",
+            status="observed",
+            source=(
+                f"forwards of the {spec.underlying} option chain of {smile.snapshot}, "
+                "moved with the spot: the dividend yield is not read"
+            ),
+        )
+    ]
 
 
 def _digital(spec, d, md, params, inputs) -> Mark:
     K, T = float(params["strike"]), float(params["maturity"])
     sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
     params["vol"] = sigma
-    resp = _catalog("digital", params)
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog("digital", params, curve)
     value = float(resp.npv)
     extra: List[ModelParam] = []
     if smile is not None:
@@ -210,9 +283,7 @@ def _digital(spec, d, md, params, inputs) -> Mark:
                 "is_call",
             )
         }
-        vega = float(
-            _catalog("vanilla", {**vanilla, "engine": "analytic"}).greeks.vega or 0.0
-        )
+        vega = float(_catalog("vanilla", vanilla, curve).greeks.vega or 0.0)
         cash = params.get("payoff_type", "cash-or-nothing") == "cash-or-nothing"
         scale = float(params.get("cash_amount", 1.0)) if cash else K
         sign = -1.0 if params.get("is_call", True) else 1.0
@@ -244,84 +315,30 @@ def _digital(spec, d, md, params, inputs) -> Mark:
             ),
             "closed form",
             why,
-            _market_params(params, inputs) + [vparam] + extra,
-        ),
-    )
-
-
-def _quanto(spec, d, md, params, inputs) -> Mark:
-    K, T = float(params["strike"]), float(params["maturity"])
-    sigma, vparam, vinput, smile = _asset_vol(spec, params, d, md, K, T)
-    params["vol"] = sigma
-    u = spec.underlying
-    u_ccy = md.currency(u) if u else spec.currency
-    extra = []
-    fxv = md.fx_realised_vol(u_ccy, spec.currency, d)
-    if fxv is not None:
-        params["fx_vol"] = fxv[1]
-        extra.append(
-            ModelParam(
-                "FX vol",
-                fxv[1],
-                status="proxied",
-                source=f"{u_ccy}{spec.currency} ECB rates, realised over 63 business days to {fxv[0]}: no FX options stored",
-            )
-        )
-    else:
-        extra.append(
-            ModelParam(
-                "FX vol",
-                float(params.get("fx_vol", 0.0)),
-                status="default",
-                source="typed with the trade",
-            )
-        )
-    rho = md.asset_fx_correlation(u, u_ccy, spec.currency, d) if u else None
-    if rho is not None:
-        params["correlation"] = rho[1]
-        extra.append(
-            ModelParam(
-                "asset/FX correlation",
-                rho[1],
-                status="proxied",
-                source=f"daily log returns over the year to {rho[0]}",
-            )
-        )
-    else:
-        extra.append(
-            ModelParam(
-                "asset/FX correlation",
-                float(params.get("correlation", 0.0)),
-                status="default",
-                source="typed with the trade",
-            )
-        )
-    extra.append(
-        ModelParam(
-            "fixed conversion rate",
-            float(params.get("fx_rate", 1.0)),
-            status="contract",
-        )
-    )
-    resp = _catalog("quanto", {**params, "engine": "analytic"})
-    return Mark(
-        float(resp.npv),
-        spec.currency,
-        inputs + [vinput],
-        _greeks(resp.greeks),
-        model=ModelInfo(
-            "Black-Scholes with quanto drift adjustment",
-            "closed form",
-            "A quanto pays a foreign asset's return at a fixed rate: its drift carries "
-            "−ρ·σ_S·σ_X. The asset vol is read on the smile where one is stored; "
-            "FX vol and correlation are historical estimates (no FX options stored).",
-            _market_params(params, inputs) + [vparam] + extra,
+            _market_params(params, inputs)
+            + [vparam]
+            + extra
+            + _curve_params(smile, spec),
         ),
     )
 
 
 def _future(spec, d, md, params, inputs) -> Mark:
-    resp = _catalog("future", params)
+    # On the option market's forward curve when the underlying has a chain,
+    # as the Pricing page's equity forward (WP 32 F6, #710): F(T) is the
+    # curve's, discounted at the trade's rate.
+    smile = _smile(spec, params, d, md) if spec.underlying else None
+    curve = _on_curve(smile, float(params["spot"]))
+    resp = _catalog("future", params, curve)
+    why = (
+        "A future has no optionality: its value is the discounted forward "
+        "minus the strike, F(T) read on the day's option-implied forward "
+        "curve; no volatility enters."
+        if curve is not None
+        else "A future has no optionality: F = S·e^{(r−q)T}, no volatility "
+        "enters. No option chain is stored for this underlying on this date, "
+        "so the forward is carried at the stored dividend yield."
+    )
     return Mark(
         float(resp.npv),
         spec.currency,
@@ -330,32 +347,13 @@ def _future(spec, d, md, params, inputs) -> Mark:
         model=ModelInfo(
             "Cost of carry",
             "closed form",
-            "A future has no optionality: F = S·e^{(r−q)T}, no volatility enters.",
-            _market_params(params, inputs),
+            why,
+            _market_params(params, inputs) + _curve_params(smile, spec),
         ),
     )
 
 
 # ── Path-dependent products: scripts ─────────────────────────────────────────
-
-
-@lru_cache(maxsize=256)
-def _terms(product: str, frozen: tuple, start: date, expiry: date, ccy: str):
-    return scripted_payoffs.terms(product, dict(frozen), start, expiry, ccy)
-
-
-def _frozen(params: dict) -> tuple:
-    keep = (
-        "strike",
-        "is_call",
-        "average_type",
-        "style",
-        "extremum",
-        "barrier_level",
-        "barrier_kind",
-        "rebate",
-    )
-    return tuple(sorted((k, params[k]) for k in keep if k in params))
 
 
 def _slv_params(sv: "stochastic_vol.StochasticVol", smile) -> List[ModelParam]:
@@ -384,10 +382,10 @@ def _slv_params(sv: "stochastic_vol.StochasticVol", smile) -> List[ModelParam]:
             text=f"{sv.leverage_min:.2f} to {sv.leverage_max:.2f}",
             status="calibrated",
             source=(
-                f"particle method, {sv.n_particles:,} particles; "
-                f"{sv.leverage_clamped_share:.1%} of the grid and "
-                f"{sv.leverage_clamped_mass:.2%} of the particles at its floor or "
-                "cap, where the surface is not matched"
+                f"forward Fokker-Planck PDE, {sv.leverage_steps_per_year} steps "
+                f"a year; {sv.leverage_clamped_share:.1%} of the grid and "
+                f"{sv.leverage_clamped_mass:.2%} of the probability mass at its "
+                "floor or cap, where the surface is not matched"
             ),
         ),
     ]
@@ -404,33 +402,17 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             note="a path-dependent product needs its underlying and its start date",
         )
     start = date.fromisoformat(str(start_raw))
-    position = spec.product == "script"  # a script position (portfolio_scripts)
-    if position:
-        from . import portfolio_scripts
+    from . import portfolio_scripts
 
-        script = str(params["script"])
-        dates = portfolio_scripts.event_dates(script, start)
-    else:
-        t = _terms(spec.product, _frozen(params), start, spec.expiry, spec.currency)
-        script, dates = t.script, t.dates
-    closes = md.closes_from(u, start)
-    fixings: Dict[str, List[float]] = {}
-    done: List[Tuple[date, float]] = []
-    stale = 0
-    for fd in dates:
-        if fd > d:
-            break
-        got = closes.at(fd)
-        if got is None:
-            return Mark(
-                None,
-                spec.currency,
-                inputs,
-                note=f"no stored close for {u} on or before the fixing of {fd}",
-            )
-        stale += got[0] != fd
-        fixings[fd.isoformat()] = [float(got[1])]
-        done.append((fd, float(got[1])))
+    script = str(params["script"])
+    dates = portfolio_scripts.event_dates(script, start)
+    # The past events on the stored closes: the rule the Pricing page
+    # follows too (fixings.py, WP 36).
+    try:
+        past = fixings_of.from_closes(dates, d, md.closes_from(u, start), u)
+    except fixings_of.MissingFixing as exc:
+        return Mark(None, spec.currency, inputs, note=str(exc))
+    fixings, done, stale = past.fixings, past.done, past.stale
     S, r, q = float(params["spot"]), float(params["rate"]), float(params["dividend"])
     K = float(params.get("strike", S))
     T = max((spec.expiry - d).days / 365.25, 1e-6)
@@ -438,7 +420,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
     sv, sv_failure = None, ""
     if smile is not None:
         try:
-            sv = stochastic_vol.calibrate(smile.market())
+            sv = stochastic_vol.calibrate_slv(smile.market())
         except stochastic_vol.CalibrationUnavailable as exc:
             sv_failure = str(exc)
 
@@ -450,6 +432,12 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             historical_fixings=fixings,
             past_rights_unexercised=True,
         )
+        if smile is not None:
+            # The market's forward curve the leverage and the Dupire grid
+            # were built on, as on the Pricing page (WP 32 F5, #679): q is
+            # then not read, nor r when the curve has its own discounts.
+            # Empty under legacy.
+            common.update(smile.curve_kwargs(spot))
         if sv is not None:
             return qm.price_script(
                 script,
@@ -459,10 +447,9 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
                 0.0,
                 d.isoformat(),
                 model="slv",
-                K_grid=list(smile.K_grid),
-                T_grid=list(
-                    sv.leverage_T_grid
-                ),  # the leverage's own time grid (issue #227)
+                # the leverage's own grids (issues #227, #454)
+                K_grid=list(sv.leverage_K_grid),
+                T_grid=list(sv.leverage_T_grid),
                 # The step the leverage was calibrated on (#432).
                 steps_per_year=stochastic_vol.SLV_STEPS_PER_YEAR,
                 heston=sv.heston,
@@ -503,11 +490,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
     # Flows a seasoned product already paid stay in the mark, not compounded:
     # the ledger has no cash account (portfolio_scripts.py).
     paid = float(res.get("historical_payments", 0.0))
-    state = (
-        {"flows already paid": paid}
-        if position
-        else scripted_payoffs.path_state(spec.product, params, done)
-    )
+    state = {"flows already paid": paid}
     past = [
         ModelParam(
             k,
@@ -516,7 +499,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             source=f"{u} closes {start} → {min(d, spec.expiry)}",
         )
         for k, v in state.items()
-        if not (position and not v)
+        if v
     ]
     if stale:
         past.append(
@@ -533,11 +516,7 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             "observations",
             float(len(dates)),
             status="contract",
-            source=(
-                f"the dates of the {params.get('title', 'product')}'s script"
-                if position
-                else f"every {scripted_payoffs.CALENDARS.get(spec.currency, 'weekday')} business day, at the close"
-            ),
+            source=f"the dates of the {params.get('title', 'product')}'s script",
         ),
     ]
     mc = [
@@ -580,7 +559,9 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             value=None,
             text=f"{len(smile.K_grid)}×{len(smile.T_grid)} grid from the SVI fit",
         )
-    else:
+    # What the run read in place of the trade's rate and dividend (#679).
+    extra += _curve_params(smile, spec)
+    if smile is None:
         model = "Black-Scholes, flat volatility"
         why = (
             "No option chain is stored for this underlying on this date, so no smile to calibrate: "
@@ -610,11 +591,11 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
 
 
 Pricer = Callable[..., Mark]
+#: The views of a script position (portfolio_scripts) the desk prices by a
+#: closed form once its first date fixed its strike.
 POLICY: Dict[str, Pricer] = {
     "vanilla": _vanilla,
-    "american_vanilla": _vanilla,
     "digital": _digital,
-    "quanto": _quanto,
     "future": _future,
 }
 
@@ -627,12 +608,12 @@ def price(
     inputs: List[Input],
     today: date,
 ) -> Optional[Mark]:
-    """The desk model's mark, or None for a product this policy does not
-    cover (the caller then prices it with the catalog pricer as before)."""
-    if spec.product in SCRIPTED or spec.product == "script":
+    """The desk model's mark of a script position's view, or None for a
+    product this policy does not cover."""
+    if spec.product == "script":
         return _scripted(spec, d, md, params, inputs, today)
     pricer = POLICY.get(spec.product)
     return pricer(spec, d, md, params, inputs) if pricer else None
 
 
-__all__ = ["POLICY", "SCRIPTED", "SCRIPT_PATHS", "SCRIPT_SEED", "price"]
+__all__ = ["POLICY", "SCRIPT_PATHS", "SCRIPT_SEED", "price"]

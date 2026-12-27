@@ -16,7 +16,7 @@ product type; no instrument may read market data.
 |---|---|---|
 | C++ core | `include/quantModeling/`, `src/` | `core` (types, timegrid, results), `market`, `instruments`, `models`, `engines` (analytic / tree / pde / mc / xva: single-currency exposure engine, on CPU or on both V100s, and two-currency or rate-plus-equity on CPU), `pricers`, `risk` (xVA, WP 23: exposure metrics, netting and profiles per netting set, collateral, CVA / DVA / FVA / MVA / KVA integrals, regulatory capital in `risk/regulatory/`), `utils` (Sobol, Brownian bridge, control variates, greeks) |
 | Bindings | `bindings/python/` | pybind11 → `quantmodeling` wheel |
-| API | `api/app/` | FastAPI: `routers/` (pricing, market, credit, rates, xva, portfolio, backtest, auth, local-vol, assistant, admin, site), `credit.py` + `fundamentals.py` (spreads, hazard, Merton, 10-K / 10-Q statements), `xva/` (exposure, CVA / DVA of a netting set on market data, WP 23), `portfolio_counterparties.py` + `portfolio_rates.py` + `portfolio_xva.py` + `xva_equity.py` (counterparties and netting sets of a portfolio, daily marking of its swaps, swaptions, forwards and currency swaps, xVA of one of its netting sets, equity options included; WP 23 §14.16), `xva_fx.py` + `fx_option_market.py` (second currency of the netting set: EUR curve and Hull-White, EUR/USD vol from traded straddles, historical correlations), `swaption_market.py` (ATM normal vols from DTCC swaption trades, to fit Hull-White to the market), `local_vol/` (quote cleaning, IV surface, Dupire), `assistant/` (scripting LLM chat, see below), `audit/` (audit events to the `quant-platform` Kafka), `backtest/` (point-in-time reads, calls to the `quantbacktest` wheel, `backtest.run` event and its replay: no computation, see WP 24), `valuation.py` + `replay.py` (recording and replay of valuations), `xva_record.py` (audit event of an xVA and its replay), `site_pages.py` (pages hidden from visitors from the `/admin` panel, open to the accounts in `QM_ADMIN_USERS`; presentation only, the API routes stay open), `telemetry.py` (OpenTelemetry), JWT auth, cache |
+| API | `api/app/` | FastAPI: `routers/` (pricing, market, credit, rates, xva, portfolio, backtest, auth, local-vol, assistant, admin, site), `credit.py` + `fundamentals.py` (spreads, hazard, Merton, 10-K / 10-Q statements), `xva/` (exposure, CVA / DVA of a netting set on market data, WP 23), `portfolio_counterparties.py` + `portfolio_rates.py` + `portfolio_xva.py` + `xva_equity.py` (counterparties and netting sets of a portfolio, daily marking of its swaps, swaptions, forwards and currency swaps, xVA of one of its netting sets, equity options included; WP 23 §14.16), `xva_fx.py` + `fx_option_market.py` (second currency of the netting set: EUR curve and Hull-White, EUR/USD vol from traded straddles, historical correlations), `swaption_market.py` (ATM normal vols from DTCC swaption trades, to fit Hull-White to the market), `local_vol/` (quote cleaning, IV surface, Dupire), `assistant/` (scripting LLM chat and, in `assistant/strategy/`, the backtest strategy assistant, see below), `audit/` (audit events to the `quant-platform` Kafka), `backtest/` (point-in-time reads, calls to the `quantbacktest` wheel, `backtest.run` event and its replay, the append-only trial ledger of research families in SQLite on the data volume: no computation, see WP 24 § #623), `valuation.py` + `replay.py` (recording and replay of valuations), `xva_record.py` (audit event of an xVA and its replay), `site_pages.py` (pages hidden from visitors from the `/admin` panel, open to the accounts in `QM_ADMIN_USERS`; presentation only, the API routes stay open), `telemetry.py` (OpenTelemetry), JWT auth, cache |
 | Front end | `web/src/` | React 18 + Vite + TypeScript |
 | CLI | `main.cpp` | demo binary |
 
@@ -44,7 +44,7 @@ Market data comes only from **the Postgres database fed by `~/data-ingest`**. **
 to Yahoo Finance**, live or otherwise: data that is absent or too old there is an explicit
 error, and missing data is fixed in `data-ingest`. Yahoo IVs already stored in that
 database (`QM_OPTION_DATA=legacy`) are not a fallback: they remain the code's default for
-dev and tests, and production's rollback. Sources, `market_snapshot.py`, the
+dev and tests, and production's rollback; the surface defaults to production's eSSVI (#762). Sources, `market_snapshot.py`, the
 `QM_OPTION_DATA` and `QM_VOL_SURFACE` switches and the forward curve: the `market-data`
 skill. The `notebooks/` directory is a personal sandbox, out of scope.
 
@@ -55,21 +55,31 @@ Anthropic API; configuration, quota and status route: the `scripting-assistant` 
 prompt describes the scripting language: **when the language changes (new function, new
 syntax), update `assistant/prompt.py`**. `pytest` validates its examples against the parser.
 
+The **strategy assistant** of `/backtest` (`api/app/assistant/strategy/`, issue #622,
+WP 24 § #622) shares that client, quota and status: it turns a sentence into a
+quant-backtest strategy script, checked by `validate_strategy` and read back by
+`describe_strategy`. Its catalogue is read from the pinned wheel's
+`strategy_grammar()`; after a bump of `api/quantbacktest.pin`, `pytest` checks its
+examples against the new engine.
+
 ## Commands
 
 | | |
 |---|---|
 | `cmake --preset default && cmake --build build` | C++ build (Ninja, Release, tests ON). Links with `mold` when it is installed (it is on the server; `QM_USE_MOLD=OFF` forces GNU ld); the CI and the production image keep GNU ld. One ninja, the system's (`/usr/bin/ninja`, as in CI and Docker): two versions wipe each other's `.ninja_log` and the next build rebuilds everything (#439), so `dev_install.sh` removes pip's |
 | `ctest --test-dir build --output-on-failure -j16` | C++ tests, or `scripts/make.sh`, which chains all three. Each `TEST()` runs in its own process (`gtest_discover_tests`), so `-j` parallelizes with no shared state; 16 measured at ~1.7 GB above what already runs on the machine (`NPROC=n scripts/make.sh` to change) |
-| `cmake --preset asan` then `ctest --test-dir build-asan -j8` | sanitizers (address + UB), or `scripts/make_asan.sh`. ASan roughly triples memory per process; 8 measured at ~8.4 GB above the baseline, a more significant share of the margin than with the default preset (`NPROC=n scripts/make_asan.sh` to change) |
+| `cmake --preset asan` then `ctest --test-dir build-asan -j8` | sanitizers (address + UB, both fatal: a finding fails its test, #845), or `scripts/make_asan.sh`. ASan roughly triples memory per process; 8 measured at ~8.4 GB above the baseline, a more significant share of the margin than with the default preset (`NPROC=n scripts/make_asan.sh` to change) |
 | `cmake --preset release` | `-march=native` + google-benchmark benchmarks |
 | `cmake --preset cuda && cmake --build build-cuda` | CUDA backend (WP 19, both V100s) in `build-cuda/`; nvcc uses `g++-13` as host (CUDA 12.4 rejects gcc 14). `ctest --test-dir build-cuda -L gpu` for the GPU tests only (CI has no GPU and does not build them). The benchmarks (`qm_gpu_bench` and the others): the `hpc-finance` skill. `QM_SCRIPT_JIT=0` turns off the run-time compilation of scripts (NVRTC + nvJitLink). On the Python side: `QM_ENABLE_CUDA=1 scripts/run_api.sh` (or `scripts/dev_install.sh`, `scripts/build_wheel.sh`) for a module with GPU; the production image does so by default (`QM_CUDA=ON`) |
 | `scripts/test_affected.py` | the tests a change can affect (level 1, below); `--pr` for level 2; `--dry-run` prints the selection; `--files f1 f2` or `--range A..B` to check what a change would run; `--verbose` streams every step's output. `scripts/test_watch.py` follows a run from another terminal |
+| `scripts/page_budget.py` | the Pricing page's default requests on several underlyings (`api/app/page_requests.json`, model `auto`) timed by `qm_multi_asset_lv_bench` on two pinned cores, the production container's; exits 1 when one exceeds the route's engine budget (15 s). Run it before a PR that touches the multi-asset local vol, the AAD tape or the script engine (#615) |
 | `scripts/build_wheel.sh` | pybind11 wheel in `dist/` |
 | `scripts/install_quantbacktest.sh` | builds and installs the `quantbacktest` wheel (backtest engine, repository `~/quant-backtest`) at the commit pinned in `api/quantbacktest.pin`; no effect if that commit is already installed. Also read by both Docker images and by CI: **bumping the engine version means changing this one file**. `NPROC=n` bounds the compilations (16 by default) |
 | `scripts/run_api.sh` | venv + wheel + pinned `quantbacktest` wheel + `uvicorn --reload` |
+| `scripts/dev_install.sh` | editable install of `quantmodeling` into `.venv` (build tree `build/pypkg`): afterwards `import quantmodeling` recompiles the changed C++ first, bounded by the ninja pools and `nice` that `pyproject.toml` sets (#680; rerun this script once for an existing `build/pypkg` to pick them up). `SKBUILD_EDITABLE_SKIP=$PWD/build/pypkg` imports the last built module with no rebuild: use it to read results while someone else is editing the C++, or from a worktree whose sources are not the module's (needs scikit-build-core below 1.1.2, which the script pins, #842). The venv's dev tools come from `api/requirements-dev.txt`; `black` there is pinned to the pre-commit hook's version, bump both together. That file takes production's pins (`requirements.txt`) as a constraint (#841): recompile it after any change of `requirements.txt`, with the command in its header |
 | `pytest` | Python tests of the API (`api/tests/`: scripting assistant with the real parser and a fake LLM, market snapshot, audit trail, Kafka producer on a fake broker, valuation replay), from the root (`pytest.ini`). Run by CI (`pytest` job, with the real wheel) |
 | ML training side (WP 25) | separate `.venv-ml` environment, CI job `pytest-ml`; commands in `blueprint/wp/25-ml.md` (ADR-M3 section) |
+| `scripts/clean_worktrees.py` | the agent worktrees under `.claude/worktrees/` whose branch is merged (#771): says what it would remove, `--apply` removes them with their build tree and stops the Vite servers left in them. It leaves alone anything unmerged, not committed, in use or younger than a day, and keeps the branches |
 | `docker compose up --build` | full stack (API + front end with HMR) |
 | `cd web && npm run dev` | front end only |
 | `cd web && npx tsc --noEmit` | front-end typecheck |
@@ -84,18 +94,27 @@ Copy `.env.placeholder` to `.env`.
 
 ## Tests: three levels
 
-Running everything after every change is slow (the GPU suite alone takes 4 to 7
+Running everything after every change is slow (the GPU suite alone takes about 9
 minutes, pytest 2.5, and each run rebuilds), and the CI runs everything anyway.
+The GPU suite takes 40 to 50 minutes once after any change to the embedded script
+kernel (`src/gpu/script_jit_kernel.cu` and the headers it includes, listed in
+`build-cuda/qm_script_jit_kernel_0.fatbin.d`, `core/types.hpp` and `utils/rng.hpp`
+among them): every cached cubin is then stale and each script test compiles its
+kernels again (#620). `test_affected.py` says so before the suite ("kernel cache:
+cold"), and prunes the cache first (`build-cuda/qm_kernel_cache prune 7`: an older
+build's kernels unused for a week).
 
 1. **While developing**: `scripts/test_affected.py`: the C++, GPU, API and front-end
    tests the files changed against `origin/main` can affect (selection rules in the
    script's docstring). A build file change runs the whole CPU suite.
-2. **Before opening a PR**: `scripts/test_affected.py --pr`: the whole CPU suite,
+2. **Before opening a PR**: `scripts/test_affected.py --pr`: the whole CPU suite
+   (with the `long` label: suites named `*Long`, full-resolution twins of tests the
+   CI runs coarser, which levels 1 and 3 leave out),
    the whole GPU suite when the change reaches the GPU code -- **the CI has no
    GPU, nothing else will run those tests** --, the whole pytest when the API,
    the bindings or the library changed. ASan (`scripts/make_asan.sh`) when memory
    handling changed.
-3. **The CI**: everything but the GPU, unchanged.
+3. **The CI**: everything but the GPU and the `long` label.
 
 **The output of `test_affected.py` is already compact: do not filter it** (no
 `| tail`, `| grep`, nor a background run read from its end). It prints one line per
@@ -153,6 +172,9 @@ The project's "JIRA" is the repository's **GitHub Issues**. `gh` is authenticate
 `HadrienT`).
 
 - **At the start of a session**: `gh issue list --state open`.
+- **Reading an issue**: `gh issue view <n> --json title,body,comments`. Outside a terminal,
+  `gh issue view <n> --comments` prints the comments only, without the title or the body, so
+  nothing at all for an issue with no comment (#680).
 - **Issue handled** → `gh issue close <n> --comment "done in <sha>"`.
 - **Waiting on a PR's CI**: hand it to the `ci-watcher` subagent (`.claude/agents/ci-watcher.md`, Haiku) with the PR number rather than polling `gh` in the main session; it reports "green" or the failing job with the useful lines of its log, and never pushes or merges.
 - **Never** a markdown handoff file between sessions. A task that outlives the session is
@@ -175,7 +197,7 @@ The project's "JIRA" is the repository's **GitHub Issues**. `gh` is authenticate
 | `blueprint/` | Specification of the work packages: the front-end rewrite (WP 00–14, merged into `main`), then the C++ core projects (WP 16 scripting, WP 17 AAD, WP 26 performance, WP 27 IR and source-transformation AD). Dependencies, acceptance criteria. |
 | `etc/roadmap.md` | Six-month quant strategy: calibrated stochastic vol, AAD, GPU Monte Carlo, xVA capstone. A strategy document, not a spec. |
 | `etc/todo.md` | "Desk grade" checklist: what is missing to resemble a production library. |
-| `etc/structure.md` | Target layout of the pricing module. |
+| `etc/structure.md` | Layout of the C++ library: what goes in each directory. |
 | `etc/bytecode-aad-gpu-ordre-2.md` | Detailed explanation of what goes beyond Savine's two books: script bytecode, AAD on GPU (duals, per-path adjoint without a tape), second-order AAD. Keep it up to date when this code changes. |
 
 **Performance first, the books as references (decided by the maintainer on 2026-11-12).**

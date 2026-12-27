@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
-from .. import xva_fx
+from .. import cancellation, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     from ..xva_equity import AssetMarket
@@ -122,6 +122,7 @@ def compute(
     if not specs:
         raise XvaInputError(
             "This netting set holds no trade the exposure engine can simulate."
+            + "".join(f" {w}" for w in warnings)
             if book is not None
             else "The portfolio `custom` is made of the scripts of the request: give "
             "at least one."
@@ -165,12 +166,14 @@ def compute(
             # Segregated margin is funded at the bank's borrowing spread.
             "spread": req.borrowing_spread,
             "model": margin_model,
+            "simm_version": req.simm_version,
         }
     default_rate = (
         _default_rate(req.counterparty_rating) if req.capital.pd is None else None
     )
     capital_method, capital_reason = _capital_method(req, specs)
     capital = _capital_inputs(req, counterparty, default_rate, capital_method)
+    cancellation.check()  # after the market reads and calibrations (#358)
     result = qm.xva_netting_set(
         rates.times,
         rates.dfs,
@@ -254,8 +257,12 @@ def compute(
             "estimates that change with the window; the risk measures depend on them."
         )
     rows = []
-    for spec, trade, value, c in zip(
-        specs, trades, result["trade_values_today"], result["contributions"]
+    for spec, trade, value, value_error, c in zip(
+        specs,
+        trades,
+        result["trade_values_today"],
+        result["trade_values_today_error"],
+        result["contributions"],
     ):
         rows.append(
             XvaTrade(
@@ -281,9 +288,13 @@ def compute(
                 script=trade.get("script"),
                 maturity=spec.start + spec.tenor,
                 value_today=value,
+                value_today_error=value_error or None,
                 standalone_cva=c["standalone_cva"],
                 incremental_cva=c["incremental_cva"],
                 marginal_cva=c["marginal_cva"],
+                standalone_cva_error=c["standalone_cva_error"],
+                incremental_cva_error=c["incremental_cva_error"],
+                marginal_cva_error=c["marginal_cva_error"],
             )
         )
     open_set = result["uncollateralised"]
@@ -292,6 +303,8 @@ def compute(
         portfolio_label=label,
         lesson=lesson,
         value_today=sum(result["trade_values_today"]),
+        # |sd(X + Y)| <= sd(X) + sd(Y) whatever their correlation.
+        value_today_error=sum(result["trade_values_today_error"]) or None,
         trades=rows,
         exposure=_pricing_exposure(result["exposure"]),
         exposure_uncollateralised=(
@@ -320,6 +333,10 @@ def compute(
                 today=result["initial_margin"]["today"],
                 times=result["exposure"]["times"],
                 expected=result["initial_margin"]["expected"],
+                expected_error=result["initial_margin"]["expected_error"],
+                posted_today=result["initial_margin"]["posted_today"],
+                expected_posted=result["initial_margin"]["expected_posted"],
+                expected_posted_error=result["initial_margin"]["expected_posted_error"],
                 requested=req.csa.initial_margin_model,
                 model=margin_model,
                 reason=margin_reason,
@@ -400,10 +417,14 @@ def compute(
         device=result["device"],
         gpus=result["gpus"],
         device_reason=_device_reason(req.device, result),
+        evaluation=result["evaluation"],
+        evaluation_reason=_evaluation_reason(result),
         compute_ms=(time.perf_counter() - started) * 1000.0,
         warnings=warnings,
         methodology=methodology(
-            two_currencies=foreign is not None, equity=asset_argument is not None
+            req.simm_version,
+            two_currencies=foreign is not None,
+            equity=asset_argument is not None,
         ),
     )
 
@@ -452,18 +473,38 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
     )
 
 
+#: What lets a card value the trades, without and with one fitted on a pilot.
+_VALUED_BY_CARD = {
+    False: "Every trade has a closed form",
+    True: "Every trade has a closed form or a regression fitted beforehand",
+}
+
+
 def _device_reason(requested: str, result: dict) -> str:
     """Why the paths ran where they did, for the reader of the response."""
     if result["device"] == "gpu":
         cards = result["gpus"]
         return (
-            f"Every trade has a closed form: the paths were valued on "
+            f"{_VALUED_BY_CARD[result['pilot_paths'] > 0]}: the paths were valued on "
             f"{cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
             "would have drawn."
         )
     if requested == "cpu":
         return "The CPU was requested."
     return f"On the CPU: {result['device_note']}."
+
+
+def _evaluation_reason(result: dict) -> str:
+    """Which route read the figures off the paths, and why."""
+    if result["evaluation"] == "reduction":
+        return (
+            "Every figure was reduced on the GPU that drew the paths, without "
+            "bringing them back."
+        )
+    return (
+        "The figures were read on the CPU from the value of every trade on every "
+        f"path: {result['evaluation_note']}."
+    )
 
 
 #: The tenors at which SA-CVA asks for the sensitivity to the counterparty's
@@ -520,6 +561,7 @@ def compute_sensitivities(
     # share or of the exchange rate.
     second: Optional[dict] = None
     second_name = ""
+    foreign: Optional[xva_fx.TwoCurrencyMarket] = None
     if _has_asset(specs):
         if asset is None:
             raise XvaInputError("An equity option needs the market of its share.")
@@ -546,6 +588,9 @@ def compute_sensitivities(
             **foreign.argument(),
             "market_volatility": quoted.market,
             "volatility_expiry": quoted.expiry,
+            # The euro side's own quotes: its sensitivities are to them.
+            "swap_rates": foreign.rates.quotes,
+            "swaption_vols": foreign.rates.vols,
         }
         second.pop("fx_volatility")
     else:
@@ -588,6 +633,16 @@ def compute_sensitivities(
     def risks(rows: List[dict]) -> List[AdjustmentRisks]:
         return [AdjustmentRisks(**row) for row in rows]
 
+    def vol_risks(rows: List[dict], trades: List[int]) -> List[AdjustmentRisks]:
+        """Each volatility with the number of trades whose median it is."""
+        return [
+            AdjustmentRisks(**{**row, "label": in_euros(row["label"])}, trades=count)
+            for row, count in zip(rows, trades, strict=True)
+        ]
+
+    def in_euros(label: str) -> str:
+        return label.replace("foreign", "euro", 1)
+
     sa = result["sa_cva"]
     # The model calls the share a foreign currency: say what it is.
     relabel = {
@@ -619,9 +674,7 @@ def compute_sensitivities(
         {
             "expiry": 0.0,
             **row,
-            "label": relabel.get(
-                row["label"], row["label"].replace("foreign", "euro", 1)
-            ),
+            "label": relabel.get(row["label"], in_euros(row["label"])),
             "move": move(row)[0],
             "move_label": move(row)[1],
         }
@@ -632,10 +685,20 @@ def compute_sensitivities(
         portfolio_label=label,
         adjustments=SensitivityAdjustments(**result["adjustments"]),
         swap_rates=risks(result["swap_rates"]),
-        swaption_vols=risks(result["swaption_vols"]),
+        swaption_vols=vol_risks(result["swaption_vols"], rates.vol_trades),
         counterparty_spreads=risks(result["counterparty_spreads"]),
         own_credit=risks(result["own_credit"]),
         others=risks(result["others"]),
+        foreign_swap_rates=risks(
+            [
+                {**row, "label": in_euros(row["label"])}
+                for row in result["foreign_swap_rates"]
+            ]
+        ),
+        foreign_swaption_vols=vol_risks(
+            result["foreign_swaption_vols"],
+            foreign.rates.vol_trades if foreign is not None else [],
+        ),
         second_factor=risks(second_factor),
         model_risks=risks([{"expiry": 0.0, **row} for row in result["model_risks"]]),
         sa_cva=(
@@ -677,6 +740,7 @@ def compute_sensitivities(
 def _run_sensitivities(
     req, rates, trades, counterparty, own, horizon, lgd, csa, second
 ) -> dict:
+    cancellation.check()  # after the market reads and calibrations (#358)
     return qm.xva_sensitivities(
         rates.quotes,
         rates.vols,

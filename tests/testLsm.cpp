@@ -9,9 +9,14 @@
 #include "quantModeling/scripting/parser.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "quantModeling/utils/stats.hpp"
+#include "quantModeling/utils/philox.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
+#include "support/bermudan_put.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -345,6 +350,92 @@ namespace quantModeling
                 }
     }
 
+    // Issue #685: the compiled pilot stops a branch exercised at e at the
+    // first later event whose state an earlier run already took to the end
+    // (the never-exercised run's, or an exercised branch's that paid nothing
+    // more); since #692 the tree evaluator's pilot does too, and
+    // exercise_pilot_every_branch runs every branch to the end. All three
+    // give every value to the bit -- on the library's daily American put and
+    // call (exercise() reached out of the money too, ignored there by the
+    // script), a chooser whose decision is read at maturity, an issuer's call
+    // that stops coupons, and the other scripts above, hard and fuzzy.
+    TEST(Lsm, ThePilotsShortcutsGiveEveryBranchsValueToTheBit)
+    {
+        std::vector<std::string> scripts = early_exercise_scripts();
+        std::vector<Date> daily = dates_every(1, 121);
+        const Date first = daily.front();
+        daily.erase(daily.begin());
+        const std::string days = date_line(daily);
+        const std::string start = first.to_iso() + "\n    strike = 1.0\n    s0 = spot()\n    done = 0\n\n";
+        const std::string end = (kToday + 125).to_iso() + "\n    if done = 0 then\n";
+        // the library's american-put.qms and american-call.qms on 120 days
+        scripts.push_back(start + days +
+                          "\n    if spot() < strike * s0 and exercise(spot() / s0) then\n"
+                          "        pays strike * s0 - spot()\n        done = 1\n    endIf\n\n" +
+                          end + "        pays max(strike * s0 - spot(), 0)\n    endIf\n");
+        scripts.push_back(start + days +
+                          "\n    if spot() > strike * s0 and spot() - strike * s0 > (fwd(" + (kToday + 125).to_iso() +
+                          ") - strike * s0) * df(" + (kToday + 125).to_iso() +
+                          ") and exercise(spot() / s0) then\n"
+                          "        pays spot() - strike * s0\n        done = 1\n    endIf\n\n" +
+                          end + "        pays max(spot() - strike * s0, 0)\n    endIf\n");
+        const ScriptModelSpec spec = black_scholes(36.0, 0.06, 0.3, 0.04);
+        for (const std::string &script : scripts)
+            for (const bool fuzzy : {false, true})
+            {
+                ScriptedProduct<Real> compiled(script, ctx(), exercise_settings(fuzzy, true));
+                ScriptedProduct<Real> tree(script, ctx(), exercise_settings(fuzzy, false));
+                ASSERT_TRUE(compiled.program().has_exercise) << script;
+                auto model = make_script_model<Real>(spec);
+                model->init(compiled.timeline(), compiled.defline());
+                const std::size_t dim = model->sim_dim();
+                Scenario<Real> path;
+                allocate_scenario(path, compiled.defline(), model->n_underlyings());
+                std::vector<double> gauss(std::max<std::size_t>(dim, 1));
+                PhiloxGaussianSource source(11);
+                const auto a = compiled.make_pilot_state(), b = tree.make_pilot_state(),
+                           c = tree.make_pilot_state();
+                std::size_t opportunities = 0, changed = 0;
+                for (std::uint64_t p = 0; p < 400; ++p)
+                {
+                    source.set_path(p);
+                    for (std::size_t d = 0; d < dim; ++d)
+                        gauss[d] = source.next();
+                    model->generate_path(std::span<const double>(gauss.data(), dim), path);
+                    const ExercisePilotPath x = compiled.exercise_pilot(path, *a),
+                                            y = tree.exercise_pilot_every_branch(path, *c),
+                                            z = tree.exercise_pilot(path, *b);
+                    for (const ExercisePilotPath *w : {&x, &z})
+                    {
+                        const char *pilot = w == &x ? "compiled" : "tree";
+                        EXPECT_EQ(w->never, y.never) << pilot << "\n"
+                                                     << script;
+                        ASSERT_EQ(w->opportunities.size(), y.opportunities.size()) << pilot << "\n"
+                                                                                   << script;
+                        EXPECT_EQ(w->n_regressors, y.n_regressors) << pilot;
+                        EXPECT_EQ(w->regressors, y.regressors) << pilot;
+                        for (std::size_t k = 0; k < w->opportunities.size(); ++k)
+                        {
+                            EXPECT_EQ(w->opportunities[k].event, y.opportunities[k].event);
+                            EXPECT_EQ(w->opportunities[k].exercised, y.opportunities[k].exercised)
+                                << pilot << ", path " << p << ", decision " << k << (fuzzy ? ", fuzzy\n" : ", hard\n")
+                                << script;
+                        }
+                    }
+                    for (std::size_t k = 0; k < x.opportunities.size(); ++k)
+                        changed += x.opportunities[k].exercised != x.never ? 1 : 0;
+                    opportunities += x.opportunities.size();
+                }
+                EXPECT_GT(changed, 0u) << script;
+                // The Americans reach exercise() out of the money too: both
+                // shortcuts are taken.
+                if (&script >= &scripts[scripts.size() - 2])
+                {
+                    EXPECT_LT(changed, opportunities) << script;
+                }
+            }
+    }
+
     TEST(Lsm, TheBytecodesTapeRisksAreTheTreeEvaluators)
     {
         const ScriptModelSpec spec = black_scholes(36.0, 0.06, 0.2);
@@ -407,4 +498,160 @@ namespace quantModeling
         EXPECT_TRUE(product.program().code.empty());
     }
 
+    // Issue #639: the issuer's side of Longstaff & Schwartz's Bermudan put
+    // (call(), every flow negated) is worth exactly minus the put
+    // (tests/support/bermudan_put.hpp). Fitted on every path, the issuer's
+    // rule landed 0.082 (32 s.e.) above it at S = 36, sigma = 0.2, while the
+    // holder's, fitted where exercising changes the value (issue #228), was
+    // 0.002 below the put. The issuer's regression now runs on the paths
+    // where calling changes the value too, and both sides are within noise
+    // of the exact value on rows of LS Table 1, in, at and out of the money.
+    namespace
+    {
+        SimulationMCResult bermudan_side(double S, double vol, double T, bool holder, ThreadPool &pool)
+        {
+            const ValuationContext c{test_support::bermudan_valuation(), &test_support::BermudanDays::instance()};
+            ScriptedProduct<Real> product(
+                test_support::bermudan_put_script(40.0, T, static_cast<int>(std::lround(50 * T)), holder), c);
+            auto model = make_script_model<Real>(black_scholes(S, 0.06, vol));
+            fit_exercise_policy(product, *model, 100000, 1, {}, &pool);
+            PricingSettings s;
+            s.mc_paths = 100000;
+            s.mc_seed = 1;
+            s.mc_device = ComputeDevice::Cpu;
+            return simulate<Real>(product, *model, s, &pool);
+        }
+    } // namespace
+
+    TEST(Lsm, TheIssuersCallIsAsCloseToTheBermudanAsTheHoldersExercise)
+    {
+        ThreadPool pool;
+        pool.start(7);
+        struct Row
+        {
+            double S, vol, T;
+        };
+        for (const Row row : {Row{36.0, 0.2, 1.0}, Row{40.0, 0.2, 1.0}, Row{44.0, 0.2, 1.0}, Row{36.0, 0.4, 1.0},
+                              Row{40.0, 0.4, 2.0}})
+        {
+            const double exact = test_support::bermudan_put_value(row.S, 40.0, 0.06, row.vol, row.T,
+                                                                  static_cast<int>(std::lround(50 * row.T)));
+            const SimulationMCResult holder = bermudan_side(row.S, row.vol, row.T, true, pool);
+            const SimulationMCResult issuer = bermudan_side(row.S, row.vol, row.T, false, pool);
+            const double se = holder.std_error();
+            // The holder's rule is a lower bound, the issuer's an upper one
+            // (calling suboptimally leaves the holder more); measured within
+            // 1.8 s.e. of the exact value on every row (before #639 the
+            // issuer was 32 to 101 s.e. above: 0.082, 0.104, 0.078, 0.126,
+            // 0.326).
+            EXPECT_NEAR(holder.npv(), exact, 3.0 * se) << "S " << row.S << " vol " << row.vol << " T " << row.T;
+            EXPECT_NEAR(issuer.npv(), -exact, 3.0 * issuer.std_error())
+                << "S " << row.S << " vol " << row.vol << " T " << row.T;
+            // Negating every flow negates every gain: the issuer's rule is
+            // the holder's, the price its negative (to the bit, measured).
+            EXPECT_NEAR(issuer.npv(), -holder.npv(), 1e-12 * exact)
+                << "S " << row.S << " vol " << row.vol << " T " << row.T;
+        }
+    }
+
+    // ── the exercise rule's own noise in the greeks' errors (issue #790) ──
+
+    TEST(LsmRuleError, TheGroupRulesLeaveTheRuleAloneAndDoNotDependOnTheThreads)
+    {
+        const std::string script = "schedule(2024-07-03, 2025-05-28, 1W, US, F)\n    if spot() < 100 and exercise(spot() / 100) then\n"
+                                   "        pays 100 - spot()\n        done = 1\n    endIf\n"
+                                   "2025-06-03\n    if done = 0 then\n        pays max(100 - spot(), 0)\n    endIf\n";
+        ThreadPool pool;
+        pool.start(3);
+        const auto fit = [&](ThreadPool *p, std::vector<scripting::ExercisePolicy> *groups)
+        {
+            ScriptedProduct<Real> product(script, ctx());
+            auto model = make_script_model<Real>(black_scholes(100.0, 0.05, 0.25));
+            fit_exercise_policy(product, *model, 8192, 7, {}, p, groups);
+            return product.exercise_policy();
+        };
+        std::vector<scripting::ExercisePolicy> serial, threaded;
+        const auto alone = fit(nullptr, nullptr), with = fit(nullptr, &serial);
+        fit(&pool, &threaded);
+        ASSERT_FALSE(alone.empty());
+        for (const auto &[event, reg] : alone.by_event)
+            EXPECT_EQ(reg.beta, with.by_event.at(event).beta);
+        ASSERT_EQ(serial.size(), LsmSettings::kErrorGroups);
+        ASSERT_EQ(threaded.size(), serial.size());
+        for (std::size_t g = 0; g < serial.size(); ++g)
+        {
+            ASSERT_EQ(serial[g].by_event.size(), alone.by_event.size());
+            for (const auto &[event, reg] : serial[g].by_event)
+            {
+                EXPECT_EQ(reg.beta, threaded[g].by_event.at(event).beta);
+                EXPECT_NE(reg.beta, alone.by_event.at(event).beta); // its own paths
+            }
+        }
+    }
+
+    TEST(LsmRuleError, AddsTheVarianceOfTheMeanOfTheGroups)
+    {
+        std::vector<Real> errors{3.0, 0.5};
+        add_exercise_rule_error(errors, {{1.0, 2.0}, {9.0, 2.0}}); // variance 32 over 2 groups
+        EXPECT_DOUBLE_EQ(errors[0], 5.0);
+        EXPECT_DOUBLE_EQ(errors[1], 0.5);
+        EXPECT_THROW(add_exercise_rule_error(errors, {{1.0, 2.0}}), InvalidInput);
+    }
+
+    /// The delta's error must be the spread a user sees when changing the seed,
+    /// which draws both the pricing paths and the pilot. 40 seeds know a
+    /// spread to 11 % (1 / sqrt(2 * 39)): the band is three of those.
+    /// Over 400 seeds the ratio is 1.09, 1.08 and 0.97 at 8,000, 20,000 and
+    /// 50,000 paths; 1.66, 1.72 and 1.58 with the rule held fixed.
+    TEST(LsmRuleError, TheDeltasErrorIsItsSpreadOverSeeds)
+    {
+        const std::string script = "schedule(2024-07-03, 2025-05-28, 1W, US, F)\n    if spot() < 100 and exercise(spot() / 100) then\n"
+                                   "        pays 100 - spot()\n        done = 1\n    endIf\n"
+                                   "2025-06-03\n    if done = 0 then\n        pays max(100 - spot(), 0)\n    endIf\n";
+        const ScriptModelSpec spec = black_scholes(100.0, 0.05, 0.25);
+        constexpr std::size_t paths = 8000;
+        std::vector<double> deltas;
+        double held = 0.0, full = 0.0;
+        constexpr int seeds = 40;
+        ThreadPool pool;
+        pool.start(3);
+        for (int seed = 1; seed <= seeds; ++seed)
+        {
+            ScriptedProduct<Real> probe(script, ctx());
+            auto pilot = make_script_model<Real>(spec);
+            std::vector<scripting::ExercisePolicy> groups;
+            LsmSettings ls;
+            ls.pilot_paths = static_cast<int>(paths);
+            fit_exercise_policy(probe, *pilot, static_cast<int>(paths), static_cast<std::uint64_t>(seed), ls, &pool, &groups);
+            ScriptedProduct<aad::Number> product(script, ctx());
+            auto model = make_script_model<aad::Number>(spec);
+            const auto run = [&](const scripting::ExercisePolicy &rule, std::size_t n)
+            {
+                product.set_exercise_policy(rule);
+                return simulate_aad(product, *model, n, static_cast<std::uint64_t>(seed), first_aad_payoff,
+                                    RngKind::Philox, SamplerKind::PseudoRandom, nullptr, &pool);
+            };
+            AADSimulResults r = run(probe.exercise_policy(), paths);
+            const auto spot = static_cast<std::size_t>(
+                std::find(r.risk_labels.begin(), r.risk_labels.end(), "spot") - r.risk_labels.begin());
+            ASSERT_LT(spot, r.risks.size());
+            deltas.push_back(r.risks[spot]);
+            held += r.risk_std_errors[spot] * r.risk_std_errors[spot] / seeds;
+            std::vector<std::vector<Real>> under;
+            for (const auto &rule : groups)
+                under.push_back(run(rule, paths / groups.size()).risks);
+            add_exercise_rule_error(r.risk_std_errors, under);
+            full += r.risk_std_errors[spot] * r.risk_std_errors[spot] / seeds;
+        }
+        double mean = 0.0, sum2 = 0.0;
+        for (const double d : deltas)
+            mean += d / seeds;
+        for (const double d : deltas)
+            sum2 += (d - mean) * (d - mean);
+        const double spread = std::sqrt(sum2 / (seeds - 1));
+        RecordProperty("spread_over_held", std::to_string(spread / std::sqrt(held)));
+        RecordProperty("spread_over_full", std::to_string(spread / std::sqrt(full)));
+        EXPECT_NEAR(spread / std::sqrt(full), 1.0, 0.34) << "held rule: " << spread / std::sqrt(held);
+        EXPECT_GT(spread / std::sqrt(held), 1.34) << "the rule's noise is no longer visible: the test proves nothing";
+    }
 } // namespace quantModeling

@@ -21,12 +21,19 @@ observability belong in `~/quant-platform`, not here.
   own; the site never depends on the platform.
 - **Dev**: the transport stays the spool. `dataplatform` leads to the
   **production** platform, whose audit database is append-only: never send a
-  test event there. Use a disposable broker for experiments.
+  test event there. `QM_AUDIT_SINK=kafka` alone is refused (events stay in the
+  spool): it also needs `QM_AUDIT_KAFKA_ALLOWED=1`, which only
+  `docker-compose.prod.yml` sets. Set it by hand for a disposable broker only,
+  never in a `.env`.
 
 ## Rules for new code
 
 - Any new log or business event goes through `api/app/audit/` (`emit()`,
   `record_fallback()`); never an ad hoc file or logging system.
+- A new event type needs its topic in quant-platform's contract first, then in
+  `audit/sinks.py`, and its words on the privacy page.
+- An event that must name nobody is emitted with `anonymous=True`: leaving
+  `username` out means "the current user".
 - Any new metric goes through `api/app/telemetry.py`. Never a ticker, a user or
   an IP as a label.
 - Application logs go to stdout and to `LOG_DIR/api.jsonl`
@@ -38,6 +45,13 @@ Each pricing emits a `pricing.valuation` (`api/app/valuation.py`) that
 `POST /api/admin/replay/{id}` can replay (`api/app/replay.py`), as it does an
 `xva.valuation` (`api/app/xva_record.py`). The xVA of a portfolio's netting set
 is not replayable: its portfolio is not recorded.
+
+## The trial ledger's statements
+
+`backtest.trial` (`api/app/backtest/statements.py`, WP 24 § #856) states each
+row of the ledger once committed, and the last one at each start and every 12
+hours. `TrialLedger.record()` does it: a new caller has nothing to add. Never
+compute a hash again to state it, never edit `trial_ledger.stated.json`.
 
 Operations (checking that events arrive, replay setup, rollback to the spool):
 `deploy/RUNBOOK.md` §9.

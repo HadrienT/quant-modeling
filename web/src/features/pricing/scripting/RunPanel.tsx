@@ -8,7 +8,7 @@ import { UnderlyingsFields } from "./UnderlyingsFields";
 
 /**
  * The Run tab of the scripting page: the model and market (01), the engine
- * panel (02). Validate and Price sit in the toolbar above the editor on a
+ * panel (02). Validate, Compile and Price sit in the toolbar above the editor on a
  * large screen, and are pinned to the bottom of the screen on a phone.
  */
 export function RunPanel({ s }: { s: ScriptingForm }) {
@@ -32,8 +32,12 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 					recommendation={s.validate.data?.recommendation}
 					multi={s.n > 1}
 				/>
-				{s.model === "hull_white" && (
-					<HullWhiteFields value={s.hw} onChange={s.setHw} />
+				{(s.model === "hull_white" || s.model === "heston_hull_white") && (
+					<HullWhiteFields
+						value={s.hw}
+						onChange={s.setHw}
+						variance={s.model === "heston_hull_white"}
+					/>
 				)}
 				{s.n > 1 && (
 					<UnderlyingsFields n={s.n} market={s.market} u={s.underlyings} />
@@ -67,6 +71,14 @@ export function RunPanel({ s }: { s: ScriptingForm }) {
 					onClick={s.validateScript}
 				>
 					{s.validate.isPending ? "Validating…" : "Validate"}
+				</Button>
+				<Button
+					type="button"
+					variant="secondary"
+					disabled={s.compile.isPending}
+					onClick={s.compileScript}
+				>
+					{s.compile.isPending ? "Compiling…" : "Compile"}
 				</Button>
 				<Button type="submit" className="flex-1 lg:flex-none">
 					{s.price.isFetching ? "Pricing…" : "Price"}

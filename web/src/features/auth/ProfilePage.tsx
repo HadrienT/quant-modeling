@@ -79,8 +79,8 @@ export default function ProfilePage() {
 			</Card>
 
 			<p className="text-xs text-ink-secondary">
-				An account only stores your portfolios on the server. Pricing, market
-				data and the rest of the site work without one.
+				An account stores your portfolios and backtest runs on the server.
+				Pricing, market data and the rest of the site work without one.
 				{!google &&
 					" A password account has no email, so a forgotten password cannot be recovered: sign in with Google for an account you mean to keep."}{" "}
 				<Link to="/privacy" className="underline-offset-2 hover:underline">

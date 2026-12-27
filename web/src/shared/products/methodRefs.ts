@@ -60,6 +60,11 @@ export const METHOD_REFS = {
 		label: "Giles (2008b)",
 		cite: "Improved multilevel Monte Carlo convergence using the Milstein scheme. In Monte Carlo and Quasi-Monte Carlo Methods 2006, Springer, 343–358.",
 	},
+	gilesSzpruch: {
+		kind: "paper",
+		label: "Giles & Szpruch (2012)",
+		cite: "Multilevel Monte Carlo methods for applications in finance. Preprint, arXiv:1212.1377, 2012; section 3.5, digital options.",
+	},
 	burgosGiles: {
 		kind: "paper",
 		label: "Burgos & Giles (2012)",
@@ -112,7 +117,12 @@ export const METHOD_REFS = {
 	guyonHL: {
 		kind: "paper",
 		label: "Guyon & Henry-Labordère (2012)",
-		cite: "Being particular about calibration. Risk, January 2012 (the particle method for stochastic-local volatility).",
+		cite: "Being particular about calibration. Risk, January 2012 (the leverage of stochastic-local volatility from the conditional expectation E[v | S]).",
+	},
+	renMadanQian: {
+		kind: "paper",
+		label: "Ren, Madan & Qian (2007)",
+		cite: "Calibrating and pricing with embedded local volatility models. Risk, September 2007, 138–143 (the leverage calibrated by the forward Fokker-Planck equation).",
 	},
 	hullWhite: {
 		kind: "paper",
@@ -191,6 +201,11 @@ export const METHOD_REFS = {
 		kind: "book",
 		label: "Glasserman (2004b)",
 		cite: "Monte Carlo Methods in Financial Engineering, Springer, ch. 4 (antithetic variates, control variates, stratification).",
+	},
+	glassermanGreeks: {
+		kind: "book",
+		label: "Glasserman (2004d)",
+		cite: "Monte Carlo Methods in Financial Engineering, Springer, ch. 7.2 (pathwise derivative estimates: unbiased only for a payoff continuous in the parameter; smoothing a discontinuity trades a bias for a variance).",
 	},
 	glassermanAmerican: {
 		kind: "book",

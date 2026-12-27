@@ -1,5 +1,5 @@
 import type { XvaResponse } from "@/shared/api";
-import { signed } from "./format";
+import { plusMinus, signed } from "./format";
 
 /**
  * What each trade contributes to the CVA of the set: alone, as the last one
@@ -43,6 +43,12 @@ export function TradesTable({ data }: { data: XvaResponse }) {
 								<td className="px-3 py-2 text-ink">{t.description}</td>
 								<td className="px-3 py-2 text-right tabular-nums">
 									{signed(t.value_today)}
+									{t.value_today_error != null && (
+										<span className="text-ink-muted">
+											{" "}
+											{plusMinus(t.value_today_error)}
+										</span>
+									)}
 								</td>
 								<td className="px-3 py-2 text-right tabular-nums">
 									{signed(t.standalone_cva)}

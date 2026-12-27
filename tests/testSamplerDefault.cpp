@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/instruments/base.hpp"
@@ -59,26 +61,21 @@ namespace quantModeling
         EXPECT_TRUE(says(r.diagnostics, "Sobol")) << r.diagnostics;
     }
 
-    // The barrier became a script (WP 26 P3): Sobol.
+    // The library's up-and-out call on the script route: Sobol.
     TEST(SamplerDefault, TheBarrierScriptRunsSobol)
     {
-        BarrierBSInput in{};
-        in.spot = 100.0;
-        in.strike = 100.0;
-        in.maturity = 1.0;
-        in.rate = 0.03;
-        in.vol = 0.2;
-        in.is_call = true;
-        in.barrier_type = BarrierType::UpAndOut;
-        in.barrier_level = 130.0;
-        in.n_paths = 20000;
-        const PricingResult r = default_registry().price(
-            {InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, EngineKind::MonteCarlo, PricingInput{in}});
+        const auto c = library_test::rendered("up_and_out_call_k100_b130_1y");
+        PricingSettings s = library_test::paths(20000, 1);
+        s.mc_device = ComputeDevice::Cpu;
+        const PricingResult r =
+            price_by_script(library_test::route(c, library_test::black_scholes(100.0, 0.03, 0.0, 0.2)), s, false);
         EXPECT_TRUE(says(r.diagnostics, "Sobol")) << r.diagnostics;
     }
 
-    // A path of more draws than Sobol's dimensions: pseudo-random, said.
-    TEST(SamplerDefault, BeyondSobolsDimensionsThePathRunsPseudoRandom)
+    // A path of more draws than the Joe-Kuo table's 21 201 dimensions stays
+    // Sobol RQMC, its points padded with Philox (issue #707): no silent
+    // switch to a pseudo-random stream any more.
+    TEST(SamplerDefault, BeyondSobolsDimensionsThePathStaysSobol)
     {
         // Three assets, daily for 30 years: about 3 x 7 800 > 21 201 draws.
         const std::string script = "schedule(2026-06-02, 2056-06-01, 1D, TARGET, F)\n"
@@ -95,8 +92,8 @@ namespace quantModeling
         PricingSettings s;
         s.mc_paths = 64;
         const SimulationMCResult r = simulate_script(product, *model, s);
-        EXPECT_TRUE(says(r.diagnostics, "pseudo-random:")) << r.diagnostics;
-        EXPECT_TRUE(says(r.diagnostics, "Sobol dimensions")) << r.diagnostics;
+        EXPECT_TRUE(says(r.diagnostics, "Sobol RQMC")) << r.diagnostics;
+        EXPECT_FALSE(says(r.diagnostics, "pseudo-random")) << r.diagnostics;
     }
 
 } // namespace quantModeling

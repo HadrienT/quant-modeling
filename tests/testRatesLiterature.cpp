@@ -46,11 +46,13 @@
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/pricers/pricer.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
+
+#include <cstdio>
 #include "quantModeling/scripting/script_model_factory.hpp"
 #include "support/short_rate_oracle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -95,6 +97,32 @@ namespace quantModeling
             {
                 const double f = 1.0 + 0.5 * Rx;
                 total += 100.0 * f * m.zcb_put(0.5 * k, 0.5 * (k + 1), 1.0 / f);
+            }
+            return total;
+        }
+
+        /// What a double evaluation of the CIR closed form can be trusted to,
+        /// on `notional`: 2e-14 of the price, plus the rounding of the two
+        /// terms it is the difference of, 20 eps of their size and 4.5 eps
+        /// more per unit of their exponent (a CDF tail e^{-E} is known to
+        /// eps E), on the side whose terms are the smaller: the library prices
+        /// that side directly and the other by parity (#543).
+        double cir_option_tolerance(const orc::Cir &m, bool call, double T, double S, double X, double notional)
+        {
+            const double legs = std::min(m.zcb_option_legs(true, T, S, X), m.zcb_option_legs(false, T, S, X));
+            const double price = call ? m.zcb_call(T, S, X) : m.zcb_put(T, S, X);
+            const double rounding = legs > 0.0 ? (4.4e-15 + 1e-15 * std::abs(std::log(legs))) * legs : 0.0;
+            return notional * (2e-14 * std::abs(price) + rounding);
+        }
+
+        /// The same bound summed over the caplets of cir_cap_random_caplets.
+        double cir_cap_tolerance(const orc::Cir &m, int life, double Rx)
+        {
+            double total = 0.0;
+            for (int k = 1; k < 2 * life; ++k)
+            {
+                const double f = 1.0 + 0.5 * Rx;
+                total += cir_option_tolerance(m, false, 0.5 * k, 0.5 * (k + 1), 1.0 / f, 100.0 * f);
             }
             return total;
         }
@@ -335,12 +363,12 @@ namespace quantModeling
         const double scale = 100.0 / (1.0 + 6.0 * c);
         EXPECT_NEAR(scale * hull_white_european_swaption(swaption, model), oracle, 1e-10);
         const BermudanSwaption bermudan(one_period_swap(3.0, 9.0, c, true), {3.0});
-        // The lattice at its default grid (401 points) is 2.9e-4 high, as
-        // close as Hull and White's own 500-step tree (1.8090), and stays in
-        // the O(h^2) envelope of that error as the grid refines; the error is
-        // not monotone (2.3e-5 at 801 points, 9.8e-6 at 1601) because the
-        // payoff's kink moves between the nodes. #518.
-        for (int points : {401, 801, 1601})
+        // The lattice puts a breakpoint on the payoff's kink (#518) and cubics
+        // between (#883): 2.5e-11 low at its default grid (401 points),
+        // against 1.8090 for Hull and White's own 500-step tree, at fourth
+        // order. With straight lines it was 1.9e-5 high.
+        double previous = 0.0;
+        for (int points : {101, 201, 401})
         {
             HullWhiteLatticeSettings settings;
             settings.grid_points = points;
@@ -348,9 +376,14 @@ namespace quantModeling
             const double error = lattice - oracle;
             std::cout << "[hw96_lattice] points=" << points << std::setprecision(10) << " value=" << lattice
                       << " error=" << error << "\n";
-            const double h_ratio = (points - 1) / 400.0;
-            EXPECT_LT(std::abs(error) * h_ratio * h_ratio, 3.0e-4) << "points=" << points;
+            if (points > 101)
+            {
+                EXPECT_GT(previous / error, 13.0) << "points=" << points;
+                EXPECT_LT(previous / error, 19.0) << "points=" << points;
+            }
+            previous = error;
         }
+        EXPECT_LT(std::abs(previous), 1e-9);
     }
 
     TEST(RatesLiterature, ReproducesBenchopSlvHestonHullWhiteCalls)
@@ -359,8 +392,9 @@ namespace quantModeling
         // 0.09, rho12 = -0.9, rho13 = rho23 = 0, a = 0.08, b = 0.10, V0 =
         // 0.04, R0 = 0.10), Table A7 (Fourier-Gauss-Laguerre, error ~1e-16).
         // With rho13 = rho23 = 0 the model is affine and its forward is a
-        // Heston martingale times an independent log-normal. The library has
-        // no Heston-Hull-White model (#519): the values check the oracle only.
+        // Heston martingale times an independent log-normal. The oracle is
+        // checked here; the "heston_hull_white" script model is held to the
+        // same values in testHestonHullWhite.cpp (#519).
         const double P = orc::vasicek_zcb(0.08, 0.10, 0.09, 0.10, 10.0);
         const double published[3] = {35.437896876285350, 54.728065308229503, 75.397596834993621};
         const double spots[3] = {75, 100, 125};
@@ -382,13 +416,17 @@ namespace quantModeling
         // oracle, which reproduces Fusai-Roncoroni and Hull-White 1990, on
         // Fusai-Roncoroni Table 5.16's six zero-coupon options (T = 0.25 is the
         // large non-centrality case), calls and puts, at the forward and 20 %
-        // either side, and on Hull-White 1990 Table 2's caps. The oracle is
-        // the less exact of the two: it takes puts by parity (2e-13 for a put
-        // worth 2e-204) and sits 2e-12 off on the ATM call at T = 0.25, so it
-        // bounds at 3e-12; a 50-digit mpmath evaluation of the same closed form
-        // pins the delicate cases at 1e-12 (caps at 2e-12). That is the
-        // formula's conditioning: a price of 1e-3 is the difference of two
-        // CDFs near 0.5, each to ~1e-16, so 6e-13 is measured on the ATM call.
+        // either side, and on Hull-White 1990 Table 2's caps. The oracle
+        // evaluates the closed form in long double, puts from the
+        // complementary CDFs, and is within 2.2e-15 of a 50-digit mpmath
+        // evaluation on every price here (caplets included) but the put worth
+        // 2e-206 (7e-14: its two terms cancel 5e3-fold) (#543). The bound is
+        // therefore the library's own: 2e-14 of the price plus the double
+        // rounding of the two terms the price is the difference of
+        // (cir_option_tolerance), which is the formula's conditioning: an ATM
+        // price of 1e-3 is the difference of two terms near 0.5, so 6e-13
+        // relative is measured on the ATM call at T = 0.25. mpmath pins the
+        // delicate cases below, the library's and the oracle's.
         const CIRModel m(kFR.a, kFR.b, kFR.sigma, kFR.r0);
         for (double T : {0.25, 1.0, 5.0, 30.0})
             EXPECT_NEAR(m.zcb_price(T), kFR.zcb(T), 2e-15 * kFR.zcb(T)) << "T=" << T;
@@ -412,7 +450,8 @@ namespace quantModeling
                     in.notional = 100.0;
                     const double oracle = 100.0 * (call ? kFR.zcb_call(T, S, K) : kFR.zcb_put(T, S, K));
                     const double lib = price_bond_option_short_rate_analytic(in).npv;
-                    EXPECT_NEAR(lib, oracle, std::max(3e-12 * oracle, 3e-13))
+                    // under 1e-30 (one put, 2e-204) absolutely
+                    EXPECT_NEAR(lib, oracle, std::max(cir_option_tolerance(kFR, call, T, S, K, 100.0), 1e-30))
                         << "T=" << T << " S=" << S << " m=" << moneyness << (call ? " call" : " put");
                 }
         // A strike above A(S - T): the bond can never be worth it.
@@ -426,9 +465,9 @@ namespace quantModeling
         };
         const Pinned pinned[] = {
             {0.25, 0.5, 1.0, true, 0.10645228646363863559},
-            {0.25, 0.5, 0.8, false, 0.0}, // ~1e-204
+            {0.25, 0.5, 0.8, false, 0.0}, // 1.6983030198210745e-204, below
             {0.25, 5.0, 0.8, false, 3.4984247740862578655e-6},
-            {1.0, 2.0, 0.8, false, 2.5701824716703019017e-11},
+            {1.0, 2.0, 0.8, false, 2.5701824716703533947e-11}, // at the strike from #543's zcb (2026-12-12)
             {1.0, 5.0, 0.8, false, 0.010302407828948455059},
             {5.0, 6.0, 0.8, false, 0.00039105595642654673449},
         };
@@ -437,7 +476,16 @@ namespace quantModeling
             const double K = p.moneyness * kFR.zcb(p.S) / kFR.zcb(p.T);
             const double lib = 100.0 * m.bond_option_price(p.call, K, p.T, p.S);
             EXPECT_NEAR(lib, p.value, std::max(1e-12 * p.value, 1e-200)) << "T=" << p.T << " S=" << p.S;
+            const double oracle = 100.0 * (p.call ? kFR.zcb_call(p.T, p.S, K) : kFR.zcb_put(p.T, p.S, K));
+            if (p.value > 0.0)
+            {
+                EXPECT_NEAR(oracle, p.value, 2e-15 * p.value) << "oracle T=" << p.T << " S=" << p.S;
+            }
         }
+        // The oracle's deepest tail, two terms of 4e-203 that cancel 5e3-fold
+        // (mpmath 1.698303019821074518570e-204; the oracle is 7e-14 off).
+        const double K_tail = 0.8 * kFR.zcb(0.5) / kFR.zcb(0.25);
+        EXPECT_NEAR(100.0 * kFR.zcb_put(0.25, 0.5, K_tail), 1.6983030198210745e-204, 2e-13 * 1.6983030198210745e-204);
 
         const double rates[5] = {0.08, 0.09, 0.10, 0.11, 0.12};
         for (int L = 1; L <= 5; ++L)
@@ -454,7 +502,9 @@ namespace quantModeling
                 in.strike = Rx;
                 in.notional = 100.0;
                 const double oracle = cir_cap_random_caplets(kHW90, L, Rx);
-                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle, 3e-11 * std::max(1.0, oracle))
+                // The one-caplet caps at 8 % and 9 % were 2.5e-13 off while A(tau)
+                // went through pow (#594); in the log domain they meet the bound.
+                EXPECT_NEAR(price_capfloor_short_rate_analytic(in).npv, oracle, cir_cap_tolerance(kHW90, L, Rx))
                     << "L=" << L << " Rx=" << Rx;
             }
         const double caps_mp[3][3] = {{1, 0.11, 0.1027569907145588882}, {1, 0.12, 0.026797493673507584438}, {2, 0.11, 0.46568767834635640744}};
@@ -493,60 +543,102 @@ namespace quantModeling
                 }
     }
 
-    TEST(RatesEngines, ShortRateMonteCarloCarriesAFirstOrderEulerBias)
+    TEST(RatesEngines, CirShortRateMonteCarloIsExact)
     {
-        // The short-rate Monte Carlo steps r by Euler (CIR with reflection at
-        // 0) and discounts by trapezes, at most 1/252 a year. Against the exact
-        // prices it is biased high at first order in the step: CIR on
-        // Fusai-Roncoroni's T = 1, S = 2 call and Vasicek on an at-the-money
-        // 2y-into-7y call. The Gaussian models have exact transitions and CIR
-        // an exact non-central chi-square one. Pinned: #517.
+        // CIR steps exactly on the event dates (#605): r by the non-central
+        // chi-square quantile, the discount by its expectation given both
+        // ends (Broadie-Kaya). Fusai-Roncoroni's T = 1, S = 2 call within 3
+        // standard errors of the closed form at 1M paths, and the same below
+        // Feller (a = 0.1, b = 0.02, sigma = 0.1: 0.8 degrees of freedom),
+        // which the Euler route refused (#544). Euler was z = 19 high at the
+        // default 1/252.
         struct Case
         {
-            std::string type;
-            double a, b, sigma, r0, T, S, K, exact;
+            std::string name;
+            orc::Cir m;
+            double T, S, K;
         };
-        const double va = 0.15, vb = 0.045, vs = 0.012, vr = 0.03;
-        const double vP2 = orc::vasicek_zcb(va, vb, vs, vr, 2.0), vP7 = orc::vasicek_zcb(va, vb, vs, vr, 7.0);
-        const Case cases[] = {
-            {"cir", kFR.a, kFR.b, kFR.sigma, kFR.r0, 1.0, 2.0, 0.945136, 100.0 * kFR.zcb_call(1.0, 2.0, 0.945136)},
-            {"vasicek", va, vb, vs, vr, 2.0, 7.0, vP7 / vP2,
-             100.0 * orc::gaussian_zcb_option(true, vP7 / vP2, vP2, vP7, orc::gaussian_bond_vol(va, vs, 2.0, 7.0))}};
+        const orc::Cir below{0.1, 0.02, 0.1, 0.03};
+        const Case cases[] = {{"fusai_roncoroni", kFR, 1.0, 2.0, 0.945136},
+                              {"below_feller", below, 1.0, 3.0, below.zcb(3.0) / below.zcb(1.0)}};
         for (const Case &c : cases)
         {
-            double gaps[3], ses[3];
-            const int steps[3] = {63, 126, 252};
-            for (int i = 0; i < 3; ++i)
+            const double exact = 100.0 * c.m.zcb_call(c.T, c.S, c.K);
+            ScriptRoute route;
+            route.valuation = Date::from_iso("2026-01-01");
+            route.maturity = c.T;
+            route.model.model = "short_rate";
+            route.model.short_rate_type = "cir";
+            route.model.sr_a = c.m.a;
+            route.model.sr_b = c.m.b;
+            route.model.sr_sigma = c.m.sigma;
+            route.model.sr_r0 = c.m.r0;
+            route.name = "bond call";
+            const int expiry = ticks_for(c.T), bond = ticks_for(c.S);
+            // The model's test, not a product's: the call on the bond
+            // written here (the library has no bond option, WP 36 lot 6).
+            char k[32];
+            std::snprintf(k, sizeof k, "%.17g", c.K);
+            const std::string strike = k;
+            const Date valuation = route.valuation;
+            route.script = [strike, expiry, bond, valuation](const scripting::ScriptModelSpec &, int shift)
+            {
+                return (valuation + expiry + shift).to_iso() + "\n    pays 100 * max(df(" +
+                       (valuation + bond).to_iso() + ") - " + strike + ", 0)\n";
+            };
+            PricingSettings settings;
+            settings.mc_paths = 1000000;
+            settings.mc_seed = 7;
+            settings.mc_device = ComputeDevice::Auto;
+            const auto mc = price_by_script(route, settings, false);
+            record_margin("exact_cir_" + c.name, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << c.name;
+        }
+    }
+
+    TEST(RatesEngines, GaussianShortRateMonteCarloIsExact)
+    {
+        // Vasicek and Hull-White draw (r, its integral) exactly (#517), on the
+        // event dates only: an at-the-money 2y-into-7y call within 3 standard
+        // errors of the closed form at 1M paths, whatever max_dt. Euler was
+        // 3.06e-4 high (z = 10.5) at 1/252.
+        const double va = 0.15, vb = 0.045, vs = 0.012, vr = 0.03;
+        const double vP2 = orc::vasicek_zcb(va, vb, vs, vr, 2.0), vP7 = orc::vasicek_zcb(va, vb, vs, vr, 7.0);
+        const double K = vP7 / vP2;
+        const double exact = 100.0 * orc::gaussian_zcb_option(true, K, vP2, vP7, orc::gaussian_bond_vol(va, vs, 2.0, 7.0));
+        for (const std::string type : {"vasicek", "hull_white"})
+            for (const double max_dt : {1.0 / 252.0, 1.0})
             {
                 ScriptRoute route;
-                route.valuation = script_builders::valuation();
-                route.maturity = c.T;
+                route.valuation = Date::from_iso("2026-01-01");
+                route.maturity = 2.0;
                 route.model.model = "short_rate";
-                route.model.short_rate_type = c.type;
-                route.model.sr_a = c.a;
-                route.model.sr_b = c.b;
-                route.model.sr_sigma = c.sigma;
-                route.model.sr_r0 = c.r0;
-                route.model.max_dt = 1.0 / steps[i];
+                route.model.short_rate_type = type;
+                route.model.sr_a = va;
+                route.model.sr_b = vb; // Hull-White: theta = a b
+                route.model.sr_sigma = vs;
+                route.model.sr_r0 = vr;
+                route.model.max_dt = max_dt;
                 route.name = "bond call";
-                const int expiry = ticks_for(c.T), bond = ticks_for(c.S);
-                const double K = c.K;
-                route.script = [K, expiry, bond](const scripting::ScriptModelSpec &, int shift)
-                { return script_builders::bond_option(true, K, 100.0, expiry + shift, bond); };
+                char k[32];
+                std::snprintf(k, sizeof k, "%.17g", K);
+                const std::string strike = k;
+                const Date valuation = route.valuation;
+                const int expiry = ticks_for(2.0), bond = ticks_for(7.0);
+                route.script = [strike, expiry, bond, valuation](const scripting::ScriptModelSpec &, int shift)
+                {
+                    return (valuation + expiry + shift).to_iso() + "\n    pays 100 * max(df(" +
+                           (valuation + bond).to_iso() + ") - " + strike + ", 0)\n";
+                };
                 PricingSettings settings;
                 settings.mc_paths = 1000000;
                 settings.mc_seed = 7;
                 settings.mc_device = ComputeDevice::Auto;
                 const auto mc = price_by_script(route, settings, false);
-                gaps[i] = mc.npv - c.exact;
-                ses[i] = mc.mc_std_error;
-                record_margin("euler_" + c.type + "_dt1/" + std::to_string(steps[i]), mc.npv, c.exact,
-                              3.0 * mc.mc_std_error, mc.mc_std_error);
+                const std::string id = type + (max_dt < 0.5 ? "_dt1/252" : "_dt1");
+                record_margin("exact_" + id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
+                EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
             }
-            EXPECT_GT(gaps[2], 4.0 * ses[2]) << c.type;         // the default step: biased
-            EXPECT_NEAR(gaps[0] / gaps[2], 4.0, 1.0) << c.type; // first order
-            EXPECT_NEAR(gaps[0] / gaps[1], 2.0, 0.5) << c.type;
-        }
     }
 
     TEST(RatesEngines, HullWhiteSwaptionMatchesHenrardTheorem2)

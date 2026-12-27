@@ -4,12 +4,15 @@
 #include "common.hpp"
 
 #include "quantModeling/pricers/inputs.hpp"
-#include "quantModeling/pricers/adapters/equity_vanilla_lv.hpp"
 #include "quantModeling/engines/mc/path_distribution.hpp"
 #include "quantModeling/engines/mc/path_simulation.hpp"
+#include "quantModeling/engines/mc/sabr_path_distribution.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
+#include "quantModeling/market/fx_conventions.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
 #include "quantModeling/market/sabr_calibration.hpp"
+#include "quantModeling/models/equity/sabr.hpp"
+#include "quantModeling/models/equity/sabr_pde_2d.hpp"
 #include "quantModeling/market/slv_calibration.hpp"
 #include "quantModeling/market/superbucket.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
@@ -34,6 +37,8 @@
 #include <cmath>
 #include <limits>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <map>
 #include <tuple>
 #include <memory>
@@ -50,9 +55,10 @@ namespace py = pybind11;
 static py::dict calibrate_rough_bergomi_impl(const std::vector<std::tuple<double, double, double>> &targets,
                                              const std::vector<double> &ttm,
                                              const std::vector<double> &total_variance, int n_paths,
-                                             int steps_per_year, std::uint64_t seed)
+                                             int steps_per_year, std::uint64_t seed, const py::object &cancel)
 {
     using namespace quantModeling;
+    const calibration::StopTest stop = stop_test(cancel);
     std::vector<RoughBergomiTarget> t;
     for (const auto &[T, k, v] : targets)
         t.push_back({T, k, v});
@@ -63,7 +69,7 @@ static py::dict calibrate_rough_bergomi_impl(const std::vector<std::tuple<double
     RoughBergomiCalibration c;
     {
         py::gil_scoped_release release;
-        c = calibrate_rough_bergomi(t, ttm, total_variance, mc);
+        c = calibrate_rough_bergomi(t, ttm, total_variance, mc, kRoughBergomiStart, stop);
     }
     py::dict out;
     out["H"] = c.params.H;
@@ -152,13 +158,11 @@ static py::dict calibrate_vol_surface_impl(
     std::size_t n_strikes, std::size_t n_maturities, std::size_t min_quotes_per_slice,
     const quantModeling::CleaningParams &cleaning_params, const std::string &surface_model,
     double essvi_forward_smoothing, double essvi_min_forward_vol, const std::vector<double> &forward_times,
-    const std::vector<double> &forwards, const std::vector<double> &forward_dfs,
-    double essvi_surface_min_relative_gap)
+    const std::vector<double> &forwards, const std::vector<double> &forward_dfs, double essvi_grid_k_min)
 {
     const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
     quantModeling::ESSVICalibrationSettings essvi;
     essvi.forward_smoothing = essvi_forward_smoothing;
-    essvi.surface_min_relative_gap = essvi_surface_min_relative_gap;
     essvi.min_forward_vol = essvi_min_forward_vol;
     if (surface_model != "svi" && surface_model != "essvi")
         throw std::invalid_argument("calibrate_vol_surface: surface_model is 'svi' or 'essvi'");
@@ -166,7 +170,7 @@ static py::dict calibrate_vol_surface_impl(
         std::move(quotes), spot, rate, dividend, k_min, k_max, n_strikes, n_maturities,
         min_quotes_per_slice, cleaning_params, {}, {}, {},
         surface_model == "essvi" ? quantModeling::SurfaceModel::ESSVI : quantModeling::SurfaceModel::SVI, essvi,
-        curve ? &*curve : nullptr);
+        curve ? &*curve : nullptr, essvi_grid_k_min);
 
     py::list slices;
     for (const auto &s : result.slices)
@@ -211,10 +215,11 @@ static py::dict calibrate_vol_surface_impl(
     out["K_grid"] = result.K_grid;
     out["T_grid"] = result.T_grid;
     out["sigma_loc_flat"] = result.sigma_loc;
-    // The log-moneyness range actually used for the grid above, after
-    // clamping to what every slice observed (see VolSurfacePipelineResult::
-    // k_min in vol_surface_pipeline.hpp) -- any other display grid built
-    // from `slices` should reuse this rather than guessing its own range.
+    // The log-moneyness range of the grid above (VolSurfacePipelineResult::
+    // k_min in vol_surface_pipeline.hpp), and where the quoted strikes start:
+    // a display grid built from `slices` should span [quoted_k_min, k_max]
+    // rather than guess its own range.
+    out["quoted_k_min"] = static_cast<double>(result.quoted_k_min);
     out["k_min"] = static_cast<double>(result.k_min);
     out["k_max"] = static_cast<double>(result.k_max);
     // What the superbucket needs to rerun the calibration it differentiates.
@@ -228,9 +233,15 @@ static py::dict calibrate_vol_surface_impl(
 
 static py::dict calibrate_sabr_slice_impl(
     std::vector<quantModeling::SABRSliceQuote> quotes,
-    quantModeling::Real forward, quantModeling::Real ttm, quantModeling::Real beta)
+    quantModeling::Real forward, quantModeling::Real ttm, quantModeling::Real beta, const py::object &cancel)
 {
-    const auto result = quantModeling::calibrate_sabr_slice(std::move(quotes), forward, ttm, beta);
+    quantModeling::calibration::LevenbergMarquardtSettings settings;
+    settings.stop = stop_test(cancel);
+    quantModeling::SABRSliceCalibration result;
+    {
+        py::gil_scoped_release release;
+        result = quantModeling::calibrate_sabr_slice(std::move(quotes), forward, ttm, beta, settings);
+    }
 
     py::dict out;
     out["ttm"] = static_cast<double>(result.ttm);
@@ -248,10 +259,42 @@ static py::dict calibrate_sabr_slice_impl(
 // ── Stochastic-vol calibration: Heston on an implied-vol surface, then the
 //    SLV leverage on the Dupire grid of that same surface ───────────────────
 
+// The Hull-White rates of a Heston fit under stochastic rates (issue 616):
+// {mean_reversion, sigma, rho, rho_variance}; empty: deterministic rates.
+// `approximation`: what prices the quotes, "exact" (issue 769), "linear"
+// (issue 714), "h1" or "h2".
+static std::optional<quantModeling::HullWhiteRatesForEquity>
+hull_white_rates_from_py(const std::map<std::string, double> &hw, const std::string &approximation)
+{
+    using quantModeling::HestonHullWhiteApproximation;
+    static const std::map<std::string, HestonHullWhiteApproximation> kNames{
+        {"exact", HestonHullWhiteApproximation::Exact},
+        {"linear", HestonHullWhiteApproximation::H1Linear},
+        {"h1", HestonHullWhiteApproximation::H1},
+        {"h2", HestonHullWhiteApproximation::H2}};
+    const auto name = kNames.find(approximation);
+    if (name == kNames.end())
+        throw std::invalid_argument("hull_white_approximation: 'exact', 'linear', 'h1' or 'h2', not '" +
+                                    approximation + "'");
+    if (hw.empty())
+        return std::nullopt;
+    const auto get = [&](const char *k)
+    {
+        const auto it = hw.find(k);
+        if (it == hw.end())
+            throw std::invalid_argument(std::string("hull_white: missing '") + k + "'");
+        return it->second;
+    };
+    return quantModeling::HullWhiteRatesForEquity{get("mean_reversion"), get("sigma"), get("rho"),
+                                                  get("rho_variance"), name->second};
+}
+
 static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
                                       const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols,
-                                      double spot, double rate, double dividend)
+                                      double spot, double rate, double dividend,
+                                      const std::map<std::string, double> &hull_white,
+                                      const std::string &hull_white_approximation, const py::object &cancel)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -262,10 +305,14 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     for (std::size_t i = 0; i < strikes.size(); ++i)
         quotes.push_back({strikes[i], ttms[i], implied_vols[i], 1.0});
 
+    calibration::LevenbergMarquardtSettings settings = heston_lm_settings();
+    settings.stop = stop_test(cancel);
     HestonCalibration res;
     {
         py::gil_scoped_release release;
-        res = calibrate_heston(std::move(quotes), spot, rate, dividend);
+        const auto rates = hull_white_rates_from_py(hull_white, hull_white_approximation);
+        res = rates ? calibrate_heston_hull_white(std::move(quotes), spot, rate, dividend, *rates, settings)
+                    : calibrate_heston(std::move(quotes), spot, rate, dividend, settings);
     }
 
     py::dict out;
@@ -293,7 +340,9 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
 // calibrated parameters give the calibration's own iv_rmse and iv_worst.
 static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const std::vector<double> &ttms,
                                       const std::vector<double> &implied_vols, double spot, double rate,
-                                      double dividend, const std::map<std::string, double> &heston)
+                                      double dividend, const std::map<std::string, double> &heston,
+                                      const std::map<std::string, double> &hull_white,
+                                      const std::string &hull_white_approximation)
 {
     using namespace quantModeling;
     if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
@@ -317,7 +366,8 @@ static py::dict heston_iv_errors_impl(const std::vector<double> &strikes, const 
     std::vector<Real> errors;
     {
         py::gil_scoped_release release;
-        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend);
+        const HestonSurfaceObjective objective(std::move(quotes), spot, rate, dividend, {},
+                                               hull_white_rates_from_py(hull_white, hull_white_approximation));
         errors = objective.implied_vol_errors(p);
     }
     double sum2 = 0.0, worst = 0.0;
@@ -525,6 +575,7 @@ static py::dict smile_to_py(const quantModeling::SmileEstimate &s)
     d["price_stderr"] = s.price_stderr;
     d["implied_vols"] = s.implied_vols;
     d["iv_stderr"] = s.iv_stderr;
+    d["absorbed"] = s.absorbed;
     return d;
 }
 
@@ -563,6 +614,8 @@ static py::dict distribution_to_py(const quantModeling::PathDistribution &r)
     }
     else
         out["barrier"] = py::none();
+    out["device"] = r.device;
+    out["device_note"] = r.device_note;
     return out;
 }
 
@@ -611,6 +664,67 @@ namespace
         out["pillars"] = pillars;
         return out;
     }
+
+    /// heston_closed_form_on_curve (#380): a Heston European on the
+    /// market's forward curve, with every risk the scripted Heston Monte
+    /// Carlo reports, labelled as it labels them.
+    py::dict heston_closed_form_on_curve_impl(const std::string &kind, double spot, double rate, double dividend,
+                                              const py::dict &heston, double strike, double maturity, double units,
+                                              const std::vector<double> &forward_times,
+                                              const std::vector<double> &forwards,
+                                              const std::vector<double> &forward_dfs)
+    {
+        using namespace quantModeling;
+        const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
+        const ForwardCurve c = curve ? *curve : ForwardCurve::flat(spot, rate, dividend);
+        HestonCurveClosedForm v;
+        if (kind == "stock")
+        {
+            // units x S(T): units DF F, linear in F
+            v.value = equity_forward(c, 0.0, maturity);
+            v.value.price *= units;
+            for (auto &e : v.value.sensitivity.log_forward)
+                e.second *= units;
+            for (auto &e : v.value.sensitivity.log_discount)
+                e.second *= units;
+            v.d2_log_forward = v.value.price;
+        }
+        else if (kind == "call" || kind == "put")
+        {
+            const auto at = [&](const char *k)
+            { return heston[k].cast<double>(); };
+            const HestonParams p{at("v0"), at("kappa"), at("theta"), at("xi"), at("rho")};
+            v = heston_vanilla(c, p, strike, maturity, kind == "call", units);
+        }
+        else
+            throw std::invalid_argument("heston_closed_form_on_curve: kind is call, put or stock");
+        const Real g1 = v.value.sensitivity.log_forward.front().second;
+        const auto [rho, dq] = curve_parallel_risks(v.value.sensitivity);
+        py::list pillars;
+        for (const PillarRisk &pr : curve_pillar_risks(c, v.value.sensitivity))
+        {
+            py::dict d;
+            d["label"] = pr.label;
+            d["value"] = pr.value;
+            pillars.append(d);
+        }
+        py::dict params;
+        const char *names[5] = {"v0", "kappa", "theta", "xi", "rho"};
+        for (int i = 0; i < 5; ++i)
+            params[names[i]] = v.d_params[i];
+        py::dict out;
+        out["price"] = v.value.price;
+        out["forward"] = c.forward(maturity);
+        out["discount"] = c.discount(maturity);
+        // F(T) moves with the spot, ln F(T) by d ln S
+        out["delta"] = g1 / spot;
+        out["gamma"] = (v.d2_log_forward - g1) / (spot * spot);
+        out["rho"] = rho;
+        out["dividend_risk"] = dq;
+        out["pillars"] = pillars;
+        out["heston"] = params;
+        return out;
+    }
 } // namespace
 
 void register_market(py::module_ &m)
@@ -649,6 +763,17 @@ void register_market(py::module_ &m)
           "forward and discount at maturity, rho and dividend_risk (parallel shifts) and pillars: "
           "[{label, value}] per pillar, zero[t] and div_yield[t] as the Monte Carlo's, summing to them.");
 
+    m.def("heston_closed_form_on_curve", &heston_closed_form_on_curve_impl, py::arg("kind"), py::arg("spot"),
+          py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("strike"), py::arg("maturity"),
+          py::arg("units") = 1.0, py::arg("forward_times") = std::vector<double>{},
+          py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
+          "A Heston European paid at `maturity` (#380): kind 'call' or 'put' (units x max(+-(S(T) - strike), 0), "
+          "the COS price on F(T) and DF(T)) or 'stock' (units x S(T)), on the market's forward curve (none: "
+          "flat at rate and dividend). Returns price, forward, discount, delta and gamma in the spot, rho and "
+          "dividend_risk (parallel), pillars [{label, value}] labelled as the Monte Carlo's zero[t] and "
+          "div_yield[t], and heston {v0, kappa, theta, xi, rho}: the price's derivatives, by central "
+          "differences of the closed form.");
+
     m.def("dupire_superbucket", &dupire_superbucket_impl, py::arg("slices"), py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("k_min"), py::arg("k_max"),
           py::arg("n_strikes"), py::arg("n_maturities"), py::arg("dV_dsigma_loc"),
@@ -665,14 +790,27 @@ void register_market(py::module_ &m)
           "(market/superbucket.hpp, essvi_superbucket; WP 30 E3).");
     m.def("calibrate_heston", &calibrate_heston_impl, py::arg("strikes"),
           py::arg("ttms"), py::arg("implied_vols"), py::arg("spot"), py::arg("rate"),
-          py::arg("dividend"),
+          py::arg("dividend"), py::arg("hull_white") = std::map<std::string, double>{},
+          py::arg("hull_white_approximation") = "exact", py::arg("cancel") = py::none(),
           "Fit Heston (v0, kappa, theta, xi, rho) to an implied-vol surface by "
           "Levenberg-Marquardt on COS prices (market/heston_calibration.hpp). "
-          "iv_rmse / iv_worst are the exact implied-vol errors, in vol points.");
+          "iv_rmse / iv_worst are the exact implied-vol errors, in vol points. "
+          "hull_white = {mean_reversion, sigma, rho, rho_variance}: Heston under "
+          "those Hull-White rates (calibrate_heston_hull_white); rho then stays "
+          "where the (S, v, r) correlation matrix is positive semi-definite. "
+          "hull_white_approximation: what prices the quotes, 'exact' (the model's "
+          "own characteristic function, heston_hull_white_exact.hpp), or the affine "
+          "approximations 'linear', 'h1' and 'h2' (heston_hull_white_h1.hpp). Those "
+          "have no price where they are no distribution: the fit never steps there, "
+          "and an InvalidInput names the regime when it has nowhere else to end. "
+          "cancel: a callable without argument, read once per iteration; when it returns True the fit "
+          "stops with CalibrationStopped. It never changes the result of a fit that is not stopped.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
+          py::arg("hull_white") = std::map<std::string, double>{}, py::arg("hull_white_approximation") = "exact",
           "Implied-vol errors (model - market, vol points) of given Heston parameters on the surface "
-          "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller.");
+          "calibrate_heston fits: iv_rmse, iv_worst, n_quotes, n_unpriced, iv_errors, feller. RuntimeError where "
+          "the approximation asked for is no distribution.");
     m.def("rough_bergomi_iv_errors", &rough_bergomi_iv_errors_impl, py::arg("targets"), py::arg("xi_times"),
           py::arg("xi_values"), py::arg("H"), py::arg("eta"), py::arg("rho"), py::arg("n_paths") = 20000,
           py::arg("steps_per_year") = 400, py::arg("seed") = 1,
@@ -684,12 +822,14 @@ void register_market(py::module_ &m)
            const std::vector<double> &K_grid, const std::vector<double> &T_grid,
            const std::vector<double> &sigma_loc_flat, const std::vector<double> &forward_times,
            const std::vector<double> &forwards, const std::vector<double> &forward_dfs, std::size_t x_intervals,
-           std::size_t v_intervals, double steps_per_year)
+           std::size_t v_intervals, double steps_per_year, double x_concentration, std::size_t corrector_iterations)
         {
             using namespace quantModeling;
             const HestonParams h = heston_from_py(heston);
             SLVPdeCalibrationSettings settings;
             settings.x_intervals = x_intervals;
+            settings.x_concentration = x_concentration;
+            settings.corrector_iterations = corrector_iterations;
             settings.v_intervals = v_intervals;
             settings.steps_per_year = steps_per_year;
             SLVLeverageGrid grid;
@@ -715,8 +855,13 @@ void register_market(py::module_ &m)
         py::arg("x_intervals") = quantModeling::SLVPdeCalibrationSettings{}.x_intervals,
         py::arg("v_intervals") = quantModeling::SLVPdeCalibrationSettings{}.v_intervals,
         py::arg("steps_per_year") = quantModeling::SLVPdeCalibrationSettings{}.steps_per_year,
+        py::arg("x_concentration") = quantModeling::SLVPdeCalibrationSettings{}.x_concentration,
+        py::arg("corrector_iterations") = quantModeling::SLVPdeCalibrationSettings{}.corrector_iterations,
         "The SLV leverage by the forward Fokker-Planck PDE (WP 33 P4, #456): deterministic, no seed. The same "
-        "dict as calibrate_slv_leverage (its own K and T grids, a staircase in T).");
+        "dict as calibrate_slv_leverage (its own K and T grids, a staircase in T). x_concentration: the x "
+        "grid's sinh concentration around the spot, a share of the horizon's sd (#662). corrector_iterations: "
+        "each step's leverage re-read from the density averaged over the step, second order in the step "
+        "instead of first (#694).");
 
     m.def("calibrate_slv_leverage", &calibrate_slv_leverage_impl, py::arg("spot"),
           py::arg("rate"), py::arg("dividend"), py::arg("heston"), py::arg("K_grid"),
@@ -740,10 +885,10 @@ void register_market(py::module_ &m)
           "it can, else the CPU); on_gpu in the result says which ran (#432).");
     m.def("calibrate_rough_bergomi", &calibrate_rough_bergomi_impl, py::arg("targets"), py::arg("ttm"),
           py::arg("total_variance"), py::arg("n_paths") = 20000, py::arg("steps_per_year") = 400,
-          py::arg("seed") = 1,
+          py::arg("seed") = 1, py::arg("cancel") = py::none(),
           "Calibrate rough Bergomi (H, eta, rho) to implied vols [(ttm, k = ln K/F, vol)] on the "
           "forward variance curve of the variance-swap total variances w_VS(T) at `ttm`; Monte-Carlo on "
-          "common random numbers.");
+          "common random numbers. cancel: as calibrate_heston's.");
     m.def("calibrate_vol_surface", &calibrate_vol_surface_impl,
           py::arg("quotes"), py::arg("spot"), py::arg("rate"), py::arg("dividend"),
           py::arg("k_min") = -0.6, py::arg("k_max") = 0.6,
@@ -752,18 +897,90 @@ void register_market(py::module_ &m)
           py::arg("cleaning_params") = quantModeling::CleaningParams{}, py::arg("surface_model") = "svi",
           py::arg("essvi_forward_smoothing") = 0.1, py::arg("essvi_min_forward_vol") = 0.05,
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
-          py::arg("forward_dfs") = std::vector<double>{}, py::arg("essvi_surface_min_relative_gap") = 0.25,
+          py::arg("forward_dfs") = std::vector<double>{},
+          py::arg("essvi_grid_k_min") = quantModeling::kESSVIGridKMin,
           "Clean raw option quotes, calibrate one SVI slice per maturity, and build the "
-          "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that price_local_vol_mc consumes. "
+          "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that the local_vol script model consumes. "
           "Raises RuntimeError (InvalidInput) if fewer than 2 maturities have enough clean quotes. "
           "forward_times / forwards / forward_dfs: the market's forward curve (WP 32), at whose "
-          "forwards the grid's strikes are placed, K = F(T) e^k; empty: the flat spot e^{(rate - dividend) T}.");
+          "forwards the grid's strikes are placed, K = F(T) e^k; empty: the flat spot e^{(rate - dividend) T}. "
+          "essvi_grid_k_min: under 'essvi', how far down in log-moneyness the grid is carried below the lowest "
+          "quoted strike, at the same spacing (K_grid then has more than n_strikes nodes).");
 
     // ── LocalVolSurface sub-struct ─────────────────────────────────────────────────────────────
     m.def("calibrate_sabr_slice", &calibrate_sabr_slice_impl,
           py::arg("quotes"), py::arg("forward"), py::arg("ttm"), py::arg("beta") = 0.5,
+          py::arg("cancel") = py::none(),
           "Fit SABR (alpha, rho, nu; beta fixed) to one maturity slice's quotes via "
-          "Levenberg-Marquardt multi-start.");
+          "Levenberg-Marquardt multi-start. cancel: as calibrate_heston's.");
+
+    // SABR's smile two ways (issue #632): Hagan 2002's expansion and the
+    // model's own 2D PDE (models/equity/sabr_pde_2d.hpp), which converges
+    // at any maturity and vol-of-vol, so that the Simulation page shows
+    // where the expansion breaks down. One PDE solve per (maturity, strike)
+    // pair; the solves are independent and run on `threads` threads (the
+    // caller, the API, picks the count).
+    m.def(
+        "sabr_reference_smile",
+        [](double forward, const std::vector<double> &ttms, const std::vector<double> &strikes, double alpha,
+           double beta, double rho, double nu, bool pde, std::size_t threads, std::size_t x_intervals,
+           std::size_t y_intervals, std::size_t time_steps)
+        {
+            if (ttms.size() != strikes.size())
+                throw std::invalid_argument("sabr_reference_smile: ttms and strikes must have the same length");
+            const quantModeling::SABRParams p{alpha, beta, rho, nu};
+            quantModeling::SABRPDE2DSettings settings{};
+            if (x_intervals)
+                settings.x_intervals = x_intervals;
+            if (y_intervals)
+                settings.y_intervals = y_intervals;
+            if (time_steps)
+                settings.time_steps = time_steps;
+            const std::size_t n = strikes.size();
+            constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+            std::vector<double> hagan(n), calls(n, nan), pde_iv(n, nan);
+            for (std::size_t i = 0; i < n; ++i)
+                hagan[i] = quantModeling::sabr_implied_vol(forward, strikes[i], ttms[i], p);
+            auto solve = [&](std::size_t i)
+            {
+                calls[i] =
+                    quantModeling::sabr_pde_2d_prices(forward, ttms[i], p, {strikes[i]}, settings).call_prices[0];
+            };
+            if (pde && n > 0)
+            {
+                // The first solve on the caller's thread: a bad input raises
+                // here instead of terminating in a worker.
+                solve(0);
+                py::gil_scoped_release release;
+                std::atomic<std::size_t> next{1};
+                auto work = [&]
+                {
+                    for (std::size_t i = next++; i < n; i = next++)
+                        solve(i);
+                };
+                std::vector<std::thread> pool;
+                for (std::size_t t = 1; t < std::min(std::max<std::size_t>(threads, 1), n); ++t)
+                    pool.emplace_back(work);
+                work();
+                for (auto &t : pool)
+                    t.join();
+                for (std::size_t i = 0; i < n; ++i)
+                    pde_iv[i] = quantModeling::black76_implied_vol(calls[i], forward, strikes[i], ttms[i], 1.0);
+            }
+            py::dict out;
+            out["hagan_iv"] = hagan;
+            out["pde_iv"] = pde_iv;
+            out["pde_calls"] = calls;
+            out["pde_grid"] = py::make_tuple(settings.x_intervals, settings.y_intervals, settings.time_steps);
+            return out;
+        },
+        py::arg("forward"), py::arg("ttms"), py::arg("strikes"), py::arg("alpha"), py::arg("beta"), py::arg("rho"),
+        py::arg("nu"), py::arg("pde") = true, py::arg("threads") = 1, py::arg("x_intervals") = 0,
+        py::arg("y_intervals") = 0, py::arg("time_steps") = 0,
+        "SABR implied lognormal vols at the pairs (ttms[i], strikes[i]): Hagan 2002's expansion "
+        "(hagan_iv) and, with pde, the model's 2D PDE (pde_iv, Black-76 on the undiscounted call "
+        "pde_calls, NaN outside the no-arbitrage bounds; grid pde_grid = (x, y, time steps)). One "
+        "solve per pair, on `threads` threads.");
 
     // ── Path simulation (display/illustration, not a pricing engine) ────────────────
     m.def(
@@ -825,9 +1042,11 @@ void register_market(py::module_ &m)
            double ttm, std::size_t n_steps, long long n_paths, long long n_display, int seed,
            int steps_per_year, const std::vector<double> &quantiles, std::size_t n_bins,
            const std::vector<std::size_t> &smile_dates, const std::vector<double> &smile_moneyness,
-           std::size_t forward_start, double barrier, double barrier_strike)
+           std::size_t forward_start, double barrier, double barrier_strike, const std::string &device)
         {
             using namespace quantModeling;
+            if (device != "auto" && device != "cpu" && device != "gpu")
+                throw std::invalid_argument("simulate_path_distribution: device must be 'auto', 'cpu' or 'gpu'");
             DistributionSettings settings;
             settings.n_steps = n_steps;
             settings.n_paths = n_paths;
@@ -853,9 +1072,16 @@ void register_market(py::module_ &m)
                         throw std::invalid_argument(std::string("simulate_path_distribution: sabr needs '") + k + "'");
                     return it->second;
                 };
-                SABRSimModel<Real> sim(spot, rate, get("alpha"), get("beta"), get("rho"), get("nu"), max_dt);
+                // Issue #600: the paths on the GPU when there is one (Auto),
+                // the CPU's exact scheme otherwise -- the same step code and
+                // the same draws, so the same numbers to the CPU/GPU
+                // tolerance.
+                const SabrPathModel m{spot, rate, get("alpha"), get("beta"), get("rho"), get("nu"), max_dt};
+                const ComputeDevice d = device == "gpu"   ? ComputeDevice::Gpu
+                                        : device == "cpu" ? ComputeDevice::Cpu
+                                                          : ComputeDevice::Auto;
                 py::gil_scoped_release release;
-                res = simulate_path_distribution(sim, spot, rate, rate, ttm, settings);
+                res = simulate_sabr_path_distribution(m, ttm, settings, d);
             }
             else
             {
@@ -890,10 +1116,85 @@ void register_market(py::module_ &m)
         py::arg("quantiles") = std::vector<double>{0.05, 0.25, 0.5, 0.75, 0.95},
         py::arg("n_bins") = 50, py::arg("smile_dates") = std::vector<std::size_t>{},
         py::arg("smile_moneyness") = std::vector<double>{}, py::arg("forward_start") = 0,
-        py::arg("barrier") = 0.0, py::arg("barrier_strike") = 0.0,
+        py::arg("barrier") = 0.0, py::arg("barrier_strike") = 0.0, py::arg("device") = "auto",
         "The law of a model's paths and the prices they imply "
         "(engines/mc/path_distribution.hpp): quantiles and histograms of S_t, "
         "instantaneous vol, martingale check, ATM vol term structure, vanilla "
         "smiles, forward smile and an up-and-out call, each with its standard "
-        "error. Models: black_scholes, sabr (spot = the forward), local_vol, heston, slv.");
+        "error. Models: black_scholes, sabr (spot = the forward), local_vol, heston, slv. "
+        "device (sabr only; the others run on the CPU): 'auto' (the GPU when the server has one, "
+        "else the CPU), 'cpu' or 'gpu'; the result's 'device' says where the paths ran.");
+
+    // ── FX quoting conventions (issue #524) ──────────────────────────────────────────
+    py::enum_<quantModeling::FxDeltaType>(m, "FxDeltaType")
+        .value("SpotPips", quantModeling::FxDeltaType::SpotPips)
+        .value("ForwardPips", quantModeling::FxDeltaType::ForwardPips)
+        .value("SpotPremiumAdjusted", quantModeling::FxDeltaType::SpotPremiumAdjusted)
+        .value("ForwardPremiumAdjusted", quantModeling::FxDeltaType::ForwardPremiumAdjusted);
+    py::enum_<quantModeling::FxAtmConvention>(m, "FxAtmConvention")
+        .value("Forward", quantModeling::FxAtmConvention::Forward)
+        .value("DeltaNeutral", quantModeling::FxAtmConvention::DeltaNeutral)
+        .value("DeltaNeutralPips", quantModeling::FxAtmConvention::DeltaNeutralPips);
+    m.def(
+        "fx_delta", [](double spot, double rate_domestic, double rate_foreign, double maturity, quantModeling::FxDeltaType type, double strike, double vol, bool is_call)
+        { return quantModeling::fx_delta({spot, rate_domestic, rate_foreign, maturity}, type, strike, vol, is_call); },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("type"),
+        py::arg("strike"), py::arg("vol"), py::arg("is_call"),
+        "FX delta of one of the four types (Reiswich-Wystup 2010 eqs. 10-17).");
+    m.def(
+        "fx_strike_from_delta", [](double spot, double rate_domestic, double rate_foreign, double maturity, quantModeling::FxDeltaType type, double delta, double vol, bool is_call)
+        { return quantModeling::fx_strike_from_delta({spot, rate_domestic, rate_foreign, maturity}, type, delta, vol, is_call); },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("type"),
+        py::arg("delta"), py::arg("vol"), py::arg("is_call"),
+        "The strike of a given FX delta (signed: puts < 0); premium-adjusted calls: the strike right of the delta's maximum.");
+    m.def(
+        "fx_atm_strike", [](double spot, double rate_domestic, double rate_foreign, double maturity, quantModeling::FxAtmConvention atm, quantModeling::FxDeltaType type, double atm_vol)
+        { return quantModeling::fx_atm_strike({spot, rate_domestic, rate_foreign, maturity}, atm, type, atm_vol); },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("atm"),
+        py::arg("type"), py::arg("atm_vol"), "The ATM strike of an FX convention (ATMF or delta-neutral straddle).");
+    m.def(
+        "calibrate_fx_smile",
+        [](double spot, double rate_domestic, double rate_foreign, double maturity, double atm_vol,
+           double risk_reversal, double broker_strangle, double delta, quantModeling::FxDeltaType type,
+           quantModeling::FxAtmConvention atm, const std::string &family)
+        {
+            const quantModeling::FxMarket mk{spot, rate_domestic, rate_foreign, maturity};
+            const quantModeling::FxSmileQuote q{atm_vol, risk_reversal, broker_strangle, delta, type, atm};
+            py::dict out;
+            quantModeling::FxSmileReport r;
+            if (family == "sabr")
+            {
+                const auto cal = quantModeling::calibrate_fx_sabr_smile(mk, q);
+                out["alpha"] = cal.params.alpha;
+                out["beta"] = cal.params.beta;
+                out["rho"] = cal.params.rho;
+                out["nu"] = cal.params.nu;
+                r = cal.report;
+            }
+            else if (family == "parabolic")
+            {
+                const auto cal = quantModeling::calibrate_fx_parabolic_smile(mk, q);
+                r = cal.report;
+            }
+            else
+                throw std::invalid_argument("calibrate_fx_smile: family must be 'sabr' or 'parabolic'");
+            out["atm_strike"] = r.atm_strike;
+            out["call_strike"] = r.call_strike;
+            out["put_strike"] = r.put_strike;
+            out["call_vol"] = r.call_vol;
+            out["put_vol"] = r.put_vol;
+            out["smile_strangle"] = r.smile_strangle;
+            out["market_strangle_vol"] = r.market_strangle.vol;
+            out["market_strangle_call_strike"] = r.market_strangle.call_strike;
+            out["market_strangle_put_strike"] = r.market_strangle.put_strike;
+            out["market_strangle_price"] = r.market_strangle.price;
+            out["max_residual"] = r.max_residual;
+            return out;
+        },
+        py::arg("spot"), py::arg("rate_domestic"), py::arg("rate_foreign"), py::arg("maturity"), py::arg("atm_vol"),
+        py::arg("risk_reversal"), py::arg("broker_strangle"), py::arg("delta") = 0.25,
+        py::arg("type") = quantModeling::FxDeltaType::SpotPips,
+        py::arg("atm") = quantModeling::FxAtmConvention::DeltaNeutral, py::arg("family") = "sabr",
+        "One expiry's FX smile from ATM / risk reversal / broker strangle quotes (Clark 2011 s3.7): "
+        "family 'sabr' (beta = 1, Clark s3.10.1) or 'parabolic' (Reiswich-Wystup 2012).");
 }

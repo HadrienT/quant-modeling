@@ -39,6 +39,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "on a grid of dates that includes every payment date, and each trade "
             "repriced on each path at each date. Close-out netting is applied path by "
             "path: values add up before the positive part is taken.",
+            "The adjustments are integrals over time. The value jumps at each "
+            "payment, so the grid also has the day before it and, with collateral, "
+            "the last day and the end of the margin period that follows it. Between "
+            "two dates the exposure counts for the mean of its two values.",
         ],
     ),
     (
@@ -113,7 +117,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "capital — is run on them. So the capital of a scripted trade is the "
             "internal models method's, which reads the simulated exposure; the "
             "standardised approach would need a supervisory description the "
-            "script does not carry. Its value today is a Monte-Carlo price, and "
+            "script does not carry. Its value today is a Monte-Carlo price, shown "
+            "with its standard error, and "
             "ISDA SIMM, which needs sensitivities scenario by scenario, gives way "
             "to the regression model of the margin.",
         ],
@@ -126,9 +131,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "defaults more often precisely when it owes more. It is modelled as "
             "Hull & White (2012) do: the hazard rate depends on the value of the "
             "netting set, λ(t) = exp(a(t) + b × V(t)), with a(t) solved at each "
-            "date so that the survival probability averaged over the scenarios is "
-            "still the market's. The parameter moves default probability between "
-            "scenarios; it does not create any.",
+            "date so that the counterparty's CDS keeps its market spread, each "
+            "scenario counting with its discount factor. The parameter moves "
+            "default probability between scenarios; it does not change what the "
+            "market pays for it.",
             "The parameter is entered per reference notional of 10 M: a value of "
             "10 multiplies the hazard by e^0.5 ≈ 1.65 in a scenario where the "
             "netting set is worth 5 % of the notional more. It has no market "
@@ -138,6 +144,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "then the move of the value over ten days, which is no larger where "
             "the value is high. Funding, margin and capital adjustments keep the "
             "market survival curve.",
+            "Solving a(t) on the simulated scenarios adds noise of its own, and "
+            "cancels some: the standard errors shown count it, scenario by "
+            "scenario.",
         ],
     ),
     (
@@ -155,7 +164,7 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "SIMM works from sensitivities): if you give today's actual margin, the "
             "whole profile is scaled to start from it.",
             "When every trade is a swap or a European swaption, the margin is "
-            "instead ISDA SIMM itself (methodology version 2.8+2512, interest rate "
+            "instead ISDA SIMM itself (methodology version {simm_version}, interest rate "
             "risk class), computed in every scenario at every date from the "
             "sensitivities of that scenario: the PV01 at each of the twelve "
             "vertices of the curve, weighted by ISDA's risk weights and aggregated "
@@ -166,6 +175,16 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "its price implies. (SIMM asks for sensitivities to market rates; zero "
             "rates are used here.) SIMM is calibrated on a period of stress and "
             "comes out about one and a half times the regression model's margin.",
+            "The margin received and the margin posted are two amounts. Each party "
+            "computes what it collects from its own sensitivities, so the margin "
+            "the bank posts is the SIMM of the opposite sensitivities. Delta and "
+            "vega come out the same; the curvature, which charges the side that "
+            "faces an option holder's gains, does not: on a bought swaption the "
+            "bank receives more than it posts, on a sold one it posts more. Swaps "
+            "alone have no curvature, and one amount both ways. The regression, "
+            "which bounds the move of the value on either side, also gives one "
+            "amount. CVA, PFE and KVA are computed under the margin received; DVA "
+            "is computed under the margin posted, and the MVA is its cost.",
             "With that margin the exposure is what is left beyond it, on about one "
             "path in a hundred: the CVA almost disappears. What replaces it is the "
             "cost of funding the margin posted, MVA = −Σ E[D × IM](t) × survival of "
@@ -222,10 +241,15 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "simulation, which the rule allows; and the stressed calibration the "
             "rule adds (CRE53.7) is not run.",
             "KVA = −Σ E[D × capital](t) × survival of both parties × cost of capital "
-            "× Δt (Green, Kenyon & Dennis, 2014). An option keeps today's moneyness "
-            "in its supervisory delta, and after its last exercise date it is "
-            "carried as its underlying swap. Market-risk capital of the hedges and "
-            "the leverage ratio are not included.",
+            "× Δt (Green, Kenyon & Dennis, 2014). A European option's supervisory "
+            "delta (CRE52.40) is taken on each path at that path's underlying "
+            "price — the forward swap rate under a swaption, the spot under an "
+            "equity option — with the time left to its exercise; after its "
+            "exercise date it is carried as its underlying where it ended in the "
+            "money and is gone where it did not. A Bermudan keeps today's "
+            "moneyness and, after its last exercise date, is carried as its "
+            "underlying swap. Market-risk capital of the hedges and the leverage "
+            "ratio are not included.",
         ],
     ),
     (
@@ -273,6 +297,11 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "the estimation window, and θ drives the result (a long-run rate below "
             "today's makes payer swaps lose value on average). They are shown with "
             "their standard errors and can be set by hand.",
+            "Under a CSA the risk measures carry the same collateral as the price: "
+            "variation margin and, when initial margin is exchanged, the margin "
+            "model fitted on the pricing scenarios, read on each historical scenario "
+            "at that scenario's value. What the PFE then shows is what the margin "
+            "leaves of the move over the margin period of risk.",
         ],
     ),
     (
@@ -282,7 +311,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "of the netting set minus its CVA without the trade — the price to charge "
             "for adding it, positive when the trade reduces the risk. Marginal CVA: "
             "the Euler allocation, the trade's value on the paths where the netting "
-            "set is positive; the shares add up to the total. There is no exact "
+            "set is positive; the shares add up to the total. Under wrong-way risk "
+            "the default probability of each scenario, that of the whole set, is "
+            "held while the trade's size moves, so the shares still add up. There is no exact "
             "allocation under a CSA with a threshold or a minimum transfer amount.",
         ],
     ),
@@ -296,9 +327,17 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "values agree to about fourteen digits; the last ones differ because a "
             "graphics card does not compute an exponential exactly as a processor "
             "does. The result is the same, bit for bit, on one card or on two.",
-            "A Bermudan or a scripted trade is valued by regression, and SIMM on "
-            "every path needs the sensitivities of each scenario: both stay on the "
-            "CPU. The response says where the paths ran and why.",
+            "When every trade is valued there and no initial margin is asked for, "
+            "the figures themselves — exposure, adjustments, each trade's share, "
+            "capital — are reduced on the card, and the paths never come back. "
+            "Otherwise the value of every trade on every path is read on the CPU. "
+            "Both routes give the same figures on the same paths, to a billionth of "
+            "their value; the response says which one was taken.",
+            "A Bermudan is valued there too: the regressions of its value and its "
+            "exercise rule are fitted on the CPU, on paths of their own, and the card "
+            "evaluates them. So does SIMM on every path, from the sensitivities of "
+            "each scenario. A scripted trade, whose cash flows the script replays, "
+            "stays on the CPU. The response says where the paths ran and why.",
         ],
     ),
     (
@@ -450,11 +489,13 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "Beside the swap rates, swaption volatilities and credit spreads, the "
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
-            "dividend yield or the euro zero rates, and the correlations. The "
-            "correlations are historical estimates: their sensitivities measure "
-            "what an estimation error costs. The euro curve is reported by zero rate "
-            "at each of its pillars and the euro rate model by its two parameters, "
-            "not yet mapped to euro swap rates and swaption volatilities.",
+            "dividend yield, and the correlations. The correlations are historical "
+            "estimates: their sensitivities measure what an estimation error costs.",
+            "The euro side is reported to its own quotes, like the dollar side: the "
+            "Euribor swap rates its curve is bootstrapped from and the euro swaption "
+            "volatilities its rate model is calibrated on. A quote moves alone, and "
+            "the euro curve, the euro rate model and the exchange rate's volatility "
+            "in the model follow it.",
             "SA-CVA is not reported for such a netting set: the capital would have "
             "to add the foreign-exchange or equity risk class to the interest rate "
             "and credit spread ones, and a figure without it would understate it.",
@@ -569,14 +610,21 @@ _EQUITY_SECTIONS = [
 
 
 def methodology(
-    two_currencies: bool = False, equity: bool = False
+    simm_version: str, two_currencies: bool = False, equity: bool = False
 ) -> List[MethodologySection]:
+    """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
     )
-    return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
+    return [
+        MethodologySection(
+            title=t,
+            paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
+        )
+        for t, p in sections
+    ]
 
 
 #: The move of the netting set's value the explanations are written for, as a

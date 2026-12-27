@@ -33,15 +33,18 @@
 
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/analytic/multi_asset.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/equity/multi_asset_bs_sim_model.hpp"
-#include "quantModeling/pricers/adapters/equity_basket.hpp"
-#include "quantModeling/pricers/adapters/equity_rainbow.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "support/library_product.hpp"
 #include "support/multi_asset_oracle.hpp"
 
+#include <array>
 #include <cmath>
+#include <limits>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -163,26 +166,6 @@ namespace quantModeling
         /// quadrature error well inside it.
         constexpr double kSevenDecimals = 6e-8;
         constexpr double kFourDecimals = 5.1e-5;
-
-        PricingResult basket_mc(const Assets &a, const std::vector<double> &w, double K, int seed)
-        {
-            BasketBSInput in;
-            in.spots = a.S;
-            in.vols = a.sigma;
-            in.dividends = a.q;
-            in.weights = w;
-            in.correlations.assign(a.S.size(), std::vector<Real>(a.S.size()));
-            for (std::size_t i = 0; i < a.S.size(); ++i)
-                for (std::size_t j = 0; j < a.S.size(); ++j)
-                    in.correlations[i][j] = a.corr(i, j);
-            in.strike = K;
-            in.maturity = a.T;
-            in.rate = a.r;
-            in.is_call = true;
-            in.n_paths = 200000;
-            in.seed = seed;
-            return price_equity_basket_bs_mc(in);
-        }
     } // namespace
 
     // ── the oracles against the published values ───────────────────────────
@@ -281,7 +264,9 @@ namespace quantModeling
             record_margin(id, lb, published, kFourDecimals);
             EXPECT_NEAR(lb, published, kFourDecimals) << id;
             if (misprint)
+            {
                 EXPECT_NEAR(lb - row.lb_fa1, 6.6e-5, 1e-6) << id;
+            }
             const double exact = test_support::basket_call(a, kDlvWeights, row.K, {40});
             EXPECT_LE(row.lb_opt, exact + kFourDecimals) << id;
             EXPECT_LE(exact, row.ub + kFourDecimals) << id;
@@ -441,113 +426,44 @@ namespace quantModeling
 
     // ── the engines ────────────────────────────────────────────────────────
 
-    TEST(MultiAssetEngines, BasketMonteCarloOnChoiSpreads)
-    {
-        for (const int i : {0, 5, 10})
-        {
-            const auto mc = basket_mc(choi_s1(), {1.0, -1.0}, kS1Strikes[i], 11 + i);
-            record_margin("mc_choi_S1_K" + std::to_string(kS1Strikes[i]), mc.npv, kS1[i], 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, kS1[i], 3.0 * mc.mc_std_error);
-        }
-        for (const int i : {0, 4, 9})
-        {
-            const auto mc = basket_mc(choi_s2(kS2Rho[i]), {1.0, -1.0}, 100.0, 31 + i);
-            record_margin("mc_choi_S2_rho" + std::to_string(kS2Rho[i]), mc.npv, kS2[i], 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, kS2[i], 3.0 * mc.mc_std_error);
-        }
-    }
-
-    TEST(MultiAssetEngines, BasketMonteCarloOnKrekel)
-    {
-        const std::vector<double> w(4, 0.25);
-        for (const int i : {0, 5, 10})
-        {
-            const auto mc = basket_mc(choi_b1(0.5), w, kB1Strikes[i], 51 + i);
-            record_margin("mc_choi_B1_K" + std::to_string(kB1Strikes[i]), mc.npv, kB1K[i], 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, kB1K[i], 3.0 * mc.mc_std_error);
-        }
-        for (const int i : {0, 5})
-        {
-            const auto mc = basket_mc(choi_b1(kB1Rho[i]), w, 100.0, 71 + i);
-            record_margin("mc_choi_B1_rho" + std::to_string(kB1Rho[i]), mc.npv, kB1R[i], 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, kB1R[i], 3.0 * mc.mc_std_error);
-        }
-        for (const int i : {0, 6})
-        {
-            const auto mc = basket_mc(choi_b1(0.5, kB1Sigma[i], 1.0), w, 100.0, 81 + i);
-            record_margin("mc_choi_B1_sigma" + std::to_string(kB1Sigma[i]), mc.npv, kB1S[i], 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, kB1S[i], 3.0 * mc.mc_std_error);
-        }
-    }
-
-    TEST(MultiAssetEngines, BasketMonteCarloOnTheG7)
-    {
-        for (const int t : {0, 3})
-            for (int k = 0; k < 3; ++k)
-            {
-                const auto mc = basket_mc(choi_b2(kB2T[t]), kG7Weights, kB2Strikes[k], 91 + 3 * t + k);
-                const std::string id = "mc_choi_B2_T" + std::to_string(kB2T[t]) + "_K" + std::to_string(kB2Strikes[k]);
-                record_margin(id, mc.npv, kB2[k][t], 3.0 * mc.mc_std_error, mc.mc_std_error);
-                EXPECT_NEAR(mc.npv, kB2[k][t], 3.0 * mc.mc_std_error);
-            }
-    }
-
-    TEST(MultiAssetEngines, BasketMonteCarloOnThreeAssetSpreads)
-    {
-        for (const int i : {0, 4})
-            for (const double sigma : {0.3, 0.6})
-            {
-                const double published = sigma == 0.3 ? kLi03[i] : kLi06[i];
-                const auto mc = basket_mc(li_three(sigma), {1.0, -1.0, -1.0}, kLiStrikes[i], 101 + i);
-                // Li et al.'s four decimals are well below the noise.
-                record_margin("mc_li_s" + std::to_string(sigma) + "_K" + std::to_string(kLiStrikes[i]), mc.npv,
-                              published, 3.0 * mc.mc_std_error, mc.mc_std_error);
-                EXPECT_NEAR(mc.npv, published, 3.0 * mc.mc_std_error);
-            }
-    }
-
     TEST(MultiAssetEngines, WorstAndBestOfMonteCarloAgainstStulz)
     {
-        // Two assets in performance terms: S_i(0) = 1, strike K, notional N.
-        // Stulz's prices generated by the oracle (D4: no published table in
-        // the kbase gives them).
+        // The library's worst-of and best-of calls (WP 36 lot 6), two assets
+        // in performance terms, against Stulz's prices generated by the
+        // oracle (D4: no published table in the kbase gives them). The
+        // templates read three underlyings: the third is made inert, nearly
+        // deterministic (vol 1e-8) and far above the others for the worst-of
+        // (dividend -3, a drift of +3 a year) or far below for the best-of
+        // (dividend +3), so the two-asset payoff is priced exactly.
         struct Case
         {
             TwoAssets a;
             double K;
+            const char *worst_id, *best_id;
         };
-        const Case cases[] = {{{1.0, 1.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0}, 1.0},
-                              {{1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}, 0.9}};
-        int seed = 121;
+        const Case cases[] = {{{1.0, 1.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0}, 1.0, "worst_of_call_k100_t1", "best_of_call_k100_t1"},
+                              {{1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}, 0.9, "worst_of_call_k90_t2", "best_of_call_k90_t2"}};
+        std::uint64_t seed = 121;
         for (const Case &c : cases)
             for (const bool worst : {true, false})
-                for (const bool call : {true, false})
-                {
-                    RainbowBSInput in;
-                    in.spots = {100.0, 50.0}; // performance: the level does not matter
-                    in.vols = {c.a.sigma1, c.a.sigma2};
-                    in.dividends = {c.a.q1, c.a.q2};
-                    in.correlations = {{1.0, c.a.rho}, {c.a.rho, 1.0}};
-                    in.maturity = c.a.T;
-                    in.strike = c.K;
-                    in.is_call = call;
-                    in.rate = c.a.r;
-                    in.notional = 100.0;
-                    in.n_paths = 200000;
-                    in.seed = seed++;
-                    const auto mc = worst ? price_worst_of_bs_mc(in) : price_best_of_bs_mc(in);
-                    const double exact = 100.0 * (call ? test_support::stulz_call(c.a, c.K, !worst)
-                                                       : test_support::stulz_put(c.a, c.K, !worst));
-                    const std::string id = std::string(worst ? "worst" : "best") + (call ? "_call" : "_put") +
-                                           "_K" + std::to_string(c.K);
-                    record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-                    EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
-                }
+            {
+                const auto &sheet = library_test::rendered(worst ? c.worst_id : c.best_id);
+                TwoAssets a = c.a;
+                a.T = library_test::event_times(sheet.script, sheet.valuation).back(); // the rendered dates
+                scripting::ScriptModelSpec spec;
+                spec.model = "black_scholes";
+                spec.rate = a.r;
+                spec.spots = {100.0, 50.0, 70.0}; // performance: the levels do not matter
+                spec.vols = {a.sigma1, a.sigma2, 1e-8};
+                spec.dividends = {a.q1, a.q2, worst ? -3.0 : 3.0};
+                spec.correlation = {1.0, a.rho, 0.0, a.rho, 1.0, 0.0, 0.0, 0.0, 1.0};
+                const auto mc = library_test::price(sheet, spec, library_test::paths(200000, static_cast<int>(seed++)));
+                const double exact = 100.0 * test_support::stulz_call(a, c.K, !worst);
+                const std::string id = std::string(worst ? "worst" : "best") + "_call_K" + std::to_string(c.K);
+                record_margin(id, library_test::npv(mc), exact, 3.0 * library_test::std_error(mc),
+                              library_test::std_error(mc));
+                EXPECT_NEAR(library_test::npv(mc), exact, 3.0 * library_test::std_error(mc)) << id;
+            }
     }
 
     namespace
@@ -618,80 +534,451 @@ namespace quantModeling
         }
     }
 
-    TEST(MultiAssetEngines, BenchopProblem6SpreadIsMargrabe)
-    {
-        // BENCHOP 2015 problem 6: r = 0.03, sigma = 0.15 on both, rho = 0.5,
-        // K = 0, T = 1, at its five points; reference Margrabe (eq. A14).
-        const double points[5][2] = {{100, 90}, {100, 100}, {100, 110}, {90, 100}, {110, 100}};
-        int seed = 141;
-        for (const auto &p : points)
-        {
-            const Assets a{{p[0], p[1]}, {0.0, 0.0}, {0.15, 0.15}, equicorrelation(2, 0.5), 0.03, 1.0};
-            const double exact = test_support::margrabe_exchange({p[0], p[1], 0.0, 0.0, 0.15, 0.15, 0.5, 0.03, 1.0});
-            const auto mc = basket_mc(a, {1.0, -1.0}, 0.0, seed++);
-            record_margin("mc_benchop6_" + std::to_string(int(p[0])) + "_" + std::to_string(int(p[1])), mc.npv, exact,
-                          3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
-        }
-    }
-
-    TEST(MultiAssetEngines, BasketMonteCarloLimits)
-    {
-        // One asset (the engine wants two: the second one weighs 0):
-        // Black-Scholes. Perfect correlation with unequal vols: the
-        // comonotonic price.
-        const Assets single{{100.0, 50.0}, {0.02, 0.0}, {0.3, 0.5}, equicorrelation(2, 0.4), 0.05, 2.0};
-        for (const double K : {80.0, 110.0})
-        {
-            const auto mc = basket_mc(single, {1.0, 0.0}, K, 151 + int(K));
-            const double exact = std::exp(-single.r * single.T) *
-                                 test_support::black_forward_call(single.forwards()[0], K, 0.3 * std::sqrt(2.0));
-            record_margin("mc_one_asset_K" + std::to_string(K), mc.npv, exact, 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
-        }
-        Assets one = choi_b1(1.0);
-        one.sigma = {0.1, 0.2, 0.4, 0.8};
-        const std::vector<double> w(4, 0.25);
-        for (const double K : {60.0, 100.0, 160.0})
-        {
-            const auto mc = basket_mc(one, w, K, 171 + int(K));
-            const double exact = test_support::basket_comonotonic_upper(one, w, K);
-            record_margin("mc_comonotonic_K" + std::to_string(K), mc.npv, exact, 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error);
-        }
-    }
-
     TEST(MultiAssetEngines, QuantoMonteCarloEngineAgainstAnalytic)
     {
+        // The library's quanto call (WP 36 lot 6) simulated as the site does:
+        // Black-Scholes at the domestic rate, its dividend raised to the
+        // quanto's effective yield q_eff = r_d - r_f + q + rho sigma_S sigma_X,
+        // against Reiner's closed form (the registry's analytic route).
         QuantoBSInput in{};
         in.spot = 100.0;
         in.strike = 105.0;
-        in.maturity = 0.5;
         in.rate_domestic = 0.08;
         in.rate_foreign = 0.05;
         in.dividend = 0.04;
         in.vol = 0.2;
         in.fx_vol = 0.1;
         in.fx_rate = 1.5;
-        in.n_paths = 400000;
+        in.is_call = true;
+        const auto &sheet = library_test::rendered("quanto_call_k105_t05");
+        in.maturity = library_test::event_times(sheet.script, sheet.valuation).back();
         int seed = 191;
         for (const double rho : {-0.6, 0.3})
-            for (const bool call : {true, false})
+        {
+            in.correlation = rho;
+            const auto analytic = default_registry().price(
+                {InstrumentKind::EquityVanillaOption, ModelKind::QuantoBlackScholes, EngineKind::Analytic,
+                 PricingInput{in}});
+            const double q_eff = in.rate_domestic - in.rate_foreign + in.dividend + rho * in.vol * in.fx_vol;
+            const auto mc = library_test::price(
+                sheet, library_test::black_scholes(in.spot, in.rate_domestic, q_eff, in.vol),
+                library_test::paths(400000, seed++));
+            record_margin(std::string("quanto_mc_call_rho") + std::to_string(rho), library_test::npv(mc),
+                          analytic.npv, 3.0 * library_test::std_error(mc), library_test::std_error(mc));
+            EXPECT_NEAR(library_test::npv(mc), analytic.npv, 3.0 * library_test::std_error(mc)) << rho;
+        }
+    }
+    // ── the analytic engine (#502) against the published values and the oracles ──
+
+    namespace
+    {
+        analytic::LognormalAssets lognormal(const Assets &a)
+        {
+            analytic::LognormalAssets out;
+            out.forwards = a.forwards();
+            out.vols = a.sigma;
+            const int n = static_cast<int>(a.S.size());
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j)
+                    out.correlation.push_back(a.corr(i, j));
+            out.maturity = a.T;
+            out.discount = std::exp(-a.r * a.T);
+            return out;
+        }
+
+        double engine_call(const Assets &a, const std::vector<double> &w, double K)
+        {
+            return analytic::linear_option(lognormal(a), w, K, true).value;
+        }
+    } // namespace
+
+    TEST(MultiAssetAnalytic, BivariateNormalIsTheOraclesIntegral)
+    {
+        // Genz 2004 against adaptive Gauss-Kronrod, every branch of Genz
+        // (|rho| < 0.3, < 0.75, < 0.925, beyond, and both signs).
+        double worst = 0.0;
+        for (const double rho : {-0.999, -0.95, -0.9, -0.6, -0.2, 0.0, 0.25, 0.5, 0.8, 0.93, 0.99, 0.9999})
+            for (const double a : {-4.0, -1.5, -0.3, 0.0, 0.7, 2.0, 5.0})
+                for (const double b : {-3.0, -0.8, 0.0, 0.4, 1.9})
+                {
+                    const double e = analytic::bivariate_normal_cdf(a, b, rho);
+                    const double o = test_support::bivariate_normal_cdf(a, b, rho);
+                    worst = std::max(worst, std::abs(e - o));
+                    EXPECT_NEAR(e, o, 1e-14) << a << " " << b << " " << rho;
+                }
+        record_margin("analytic_bivariate_normal_worst", worst, 0.0, 1e-14);
+        // rho = +-1: the min of the two marginals, or their overlap.
+        EXPECT_NEAR(analytic::bivariate_normal_cdf(0.3, -0.2, 1.0), test_support::norm_cdf(-0.2), 1e-15);
+        EXPECT_NEAR(analytic::bivariate_normal_cdf(0.3, 0.2, -1.0),
+                    test_support::norm_cdf(0.3) + test_support::norm_cdf(0.2) - 1.0, 1e-15);
+    }
+
+    TEST(MultiAssetAnalytic, ReproducesChoiAndLiZhouDengSpreads)
+    {
+        for (int i = 0; i < 11; ++i)
+        {
+            const double v = engine_call(choi_s1(), {1.0, -1.0}, kS1Strikes[i]);
+            record_margin("analytic_choi_S1_K" + std::to_string(kS1Strikes[i]), v, kS1[i], kSevenDecimals);
+            EXPECT_NEAR(v, kS1[i], kSevenDecimals);
+            EXPECT_NEAR(v, test_support::linear_call(choi_s1(), {1.0, -1.0}, kS1Strikes[i]), 1e-9);
+        }
+        for (int i = 0; i < 10; ++i)
+        {
+            const double v = engine_call(choi_s2(kS2Rho[i]), {1.0, -1.0}, 100.0);
+            record_margin("analytic_choi_S2_rho" + std::to_string(kS2Rho[i]), v, kS2[i], kSevenDecimals);
+            EXPECT_NEAR(v, kS2[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 5; ++i)
+            for (const double sigma : {0.3, 0.6})
             {
-                in.correlation = rho;
-                in.is_call = call;
-                in.seed = seed++;
-                const auto analytic = default_registry().price({InstrumentKind::EquityVanillaOption,
-                                                                ModelKind::QuantoBlackScholes, EngineKind::Analytic,
-                                                                PricingInput{in}});
-                const auto mc = default_registry().price({InstrumentKind::EquityVanillaOption,
-                                                          ModelKind::QuantoBlackScholes, EngineKind::MonteCarlo,
-                                                          PricingInput{in}});
-                record_margin(std::string("quanto_mc_") + (call ? "call" : "put") + "_rho" + std::to_string(rho),
-                              mc.npv, analytic.npv, 3.0 * mc.mc_std_error, mc.mc_std_error);
-                EXPECT_NEAR(mc.npv, analytic.npv, 3.0 * mc.mc_std_error);
+                const double v = engine_call(li_three(sigma), {1.0, -1.0, -1.0}, kLiStrikes[i]);
+                const double published = sigma == 0.3 ? kLi03[i] : kLi06[i];
+                record_margin("analytic_li_s" + std::to_string(sigma) + "_K" + std::to_string(kLiStrikes[i]), v,
+                              published, kFourDecimals);
+                EXPECT_NEAR(v, published, kFourDecimals);
+                // the oracle's adaptive Gauss-Kronrod is good to a few 1e-9 here
+                EXPECT_NEAR(v, test_support::linear_call(li_three(sigma), {1.0, -1.0, -1.0}, kLiStrikes[i]), 1e-8);
             }
+    }
+
+    TEST(MultiAssetAnalytic, ReproducesChoiBaskets)
+    {
+        const std::vector<double> w(4, 0.25);
+        for (int i = 0; i < 11; ++i)
+        {
+            const double v = engine_call(choi_b1(0.5), w, kB1Strikes[i]);
+            record_margin("analytic_choi_B1_K" + std::to_string(kB1Strikes[i]), v, kB1K[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1K[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 6; ++i)
+        {
+            const double v = engine_call(choi_b1(kB1Rho[i]), w, 100.0);
+            record_margin("analytic_choi_B1_rho" + std::to_string(kB1Rho[i]), v, kB1R[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1R[i], kSevenDecimals);
+        }
+        for (int i = 0; i < 7; ++i)
+        {
+            const double v = engine_call(choi_b1(0.5, kB1Sigma[i], 1.0), w, 100.0);
+            record_margin("analytic_choi_B1_sigma" + std::to_string(kB1Sigma[i]), v, kB1S[i], kSevenDecimals);
+            EXPECT_NEAR(v, kB1S[i], kSevenDecimals);
+        }
+        for (int t = 0; t < 4; ++t)
+            for (int k = 0; k < 3; ++k)
+            {
+                const analytic::QuadraturePrice p =
+                    analytic::linear_option(lognormal(choi_b2(kB2T[t])), kG7Weights, kB2Strikes[k], true);
+                const std::string id =
+                    "analytic_choi_B2_T" + std::to_string(kB2T[t]) + "_K" + std::to_string(kB2Strikes[k]);
+                record_margin(id, p.value, kB2[k][t], kSevenDecimals);
+                EXPECT_NEAR(p.value, kB2[k][t], kSevenDecimals) << p.evaluations << " evaluations";
+            }
+    }
+
+    TEST(MultiAssetAnalytic, MargrabeStulzAndParities)
+    {
+        const TwoAssets cases[] = {{100.0, 100.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0},
+                                   {100.0, 105.0, 0.06, 0.09, 0.11, 0.16, 0.63, 0.05, 0.5},
+                                   {1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}};
+        for (const TwoAssets &a : cases)
+        {
+            const double F1 = a.S1 * std::exp((a.r - a.q1) * a.T), F2 = a.S2 * std::exp((a.r - a.q2) * a.T);
+            const double df = std::exp(-a.r * a.T);
+            const double margrabe = analytic::exchange_option(F1, F2, a.sigma1, a.sigma2, a.rho, a.T, df);
+            EXPECT_NEAR(margrabe, test_support::margrabe_exchange(a), 1e-13 * a.S1);
+            const Assets two{{a.S1, a.S2}, {a.q1, a.q2}, {a.sigma1, a.sigma2}, equicorrelation(2, a.rho), a.r, a.T};
+            EXPECT_NEAR(engine_call(two, {1.0, -1.0}, 0.0), margrabe, 1e-10 * a.S1);
+            for (const double K : {0.9 * a.S1, a.S1, 1.2 * a.S1})
+                for (const bool on_max : {false, true})
+                {
+                    const double c = analytic::min_max_option(F1, F2, a.sigma1, a.sigma2, a.rho, K, a.T, df, true, on_max);
+                    const double p = analytic::min_max_option(F1, F2, a.sigma1, a.sigma2, a.rho, K, a.T, df, false, on_max);
+                    EXPECT_NEAR(c, test_support::stulz_call(a, K, on_max), 1e-12 * a.S1);
+                    EXPECT_NEAR(p, test_support::stulz_put(a, K, on_max), 1e-12 * a.S1);
+                }
+            // Baskets: a put by parity, and the one-asset basket is Black.
+            const analytic::LognormalAssets l = lognormal(two);
+            const double call = analytic::linear_option(l, {0.4, 0.6}, a.S1, true).value;
+            const double put = analytic::linear_option(l, {0.4, 0.6}, a.S1, false).value;
+            EXPECT_NEAR(call - put, df * (0.4 * F1 + 0.6 * F2 - a.S1), 1e-12 * a.S1);
+            EXPECT_NEAR(analytic::linear_option(l, {1.0, 0.0}, a.S1, true).value,
+                        df * test_support::black_forward_call(F1, a.S1, a.sigma1 * std::sqrt(a.T)), 1e-12 * a.S1);
+            // All weights negative: the put on the flipped basket.
+            EXPECT_NEAR(analytic::linear_option(l, {-0.4, -0.6}, -a.S1, true).value, put, 1e-12 * a.S1);
+        }
+    }
+    // ── Johnson 1987: the min and the max of three assets (#606) ────────────
+
+    namespace
+    {
+        analytic::LognormalAssets three(const double S[3], const double sigma[3], double r12, double r13, double r23,
+                                        double r, double T, const double q[3] = nullptr)
+        {
+            Eigen::MatrixXd c(3, 3);
+            c << 1.0, r12, r13, r12, 1.0, r23, r13, r23, 1.0;
+            return lognormal(Assets{{S[0], S[1], S[2]},
+                                    {q ? q[0] : 0.0, q ? q[1] : 0.0, q ? q[2] : 0.0},
+                                    {sigma[0], sigma[1], sigma[2]},
+                                    c,
+                                    r,
+                                    T});
+        }
+        Assets oracle_three(const analytic::LognormalAssets &l, double r)
+        {
+            // forwards back to spots with no dividend at the rate r
+            Assets a;
+            for (int i = 0; i < 3; ++i)
+            {
+                a.S.push_back(l.forwards[i] * std::exp(-r * l.maturity));
+                a.q.push_back(0.0);
+                a.sigma.push_back(l.vols[i]);
+            }
+            a.corr = Eigen::MatrixXd(3, 3);
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    a.corr(i, j) = l.correlation[i * 3 + j];
+            a.r = r;
+            a.T = l.maturity;
+            return a;
+        }
+        double vanilla(const analytic::LognormalAssets &l, int i, double K)
+        {
+            return l.discount * test_support::black_forward_call(l.forwards[i], K, l.vols[i] * std::sqrt(l.maturity));
+        }
+        double pair_min(const analytic::LognormalAssets &l, int i, int j, double K)
+        {
+            return analytic::min_max_option(l.forwards[i], l.forwards[j], l.vols[i], l.vols[j], l.correlation[i * 3 + j],
+                                            K, l.maturity, l.discount, true, false);
+        }
+    } // namespace
+
+    TEST(MultiAssetAnalytic, TrivariateNormalIsTheOraclesIntegral)
+    {
+        // Plackett-Genz against integrating X1 out (nested Gauss-Kronrod),
+        // each correlation the largest in turn, both signs, near-singular
+        // matrices included.
+        const double R[][3] = {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}, {0.9, 0.9, 0.9}, {0.6, 0.4, 0.6}, {-0.4, 0.3, 0.5}, {0.95, 0.2, 0.1}, {0.1, -0.9, 0.2}, {0.1, 0.05, -0.97}, {0.99, 0.98, 0.975}, {-0.45, -0.45, -0.05}, {0.7, -0.6, 0.0}};
+        const double H[] = {-3.0, -1.2, 0.0, 0.5, 2.2};
+        double worst = 0.0;
+        for (const auto &r : R)
+            for (const double h1 : H)
+                for (const double h2 : H)
+                    for (const double h3 : {-2.0, 0.3, 1.7})
+                    {
+                        const double e = analytic::trivariate_normal_cdf(h1, h2, h3, r[0], r[1], r[2]);
+                        const double o = test_support::trivariate_normal_cdf(h1, h2, h3, r[0], r[1], r[2]);
+                        worst = std::max(worst, std::abs(e - o));
+                        EXPECT_NEAR(e, o, 1e-13) << h1 << " " << h2 << " " << h3 << " | " << r[0] << " " << r[1]
+                                                 << " " << r[2];
+                    }
+        record_margin("analytic_trivariate_normal_worst", worst, 0.0, 1e-13);
+        // Closed forms: independent, the orthant P(X < 0) = 1/8 + (asin r12 +
+        // asin r13 + asin r23) / (4 pi), and an infinite bound.
+        EXPECT_NEAR(analytic::trivariate_normal_cdf(0.3, -0.5, 1.1, 0.0, 0.0, 0.0),
+                    test_support::norm_cdf(0.3) * test_support::norm_cdf(-0.5) * test_support::norm_cdf(1.1), 1e-16);
+        for (const auto &r : R)
+            EXPECT_NEAR(analytic::trivariate_normal_cdf(0.0, 0.0, 0.0, r[0], r[1], r[2]),
+                        0.125 + (std::asin(r[0]) + std::asin(r[1]) + std::asin(r[2])) / (4.0 * M_PI), 2e-16);
+        EXPECT_NEAR(analytic::trivariate_normal_cdf(0.4, std::numeric_limits<double>::infinity(), -0.2, 0.5, 0.3, 0.6),
+                    analytic::bivariate_normal_cdf(0.4, -0.2, 0.3), 1e-16);
+        EXPECT_THROW(analytic::trivariate_normal_cdf(0.0, 0.0, 0.0, 0.9, 0.9, -0.9), InvalidInput);
+    }
+
+    TEST(MultiAssetAnalytic, JohnsonAtTwoAssetsIsStulz)
+    {
+        const TwoAssets cases[] = {{100.0, 100.0, 0.0, 0.0, 0.3, 0.3, 0.5, 0.05, 1.0},
+                                   {100.0, 105.0, 0.06, 0.09, 0.11, 0.16, 0.63, 0.05, 0.5},
+                                   {1.0, 1.0, 0.02, 0.0, 0.2, 0.4, -0.3, 0.03, 2.0}};
+        for (const TwoAssets &a : cases)
+        {
+            const double F1 = a.S1 * std::exp((a.r - a.q1) * a.T), F2 = a.S2 * std::exp((a.r - a.q2) * a.T);
+            const double df = std::exp(-a.r * a.T);
+            analytic::LognormalAssets l{{F1, F2}, {a.sigma1, a.sigma2}, {1.0, a.rho, a.rho, 1.0}, a.T, df};
+            for (const double K : {0.0, 0.5 * a.S1, 0.9 * a.S1, a.S1, 1.2 * a.S1})
+                for (const bool call : {true, false})
+                    for (const bool on_max : {false, true})
+                    {
+                        const double j = analytic::min_max_option(l, K, call, on_max);
+                        const double s =
+                            analytic::min_max_option(F1, F2, a.sigma1, a.sigma2, a.rho, K, a.T, df, call, on_max);
+                        EXPECT_NEAR(j, s, 1e-14 * a.S1) << K << call << on_max;
+                    }
+            // one asset: Black
+            analytic::LognormalAssets one{{F1}, {a.sigma1}, {1.0}, a.T, df};
+            EXPECT_NEAR(analytic::min_max_option(one, a.S1, true, true),
+                        df * test_support::black_forward_call(F1, a.S1, a.sigma1 * std::sqrt(a.T)), 1e-14 * a.S1);
+        }
+    }
+
+    TEST(MultiAssetAnalytic, ReproducesBoyleTseJohnsonValues)
+    {
+        // Boyle and Tse 1990 (J. Financial Quant. Anal. 25(2), kbase
+        // `boyle-tse-1990-algorithm-computing-values-options`), Tables 2-7:
+        // Johnson's 1987 values ("accurate") of calls on the max and the min
+        // of three assets, r = 10 %, T = 1, no dividends, to three decimals.
+        struct Table
+        {
+            double S[3], sigma[3], r12, r13, r23;
+            double max[5], min[5];
+        };
+        const Table tables[] = {
+            {{40, 40, 40}, {0.3, 0.3, 0.3}, 0.9, 0.9, 0.9, {16.351, 12.384, 8.986, 6.270, 4.229}, {10.405, 7.094, 4.588, 2.840, 1.698}},
+            {{40, 40, 40}, {0.25, 0.3, 0.35}, 0.9, 0.9, 0.9, {16.687, 12.661, 9.223, 6.496, 4.462}, {10.178, 6.917, 4.427, 2.681, 1.545}},
+            {{40, 40, 40}, {0.3, 0.3, 0.3}, 0.6, 0.4, 0.6, {20.018, 15.730, 11.832, 8.520, 5.895}, {7.214, 4.345, 2.419, 1.262, 0.626}},
+            {{40, 40, 40}, {0.25, 0.3, 0.35}, 0.6, 0.4, 0.6, {20.153, 15.847, 11.929, 8.611, 5.995}, {7.172, 4.311, 2.379, 1.220, 0.589}},
+            {{40, 45, 50}, {0.3, 0.3, 0.3}, 0.9, 0.9, 0.9, {23.765, 19.448, 15.436, 11.882, 8.888}, {12.686, 9.084, 6.200, 4.061, 2.570}},
+            {{40, 45, 50}, {0.3, 0.3, 0.3}, 0.6, 0.4, 0.6, {26.955, 22.510, 18.245, 14.321, 10.889}, {9.973, 6.600, 4.078, 2.373, 1.314}},
+        };
+        const double strikes[5] = {30, 35, 40, 45, 50};
+        for (int t = 0; t < 6; ++t)
+        {
+            const Table &b = tables[t];
+            const analytic::LognormalAssets l = three(b.S, b.sigma, b.r12, b.r13, b.r23, 0.1, 1.0);
+            for (int k = 0; k < 5; ++k)
+                for (const bool on_max : {true, false})
+                {
+                    const double v = analytic::min_max_option(l, strikes[k], true, on_max);
+                    const double published = on_max ? b.max[k] : b.min[k];
+                    const std::string id = std::string("johnson_boyle_tse_T") + std::to_string(t + 2) +
+                                           (on_max ? "_max_K" : "_min_K") + std::to_string(int(strikes[k]));
+                    // Two printed values sit 0.9e-3 and 1.0e-3 away (Table 2's min
+                    // at K = 50, 1.69748; Table 3's min at K = 45, 2.68007),
+                    // where the integration oracle agrees with the engine to
+                    // 1e-12: the 1987 trivariate CDF's error, or a misprint.
+                    const bool off = (t == 0 && !on_max && k == 4) || (t == 1 && !on_max && k == 3);
+                    const double tol = off ? 1.1e-3 : 5.1e-4;
+                    record_margin(id, v, published, tol);
+                    EXPECT_NEAR(v, published, tol) << id;
+                    EXPECT_NEAR(v, test_support::johnson_by_integration(oracle_three(l, 0.1), strikes[k], on_max),
+                                1e-12 * b.S[0])
+                        << id;
+                }
+        }
+    }
+
+    TEST(MultiAssetAnalytic, JohnsonEqualsItsIntegrationOverTheThirdAsset)
+    {
+        const double S1[3] = {100, 95, 110}, v1[3] = {0.2, 0.35, 0.25}, q1[3] = {0.01, 0.0, 0.03};
+        const double S2[3] = {1, 1, 1}, v2[3] = {0.45, 0.15, 0.3};
+        const analytic::LognormalAssets cases[] = {three(S1, v1, 0.5, 0.3, 0.7, 0.04, 1.5, q1),
+                                                   three(S2, v2, -0.2, 0.4, 0.1, 0.02, 0.75),
+                                                   three(S2, v2, 0.85, 0.8, 0.9, 0.0, 3.0)};
+        const double rs[3] = {0.04, 0.02, 0.0};
+        double worst = 0.0;
+        for (int c = 0; c < 3; ++c)
+        {
+            const analytic::LognormalAssets &l = cases[c];
+            const Assets a = oracle_three(l, rs[c]);
+            const double scale = l.forwards[0];
+            for (const double k : {0.7, 1.0, 1.25})
+                for (const bool on_max : {true, false})
+                {
+                    const double K = k * scale;
+                    const double e = analytic::min_max_option(l, K, true, on_max);
+                    const double o = test_support::johnson_by_integration(a, K, on_max);
+                    worst = std::max(worst, std::abs(e - o) / scale);
+                    EXPECT_NEAR(e, o, 1e-13 * scale) << c << " " << k << " " << on_max;
+                }
+        }
+        record_margin("johnson_vs_integration_worst_relative", worst, 0.0, 1e-13);
+    }
+
+    TEST(MultiAssetAnalytic, JohnsonIdentitiesAndBounds)
+    {
+        const double S[3] = {100, 90, 105}, v[3] = {0.25, 0.4, 0.3}, q[3] = {0.02, 0.0, 0.01};
+        for (const auto &rho : {std::array<double, 3>{0.5, 0.3, 0.7}, std::array<double, 3>{-0.3, 0.2, 0.4},
+                                std::array<double, 3>{0.9, 0.85, 0.95}})
+        {
+            const analytic::LognormalAssets l = three(S, v, rho[0], rho[1], rho[2], 0.03, 2.0, q);
+            const double df = l.discount;
+            const double e_min = analytic::min_max_option(l, 0.0, true, false);
+            const double e_max = analytic::min_max_option(l, 0.0, true, true);
+            double prev_max = 1e300, prev_min = 1e300, prev_slope_max = -1e300;
+            for (const double K : {60.0, 80.0, 95.0, 100.0, 110.0, 130.0})
+            {
+                const double cmax = analytic::min_max_option(l, K, true, true);
+                const double cmin = analytic::min_max_option(l, K, true, false);
+                const double pmax = analytic::min_max_option(l, K, false, true);
+                const double pmin = analytic::min_max_option(l, K, false, false);
+                // inclusion-exclusion over the order statistics, through
+                // f(x) = (x - K)^+, monotone: max = sum - pairs' min + min
+                const double vanillas = vanilla(l, 0, K) + vanilla(l, 1, K) + vanilla(l, 2, K);
+                const double pairs = pair_min(l, 0, 1, K) + pair_min(l, 0, 2, K) + pair_min(l, 1, 2, K);
+                EXPECT_NEAR(cmax, vanillas - pairs + cmin, 1e-12 * S[0]) << K;
+                // parity, on E[m] = the call at K = 0
+                EXPECT_NEAR(cmax - pmax, e_max - df * K, 1e-12 * S[0]);
+                EXPECT_NEAR(cmin - pmin, e_min - df * K, 1e-12 * S[0]);
+                // bounds: the min of three below every pair's, the max above
+                // every vanilla and below their sum
+                EXPECT_LE(cmin, std::min({pair_min(l, 0, 1, K), pair_min(l, 0, 2, K), pair_min(l, 1, 2, K)}));
+                EXPECT_GE(cmax, std::max({vanilla(l, 0, K), vanilla(l, 1, K), vanilla(l, 2, K)}));
+                EXPECT_LE(cmax, vanillas);
+                EXPECT_GE(cmin, 0.0);
+                EXPECT_GE(pmin, pmax);
+                // decreasing in K
+                EXPECT_LT(cmax, prev_max);
+                EXPECT_LT(cmin, prev_min);
+                prev_max = cmax;
+                prev_min = cmin;
+                (void)prev_slope_max;
+            }
+            // E[min] + E[max] by inclusion-exclusion at K = 0
+            const double sumF = df * (l.forwards[0] + l.forwards[1] + l.forwards[2]);
+            const double pairs0 = pair_min(l, 0, 1, 0.0) + pair_min(l, 0, 2, 0.0) + pair_min(l, 1, 2, 0.0);
+            EXPECT_NEAR(e_max, sumF - pairs0 + e_min, 1e-12 * S[0]);
+            // the strike-derivative: -df P(m > K) in [-df, 0], and convexity
+            const double K = 100.0, h = 1e-3;
+            for (const bool on_max : {true, false})
+            {
+                const double up = analytic::min_max_option(l, K + h, true, on_max);
+                const double mid = analytic::min_max_option(l, K, true, on_max);
+                const double dn = analytic::min_max_option(l, K - h, true, on_max);
+                const double slope = (up - dn) / (2.0 * h);
+                EXPECT_LT(slope, 0.0);
+                EXPECT_GT(slope, -df);
+                EXPECT_GT(up - 2.0 * mid + dn, 0.0);
+            }
+        }
+        // A third asset nearly deterministic and far above (min) or below
+        // (max) leaves Stulz on the first two.
+        const double S3[3] = {100, 95, 1e5}, v3[3] = {0.3, 0.2, 1e-6};
+        const analytic::LognormalAssets far_up = three(S3, v3, 0.4, 0.0, 0.0, 0.02, 1.0);
+        EXPECT_NEAR(analytic::min_max_option(far_up, 100.0, true, false), pair_min(far_up, 0, 1, 100.0), 1e-12);
+        const double S4[3] = {100, 95, 1e-3};
+        const analytic::LognormalAssets far_down = three(S4, v3, 0.4, 0.0, 0.0, 0.02, 1.0);
+        EXPECT_NEAR(analytic::min_max_option(far_down, 100.0, true, true),
+                    analytic::min_max_option(far_down.forwards[0], far_down.forwards[1], 0.3, 0.2, 0.4, 100.0, 1.0,
+                                             far_down.discount, true, true),
+                    1e-12);
+        EXPECT_THROW(analytic::min_max_option(analytic::LognormalAssets{{1, 1, 1, 1}, {0.2, 0.2, 0.2, 0.2}, std::vector<double>(16, 0.0), 1.0, 1.0},
+                                              1.0, true, true),
+                     InvalidInput);
+    }
+
+    TEST(MultiAssetEngines, ThreeAssetWorstAndBestOfMonteCarloAgainstJohnson)
+    {
+        // The library's worst-of and best-of calls, all three assets live,
+        // against Johnson in performance terms (each S_i(0) = 1).
+        std::uint64_t seed = 606;
+        const double v[3] = {0.25, 0.35, 0.2}, q[3] = {0.01, 0.0, 0.02}, ones[3] = {1.0, 1.0, 1.0};
+        for (const bool worst : {true, false})
+        {
+            const auto &sheet = library_test::rendered(worst ? "worst_of_call_k100_t1" : "best_of_call_k100_t1");
+            const double T = library_test::event_times(sheet.script, sheet.valuation).back();
+            const double r = 0.03;
+            scripting::ScriptModelSpec spec;
+            spec.model = "black_scholes";
+            spec.rate = r;
+            spec.spots = {100.0, 50.0, 70.0};
+            spec.vols = {v[0], v[1], v[2]};
+            spec.dividends = {q[0], q[1], q[2]};
+            spec.correlation = {1.0, 0.6, 0.3, 0.6, 1.0, 0.45, 0.3, 0.45, 1.0};
+            const auto mc = library_test::price(sheet, spec, library_test::paths(400000, static_cast<int>(seed++)));
+            const double exact =
+                100.0 * analytic::min_max_option(three(ones, v, 0.6, 0.3, 0.45, r, T, q), 1.0, true, !worst);
+            const std::string id = std::string(worst ? "worst" : "best") + "_of_3_call_vs_johnson";
+            record_margin(id, library_test::npv(mc), exact, 3.0 * library_test::std_error(mc),
+                          library_test::std_error(mc));
+            EXPECT_NEAR(library_test::npv(mc), exact, 3.0 * library_test::std_error(mc)) << id;
+        }
     }
 } // namespace quantModeling

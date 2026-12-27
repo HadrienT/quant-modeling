@@ -1,0 +1,47 @@
+== pure Heston (BENCHOP-SLV 3 variance, sigma_r = 0), no control, error vs closed form, bp
+  M   50  -0.187  -1.352  +1.753
+  M  100  -0.051  -0.342  +0.002
+  M  200  -0.013  -0.085  -0.021
+  M  400  -0.003  -0.021  +0.002
+  M  800  -0.000  -0.005  -0.005
+== HHW, Heston control, power-4 grid on [0, 8]: error vs M = 800 / Nt = 320, bp
+  P3 rho_sr -0.5 rho_vr +0.5: COS terms with |phi_Heston| > 1e-12: 160 of 160
+    M  25 Nt  10  -5.385  -5.433  -5.567   Richardson M/2M  -0.796  -0.716  -0.662
+    M  25 Nt  20  -5.082  -5.193  -5.370   Richardson M/2M  -0.501  -0.482  -0.471
+    M  50 Nt  10  -1.943  -1.895  -1.888   Richardson M/2M  -0.473  -0.392  -0.335
+    M  50 Nt  20  -1.646  -1.660  -1.696   Richardson M/2M  -0.179  -0.159  -0.144
+    M  50 Nt  40  -1.572  -1.601  -1.648   Richardson M/2M  -0.105  -0.100  -0.097
+    M 100 Nt  20  -0.546  -0.534  -0.532   Richardson M/2M  -0.107  -0.086  -0.071
+    M 100 Nt  40  -0.472  -0.475  -0.484   Richardson M/2M  -0.034  -0.028  -0.023
+    M 200 Nt  80  -0.125  -0.125  -0.126
+    M 100 Nt 40 with N = 164 COS terms:  -0.472  -0.475  -0.484
+  P3 rho_sr +0.5 rho_vr -0.5: COS terms with |phi_Heston| > 1e-12: 160 of 160
+    M  25 Nt  10  +8.092  +6.553  +5.410   Richardson M/2M  +0.882  +0.766  +0.671
+    M  25 Nt  20  +7.836  +6.323  +5.205   Richardson M/2M  +0.630  +0.541  +0.471
+    M  50 Nt  10  +2.684  +2.213  +1.856   Richardson M/2M  +0.449  +0.397  +0.351
+    M  50 Nt  20  +2.431  +1.987  +1.654   Richardson M/2M  +0.197  +0.172  +0.152
+    M  50 Nt  40  +2.368  +1.930  +1.604   Richardson M/2M  +0.135  +0.116  +0.102
+    M 100 Nt  20  +0.756  +0.626  +0.527   Richardson M/2M  +0.099  +0.089  +0.080
+    M 100 Nt  40  +0.693  +0.570  +0.477   Richardson M/2M  +0.036  +0.032  +0.030
+    M 200 Nt  80  +0.184  +0.153  +0.129
+    M 100 Nt 40 with N = 164 COS terms:  +0.693  +0.570  +0.477
+  #616 xi 1.0 rho_vr -0.5: COS terms with |phi_Heston| > 1e-12: 160 of 160
+    M  25 Nt  10  +5.730  +4.696  +3.226   Richardson M/2M  +0.393  +0.346  +0.270
+    M  25 Nt  20  +5.613  +4.592  +3.136   Richardson M/2M  +0.278  +0.245  +0.183
+    M  50 Nt  10  +1.727  +1.433  +1.009   Richardson M/2M  +0.192  +0.170  +0.143
+    M  50 Nt  20  +1.612  +1.332  +0.921   Richardson M/2M  +0.077  +0.068  +0.056
+    M  50 Nt  40  +1.583  +1.306  +0.899   Richardson M/2M  +0.048  +0.043  +0.034
+    M 100 Nt  20  +0.461  +0.384  +0.272   Richardson M/2M  +0.039  +0.036  +0.032
+    M 100 Nt  40  +0.432  +0.359  +0.250   Richardson M/2M  +0.011  +0.010  +0.010
+    M 200 Nt  80  +0.109  +0.091  +0.065
+    M 100 Nt 40 with N = 164 COS terms:  +0.432  +0.359  +0.250
+  #616 xi 1.0 rho_vr +0.5: COS terms with |phi_Heston| > 1e-12: 160 of 160
+    M  25 Nt  10  +0.966  +3.055  +4.818   Richardson M/2M  +0.113  +0.266  +0.400
+    M  25 Nt  20  +0.908  +2.958  +4.678   Richardson M/2M  +0.057  +0.170  +0.264
+    M  50 Nt  10  +0.326  +0.963  +1.505   Richardson M/2M  +0.081  +0.150  +0.219
+    M  50 Nt  20  +0.270  +0.867  +1.367   Richardson M/2M  +0.025  +0.055  +0.082
+    M  50 Nt  40  +0.256  +0.843  +1.333   Richardson M/2M  +0.011  +0.031  +0.048
+    M 100 Nt  20  +0.086  +0.258  +0.404   Richardson M/2M  +0.019  +0.033  +0.049
+    M 100 Nt  40  +0.072  +0.234  +0.369   Richardson M/2M  +0.005  +0.010  +0.015
+    M 200 Nt  80  +0.018  +0.060  +0.095
+    M 100 Nt 40 with N = 164 COS terms:  +0.072  +0.234  +0.369

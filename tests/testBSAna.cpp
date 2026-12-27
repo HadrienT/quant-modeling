@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/analytic/black_scholes.hpp"
 #include "quantModeling/instruments/base.hpp"
+#include "quantModeling/instruments/equity/vanilla.hpp"
+#include "quantModeling/models/equity/black_scholes.hpp"
+#include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
 
 #include <cmath>
@@ -239,6 +243,22 @@ namespace quantModeling
         EXPECT_EQ(PricingResult{}.mc_std_error, 0.0);
         EXPECT_EQ(priceEuroVanilla(OptionType::Call).mc_std_error, 0.0);
         EXPECT_EQ(priceEuroVanilla(OptionType::Put).mc_std_error, 0.0);
+    }
+
+    // The European closed form given an American option (#822): refused, not
+    // priced as a European. The same option with a European exercise prices.
+    TEST(BlackScholesRefusals, AmericanExercise)
+    {
+        PricingContext ctx{MarketView{}, PricingSettings{},
+                           std::make_shared<BlackScholesModel>(100.0, 0.05, 0.02, 0.2)};
+        BSEuroVanillaAnalyticEngine engine(ctx);
+        for (const OptionType type : {OptionType::Call, OptionType::Put})
+        {
+            const auto payoff = std::make_shared<PlainVanillaPayoff>(type, 100.0);
+            EXPECT_NO_THROW(price(VanillaOption(payoff, std::make_shared<EuropeanExercise>(1.0), 1.0), engine));
+            EXPECT_THROW(price(VanillaOption(payoff, std::make_shared<AmericanExercise>(1.0), 1.0), engine),
+                         UnsupportedInstrument);
+        }
     }
 
 } // namespace quantModeling

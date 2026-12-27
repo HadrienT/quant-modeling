@@ -25,8 +25,6 @@ namespace quantModeling
             in.correlation = 0.30;
             in.fx_rate = 1.10; // USD per EUR, fixed in advance
             in.is_call = true;
-            in.n_paths = 400000;
-            in.seed = 7;
             return in;
         }
 
@@ -120,14 +118,6 @@ namespace quantModeling
                   price_with(hi, EngineKind::Analytic).npv);
     }
 
-    TEST(Quanto, MonteCarloAgreesWithTheClosedFormWithinItsError)
-    {
-        const QuantoBSInput in = base_input();
-        const PricingResult mc = price_with(in, EngineKind::MonteCarlo);
-        ASSERT_GT(mc.mc_std_error, 0.0);
-        EXPECT_NEAR(mc.npv, reiner(in), 4.0 * mc.mc_std_error);
-    }
-
     TEST(Quanto, GreeksAreTheQuantosOwnByFiniteDifferences)
     {
         // The engine holds q_eff fixed; the adapter corrects rho and vega.
@@ -146,6 +136,13 @@ namespace quantModeling
         EXPECT_NEAR(*res.greeks.delta, bumped(&QuantoBSInput::spot, 1e-2), 1e-6);
         EXPECT_NEAR(*res.greeks.vega, bumped(&QuantoBSInput::vol, 1e-5), 1e-4);
         EXPECT_NEAR(*res.greeks.rho, bumped(&QuantoBSInput::rate_domestic, 1e-6), 1e-4);
+        // Theta per year (#822): the quanto drift does not depend on T.
+        EXPECT_NEAR(*res.greeks.theta, -bumped(&QuantoBSInput::maturity, 1e-4), 1e-6);
+        QuantoBSInput up = in, dn = in;
+        up.spot += 8.0;
+        dn.spot -= 8.0;
+        EXPECT_NEAR(*res.greeks.gamma,
+                    (reiner(up) - 2.0 * reiner(in) + reiner(dn)) / 64.0, 1e-9);
     }
 
     TEST(Quanto, InvalidInputsAreRefused)

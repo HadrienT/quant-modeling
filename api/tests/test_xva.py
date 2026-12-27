@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import replace
 from datetime import date, timedelta
 
 os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
 import pandas as pd
 import pytest
+import quantmodeling as qm
 from fastapi.testclient import TestClient
 
 from api.app import (
@@ -28,6 +30,7 @@ from api.app import (
     xva,
     xva_fx,
     xva_record,
+    xva_schemas,
 )
 from api.app import replay as valuation_replay
 from api.app.audit.store import set_store_for_testing
@@ -78,6 +81,18 @@ DEFAULT_RATES = {
     "B": [(46, 3.95), (124, 11.7), (30, 1.88)],
     "CCC": [(24, 27.59), (70, 45.64), (92, 28.52)],
 }
+#: The euro side's quotes: Euribor par rates (a flat 3.5 % curve, continuously
+#: compounded), and swaption vols two parameters do not fit exactly, each with
+#: the number of trades behind it.
+EUR_PAR = {t: math.exp(0.035) - 1.0 for t in (1, 2, 5, 10, 30)}
+EUR_VOLS = {
+    (0.5, 5): (0.0098, 14),
+    (1, 2): (0.0106, 7),
+    (1, 5): (0.0097, 31),
+    (2, 5): (0.0095, 9),
+    (2, 10): (0.0086, 5),
+    (5, 5): (0.0084, 3),
+}
 PATHS = 2000
 
 
@@ -109,6 +124,10 @@ def store(monkeypatch):
             "swaption_vols": [
                 {"expiry": e, "tenor": float(t), "normal_vol": v} for e, t, v in VOLS
             ],
+            "market_vols": [
+                {"expiry": e, "tenor": float(t), "normal_vol": v, "trades": 10 + k}
+                for k, (e, t, v) in enumerate(VOLS)
+            ],
             "trades_used": 180,
         }
 
@@ -135,19 +154,28 @@ def store(monkeypatch):
     def two_currency_market(as_of, usd_times, usd_dfs, usd_hull_white):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
-        times = [1.0, 2.0, 5.0, 10.0, 30.0]
         estimate = xva_fx.Estimate
+        # Built from the quotes, as xva_fx._foreign_rates does.
+        quotes = [(float(t), r) for t, r in EUR_PAR.items()]
+        vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
+        trades = [n for _, n in EUR_VOLS.values()]
+        curve = qm.bootstrap_ois_curve([], quotes)
+        times, dfs = list(curve["times"]), list(curve["discount_factors"])
+        hw = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
         return xva_fx.TwoCurrencyMarket(
             rates=xva_fx.ForeignRates(
                 as_of,
                 "EUR Euribor, from traded prices",
                 times,
-                [math.exp(-0.035 * t) for t in times],
-                0.04,
-                0.0107,
-                4.7,
-                9,
-                91,
+                dfs,
+                hw["mean_reversion"],
+                hw["sigma"],
+                hw["rmse_bp"],
+                len(vols),
+                sum(trades),
+                quotes,
+                vols,
+                trades,
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -226,6 +254,11 @@ def test_a_swap_at_par_costs_a_cva_and_earns_a_dva():
     assert trade["standalone_cva"] == pytest.approx(adj["cva"]["value"], rel=1e-9)
     assert trade["incremental_cva"] == pytest.approx(adj["cva"]["value"], rel=1e-9)
     assert trade["marginal_cva"] == pytest.approx(adj["cva"]["value"], rel=1e-9)
+    # ...with the same Monte-Carlo error, read off the CVA of each path
+    # (#154 P1); the unilateral CVA has one too.
+    for key in ("standalone_cva_error", "incremental_cva_error", "marginal_cva_error"):
+        assert trade[key] == pytest.approx(adj["cva"]["error"], rel=1e-9)
+    assert 0 < adj["cva_unilateral_error"] < 0.1 * abs(adj["cva_unilateral"])
     # The profile is a hump that ends at zero.
     ee = body["exposure"]["ee"]
     assert ee[-1] == 0.0 and max(ee) > 10 * ee[0] > 0
@@ -592,6 +625,66 @@ def test_the_replay_of_an_xva_reports_a_code_change_or_a_different_result(store)
     )
 
 
+def test_a_record_from_before_the_two_sided_margin_says_what_it_cannot_give(store):
+    # #824: the engine posted what it received. #825: it scaled the curvature at
+    # the option's own expiry. Both matter on options only.
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    event = _recorded(store, portfolio="sold_swaption", csa=csa)
+    assert event["payload"]["engine"]["scheme"] == (
+        "exact, mean exposure of each period, two-sided margin at standard expiries"
+    )
+    assert xva_record.replay(event).limits == []
+
+    def before(event) -> dict:
+        event["payload"]["engine"]["scheme"] = "exact"
+        event["payload"]["code"] = {"api_sha": "0ld", "lib_build": "0ld"}
+        return event
+
+    # The figure the engine gave then, under the margin received.
+    old = before(event)
+    old["payload"]["result"]["dva"] *= 1.5
+    result = xva_record.replay(old)
+    assert result.outcome == valuation_replay.ReplayOutcome.DRIFTED_CODE
+    assert [d.name for d in result.differences] == ["dva"]
+    _, limit = result.limits
+    assert "margin posted" in limit and "may differ" in limit
+
+    # Swaps alone, or no initial margin: nothing changed, nothing to say of it.
+    for body in (
+        {"portfolio": "directional", "csa": csa},
+        {"portfolio": "sold_swaption"},
+    ):
+        result = xva_record.replay(before(_recorded(store, **body)))
+        assert len(result.limits) == 1 and "margin posted" not in result.limits[0]
+        assert result.differences == []
+
+
+def test_a_record_from_before_the_jump_dates_says_what_it_cannot_give(store):
+    # #886: a period counted for its last date, the one that carries the jump.
+    event = _recorded(store, csa={})
+    assert "mean exposure of each period" in event["payload"]["engine"]["scheme"]
+    assert xva_record.replay(event).limits == []
+    event["payload"]["engine"]["scheme"] = "exact"
+    (limit,) = xva_record.replay(event).limits
+    assert "last date" in limit and "cannot give it back" in limit
+
+
+def test_a_record_from_before_the_hazard_repriced_the_cds_says_so(store):
+    # #896: the hazard was solved on the plain mean of the survivals.
+    event = _recorded(store, wrong_way_risk=10.0)
+    scheme = event["payload"]["engine"]["scheme"]
+    assert scheme == (
+        "exact, mean exposure of each period, hazard solved on the CDS of each period"
+    )
+    assert xva_record.replay(event).limits == []
+    event["payload"]["engine"]["scheme"] = "exact, mean exposure of each period"
+    (limit,) = xva_record.replay(event).limits
+    assert "wrong-way" in limit and "cannot give it back" in limit
+
+    # Without the scenario nothing changed, and nothing is said of it.
+    assert "hazard" not in _recorded(store)["payload"]["engine"]["scheme"]
+
+
 def test_an_xva_of_a_portfolios_netting_set_is_not_replayable(store):
     event = _recorded(store)
     event["payload"]["request"]["portfolio"] = "ledger"
@@ -705,6 +798,16 @@ def test_initial_margin_turns_the_cva_into_an_mva():
     assert (
         len(margin["expected"]) == len(margin["times"]) == len(im["exposure"]["times"])
     )
+    # Its Monte-Carlo error, date by date (#154 P1; given the margin model).
+    assert len(margin["expected_error"]) == len(margin["expected"])
+    # The floor is for the last year, where next to no margin is left: a
+    # hundredth of its peak, known to 5 %.
+    peak = max(margin["expected"])
+    assert all(
+        0 <= e < 0.05 * v + 0.0005 * peak
+        for e, v in zip(margin["expected_error"], margin["expected"])
+        if v > 0
+    )
     # A 10-year swap of 10 M: ten days of rate moves at 99 % is a few
     # hundred thousand.
     assert 50_000 < margin["today"] < 1_000_000
@@ -753,6 +856,13 @@ def test_capital_and_its_cost():
     assert k["ead_today"] > 0 and not k["margined"]
     assert k["default_capital_today"] > 0 and k["cva_capital_today"] > 0
     assert k["expected_ead"][-1] == 0.0  # nothing left at maturity
+    # Each date's EAD with its Monte-Carlo error (#154 P1).
+    errors = k["expected_ead_error"]
+    assert len(errors) == len(k["expected_ead"]) and errors[-1] == 0.0
+    assert (
+        all(0 <= e < 0.1 * v for e, v in zip(errors, k["expected_ead"]) if v > 0)
+        and max(errors) > 0
+    )
     assert body["adjustments"]["kva"] < 0
     # No PD given: the historical default rate of the rating, with what it
     # rests on -- far below what the spread implies.
@@ -856,6 +966,47 @@ def test_a_scripted_trade_has_an_exposure_in_the_library():
     assert modelled["kva"] < 0
 
 
+def test_the_capital_takes_each_paths_moneyness():
+    """#154 B5: a European swaption's supervisory delta is read at each path's
+    forward swap rate, and past its expiry it is gone where it ended out of the
+    money. A Bermudan with one exercise date is the same option, but keeps
+    today's moneyness and is carried as its swap on every path: after the
+    expiry its EAD is the higher one."""
+    import quantmodeling as qm
+
+    times = [1.0, 2.0, 5.0, 10.0]
+    dfs = [math.exp(-0.04 * t) for t in times]
+    flat = ([10.0], [0.02])
+    option = {
+        "expiry": 1.0,
+        "tenor": 1.0,
+        "fixed_rate": 0.04,
+        "notional": 1_000_000,
+        "payer": True,
+    }
+
+    def capital(kind):
+        out = qm.xva_netting_set(
+            times,
+            dfs,
+            (0.03, 0.01),
+            [{"kind": kind, **option}],
+            flat,
+            flat,
+            paths=2000,
+            capital={"pd": 0.01},
+        )
+        return out["capital"]
+
+    european, bermudan = capital("swaption"), capital("bermudan")
+    assert european["ead_today"] == pytest.approx(bermudan["ead_today"], rel=1e-2)
+    assert all(math.isfinite(e) for e in european["expected_ead"])
+    after = [i for i, t in enumerate(european["times"]) if 1.0 + 1e-9 < t < 2.0 - 1e-9]
+    assert after
+    for i in after:
+        assert european["expected_ead"][i] < bermudan["expected_ead"][i]
+
+
 # ── Lot X6: wrong-way risk ───────────────────────────────────────────────────
 
 
@@ -865,7 +1016,12 @@ def test_wrong_way_risk_raises_the_cva_and_leaves_the_independent_one_alone():
     # No dependence asked for: the two are the same numbers.
     assert adj["cva"] == adj["cva_independent"] and adj["dva"] == adj["dva_independent"]
 
-    wrong = run(portfolio="single_swap", wrong_way_risk=10.0)["adjustments"]
+    body = run(portfolio="single_swap", wrong_way_risk=10.0)
+    wrong = body["adjustments"]
+    # The only trade carries the whole CVA (#154 C4).
+    (trade,) = body["trades"]
+    assert trade["marginal_cva"] == pytest.approx(wrong["cva"]["value"], rel=1e-9)
+    assert trade["marginal_cva_error"] == pytest.approx(wrong["cva"]["error"], rel=1e-9)
     right = run(portfolio="single_swap", wrong_way_risk=-10.0)["adjustments"]
     for a in (wrong, right):
         assert a["cva_independent"] == adj["cva"]
@@ -921,9 +1077,81 @@ def test_the_margin_is_simm_when_every_trade_can_give_its_sensitivities():
         regression["adjustments"]["cva"]["value"]
     )
 
+    # One amount both ways without options.
+    assert margin["posted_today"] == margin["today"]
+    assert margin["expected_posted"] == margin["expected"]
+
     # An option adds vega and curvature.
     option = run(portfolio="bought_swaption", csa=csa)["initial_margin"]["simm_today"]
     assert option["delta"] > 0 and option["vega"] > 0 and option["curvature"] > 0
+
+
+def test_the_simm_version_is_named_in_the_result_and_kept_for_the_replay(store):
+    """WP 38: the version is part of what a margin is. The default is the
+    library's and moves only when the maintainer moves it; an xVA recorded
+    under a version is replayed under it."""
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    older = run(csa=csa, borrowing_spread=0.005)
+    before = older["initial_margin"]
+    assert before["simm_today"]["version"] == "2.8+2512"
+    newer = run(csa=csa, borrowing_spread=0.005, simm_version="2.9+2606")
+    margin = newer["initial_margin"]
+    assert margin["simm_today"]["version"] == "2.9+2606"
+    # The text beside the figures names the version of the figures.
+    for body, version in ((older, "2.8+2512"), (newer, "2.9+2606")):
+        text = str(body["methodology"])
+        assert f"methodology version {version}," in text
+        assert text.count("methodology version") == 1
+    # Lower risk weights at the long end (49 bp at 10y against 60).
+    assert 0.75 < margin["today"] / before["today"] < 0.9
+    assert store["events"][-1][1].request["simm_version"] == "2.9+2606"
+
+    event = _recorded(
+        store,
+        portfolio="bought_swaption",
+        csa=csa,
+        borrowing_spread=0.005,
+        simm_version="2.9+2606",
+    )
+    result = xva_record.replay(event)
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+    # A run recorded before versions were named was computed under 2.8+2512,
+    # whatever the default is by then: here, another one.
+    event = _recorded(store, csa=csa, borrowing_spread=0.005)
+    del event["payload"]["request"]["simm_version"]
+    seen = []
+    with pytest.MonkeyPatch.context() as patch:
+        compute = xva.compute
+        patch.setattr(xva, "compute", lambda req: seen.append(req) or compute(req))
+        patch.setattr(xva_schemas, "DEFAULT_SIMM_VERSION", "2.9+2606")
+        assert xva_schemas.XvaRequest().simm_version == "2.9+2606"
+        result = xva_record.replay(event)
+    assert seen[0].simm_version == xva_record.FIRST_RECORDED_SIMM_VERSION == "2.8+2512"
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+
+    unknown = client.post("/api/xva/netting-set", json={"simm_version": "2.7"})
+    assert unknown.status_code == 422
+
+
+def test_a_sold_swaption_posts_what_the_bought_one_receives():
+    # #824: SIMM's curvature charges the side facing the holder's gains.
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    bought, sold = (
+        run(portfolio=p, csa=csa, borrowing_spread=0.005)
+        for p in ("bought_swaption", "sold_swaption")
+    )
+    ours, theirs = bought["initial_margin"], sold["initial_margin"]
+    assert ours["today"] > 1.1 * ours["posted_today"] > 0
+    assert theirs["posted_today"] == pytest.approx(ours["today"])
+    assert theirs["today"] == pytest.approx(ours["posted_today"])
+    assert theirs["expected_posted"] == pytest.approx(ours["expected"])
+    assert theirs["simm_today"]["total_posted"] == pytest.approx(ours["today"])
+    assert theirs["simm_today"]["curvature_posted"] == pytest.approx(
+        ours["simm_today"]["curvature"]
+    )
+    # What is posted is what is funded: the seller pays more, over the
+    # option's year (a swap follows, the same margin both ways).
+    assert sold["adjustments"]["mva"] < 1.04 * bought["adjustments"]["mva"] < 0
 
 
 def test_a_trade_valued_by_regression_takes_the_regression_model_and_says_why():
@@ -986,21 +1214,131 @@ def test_the_response_says_where_the_paths_ran_and_why(store):
         assert auto["adjustments"] == cpu["adjustments"]
     assert store["events"][-1][1].engine.device == auto["device"]
 
-    # A Bermudan is valued by regression: on the CPU, whatever the server.
+    # A Bermudan's regression is fitted on the CPU and evaluated on the card.
     bermudan = run(portfolio="bermudan")
-    assert bermudan["device"] == "cpu"
-    assert bermudan["device_reason"].startswith("On the CPU: ")
+    assert bermudan["device"] == auto["device"]
+    assert bermudan["pilot_paths"] >= 20_000
     if cards:
-        assert "regression" in bermudan["device_reason"]
+        assert "fitted" in bermudan["device_reason"]
+
+    # A script is replayed: on the CPU, whatever the server.
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["device"] == "cpu"
+    assert scripted["device_reason"].startswith("On the CPU: ")
+    if cards:
+        assert "regression" in scripted["device_reason"]
 
     # Asked for by name, the GPU is not replaced by the CPU.
     r = client.post(
         "/api/xva/netting-set",
-        json={"paths": PATHS, "portfolio": "bermudan", "device": "gpu"},
+        json={"paths": PATHS, "portfolio": "scripted_swap", "device": "gpu"},
     )
     assert r.status_code == 422 and "GPU requested" in r.text
     r = client.post("/api/xva/netting-set", json={"paths": PATHS, "device": "tpu"})
     assert r.status_code == 422
+
+
+#: What says where and how long, and not what was found.
+_ROUTE_FIELDS = {
+    "device",
+    "gpus",
+    "device_reason",
+    "evaluation",
+    "evaluation_reason",
+    "compute_ms",
+}
+
+
+def _expect_same_figures(got, want, path="response"):
+    """Every figure of two responses, to 1e-9 of its value (a millionth of a
+    currency unit for one that is zero to rounding), everything else equal."""
+    if isinstance(want, dict):
+        assert set(got) == set(want), path
+        for key in want:
+            if path != "response" or key not in _ROUTE_FIELDS:
+                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+    elif isinstance(want, list):
+        assert len(got) == len(want), path
+        for k, (a, b) in enumerate(zip(got, want)):
+            _expect_same_figures(a, b, f"{path}[{k}]")
+    elif isinstance(want, float) and got is not None:
+        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+    else:
+        assert got == want, path
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "portfolio": "single_swap",
+            "borrowing_spread": 0.012,
+            "lending_spread": 0.007,
+        },
+        {"portfolio": "sold_swaption"},
+        {"portfolio": "bought_swaption", "csa": {"cashflows": "withheld"}},
+        {"portfolio": "balanced", "csa": {"threshold_counterparty": 50_000}},
+        {"portfolio": "balanced", "wrong_way_risk": 10.0},
+        {
+            "portfolio": "balanced",
+            "wrong_way_risk": 10.0,
+            "csa": {"collateral_rate_spread": 0.002},
+        },
+        {"portfolio": "balanced", "capital": {"method": "internal_model"}},
+        {"portfolio": "bermudan"},
+        {"portfolio": "cancellable", "csa": {"threshold_counterparty": 50_000}},
+    ],
+)
+def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
+    """#281 step 7: which route read the figures off the paths, never what
+    they are."""
+    import quantmodeling as qm
+
+    cpu = run(device="cpu", **body)
+    assert cpu["evaluation"] == "cube"
+    assert "the CPU was requested" in cpu["evaluation_reason"]
+    auto = run(**body)
+    assert auto["evaluation"] == ("reduction" if qm.gpu_devices() else "cube"), auto[
+        "evaluation_reason"
+    ]
+    _expect_same_figures(auto, cpu)
+    # The same bits at every run.
+    again = run(**body)
+    assert {k: v for k, v in again.items() if k != "compute_ms"} == {
+        k: v for k, v in auto.items() if k != "compute_ms"
+    }
+
+
+def test_the_simm_of_every_path_on_the_card_is_the_cpus(store):
+    """#281 step 4: the card draws the cube and its SIMM, the CPU reads the
+    report off them."""
+    import quantmodeling as qm
+
+    body = {
+        "portfolio": "balanced",
+        "csa": {"initial_margin": True, "initial_margin_model": "simm"},
+        "borrowing_spread": 0.005,
+    }
+    cpu = run(device="cpu", **body)
+    auto = run(**body)
+    assert auto["device"] == ("gpu" if qm.gpu_devices() else "cpu")
+    assert auto["evaluation"] == "cube"
+    assert auto["initial_margin"]["model"] == "simm"
+    assert auto["initial_margin"]["today"] > 0
+    _expect_same_figures(auto, cpu)
+
+
+def test_a_request_the_card_does_not_reduce_says_why(store):
+    margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
+    assert margin["evaluation"] == "cube"
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["evaluation"] == "cube"
+    import quantmodeling as qm
+
+    if qm.gpu_devices():
+        assert margin["device"] == "gpu"  # the cube itself is drawn there
+        assert "initial margin" in margin["evaluation_reason"]
+        assert "regression" in scripted["evaluation_reason"]
 
 
 # ── Decision D4: scripted trades in the portfolios, and their capital ────────
@@ -1075,6 +1413,9 @@ def test_the_scripts_of_the_request_are_trades_of_the_netting_set():
     assert trade["maturity"] == pytest.approx(3.0, abs=0.01)
     # A bond bought: an asset until it pays, so a CVA and no DVA.
     assert 800_000 < trade["value_today"] < 1_000_000
+    # Its value today is simulated, with its error (#154 A6).
+    assert 0 < trade["value_today_error"] < 1e-3 * trade["value_today"]
+    assert alone["value_today_error"] == trade["value_today_error"]
     assert alone["adjustments"]["cva"]["value"] < 0
     assert alone["adjustments"]["dva"]["value"] == 0.0
     assert alone["capital"]["method"] == "internal_model"
@@ -1082,6 +1423,8 @@ def test_the_scripts_of_the_request_are_trades_of_the_netting_set():
     # Added to a portfolio, it nets with it; sold, it is the other side.
     both = run(portfolio="single_swap", scripts=[{**bond, "quantity": -1.0}])
     assert [t["kind"] for t in both["trades"]] == ["swap", "script"]
+    assert both["trades"][0]["value_today_error"] is None  # a closed form
+    assert both["value_today_error"] == both["trades"][1]["value_today_error"]
     assert both["trades"][1]["value_today"] == pytest.approx(
         -trade["value_today"], rel=5e-3
     )
@@ -1280,7 +1623,9 @@ def test_two_currencies_say_what_they_rest_on_and_what_they_cannot_do():
         t["standalone_cva"] for t in body["trades"]
     )
     foreign = body["market"]["foreign"]
-    assert foreign["currency"] == "EUR" and foreign["hull_white"]["sigma"] == 0.0107
+    assert foreign["currency"] == "EUR"
+    # Fitted to the euro vols, which sit between 84 and 106 bp.
+    assert 0.0084 < foreign["hull_white"]["sigma"] < 0.0130
     assert foreign["calibration_expiry"] == 1.0
     assert foreign["correlation_rates"]["low"] < foreign["correlation_rates"]["value"]
     assert any("historical estimates" in w for w in body["warnings"])
@@ -1342,12 +1687,30 @@ def test_two_currencies_have_their_sensitivities_too():
     # The dollar side, to its quotes, as with one currency.
     assert [q["tenor"] for q in body["swap_rates"]] == [float(t) for t in PAR]
     assert len(body["swaption_vols"]) == len(VOLS)
-    # The second factor: the exchange rate, its market volatility, the euro
-    # curve pillar by pillar, the euro rate model and the three correlations.
-    labels = [q["label"] for q in body["second_factor"]]
-    assert "EUR/USD spot" in labels and "market volatility of EUR/USD" in labels
-    assert "euro zero rate 10Y" in labels and "euro Hull-White volatility" in labels
-    assert "correlation of dollar and euro rates" in labels
+    assert [q["trades"] for q in body["swaption_vols"]] == [
+        10 + k for k in range(len(VOLS))
+    ]
+    # The euro side, to its own quotes, each volatility with its trades.
+    assert [q["tenor"] for q in body["foreign_swap_rates"]] == [
+        float(t) for t in EUR_PAR
+    ]
+    assert body["foreign_swap_rates"][3]["label"] == "euro swap rate 10Y"
+    assert [
+        (q["expiry"], q["tenor"], q["level"], q["trades"])
+        for q in body["foreign_swaption_vols"]
+    ] == [(e, t, v, n) for (e, t), (v, n) in EUR_VOLS.items()]
+    assert body["foreign_swaption_vols"][0]["label"] == "euro swaption vol 6M into 5Y"
+    assert body["foreign_swap_rates"][0]["trades"] is None
+    assert any(q["cva"]["value"] != 0.0 for q in body["foreign_swaption_vols"])
+    # The second factor: the exchange rate, its market volatility and the three
+    # correlations. The euro zero rates and rate model gave way to the quotes.
+    assert [q["label"] for q in body["second_factor"]] == [
+        "EUR/USD spot",
+        "market volatility of EUR/USD",
+        "correlation of dollar and euro rates",
+        "correlation of the dollar rate and EUR/USD",
+        "correlation of the euro rate and EUR/USD",
+    ]
     by_label = {q["label"]: q for q in body["second_factor"]}
     assert by_label["market volatility of EUR/USD"]["level"] == 0.068
     spot = by_label["EUR/USD spot"]["cva"]
@@ -1359,6 +1722,22 @@ def test_two_currencies_have_their_sensitivities_too():
     ]
     one = sensitivities(portfolio="single_swap")
     assert one["sa_cva"] is not None and one["second_factor"] == []
+    assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
+
+
+def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
+    market = xva_fx.market
+
+    def other_quotes(*args):
+        m = market(*args)
+        moved = [(t, r + 1e-3) for t, r in m.rates.quotes]
+        return replace(m, rates=replace(m.rates, quotes=moved))
+
+    monkeypatch.setattr(xva_fx, "market", other_quotes)
+    r = client.post(
+        "/api/xva/sensitivities", json={"portfolio": "two_currencies", "paths": PATHS}
+    )
+    assert r.status_code == 422 and "not the bootstrap" in r.json()["message"]
 
 
 def test_the_audit_record_names_the_inputs_of_both_currencies(store):

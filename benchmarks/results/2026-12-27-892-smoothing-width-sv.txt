@@ -1,0 +1,166 @@
+# qm_smoothing_width_sv_bench (issue #892, WP 26 §5), 2026-12-27, cloud container, Intel Xeon, 4 cores, 4 threads.
+# SPY's frozen market of 2026-12-04. Greeks per 1 % of the initial level; `*`: the script's width when run.
+
+### only=double-no-touch eps=0.001,0.002,0.003,0.005,0.01 seeds=16 ref_paths=131072
+SPY 2026-12-04, heston (Feller 0.18): 50000 paths, 16 seeds; reference 131072 paths, 16 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+double-no-touch                     0.10  delta  |    -1.3894    0.0049 |    -1.4183      0.19 |     -0.029     -2.1%    -0.15    -0.8 |      0.19
+double-no-touch                     0.10  gamma  |   -0.78029     0.012 |    -0.7865      0.13 |    -0.0062     -0.8%    -0.05    -0.2 |      0.13
+double-no-touch                     0.20  delta  |    -1.3894    0.0049 |    -1.4019      0.15 |     -0.013     -0.9%    -0.09    -0.3 |     0.146
+double-no-touch                     0.20  gamma  |   -0.78029     0.012 |   -0.78165       0.1 |    -0.0014     -0.2%    -0.01    -0.1 |     0.104
+double-no-touch                     0.30  delta  |    -1.3894    0.0049 |    -1.4547      0.12 |     -0.065     -4.7%    -0.55    -2.0 |     0.135
+double-no-touch                     0.30  gamma  |   -0.78029     0.012 |   -0.79216     0.085 |     -0.012     -1.5%    -0.14    -0.5 |    0.0861
+double-no-touch                     0.50  delta  |    -1.3894    0.0049 |    -1.4775       0.1 |     -0.088     -6.3%    -0.88    -3.3 |     0.133
+double-no-touch                     0.50  gamma  |   -0.78029     0.012 |   -0.80795     0.071 |     -0.028     -3.5%    -0.39    -1.2 |    0.0762
+double-no-touch                     1.00* delta  |    -1.3894    0.0049 |    -1.6455     0.076 |      -0.26    -18.4%    -3.36   -11.0 |     0.267
+double-no-touch                     1.00* gamma  |   -0.78029     0.012 |   -0.83325     0.063 |     -0.053     -6.8%    -0.84    -2.7 |    0.0824
+
+### model=slv only=double-no-touch eps=0.001,0.002,0.003,0.005,0.01 seeds=8 ref_paths=131072 ref_seeds=8
+SPY 2026-12-04, slv (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 8 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+double-no-touch                     0.10  delta  |    -1.4742    0.0069 |     -1.398      0.19 |      0.076      5.2%     0.40     0.9 |     0.203
+double-no-touch                     0.10  gamma  |    -0.8988     0.021 |   -0.93711      0.14 |     -0.038     -4.3%    -0.28    -0.8 |     0.142
+double-no-touch                     0.20  delta  |    -1.4742    0.0069 |    -1.4269      0.14 |      0.047      3.2%     0.35     0.8 |     0.144
+double-no-touch                     0.20  gamma  |    -0.8988     0.021 |   -0.94964      0.11 |     -0.051     -5.7%    -0.46    -1.3 |     0.121
+double-no-touch                     0.30  delta  |    -1.4742    0.0069 |     -1.396      0.11 |      0.078      5.3%     0.69     1.9 |     0.138
+double-no-touch                     0.30  gamma  |    -0.8988     0.021 |   -0.95702     0.088 |     -0.058     -6.5%    -0.66    -1.5 |     0.106
+double-no-touch                     0.50  delta  |    -1.4742    0.0069 |    -1.4907       0.1 |     -0.016     -1.1%    -0.16    -0.4 |     0.104
+double-no-touch                     0.50  gamma  |    -0.8988     0.021 |   -0.95495     0.076 |     -0.056     -6.2%    -0.74    -1.5 |    0.0945
+double-no-touch                     1.00* delta  |    -1.4742    0.0069 |    -1.6583     0.074 |      -0.18    -12.5%    -2.49    -5.4 |     0.198
+double-no-touch                     1.00* gamma  |    -0.8988     0.021 |   -0.99455     0.058 |     -0.096    -10.7%    -1.64    -2.8 |     0.112
+
+### only=double-no-touch terms=... eps=0.003,0.005,0.01 seeds=8 ref_paths=131072 ref_seeds=8
+SPY 2026-12-04, heston (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 8 seeds, h 0.01, low=0.9;high=1.1
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+double-no-touch                     0.30  delta  |    -3.9764    0.0084 |    -4.0044      0.16 |     -0.028     -0.7%    -0.17    -0.5 |     0.164
+double-no-touch                     0.30  gamma  |   -0.87642     0.023 |   -0.79573      0.13 |      0.081      9.2%     0.64     1.4 |      0.15
+double-no-touch                     0.50* delta  |    -3.9764    0.0084 |    -4.0136      0.14 |     -0.037     -0.9%    -0.27    -0.6 |     0.141
+double-no-touch                     0.50* gamma  |   -0.87642     0.023 |   -0.81603       0.1 |       0.06      6.9%     0.60     1.1 |     0.117
+double-no-touch                     1.00  delta  |    -3.9764    0.0084 |     -4.256      0.11 |      -0.28     -7.0%    -2.49    -6.9 |     0.301
+double-no-touch                     1.00  gamma  |   -0.87642     0.023 |   -0.70246     0.082 |       0.17     19.8%     2.12     4.3 |     0.192
+SPY 2026-12-04, heston (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 8 seeds, h 0.01, low=0.8;high=1.2
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+double-no-touch                     0.30  delta  |   -0.07438    0.0045 |   -0.10568     0.078 |     -0.031    -42.1%    -0.40    -1.3 |    0.0844
+double-no-touch                     0.30  gamma  |   -0.31035    0.0032 |   -0.33576      0.05 |     -0.025     -8.2%    -0.51    -1.1 |    0.0557
+double-no-touch                     0.50* delta  |   -0.07438    0.0045 |   -0.10659     0.063 |     -0.032    -43.3%    -0.51    -2.2 |    0.0708
+double-no-touch                     0.50* gamma  |   -0.31035    0.0032 |   -0.33566     0.044 |     -0.025     -8.2%    -0.57    -1.7 |    0.0508
+double-no-touch                     1.00  delta  |   -0.07438    0.0045 |   -0.14142     0.046 |     -0.067    -90.1%    -1.47    -4.0 |    0.0811
+double-no-touch                     1.00  gamma  |   -0.31035    0.0032 |   -0.32603     0.037 |     -0.016     -5.1%    -0.43    -1.1 |    0.0399
+
+### only=double-barrier-call eps=0.003,0.005,0.01 seeds=16 ref_paths=131072 ref_seeds=8
+SPY 2026-12-04, heston (Feller 0.18): 50000 paths, 16 seeds; reference 131072 paths, 8 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+double-barrier-call                 0.30  delta  |     3.2103    0.0053 |     3.2035      0.13 |    -0.0068     -0.2%    -0.05    -0.2 |     0.132
+double-barrier-call                 0.30  gamma  |   -0.26649    0.0076 |   -0.30845     0.092 |     -0.042    -15.7%    -0.46    -1.4 |     0.101
+double-barrier-call                 0.50  delta  |     3.2103    0.0053 |     3.1637      0.11 |     -0.047     -1.5%    -0.42    -1.4 |      0.12
+double-barrier-call                 0.50  gamma  |   -0.26649    0.0076 |   -0.31847     0.081 |     -0.052    -19.5%    -0.64    -2.2 |    0.0963
+double-barrier-call                 1.00* delta  |     3.2103    0.0053 |     3.0855     0.091 |      -0.12     -3.9%    -1.38    -5.0 |     0.154
+double-barrier-call                 1.00* gamma  |   -0.26649    0.0076 |   -0.28707     0.065 |     -0.021     -7.7%    -0.32    -1.0 |     0.068
+
+### seeds=8 ref_paths=131072 ref_seeds=8 (before the double no-touch's change)
+SPY 2026-12-04, heston (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 8 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+accumulator                         0.30* delta  |    -74.875      0.18 |    -76.817       2.4 |       -1.9     -2.6%    -0.82    -3.4 |      3.06
+accumulator                         0.30* gamma  |    -32.735      0.55 |    -31.228       1.6 |        1.5      4.6%     0.96     1.4 |      2.18
+athena-autocall                     5.00* delta  |     2.3683      0.02 |     2.3813     0.033 |      0.013      0.5%     0.39     0.5 |    0.0354
+athena-autocall                     5.00* gamma  |  -0.097254     0.063 |    -0.1553     0.012 |     -0.058    -59.7%    -4.66    -0.9 |    0.0594
+barrier-reverse-convertible         0.30* delta  |     1.0794    0.0056 |     1.0931      0.05 |      0.014      1.3%     0.27     0.6 |     0.052
+barrier-reverse-convertible         0.30* gamma  |  -0.048543     0.019 |  -0.040724     0.038 |     0.0078     16.1%     0.21     0.4 |    0.0384
+bonus-certificate (part)            0.30* delta  |     -5.257    0.0053 |    -5.3194     0.091 |     -0.062     -1.2%    -0.68    -1.4 |     0.111
+bonus-certificate (part)            0.30* gamma  |    0.15002    0.0048 |     0.1531     0.084 |     0.0031      2.1%     0.04     0.1 |    0.0843
+corridor-variance-swap              0.30* delta  |     3.9762     0.015 |     3.9602     0.094 |     -0.016     -0.4%    -0.17    -0.6 |     0.095
+corridor-variance-swap              0.30* gamma  |     1.4933      0.02 |     1.4179     0.058 |     -0.075     -5.0%    -1.30    -2.6 |     0.095
+digital-call                        3.00* delta  |     1.6647     0.005 |     1.6629     0.019 |    -0.0018     -0.1%    -0.09    -0.2 |     0.019
+digital-call                        3.00* gamma  |   -0.12474    0.0091 |   -0.12904    0.0088 |    -0.0043     -3.4%    -0.49    -0.4 |   0.00981
+digital-put                         3.00* delta  |    -1.6647     0.005 |    -1.6629     0.019 |     0.0018      0.1%     0.09     0.2 |     0.019
+digital-put                         3.00* gamma  |    0.12474    0.0091 |    0.12904    0.0088 |     0.0043      3.4%     0.49     0.4 |   0.00981
+double-barrier-call                 1.00* delta  |     3.2103    0.0053 |     3.0951     0.093 |      -0.12     -3.6%    -1.24    -3.8 |     0.148
+double-barrier-call                 1.00* gamma  |   -0.26649    0.0076 |   -0.31256     0.062 |     -0.046    -17.3%    -0.74    -1.8 |    0.0772
+double-no-touch                     1.00* delta  |    -1.3955    0.0056 |    -1.6406     0.075 |      -0.25    -17.6%    -3.25   -10.6 |     0.256
+double-no-touch                     1.00* gamma  |   -0.77056      0.02 |    -0.8473     0.066 |     -0.077    -10.0%    -1.17    -2.5 |     0.101
+down-and-in-put (part)              0.30* delta  |    0.64361    0.0017 |    0.66332     0.031 |       0.02      3.1%     0.64     1.1 |    0.0365
+down-and-in-put (part)              0.30* gamma  |  -0.057802    0.0026 |  -0.057115      0.03 |    0.00069      1.2%     0.02     0.1 |    0.0299
+ladder-call                         0.30* delta  |     6.7137    0.0054 |     6.7233     0.083 |     0.0097      0.1%     0.12     0.2 |    0.0833
+ladder-call                         0.30* gamma  |    0.22767     0.017 |    0.22258      0.06 |    -0.0051     -2.2%    -0.08    -0.2 |    0.0602
+one-touch                           1.00* delta  |    -1.0869    0.0053 |    -1.1139     0.029 |     -0.027     -2.5%    -0.92    -3.0 |    0.0399
+one-touch                           1.00* gamma  |   0.063469     0.014 |   0.075765      0.02 |      0.012     19.4%     0.63     0.8 |    0.0231
+range-accrual                       2.00* delta  |    -1.9893    0.0013 |    -1.9884     0.011 |    0.00093      0.0%     0.08     0.2 |    0.0112
+range-accrual                       2.00* gamma  |   -0.32585    0.0028 |    -0.3265    0.0049 |   -0.00065     -0.2%    -0.13    -0.2 |   0.00493
+reverse-convertible                 0.00* delta  |     2.4848    0.0021 |     2.4731     0.011 |     -0.012     -0.5%    -1.03    -2.6 |    0.0164
+reverse-convertible                 0.00* gamma  |   -0.16664   0.00078 |   -0.16479    0.0032 |     0.0018      1.1%     0.58     1.2 |    0.0037
+shark-fin (part)                    0.30* delta  |     3.0637     0.012 |     3.0154      0.16 |     -0.048     -1.6%    -0.30    -1.2 |     0.169
+shark-fin (part)                    0.30* gamma  |    -0.5386      0.02 |   -0.55098      0.13 |     -0.012     -2.3%    -0.10    -0.2 |      0.13
+twin-win                            1.00* delta  |      8.107    0.0094 |     8.0952     0.051 |     -0.012     -0.1%    -0.23    -0.5 |    0.0525
+twin-win                            1.00* gamma  |    0.15989     0.029 |    0.14313     0.038 |     -0.017    -10.5%    -0.44    -0.5 |    0.0413
+up-and-out-call                     1.00* delta  |     3.1592     0.005 |     3.0404     0.094 |      -0.12     -3.8%    -1.27    -3.6 |     0.151
+up-and-out-call                     1.00* gamma  |   -0.27672    0.0059 |   -0.31668     0.063 |      -0.04    -14.4%    -0.64    -1.5 |    0.0743
+
+### only=phoenix eps=0.01 seeds=8 ref_paths=131072 ref_seeds=16
+SPY 2026-12-04, heston (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 16 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+phoenix-autocall                    1.00* delta  |    0.36914    0.0095 |    0.38105     0.059 |      0.012      3.2%     0.20     0.5 |    0.0602
+phoenix-autocall                    1.00* gamma  |  -0.021974     0.014 |   0.025838     0.045 |      0.048    217.6%     1.06     1.8 |    0.0658
+
+### model=slv only=<product> seeds=8 ref_paths=65536 ref_seeds=8
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+double-barrier-call                 1.00* delta  |     3.1957      0.01 |     3.0944     0.084 |       -0.1     -3.2%    -1.20    -3.0 |     0.132
+double-barrier-call                 1.00* gamma  |    -0.2514     0.026 |   -0.27665     0.068 |     -0.025    -10.0%    -0.37    -0.9 |    0.0722
+up-and-out-call                     1.00* delta  |     3.1441     0.008 |      3.047     0.086 |     -0.097     -3.1%    -1.14    -2.5 |     0.129
+up-and-out-call                     1.00* gamma  |   -0.25542     0.025 |   -0.27141     0.069 |     -0.016     -6.3%    -0.23    -0.6 |    0.0709
+
+### model=slv only=<product> seeds=4 ref_paths=65536 ref_seeds=4
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+one-touch                           1.00* delta  |    -1.1105     0.019 |    -1.1433      0.03 |     -0.033     -3.0%    -1.11    -0.9 |    0.0442
+one-touch                           1.00* gamma  |   0.091396     0.015 |    0.10031     0.018 |     0.0089      9.8%     0.49     0.4 |    0.0204
+phoenix-autocall                    1.00* delta  |    0.40802     0.011 |    0.43912     0.069 |      0.031      7.6%     0.45     1.3 |    0.0753
+phoenix-autocall                    1.00* gamma  |   0.038522     0.092 |  -0.058269     0.051 |     -0.097   -251.3%    -1.91    -1.0 |     0.109
+shark-fin (part)                    0.30* delta  |      2.992     0.024 |      2.984      0.18 |    -0.0079     -0.3%    -0.04    -0.1 |     0.185
+shark-fin (part)                    0.30* gamma  |   -0.49541     0.041 |   -0.52781      0.12 |     -0.032     -6.5%    -0.28    -0.3 |     0.122
+down-and-in-put                     0.30* delta  |    -1.2185     0.007 |    -1.2125     0.041 |     0.0061      0.5%     0.15     0.3 |    0.0416
+down-and-in-put                     0.30* gamma  |   0.053416      0.02 |    0.11432     0.028 |      0.061    114.0%     2.20     2.4 |    0.0669
+bonus-certificate                   0.30* delta  |      4.747     0.013 |     4.7171       0.1 |      -0.03     -0.6%    -0.29    -0.6 |     0.107
+bonus-certificate                   0.30* gamma  |    0.22322     0.065 |   0.041711     0.083 |      -0.18    -81.3%    -2.19    -2.3 |     0.199
+twin-win                            1.00* delta  |     8.1091     0.033 |     8.1249     0.078 |      0.016      0.2%     0.20     0.3 |    0.0792
+twin-win                            1.00* gamma  |    0.28764     0.057 |    0.15813     0.046 |      -0.13    -45.0%    -2.81    -2.2 |     0.137
+accumulator                         0.30* delta  |    -62.046      0.51 |     -61.25       1.9 |        0.8      1.3%     0.42     1.0 |      2.06
+accumulator                         0.30* gamma  |    -40.024      0.72 |    -42.252       1.4 |       -2.2     -5.6%    -1.58    -2.2 |      2.64
+digital-call                        3.00* delta  |     1.6729     0.018 |     1.6656     0.018 |    -0.0073     -0.4%    -0.41    -0.3 |    0.0194
+digital-call                        3.00* gamma  |   -0.11293      0.04 |     -0.155     0.011 |     -0.042    -37.3%    -3.89    -1.0 |    0.0434
+barrier-reverse-convertible         0.30* delta  |     1.1611    0.0086 |     1.1318     0.059 |     -0.029     -2.5%    -0.50    -1.6 |    0.0657
+barrier-reverse-convertible         0.30* gamma  |   -0.10477     0.067 |  -0.057713     0.043 |      0.047     44.9%     1.10     0.7 |    0.0635
+range-accrual                       2.00* delta  |    -1.9336    0.0037 |    -1.9315     0.012 |     0.0021      0.1%     0.17     0.4 |    0.0122
+range-accrual                       2.00* gamma  |   -0.39039    0.0048 |   -0.39237    0.0061 |     -0.002     -0.5%    -0.33    -0.3 |   0.00637
+ladder-call                         0.30* delta  |     6.6228     0.027 |     6.6252     0.084 |     0.0023      0.0%     0.03     0.0 |    0.0843
+ladder-call                         0.30* gamma  |    0.29299      0.02 |    0.25737     0.065 |     -0.036    -12.2%    -0.55    -1.1 |    0.0737
+corridor-variance-swap              0.30* delta  |     3.3698     0.016 |     3.2851     0.092 |     -0.085     -2.5%    -0.92    -2.4 |     0.125
+corridor-variance-swap              0.30* gamma  |      1.728     0.028 |     1.7648     0.073 |      0.037      2.1%     0.50     0.8 |    0.0819
+barrier-reverse-convertible         0.30* delta  |     1.1611    0.0086 |     1.1318     0.059 |     -0.029     -2.5%    -0.50    -1.6 |    0.0657
+barrier-reverse-convertible         0.30* gamma  |   -0.10477     0.067 |  -0.057713     0.043 |      0.047     44.9%     1.10     0.7 |    0.0635
+reverse-convertible                 0.00* delta  |     2.5604     0.008 |     2.5493     0.013 |     -0.011     -0.4%    -0.88    -1.3 |    0.0168
+reverse-convertible                 0.00* gamma  |   -0.21454    0.0038 |   -0.21962    0.0051 |    -0.0051     -2.4%    -0.99    -1.3 |   0.00722
+athena-autocall                     5.00* delta  |     2.3053     0.052 |     2.4151     0.041 |       0.11      4.8%     2.65     1.8 |     0.117
+athena-autocall                     5.00* gamma  |   -0.22792     0.067 |   -0.20459     0.016 |      0.023     10.2%     1.42     0.3 |    0.0285
+
+### Other risks, page's run against the preintegrated adjoint (rate) and bumps (variance parameters), typed market, 8 paired seeds, eps in % of the spot (one-off program; qm_preintegration_bench site, #747, measures the same on the library's scripts)
+eps 1 delta page -1.3392 exact -1.0465 gap -0.2927 +- 0.0216  run error 0.0864 ratio -3.39
+eps 1 rate page -117.0833 exact -106.7752 gap -10.3081 +- 1.0950  run error 3.7472 ratio -2.75
+eps 0.5 delta page -1.1585 exact -1.0465 gap -0.1120 +- 0.0408  run error 0.0987 ratio -1.13
+eps 0.5 rate page -110.5023 exact -106.7752 gap -3.7271 +- 1.6277  run error 4.3685 ratio -0.85
+eps 1 v0 exact -290.5 gap -15.8 +- 3 run error 9.43 ratio -1.68
+eps 1 kappa exact -3.893 gap -0.178 +- 0.052 run error 0.106 ratio -1.68
+eps 1 theta exact -471.4 gap -17 +- 2.4 run error 8.5 ratio -2.00
+eps 1 xi exact 14.19 gap 0.925 +- 0.12 run error 0.391 ratio 2.37
+eps 1 rho exact -23.33 gap 0.301 +- 0.25 run error 0.688 ratio 0.44
+eps 0.5 v0 exact -290.5 gap -7.55 +- 3 run error 10.5 ratio -0.72
+eps 0.5 kappa exact -3.893 gap -0.0103 +- 0.065 run error 0.108 ratio -0.10
+eps 0.5 theta exact -471.4 gap -4.92 +- 2.7 run error 8.69 ratio -0.57
+eps 0.5 xi exact 14.19 gap 0.292 +- 0.13 run error 0.397 ratio 0.73
+eps 0.5 rho exact -23.33 gap 0.29 +- 0.25 run error 0.698 ratio 0.42
+
+### model=slv only=athena eps=0.02,0.05 seeds=8 ref_paths=131072 ref_seeds=16
+SPY 2026-12-04, slv (Feller 0.18): 50000 paths, 8 seeds; reference 131072 paths, 16 seeds, h 0.01
+product                            eps %  greek  |  reference     error |       page     error |       bias           bias/err       z |      rmse
+athena-autocall                     2.00  delta  |     2.3954      0.02 |     2.3891     0.063 |    -0.0064     -0.3%    -0.10    -0.2 |    0.0629
+athena-autocall                     2.00  gamma  |    -0.2166     0.033 |   -0.19534     0.037 |      0.021      9.8%     0.57     0.6 |    0.0429
+athena-autocall                     5.00* delta  |     2.3954      0.02 |     2.4193     0.037 |      0.024      1.0%     0.64     0.9 |    0.0442
+athena-autocall                     5.00* gamma  |    -0.2166     0.033 |   -0.20455     0.017 |      0.012      5.6%     0.70     0.4 |    0.0211

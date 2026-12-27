@@ -1,11 +1,12 @@
 """Portfolio schemas for the quant desk portfolio manager."""
 
-from datetime import date, datetime
+from datetime import date
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .timestamps import utc_now_iso
 from .xva_schemas import CsaInput, Rating, Sector
 
 # ---------------------------------------------------------------------------
@@ -110,13 +111,14 @@ class EquitySpec(BaseModel):
 
 
 class DerivativeSpec(BaseModel):
-    """A derivative priced by the pricing registry (valuation.PRODUCTS).
+    """A derivative booked with a hand-written pricer, before the product
+    library. Read only to be rewritten as the library's term sheet
+    (portfolio_ledger.migrate, WP 36 lot 4); one the library has no term
+    sheet for is kept, and not marked. Also the internal view of a script
+    position the desk models mark (portfolio_scripts, portfolio_models).
 
     `params` is the pricing request at trade time (decimals, as the API takes
-    them). At each valuation date its market fields are replaced by that
-    day's market (portfolio_valuation.py): spot from `underlying`'s close, the
-    time left to `expiry`, the rate from the currency's curve, the vol from
-    the underlying's history — whatever the stored market allows."""
+    them)."""
 
     kind: Literal["derivative"] = "derivative"
     product: str
@@ -136,9 +138,9 @@ class ScriptSpec(BaseModel):
     form where it has one, by Monte-Carlo otherwise.
 
     `underlying` is the ticker spot() reads (None for a rates product, which
-    reads only its curve: `curve`). `closed_form` is set on a position
-    converted from a hand-written one: the same payoff in the hand-written
-    pricer's terms, which marks it as before."""
+    reads only its curve: `curve`). `closed_form`: read only, on a position
+    stored by version 3, which kept the hand-written terms it was converted
+    from; migrate rewrites it as the library's term sheet."""
 
     kind: Literal["script"] = "script"
     product: str = Field(
@@ -188,6 +190,10 @@ class RateFxSpec(BaseModel):
     The conventions are the exposure engine's: both legs of a swap pay once a
     year and it lasts a whole number of years; an FX trade is in euros
     against dollars and is valued in dollars.
+
+    A rates script (a product of the script library on the SOFR curve) is
+    held as a ScriptSpec, not here: marked by portfolio_scripts.py, valued in
+    its netting set's xVA by regression (portfolio_xva._script_trade).
 
     | product | start | maturity | payer | fixed_rate |
     |---|---|---|---|---|
@@ -324,7 +330,7 @@ class Trade(BaseModel):
     price: float
     fees: float = Field(0.0, ge=0.0)
     note: str = ""
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    created_at: str = Field(default_factory=utc_now_iso)
 
     @field_validator("quantity")
     @classmethod
@@ -343,8 +349,8 @@ class Portfolio(BaseModel):
     id: str
     name: str = "Untitled Portfolio"
     owner: str = ""  # username; empty = anonymous / local
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
-    updated_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
     version: int = 1
     base_currency: Currency = "EUR"
     instruments: List[Instrument] = Field(default_factory=list)
@@ -362,27 +368,3 @@ class PortfolioSummary(BaseModel):
     updated_at: str
     n_positions: int
     total_value: float
-
-
-# ---------------------------------------------------------------------------
-# Risk summary
-# ---------------------------------------------------------------------------
-
-
-class PortfolioRiskSummary(BaseModel):
-    """Aggregated risk metrics for a portfolio."""
-
-    total_npv: float
-    total_pnl: float
-    total_delta: float
-    total_gamma: float
-    total_vega: float
-    total_theta: float
-    total_rho: float
-    positions_priced: int
-    positions_total: int
-
-
-class BatchPriceResponse(BaseModel):
-    portfolio: Portfolio
-    risk_summary: PortfolioRiskSummary

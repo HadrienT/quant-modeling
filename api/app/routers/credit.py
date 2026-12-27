@@ -5,7 +5,7 @@ GET /api/credit/spreads/overview?recovery=0.4        spread curves, hazard curve
 GET /api/credit/spreads/history?series_id=…&years=3  one spread or yield series
 GET /api/credit/companies                            companies with filings in the store
 GET /api/credit/companies/{ticker}/fundamentals      statements, ratios, filings
-GET /api/credit/companies/{ticker}/structural        Merton model for the company
+GET /api/credit/companies/{ticker}/structural        Merton and Black-Cox models for the company
 
 The computation and the methodology text live in `credit.py` and
 `fundamentals.py`; this module only caches and shapes the responses.
@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 from .. import credit, db, fundamentals
 from ..cache import TTLCache
 from ..credit_schemas import (
+    BlackCoxResponse,
     CompaniesResponse,
     CompanySummary,
     CreditSpreadsResponse,
@@ -295,6 +296,9 @@ def credit_company_structural(ticker: str = TickerParam) -> StructuralResponse:
         default_probabilities=r.default_probabilities,
         distances_to_default=r.distances_to_default,
         expected_recoveries=r.expected_recoveries,
+        black_cox=(
+            BlackCoxResponse(**asdict(r.black_cox)) if r.black_cox is not None else None
+        ),
         methodology=_methodology(credit.STRUCTURAL_METHODOLOGY),
         warnings=r.warnings or [],
     )

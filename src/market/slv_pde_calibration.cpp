@@ -21,6 +21,7 @@ namespace quantModeling
         model.heston = heston;
         pde::SlvPdeSettings st;
         st.x_intervals = settings.x_intervals;
+        st.x_concentration = settings.x_concentration;
         st.v_intervals = settings.v_intervals;
         st.time_steps = std::max<std::size_t>(50, static_cast<std::size_t>(std::ceil(settings.steps_per_year * T)));
         st.leverage_floor = settings.leverage_floor;
@@ -28,6 +29,8 @@ namespace quantModeling
         st.corrector_iterations = settings.corrector_iterations;
         st.douglas_theta = settings.douglas_theta;
         st.time_power = settings.time_power;
+        st.v_max_tail = settings.v_max_tail;
+        st.max_diffusion_number = settings.max_diffusion_number;
         const pde::SlvPdeCalibration cal = pde::solve_forward_2d(model, T, &vol, st);
 
         // A fixed strike axis: the grid's spots at today's level.

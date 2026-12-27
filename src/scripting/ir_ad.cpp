@@ -44,8 +44,6 @@ namespace quantModeling::scripting::ir
                 case Op::And:
                 case Op::Or:
                 case Op::Not:
-                case Op::GridSlope:
-                case Op::GridLevSlope:
                     return false;
                 default:
                     return true;
@@ -81,16 +79,19 @@ namespace quantModeling::scripting::ir
         {
             const Inst &in = src.code[static_cast<std::size_t>(k)];
             const std::int32_t id = r.copy(k);
-            if (in.op == Op::GridLevAccum || in.op == Op::GridLevSlope)
+            if (in.op == Op::GridLevAccum || in.op == Op::GridLevSlopeAccum)
                 throw InvalidInput("script IR: no exact second order through the SLV leverage (linear by pieces in "
                                    "the spot: its slope jumps at every strike)");
-            if (in.op == Op::GridAccumDir || in.op == Op::GridSlopeAccumDir)
+            if (in.op == Op::GridAccumDir || in.op == Op::GridSlopeAccumDir || in.op == Op::GridCurvAccumDir)
                 throw InvalidInput("script IR: a tangent is taken of a second-order block");
             if (in.op == Op::CurveAccum)
                 throw InvalidInput("script IR: no second order through the forward curve's pillars (their risks "
                                    "are first order)");
             if (in.op == Op::GridAccum)
             {
+                if (in.x != 0.0)
+                    throw InvalidInput("script IR: no second order through the grids of several assets (local vol "
+                                       "on several underlyings: first order only)");
                 // The statement adds a w_n(S) to node n's adjoint, the
                 // weights being functions of the spot (C¹, §14.15): its
                 // tangent adds a' w_n + a w_n'(S) S' to the node's entry in
@@ -102,6 +103,25 @@ namespace quantModeling::scripting::ir
                         b.raw(Op::GridAccumDir, ta, r[in.b], r[in.c], static_cast<double>(d));
                     if (ts >= 0)
                         b.raw(Op::GridSlopeAccumDir, b.mul(r[in.a], ts), r[in.b], r[in.c], static_cast<double>(d));
+                }
+                continue;
+            }
+            if (in.op == Op::GridSlopeAccum)
+            {
+                if (in.x != 0.0)
+                    throw InvalidInput("script IR: no second order through the grids of several assets (local vol "
+                                       "on several underlyings: first order only)");
+                // The statement adds a w_n'(S) to node n's adjoint (a primal
+                // GridSlope's reverse rule, Milstein before the dates, #725):
+                // its tangent adds a' w_n' + a w_n''(S) S' -- the weights'
+                // slopes and their curvatures.
+                for (int d = 0; d < K; ++d)
+                {
+                    const std::int32_t ta = T(in.a, d), ts = T(in.b, d);
+                    if (ta >= 0)
+                        b.raw(Op::GridSlopeAccumDir, ta, r[in.b], r[in.c], static_cast<double>(d));
+                    if (ts >= 0)
+                        b.raw(Op::GridCurvAccumDir, b.mul(r[in.a], ts), r[in.b], r[in.c], static_cast<double>(d));
                 }
                 continue;
             }
@@ -121,6 +141,7 @@ namespace quantModeling::scripting::ir
                     case Op::Spot:
                     case Op::Df:
                     case Op::Fwd:
+                    case Op::Vol:
                     case Op::Surv:
                     case Op::Num:
                         script_level();
@@ -203,21 +224,20 @@ namespace quantModeling::scripting::ir
                             t = b.select(A, zero_or(tb), zero_or(tc));
                         break;
                     }
-                    case Op::Up: // clamp01((a + eps) / (2 eps))
+                    case Op::Up: // clamp01((a + eps) / (2 eps)), eps = b: a width, not differentiated
                         if (ta >= 0)
-                            t = b.select(interior(id), b.div(ta, b.constant(2.0 * in.x)), zero());
+                            t = b.select(interior(id), b.div(ta, b.add(B, B)), zero());
                         break;
-                    case Op::Tent: // clamp01(1 - |a| / eps)
+                    case Op::Tent: // clamp01(1 - |a| / eps), eps = b
                         if (ta >= 0)
                             t = b.select(interior(id),
-                                         b.neg(b.div(b.select(b.value(Op::Ge, A, zero()), ta, b.neg(ta)),
-                                                     b.constant(in.x))),
+                                         b.neg(b.div(b.select(b.value(Op::Ge, A, zero()), ta, b.neg(ta)), B)),
                                          zero());
                         break;
                     case Op::GridVol:
                     case Op::GridLev:
                         if (ta >= 0)
-                            t = b.mul(b.value(in.op == Op::GridVol ? Op::GridSlope : Op::GridLevSlope, A, B), ta);
+                            t = b.mul(b.value(in.op == Op::GridVol ? Op::GridSlope : Op::GridLevSlope, A, B, in.x), ta);
                         break;
                     case Op::CurveShift: // coef [slot = direction's pillar], dirs[d] = x + slot
                     {
@@ -226,9 +246,20 @@ namespace quantModeling::scripting::ir
                             t = b.select(b.value(Op::Eq, A, b.constant(static_cast<double>(pillar))), B, zero());
                         break;
                     }
-                    case Op::GridSlope: // of an adjoint block: the curvature (C¹ grid, §14.16)
+                    case Op::GridLevSlope: // in a primal (the step's leverage, #672): constant in
+                        break;             // the spot within its cell; no node is a direction, as for GridLev
+                    case Op::GridSlope:    // the curvature (C¹ grid, §14.16): in an adjoint block (a GridVol's
+                        if (ta >= 0)       // reverse rule) and in a Milstein step's primal (#725)
+                            t = b.mul(b.value(Op::GridCurv, A, B, in.x), ta);
+                        break;
+                    case Op::GridCurv: // the third derivative (a primal GridSlope's reverse rule, #725)
                         if (ta >= 0)
-                            t = b.mul(b.value(Op::GridCurv, A, B), ta);
+                        {
+                            if (in.x != 0.0)
+                                throw InvalidInput("script IR: no second order through the grids of several assets "
+                                                   "(local vol on several underlyings: first order only)");
+                            t = b.mul(b.value(Op::GridThird, A, B, in.x), ta);
+                        }
                         break;
                     case Op::Phi:
                         if (ta >= 0 || tb >= 0)
@@ -303,7 +334,7 @@ namespace quantModeling::scripting::ir
                     else if (in.op == Op::Theta && in.a < n_risks_ && !theta_.count(in.a))
                         theta_[in.a] = next_++;
                     else if (in.op == Op::VarIn || in.op == Op::PayIn || in.op == Op::Spot || in.op == Op::Df || in.op == Op::Fwd ||
-                             in.op == Op::Num || in.op == Op::Surv)
+                             in.op == Op::Vol || in.op == Op::Num || in.op == Op::Surv)
                         script_level();
                 }
                 for (const Out &o : src_.outs)
@@ -503,7 +534,9 @@ namespace quantModeling::scripting::ir
                             k = in.a;
                             continue;
                         case Op::GridAccum:
+                        case Op::GridSlopeAccum:
                         case Op::GridLevAccum:
+                        case Op::GridLevSlopeAccum:
                         case Op::CurveAccum:
                             throw InvalidInput("script IR: the adjoint is taken of a primal block");
                         default:
@@ -602,23 +635,38 @@ namespace quantModeling::scripting::ir
                             if (wants(in.c))
                                 accumulate(in.c, b_.select(A, zero(), a));
                             break;
-                        case Op::Up:
-                            accumulate(in.a, b_.select(interior(V), b_.div(a, b_.constant(2.0 * in.x)), zero()));
+                        case Op::Up: // the width b is not differentiated
+                            accumulate(in.a, b_.select(interior(V), b_.div(a, b_.add(B, B)), zero()));
                             break;
                         case Op::Tent:
                         {
-                            const std::int32_t s = b_.neg(b_.div(a, b_.constant(in.x)));
+                            const std::int32_t s = b_.neg(b_.div(a, B));
                             accumulate(in.a, b_.select(interior(V),
                                                        b_.select(b_.value(Op::Ge, A, zero()), s, b_.neg(s)), zero()));
                             break;
                         }
                         case Op::GridVol:
-                            accumulate(in.a, b_.mul(a, b_.value(Op::GridSlope, A, B)));
-                            b_.raw(Op::GridAccum, a, A, B);
+                            accumulate(in.a, b_.mul(a, b_.value(Op::GridSlope, A, B, in.x)));
+                            b_.raw(Op::GridAccum, a, A, B, in.x); // x: the asset's grid (#644)
+                            break;
+                        case Op::GridSlope: // in a primal: the Milstein step's correction (#725)
+                            // To the spot, the curvature; to the nodes, their
+                            // weights' slopes. The sweep meets it before its
+                            // GridVol (read after it in the step): the GPU holds
+                            // this adjoint until the vol's GridAccum writes both
+                            // in one set of trail pairs (script_jit_kernel.cu).
+                            accumulate(in.a, b_.mul(a, b_.value(Op::GridCurv, A, B, in.x)));
+                            b_.raw(Op::GridSlopeAccum, a, A, B, in.x);
                             break;
                         case Op::GridLev:
                             accumulate(in.a, b_.mul(a, b_.value(Op::GridLevSlope, A, B)));
                             b_.raw(Op::GridLevAccum, a, A, B);
+                            break;
+                        case Op::GridLevSlope: // constant in the spot within its cell: only the nodes move it
+                            // The sweep meets it before its GridLev (read after it in the
+                            // step): the GPU holds this adjoint until the leverage's
+                            // accumulate writes both in one trail pair (script_jit_kernel.cu).
+                            b_.raw(Op::GridLevSlopeAccum, a, A, B);
                             break;
                         case Op::CurveShift: // the pillar's adjoint, through the row's slot and coefficient
                             b_.raw(Op::CurveAccum, a, reread(in.a), reread(in.b), in.x);
@@ -688,11 +736,7 @@ namespace quantModeling::scripting::ir
         {
             Frame f;
             f.theta = data.theta.data();
-            f.grid_K = model.K.data();
-            f.grid_nK = static_cast<int>(model.K.size());
-            f.grid_T = model.T_grid.data();
-            f.grid_nT = static_cast<int>(model.T_grid.size());
-            f.grid0 = l.th_grid;
+            set_grids(f, l, data, model);
             return f;
         }
     } // namespace

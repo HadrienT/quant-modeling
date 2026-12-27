@@ -5,11 +5,11 @@
 
 #include "quantModeling/pricers/inputs.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/engines/analytic/multi_asset.hpp"
 #include "quantModeling/engines/pde/pde_forward_1d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/pricers/adapters/equity_barrier.hpp"
 #include "quantModeling/pricers/adapters/equity_pde_lv.hpp"
-#include "quantModeling/pricers/adapters/equity_vanilla_lv.hpp"
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
@@ -55,9 +55,8 @@ namespace quantModeling
         return default_registry().price(request);
     }
 
-    static PricingResult price_asian_impl(const AsianBSInput &in, bool use_mc)
+    static PricingResult price_asian_impl(const AsianBSInput &in, EngineKind engine)
     {
-        const EngineKind engine = use_mc ? EngineKind::MonteCarlo : EngineKind::Analytic;
         PricingRequest request{
             InstrumentKind::EquityAsianOption,
             ModelKind::BlackScholes,
@@ -126,80 +125,6 @@ namespace quantModeling
         return default_registry().price(request);
     }
 
-    static PricingResult price_lookback_impl(const LookbackBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::EquityLookbackOption,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    static PricingResult price_basket_impl(const BasketBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::EquityBasketOption,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    static PricingResult price_barrier_lv_impl(const BarrierLocalVolInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::EquityBarrierOption,
-            ModelKind::DupireLocalVol,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    static PricingResult price_lookback_lv_impl(const LookbackLocalVolInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::EquityLookbackOption,
-            ModelKind::DupireLocalVol,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    static PricingResult price_asian_lv_impl(const AsianLocalVolInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::EquityAsianOption,
-            ModelKind::DupireLocalVol,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    // ── Autocall ────────────────────────────────────────────────────────
-
-    static PricingResult price_autocall_impl(const AutocallBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::Autocall,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    // ── Mountain (Himalaya) ─────────────────────────────────────────────
-
-    static PricingResult price_mountain_impl(const MountainBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::Mountain,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
     // ── Variance Swap ───────────────────────────────────────────────────
 
     static PricingResult price_variance_swap_analytic_impl(const VarianceSwapBSInput &in)
@@ -212,38 +137,18 @@ namespace quantModeling
         return default_registry().price(request);
     }
 
-    static PricingResult price_variance_swap_mc_impl(const VarianceSwapBSInput &in)
+    /// The volatility swap under BS, and both swaps under Heston (Bates
+    /// with a jump intensity) and Merton (#506).
+    template <class Input>
+    static PricingResult price_realised_variance_impl(InstrumentKind instrument, ModelKind model, const Input &in)
     {
-        PricingRequest request{
-            InstrumentKind::VarianceSwap,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
+        PricingRequest request{instrument, model, EngineKind::Analytic, PricingInput{in}};
         return default_registry().price(request);
     }
 
-    // ── Volatility Swap ─────────────────────────────────────────────────
-
-    static PricingResult price_volatility_swap_mc_impl(const VolatilitySwapBSInput &in)
+    static ModelKind heston_or_bates(const RealisedVarianceHestonInput &in)
     {
-        PricingRequest request{
-            InstrumentKind::VolatilitySwap,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    // ── Dispersion Swap ─────────────────────────────────────────────────
-
-    static PricingResult price_dispersion_mc_impl(const DispersionBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::DispersionSwap,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
+        return in.jump_intensity > 0.0 ? ModelKind::Bates : ModelKind::Heston;
     }
 
     // ── FX Forward ──────────────────────────────────────────────────────
@@ -290,30 +195,6 @@ namespace quantModeling
             InstrumentKind::CommodityOption,
             ModelKind::CommodityBlack,
             EngineKind::Analytic,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    // ── Worst-of Option ─────────────────────────────────────────────────
-
-    static PricingResult price_worst_of_impl(const RainbowBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::WorstOfOption,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
-            PricingInput{in}};
-        return default_registry().price(request);
-    }
-
-    // ── Best-of Option ──────────────────────────────────────────────────
-
-    static PricingResult price_best_of_impl(const RainbowBSInput &in)
-    {
-        PricingRequest request{
-            InstrumentKind::BestOfOption,
-            ModelKind::BlackScholes,
-            EngineKind::MonteCarlo,
             PricingInput{in}};
         return default_registry().price(request);
     }
@@ -366,19 +247,15 @@ static py::dict price_american_vanilla_bs_binomial(const quantModeling::American
     return pricing_result_to_dict(res);
 }
 
-static py::dict price_american_vanilla_bs_mc(const quantModeling::AmericanVanillaBSInput &in)
-{
-    quantModeling::PricingResult res;
-    {
-        py::gil_scoped_release release;
-        res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::MonteCarlo);
-    }
-    return pricing_result_to_dict(res);
-}
-
 static py::dict price_american_vanilla_bs_pde(const quantModeling::AmericanVanillaBSInput &in)
 {
     auto res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::PDEFiniteDifference);
+    return pricing_result_to_dict(res);
+}
+
+static py::dict price_american_vanilla_bs_analytic(const quantModeling::AmericanVanillaBSInput &in)
+{
+    auto res = quantModeling::price_american_vanilla_impl(in, quantModeling::EngineKind::Analytic);
     return pricing_result_to_dict(res);
 }
 
@@ -390,13 +267,13 @@ static py::dict price_american_vanilla_bs_trinomial(const quantModeling::America
 
 static py::dict price_asian_bs_analytic(const quantModeling::AsianBSInput &in)
 {
-    auto res = quantModeling::price_asian_impl(in, false);
+    auto res = quantModeling::price_asian_impl(in, quantModeling::EngineKind::Analytic);
     return pricing_result_to_dict(res);
 }
 
-static py::dict price_asian_bs_mc(const quantModeling::AsianBSInput &in)
+static py::dict price_asian_bs_pde(const quantModeling::AsianBSInput &in)
 {
-    auto res = quantModeling::price_asian_impl(in, true);
+    auto res = quantModeling::price_asian_impl(in, quantModeling::EngineKind::PDEFiniteDifference);
     return pricing_result_to_dict(res);
 }
 
@@ -423,12 +300,6 @@ static py::dict price_fixed_rate_bond_analytic(const quantModeling::FixedRateBon
     return pricing_result_to_dict(res);
 }
 
-static py::dict price_barrier_bs_mc(const quantModeling::BarrierBSInput &in)
-{
-    auto res = quantModeling::price_barrier_impl(in);
-    return pricing_result_to_dict(res);
-}
-
 static py::dict price_digital_bs_analytic(const quantModeling::DigitalBSInput &in)
 {
     auto res = quantModeling::price_digital_impl(in);
@@ -446,24 +317,6 @@ static py::dict price_digital_bs_pde(const quantModeling::DigitalBSInput &in)
     return pricing_result_to_dict(res);
 }
 
-static py::dict price_lookback_bs_mc(const quantModeling::LookbackBSInput &in)
-{
-    auto res = quantModeling::price_lookback_impl(in);
-    return pricing_result_to_dict(res);
-}
-
-static py::dict price_basket_bs_mc(const quantModeling::BasketBSInput &in)
-{
-    auto res = quantModeling::price_basket_impl(in);
-    return pricing_result_to_dict(res);
-}
-
-static py::dict price_local_vol_mc_impl(const quantModeling::LocalVolInput &in)
-{
-    auto res = quantModeling::price_local_vol_mc(in);
-    return pricing_result_to_dict(res);
-}
-
 void register_pricing(py::module_ &m)
 {
     m.def("price_vanilla_bs_analytic", &price_vanilla_bs_analytic,
@@ -478,33 +331,32 @@ void register_pricing(py::module_ &m)
           "Price European vanilla option under Black-Scholes (Trinomial tree).");
     m.def("price_american_vanilla_bs_binomial", &price_american_vanilla_bs_binomial,
           "Price American vanilla option under Black-Scholes (Binomial tree).");
-    m.def("price_american_vanilla_bs_mc", &price_american_vanilla_bs_mc,
-          "Price American vanilla option under Black-Scholes (Monte-Carlo, Longstaff-Schwartz on a script).");
     m.def("price_american_vanilla_bs_pde", &price_american_vanilla_bs_pde,
           "Price American vanilla option under Black-Scholes (PDE with early exercise, TR-BDF2 by default).");
     m.def("price_american_vanilla_bs_trinomial", &price_american_vanilla_bs_trinomial,
           "Price American vanilla option under Black-Scholes (Trinomial tree).");
+    m.def("price_american_vanilla_bs_analytic", &price_american_vanilla_bs_analytic,
+          "Price American vanilla option under Black-Scholes, continuous exercise (Andersen-Lake-Offengenden "
+          "2016, src/engines/analytic/american_alo.cpp; #629).");
     m.def("price_asian_bs_analytic", &price_asian_bs_analytic,
-          "Price Asian option under Black-Scholes (analytic).");
-    m.def("price_asian_bs_mc", &price_asian_bs_mc,
-          "Price Asian option under Black-Scholes (Monte Carlo).");
+          "Price Asian option under Black-Scholes (analytic): the geometric Asian's closed form; the arithmetic "
+          "one is Turnbull-Wakeman's moment-matching approximation on the continuous average, up to 2.6 % high.");
+    m.def("price_asian_bs_pde", &price_asian_bs_pde,
+          "Price an arithmetic Asian option under Black-Scholes by Vecer's PDE, on the Monte Carlo's fixing dates "
+          "(round(252 T)), exact to about 1e-9 relative.");
     m.def("price_future_bs_analytic", &price_future_bs_analytic,
           "Price equity future under Black-Scholes (analytic).");
     m.def("price_zero_coupon_bond_analytic", &price_zero_coupon_bond_analytic,
-          "Price zero coupon bond under flat-rate discounting (analytic).");
+          "Price zero coupon bond at a flat rate or on a discount curve (analytic); bond_analytics is at the bond's own "
+          "yield, compounded once a year (None, and diagnostics says why, when the price has no yield).");
     m.def("price_fixed_rate_bond_analytic", &price_fixed_rate_bond_analytic,
-          "Price fixed-rate bond under flat-rate discounting (analytic).");
-    m.def("price_barrier_bs_mc", &price_barrier_bs_mc,
-          "Price barrier option under Black-Scholes (Monte Carlo, all four barrier types).");
+          "Price fixed-rate bond at a flat rate or on a discount curve (analytic); bond_analytics is at the bond's own "
+          "yield, compounded coupon_frequency times a year (None, and diagnostics says why, when the price has no "
+          "yield).");
     m.def("price_digital_bs_analytic", &price_digital_bs_analytic,
           "Price digital option under Black-Scholes (analytic, Cash-or-Nothing / Asset-or-Nothing).");
     m.def("price_digital_bs_pde", &price_digital_bs_pde,
           "Price digital option under Black-Scholes (PDE, Cash-or-Nothing / Asset-or-Nothing).");
-    m.def("price_lookback_bs_mc", &price_lookback_bs_mc,
-          "Price lookback option under Black-Scholes (Monte Carlo).");
-    m.def("price_basket_bs_mc", &price_basket_bs_mc,
-          "Price basket option under correlated multi-asset Black-Scholes (Monte Carlo).");
-
     m.def("price_pde_local_vol", [](const quantModeling::PdeLocalVolInput &in)
           { return pricing_result_to_dict(quantModeling::price_pde_local_vol(in)); }, "Price a vanilla, digital, American, Bermudan or barrier option with the 1D PDE under local vol on a "
                                                                                       "forward curve (blueprint/wp/33-pde.md P1).");
@@ -512,7 +364,7 @@ void register_pricing(py::module_ &m)
           { return pricing_result_to_dict(quantModeling::price_pde_stoch_vol(in)); }, "The same products as price_pde_local_vol under Heston, or SLV with a leverage grid: the 2D ADI PDE "
                                                                                       "(blueprint/wp/33-pde.md P3, P4).");
     m.def("price_barrier_bs_analytic", [](const quantModeling::BarrierBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or Broadie-Glasserman-Kou (dates).");
+          { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::Analytic)); }, "Barrier option under Black-Scholes: Reiner-Rubinstein (continuous) or the exact quadrature on n_steps dates.");
     m.def("price_barrier_bs_pde", [](const quantModeling::BarrierBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_equity_barrier_bs(in, quantModeling::EngineKind::PDEFiniteDifference)); }, "Barrier option under Black-Scholes, 1D PDE (continuous or on n_steps dates).");
 
@@ -557,43 +409,24 @@ void register_pricing(py::module_ &m)
         "Every call C(K, T) of a local-vol surface from one forward PDE solve (WP 33 P2): undiscounted, "
         "with each maturity's mass and E[S_T] (the forward, to rounding).");
 
-    m.def("price_local_vol_mc", &price_local_vol_mc_impl,
-          "Price a European vanilla option under a Dupire local-vol surface (C++ Euler-Maruyama MC).");
-
-    // ── Vol surface calibration ──────────────────────────────────────────────────────
-    m.def("price_barrier_lv_mc", [](const quantModeling::BarrierLocalVolInput &in)
-          { return pricing_result_to_dict(quantModeling::price_barrier_lv_impl(in)); }, "Price a barrier option under a Dupire local-vol surface (Monte Carlo).");
-
-    // ── LookbackLocalVolInput ────────────────────────────────────────────────────────────
-    m.def("price_lookback_lv_mc", [](const quantModeling::LookbackLocalVolInput &in)
-          { return pricing_result_to_dict(quantModeling::price_lookback_lv_impl(in)); }, "Price a lookback option under a Dupire local-vol surface (Monte Carlo).");
-
-    // ── AsianLocalVolInput ─────────────────────────────────────────────────────────────────
-    m.def("price_asian_lv_mc", [](const quantModeling::AsianLocalVolInput &in)
-          { return pricing_result_to_dict(quantModeling::price_asian_lv_impl(in)); }, "Price an Asian option under a Dupire local-vol surface (Monte Carlo).");
-
-    // ── Autocall ───────────────────────────────────────────────────────────────────
-    m.def("price_autocall_bs_mc", [](const quantModeling::AutocallBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_autocall_impl(in)); }, "Price an autocallable note under Black-Scholes (Monte Carlo).");
-
-    // ── Mountain (Himalaya) ────────────────────────────────────────────────────────
-    m.def("price_mountain_bs_mc", [](const quantModeling::MountainBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_mountain_impl(in)); }, "Price a Himalaya (Mountain) option under multi-asset BS (Monte Carlo).");
-
     // ── Variance Swap ──────────────────────────────────────────────────────────────
     m.def("price_variance_swap_bs_analytic", [](const quantModeling::VarianceSwapBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_variance_swap_analytic_impl(in)); }, "Price a variance swap under Black-Scholes (analytic).");
-
-    m.def("price_variance_swap_bs_mc", [](const quantModeling::VarianceSwapBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_variance_swap_mc_impl(in)); }, "Price a variance swap under Black-Scholes (Monte Carlo).");
-
-    // ── Volatility Swap ────────────────────────────────────────────────────────────
-    m.def("price_volatility_swap_bs_mc", [](const quantModeling::VolatilitySwapBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_volatility_swap_mc_impl(in)); }, "Price a volatility swap under Black-Scholes (Monte Carlo).");
-
-    // ── Dispersion Swap ────────────────────────────────────────────────────────────
-    m.def("price_dispersion_bs_mc", [](const quantModeling::DispersionBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_dispersion_mc_impl(in)); }, "Price a dispersion swap under multi-asset BS (Monte Carlo).");
+          { return pricing_result_to_dict(quantModeling::price_variance_swap_analytic_impl(in)); }, "Price a variance swap under Black-Scholes (analytic); seasoned with realised_sum_sq, last_fixing and annualisation.");
+    m.def("price_volatility_swap_bs_analytic", [](const quantModeling::VolatilitySwapBSInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VolatilitySwap, quantModeling::ModelKind::BlackScholes, in)); }, "Price a volatility swap under Black-Scholes (analytic, Laplace transform).");
+    m.def("price_variance_swap_heston_analytic", [](const quantModeling::RealisedVarianceHestonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VarianceSwap, quantModeling::heston_or_bates(in), in)); }, "Price a variance swap under Heston, or Bates with a jump intensity (analytic).");
+    m.def("price_volatility_swap_heston_analytic", [](const quantModeling::RealisedVarianceHestonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VolatilitySwap, quantModeling::heston_or_bates(in), in)); }, "Price a continuously monitored volatility swap under Heston, or Bates (analytic, Laplace transform).");
+    m.def("price_variance_swap_merton_analytic", [](const quantModeling::RealisedVarianceMertonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VarianceSwap, quantModeling::ModelKind::MertonJumpDiffusion, in)); }, "Price a variance swap under Merton's jump-diffusion (analytic).");
+    m.def("price_volatility_swap_merton_analytic", [](const quantModeling::RealisedVarianceMertonInput &in)
+          { return pricing_result_to_dict(quantModeling::price_realised_variance_impl(
+                quantModeling::InstrumentKind::VolatilitySwap, quantModeling::ModelKind::MertonJumpDiffusion, in)); }, "Price a volatility swap under Merton's jump-diffusion (analytic, Laplace transform).");
 
     // ── FX Forward ─────────────────────────────────────────────────────────────────
     m.def("price_fx_forward_analytic", [](const quantModeling::FXForwardInput &in)
@@ -603,10 +436,6 @@ void register_pricing(py::module_ &m)
     m.def("price_quanto_bs_analytic", [](const quantModeling::QuantoBSInput &in)
           { return pricing_result_to_dict(quantModeling::price_quanto_impl(in, false)); }, "European quanto option, Black-Scholes with the quanto drift adjustment "
                                                                                            "(Reiner 1992), closed form. rho is the domestic-rate rho.");
-    m.def("price_quanto_bs_mc", [](const quantModeling::QuantoBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_quanto_impl(in, true)); }, "European quanto option, Black-Scholes with the quanto drift adjustment, "
-                                                                                          "Monte Carlo.");
-
     m.def("price_fx_option_analytic", [](const quantModeling::FXOptionInput &in)
           { return pricing_result_to_dict(quantModeling::price_fx_option_impl(in)); }, "Price a European FX option (Garman-Kohlhagen analytic).");
 
@@ -618,12 +447,71 @@ void register_pricing(py::module_ &m)
     m.def("price_commodity_option_analytic", [](const quantModeling::CommodityOptionInput &in)
           { return pricing_result_to_dict(quantModeling::price_commodity_option_impl(in)); }, "Price a European commodity option (Black 76 analytic).");
 
-    // ── Worst-of Option ────────────────────────────────────────────────────────────
-    m.def("price_worst_of_bs_mc", [](const quantModeling::RainbowBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_worst_of_impl(in)); }, "Price a worst-of option under multi-asset BS (Monte Carlo).");
+    // ── Commodity: Schwartz-Smith futures and futures options (#525) ───────────────
+    m.def(
+        "price_commodity_future_schwartz_smith", [](const quantModeling::SchwartzSmithFutureInput &in)
+        {
+            using namespace quantModeling;
+            return pricing_result_to_dict(default_registry().price(
+                PricingRequest{InstrumentKind::CommodityFuture, ModelKind::SchwartzSmith, EngineKind::Analytic, PricingInput{in}})); },
+        "Commodity futures under Schwartz-Smith (2000), equation (9): notional x (F_T - strike), undiscounted.");
+    m.def(
+        "price_commodity_future_option_schwartz_smith",
+        [](const quantModeling::SchwartzSmithFutureOptionInput &in, bool monte_carlo)
+        {
+            using namespace quantModeling;
+            return pricing_result_to_dict(default_registry().price(PricingRequest{
+                InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith,
+                monte_carlo ? EngineKind::MonteCarlo : EngineKind::Analytic, PricingInput{in}}));
+        },
+        py::arg("input"), py::arg("monte_carlo") = false,
+        "European option on a commodity futures under Schwartz-Smith (2000): section 3.2's closed form, "
+        "or exact simulation of (chi, xi) with monte_carlo=True.");
 
-    m.def("price_best_of_bs_mc", [](const quantModeling::RainbowBSInput &in)
-          { return pricing_result_to_dict(quantModeling::price_best_of_impl(in)); }, "Price a best-of option under multi-asset BS (Monte Carlo).");
+    // ── Multi-asset closed forms (#502, #606) ─────────────────────────────────────────
+    // n lognormal assets at one maturity: forwards F_i, vols, an n x n
+    // row-major correlation, prices discounted by `discount`.
+    m.def(
+        "price_multi_asset_linear_analytic",
+        [](const std::vector<double> &forwards, const std::vector<double> &vols, const std::vector<double> &correlation,
+           double maturity, double discount, const std::vector<double> &weights, double strike, bool call,
+           double relative_tolerance)
+        {
+            using namespace quantModeling;
+            const analytic::QuadraturePrice p = analytic::linear_option(
+                analytic::LognormalAssets{forwards, vols, correlation, maturity, discount}, weights, strike, call,
+                relative_tolerance);
+            py::dict out;
+            out["npv"] = p.value;
+            out["error_estimate"] = p.error_estimate;
+            out["evaluations"] = p.evaluations;
+            return out;
+        },
+        py::arg("forwards"), py::arg("vols"), py::arg("correlation"), py::arg("maturity"), py::arg("discount"),
+        py::arg("weights"), py::arg("strike"), py::arg("call") = true, py::arg("relative_tolerance") = 1e-9,
+        "Discounted E[(sum w_i S_i(T) - K)^+] (call) or E[(K - sum w_i S_i(T))^+] (put) on correlated lognormal "
+        "assets, any weights (baskets, spreads), after Choi 2018: exact in the forward-weighted factor, the "
+        "residual factors by Gauss-Hermite refined until three levels agree. Returns npv, error_estimate, "
+        "evaluations.");
+    m.def("price_exchange_analytic", &quantModeling::analytic::exchange_option, py::arg("forward1"),
+          py::arg("forward2"), py::arg("vol1"), py::arg("vol2"), py::arg("rho"), py::arg("maturity"),
+          py::arg("discount"), "Margrabe 1978: discounted E[(S_1(T) - S_2(T))^+].");
+    m.def(
+        "price_min_max_analytic",
+        [](const std::vector<double> &forwards, const std::vector<double> &vols, const std::vector<double> &correlation,
+           double maturity, double discount, double strike, bool call, bool on_max)
+        {
+            using namespace quantModeling;
+            return analytic::min_max_option(analytic::LognormalAssets{forwards, vols, correlation, maturity, discount},
+                                            strike, call, on_max);
+        },
+        py::arg("forwards"), py::arg("vols"), py::arg("correlation"), py::arg("maturity"), py::arg("discount"),
+        py::arg("strike"), py::arg("call") = true, py::arg("on_max") = true,
+        "Calls and puts on the min or the max of 1 to 3 correlated lognormal assets: Stulz 1982 at two, Johnson "
+        "1987 at three (trivariate normal CDF by Plackett's reduction, Genz 2004). Discounted.");
+    m.def("trivariate_normal_cdf", &quantModeling::analytic::trivariate_normal_cdf, py::arg("h1"), py::arg("h2"),
+          py::arg("h3"), py::arg("r12"), py::arg("r13"), py::arg("r23"),
+          "P(X1 < h1, X2 < h2, X3 < h3), standard normals of a positive definite correlation.");
 
     // ── SABR calibration ──────────────────────────────────────────────────────────────
 }

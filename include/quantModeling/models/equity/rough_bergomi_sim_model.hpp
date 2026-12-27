@@ -219,6 +219,7 @@ namespace quantModeling
 
         const TimeLine &sim_timeline() const override { return timeline_; }
         std::size_t sim_dim() const override { return sim_dim_; }
+        bool stochastic_vol() const override { return true; }
 
         void generate_path(std::span<const double> gaussians,
                            Scenario<T> &path) const override
@@ -281,7 +282,7 @@ namespace quantModeling
                 v_prev = xi_curve_.xi.empty() ? T(xi0_ * wick) : T(xi_at_[i] * wick);
 
                 while (next_event < event_step_.size() && event_step_[next_event] == i)
-                    write_sample(path, next_event++, S);
+                    write_sample(path, next_event++, S, v_prev);
             }
         }
 
@@ -341,9 +342,10 @@ namespace quantModeling
 
         /// Event e reads the path at its grid date; rates and forwards at the
         /// event's own date.
-        void write_sample(Scenario<T> &path, std::size_t e, const T &S) const
+        void write_sample(Scenario<T> &path, std::size_t e, const T &S, const T &v) const
         {
             using std::exp;
+            using std::sqrt;
             const Time t = timeline_[e];
             Sample<T> &smp = path[e];
             smp.spots.assign(1, S);
@@ -355,6 +357,8 @@ namespace quantModeling
             // digital reads lastStepDigital under every model).
             if (!def.monitors.empty())
                 mc::fill_last_step(def, smp, S, T(0.0));
+            if (def.inst_vol)
+                smp.inst_vol = sqrt(v);
             if (carry_)
             {
                 carry_->write_rates(def, e, t, S, r_, q_, smp);

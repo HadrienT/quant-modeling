@@ -2,8 +2,9 @@
 on the fake market of test_portfolio_valuation (equities) and a flat
 synthetic SOFR history (rates).
 
-Properties: a booked script keeps the contract's dates; a position
-converted from a hand-written pricer marks exactly as it did; the library's
+Properties: a booked script keeps the contract's dates; a position booked
+with a hand-written pricer becomes the library's term sheet of the same
+payoff and marks as the vanilla it was (WP 36 lot 4); the library's
 European, once its strike is fixed, is the vanilla of that strike; flows
 already paid stay in the mark, so a swap's mark does not jump on a reset; a
 past exercise date is a right not used; the SOFR swaption's closed form is
@@ -14,6 +15,7 @@ what cannot be held is refused at booking.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -21,7 +23,7 @@ import pytest
 import quantmodeling as qm
 from api.app import portfolio_scripts as ps
 from api.app import portfolio_valuation as pv
-from api.app import portfolio_xva
+from api.app import portfolio_xva, product_templates
 from api.app.portfolio_schemas import DerivativeSpec, Instrument
 from api.tests.test_portfolio_valuation import CLOSES, END, market  # noqa: F401
 
@@ -29,9 +31,10 @@ TRADE = date(2026, 6, 3)  # a Wednesday
 
 
 def _mark(spec, d=END):
-    return pv.mark(
-        Instrument(id="x", spec=spec), d, pv.MarketData(date(2026, 1, 5)), today=END
-    )
+    md = pv.MarketData(date(2026, 1, 5))
+    if isinstance(spec, DerivativeSpec):  # the desk model's view
+        return pv.mark_view(spec, d, md, today=END)
+    return pv.mark(Instrument(id="x", spec=spec), d, md, today=END)
 
 
 # ── booking ──────────────────────────────────────────────────────────────────
@@ -79,11 +82,25 @@ def _vanilla(**kw) -> DerivativeSpec:
     )
 
 
-def test_a_converted_position_marks_as_its_hand_written_pricer_did():
-    hand = _vanilla()
-    script = ps.from_hand_written(hand, TRADE)
-    assert script.kind == "script" and "max(spot() - 105.0, 0)" in script.script
-    assert _mark(script).value == pytest.approx(_mark(hand).value, rel=1e-12)
+def test_a_hand_written_position_becomes_its_library_term_sheet():
+    hand = _vanilla(rate=0.0)
+    s0 = CLOSES["AAA"][TRADE]
+    spec = ps.to_term_sheet(hand, TRADE, s0)
+    assert spec.product == "european-call"
+    assert spec.terms["strike"] == pytest.approx(105.0 / s0)
+    assert (spec.start, spec.expiry) == (TRADE, hand.expiry)
+    # marked as the vanilla it was, struck at 105 (the fake market stores no
+    # curve: both at their default rate, 0)
+    assert _mark(spec).value == pytest.approx(_mark(hand).value, rel=1e-12)
+
+
+def test_a_payoff_the_library_lacks_is_not_converted():
+    quanto = _vanilla().model_copy(update={"product": "quanto"})
+    assert ps.to_term_sheet(quanto, TRADE, 100.0) is None
+    geometric = _vanilla(average_type="geometric").model_copy(
+        update={"product": "asian"}
+    )
+    assert ps.to_term_sheet(geometric, TRADE, 100.0) is None
 
 
 def test_the_library_european_once_struck_is_the_vanilla_of_its_strike():
@@ -190,22 +207,129 @@ def test_the_swaptions_closed_form_is_its_scripts_monte_carlo(sofr):
     assert abs(m.value - mc["npv"]) < 4 * mc["mc_std_error"]
 
 
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_european_past_its_exercise_is_the_swap_it_entered_or_nothing(sofr, side):
+    # issue #809; the flat curve's forward annual rate is e^4% - 1 = 4.08 %
+    spec = ps.book(
+        "european-swaption", {"strike": 0.03, "side": side}, date(2025, 1, 6)
+    )
+    x = ps.exercise_date(spec)
+    before, after = _mark(spec, x - timedelta(days=1)), _mark(spec, x)
+    n = spec.terms["notional"]
+    paid = ps._curve_dates(spec.script)
+    assert spec.expiry == paid[-1] and not ps.cash_settled(spec)
+    if side < 0:  # out of the money on its date: not entered
+        assert after.value == 0.0
+        return
+    df = [math.exp(-FLAT * (d - x).days / 365) for d in [x] + paid]
+    acc = [(b - a).days / 365 for a, b in zip([x] + paid[:-1], paid)]
+    swap = n * (1 - df[-1] - 0.03 * sum(a * p for a, p in zip(acc, df[1:])))
+    assert after.value == pytest.approx(swap, abs=1e-6 * n)
+    # deep in the money, the option was already worth the swap
+    assert before.value == pytest.approx(after.value, abs=2e-3 * n)
+    # and a coupon later, what it paid stays in the mark
+    later = _mark(spec, paid[0])
+    kept = {p.name: p.value for p in later.model.params}["flows already paid"]
+    coupon = n * (1 / df[1] - 1 - 0.03 * acc[0])
+    assert kept == pytest.approx(coupon, rel=1e-6)
+
+
+@pytest.mark.parametrize("product", ["european-swaption", "bermudan-swaption"])
+def test_a_swaption_is_named_by_its_last_exercise(product):
+    # not by the last payment of its swap (#809), and as when booked in cash
+    start = date(2026, 3, 2)
+    spec = ps.book(product, {"strike": 0.04}, start)
+    cash = product_templates.render(product, {"strike": 0.04}, start, 0)
+    last = ps.event_dates(cash, start)[-1]
+    assert last < spec.expiry
+    assert ps.label(spec).endswith(last.isoformat())
+    old = spec.model_copy(update={"script": cash, "expiry": last})
+    assert ps.cash_settled(old) and ps.label(old).endswith(last.isoformat())
+
+
+def test_a_bermudan_is_not_exercised_by_its_past_dates(sofr):
+    # in the money on its first dates, unused: no coupon, only the dates left
+    spec = ps.book("bermudan-swaption", {"strike": 0.03}, date(2024, 1, 8))
+    d = date(2026, 3, 2)
+    fix = ps.curve_fixer(lambda when: _History().curve("USD", when)[1:])
+    script, paid = ps.season(spec.script, d, fix)
+    assert paid and all(ps._paid_amount(spec, w, ev, _Sofr()) == 0.0 for w, ev in paid)
+    assert _mark(spec, d).value > 0
+    assert "entered = 0" in ps.for_exposure(spec.script, d, fix)
+
+
+class _Sofr:
+    rates_history = _History()
+
+
+@pytest.mark.parametrize("product", ["european-swaption", "bermudan-swaption"])
+def test_the_booked_swaption_is_worth_the_librarys(product):
+    """The swap entered, paid coupon by coupon, against its value paid at the
+    exercise: the same price (product_templates.physically_settled); the
+    Bermudan's rule sees the coupons its exercise leads to, and its price
+    stays under the lattice."""
+    spec = ps.book(product, {"strike": 0.042}, date(2026, 3, 2))
+    d = date(2026, 3, 1)
+    curve = (None, TIMES, [math.exp(-FLAT * t) for t in TIMES], 0.05, None, None)
+    booked = ps._hw_price(spec.script, d, curve, 0.01, 100_000)
+    cash = product_templates.render(product, {"strike": 0.042}, date(2026, 3, 2), 0)
+    library = ps._hw_price(cash, d, curve, 0.01, 100_000)
+    se = math.hypot(booked["mc_std_error"], library["mc_std_error"])
+    assert abs(booked["npv"] - library["npv"]) < 4 * se
+    probe = "".join(
+        f"{x}\n    x = 0\n" for x in [ps.exercise_date(spec)] + ps._curve_dates(cash)
+    )
+    t = [e["t"] for e in qm.validate_script(probe, d.isoformat())["events"]]
+    exact = qm.hull_white_swap_on_dates(
+        TIMES,
+        curve[2],
+        0.05,
+        0.01,
+        [(a, b, b - a) for a, b in zip(t[:-1], t[1:])],
+        0.042,
+        True,
+        spec.terms["notional"],
+        t[:1] if product == "european-swaption" else t[:-1],
+    )
+    if product == "european-swaption":
+        assert abs(booked["npv"] - exact["european"]) < 4 * booked["mc_std_error"]
+    else:
+        assert booked["npv"] < exact["bermudan"] + 3 * booked["mc_std_error"]
+        assert booked["npv"] > 0.985 * exact["bermudan"] - 3 * booked["mc_std_error"]
+
+
 def test_the_exposure_engine_sees_nothing_in_the_past(sofr):
     spec = ps.book("interest-rate-swap", {"fixed_rate": 0.045}, date(2025, 1, 6))
     d = date(2026, 3, 2)
-    script = ps.for_exposure(spec.script, d)
+    fix = ps.curve_fixer(lambda when: _History().curve("USD", when)[1:])
+    script = ps.for_exposure(spec.script, d, fix)
     events = qm.validate_script(script, d.isoformat())["events"]
     assert all(date.fromisoformat(e["date"]) > d for e in events)
     assert "fixed_rate = 0.045" in script  # the terms carried forward
+    # the coupon in progress was fixed on the curve of its reset (#803)
+    reset = max(e for e in ps.event_dates(spec.script, spec.start) if e <= d)
+    end = min(e for e in ps.event_dates(spec.script, spec.start) if e > d)
+    fixing = float(re.findall(r"^    fixing = ([-0-9.e]+)$", script, re.M)[-1])
+    assert fixing == pytest.approx(
+        math.exp(FLAT * (end - reset).days / 365) - 1, rel=1e-6
+    )
     inst = Instrument(id="s", label="swap", spec=spec)
-    made, note, option = portfolio_xva._script_trade(inst, spec, 1.0, d)
+    made, note, option = portfolio_xva._script_trade(inst, spec, 1.0, d, _History())
     assert made.kind == "script" and note is None and option is None
 
 
-def test_a_converted_european_stays_an_equity_option_for_the_xva():
-    hand = _vanilla().model_copy(update={"currency": "USD"})
-    spec = ps.from_hand_written(hand, TRADE)
+def test_a_library_european_is_an_equity_option_for_the_xva():
+    spec = ps.book(
+        "european-call",
+        {"strike": 105.0 / CLOSES["AAA"][TRADE]},
+        TRADE,
+        "AAA",
+        "USD",
+        end=date(2027, 3, 19),
+    )
     made, note, option = portfolio_xva._script_trade(
         Instrument(id="o", spec=spec), spec, 1.0, END
     )
-    assert made.kind == "equity_option" and option == hand
+    assert made.kind == "equity_option" and note is None
+    assert option.params["strike"] == pytest.approx(105.0)
+    assert option.params["is_call"] is True and option.expiry == spec.expiry

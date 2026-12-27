@@ -5,6 +5,7 @@
 #include "quantModeling/core/results.hpp"
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 #include "quantModeling/pricers/context.hpp"
@@ -175,8 +176,12 @@ namespace quantModeling
         tape.rewind();                                    // 1. empty tape, memory kept
         const detail::TapeClearGuard clear_on_exit{tape}; // runs on every exit, exception included
 
-        model.put_parameters_on_tape();                    // 2. leaves: the parameters
-        model.init(product.timeline(), product.defline()); // 3. precomputations, RECORDED
+        model.put_parameters_on_tape(); // 2. leaves: the parameters
+        // 3. precomputations, RECORDED -- on the hard defline when the payoff
+        // is integrated along the spot's own Brownian motion (#747).
+        const bool pre = !Tape::is_multi() && preintegrates(product, model);
+        if (!pre)
+            model.init(product.timeline(), product.defline());
 
         const std::size_t dim = model.sim_dim();
         const std::size_t n_params = model.num_params();
@@ -191,8 +196,6 @@ namespace quantModeling
         const std::size_t total = sobol ? per_rep * static_cast<std::size_t>(kAadRqmcReplicates) : n_paths;
         const BrownianLayout layout = sobol ? model.brownian_layout() : BrownianLayout{};
         const bool bridged = sobol && layout.covers(dim);
-
-        tape.mark(); // 4. THE MARK
 
         constexpr std::size_t BATCH = 64;
         const std::size_t batch_paths = sobol ? per_rep : BATCH;
@@ -212,6 +215,8 @@ namespace quantModeling
             Scenario<Number> path;
             std::vector<Number> payoffs;
             std::vector<double> gauss, point;
+            std::optional<Preintegrator<Number>> pre;
+            std::vector<Real> score, score_term;
             std::optional<BridgedGaussians> bridge;
         };
         /// A batch's price mean and risks, folded in batch order afterwards.
@@ -226,7 +231,11 @@ namespace quantModeling
         {
             allocate_scenario(w.path, product.defline(), w.model->n_underlyings());
             w.payoffs.resize(product.payoff_labels().size());
+            if (pre) // recorded once, before the mark
+                w.pre.emplace(product, *w.model, w.state.get());
             w.gauss.assign(std::max<std::size_t>(dim, 1), 0.0);
+            w.score.assign(n_params, 0.0);
+            w.score_term.assign(n_params, 0.0);
             if (bridged)
             {
                 w.bridge.emplace(layout.times, layout.factors, layout.stride);
@@ -253,6 +262,10 @@ namespace quantModeling
                                  (static_cast<std::uint64_t>(static_cast<std::uint32_t>(seed)) << 32) |
                                      static_cast<std::uint64_t>(b));
             WelfordAccumulator batch_price;
+            // The likelihood-ratio part of the risks (ISimulationModel::
+            // has_path_score, #495): sum over the batch of f * score.
+            const bool scored = m.has_path_score() && n_params > 0;
+            std::fill(w.score_term.begin(), w.score_term.end(), 0.0);
             for (std::size_t p = 0; p < batch_size; ++p)
             {
                 t.rewind_to_mark(); // 5. forget the previous path
@@ -269,13 +282,26 @@ namespace quantModeling
                         w.gauss[d] = philox ? inverse_normal_cdf(
                                                   philox_uniform(seed, path_index, static_cast<std::uint32_t>(d)))
                                             : bm(rng);
-                m.generate_path(std::span<const double>(w.gauss.data(), dim), w.path); // recorded after the mark
-                if (w.state)
-                    product.payoffs_with_state(w.path, w.payoffs, *w.state);
+                // recorded after the mark
+                if (w.pre)
+                    w.payoffs[0] = (*w.pre)(std::span<const double>(w.gauss.data(), dim));
                 else
-                    product.payoffs(w.path, w.payoffs);
+                {
+                    m.generate_path(std::span<const double>(w.gauss.data(), dim), w.path);
+                    if (w.state)
+                        product.payoffs_with_state(w.path, w.payoffs, *w.state);
+                    else
+                        product.payoffs(w.path, w.payoffs);
+                }
                 Number result = agg(w.payoffs);
                 batch_price.add(result.value());
+                if (scored)
+                {
+                    std::fill(w.score.begin(), w.score.end(), 0.0);
+                    m.add_path_score(w.score);
+                    for (std::size_t j = 0; j < n_params; ++j)
+                        w.score_term[j] += result.value() * w.score[j];
+                }
                 result.propagate_to_mark(); // 6. this path's adjoint -> up to the mark
             }
             BatchResult &r = results[b];
@@ -285,7 +311,7 @@ namespace quantModeling
             {
                 Number::propagate_mark_to_start(); // 7. mark -> parameters, once per batch
                 for (std::size_t j = 0; j < n_params; ++j)
-                    r.risks[j] = m.parameters()[j]->adjoint() / static_cast<Real>(batch_size);
+                    r.risks[j] = (m.parameters()[j]->adjoint() + w.score_term[j]) / static_cast<Real>(batch_size);
                 t.reset_adjoints_before_mark(); // next batch starts from zero
             }
         };
@@ -303,6 +329,7 @@ namespace quantModeling
         workers[0].model = &model;
         workers[0].state = std::move(first_state);
         prepare(workers[0]);
+        tape.mark(); // 4. THE MARK
         if (!parallel)
         {
             for (std::size_t b = 0; b < n_batches; ++b)
@@ -337,10 +364,14 @@ namespace quantModeling
                                     // precomputations, mark.
                                     w.own_tape->rewind();
                                     w.model->put_parameters_on_tape();
-                                    w.model->init(product.timeline(), product.defline());
-                                    w.own_tape->mark();
+                                    if (!pre)
+                                        w.model->init(product.timeline(), product.defline());
+                                    else if (!preintegrates(product, *w.model))
+                                        throw InvalidInput("analytic preintegration: a clone of the model refuses "
+                                                           "what the model takes");
                                     w.state = product.make_payoff_state();
                                     prepare(w);
+                                    w.own_tape->mark();
                                 }
                                 run_batch(w, b);
                             }
@@ -388,6 +419,8 @@ namespace quantModeling
         else
             res.diagnostics = "simulate_aad (adjoint, batches of " + std::to_string(BATCH) + ")" +
                               (philox ? " + Philox" : "");
+        if (pre)
+            res.diagnostics += " + analytic preintegration";
         if (parallel)
             res.diagnostics += " on " + std::to_string(workers.size()) + " threads";
 
@@ -456,6 +489,9 @@ namespace quantModeling
         allocate_scenario(path, product.defline(), model.n_underlyings());
         std::vector<Number> payoffs(m);
         std::vector<double> gauss(std::max<std::size_t>(dim, 1));
+        // The likelihood-ratio part of the risks (#495), payoff-major as the risks.
+        const bool scored = model.has_path_score() && n_params > 0;
+        std::vector<Real> score(n_params), score_term(m * n_params);
 
         Pcg32 rng = RngFactory(seed).make(0);
         NormalBoxMuller bm;
@@ -471,6 +507,7 @@ namespace quantModeling
         {
             const std::size_t batch_size = std::min(BATCH, n_paths - done);
             std::vector<WelfordAccumulator> batch_price(m);
+            std::fill(score_term.begin(), score_term.end(), 0.0);
 
             for (std::size_t p = 0; p < batch_size; ++p)
             {
@@ -484,6 +521,14 @@ namespace quantModeling
                     batch_price[i].add(payoffs[i].value());
                     payoffs[i].adjoint(i) = 1.0; // seed this payoff's own component only
                 }
+                if (scored)
+                {
+                    std::fill(score.begin(), score.end(), 0.0);
+                    model.add_path_score(score);
+                    for (std::size_t i = 0; i < m; ++i)
+                        for (std::size_t j = 0; j < n_params; ++j)
+                            score_term[i * n_params + j] += payoffs[i].value() * score[j];
+                }
                 Number::propagate_to_mark_multi(); // one pass, every payoff at once
             }
 
@@ -493,7 +538,8 @@ namespace quantModeling
                 for (std::size_t j = 0; j < n_params; ++j)
                     for (std::size_t i = 0; i < m; ++i)
                         risk_acc[i * n_params + j].add(
-                            model.parameters()[j]->adjoint(i) / static_cast<Real>(batch_size));
+                            (model.parameters()[j]->adjoint(i) + score_term[i * n_params + j]) /
+                            static_cast<Real>(batch_size));
                 tape.reset_adjoints_before_mark(); // clears every payoff's row, not just one
             }
 

@@ -31,11 +31,19 @@ struct QmFrame
     const double *tm;
     const double *gK;
     const double *gT;
-    int nK, nT, grid0, reserved;
+    int nK, nT, grid0;
+    /// The forward curve's pillar j's adjoint at lpil[j * pil_stride]: the
+    /// launch's rows, so that the pillars' count is the request's data, not
+    /// the kernel's (issue #560).
+    int pil_stride;
     void *cell;
     void *hint; // the path's mc::GridHint: its last grid indices
     const double *gS; // the strike nodes' slope coefficients (GridView::slope)
-    double *lpil;     // the forward curve's pillars' adjoints, this path's (#361)
+    double *lpil;     // the forward curve's pillars' adjoints, this path's (#361, #560)
+    /// Local vol on several assets (#644): per asset, its grid's first
+    /// strike and count, first time and count, first value in th
+    /// (ir::kGridTableCols ints); null for one grid.
+    const int *gA;
 };
 
 namespace quantModeling::gpu::detail
@@ -62,8 +70,11 @@ namespace quantModeling::gpu::detail
             if (sobol.dim > 0)
             {
                 const long row = static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x;
+                // The raw point is only kept for the principal components;
+                // the bridge and the plain point write the gaussians alone
+                // (issue #707: half the scratch, twice the threads a launch).
                 double *pt = scratch + row;
-                double *out = scratch + static_cast<long>(sobol.dim) * rows + row;
+                double *out = scratch + (sobol.pca != nullptr ? static_cast<long>(sobol.dim) * rows : 0L) + row;
                 mc::sobol_bridged_gaussians(sobol, rep, sobol.first_point + static_cast<uint32_t>(u), pt, rows, out,
                                             rows);
                 d.given = out;
@@ -153,6 +164,7 @@ namespace quantModeling::gpu::detail
         const Real *grid_T = nullptr;
         int grid_nK = 0, grid_nT = 0, grid0 = 0;
         const double *grid_slope = nullptr; ///< GridView::slope
+        const int *grid_table = nullptr;    ///< several assets' grids (ir::PathData::grid_table), or null
 
         mc::SpotControls controls;
 
@@ -170,6 +182,12 @@ namespace quantModeling::gpu::detail
         std::int32_t *trail_count = nullptr;
         std::int32_t trail_cap = 0;
         long rows = 0;
+        /// The forward curve's pillar shifts the adjoint differentiates
+        /// (ir::PathLayout::n_pillars), pillar j's adjoint of the path at
+        /// pillar_adjoints[j * rows + row]: data, so that one kernel serves
+        /// every curve whatever its number of pillars (issue #560).
+        double *pillar_adjoints = nullptr;
+        int n_pillars = 0;
     };
 
 } // namespace quantModeling::gpu::detail

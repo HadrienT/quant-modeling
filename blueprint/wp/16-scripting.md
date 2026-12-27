@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done. Continued by WP 26 (bytecode, batched interpreter) and WP 27 (the IR). |
+| **Status** | Done. Continued by WP 26 (bytecode, batched interpreter) and WP 27 (the IR). `vol()` added 2026-12-19 (§16, #691); the rule under a stochastic volatility fitted with a control, by a regression cut in blocks, 2026-12-21 (§16, #782: a bias of 0.06 to 0.09 is left of 0.2 to 0.25). |
 | **Dépend de** | l'architecture timeline / scénario et la couche dates, livrées sur `feature/dated-mc` — voir [§0](#0-lacquis-sur-lequel-on-branche) |
 | **Bloque** | l'AAD sur payoff quelconque, le moteur d'exposition xVA ([`etc/roadmap.md`](../../etc/roadmap.md) §4c) |
 | **Branche** | `core/scripting` |
@@ -968,6 +968,15 @@ Schwartz (2001) en deux passes :
 Les valeurs portent tout ce que le script paie sur le chemin ; les flux
 antérieurs à la date sont communs aux branches et s'annulent dans le gain.
 
+*Later change (issues #228, #639).* At each date the regression runs only on
+the pilot paths where exercising (or calling) changes the path's value, the
+script-generic form of Longstaff & Schwartz's "in the money", and the rule
+decides only inside the box of those paths' regressors. #228 did it for the
+holder; #639 for the issuer, whose rule, fitted on every path, sat 0.08 to
+0.33 (32 to 101 s.e.) above minus the exact Bermudan put on five rows of LS
+Table 1. Both sides are now within 1.8 s.e. of the exact value, and the
+issuer's side of a negated script is the holder's price negated.
+
 **Mesures** (`tests/testLsm.cpp`) : put bermudéen de Longstaff-Schwartz
 (S = 36, K = 40, 26 dates) à 0,8 cent sous l'arbre binomial avec le payoff en
 régresseur — 5 cents avec `spot()` seul, d'où le conseil (celui de l'article)
@@ -979,9 +988,8 @@ rappelable < note simple < note putable.
 différentie le prix à décision figée (argument d'enveloppe : à la frontière
 optimale, la sensibilité de la décision s'annule).
 
-**Limites.** Arbre d'évaluation seulement : le bytecode et donc le GPU n'ont
-pas d'instruction d'exercice (refus explicite en `device = gpu`, CPU en
-`auto`). Pas de borne haute (Andersen-Broadie). Le pilote coûte
+**Limites.** *(The bytecode and the GPU price it since 2026-11-17, WP 26 §15
+and §16.)* Pas de borne haute (Andersen-Broadie). Le pilote coûte
 O(chemins × dates²) évaluations d'événements.
 
 ### ADR-S7 — Exercice anticipé comme condition du langage
@@ -1049,3 +1057,326 @@ under Black-Scholes, local vol, Heston, SLV and three assets, the adjoint's
 risks against the tape (the dividend risk among them), the interpreter's
 refusal. The assistant's prompt documents the
 three functions with two examples its tests validate against the parser.
+
+## 16. The volatility as a regressor: `vol()` (2026-12-19, issue #691)
+
+**The problem.** The library's American put regressed on `spot() / s0` alone.
+Under a stochastic volatility the value of waiting depends on the volatility
+as much as on the spot. On SPY's put under the page's Heston that rule kept
+half of the early-exercise premium of weekly dates and a third of that of
+daily ones, so the daily Bermudan was worth *less* than the weekly one it
+contains.
+
+**The function** (maintainer's decision, 2026-12-18). `vol()` is the model's
+instantaneous volatility of the underlying at the event, on the path's state;
+the product passes it explicitly: `exercise(spot() / s0, vol())`.
+
+| Model | `vol()` |
+|---|---|
+| Black-Scholes; Merton, Kou | the constant sigma (the diffusion's, jumps aside) |
+| local vol | sigma(S, t), the grid the next step reads |
+| Heston, Bates, Heston-Hull-White | sqrt(v+) |
+| SLV | L(S, t) sqrt(v+) |
+| SABR | alpha F^(beta - 1) |
+| rough Bergomi | sqrt(v) |
+| equity with Hull-White rates | the spot's own sigma |
+| several underlyings (Black-Scholes, local vol) | asset 0's, as `spot()` is `spot(0)` |
+| short rates, Schwartz-Smith, the exposure engine | refused, with an error |
+
+A historical event refuses it: no model gave the volatility of a past date. A
+variable named `vol` stays a variable; only `vol(` is the function.
+
+- **A constant regressor.** Under Black-Scholes the standardised column is
+  zero and the column-pivoting QR drops it (rank threshold 1e-10): the rule and
+  the price are those of the spot alone
+  (`ScriptVol.AConstantVolLeavesTheRegressionAsItWas`).
+- **The adjoint.** A payoff that reads `vol()` differentiates it like any other
+  value (the tape on the CPU, the IR's own rules on the GPU). As a regressor it
+  carries no derivative: the decision is a comparison, held fixed in the greeks
+  (`ScriptVol.TheExerciseDecisionCarriesNoDerivative`).
+- **Where it runs.** Tree evaluator, bytecode, IR, generated GPU kernels. The
+  interpreted GPU kernels refuse it, as they refuse `fwd()` and `exercise()`.
+  A script that does not call it generates the same kernel source and keeps its
+  bits.
+
+**Degree and pilot.** Feng & Oosterlee (2014, arXiv 1412.3623, §4.1) regress on
+the total-degree polynomials of log-spot and variance, cross terms included,
+the basis used here. A richer basis lowers the projection's error and raises
+the regression's noise (their §3.3), so degree and pilot go together. Measured
+with `qm_lsm_vol_bench` (1,048,576 Sobol paths, SPY's put of the issue, premium
+over the European on the same points, +- 0.03 a run; means of three seeds), against the 2D PDE (400 x 200 x 400): 3.044 weekly, 3.061 daily.
+
+| Rule | Pilot paths | Weekly | Daily |
+|---|---|---|---|
+| spot, degree 3 (before) | 20,000 | 1.50 | 0.93 |
+| spot and `vol()`, degree 3 | 20,000 | 2.76 | 2.72 |
+| | 50,000 | 2.82 | 2.81 |
+| | 100,000 | 2.83 | 2.83 |
+| spot and `vol()`, degree 4 | 20,000 | 2.74 | 2.72 |
+| | **50,000** | **2.85** | **2.84** |
+| | 100,000 | 2.87 | 2.91 |
+
+Degree 2 stays at 2.6 whatever the pilot; degrees 5 and 6 at 200,000 paths add
+nothing to degree 4 (2.94 to 2.95 weekly, 2.96 to 2.97 daily, one seed). Kept:
+degree 4 on 50,000 paths, for a rule that reads `vol()` where the volatility is
+a state of its own (`ISimulationModel::stochastic_vol`); every other rule keeps
+degree 3 and 20,000. The daily pilot costs 9 CPU seconds against 3.5 for degree
+3 on 20,000, and 18 on 100,000; a page request with greeks fitted two (the QE price
+run's and the Euler risk run's) until the rule was shared, below.
+
+**One rule for the price and its greeks** (2026-12-19). Under SLV (504 steps a
+year) the two fits took a request with greeks over the 15 s engine budget. The
+adjoint run now prices under the rule the price run fitted: the greeks are
+those of the price shown, and the fit runs once. A run asked for its greeks
+alone (`greeks_only`) fits that same rule, under QE. SPY's daily American put
+of the page, 50,000 paths, two pinned cores, warm:
+
+| | Two fits | One fit |
+|---|---|---|
+| SLV with greeks | 18.2 s | 10.1 s |
+| Heston with greeks | 9.4 s | 5.0 s |
+
+The price is the same to the bit. The greeks move with the rule's noise and
+not on average (mean of seeds 1 to 11 and its error, against the 2D PDE
+400 x 200 x 800 on the request's market):
+
+| Delta | Two fits | One fit | Paired difference | PDE |
+|---|---|---|---|---|
+| SLV | -0.2881 +- 0.0009 | -0.2877 +- 0.0009 | 0.0004 +- 0.0015 | -0.2893 |
+| Heston | -0.2895 +- 0.0013 | -0.2896 +- 0.0008 | -0.0001 +- 0.0012 | -0.2900 |
+
+Set aside: factorising the dates' regressions in parallel (they do not depend
+on each other), same bits, gains 4 % of a fit on two cores. A fit is 60 % paths
+and script, 17 % packing, 14 % factorisations (SLV at 252 steps a year, two cores).
+
+**The rule's noise in the greeks' errors** (2026-12-19, issue #790). The
+pathwise greeks are computed with the rule held fixed, and so was their error.
+But the rule is estimated too. The price is flat around the best rule, the
+pathwise delta is not. SPY's daily put of the page, standard deviation of the
+delta over ten seeds:
+
+| | Pricing seeds, one rule | Ten rules, one pricing seed | Both (the page) | Error shown before |
+|---|---|---|---|---|
+| SLV | 0.0008 | 0.0030 | 0.0027 | 0.0012 |
+| Heston | 0.0009 | 0.0025 | 0.0030 | 0.0011 |
+
+The rule is now also fitted on eight disjoint parts of the same pilot, and the
+risks computed under each on an eighth of the paths, common to all. A rule
+fitted on eight times as many paths has an eighth of the variance, so the
+rule's part is the groups' variance over eight, added to the pricing's
+(`add_exercise_rule_error`). The price, its error and every risk keep their
+values. Ten other seeds, root mean square of the error shown:
+
+| Delta | Spread over seeds | Shown, rule held | Shown, rule counted |
+|---|---|---|---|
+| SLV | 0.0030 | 0.0013 | 0.0029 |
+| Heston | 0.0025 | 0.0010 | 0.0029 |
+
+Over the 52 Heston risks, the median ratio of the spread to the error goes
+from 5.4 to 0.9. The one-year pillars' error is now 1.6 to 2.6 times too
+large (an eighth of the pilot bends their last dates' rules more than
+in proportion). One request's estimate rests on eight groups and is itself
+known to about 27 %. On a weekly Bermudan put under Black-Scholes, where 400
+seeds are cheap, the ratio is 1.09, 1.08 and 0.97 at 8,000, 20,000 and 50,000
+paths, against 1.66, 1.72 and 1.58 with the rule held. The variance parameters' risks below Feller come from
+bumped prices, whose error already agreed with their spread: unchanged.
+
+Cost, warm, two pinned cores: SLV 10.7 to 12.7 s, Heston 5.1 to 6.0 s. This
+reports the noise; it does not lower it. A larger pilot would (#782).
+
+**What remains.** The price stays about 0.2 under the PDE (0.20 weekly, 0.22 daily),
+0.4 % of it, more than the simulation's error: the bias of an estimated rule, always low. It is
+the size Herrera & Paulot (2014, arXiv 1404.1180, §4.2) report for
+Longstaff-Schwartz against finite differences. Before, it was 1.5 weekly and 2.1 daily. Weekly and daily are now equal within the noise;
+the PDE puts 0.02 between them, less than one run's error.
+
+On SPY's page request itself (50,000 paths, market of 2026-12-18, the page's
+forward curve, daily dates; mean of seeds 1 to 3, about +- 0.09; the 2D PDE
+400 x 200 x 400 on the same curve, dates and leverage):
+
+| | Weekly, spot | Daily, spot | Weekly, `vol()` | Daily, `vol()` | PDE weekly | PDE daily |
+|---|---|---|---|---|---|---|
+| Heston | 41.92 | 41.26 | 43.37 | 43.46 | 43.71 | 43.75 |
+| SLV | 41.77 | 41.09 | 43.25 | 43.32 | 43.67 | 43.72 |
+
+Each seed-1 request is within two of its standard errors (0.11 to 0.18) of the
+PDE; the mean of three shows the bias, 0.3 to 0.4.
+
+Tests: `tests/testScriptVol.cpp`, `tests/gpu/testGpuVol.cpp`,
+`api/tests/test_shared_exercise_rule.py`, `tests/testLsm.cpp` (`LsmRuleError`).
+
+**Where the pilot's time goes, and two regressors tried** (2026-12-21, issue #782).
+`qm_lsm_vol_bench`, the issue's put, 50,000 pilot paths, degree 4, four
+threads (timers around each stage, removed after):
+
+| Dates | Paths generated (thread-s) | Script's pilot (thread-s) | Regression (wall s, one thread) |
+|---|---|---|---|
+| weekly, `S, vol()` | 1.66 | 0.48 | 0.52 |
+| daily, `S, vol()` | 2.44 | 2.15 | 2.65 |
+
+The paths are a quarter of the daily pilot's CPU time, the regression's
+backward induction (a pivoted QR per date, one thread) is the largest share of
+its wall time on two cores. Moving the paths alone to the GPU, the issue's first
+lead, would save at most ~1.2 s of the ~5 s wall on production's two cores.
+
+A third regressor, the log-moneyness over the volatility (`log(spot()/s0)/vol()`,
+the variable the Black-Scholes boundary is nearly flat in), or the European's
+value `eu` (below), degree 3 (20 monomials, against 15 at degree 4 on two) or 2,
+1,048,576 pricing paths, mean of seeds 1 to 3 (each +-0.03), premium over the
+European:
+
+| | Weekly | Daily |
+|---|---|---|
+| `S, vol()`, degree 4 | 2.849 | 2.843 |
+| `S, vol(), log(S)/vol()`, degree 3 | 2.866 | 2.889 |
+| `S, vol(), log(S)/vol()`, degree 2 | 2.730 | 2.786 |
+| `S, vol(), eu`, degree 2 | 2.893 | 2.855 |
+| `S, vol(), eu`, degree 3 | 2.808 | 2.829 |
+| PDE 200 x 100 x 200 / 400 x 200 x 400 | 3.022 / 3.044 | 3.045 / 3.061 |
+
+`eu` is the European's value as a regressor, the remedy Glasserman (2003,
+§8.6.1, Tables 8.1-8.2) reports for the low estimator's bias in two dimensions
+(Andersen & Broadie get nearly exact prices with it): a Black-Scholes put at the
+Heston expected average variance over the remaining life, theta + (v - theta)(1
+- e^{-kappa tau})/(kappa tau), written in the script with Bowling et al.'s
+logistic approximation of N (a regressor need not be exact: the price stays the
+value of the rule it gives). Neither regressor closes the gap: 0.01 to 0.05 of
+0.2, within two errors of the mean of three seeds, for up to 2.5 times the pilot's
+time with the longer script; not adopted. The PDE's own refinement moves its
+premium up, not down, so the gap is the rule's, and the basis is not what limits
+it at 50,000 pilot paths. The dual bound (Andersen & Broadie 2004, `lsm_dual_bound`, its control
+variates on) of the `S, vol()` rule at degree 4, 2,000 outer paths x 2,000
+sub-paths, seed 1, 16 threads:
+
+| | Duality gap | Price + gap (upper bound) | PDE | Time |
+|---|---|---|---|---|
+| Weekly | 0.313 +- 0.019 | 47.88 | 47.76 | 184 s |
+| Daily | 0.471 +- 0.028 | 48.03 | 47.78 | 1,359 s |
+
+(price: the European 44.72 plus the premium of the table above.) The bound
+brackets the PDE, and the gap is larger than the 0.2 the price misses: the
+deficit is the rule's sub-optimality, within what the dual allows, not a defect
+of the simulation. The gap itself is loose (the sub-simulations' noise, which
+the maximum picks up, inflates it), and at 3 to 23 minutes it is a check, not a
+page figure. What is left is a better rule from a larger pilot, whose cost is
+the regression's backward induction as much as the paths.
+`qm_lsm_vol_bench` takes the second rule's regressors as its seventh argument,
+`QM_LSM_PRELUDE` statements run on each exercise date before the decision (';'
+for a new line), `QM_LSM_PDE_SCALE` scales the PDE grid and
+`QM_LSM_DUAL=outer,inner,threads` prints the dual bound instead of the table.
+
+**The regression by blocks, a control, a higher degree** (2026-12-21, issue
+#782). Three changes, all in `engines/mc/lsm.hpp` and
+`scripting::BlockedExerciseRegression`. The rule was already fitted once for a
+request's price and greeks (above): nothing to add there.
+
+1. *The per-date regression is a TSQR* (Demmel, Grigori, Hoemmen & Langou 2012,
+   SIAM J. Sci. Comput. 34(1)). Fixed blocks of 2,048 pilot paths are reduced
+   to triangles by Householder reflections, 256 rows at a time, on the
+   request's threads; the triangles are folded in block order and the
+   column-pivoted QR runs on the last one, which has the singular values and
+   the column norms of the whole matrix: the same rank threshold (1e-10) drops
+   the same columns. The cut is a constant, so the bits do not depend on the
+   threads. Not the normal equations, which square the condition number. The
+   leaf's loops are also compiled for AVX2 without FMA: the same bits. The
+   pilot writes straight into date-major arrays; the packing is gone.
+   At the same rule (degree 4, 50,000 paths, daily, two pinned cores, group
+   rules included): 6.6 to 4.2 s, 720 to 316 MB. The regression of one rule
+   goes from about 2.7 s to 0.7 s on one thread: most of the gain is the cache, not the
+   second core. The library's early-exercise scripts under Black-Scholes,
+   local vol, Heston and Hull-White, 2,000 and 50,000 pilot paths, 3 seeds:
+   every price the same to the bit (`qm_lsm_pilot_bench prices`), the
+   coefficients within rounding.
+
+2. *The deflated spot as a control of the regression*, where the rule reads a
+   stochastic volatility on one underlying. More paths alone do not close the
+   gap (below). Rasmussen ("Control Variates for Monte Carlo Valuation of
+   American Options", J. Comput. Finance 9(1), 2005) proposes martingale
+   controls to make the estimation of the continuation value more efficient,
+   sampled at the exercise time rather than at the expiry (from the paper's abstract; its full text
+   was not read). Here M(t) = S(t) / (N(t) E[S(t) / N(t)]), which the models
+   keep a martingale on the grid (`deflated_spot_mean`); M(tau) - M(e), tau
+   where the path stops under the rule of the later dates, has mean zero given
+   the state at e. It enters the least squares times the monomials up to
+   degree 2 and is then dropped. The price stays the value of a rule on
+   independent paths, a lower bound: the control changes the rule only.
+
+3. *Degree 6, lowered where few paths are in the money.* With less noise a
+   richer basis pays. But far from the money the first dates have a few
+   hundred paths in the money, and a full basis fits their noise: a date takes
+   the largest degree that leaves 50 rows a column (the same from 10 to 200),
+   the monomials left out at 0.
+
+Premium over the European, 1,048,576 pricing paths, mean of seeds 1 to 3 (each seed
++- 0.03), Heston; PDE 3.044 weekly, 3.061 daily:
+
+| Rule | Pilot paths | Weekly | Daily |
+|---|---|---|---|
+| degree 4 (before) | 50,000 | 2.849 | 2.843 |
+| | 100,000 | 2.872 | 2.914 |
+| | 200,000 | 2.909 | 2.936 |
+| degree 4, control | 50,000 | 2.929 | 2.952 |
+| degree 5, control | 50,000 | 2.975 | 2.997 |
+| | 75,000 | 2.976 | 2.993 |
+| | 100,000 | 2.979 | n/a |
+| degree 6, control | 50,000 | 2.979 | 2.987 |
+| | **55,000** | **2.988** | **2.993** |
+| | 75,000 | 3.001 | n/a |
+| | 100,000 | 3.007 | n/a |
+
+The control is worth more than four times the paths. 55,000 paths is what fits
+the time the 50,000 took (two pinned cores of a shared machine, two runs, rule
+and group rules, daily): Heston 6.7 to 7.4 s before, 6.0 to 7.0 s now; SLV at
+504 steps a year 7.9 to 8.7 s before, 7.5 s now. The other half of the gain is
+spent on the larger basis (34 columns against 15).
+
+The kept rule against the one before, same seeds, SLV being that Heston under
+a skewed leverage (not the page's calibrated one):
+
+| | PDE | Before | Now |
+|---|---|---|---|
+| Heston, weekly | 3.044 | 2.849 | 2.988 |
+| Heston, daily | 3.061 | 2.843 | 2.993 |
+| SLV, weekly | 2.887 | 2.639 | 2.824 |
+| SLV, daily | 2.903 | 2.650 | 2.815 |
+
+Other strikes (Heston, 524,288 paths, two seeds, weekly / daily). There the
+rule on few rows is what matters: at 70 %, degree 6 without it gives about
+0.09 daily.
+
+| Strike | PDE | Before | Now |
+|---|---|---|---|
+| 70 % | 0.295 / 0.296 | 0.177 / 0.139 | 0.250 / 0.208 |
+| 85 % | 0.950 / 0.957 | 0.792 / 0.698 | 0.900 / 0.835 |
+| 115 % | 12.089 / 12.138 | 11.716 / 11.748 | 11.965 / 12.024 |
+
+Andersen & Broadie's duality gap, which owes nothing to the PDE, says the same:
+weekly, 2,000 x 2,000 paths, seed 1, 0.313 +- 0.019 before and 0.118 +- 0.008 now.
+The daily gap was not computed again.
+
+The rule's noise falls with it: over 16 seeds the pathwise delta (Heston, 50,000
+paths) spreads by 0.0013 weekly and 0.0010 daily, against 0.0027 and 0.0025, and the
+error shown (#790) follows, 0.0013 and 0.0014 against 0.0025 and 0.0031.
+
+**What remains.** 0.06 to 0.09 of premium, 0.1 to 0.2 % of the price, about a
+quarter to a third of the bias before. It is still a bias: three to five
+standard errors of a three-seed mean on a million paths. It is within one
+50,000-path request's error (0.11 to 0.18 on the page).
+
+**The compound reads `vol()` too, the chooser does not need it** (same date).
+`qm_lsm_pilot_bench regressors`: the library's scripts decided on `spot()` and on
+`spot(), vol()`, 131,072 Sobol paths, the difference on the same points, spot
+100, range over 3 seeds and strikes 90 to 110 % (each +- 0.002 to 0.005):
+
+| | Heston | SLV |
+|---|---|---|
+| compound | +0.032 to +0.050 | +0.041 to +0.052 |
+| chooser | -0.003 to +0.009 | -0.001 to +0.003 |
+
+On the compound that is 0.3 % of the price struck at 90 % and 3.7 % at 110 %. On the
+chooser it is noise, as it must be: the call less the put is a forward by parity, so
+the choice depends on the spot alone whatever the volatility.
+
+Tests: `tests/testBlockedRegression.cpp` (against the whole matrix's QR, rank
+deficient and fewer rows than monomials included),
+`ScriptVol.TheStochasticVolRuleIsTheSameBitsOnAnyThreads`.

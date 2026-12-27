@@ -152,7 +152,7 @@ def test_a_library_knock_out_under_local_vol_conditions_with_its_own_greeks(
 
 def test_a_library_knock_out_under_heston_takes_smoothed_greeks(store):  # noqa: F811
     r = _library("up-and-out-call", "heston")
-    assert "thresholds smoothed at eps 3" in r.diagnostics
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     # the price is the conditioned run's, the hard script's within error
     hard = _hard(r, "heston")
@@ -235,7 +235,7 @@ def test_parts_are_read_with_their_signs_and_must_span_the_scripts_dates():
 # ── the phoenix: autocall triggers as knock-outs with a rebate (#370 L3) ────
 
 
-def _phoenix_hard(response, model: str):
+def _phoenix_hard(response, model: str, **kw):
     """The phoenix as its hard script before #370: an alive flag, the
     redemption and the last date as comparisons, on the same terms and
     dates as the knock-out script the response priced."""
@@ -296,6 +296,7 @@ def _phoenix_hard(response, model: str):
             seed=5,
             device="cpu",
             greeks_method="none",
+            **kw,
         ),
         library=True,
         start_today=True,
@@ -306,25 +307,28 @@ def test_the_library_phoenix_is_a_knock_out_with_its_redemption_as_rebate():
     from app import product_templates as pt
 
     t = pt.get("phoenix-autocall")
-    assert t.greeks == "knock-out-separate" and t.eps == 1
+    assert t.greeks == "knock-out-separate" and t.eps == 0.01
     assert "knockOutAbove(autocall * s0, notional * (1 + coupon * (miss + 1)))" in (
         t.script
     )
     assert "alive" not in t.script and "lastStepPut(protection * s0)" in t.script
     with pytest.raises(ValueError, match="knock-out-separate"):
-        pt.parse("phoenix-autocall", t.text.replace("# eps: 1\n", ""))
+        pt.parse("phoenix-autocall", t.text.replace("# eps: 0.01\n", ""))
 
 
 @pytest.mark.parametrize("model", ["black_scholes", "local_vol"])
 def test_the_phoenix_prices_its_hard_script_and_smooths_only_the_coupon(
     store, model
 ):  # noqa: F811
-    r = _library("phoenix-autocall", model, maturity=2, n_paths=8000)
-    assert "comparisons smoothed at eps 1, the knock-outs still conditioned" in (
-        r.diagnostics
-    )
+    # the conditioning's variance reduction compared at the same paths: a
+    # multilevel run (local vol's default) stops at its target error, which
+    # since #553 scales with n_paths, so both would end on it
+    plain = {"mlmc": "off"} if model == "local_vol" else {}
+    r = _library("phoenix-autocall", model, maturity=2, n_paths=8000, **plain)
+    assert "comparisons smoothed at +- 1 % of the initial level" in r.diagnostics
+    assert "the knock-outs still conditioned" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
-    hard = _phoenix_hard(r, model)
+    hard = _phoenix_hard(r, model, **plain)
     err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
     assert abs(r.npv - hard.npv) < 4 * err, (r.npv, hard.npv, err)
     assert r.mc_std_error < hard.mc_std_error
@@ -334,7 +338,7 @@ def test_the_phoenix_under_heston_takes_its_greeks_on_smoothed_thresholds(
     store,
 ):  # noqa: F811
     r = _library("phoenix-autocall", "heston", maturity=2, n_paths=8000)
-    assert "thresholds smoothed at eps 1" in r.diagnostics
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     hard = _phoenix_hard(r, "heston")
     err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5

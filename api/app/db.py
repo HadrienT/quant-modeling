@@ -20,12 +20,21 @@ Tables it reads:
                                 fiscal_period, form, filed, accession, frame)
   fundamentals.sec_filings    (cik, tickers, accession, form, filed, report_date,
                                 url, entity_name, sic, sic_description)
+  fundamentals.items          (cik, tickers, item, period_start, period_end,
+                                duration_days, value, concept, form, filed, accession)
+  factors.french_daily        (dataset, factor, date, value, observed_at)  K. French's library
+  prices.sp500_sectors        (scheme, ticker, valid_from, valid_to, sector, industry,
+                                sic, evidence, source, as_of)  sector of each member at the time
   rates.dtcc_swap_rates       (date, product, currency, tenor_years, rate,
                                 rate_p25, rate_p75, trades)  par swap rates of the day's trades
   rates.dtcc_swaptions        (dissemination_id, report_date, action_type, event_type,
                                 execution_timestamp, option_type, underlier, expiry,
                                 underlier_maturity, strike, notional, notional_capped,
                                 premium, platform, …)  swaption trades as published by DTCC
+  credit.dtcc_cds_trades      (dissemination_id, original_dissemination_id, report_date,
+                                action_type, event_type, execution_timestamp, product, upi,
+                                red_entity, maturity, notional, currency, coupon, spread,
+                                upfront, …)  single-name CDS messages as published by DTCC
 
 If PGHOST is unset or the store is unreachable, callers get a clear 503 rather
 than a silent fallback to a different data source.
@@ -459,6 +468,83 @@ def dtcc_fx_option_trades(pair: str, since: date) -> List[FxOptionTrade]:
         ]
 
 
+@dataclass(frozen=True, slots=True)
+class CdsMessage:
+    """One message about a single-name CDS, as DTCC published it."""
+
+    dissemination_id: str
+    original_dissemination_id: Optional[str]
+    report_date: date
+    action_type: Optional[str]
+    event_type: Optional[str]
+    executed_at: Optional[datetime]
+    product: str
+    upi: Optional[str]
+    red_entity: Optional[str]
+    effective_date: Optional[date]
+    maturity: Optional[date]
+    notional: Optional[float]
+    currency: Optional[str]
+    coupon: Optional[float]
+    spread: Optional[float]
+    spread_notation: Optional[str]
+    upfront: Optional[float]
+    upfront_currency: Optional[str]
+    platform: Optional[str]
+    package: Optional[bool]
+    non_standard: Optional[bool]
+
+
+#: The columns of `credit.dtcc_cds_trades` a CdsMessage holds, in its order.
+CDS_MESSAGE_COLUMNS = (
+    "dissemination_id",
+    "original_dissemination_id",
+    "report_date",
+    "action_type",
+    "event_type",
+    "execution_timestamp",
+    "product",
+    "upi",
+    "red_entity",
+    "effective_date",
+    "maturity",
+    "notional",
+    "currency",
+    "coupon",
+    "spread",
+    "spread_notation",
+    "upfront",
+    "upfront_currency",
+    "platform",
+    "package",
+    "non_standard",
+)
+
+
+def dtcc_cds_messages(since: date, until: date) -> List[CdsMessage]:
+    """Every single-name CDS message reported from `since` to `until`, of every
+    issuer: a message may correct one of another day, and an issuer is found
+    through the messages of the others (data-ingest's dtcc-cds-trades). What
+    they mean is decided by the reader, issuer_credit.py."""
+    with _cursor() as cur:
+        # The session's time zone must not move a trade to another day.
+        columns = ", ".join(
+            (
+                "execution_timestamp AT TIME ZONE 'UTC'"
+                if c == "execution_timestamp"
+                else c
+            )
+            for c in CDS_MESSAGE_COLUMNS
+        )
+        cur.execute(
+            f"SELECT {columns} FROM credit.dtcc_cds_trades "
+            "WHERE report_date BETWEEN %s AND %s "
+            "ORDER BY report_date, dissemination_id",
+            (since, until),
+        )
+        return [CdsMessage(*row) for row in cur.fetchall()]
+
+
 # ── fundamentals.sec_* (SEC EDGAR 10-K / 10-Q, S&P 500) ──────────────────────
 #
 # `tickers` holds every ticker of a company, space-separated ("GOOG GOOGL"):
@@ -764,6 +850,10 @@ class ChainIvExpiry:
     discount: float
     spot: Optional[float]
     discount_source: Optional[str]  # "parity" or "fred"
+    #: The years `discount` counts (data-ingest#111): from the premium's
+    #: payment to the exercise's, 0 when both fall on one day. None on a row
+    #: computed before that count existed: `discount` then counts `ttm`.
+    discount_ttm: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -840,11 +930,16 @@ def options_chain_iv(ticker: str, as_of: date) -> List[ChainIvRow]:
 
 def options_chain_iv_expiries(ticker: str, as_of: date) -> List[ChainIvExpiry]:
     """The accepted expiries of a ticker's computed chain on `as_of`, in
-    maturity order: the market's forwards and discounts."""
+    maturity order: the market's forwards and discounts.
+
+    `discount_ttm` is read through the row's JSON, where a column that does
+    not exist yet is a NULL like any other (data-ingest#111 adds it): one
+    statement serves both schemas, and every database error stays one."""
     with _cursor() as cur:
         cur.execute(
-            "SELECT expiry, root, ttm, forward, discount, spot, discount_source "
-            "FROM options.chain_iv_expiries WHERE ticker = %s AND date = %s "
+            "SELECT expiry, root, ttm, forward, discount, spot, discount_source, "
+            "(to_jsonb(e) ->> 'discount_ttm')::double precision "
+            "FROM options.chain_iv_expiries e WHERE ticker = %s AND date = %s "
             "AND status = 'accepted' AND forward IS NOT NULL AND discount IS NOT NULL "
             "AND ttm > 0 ORDER BY ttm",
             (ticker.upper(), as_of),
@@ -859,6 +954,7 @@ def options_chain_iv_expiries(ticker: str, as_of: date) -> List[ChainIvExpiry]:
             discount=float(r[4]),
             spot=float(r[5]) if r[5] is not None else None,
             discount_source=r[6],
+            discount_ttm=float(r[7]) if r[7] is not None else None,
         )
         for r in rows
     ]
@@ -1109,6 +1205,99 @@ def splits(
         return cur.fetchall()
 
 
+def sp500_delistings(
+    tickers: Sequence[str],
+) -> List[Tuple[str, date, Optional[date], str, Optional[str]]]:
+    """(ticker, date removed from the index, Form 25 filing date, status,
+    reason) of the rows of `prices.sp500_delistings` that end a listing:
+    status `delisted` or `deregistered` (data-ingest
+    `sources/sp500_delistings.py`). A ticker reused by a later company can
+    have several rows."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT ticker, date_removed, filed, status, reason "
+            "FROM prices.sp500_delistings "
+            "WHERE ticker = ANY(%s) AND status IN ('delisted', 'deregistered') "
+            "ORDER BY ticker, date_removed",
+            (list(tickers),),
+        )
+        return cur.fetchall()
+
+
+# options.chain_history (end-of-day chains, data-ingest #51), with the
+#                    forwards and discounts data-ingest computes on them in
+#                    options.chain_history_iv_expiries; refdata.final_settlements
+#                    (the AM settlement values). Each (source, date) is its own
+#                    computation: a run reads one source.
+
+
+def option_history_terms(
+    source: str, ticker: str, root: str, start: date, end: date, max_expiry_days: int
+) -> List[Tuple[date, date, float, float]]:
+    """(date, expiry, forward, discount) of the accepted expiries of one root,
+    up to `max_expiry_days` calendar days ahead."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT date, expiry, forward, discount FROM options.chain_history_iv_expiries "
+            "WHERE source = %s AND ticker = %s AND root = %s AND status = 'accepted' "
+            "AND date BETWEEN %s AND %s AND expiry <= date + %s "
+            "ORDER BY date, expiry",
+            (source, ticker, root, start, end, max_expiry_days),
+        )
+        return cur.fetchall()
+
+
+def option_history_quotes(
+    source: str,
+    ticker: str,
+    root: str,
+    start: date,
+    end: date,
+    max_expiry_days: int,
+    max_abs_log_moneyness: float,
+) -> List[Tuple[date, date, bool, float, Optional[float], Optional[float]]]:
+    """(date, expiry, is_call, strike, bid, ask) of one root, sorted by date,
+    within `max_abs_log_moneyness` of the expiry's forward: the chain an
+    option strategy may trade, filtered as its conventions declare."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT h.date, h.expiry, h.option_type = 'call', h.strike, h.bid, h.ask "
+            "FROM options.chain_history h JOIN options.chain_history_iv_expiries e "
+            "ON e.source = h.source AND e.ticker = h.ticker AND e.root = h.root "
+            "AND e.date = h.date AND e.expiry = h.expiry AND e.status = 'accepted' "
+            "WHERE h.source = %s AND h.ticker = %s AND h.root = %s "
+            "AND h.date BETWEEN %s AND %s AND h.expiry <= h.date + %s "
+            "AND abs(ln(h.strike / e.forward)) <= %s "
+            "ORDER BY h.date, h.expiry, h.option_type, h.strike",
+            (source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness),
+        )
+        return cur.fetchall()
+
+
+def final_settlements(trading_class: str) -> List[Tuple[date, float]]:
+    """(expiry, value) of one trading class (SPX: the AM special opening
+    quotation)."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT expiry, value FROM refdata.final_settlements "
+            "WHERE trading_class = %s ORDER BY expiry",
+            (trading_class,),
+        )
+        return [(e, float(v)) for e, v in cur.fetchall()]
+
+
+def index_closes(ticker: str, start: date, end: date) -> List[Tuple[date, float]]:
+    """(date, close) of an index in prices.sp500_daily. An index level is not
+    adjusted, unlike the stocks' and ETFs' closes there."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT date, close FROM prices.sp500_daily WHERE ticker = %s "
+            "AND date BETWEEN %s AND %s AND close IS NOT NULL ORDER BY date",
+            (ticker, start, end),
+        )
+        return [(d, float(c)) for d, c in cur.fetchall()]
+
+
 def fred_first_vintage(
     series_id: str, start: date, end: date
 ) -> List[Tuple[date, float]]:
@@ -1137,6 +1326,76 @@ def french_first_vintage(
             (dataset, start, end),
         )
         return [(d, f, float(v)) for d, f, v in cur.fetchall()]
+
+
+def french_vintages(
+    dataset: str, start: date, end: date
+) -> List[Tuple[date, str, float, date, bool]]:
+    """(date, factor, value in percent, day it was stored, whether that was the
+    first load of the dataset) of every vintage of one of Kenneth French's
+    daily datasets: a day he revised has a row per value. The first load holds
+    a century of history, so its day says nothing of when a value was
+    published."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT date, factor, value, (observed_at AT TIME ZONE 'UTC')::date, "
+            "observed_at = (SELECT min(observed_at) FROM factors.french_daily "
+            "WHERE dataset = %s) "
+            "FROM factors.french_daily "
+            "WHERE dataset = %s AND date BETWEEN %s AND %s "
+            "ORDER BY date, factor, observed_at",
+            (dataset, dataset, start, end),
+        )
+        return [(d, f, float(v), o, bool(i)) for d, f, v, o, i in cur.fetchall()]
+
+
+def sp500_sectors(
+    scheme: str, tickers: Sequence[str], start: date, end: date
+) -> List[Tuple[str, date, Optional[date], Optional[str], Optional[str]]]:
+    """The spells of `prices.sp500_sectors` of one scheme (`gics` or `sic`) in
+    force at some point between two dates, for these tickers: (ticker, valid
+    from, valid to or None, sector, industry), a spell holding from its first
+    day to the day before `valid_to`. `sector` is None where the sources say
+    nothing (data-ingest never carries today's sector back). The table is
+    replaced as a whole by each run of `sp500-sectors`, so it holds one
+    version. Empty when the table does not exist yet: the caller says so."""
+    with _cursor() as cur:
+        cur.execute("SELECT to_regclass('prices.sp500_sectors') IS NOT NULL")
+        (exists,) = cur.fetchone()
+        if not exists:
+            return []
+        cur.execute(
+            "SELECT ticker, valid_from, valid_to, sector, industry "
+            "FROM prices.sp500_sectors "
+            "WHERE scheme = %s AND ticker = ANY(%s) AND valid_from <= %s "
+            "AND (valid_to IS NULL OR valid_to > %s) "
+            "ORDER BY ticker, valid_from",
+            (scheme, list(tickers), end, start),
+        )
+        return cur.fetchall()
+
+
+def filing_items(
+    tickers: Sequence[str], items: Sequence[str], end: date
+) -> List[Tuple[str, str, date, int, float, str, date, str]]:
+    """Every figure of these items in a filing made on or before `end` by a
+    company one of `tickers` names, as `fundamentals.items` holds it:
+    (company tickers space-separated, item, period end, duration in days,
+    value, form, filing date, accession). A filing reports several periods
+    (the comparatives): one row each."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT tickers, item, period_end, duration_days, value, form, filed, "
+            "accession FROM fundamentals.items "
+            "WHERE string_to_array(tickers, ' ') && %s::text[] "
+            "AND item = ANY(%s) AND filed <= %s "
+            "ORDER BY filed, accession, item, period_end",
+            (list(tickers), list(items), end),
+        )
+        return [
+            (t, i, p, int(d), float(v), f, fd, a)
+            for t, i, p, d, v, f, fd, a in cur.fetchall()
+        ]
 
 
 # ── The Infrastructure page's aggregates (issue #404) ───────────────────────

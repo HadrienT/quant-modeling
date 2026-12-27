@@ -257,23 +257,49 @@ def _equity_option(
 
 
 def _script_trade(
-    inst: Instrument, spec: ScriptSpec, quantity: float, d: date
+    inst: Instrument,
+    spec: ScriptSpec,
+    quantity: float,
+    d: date,
+    history: Optional[portfolio_rates.RatesHistory] = None,
 ) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
-    """A script position as the engine takes it: a European converted from a
-    hand-written position is the equity option it was (its closed form); a
-    script on the SOFR curve is a scripted trade, valued on every path by the
-    engine's own regression (seen from `d`: its past events taken out, their
-    terms carried); anything else is left out, and said."""
+    """A script position as the engine takes it: a European of the library
+    is the equity option its first date struck (portfolio_scripts.
+    struck_option); a script on the SOFR curve is a scripted trade, valued
+    on every path by the engine's own regression (seen from `d`: its past
+    events taken out, their terms and the rates they fixed carried, each
+    read on the curve of its reset); anything else is left out, and
+    said."""
     name = inst.label or inst.id
-    cf = spec.closed_form
-    if cf is not None and cf.product == "vanilla":
-        made, note = _equity_option(inst, cf, quantity, d)
-        return made, note, cf if made is not None else None
+    option = portfolio_scripts.struck_option(spec)
+    if option is not None:
+        made, note = _equity_option(inst, option, quantity, d)
+        return made, note, option if made is not None else None
+    if spec.product in ("european-call", "european-put"):
+        return (
+            None,
+            f"{name}: No close of {spec.underlying} on or before its start "
+            f"{spec.start.isoformat()} is stored, so its strike is unknown. Left out.",
+            None,
+        )
     if spec.curve == "sofr":
-        script = portfolio_scripts.for_exposure(spec.script, d)
+        history = history or portfolio_rates.RatesHistory()
+        script = portfolio_scripts.for_exposure(
+            spec.script,
+            d,
+            portfolio_scripts.curve_fixer(lambda when: history.curve("USD", when)[1:]),
+        )
         if script is None or d >= spec.expiry:
             return None, f"{name}: expired, nothing is left to simulate.", None
         events = qm.validate_script(script, d.isoformat(), "ACT/365F")["events"]
+        note = None
+        if portfolio_scripts.cash_settled(spec):
+            # booked before issue #809, whose script pays at the exercise
+            note = (
+                f"{name}: booked as a cash-settled swaption, so its exposure "
+                "stops on its exercise date. Rebook it for the physically settled "
+                "one, which carries the swap entered to its end."
+            )
         return (
             xva._Spec(
                 name,
@@ -284,7 +310,7 @@ def _script_trade(
                 quantity=quantity,
                 script=script,
             ),
-            None,
+            note,
             None,
         )
     if spec.curve:
@@ -324,22 +350,23 @@ def trades(
         if h is None or abs(h.quantity) < portfolio_ledger.QTY_EPS:
             continue
         if isinstance(inst.spec, ScriptSpec):
-            spec, note, option = _script_trade(inst, inst.spec, h.quantity, d)
+            spec, note, option = _script_trade(inst, inst.spec, h.quantity, d, history)
             if option is not None:
                 options.append((spec, option))
             elif spec is not None:
                 specs.append(spec)
         elif isinstance(inst.spec, DerivativeSpec):
-            spec, note = _equity_option(inst, inst.spec, h.quantity, d)
-            if spec is not None:
-                options.append((spec, inst.spec))
+            note = (
+                f"{inst.label or inst.id}: "
+                f"{portfolio_scripts.not_converted(inst.spec)}. Left out."
+            )
         else:
             made, note = _rate_fx(inst, inst.spec, h.quantity, d, history)
             specs.extend(made)
         if note:
             said.append(note)
     if not options:
-        return specs, said, None
+        return _without_regression(specs, said), said, None
     # The engine has two factors beside the dollar rate's: a second currency
     # with its exchange rate, or one share. Not both, and not two shares.
     if xva._two_currencies(specs):
@@ -347,7 +374,7 @@ def trades(
             "This netting set holds trades in euros or on the exchange rate, which "
             "take the engine's second factor: its equity options are left out."
         )
-        return specs, said, None
+        return _without_regression(specs, said), said, None
     share = options[0][1].underlying
     kept = [(s, o) for s, o in options if o.underlying == share]
     others = sorted({o.underlying for _, o in options} - {share})
@@ -357,7 +384,32 @@ def trades(
             f"are simulated, those on {', '.join(others)} are left out."
         )
     calibration = max((o for _, o in kept), key=lambda o: o.expiry)
-    return specs + [s for s, _ in kept], said, calibration
+    specs = specs + [s for s, _ in kept]
+    return _without_regression(specs, said), said, calibration
+
+
+#: The trades the engine values by regression (lot X4): on the dollar rate
+#: alone, the two-factor simulations (lots X10, X14) do not regress.
+_REGRESSION = ("bermudan", "script")
+
+
+def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
+    """The netting set without its trades valued by regression when it has a
+    second factor (a second currency or a share), each left out and said: the
+    rest of the netting set is still valued, as the equity options next to a
+    second currency are left out rather than the whole netting set refused
+    (#173)."""
+    second = xva._two_currencies(specs) or any(s.kind == "equity_option" for s in specs)
+    if not second:
+        return specs
+    factor = "a second currency" if xva._two_currencies(specs) else "a share"
+    for s in specs:
+        if s.kind in _REGRESSION:
+            said.append(
+                f"{s.description}: valued by regression, which the simulation with "
+                f"{factor} does not do. Left out of this netting set."
+            )
+    return [s for s in specs if s.kind not in _REGRESSION]
 
 
 def request(req: PortfolioXvaRequest) -> XvaRequest:

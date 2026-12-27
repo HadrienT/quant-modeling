@@ -1,7 +1,7 @@
 export { ChartFrame, type LegendItem, type TableView } from "./ChartFrame";
 export { Cartesian } from "./Cartesian";
 export { useChartTheme, chartTheme } from "./theme";
-export { fmt, niceDomain } from "./format";
+export { fmt, niceDomain, percentTick } from "./format";
 export { useMeasure } from "./useMeasure";
 
 export { PayoffChart, type PayoffSeries } from "./charts/PayoffChart";

@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/shared/ui";
 import { BacktestControls } from "./BacktestControls";
 import { CostPanel } from "./CostPanel";
 import { DataPanel } from "./DataPanel";
+import { OUTSIDE_FAMILY } from "./family/useResearchFamily";
 import { InferencePanel } from "./InferencePanel";
 import { topHoldings } from "./format";
 import { MetricsTable } from "./MetricsTable";
@@ -208,6 +209,7 @@ describe("results", () => {
 		wrap(
 			<ValidationPanel
 				request={validationRequest(DEFAULT_VIEW, "2024-12-31")}
+				family={OUTSIDE_FAMILY}
 			/>,
 		);
 		expect(

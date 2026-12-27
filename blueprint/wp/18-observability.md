@@ -248,6 +248,8 @@ service : c'est le sujet qui a un schéma et une rétention.
 | `qm.assistant.chat.v1` | `username` | 1 | 30 j | latence, script valide ou non ; **pas le contenu** par défaut |
 | `qm.audit.xva.v1` | `username` (or `anon:<ip hash>`) | 3 | 90 d | an xVA of a netting set (`xva.valuation`, #344) |
 | `qm.audit.backtest.v1` | `username` (or `anon:<ip hash>`) | 3 | 90 d | a backtest run (`backtest.run`, WP 24, #344) |
+| `qm.audit.trial.v1` | `producer.service` | 1 | 90 d | a row of the trial ledger (`backtest.trial`, WP 24 § #856) |
+| `qm.audit.promotion.v1` | `username` | 1 | 90 d | a strategy's promotion to quant-trading, granted or not (`backtest.promotion`, WP 24 § #856) |
 | `qm.audit.admin.v1` | `username` | 1 | 90 d | an admin panel change (`admin.site_pages`, #344) |
 | `qm.dlq.v1` | `source_topic` | 1 | 30 j | messages rejetés par un consommateur, avec l'erreur en en-tête |
 

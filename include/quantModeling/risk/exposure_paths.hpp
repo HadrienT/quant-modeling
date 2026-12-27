@@ -75,25 +75,44 @@ namespace quantModeling
 
         /// Value today of each trade, times its quantity.
         std::vector<Real> trade_values_today;
+        /// Monte-Carlo standard error of each, times |quantity|: 0 for a value
+        /// in closed form or on a lattice, a script's own pricing error
+        /// otherwise (#154 A6). Empty on a cube that was not simulated (a
+        /// netting set reduced from another one).
+        std::vector<Real> trade_values_today_error;
         /// Per trade: value at (path, date) of the cash flows strictly after
         /// that date, times the quantity.
         std::vector<std::vector<Real>> trade_values;
         /// Per trade: cash flow at (path, date), > 0 received. Empty unless
         /// the simulation was asked to keep them.
         std::vector<std::vector<Real>> trade_cashflows;
+        /// Per trade: the underlying price P of an option's SA-CCR
+        /// supervisory delta (CRE52.40) at (path, date), for one unit; empty
+        /// for a trade with none, and for every trade unless the simulation
+        /// was asked for them (ExposureSimulationSettings::option_underlying,
+        /// #154 B5).
+        std::vector<std::vector<Real>> option_underlying;
 
         /**
          * @brief ISDA SIMM of **all the trades together**, on each path at
-         *        each date (lot X5b): the initial margin the sensitivities
-         *        of that scenario call for. Empty unless the simulation was
+         *        each date (lot X5b): the initial margin **received** that
+         *        the sensitivities of that scenario call for. Empty unless the simulation was
          *        asked for it (ExposureSimulationSettings::simm).
          *
          * Unlike the values it is not kept per trade: a margin is not the
          * sum of the margins of its trades.
          */
         std::vector<Real> simm;
-        /// The same today, with its three parts.
+        /// The margin **posted**, on the same paths and dates: the SIMM of
+        /// the opposite sensitivities (simm::TwoSidedMargin, #824). Equal to
+        /// `simm`, bit for bit, where the trades have no option.
+        std::vector<Real> simm_posted;
+        /// The same today, with their three parts.
         simm::Margin simm_today;
+        simm::Margin simm_today_posted;
+        /// The version of the methodology both were computed under; empty
+        /// when no SIMM was asked for.
+        std::string simm_version;
 
         /// Where the paths were valued: "cpu" or "gpu" (lot X7).
         std::string device = "cpu";

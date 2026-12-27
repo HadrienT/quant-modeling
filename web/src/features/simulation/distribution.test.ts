@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DistributionResponse } from "@/shared/api/types";
+import type { DistributionResponse, SmileOut } from "@/shared/api/types";
 import {
 	binCentres,
+	haganGap,
+	sabrReferenceSeries,
 	lognormalPdf,
 	martingaleCheck,
 	nearestIndex,
@@ -50,5 +52,26 @@ describe("simulation diagnostics helpers", () => {
 	it("bins and grid lookups", () => {
 		expect(binCentres(0, 10, 5)).toEqual([1, 3, 5, 7, 9]);
 		expect(nearestIndex([0, 0.25, 0.5, 0.75, 1], 0.6)).toBe(2);
+	});
+
+	it("SABR reference: the PDE then Hagan, and Hagan's largest gap to it", () => {
+		const smile = {
+			moneyness: [0.8, 1.0, 1.2, 1.4],
+			pde_iv: [0.25, 0.2, null, 0.22],
+			hagan_iv: [0.252, 0.2001, 0.3, 0.2188],
+		} as unknown as SmileOut;
+		expect(sabrReferenceSeries(smile).map((s) => s.label)).toEqual([
+			"SABR 2D PDE",
+			"Hagan 2002",
+		]);
+		// 1.2 has no PDE vol: it is left out, so the worst is at 0.8 (+20 bp),
+		// not at 1.4 (-12 bp).
+		const gap = haganGap(smile)!;
+		expect(gap.moneyness).toBe(0.8);
+		expect(gap.gap).toBeCloseTo(0.002, 12);
+		expect(
+			sabrReferenceSeries({ moneyness: [1] } as unknown as SmileOut),
+		).toEqual([]);
+		expect(haganGap({ moneyness: [1] } as unknown as SmileOut)).toBeNull();
 	});
 });

@@ -13,11 +13,13 @@
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -42,8 +44,11 @@ namespace quantModeling
      *        thins out with time, plus every event date of the trades
      *        (fixings, payments, exercise) up to the horizon.
      *
-     * The value of a swap jumps at each payment; a grid that skips the
-     * payment dates misses those jumps.
+     * The value of a swap jumps at each payment: the grid has each event
+     * date, the day before it and, with a margin period of risk, the last
+     * day and the end of the period that follows it, during which the
+     * collateral does not reflect the payment. Each side of a jump then
+     * weighs what it lasts, not the step of the grid (#886).
      *
      * @return t_1 < ... < t_n = horizon, without today.
      * @throws InvalidInput unless horizon > 0.
@@ -61,7 +66,9 @@ namespace quantModeling
         ExposureGridSettings grid;
         /// The cube takes trades × paths × dates × 8 bytes (twice that with
         /// cash flows). Above this limit simulate() refuses to run instead of
-        /// exhausting a machine whose memory is shared.
+        /// exhausting a machine whose memory is shared. The pilot of the
+        /// trades valued by regression counts against it too, with what
+        /// their fits work in (FutureValue::fit_memory).
         std::size_t memory_limit_bytes = std::size_t{4} << 30;
         /**
          * @brief When set, the scenarios are drawn under the **historical**
@@ -95,8 +102,9 @@ namespace quantModeling
         std::size_t pilot_paths = 0;
         /**
          * @brief Also compute ISDA SIMM (risk/simm.hpp) of the trades taken
-         *        together, on every path at every date: each trade gives its
-         *        sensitivities in that scenario, in closed form.
+         *        together, on every path at every date, received and posted:
+         *        each trade gives its sensitivities in that scenario, in
+         *        closed form.
          *
          * Swaps and European swaptions only: a trade valued by regression
          * (a Bermudan, a script) knows its value as a function of the
@@ -104,17 +112,30 @@ namespace quantModeling
          * simulate() refuses it.
          */
         bool simm = false;
-        /// The currency's SIMM parameters; USD, EUR and GBP by default.
-        simm::CurrencyParameters simm_currency = simm::regular_well_traded();
+        /// Also keep, for each option, the path of the underlying price P
+        /// of its supervisory delta (ExposurePaths::option_underlying,
+        /// FutureValue::underlying_price): what the capital projection
+        /// takes the delta at future moneyness from (#154 B5). Computed on
+        /// the CPU from the same draws when the values run on the GPU.
+        bool option_underlying = false;
+        /// The currency's SIMM group (§33 of the methodology); that of USD,
+        /// EUR and GBP by default.
+        simm::CurrencyGroup simm_currency_group = simm::CurrencyGroup::RegularWellTraded;
+        /// The version of the methodology (risk/simm_parameters.hpp), kept in
+        /// ExposurePaths::simm_version: a replay names the version it was
+        /// recorded under.
+        std::string simm_version = simm::default_version;
         /// Standard deviation of the state the pilot paths start from;
         /// unset is automatic: 0 under the pricing measure, what covers the
         /// scenarios under the historical one.
         std::optional<Real> pilot_dispersion;
         /**
          * @brief Where the paths are valued (blueprint/wp/23-xva.md §14.11,
-         *        lot X7). On the GPU every trade must have a closed form
-         *        (FutureValue::compile): a trade valued by regression, and
-         *        SIMM on every path, stay on the CPU.
+         *        lot X7). On the GPU every trade must be written in the terms of
+         *        FutureValue::compile(): closed forms, and Bermudans, whose
+         *        regressions are fitted on the CPU's pilot and evaluated on
+         *        the card (#281 step 5). A trade replayed by a script stays on
+         *        the CPU.
          *
          * Auto takes the GPU when a device is present and the simulation can
          * run there, the CPU otherwise, and says why in the result's
@@ -131,6 +152,69 @@ namespace quantModeling
         /// Logical blocks (2 048 paths) per GPU launch; 0 takes what half of
         /// the free device memory holds. The result does not depend on it.
         std::uint64_t gpu_blocks_per_launch = 0;
+    };
+
+    /**
+     * @brief Wrong-way risk in the netting set's reduction (#281, end of lot
+     *        G8; blueprint/wp/23-xva.md §20): the counterparty's hazard is
+     *        exp(a(t) + b V(t)) on each path, V the netted trades' value
+     *        before collateral, a(t) solved date by date so that the CDS
+     *        of each period of the grid is repriced on the paths
+     *        (risk/wrong_way_risk.hpp, Hull & White 2012; Gregory, The xVA
+     *        Challenge, §17.6.3, gregory-2020-xva-challenge).
+     *
+     * With q_r the path's survival at reporting date r (q_{-1} = 1), the two
+     * per-path sums
+     *
+     *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1}
+     *
+     * over the reporting dates, <.>_r the mean over period r (period_mean(),
+     * risk/xva.hpp), V the exposure after collateral and initial
+     * margin. With α_r = -LGD_C S_I(t_{r-1}) and β_r = -LGD_I (S_I(t_{r-1}) -
+     * S_I(t_r)) they are xva_report()'s CVA and DVA under wrong-way risk
+     * (XvaInputs::wrong_way_b), path by path: their means and errors.
+     */
+    struct NettingSetWrongWay
+    {
+        /// Per unit of currency; 0 gives every path the market's survival.
+        Real b = 0.0;
+        /// The market survival a(t) is solved against.
+        CreditCurve counterparty{0.0};
+        /// Whether the sums' errors hold the noise of the calibration of
+        /// a(t), solved on the same paths (#781), as xva_report()'s do with
+        /// XvaInputs::hazard_noise_in_errors. false leaves them conditional
+        /// on a(t). The values do not depend on it.
+        bool hazard_noise_in_errors = true;
+        /// Fills α and β, one value per reporting date.
+        std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive,
+                           std::vector<Real> &on_negative)>
+            weights;
+    };
+
+    /**
+     * @brief The regulatory capital of the netting set in the reduction (#281
+     *        step 6; blueprint/wp/23-xva.md §20): projected_capital()
+     *        (risk/capital.hpp) without the cube. KVA is what the bank asks
+     *        for holding that capital over the life of the trades (Gregory,
+     *        The xVA Challenge, §19, gregory-2020-xva-challenge).
+     *
+     * By SA-CCR each path's EAD is computed in the kernel, on V - C with the
+     * path's initial margin (NettingSetRequest::margin_model) as NICA; by the
+     * internal models method the capital is read off the expected exposures
+     * the launch reduces anyway.
+     */
+    struct NettingSetCapital
+    {
+        /// The trades in the order of the netted ones. Its
+        /// `option_underlying` is not read: the engine has the paths.
+        CapitalInputs inputs;
+        /// Take each option's supervisory delta at the path's own moneyness
+        /// (ExposureSimulationSettings::option_underlying, #154 B5). False
+        /// keeps today's.
+        bool option_underlying = true;
+        /// The weights k_r of the sum Σ_r k_r E[D K](t_r) over the reporting
+        /// dates: with running_cost_weights() at the cost of capital, KVA.
+        std::function<void(const std::vector<Time> &times, std::vector<Real> &on_capital)> weights;
     };
 
     /// A netting set whose exposure is wanted without its cube
@@ -160,6 +244,10 @@ namespace quantModeling
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive,
                            std::vector<Real> &on_negative)>
             weights;
+        /// Optional weights u_r of a second sum over the positive parts,
+        /// Σ_r u_r D max(V, 0), one value per reporting date: with -LGD
+        /// (S_C(t_{r-1}) - S_C(t_r)), the unilateral CVA (#281 step 7).
+        std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive)> unilateral_weights;
         /// The PFE's quantile, and more quantiles of V(t) to report (each in
         /// (0, 1), increasing), as exposure_statistics() takes them.
         Real pfe_confidence = 0.95;
@@ -207,31 +295,60 @@ namespace quantModeling
         /**
          * @brief Initial margin per path (#281 step 4, lot G8): a dynamic
          *        initial margin, fitted by fit_initial_margin() (or on any
-         *        cube of the same grid and trades), received and posted
-         *        alike on every path, from the netting set's value at the
-         *        lagged date. Needs the CSA; replaces the margin profiles of
+         *        cube of the same grid and trades), received and posted on
+         *        every path -- the same amount unless the model has an anchor
+         *        for each side (DimSettings::im_today_posted) --, from the
+         *        netting set's value at the lagged date. Needs the CSA; replaces the margin profiles of
          *        `collateral`; not with `contributions` (each subset would
          *        need its own model). On a device it is evaluated in the
          *        kernel: no cube.
          */
         std::optional<DynamicInitialMargin> margin_model;
         /// With `margin_model`: weights m_r, one per reporting date, of the
-        /// per-path sum Σ_r m_r D IM -- with running_cost_weights() at
+        /// per-path sum Σ_r m_r D IM, IM the margin posted -- with running_cost_weights() at
         /// FS_B - s_IM, the MVA with its error.
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_margin)> margin_weights;
+        /**
+         * @brief Wrong-way risk (#281, end of lot G8): two more per-path
+         *        sums, under the path's own survival. Under the pricing
+         *        measure only. With `contributions`, each of the 2K subsets
+         *        has its hazard driven by its own value and its own a(t), as
+         *        xva_report() does, and the trades' rows are read off these
+         *        sums; without a CSA each trade's Euler share is taken with
+         *        the netting set's survival held, and the shares add up to
+         *        the wrong-way CVA (#781). On a device a(t) is solved there,
+         *        on all the paths, before the netting set's launch: no
+         *        cube; the calibration's noise is a backward pass there too.
+         */
+        std::optional<NettingSetWrongWay> wrong_way;
+        /// Regulatory capital and its cost (#281 step 6). Under the pricing
+        /// measure only, and with initial margin as a model, not as profiles.
+        std::optional<NettingSetCapital> capital;
+        /// On a device or not at all, distribution included: throws
+        /// gpu::GpuUnavailable where the run would otherwise fall back to the
+        /// CPU's cube or come back without the PFE. For a caller that has its
+        /// own use of the cube (engines/xva/netting_set_report.hpp).
+        bool device_only = false;
     };
 
     /// The exposure of a netting set, reduced over the paths.
     struct NettingSetExposure
     {
-        /// On the reporting dates. Reduced on a device it has no Euler
-        /// allocation (it needs each trade's paths), and no PFE either when
+        /// On the reporting dates. Reduced on a device it has no PFE when
         /// the distribution was not kept (NettingSetRequest::distribution).
         ExposureStatistics statistics;
         /// The two weighted sums of NettingSetRequest::weights.
         Estimate weighted_positive, weighted_negative;
+        /// The sum of NettingSetRequest::unilateral_weights.
+        Estimate weighted_unilateral;
+        /// Quantity × value today of each trade of the engine, netted here or
+        /// not, and its Monte-Carlo error (0 for a closed form).
+        std::vector<Real> trade_values_today, trade_values_today_error;
+        /// Paths of the pilot of the trades valued by regression (0: none).
+        std::size_t pilot_paths = 0;
         /// With NettingSetRequest::contributions: one row per netted trade,
-        /// the CVA fields read off the positive sums.
+        /// the CVA fields read off the positive sums (the wrong-way ones
+        /// with NettingSetRequest::wrong_way).
         std::vector<TradeContribution> contributions;
         /// The sums of NettingSetRequest::running_weights: the two funding
         /// sums (FCA and FBA), their sum path by path (FVA: its error is the
@@ -239,13 +356,24 @@ namespace quantModeling
         /// opposite scenarios), and the collateral's (ColVA). Zero without
         /// the weights.
         Estimate funding_positive, funding_negative, funding, weighted_collateral;
-        /// With NettingSetRequest::margin_model: the margin today, E[D IM]
-        /// per reporting date with its error, E[IM], and the margin sum (the
+        /// With NettingSetRequest::margin_model: the margin received today,
+        /// its E[D IM] per reporting date with its error and its E[IM]; the
+        /// margin posted today and its E[IM] (the received one's times the
+        /// ratio of today's amounts); and the sum over the margin posted (the
         /// MVA, with the margin weights).
-        Real initial_margin_today = 0.0;
+        Real initial_margin_today = 0.0, initial_margin_posted_today = 0.0;
         std::vector<Real> discounted_expected_initial_margin, discounted_expected_initial_margin_error,
-            expected_initial_margin;
+            expected_initial_margin, expected_initial_margin_posted;
         Estimate weighted_margin;
+        /// With NettingSetRequest::wrong_way: its two sums (CVA and DVA
+        /// under wrong-way risk with the weights of the report), and the
+        /// netting set's a(t) on the simulation grid (empty when b = 0).
+        Estimate wrong_way_positive, wrong_way_negative;
+        std::vector<Real> wrong_way_a;
+        /// With NettingSetRequest::capital: the projection, and its weighted
+        /// sum (the KVA) with its error by batch means, as xva_report()'s.
+        std::optional<CapitalProfile> capital;
+        Estimate weighted_capital;
         std::size_t paths = 0;
         /// "cpu" or "gpu", how many cards, and why the CPU when the request
         /// left the choice.
@@ -403,11 +531,19 @@ namespace quantModeling
         PilotPaths draw_pilot(const ExposureSimulationSettings &settings, const Dynamics &dynamics,
                               const std::vector<Time> &times, std::size_t paths);
 
-        /// True when the run goes to the device, with the trades compiled in
-        /// `program`. Otherwise `note` says why — or, for a run that insisted
-        /// on the GPU, the reason is thrown.
-        bool on_device(const ExposureSimulationSettings &settings, xva::ExposureProgram &program,
-                       std::string &note) const;
+        /// Fits the trades valued by regression on a pilot of their own,
+        /// unless they still hold that very fit; `matrices`: how many
+        /// matrices of paths × dates the caller will add to it under the
+        /// memory limit. Returns the pilot's paths, 0 without such a trade.
+        std::size_t fit_regressions(const ExposureSimulationSettings &settings, const Dynamics &dynamics,
+                                    const std::vector<Time> &times, std::size_t matrices);
+
+        /// True when the run can go to the device. Otherwise `note` says why
+        /// — or, for a run that insisted on the GPU, the reason is thrown.
+        bool device_can_run(const ExposureSimulationSettings &settings, std::string &note) const;
+
+        /// The trades in the device's terms: bound, and fitted.
+        xva::ExposureProgram compiled() const;
 
         /// What a run of xva_risks() or xva_values() is set up with
         /// (src/engines/xva/xva_risks.cpp).
@@ -418,6 +554,19 @@ namespace quantModeling
         const HullWhiteCurveModel &model_;
         std::vector<Trade> trades_;
         Real pilot_dispersion_ = 0.0;
+        /// The grid the trades are bound to; empty after add().
+        std::vector<Time> bound_;
+        /// What the pilot the trades are fitted on was drawn with, on that
+        /// grid, and its dispersion.
+        struct PilotKey
+        {
+            std::size_t paths = 0;
+            std::uint64_t seed = 0;
+            std::optional<Real> dispersion;
+            std::optional<std::array<Real, 3>> historical;
+            bool operator==(const PilotKey &) const = default;
+        };
+        std::optional<std::pair<PilotKey, Real>> fitted_;
     };
 
 } // namespace quantModeling

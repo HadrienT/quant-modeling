@@ -66,3 +66,25 @@ def phase(name: Phase) -> Iterator[None]:
         collector.totals[name] += elapsed - frame[2]
         if collector.stack:
             collector.stack[-1][2] += elapsed
+
+
+@contextmanager
+def kernel_log(compile_only: bool = False) -> Iterator[list[dict]]:
+    """The GPU script kernels what runs inside compiles, reads from the disk
+    cache or finds loaded (issue 626), recorded on this thread by the C++ and
+    the threads its runs start. The yielded list holds them, as
+    {kind, outcome, ms, why}, once the block exits. `compile_only`: the GPU
+    script runs compile their kernels and launch nothing (the CPU takes each
+    run on its few paths). A module without the log records nothing."""
+    import quantmodeling as qm
+
+    entries: list[dict] = []
+    begin = getattr(qm, "begin_kernel_log", None)
+    if begin is None:
+        yield entries
+        return
+    begin(compile_only)
+    try:
+        yield entries
+    finally:
+        entries.extend(qm.end_kernel_log())

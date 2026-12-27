@@ -17,15 +17,19 @@ them.
   booked as a closing trade). A rates script reads no stock: its past events
   that read the curve (df(), fwdRate()) or decide an exercise are taken out
   of the script, their term assignments kept (`season`).
+- *A library swaption is physically settled* (issue #809): booked, it is
+  the script that enters the swap at the exercise
+  (product_templates.physically_settled). Past its exercise date a European
+  is the swap entered where it was worth more than nothing on that date's
+  curve, and nothing otherwise.
 - *Flows already paid stay in the mark.* The ledger has no cash account: a
   product that has paid a coupon would otherwise show the coupon as a loss.
   The mark is the value of what is left **plus what was paid since the
   start**, not compounded -- the convention of the rate trades
   (portfolio_rates.py).
-- *Closed form where there is one*, the product's own oracle: a position
-  converted from a hand-written pricer is marked by it (`closed_form`, the
-  desk policy of portfolio_models.py); the European, the digital and the
-  forward of the library once their strike is fixed on their first date
+- *Closed form where there is one*, the product's own oracle: the
+  European, the digital and the forward of the library (the desk policy of
+  portfolio_models.py) once their strike is fixed on their first date
   (Black-Scholes at the smile's vol, cost of carry); bonds and swaps on the
   day's curve (no rate volatility enters a linear payoff); the European
   swaption by Hull-White's closed form on the day's SOFR curve and the
@@ -38,6 +42,11 @@ them.
 
 Not covered: scripts on several underlyings and quantos (no correlated
 history is stored for them yet); they are refused at booking.
+
+**Positions booked before the library** (hand-written pricers,
+portfolio_schemas.DerivativeSpec) are rewritten as the library's term
+sheets when a portfolio is read (`to_term_sheet`, portfolio_ledger.migrate,
+WP 36 lot 4): one payoff writer, the templates.
 """
 
 from __future__ import annotations
@@ -46,7 +55,7 @@ import math
 import re
 from datetime import date, timedelta
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
@@ -63,9 +72,11 @@ GOVERNMENT_HW = (0.03, 0.01)
 #: Library products marked by a closed form once their first date has fixed
 #: their strike: the hand-written pricer of the same payoff.
 FIXED_STRIKE = {
-    "european-call": "vanilla",
-    "digital-call": "digital",
-    "equity-forward": "future",
+    "european-call": ("vanilla", True),
+    "european-put": ("vanilla", False),
+    "digital-call": ("digital", True),
+    "digital-put": ("digital", False),
+    "equity-forward": ("future", True),
 }
 #: Rates products whose value is linear in the curve: the script valued with
 #: no rate volatility is their value on the curve.
@@ -99,8 +110,13 @@ def book(
     trade_date: date,
     underlying: Optional[str] = None,
     currency: Optional[str] = None,
+    end: Optional[date] = None,
+    observation_frequency: Optional[str] = None,
 ) -> ScriptSpec:
-    """The position of a library product booked on `trade_date`."""
+    """The position of a library product booked on `trade_date`: started
+    within its week, or, with the term sheet's `end`, exactly on it and
+    ending then (its observations every `observation_frequency`, when
+    given; WP 36)."""
     t = product_templates.get(product)
     if t.underlyings > 1 or t.quanto:
         raise BookingError(
@@ -108,7 +124,22 @@ def book(
             "single-underlying scripts and rates scripts for now (no correlated "
             "history is stored for the others)"
         )
-    script = product_templates.render(product, terms, trade_date, lead_days=0)
+    if end is None and observation_frequency is None:
+        script = product_templates.render(product, terms, trade_date, lead_days=0)
+        if product in product_templates.SWAPTIONS:
+            script = product_templates.physically_settled(product, script)
+    else:
+        if t.market == "rates":
+            raise BookingError(f"'{t.title}' is a rates product: it takes no end date")
+        script = product_templates.render(
+            product,
+            terms,
+            trade_date,
+            start=trade_date,
+            schedule=product_templates.Schedule(
+                end=end, observation_frequency=observation_frequency
+            ),
+        )
     first = min(date.fromisoformat(d) for d in product_templates._ISO.findall(script))
     dates = event_dates(script, first)
     rates = t.market == "rates"
@@ -139,7 +170,10 @@ def label(spec: ScriptSpec) -> str:
     who = spec.underlying or (
         "USD SOFR" if spec.curve == "sofr" else f"{spec.currency} curve"
     )
-    return f"{who} {spec.title or spec.product} {spec.expiry.isoformat()}"
+    until = spec.expiry
+    if spec.product in product_templates.SWAPTIONS:
+        until = last_exercise_date(spec)
+    return f"{who} {spec.title or spec.product} {until.isoformat()}"
 
 
 # ── Seasoning (rates scripts) ────────────────────────────────────────────────
@@ -158,13 +192,83 @@ def _blocks(script: str) -> List[Tuple[str, List[str]]]:
     return out
 
 
-def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
+#: An assignment, top-level or in an `if`: `name = expression`.
+_ASSIGN = re.compile(r"^\s+(\w+) = (.+?)\s*$")
+
+#: fix(when, script): the value a one-event script dated `when` pays, read
+#: on the curve of `when` (curve_fixer).
+Fixer = Callable[[date, str], float]
+
+
+def _constants(body: List[str]) -> List[str]:
+    """The term assignments of an event: `name = number` outside any `if`,
+    of a name the event does not assign again."""
+    names = [m[1] for m in map(_ASSIGN.match, body) if m]
+    out: List[str] = []
+    depth = 0
+    for b in body:
+        word = b.split()[0].lower()
+        if word == "endif":
+            depth -= 1
+        m = _CONSTANT.match(b)
+        if m and depth == 0 and names.count(b.split()[0]) == 1:
+            out.append(b)
+        if word == "if":
+            depth += 1
+    return out
+
+
+def _not_exercised(body: List[str]) -> List[str]:
+    """A past event with its right not used: every exercise() / call()
+    condition false (an exercise is booked as a closing trade)."""
+    out = []
+    for b in body:
+        while m := re.search(r"\b(?:exercise|call)\(", b):
+            depth, end = 1, m.end()
+            while depth:
+                depth += {"(": 1, ")": -1}.get(b[end], 0)
+                end += 1
+            b = b[: m.start()] + "1 < 0" + b[end:]
+        out.append(b)
+    return out
+
+
+def _fixed_state(
+    header: str, body: List[str], constants: List[str], fix: Optional[Fixer]
+) -> List[str]:
+    """What a past event that reads the curve assigned -- a floating rate
+    fixed at its reset, the swap a European swaption entered -- as literals,
+    each read on the curve of the event's own date: the state the events
+    after it read."""
+    terms = _constants(body)
+    known = {b.split()[0] for b in terms}
+    names = dict.fromkeys(m[1] for m in map(_ASSIGN.match, body) if m)
+    run = [b for b in body if not b.lstrip().startswith("pays ")]
+    out: List[str] = []
+    for name in names:
+        if name in known:
+            continue
+        if fix is None:
+            raise ValueError(
+                f"the past event of {header} fixes '{name}' on the curve: seasoning "
+                "it needs the curve of that date"
+            )
+        probe = "\n".join([header] + constants + run + [f"    pays {name}"]) + "\n"
+        out.append(f"    {name} = {fix(date.fromisoformat(header), probe)!r}")
+    return out
+
+
+def season(
+    script: str, d: date, fix: Optional[Fixer] = None
+) -> Tuple[str, List[Tuple[date, str]]]:
     """A rates script as it stands on `d`: each past dated event that reads
     the curve or decides an exercise is taken out -- a coupon already fixed,
     a right not used -- its constant assignments (the terms) kept on its
-    date. Returns the script and the events taken out that paid something
-    (date, the event as a script with the terms before it), whose amounts
-    the mark adds back."""
+    date, and what it fixed on the curve (a floating rate at its reset)
+    kept as a literal read on the curve of that date by `fix` (issue #803).
+    Returns the script and the events taken out that paid something (date,
+    the event as a script with the terms before it), whose amounts the mark
+    adds back."""
     kept: List[str] = []
     paid: List[Tuple[date, str]] = []
     constants: List[str] = []
@@ -172,7 +276,8 @@ def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
         dated = _ISO.match(header) is not None
         past = dated and date.fromisoformat(header) <= d
         if past and any(_READS_CURVE.search(b) for b in body):
-            consts = [b for b in body if _CONSTANT.match(b)]
+            body = _not_exercised(body)
+            consts = _constants(body)
             if any("pays" in b for b in body):
                 paid.append(
                     (
@@ -180,6 +285,7 @@ def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
                         "\n".join([header] + constants + body) + "\n",
                     )
                 )
+            consts += _fixed_state(header, body, constants, fix)
             if consts:
                 kept.append("\n".join([header] + consts))
             constants += consts
@@ -192,20 +298,22 @@ def season(script: str, d: date) -> Tuple[str, List[Tuple[date, str]]]:
                     "a past schedule() that reads the curve cannot be seasoned"
                 )
         kept.append("\n".join([header] + body))
-        constants += [b for b in body if _CONSTANT.match(b)]
+        constants += _constants(body)
     return "\n\n".join(kept) + "\n", paid
 
 
-def for_exposure(script: str, d: date) -> Optional[str]:
+def for_exposure(script: str, d: date, fix: Optional[Fixer] = None) -> Optional[str]:
     """The script with nothing on or before `d`, for the exposure engine
-    (which replays no fixing): the terms of the past events carried into the
-    first future one. None when nothing is left."""
+    (which replays no fixing): the terms of the past events, and the rates
+    they fixed (season), carried into the first future one. None when
+    nothing is left."""
+    script, _ = season(script, d, fix)
     head: List[str] = []
     out: List[str] = []
     for header, body in _blocks(script):
         dated = _ISO.match(header) is not None
         if dated and date.fromisoformat(header) <= d:
-            head += [b for b in body if _CONSTANT.match(b)]
+            head += _constants(body)
             continue
         if not dated:
             raise ValueError(
@@ -213,6 +321,35 @@ def for_exposure(script: str, d: date) -> Optional[str]:
             )
         out.append("\n".join([header] + (head if not out else []) + body))
     return "\n\n".join(out) + "\n" if out else None
+
+
+_FIXED: Dict[Tuple[str, date, tuple, tuple], float] = {}
+
+
+def curve_fixer(curve_of: Callable[[date], Tuple[Any, Any]]) -> Fixer:
+    """A Fixer on `curve_of(when)` = (times, discount factors) of the curve
+    of `when`: the one-event script valued the day before on that curve
+    with no rate volatility (its flow deterministic), grown back over the
+    day -- as a past coupon is (_paid_amount)."""
+
+    def fix(when: date, script: str) -> float:
+        times, dfs = curve_of(when)
+        key = (script, when, tuple(times), tuple(dfs))
+        if key not in _FIXED:
+            res = _hw_price(
+                script,
+                when - timedelta(days=1),
+                (None, times, dfs, 0.03, None, None),
+                1e-12,
+                1_000,
+            )
+            [day] = qm.rate_curve_discount_factors(
+                list(times), list(dfs), [1.0 / 365.0]
+            )
+            _FIXED[key] = float(res["npv"]) / day
+        return _FIXED[key]
+
+    return fix
 
 
 # ── Marks ────────────────────────────────────────────────────────────────────
@@ -237,17 +374,15 @@ def mark(spec: ScriptSpec, d: date, md: Any, today: Optional[date] = None) -> Ma
 
 
 def _mark_equity(spec: ScriptSpec, d: date, md: Any, today: date) -> Mark:
-    from .portfolio_valuation import _mark_derivative
+    from .portfolio_valuation import mark_view
 
     T = max((spec.expiry - d).days / 365.25, 1e-6)
-    if spec.closed_form is not None:
-        return _mark_derivative(spec.closed_form, d, md, today)
     kind = FIXED_STRIKE.get(spec.product)
     if kind is not None and d >= spec.start:
         got = md.closes_from(spec.underlying, spec.start).at(spec.start)
         if got is not None:
             s0 = float(got[1])
-            m = _mark_derivative(_fixed_strike_view(spec, kind, s0, T), d, md, today)
+            m = mark_view(_fixed_strike_view(spec, kind, s0, T), d, md, today)
             if m.model is not None:
                 m.model.params.insert(
                     0,
@@ -275,21 +410,24 @@ def _mark_equity(spec: ScriptSpec, d: date, md: Any, today: date) -> Mark:
         expiry=spec.expiry,
         currency=spec.currency,
     )
-    return _mark_derivative(view, d, md, today)
+    return mark_view(view, d, md, today)
 
 
 def _fixed_strike_view(
-    spec: ScriptSpec, kind: str, s0: float, T: float
+    spec: ScriptSpec, kind: Tuple[str, bool], s0: float, T: float
 ) -> DerivativeSpec:
+    """The desk policy's view of a library product whose strike its first
+    date fixed (portfolio_models: the market inputs are the day's)."""
+    kind, call = kind
     k = float(spec.terms.get("strike", 1.0))
     base = {"spot": s0, "maturity": T, "rate": 0.0, "dividend": 0.0, "strike": k * s0}
     if kind == "vanilla":
-        params = {**base, "vol": 0.2, "is_call": True, "engine": "analytic"}
+        params = {**base, "vol": 0.2, "is_call": call, "engine": "analytic"}
     elif kind == "digital":
         params = {
             **base,
             "vol": 0.2,
-            "is_call": True,
+            "is_call": call,
             "payoff_type": "cash_or_nothing",
             "cash_amount": float(spec.terms.get("payout", 1.0)),
         }
@@ -370,20 +508,24 @@ def _paid_amount(spec: ScriptSpec, when: date, event: str, md: Any) -> float:
 def _mark_rates(spec: ScriptSpec, d: date, md: Any) -> Mark:
     curve = _curve_of(spec, d, md)
     obs, times, dfs, a, sigma, source = curve
-    script, taken_out = season(spec.script, d)
+    script, taken_out = season(
+        spec.script, d, curve_fixer(lambda when: _curve_of(spec, when, md)[1:3])
+    )
     fixings = {
         e.isoformat(): [1.0] for e in event_dates(spec.script, spec.start) if e <= d
     }
     paid = sum(_paid_amount(spec, when, ev, md) for when, ev in taken_out)
     std_error: Optional[float] = None
-    if spec.product == "european-swaption":
+    european = spec.product == "european-swaption"
+    if european and d < exercise_date(spec):
         value, engine = (
             _swaption_closed_form(spec, d, times, dfs, a, sigma),
             "closed form",
         )
         paid_replay = 0.0
     else:
-        linear = spec.product in LINEAR_RATES
+        # a European past its exercise is the swap it entered, or nothing
+        linear = european or spec.product in LINEAR_RATES
         res = _hw_price(
             script,
             d,
@@ -453,19 +595,52 @@ def _mark_rates(spec: ScriptSpec, d: date, md: Any) -> Mark:
     )
 
 
+def _curve_dates(script: str) -> List[date]:
+    """The payment dates of a library swap or swaption: those its df() read."""
+    return sorted(
+        {
+            date.fromisoformat(x)
+            for x in re.findall(r"df\((\d{4}-\d{2}-\d{2})\)", script)
+        }
+    )
+
+
+def exercise_date(spec: ScriptSpec) -> date:
+    """The (first) exercise date of a library swaption: the last event
+    before the first payment of its swap."""
+    first_paid = _curve_dates(spec.script)[0]
+    return max(d for d in event_dates(spec.script, spec.start) if d < first_paid)
+
+
+def last_exercise_date(spec: ScriptSpec) -> date:
+    """The last date a library swaption can be exercised, which names it.
+    `expiry` is that date only for one booked in cash before #809: since, it
+    is the last payment of the swap."""
+    if spec.product == "bermudan-swaption":
+        # exercisable on every reset, the last one being the payment before
+        # the swap's end
+        paid = _curve_dates(spec.script)
+        if len(paid) > 1:
+            return paid[-2]
+    return exercise_date(spec)
+
+
+def cash_settled(spec: ScriptSpec) -> bool:
+    """A library swaption booked before #809: its script pays the swap's
+    value at the exercise and has no event on the swap's last payment."""
+    return (
+        spec.product in product_templates.SWAPTIONS
+        and _curve_dates(spec.script)[-1] > spec.expiry
+    )
+
+
 def _swaption_closed_form(
     spec: ScriptSpec, d: date, times, dfs, a: float, sigma: float
 ) -> float:
     """Hull-White's closed form on the script's own dates (the oracle of its
     Monte-Carlo, pricing_service._price_sofr_closed_form)."""
-    dates = event_dates(spec.script, spec.start)
-    expiry = dates[-1]
-    paid = sorted(
-        {
-            date.fromisoformat(x)
-            for x in re.findall(r"df\((\d{4}-\d{2}-\d{2})\)", spec.script)
-        }
-    )
+    expiry = exercise_date(spec)
+    paid = _curve_dates(spec.script)
     probe = "".join(f"{x.isoformat()}\n    x = 0\n" for x in [expiry] + paid)
     t = [e["t"] for e in qm.validate_script(probe, d.isoformat())["events"]]
     periods = [(s, e, e - s) for s, e in zip(t[:-1], t[1:])]
@@ -484,78 +659,137 @@ def _swaption_closed_form(
     return float(out["european"])
 
 
-# ── Converted hand-written positions ─────────────────────────────────────────
+# ── Positions booked before the library (WP 36 lot 4) ────────────────────────
 
 
-def _european(K: float, call: bool, expiry: date) -> str:
-    payoff = f"max(spot() - {K!r}, 0)" if call else f"max({K!r} - spot(), 0)"
-    return f"{expiry.isoformat()}\n    pays {payoff}\n"
-
-
-def from_hand_written(spec: DerivativeSpec, opened: date) -> Optional[ScriptSpec]:
-    """A hand-written derivative position as a script of the same payoff,
-    the hand-written terms kept as its closed form (`closed_form`: the mark
-    is the one it had). None for a product with no script writer here."""
-    from . import scripted_payoffs
-
+def _library_terms(spec: DerivativeSpec, s0: float) -> Optional[Tuple[str, dict, str]]:
+    """(slug, terms, observation frequency) of the library product with the
+    payoff of a hand-written position, its levels in fractions of s0, the
+    close it was struck on; None when the library has no such term sheet."""
     p = spec.params
     call = bool(p.get("is_call", True))
-    K = float(p.get("strike", 0.0))
     side = "call" if call else "put"
+    k = float(p.get("strike", 0.0)) / s0
     if spec.product == "vanilla":
-        script, title = _european(K, call, spec.expiry), f"European {side}"
-    elif spec.product == "american_vanilla":
-        payoff = f"max(spot() - {K!r}, 0)" if call else f"max({K!r} - spot(), 0)"
-        cond = f"spot() > {K!r}" if call else f"spot() < {K!r}"
-        last = spec.expiry - timedelta(days=7)
-        script = (
-            f"{opened.isoformat()}\n    done = 0\n\n"
-            f"schedule({(opened + timedelta(days=7)).isoformat()}, {last.isoformat()}, 1W, US, F)\n"
-            f"    if done = 0 and {cond} and exercise(spot()) then\n"
-            f"        pays {payoff}\n        done = 1\n    endIf\n\n"
-            f"{spec.expiry.isoformat()}\n    if done = 0 then\n        pays {payoff}\n    endIf\n"
+        return f"european-{side}", {"strike": k}, None
+    if spec.product == "american_vanilla":
+        return f"american-{side}", {"strike": k}, None
+    if spec.product == "digital":
+        return (
+            f"digital-{side}",
+            {"strike": k, "payout": float(p.get("cash_amount", 1.0))},
+            None,
         )
-        title = f"American {side} (weekly exercise)"
-    elif spec.product == "digital":
-        cash = float(p.get("cash_amount", 1.0))
-        cond = f"spot() > {K!r}" if call else f"spot() < {K!r}"
-        script = f"{spec.expiry.isoformat()}\n    if {cond} then pays {cash!r} endIf\n"
-        title = f"Digital {side}"
-    elif spec.product == "future":
-        n = float(p.get("notional", 1.0))
-        script = f"{spec.expiry.isoformat()}\n    pays {n!r} * (spot() - {K!r})\n"
-        title = "Forward"
-    elif spec.product == "quanto":
-        script, title = _european(K, call, spec.expiry), f"Quanto {side}"
-    elif spec.product in scripted_payoffs.BUILDERS and p.get("start_date"):
-        start = date.fromisoformat(str(p["start_date"]))
-        t = scripted_payoffs.terms(
-            spec.product, dict(p), start, spec.expiry, spec.currency
+    if spec.product == "future":
+        return (
+            "equity-forward",
+            {"strike": k, "notional": float(p.get("notional", 1.0))},
+            None,
         )
-        script, title = t.script, spec.product.capitalize()
-    else:
+    # the path-dependent ones were observed on every close: daily schedules
+    if spec.product == "asian" and call and p.get("average_type") != "geometric":
+        return "asian-call", {"strike": k}, "1D"
+    if spec.product == "lookback" and call:
+        if p.get("style") == "floating-strike":
+            return "floating-lookback-call", {}, "1D"
+        if p.get("extremum", "maximum") == "maximum":
+            return "fixed-lookback-call", {"strike": k}, "1D"
+    if spec.product == "barrier" and not float(p.get("rebate", 0.0) or 0.0):
+        level = float(p.get("barrier_level", 0.0)) / s0
+        kind = str(p.get("barrier_kind", ""))
+        if kind == "up-and-out" and call:
+            return "up-and-out-call", {"strike": k, "barrier": level}, "1D"
+        if kind == "down-and-in" and not call:
+            return "down-and-in-put", {"strike": k, "barrier": level}, "1D"
+    return None
+
+
+def struck_option(spec: ScriptSpec) -> Optional[DerivativeSpec]:
+    """A library European as the option its first date struck: the strike
+    k of the start's stored close, in money (the xVA engine's equity
+    option). None for another product, or before that close is stored."""
+    from . import fixings
+
+    kind = FIXED_STRIKE.get(spec.product)
+    if kind is None or kind[0] != "vanilla" or not spec.underlying:
         return None
-    first = min(date.fromisoformat(x) for x in product_templates._ISO.findall(script))
-    return ScriptSpec(
-        product="custom",
-        title=f"{title} {K:g}" if K else title,
-        terms={},
-        script=script,
+    s0 = fixings.close_on(spec.underlying, spec.start)
+    if s0 is None:
+        return None
+    return DerivativeSpec(
+        product="vanilla",
+        params={
+            "strike": float(spec.terms.get("strike", 1.0)) * s0,
+            "is_call": kind[1],
+        },
         underlying=spec.underlying,
-        currency=spec.currency,
-        start=first,
         expiry=spec.expiry,
-        closed_form=spec,
+        currency=spec.currency,
     )
+
+
+def not_converted(spec: DerivativeSpec) -> str:
+    """Why a position booked with a hand-written pricer is still one (it is
+    then not marked): no library product has its payoff, or the close its
+    levels are struck on is not stored."""
+    if not spec.underlying:
+        return (
+            f"booked with the retired '{spec.product}' pricer on no listed "
+            "underlying: rebook it as a library product on a ticker"
+        )
+    if _library_terms(spec, 1.0) is None:
+        return (
+            f"booked with the retired '{spec.product}' pricer, whose payoff the "
+            "product library has no term sheet for: rebook it as a library product"
+        )
+    return (
+        f"booked with the retired '{spec.product}' pricer; No close of "
+        f"{spec.underlying} is stored on its first trade, so its levels in % of "
+        "it are unknown and it is not rewritten as a library term sheet"
+    )
+
+
+def to_term_sheet(
+    spec: DerivativeSpec, opened: date, s0: float
+) -> Optional[ScriptSpec]:
+    """A hand-written position as the library's term sheet of the same
+    payoff (WP 36 lot 4): started on `opened` (its first trade), on whose
+    close s0 its levels were struck, and ending on its expiry. None when the
+    library has no such product (a quanto, a geometric Asian, a barrier with
+    a rebate...): the position then stays as it was, and is not marked."""
+    if not spec.underlying or spec.expiry <= opened:
+        return None
+    found = _library_terms(spec, s0)
+    if found is None:
+        return None
+    slug, terms, frequency = found
+    try:
+        return book(
+            slug,
+            terms,
+            opened,
+            spec.underlying,
+            spec.currency,
+            end=spec.expiry,
+            observation_frequency=frequency,
+        )
+    except ValueError:
+        return None
 
 
 __all__ = [
     "BookingError",
     "book",
+    "cash_settled",
     "event_dates",
+    "exercise_date",
+    "curve_fixer",
     "for_exposure",
-    "from_hand_written",
+    "not_converted",
+    "struck_option",
+    "to_term_sheet",
     "label",
+    "last_exercise_date",
     "mark",
     "season",
 ]

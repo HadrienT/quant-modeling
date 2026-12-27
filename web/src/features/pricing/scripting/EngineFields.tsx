@@ -15,9 +15,11 @@ const INT = new Intl.NumberFormat("en");
 export function EngineFields({ s }: { s: ScriptingForm }) {
 	const paths = Number(s.nPaths.replace(/[\s,_]/g, ""));
 	const advanced = [
-		s.greeks === "none"
-			? "no greeks"
-			: `adjoint · ${s.greeks === "second" ? "2nd" : "1st"} order`,
+		!s.adjoint
+			? "prices only, no adjoint"
+			: s.greeks === "none"
+				? "no greeks"
+				: `adjoint · ${s.greeks === "second" ? "2nd" : "1st"} order`,
 		`fuzzy ${s.fuzzy ? "on" : "off"}`,
 	].join(" · ");
 	return (
@@ -56,6 +58,7 @@ export function EngineFields({ s }: { s: ScriptingForm }) {
 				</summary>
 				<div className="border-t border-control-border p-3">
 					<FuzzyFields
+						adjoint={s.adjoint}
 						greeks={s.greeks}
 						onGreeks={s.setGreeks}
 						fuzzy={s.fuzzy}

@@ -1,0 +1,55 @@
+frtb_eba_2025.json is not covered by the MIT licence of this repository.
+
+"rows", the published figures:
+  © EBA, reproduced under its legal notice, reformatted.
+  Report EBA/REP/2026/14, results from the 2025 market risk benchmarking
+  exercise, alternative standardised approach:
+  https://eba.europa.eu/sites/default/files/2026-06/15f27c99-5c42-429b-bbac-d64cce671672/EBA%20Report%20results%20from%20the%202025%20Market%20Risk%20Benchmarking%20Exercise%20-%20ASA.pdf
+  Legal notice: https://www.eba.europa.eu/find-out-about-us/legal-notice
+  ("Reproduction of all EBA material on this site is authorised, provided the
+  source is acknowledged, save where otherwise stated.")
+
+"instruments", the portfolios:
+  Annex X of the benchmarking standards, 2026 version, as published by the EBA:
+  https://www.eba.europa.eu/sites/default/files/2025-08/8463e62a-c2aa-496d-915d-968c2d6fe5f3/Annex%205_ITS_2026_rep_Annex%2010.xlsx
+  A legislative text (Implementing Regulation (EU) 2016/2070 as amended), which
+  the EBA's copyright does not extend to. Reuse follows the EUR-Lex legal
+  notice, under Commission Decision 2011/833/EU, with the source acknowledged:
+  © European Union, https://eur-lex.europa.eu/content/legal-notice/legal-notice.html
+
+What was changed: tables turned into JSON, the annex's labels mapped to the
+arguments of quantmodeling.frtb_sbm_capital. No figure was altered.
+Neither the EBA nor the European Union endorses this repository.
+
+frtb_eba_trades_2025.json is not covered by the MIT licence either.
+
+"present_value", "initial_value":
+  © EBA, reproduced under its legal notice (above), reformatted.
+  Results from the 2025 market risk benchmarking exercise, internal models:
+  https://www.eba.europa.eu/sites/default/files/2026-06/5430e673-4f48-4852-9018-31c1fc38118f/EBA%20Report%20results%20from%20the%202025%20Market%20Risk%20Benchmarking%20Exercise%20-%20IMA.pdf
+"sensitivities", "sbm":
+  © EBA, likewise, from the report on the alternative standardised approach.
+"observed", "overnight", "reset", market data of the day, each reproduced with
+its source as its terms ask:
+  euro reference rates and AAA government curve: European Central Bank;
+  Treasury par yield curve rates: U.S. Department of the Treasury (work of the
+  U.S. government);
+  SOFR: Federal Reserve Bank of New York, under its terms of use;
+  gilt par yields: Bank of England, Open Government Licence v3.0. SONIA data
+  licensed under the Open Government Licence v3.0 and copyright the Governor
+  and Company of the Bank of England;
+  TONA: Bank of Japan; government bond yields: Ministry of Finance Japan.
+No closing price of a share and no average of DTCC trades is in this
+repository: the tests that need them read a file ignored by git.
+The trades of tests/frtb_eba_trades.py are those of Annex V of the benchmarking
+standards for 2025, Annex II of Commission Implementing Regulation (EU) 2025/379
+of 26 February 2025 (OJ L, 2025/379), © European Union (terms above):
+  http://data.europa.eu/eli/reg_impl/2025/379/oj
+
+frtb_eba_default_risk_2025.json is not covered by the MIT licence either.
+
+"present_value":
+  © EBA, from the report on internal models (above).
+"default_risk", "residual_risk" and the numbers of banks:
+  © EBA, from the report on the alternative standardised approach (above),
+  Tables 3 and 4, reformatted.

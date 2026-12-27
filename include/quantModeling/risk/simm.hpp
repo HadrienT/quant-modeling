@@ -2,9 +2,11 @@
 #define QM_RISK_SIMM_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/risk/simm_parameters.hpp"
 
 #include <array>
 #include <cstddef>
+#include <string>
 
 namespace quantModeling::simm
 {
@@ -16,11 +18,10 @@ namespace quantModeling::simm
      *        netting set of swaps and swaptions in one currency needs
      *        (blueprint/wp/23-xva.md §5.3, lot X5b).
      *
-     * Every parameter below is that of the ISDA SIMM Methodology,
-     * **version 2.8+2512** (calibrated to December 2025, effective 11 July
-     * 2026), read from the public document; the paragraph is given with
-     * each. ISDA recalibrates them every year: a new version is a change of
-     * these tables, not of the code.
+     * The parameters are data, one set per version of the methodology
+     * (risk/simm_parameters.hpp): a margin names the version it is computed
+     * under, `simm::default_version` otherwise. A new version is a new data
+     * file, not a change of this code.
      *
      * The margin is built from sensitivities, not from a simulation:
      *
@@ -33,65 +34,13 @@ namespace quantModeling::simm
      * ρ the correlation between vertices, CR a concentration factor that is
      * 1 below a threshold.
      *
-     * Covered: one currency, one sub-curve (the overnight curve). Not
-     * covered: several currencies or sub-curves (§7c, §7d), inflation and
-     * cross-currency basis, the other risk classes and the aggregation
-     * across them (§6). Using SIMM commercially takes a licence from ISDA.
+     * Covered here: one currency, one sub-curve (the overnight curve), which
+     * is what a kernel computes on every path. The whole methodology --
+     * several currencies and sub-curves, inflation, cross-currency basis, the
+     * other risk classes, the product classes -- is in
+     * risk/simm_portfolio.hpp, which gives the same figure on such a book.
+     * Using SIMM commercially takes a licence from ISDA.
      */
-
-    /// The vertices of the yield curve (§14): 2w, 1m, 3m, 6m, 1y, 2y, 3y,
-    /// 5y, 10y, 15y, 20y, 30y.
-    inline constexpr std::size_t vertices = 12;
-    /// In years, with the document's convention for curvature (§11a): 12m is
-    /// 365 days, 1m is 365/12 days, two weeks 14 days.
-    inline constexpr std::array<Time, vertices> vertex_years = {
-        14.0 / 365.0, 1.0 / 12.0, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 15.0, 20.0, 30.0};
-
-    /// Correlations between vertices (§36).
-    inline constexpr std::array<std::array<Real, vertices>, vertices> correlation = {{
-        {1.00, 0.74, 0.65, 0.54, 0.40, 0.29, 0.25, 0.22, 0.17, 0.16, 0.14, 0.14},
-        {0.74, 1.00, 0.85, 0.72, 0.50, 0.36, 0.30, 0.25, 0.20, 0.16, 0.14, 0.14},
-        {0.65, 0.85, 1.00, 0.90, 0.69, 0.53, 0.46, 0.40, 0.34, 0.27, 0.25, 0.25},
-        {0.54, 0.72, 0.90, 1.00, 0.86, 0.73, 0.65, 0.58, 0.52, 0.47, 0.44, 0.42},
-        {0.40, 0.50, 0.69, 0.86, 1.00, 0.94, 0.87, 0.81, 0.73, 0.69, 0.64, 0.63},
-        {0.29, 0.36, 0.53, 0.73, 0.94, 1.00, 0.97, 0.92, 0.86, 0.82, 0.77, 0.76},
-        {0.25, 0.30, 0.46, 0.65, 0.87, 0.97, 1.00, 0.97, 0.91, 0.87, 0.82, 0.81},
-        {0.22, 0.25, 0.40, 0.58, 0.81, 0.92, 0.97, 1.00, 0.96, 0.93, 0.89, 0.88},
-        {0.17, 0.20, 0.34, 0.52, 0.73, 0.86, 0.91, 0.96, 1.00, 0.98, 0.95, 0.95},
-        {0.16, 0.16, 0.27, 0.47, 0.69, 0.82, 0.87, 0.93, 0.98, 1.00, 0.98, 0.97},
-        {0.14, 0.14, 0.25, 0.44, 0.64, 0.77, 0.82, 0.89, 0.95, 0.98, 1.00, 0.98},
-        {0.14, 0.14, 0.25, 0.42, 0.63, 0.76, 0.81, 0.88, 0.95, 0.97, 0.98, 1.00},
-    }};
-
-    /// VRW, the vega risk weight of the interest rate risk class (§35).
-    inline constexpr Real vega_risk_weight = 0.20;
-    /// HVR, the historical volatility ratio of the class (§34): the
-    /// curvature margin is divided by its square (§11).
-    inline constexpr Real historical_volatility_ratio = 0.74;
-
-    /// What depends on the currency: its risk weights (§33) and its
-    /// concentration thresholds (§74, §81).
-    struct CurrencyParameters
-    {
-        /// RW_k, per vertex: the move of the yield, in basis points, the
-        /// margin covers.
-        std::array<Real, vertices> risk_weight;
-        /// T_b: net PV01 (currency per basis point) above which the delta
-        /// is scaled up. The document gives it in USD millions per bp.
-        Real delta_concentration_threshold;
-        /// VT_b: net vega exposure (currency) above which the vega is
-        /// scaled up.
-        Real vega_concentration_threshold;
-    };
-
-    /// USD, EUR, GBP (Table 1; "regular volatility, well-traded").
-    CurrencyParameters regular_well_traded();
-    /// AUD, CAD, CHF, DKK, HKD, KRW, NOK, NZD, SEK, SGD, TWD (Table 1).
-    CurrencyParameters regular_less_traded();
-    /// JPY (Table 2).
-    CurrencyParameters low_volatility();
-    /// Every other currency (Table 3).
-    CurrencyParameters high_volatility();
 
     /// The sensitivities of a netting set to one currency's curve, by vertex.
     struct Sensitivities
@@ -102,7 +51,7 @@ namespace quantModeling::simm
         /// Σ σ ∂V/∂σ over the options expiring at the vertex (§10c): vega
         /// times the implied at-the-money volatility it is taken to.
         std::array<Real, vertices> vega{};
-        /// Σ SF(expiry) σ ∂V/∂σ (§11a).
+        /// SF(t_k) times the vega above, t_k the vertex (§11a).
         std::array<Real, vertices> curvature{};
 
         /**
@@ -115,7 +64,8 @@ namespace quantModeling::simm
         void add_delta(Time years, Real pv01);
 
         /// Adds an option's vega exposure σ ∂V/∂σ at its expiry, with the
-        /// curvature that goes with it, interpolated like a delta.
+        /// curvature that goes with it: spread like a delta, then scaled by
+        /// SF at each vertex (#825).
         void add_vega(Time expiry_years, Real vega_times_vol);
     };
 
@@ -127,13 +77,57 @@ namespace quantModeling::simm
         Real total() const { return delta + vega + curvature; }
     };
 
+    /**
+     * @brief The margins of one netting set seen from both sides (#824).
+     *
+     * The sensitivities are ours. As they stand they give the margin we
+     * **receive**, which covers what the netting set would gain in value
+     * before a defaulted counterparty is closed out; the margin we **post**
+     * covers the counterparty's gain, so it is the SIMM of the opposite
+     * sensitivities -- its own calculation. Delta and vega are even in the
+     * sensitivities; curvature is not: long options (Σ CVR > 0) are received
+     * on more than they are posted on. Without options the two are equal.
+     */
+    struct TwoSidedMargin
+    {
+        Margin received;
+        Margin posted;
+    };
+
     /// SF(t) = 0.5 min(1, 14 days / t), the link between vega and gamma of
     /// a vanilla option (§11a); t in years of 365 days.
     Real scaling_function(Time expiry_years);
 
+    /// The parameters of one currency as plain arrays, for the formulas of
+    /// risk/simm_math.hpp: built once, read by the host and by a kernel.
+    struct MarginTable
+    {
+        Time vertex_years[vertices];
+        /// SF at each vertex, the standard expiry of the vega put there.
+        Real vertex_scale[vertices];
+        Real correlation[vertices][vertices];
+        Real risk_weight[vertices];
+        Real delta_concentration_threshold;
+        Real vega_concentration_threshold;
+        Real vega_risk_weight;
+        /// Φ⁻¹(99.5 %)² - 1 (§11), and HVR².
+        Real lambda_scale;
+        Real squared_volatility_ratio;
+    };
+
+    /// @throws InvalidInput on an unknown version.
+    MarginTable margin_table(CurrencyGroup group = CurrencyGroup::RegularWellTraded,
+                             const std::string &version = default_version);
+
+    /// The margin received on these sensitivities (TwoSidedMargin).
     /// @throws InvalidInput on a non-finite sensitivity.
+    Margin interest_rate_margin(const Sensitivities &s, const MarginTable &table);
+    /// The margins received and posted, from one set of sensitivities.
+    /// @throws InvalidInput on a non-finite sensitivity.
+    TwoSidedMargin two_sided_interest_rate_margin(const Sensitivities &s, const MarginTable &table);
+    /// Under the default version.
     Margin interest_rate_margin(const Sensitivities &s,
-                                const CurrencyParameters &currency = regular_well_traded());
+                                CurrencyGroup group = CurrencyGroup::RegularWellTraded);
 
 } // namespace quantModeling::simm
 

@@ -1,4 +1,5 @@
 import { Field } from "@/shared/ui";
+import { maxTtm } from "./distribution";
 import type { UseSimulation } from "./useSimulation";
 
 /** Manual parameter fields (model-specific + shared) — split out of
@@ -141,6 +142,7 @@ export function ParamsForm(sim: UseSimulation) {
 			<Field
 				label="Maturity (years)"
 				inputMode="decimal"
+				hint={`At most ${maxTtm(model)} years`}
 				value={ttm}
 				onChange={(e) => setTtm(e.target.value)}
 			/>

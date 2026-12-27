@@ -22,7 +22,11 @@ export { Field } from "./field";
 export { Toaster, toast } from "./toast";
 export { copyText } from "./clipboard";
 export * from "./density";
-export { ComputeBreakdown, type ComputeTimings } from "./compute-breakdown";
+export {
+	ComputeBreakdown,
+	type ComputeTimings,
+	type KernelReport,
+} from "./compute-breakdown";
 export { Disclaimer } from "./disclaimer";
 export { Segmented } from "./segmented";
 export { EnginePanel, ToggleChip } from "./engine-panel";

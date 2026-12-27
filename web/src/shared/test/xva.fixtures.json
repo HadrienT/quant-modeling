@@ -576,6 +576,8 @@
 		"device": "cpu",
 		"gpus": 0,
 		"device_reason": "The CPU was requested.",
+		"evaluation": "cube",
+		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: the CPU was requested.",
 		"compute_ms": 518.644,
 		"warnings": [
 			"Counterparty and own credit curves are rating proxies built from bond spreads (ICE BofA indices), not CDS quotes of a name.",
@@ -628,7 +630,7 @@
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the survival probability averaged over the scenarios is still the market's. The parameter moves default probability between scenarios; it does not create any.",
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
 					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
@@ -652,7 +654,7 @@
 					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 \u00d7 (replacement cost + multiplier \u00d7 add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
 					"The probability of default of that formula is a historical frequency: the share of the issuers of the counterparty's rating category that defaulted within a year, averaged over the years on record (S&P's corporate ratings, as the agency reports them to ESMA). It is not the probability the credit spread implies, which the CVA uses: a spread also pays for bearing the risk, and implies several times more defaults than have been observed. A probability of default can be entered instead.",
 					"The other way to the exposure at default is the internal models method (CRE53): 1.4 \u00d7 the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
-					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). An option keeps today's moneyness in its supervisory delta, and after its last exercise date it is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
+					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price \u2014 the forward swap rate under a swaption, the spot under an equity option \u2014 with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
 				]
 			},
 			{
@@ -1616,6 +1618,7 @@
 		},
 		"initial_margin": {
 			"today": 145780.0,
+			"posted_today": 122361.4,
 			"times": [
 				0.0176923, 0.0192308, 0.0369231, 0.0384615, 0.0576923, 0.0769231,
 				0.0833333, 0.166667, 0.25, 0.333333, 0.416667, 0.5, 0.583333, 0.666667,
@@ -1637,6 +1640,18 @@
 				56426.7, 31024.8, 31657.5, 31466.5, 30973.4, 16879.7, 16952.4, 16283.9,
 				15770.9, 308.026, 220.25, 150.44, 25.9618
 			],
+			"expected_posted": [
+				122115.0, 122115.0, 122097.0, 122128.0, 121788.0, 121385.0, 121404.0,
+				120279.0, 120060.0, 120217.0, 120500.0, 120665.0, 120843.0, 121423.0,
+				122564.0, 123503.0, 124968.0, 126674.0, 154121.0, 153376.0, 152941.0,
+				152174.0, 150564.0, 149901.0, 148652.0, 147033.0, 145407.0, 144330.0,
+				143045.0, 141692.0, 119758.0, 119787.0, 119449.0, 118753.0, 98634.2,
+				100017.0, 101013.0, 101442.0, 88435.0, 90426.4, 92087.7, 93807.9,
+				85203.7, 87558.8, 90040.2, 92835.0, 99827.1, 101828.0, 101955.0,
+				101273.0, 79456.2, 81148.4, 81141.4, 80456.4, 56888.6, 57993.3, 57407.5,
+				56426.7, 31024.8, 31657.5, 31466.5, 30973.4, 16879.7, 16952.4, 16283.9,
+				15770.9, 308.026, 220.25, 150.44, 25.9618
+			],
 			"requested": "auto",
 			"model": "simm",
 			"reason": "Every trade is a swap or a European swaption, whose sensitivities are known in closed form in each scenario: the margin is ISDA SIMM itself, the rule the industry uses, rather than a model of it.",
@@ -1644,7 +1659,10 @@
 				"delta": 82048.7,
 				"vega": 40312.7,
 				"curvature": 23418.4,
-				"total": 145780.0
+				"total": 145780.0,
+				"curvature_posted": 0,
+				"total_posted": 122361.4,
+				"version": "2.8+2512"
 			}
 		},
 		"capital": {
@@ -1819,6 +1837,8 @@
 		"device": "cpu",
 		"gpus": 0,
 		"device_reason": "The CPU was requested.",
+		"evaluation": "cube",
+		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: the CPU was requested.",
 		"compute_ms": 1411.53,
 		"warnings": [
 			"Counterparty and own credit curves are rating proxies built from bond spreads (ICE BofA indices), not CDS quotes of a name.",
@@ -1871,7 +1891,7 @@
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the survival probability averaged over the scenarios is still the market's. The parameter moves default probability between scenarios; it does not create any.",
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
 					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
@@ -1895,7 +1915,7 @@
 					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 \u00d7 (replacement cost + multiplier \u00d7 add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
 					"The probability of default of that formula is a historical frequency: the share of the issuers of the counterparty's rating category that defaulted within a year, averaged over the years on record (S&P's corporate ratings, as the agency reports them to ESMA). It is not the probability the credit spread implies, which the CVA uses: a spread also pays for bearing the risk, and implies several times more defaults than have been observed. A probability of default can be entered instead.",
 					"The other way to the exposure at default is the internal models method (CRE53): 1.4 \u00d7 the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
-					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). An option keeps today's moneyness in its supervisory delta, and after its last exercise date it is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
+					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price \u2014 the forward swap rate under a swaption, the spot under an equity option \u2014 with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
 				]
 			},
 			{
@@ -2452,6 +2472,8 @@
 		"device": "cpu",
 		"gpus": 0,
 		"device_reason": "On the CPU: the two-currency exposure engine runs on the CPU.",
+		"evaluation": "cube",
+		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: a second currency or a share is simulated on the CPU.",
 		"compute_ms": 1016.23,
 		"warnings": [
 			"The three correlations \u2014 between dollar and euro rates, and of each with the exchange rate \u2014 are historical estimates on weekly changes: no freely published price implies them.",
@@ -2505,7 +2527,7 @@
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the survival probability averaged over the scenarios is still the market's. The parameter moves default probability between scenarios; it does not create any.",
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
 					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
@@ -2529,7 +2551,7 @@
 					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 \u00d7 (replacement cost + multiplier \u00d7 add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
 					"The probability of default of that formula is a historical frequency: the share of the issuers of the counterparty's rating category that defaulted within a year, averaged over the years on record (S&P's corporate ratings, as the agency reports them to ESMA). It is not the probability the credit spread implies, which the CVA uses: a spread also pays for bearing the risk, and implies several times more defaults than have been observed. A probability of default can be entered instead.",
 					"The other way to the exposure at default is the internal models method (CRE53): 1.4 \u00d7 the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
-					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). An option keeps today's moneyness in its supervisory delta, and after its last exercise date it is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
+					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price \u2014 the forward swap rate under a swaption, the spot under an equity option \u2014 with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
 				]
 			},
 			{

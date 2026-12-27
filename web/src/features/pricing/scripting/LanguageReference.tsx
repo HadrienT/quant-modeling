@@ -38,6 +38,10 @@ const ROWS: Array<{ term: string; body: string }> = [
 		term: "df(date)",
 		body: "discount factor from the current event date to a later date.",
 	},
+	{
+		term: "vol()",
+		body: "the model's instantaneous volatility of spot() at the event: what exercise() should also see under a stochastic volatility.",
+	},
 ];
 
 export function LanguageReference() {
@@ -55,8 +59,9 @@ export function LanguageReference() {
 				))}
 			</dl>
 			<p className="text-2xs text-ink-muted">
-				Every event must fall strictly after the valuation date: this page has
-				no field for past fixings.
+				An event on the valuation date is fixed on today&apos;s spot: a level
+				struck there is known today. Every other event must fall after it: this
+				page has no field for past fixings.
 			</p>
 		</div>
 	);

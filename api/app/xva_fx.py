@@ -26,7 +26,14 @@ from typing import Dict, List, Tuple
 import pandas as pd
 import quantmodeling as qm
 
-from . import db, fx, fx_option_market, rates_derivatives, swaption_market
+from . import (
+    cancellation,
+    db,
+    fx,
+    fx_option_market,
+    rates_derivatives,
+    swaption_market,
+)
 
 DOMESTIC = "USD"
 FOREIGN = "EUR"
@@ -61,6 +68,12 @@ class ForeignRates:
     rmse_bp: float
     vol_points: int
     swaption_trades: int
+    #: What the curve and the model were built from: the par swap rates
+    #: (tenor, rate), the swaption vols (expiry, tenor, normal vol), and the
+    #: number of trades behind each vol, in the same order.
+    quotes: List[Tuple[float, float]]
+    vols: List[Tuple[float, float, float]]
+    vol_trades: List[int]
 
 
 @dataclass(frozen=True)
@@ -154,7 +167,7 @@ def _foreign_rates(as_of: date) -> ForeignRates:
     curve = qm.bootstrap_ois_curve([], quotes)
     t, d = list(curve["times"]), list(curve["discount_factors"])
     vols = [(p.expiry, float(p.tenor), p.normal_vol) for p in grid.points]
-    hw = qm.calibrate_hull_white(t, d, t, d, vols, 1, 1, None)
+    hw = cancellation.stoppable(qm.calibrate_hull_white, t, d, t, d, vols, 1, 1, None)
     return ForeignRates(
         as_of,
         f"{CURVE_LABEL}, from the swaps and swaptions traded and published by DTCC: "
@@ -167,13 +180,24 @@ def _foreign_rates(as_of: date) -> ForeignRates:
         hw["rmse_bp"],
         len(vols),
         grid.trades_used,
+        quotes,
+        vols,
+        [p.trades for p in grid.points],
     )
 
 
-def _weekly(series: pd.Series) -> pd.Series:
+def _weekly(series: pd.Series, as_of: date) -> pd.Series:
+    """The last observation of each week ending Friday, on observations up to
+    `as_of` only. The week holding `as_of` is labelled `as_of` rather than
+    its Friday (#715): resample's label is the bin's end, a date the data
+    never reached, which made a window read as ending after the as-of date."""
     s = series.sort_index()
     s.index = pd.to_datetime(s.index)
-    return s.resample("W-FRI").last().dropna()
+    cutoff = pd.Timestamp(as_of)
+    s = s[s.index <= cutoff]
+    weekly = s.resample("W-FRI").last().dropna()
+    weekly.index = weekly.index.map(lambda d: min(d, cutoff))
+    return weekly
 
 
 def _correlation(a: pd.Series, b: pd.Series) -> Estimate:
@@ -209,9 +233,11 @@ def _correlations(as_of: date) -> Tuple[Estimate, Estimate, Estimate, date, date
         )
     eur = pd.Series([v for _, v in eur_rows], index=[d for d, _ in eur_rows])
     # Rates move by differences, the exchange rate by log returns.
-    d_usd = _weekly(usd[usd.index <= pd.Timestamp(as_of)]).diff().dropna()
-    d_eur = _weekly(eur).diff().dropna()
-    d_fx = _weekly(spot).map(math.log).diff().dropna()
+    # Every series is cut at as_of (#715: the EUR rate and the exchange rate
+    # were not, so a past as_of read the weeks after it).
+    d_usd = _weekly(usd, as_of).diff().dropna()
+    d_eur = _weekly(eur, as_of).diff().dropna()
+    d_fx = _weekly(spot, as_of).map(math.log).diff().dropna()
     rates_together = _correlation(d_usd, d_eur)
     common = pd.concat([d_usd, d_eur, d_fx], axis=1, join="inner").dropna()
     return (

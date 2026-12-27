@@ -29,6 +29,35 @@ namespace quantModeling
 
     /// 1 - noncentral_chi2_cdf, summed from Q directly.
     Real noncentral_chi2_ccdf(Real x, Real k, Real lambda);
+
+    /// Density of the same non-central chi-square at x > 0.
+    Real noncentral_chi2_pdf(Real x, Real k, Real lambda);
+
+    /// Quantile of the same non-central chi-square at the standard normal
+    /// quantile z, that is at p = Phi(z): the x with CDF(x) = Phi(z), solved
+    /// on the CDF below the median and on the complementary CDF above it, so
+    /// that both tails keep their relative precision (#517). Newton from
+    /// Patnaik's scaled chi-square with Wilson-Hilferty, kept in a bracket
+    /// and falling back on bisection.
+    Real noncentral_chi2_quantile_from_normal(Real z, Real k, Real lambda);
+
+    /// ln I_nu(x) - x, the modified Bessel function of the first kind,
+    /// exponentially scaled, for nu > -1 and x > 0 (#605: the CIR conditional
+    /// discount takes it at arguments of several thousand). Hankel's
+    /// large-argument expansion (Abramowitz & Stegun 9.7.1) where its terms
+    /// fall fast, x >= 4 nu^2 + 50; else the power series
+    /// sum_k (x/2)^(nu + 2k) / (k! Gamma(nu + k + 1)), summed from its largest
+    /// term outwards in the log domain, so that neither overflows.
+    Real log_bessel_i_scaled(Real nu, Real x);
+
+    /// ln I_nu(x e^l) - ln I_nu(x) for nu > -1, x > 0, with l = ln of the
+    /// arguments' ratio given exactly by the caller (#605). Where |l| is small
+    /// the two logarithms, each of order x, cancel to a difference of order
+    /// x l: it is taken without forming them, as
+    /// nu l + 2 k0 l + log1p(E_c[expm1(2 (k - k0) l)]) over the series' terms c_k
+    /// at x (the gamma functions cancel), or the Hankel sums' ratio, so that
+    /// it keeps its relative precision. Larger |l|: the plain difference.
+    Real log_bessel_i_ratio(Real nu, Real x, Real l);
 } // namespace quantModeling
 
 #endif

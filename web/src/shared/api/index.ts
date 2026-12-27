@@ -10,5 +10,6 @@ export * from "./credit";
 export * from "./xva";
 export * from "./rates";
 export * from "./backtest";
+export * from "./researchFamilies";
 export * from "./site";
 export type * from "./types";

@@ -1,0 +1,13 @@
+P3 rho_sr +0.5 rho_vr -0.5 error against the recorded MC, bp; C++ (12/24 mesh): [7.29, 14.88, 21.64]
+  uniform table   n   400:   +6.733   +14.268   +20.851
+  uniform table   n  1600:   +6.706   +14.245   +20.831
+  uniform table   n  6400:   +6.704   +14.243   +20.830
+  clustered table n   200, 2000 RK4 steps:   +6.710   +14.248   +20.834
+  clustered table n   200, 8000 RK4 steps:   +6.710   +14.248   +20.834
+  clustered table n   800, 2000 RK4 steps:   +6.704   +14.244   +20.830
+  clustered table n   800, 8000 RK4 steps:   +6.704   +14.244   +20.830
+  clustered table n   800, COS range L   10, N 1024:   +6.704   +14.244   +20.830
+  clustered table n   800, COS range L   14, N 1024:   +7.197   +14.792   +21.513
+  clustered table n   800, COS range L   20, N 1024:   +7.245   +14.846   +21.581
+  clustered table n   800, COS range L   28, N 2048:   +7.247   +14.848   +21.583
+  clustered table n   800, COS range L   40, N 2048:   +7.247   +14.848   +21.583

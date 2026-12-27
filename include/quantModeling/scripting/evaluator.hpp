@@ -1,6 +1,7 @@
 #ifndef QM_SCRIPTING_EVALUATOR_HPP
 #define QM_SCRIPTING_EVALUATOR_HPP
 
+#include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/last_step_black.hpp"
@@ -61,17 +62,46 @@ namespace quantModeling::scripting
         /// NodePays's accumulation into payoff_ without disturbing the stack
         /// discipline (the amount is still popped, just discarded).
         void set_suppress_payoff(bool suppress) { suppress_payoff_ = suppress; }
+        /// The replay of fixings already taken (WP 36): a step quantity on a
+        /// past date is read off its fixing, not off a model. A knock-out
+        /// keeps the path (1) or kills it (0) as its threshold does; a
+        /// last-step payoff is the payoff at the fixing. A survival between
+        /// two past fixings stays refused: the path between them is not known.
+        void set_historical(bool historical) { historical_ = historical; }
         /// What the suppressed `pays` added up to since initialize(): the
         /// cash flows of the historical events (deflated by their sample's
         /// numeraire, 1 in the replay: undiscounted).
         const T &suppressed_payoff() const { return suppressed_; }
 
-        /// One exercise() / call() the path reached before exercising: the
-        /// event and the regressors there (LSMC pilot, see ExerciseMode).
-        struct ExerciseObservation
+        /// The exercise() / call() a path reached before exercising: their
+        /// events and, row after row, their regressors (LSMC pilot, see
+        /// ExerciseMode). Flat, so a pilot path that reuses the log
+        /// allocates nothing once it has grown (#716).
+        struct ExerciseLog
         {
-            std::size_t event;
+            std::vector<std::size_t> events;
+            /// Row k is regressors[k * width, (k + 1) * width).
             std::vector<double> regressors;
+            std::size_t width = 0;
+
+            std::size_t size() const { return events.size(); }
+            bool empty() const { return events.empty(); }
+            const double *row(std::size_t k) const { return regressors.data() + k * width; }
+            void clear()
+            {
+                events.clear();
+                regressors.clear();
+                width = 0;
+            }
+            void add(std::size_t event, const double *r, std::size_t n)
+            {
+                if (events.empty())
+                    width = n;
+                else if (n != width)
+                    throw InvalidInput("exercise(): the number of regressors changed between two dates");
+                events.push_back(event);
+                regressors.insert(regressors.end(), r, r + n);
+            }
         };
 
         /// How exercise() / call() decides (blueprint/wp/16-scripting.md §14):
@@ -99,7 +129,7 @@ namespace quantModeling::scripting
             policy_ = policy;
         }
         /// Where the observations of the next path go (nullptr: nowhere).
-        void record_exercises(std::vector<ExerciseObservation> *out) { observations_ = out; }
+        void record_exercises(ExerciseLog *out) { observations_ = out; }
 
         /// The variables and the payoff so far: what a path's run carries
         /// from one event to the next (the LSMC pilot restarts branches here).
@@ -109,6 +139,8 @@ namespace quantModeling::scripting
             T payoff;
         };
         State state() const { return {variables_, payoff_}; }
+        /// Whether the right was exercised on the path run so far.
+        bool exercised() const { return exercised_; }
         /// Resume from `s`, at an event boundary, with the right unexercised.
         void restore(const State &s)
         {
@@ -182,6 +214,13 @@ namespace quantModeling::scripting
                                    "run, and the model must fill forwards");
             push(forwards[n.slot]);
         }
+        void visit(const NodeVol &) override
+        {
+            const T &vol = (*scenario_)[event_index_].inst_vol;
+            if (!(to_double(vol) >= 0.0)) // NaN: Sample::allocate's mark
+                throw InvalidInput("vol(): the model gives no instantaneous volatility");
+            push(vol);
+        }
         void visit(const NodeYf &n) override
         {
             if (!n.resolved)
@@ -191,6 +230,11 @@ namespace quantModeling::scripting
         }
         void visit(const NodeStepQuantity &n) override
         {
+            if (historical_)
+            {
+                on_fixing(n);
+                return;
+            }
             const std::vector<T> &survivals = (*scenario_)[event_index_].monitored;
             if (n.computed_strike()) // the step's forward and variance, the script's strike (issue #363)
             {
@@ -412,23 +456,35 @@ namespace quantModeling::scripting
         /// after that, every exercise() on the path is false.
         bool exercise(const NodeExercise &n)
         {
-            std::vector<double> regressors;
+            // The regressors go to a buffer the evaluator keeps, so a call
+            // allocates nothing once it has grown (#716). The arguments are
+            // evaluated onto the value stack first and read off it after,
+            // the same values in the same order: an argument's evaluation
+            // never sees the buffer half filled.
+            std::vector<double> &regressors = regressors_;
             if (n.arguments.empty())
+            {
+                regressors.clear();
                 for (const T &s : (*scenario_)[event_index_].spots)
                     regressors.push_back(static_cast<double>(s));
+            }
             else
+            {
                 for (const ExprTree &arg : n.arguments)
-                {
                     arg->accept(*this);
-                    regressors.push_back(static_cast<double>(pop()));
-                }
+                const std::size_t k = n.arguments.size();
+                regressors.clear();
+                for (std::size_t i = stack_.size() - k; i < stack_.size(); ++i)
+                    regressors.push_back(static_cast<double>(stack_[i]));
+                stack_.erase(stack_.end() - static_cast<std::ptrdiff_t>(k), stack_.end());
+            }
             if (last_exercise_event_ == event_index_)
                 throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
             last_exercise_event_ = event_index_;
             if (exercised_)
                 return false;
             if (observations_)
-                observations_->push_back({event_index_, regressors});
+                observations_->add(event_index_, regressors.data(), regressors.size());
             bool now = false;
             switch (exercise_mode_)
             {
@@ -491,12 +547,49 @@ namespace quantModeling::scripting
         std::vector<double> baseline_;
         bool has_baseline_ = false;
         bool suppress_payoff_ = false;
+        bool historical_ = false;
         T suppressed_ = T(0);
+
+        /// A step quantity of a historical event, on its fixing (set_historical).
+        void on_fixing(const NodeStepQuantity &n)
+        {
+            const std::vector<T> &spots = (*scenario_)[event_index_].spots;
+            if (n.asset >= spots.size())
+                throw InvalidInput(std::string(n.function()) + "(): no fixing of underlying " +
+                                   std::to_string(n.asset));
+            const T s = spots[n.asset];
+            T level = T(n.level);
+            if (!n.arguments.empty())
+            {
+                n.arguments[0]->accept(*this);
+                level = pop();
+            }
+            switch (n.kind)
+            {
+                case StepQuantity::KnockOut: // knocked out at or beyond the level
+                    push((n.above ? s >= level : s <= level) ? T(0) : T(1));
+                    return;
+                case StepQuantity::LastStepCall:
+                    push(s > level ? T(s - level) : T(0));
+                    return;
+                case StepQuantity::LastStepPut:
+                    push(level > s ? T(level - s) : T(0));
+                    return;
+                case StepQuantity::LastStepDigital:
+                    push(s > level ? T(1) : T(0));
+                    return;
+                default:
+                    throw InvalidInput(std::string(n.function()) +
+                                       "() on a past date: the path between past fixings is not known; script the "
+                                       "barrier on the fixings instead");
+            }
+        }
 
         ExerciseMode exercise_mode_ = ExerciseMode::Refuse;
         std::size_t exercise_event_ = 0;
         const ExercisePolicy *policy_ = nullptr;
-        std::vector<ExerciseObservation> *observations_ = nullptr;
+        ExerciseLog *observations_ = nullptr;
+        std::vector<double> regressors_; ///< exercise()'s buffer (#716)
         bool exercised_ = false;
         std::size_t last_exercise_event_ = static_cast<std::size_t>(-1);
     };

@@ -58,8 +58,8 @@ class AssetMarket:
     correlation_end: date
 
 
-def _correlation(ticker: str, as_of: date):
-    since = as_of - timedelta(days=365 * xva_fx.CORRELATION_YEARS)
+def _correlation(ticker: str, as_of: date, years: float = xva_fx.CORRELATION_YEARS):
+    since = as_of - timedelta(days=round(365 * years))
     rate = db.fred_series(xva_fx.USD_RATE_SERIES, since)
     closes = db.price_history(ticker, since)
     if rate.empty or not closes:
@@ -68,12 +68,10 @@ def _correlation(ticker: str, as_of: date):
             "estimate their correlation on"
         )
     share = pd.Series([float(c) for _, c in closes], index=[d for d, _ in closes])
-    share = share[[d <= as_of for d in share.index]]
-    # The rate moves by differences, the share by log returns.
-    d_rate = (
-        xva_fx._weekly(rate[rate.index <= pd.Timestamp(as_of)]).diff().dropna()
-    )  # noqa: SLF001
-    d_share = xva_fx._weekly(share).map(math.log).diff().dropna()  # noqa: SLF001
+    # The rate moves by differences, the share by log returns; both cut at
+    # as_of, the last week labelled by as_of, not its Friday (#715).
+    d_rate = xva_fx._weekly(rate, as_of).diff().dropna()  # noqa: SLF001
+    d_share = xva_fx._weekly(share, as_of).map(math.log).diff().dropna()  # noqa: SLF001
     try:
         estimate = xva_fx._correlation(d_rate, d_share)  # noqa: SLF001
     except xva_fx.TwoCurrencyUnavailable as exc:

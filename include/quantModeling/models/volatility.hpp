@@ -132,6 +132,51 @@ namespace quantModeling
             return std::max(sigma + vol_shift_, Real{1e-6});
         }
 
+        /**
+         * @brief value() as a linear combination of the nodes, for an
+         *        adjoint (the PDE's bucketed vega, issue #568): sigma =
+         *        sum_k w[k] sigma_loc[idx[k]] + vol_shift on the (at most)
+         *        eight nodes around (S, t), and d sigma / d S at fixed t.
+         *        Where the floor binds, the weights and the slope are 0.
+         */
+        Real value_weights(Real S, Real t, int idx[8], Real w[8], Real &dsigma_dS) const noexcept
+        {
+            mc::GridView<Real> g;
+            g.K = K_grid_.data();
+            g.nK = static_cast<int>(K_grid_.size());
+            g.T_grid = T_grid_.data();
+            g.nT = static_cast<int>(T_grid_.size());
+            g.v = sigma_loc_.data();
+            int ki[4], j0, j1;
+            Real wk[4], dwk[4];
+            g.strike_hermite(S, ki, wk, dwk);
+            t = std::clamp(t, T_grid_.front(), T_grid_.back());
+            mc::bracket(g.T_grid, g.nT, t, j0, j1);
+            const Real T0 = T_grid_[static_cast<std::size_t>(j0)];
+            const Real dT = T_grid_[static_cast<std::size_t>(j1)] - T0;
+            const Real wT = (dT > 1e-12) ? (t - T0) / dT : 0.0;
+            Real sigma = 0.0, slope = 0.0;
+            for (int k = 0; k < 4; ++k)
+            {
+                const Real node = (1.0 - wT) * g.at(ki[k], j0) + wT * g.at(ki[k], j1);
+                sigma = sigma + wk[k] * node;
+                slope += dwk[k] * node;
+                idx[2 * k] = ki[k] * g.nT + j0;
+                w[2 * k] = wk[k] * (1.0 - wT);
+                idx[2 * k + 1] = ki[k] * g.nT + j1;
+                w[2 * k + 1] = wk[k] * wT;
+            }
+            if (!(sigma + vol_shift_ > Real{1e-6}))
+            {
+                for (int k = 0; k < 8; ++k)
+                    w[k] = 0.0;
+                dsigma_dS = 0.0;
+                return Real{1e-6};
+            }
+            dsigma_dS = slope;
+            return sigma + vol_shift_;
+        }
+
         // ── Accessors ────────────────────────────────────────────────────────────
 
         const std::vector<Real> &K_grid() const noexcept { return K_grid_; }

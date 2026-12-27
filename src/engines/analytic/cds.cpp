@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/cds.hpp"
 
+#include "linear_legs.hpp"
 #include "quantModeling/models/credit/intensity.hpp"
 
 #include <algorithm>
@@ -13,33 +14,25 @@ namespace quantModeling
         {
             if (cds.payment_times.empty() || cds.payment_times.size() != cds.accruals.size())
                 throw InvalidInput("CDS: payment_times and accruals must match and be non-empty");
-            Time previous = 0.0;
+            if (!cds.period_ends.empty() && cds.period_ends.size() != cds.payment_times.size())
+                throw InvalidInput("CDS: period_ends must be empty or match payment_times");
+            if (!(cds.protection_start >= 0.0))
+                throw InvalidInput("CDS: protection_start must be >= 0 (the curves' origin)");
+            if (!(cds.accrual_start <= cds.protection_start))
+                throw InvalidInput("CDS: the first period cannot start after protection_start");
+            Time previous_payment = 0.0;
+            Time previous_end = cds.protection_start;
             for (std::size_t i = 0; i < cds.payment_times.size(); ++i)
             {
-                if (!(cds.payment_times[i] > previous))
+                if (!(cds.payment_times[i] > previous_payment))
                     throw InvalidInput("CDS: payment times must be > 0 and strictly increasing");
+                if (!(cds.period_end(i) > previous_end))
+                    throw InvalidInput("CDS: period ends must be strictly increasing and after protection_start");
                 if (!(cds.accruals[i] > 0.0))
                     throw InvalidInput("CDS: accruals must be > 0");
-                previous = cds.payment_times[i];
+                previous_payment = cds.payment_times[i];
+                previous_end = cds.period_end(i);
             }
-        }
-
-        /// (1 - e^{-kΔ}) / k, stable as k → 0.
-        Real survival_integral(Real k, Time delta)
-        {
-            const Real x = k * delta;
-            if (std::fabs(x) < 1e-6)
-                return delta * (1.0 - 0.5 * x + x * x / 6.0);
-            return -std::expm1(-x) / k;
-        }
-
-        /// (1 - e^{-kΔ}(1 + kΔ)) / k² = ∫_0^Δ s e^{-ks} ds, stable as k → 0.
-        Real first_moment_integral(Real k, Time delta)
-        {
-            const Real x = k * delta;
-            if (std::fabs(x) < 1e-4)
-                return delta * delta * (0.5 - x / 3.0 + x * x / 8.0);
-            return (1.0 - std::exp(-x) * (1.0 + x)) / (k * k);
         }
     } // namespace
 
@@ -87,43 +80,18 @@ namespace quantModeling
         std::sort(knots.begin(), knots.end());
         knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
 
+        const auto l = linear_legs::credit_legs<Real>(
+            cds, knots, [&](Time t)
+            { return discount.discount(t); },
+            [&](Time t)
+            { return credit.survival(t); },
+            [&](Time t)
+            { return credit.hazard(t); });
         CdsLegs legs;
-        Real protection = 0.0;
-        Time period_start = 0.0;
-        for (std::size_t i = 0; i < cds.payment_times.size(); ++i)
-        {
-            const Time period_end = cds.payment_times[i];
-            const Real accrual = cds.accruals[i];
-            legs.risky_annuity += accrual * discount.discount(period_end) * credit.survival(period_end);
-
-            // Default in (a, b] costs the premium accrued since period_start,
-            // accrual · (τ - period_start) / (period_end - period_start).
-            const Real accrual_rate = accrual / (period_end - period_start);
-            Time a = period_start;
-            auto next = std::upper_bound(knots.begin(), knots.end(), a);
-            while (a < period_end)
-            {
-                const Time b = (next != knots.end() && *next < period_end) ? *next++ : period_end;
-                const Time delta = b - a;
-                const Real survival_a = credit.survival(a);
-                // Right limit at a: DiscountCurve is flat before its first
-                // pillar (DF(0+) = DF(t_1), a deliberate convention), and the
-                // legs follow the curve's own rule rather than a second one.
-                const Real df_a = discount.discount(a > 0.0 ? a : std::nextafter(0.0, 1.0));
-                const Real lambda = credit.hazard(0.5 * (a + b));
-                const Real f = -std::log(discount.discount(b) / df_a) / delta;
-                const Real k = lambda + f;
-                const Real weight = survival_a * df_a * lambda;
-                const Real i0 = survival_integral(k, delta);
-                protection += weight * i0;
-                legs.accrued_on_default +=
-                    accrual_rate * weight * ((a - period_start) * i0 + first_moment_integral(k, delta));
-                a = b;
-            }
-            period_start = period_end;
-        }
-        legs.risky_annuity += legs.accrued_on_default;
-        legs.protection = (1.0 - recovery) * protection;
+        legs.accrued = l.accrued;
+        legs.accrued_on_default = l.accrued_on_default;
+        legs.risky_annuity = l.coupons + l.accrued_on_default;
+        legs.protection = (1.0 - recovery) * l.protection;
         return legs;
     }
 
@@ -131,6 +99,28 @@ namespace quantModeling
     {
         const Real buyer = legs.protection - cds.spread * legs.risky_annuity;
         return cds.notional * (cds.protection_buyer ? buyer : -buyer);
+    }
+
+    DatedCdsValue value_dated_cds(const DatedCds &cds, const DiscountCurve &discount,
+                                  const CreditCurve &credit, Real recovery, const DayCounter &curve_basis)
+    {
+        const CreditDefaultSwap axis = to_time_axis(cds, curve_basis);
+        DatedCdsValue out;
+        out.legs = cds_legs(axis, discount, credit, recovery);
+        out.risky_annuity = out.legs.risky_annuity;
+        const Real side = cds.protection_buyer ? 1.0 : -1.0;
+        const Real settlement_df = discount.discount(curve_basis.year_fraction(cds.trade_date, cds.cash_settlement));
+        const Real accrued = cds.accrued_fraction();
+        const Real buyer_full = out.legs.protection - cds.coupon * out.legs.risky_annuity;
+        const Real buyer_clean = buyer_full / settlement_df + cds.coupon * accrued;
+        out.full_value = side * cds.notional * buyer_full;
+        out.dirty = out.full_value / settlement_df;
+        out.accrued = cds.notional * cds.coupon * accrued;
+        out.clean = side * cds.notional * buyer_clean;
+        out.points_upfront = buyer_clean;
+        // buyer_clean(c) = protection / DF_s - c (annuity / DF_s - accrued).
+        out.par_spread = out.legs.protection / (out.legs.risky_annuity - accrued * settlement_df);
+        return out;
     }
 
     void CdsAnalyticEngine::visit(const CreditDefaultSwap &cds)

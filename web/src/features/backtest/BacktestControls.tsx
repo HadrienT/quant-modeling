@@ -128,7 +128,7 @@ export function BacktestControls({
 			</div>
 
 			<div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs text-ink-secondary">
-				<div className="flex items-center gap-2">
+				<div className="flex max-w-full min-w-0 items-center gap-2">
 					<span>Weights</span>
 					<Segmented
 						label="Allocation method"
@@ -137,7 +137,7 @@ export function BacktestControls({
 						onChange={(method) => set({ method })}
 					/>
 				</div>
-				<div className="flex items-center gap-2">
+				<div className="flex max-w-full min-w-0 items-center gap-2">
 					<span>Execution</span>
 					<Segmented
 						label="Execution timing"
@@ -149,7 +149,7 @@ export function BacktestControls({
 						onChange={(timing) => set({ timing })}
 					/>
 				</div>
-				<div className="flex items-center gap-2">
+				<div className="flex max-w-full min-w-0 items-center gap-2">
 					<span>Factors</span>
 					<Segmented
 						label="Factor model"

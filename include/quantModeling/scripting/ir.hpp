@@ -98,6 +98,7 @@ namespace quantModeling::scripting::ir
         Spot,  ///< spot a of the date
         Df,    ///< discount slot a of the date
         Fwd,   ///< forward slot a of the date (fwd(DATE)): spot(0) grown at the rate less the dividend
+        Vol,   ///< the date's instantaneous volatility of spot 0 (vol(), issue #691)
         Surv,  ///< survival slot a of the date
         Num,   ///< the date's numeraire
         // ── inputs, path level ──────────────────────────────────────────────
@@ -133,21 +134,39 @@ namespace quantModeling::scripting::ir
         Not,
         Select, ///< a != 0 ? b : c
         // ── fuzzy degrees ───────────────────────────────────────────────────
-        Up,   ///< clamp01((a + x) / (2 x)): the degree of a > 0, half-width x
-        Tent, ///< clamp01(1 - |a| / x): the degree of a = 0
+        Up,   ///< clamp01((a + b) / (2 b)): the degree of a > 0, half-width b
+        Tent, ///< clamp01(1 - |a| / b): the degree of a = 0, half-width b
         // ── the model's grid (local vol): parameters Theta[grid0 ...] ───────
+        // x is the asset whose grid (local vol on several assets, #644; 0
+        // for one), for GridVol, GridSlope, GridAccum, GridCurv and
+        // GridSlopeAccum.
         GridVol,   ///< the local vol at spot a and time b: bilinear, floored (mc::local_vol_bilinear)
         GridSlope, ///< its slope in the spot (0 outside the strikes and where the floor binds)
         GridAccum, ///< a statement: adjoint a of the vol at (spot b, time c), added to its four corners
+        /// the vol's second derivative in the spot at (spot a, time b): the
+        /// slope's own slope, in an adjoint block (the reverse rule of a
+        /// primal GridSlope, Milstein before the dates, #725) and in the
+        /// tangent of one (second order through the C¹ grid, §14.16)
+        GridCurv,
+        /// a statement: adjoint a of the vol's slope at (spot b, time c),
+        /// added to its eight nodes through their weights' slopes (a primal
+        /// GridSlope's reverse rule, #725). The GPU holds it until the vol's
+        /// GridAccum on the same cell writes both in one set of trail pairs.
+        GridSlopeAccum,
         // Second order through the grid (the tangent of an adjoint block;
         // host only): direction x's row of the Hessian, theta_adjoint_tangent.
-        GridCurv,          ///< the vol's second derivative in the spot at (spot a, time b)
+        GridThird,         ///< the vol's third derivative in the spot at (spot a, time b): GridCurv's tangent
         GridAccumDir,      ///< a statement: a times each node's weight at (spot b, time c), into direction x
         GridSlopeAccumDir, ///< a statement: a times each node's weight slope in the spot, into direction x
+        GridCurvAccumDir,  ///< a statement: a times each node's weight curvature in the spot, into direction x
         // ── the SLV leverage, on the same grid ─────────────────────────────
         GridLev,      ///< the leverage at spot a and time b (mc::leverage_staircase)
         GridLevSlope, ///< its slope in the spot
         GridLevAccum, ///< a statement: adjoint a of the leverage at (spot b, time c), added to its two corners
+        /// a statement: adjoint a of the leverage's slope at (spot b, time
+        /// c), added to its two corners (-a/dK, +a/dK): the step's leverage
+        /// reads the slope (mc::slv_step_leverage, #672)
+        GridLevSlopeAccum,
         // ── the forward curve's pillars (WP 32): parameters Theta[x + slot] ─
         /// b times pillar shift a (a slot index, -1 for none; x the first
         /// pillar's parameter): 0 at the shifts' value, read only for its
@@ -208,8 +227,9 @@ namespace quantModeling::scripting::ir
     /// adjoints: it defines no number.
     constexpr bool is_statement(Op op)
     {
-        return op == Op::GridAccum || op == Op::GridLevAccum || op == Op::GridAccumDir ||
-               op == Op::GridSlopeAccumDir || op == Op::CurveAccum;
+        return op == Op::GridAccum || op == Op::GridSlopeAccum || op == Op::GridLevAccum ||
+               op == Op::GridLevSlopeAccum || op == Op::GridAccumDir || op == Op::GridSlopeAccumDir ||
+               op == Op::GridCurvAccumDir || op == Op::CurveAccum;
     }
 
     /// Whether `op` defines a number (the region markers and the statements do not).
@@ -231,6 +251,7 @@ namespace quantModeling::scripting::ir
             case Op::Spot:
             case Op::Df:
             case Op::Fwd:
+            case Op::Vol:
             case Op::Surv:
             case Op::Num:
             case Op::State:
@@ -250,15 +271,16 @@ namespace quantModeling::scripting::ir
             case Op::Ncdf:
             case Op::InvNcdf:
             case Op::Not:
-            case Op::Up:
-            case Op::Tent:
             case Op::If:
                 return 1u;
             case Op::Select:
             case Op::GridAccum:
+            case Op::GridSlopeAccum:
             case Op::GridLevAccum:
+            case Op::GridLevSlopeAccum:
             case Op::GridAccumDir:
             case Op::GridSlopeAccumDir:
+            case Op::GridCurvAccumDir:
             case Op::CurveAccum:
                 return 7u;
             default: // binary operations, the phis, FuzzyIf (degree, payoff before or -1)
@@ -364,6 +386,7 @@ namespace quantModeling::scripting::ir
         bool has_knock_out = false; ///< knockOutAbove / Below: the step into the date conditioned (#369), one asset
         bool has_exercise = false;  ///< exercise() / call() under a fitted rule (WP 26 §16); n_vars counts its flag
         bool has_forward = false;   ///< fwd(): the forward of spot(0), from the rate and the dividend
+        bool has_vol = false;       ///< vol(): the model's instantaneous volatility of spot(0), from the path's state
         /// Per event: the maturity of each of its fwd() slots, in slot order
         /// -- what the path's data rows tabulate (ir_path.cpp path_data), as
         /// the engine's discount lists do for df().
@@ -539,6 +562,12 @@ namespace quantModeling::scripting::ir
         }
     } // namespace detail
 
+    /// Ints per asset of a multi-grid table (Frame::grid_table,
+    /// PathData::grid_table): first strike, strikes, first time, times,
+    /// first value in theta. The strike nodes' slope coefficients of grid a
+    /// start at 3 x its first strike.
+    inline constexpr int kGridTableCols = 5;
+
     /**
      * @brief What a block runs against: the memory behind each class of
      *        input and output. A null pointer is a class the block does not
@@ -553,6 +582,7 @@ namespace quantModeling::scripting::ir
         const double *discounts = nullptr;
         const double *monitored = nullptr;
         const double *forwards = nullptr;
+        double inst_vol = 0.0;
         double numeraire = 1.0;
         const double *terms = nullptr;
         // path level
@@ -574,8 +604,24 @@ namespace quantModeling::scripting::ir
         const Real *grid_T = nullptr;
         int grid_nT = 0;
         int grid0 = 0;
+        /// Local vol on several assets (#644): grid a > 0 per
+        /// PathData::grid_table, kGridTableCols ints an asset -- its first
+        /// strike and its count, its first time and its count (into grid_K
+        /// and grid_T), its first value in theta. Null: one grid, the above
+        /// (asset 0's, always).
+        const std::int32_t *grid_table = nullptr;
 
         mc::GridView<Real> grid() const { return {grid_K, grid_nK, grid_T, grid_nT, theta + grid0}; }
+        /// The grid of asset `a` (an instruction's x): the above for 0.
+        mc::GridView<Real> grid(int a) const
+        {
+            if (a == 0 || !grid_table)
+                return grid();
+            const std::int32_t *g = grid_table + kGridTableCols * a;
+            return {grid_K + g[0], g[1], grid_T + g[2], g[3], theta + g[4]};
+        }
+        /// Where grid a's values start in theta.
+        int grid0_of(int a) const { return a == 0 || !grid_table ? grid0 : grid_table[kGridTableCols * a + 4]; }
     };
 
     /**
@@ -624,6 +670,9 @@ namespace quantModeling::scripting::ir
                     break;
                 case Op::Fwd:
                     r = f.forwards[in.a];
+                    break;
+                case Op::Vol:
+                    r = f.inst_vol;
                     break;
                 case Op::Surv:
                     r = f.monitored[in.a];
@@ -728,23 +777,34 @@ namespace quantModeling::scripting::ir
                     r = a != 0.0 ? c : val[in.c];
                     break;
                 case Op::Up:
-                    r = clamp01((a + in.x) / (2.0 * in.x));
+                    r = clamp01((a + c) / (2.0 * c));
                     break;
                 case Op::Tent:
-                    r = clamp01(1.0 - std::fabs(a) / in.x);
+                    r = clamp01(1.0 - std::fabs(a) / c);
                     break;
 
                 case Op::GridVol:
-                    r = mc::local_vol_bilinear<Real>(f.grid(), a, c);
+                    r = mc::local_vol_bilinear<Real>(f.grid(static_cast<int>(in.x)), a, c);
                     break;
                 case Op::GridSlope:
-                    r = grid_slope(f.grid(), a, c);
+                    r = grid_slope(f.grid(static_cast<int>(in.x)), a, c);
                     break;
                 case Op::GridAccum: // adjoint a of the vol at (spot b, time c)
-                    grid_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint, f.theta_stride, f.grid0);
+                    grid_accumulate(f.grid(static_cast<int>(in.x)), c, val[in.c], a, f.theta_adjoint, f.theta_stride,
+                                    f.grid0_of(static_cast<int>(in.x)));
                     continue;
                 case Op::GridCurv:
-                    r = grid_curvature(f.grid(), a, c);
+                    r = grid_curvature(f.grid(static_cast<int>(in.x)), a, c);
+                    break;
+                case Op::GridSlopeAccum: // adjoint a of the slope at (spot b, time c)
+                {
+                    const mc::GridView<Real> g = f.grid(static_cast<int>(in.x));
+                    grid_slope_accumulate(grid_cell(g, c, val[in.c]), g.nT, a, f.theta_adjoint, f.theta_stride,
+                                          f.grid0_of(static_cast<int>(in.x)));
+                    continue;
+                }
+                case Op::GridThird:
+                    r = grid_third(f.grid(), a, c);
                     break;
                 case Op::GridAccumDir: // into the Hessian's row of direction x
                     grid_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint_tangent + static_cast<int>(in.x),
@@ -754,6 +814,10 @@ namespace quantModeling::scripting::ir
                     grid_slope_accumulate(grid_cell(f.grid(), c, val[in.c]), f.grid_nT, a,
                                           f.theta_adjoint_tangent + static_cast<int>(in.x), f.directions, f.grid0);
                     continue;
+                case Op::GridCurvAccumDir:
+                    grid_curvature_accumulate(f.grid(), grid_cell(f.grid(), c, val[in.c]), c, a,
+                                              f.theta_adjoint_tangent + static_cast<int>(in.x), f.directions, f.grid0);
+                    continue;
                 case Op::GridLev:
                     r = mc::leverage_staircase<Real>(f.grid(), a, c);
                     break;
@@ -762,6 +826,9 @@ namespace quantModeling::scripting::ir
                     break;
                 case Op::GridLevAccum:
                     leverage_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint, f.theta_stride, f.grid0);
+                    continue;
+                case Op::GridLevSlopeAccum:
+                    leverage_slope_accumulate(f.grid(), c, val[in.c], a, f.theta_adjoint, f.theta_stride, f.grid0);
                     continue;
                 case Op::CurveShift: // a pillar shift, at zero
                     r = 0.0;
@@ -870,7 +937,7 @@ namespace quantModeling::scripting::ir
     /// event leaves them.
     inline void run_block(const Block &b, double *vars, const double *spots, const double *discounts,
                           double numeraire, double &payoff, const double *survivals, double *val,
-                          const double *terms = nullptr, const double *forwards = nullptr)
+                          const double *terms = nullptr, const double *forwards = nullptr, double inst_vol = 0.0)
     {
         Frame f;
         f.vars = vars;
@@ -879,6 +946,7 @@ namespace quantModeling::scripting::ir
         f.discounts = discounts;
         f.monitored = survivals;
         f.forwards = forwards;
+        f.inst_vol = inst_vol;
         f.numeraire = numeraire;
         f.terms = terms;
         run_block(b, f, val);

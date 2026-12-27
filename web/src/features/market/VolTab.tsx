@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavPages } from "@/shared/session";
 import { useDeltaSurface } from "@/shared/api";
 import { ErrorState } from "@/shared/ui/states";
@@ -34,6 +35,10 @@ export function VolTab({
 	// that can only fail would show an error for what is a known absence.
 	const { isShown } = useNavPages();
 	const delta = useDeltaSurface(unavailable ? null : ticker || null);
+	// The diagnostics (three surfaces, a WebGL scene, a smile chart) mount
+	// when the disclosure is first opened, not hidden inside a closed one
+	// (issue 723), and stay mounted after it closes.
+	const [diagnostics, setDiagnostics] = useState(false);
 
 	if (unavailable)
 		return (
@@ -98,13 +103,20 @@ export function VolTab({
 				/>
 			</div>
 
-			<details className="group">
+			<details
+				className="group"
+				onToggle={(e) => {
+					if (e.currentTarget.open) setDiagnostics(true);
+				}}
+			>
 				<summary className="cursor-pointer text-sm font-medium text-ink-secondary select-none hover:text-ink">
 					Surface diagnostics (raw → cleaned → local vol, data quality)
 				</summary>
-				<div className="mt-3">
-					<SurfaceDiagnostics ticker={ticker} />
-				</div>
+				{diagnostics && (
+					<div className="mt-3">
+						<SurfaceDiagnostics ticker={ticker} />
+					</div>
+				)}
 			</details>
 		</div>
 	);

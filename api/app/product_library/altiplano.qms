@@ -1,6 +1,8 @@
 # title: Altiplano
 # category: Multi-asset
 # underlyings: 3
+# eps: 0.01
+# greeks: separate
 # source: Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010
 # summary: A capital-protected note paying a large coupon if none of three stocks ever closes a month below the barrier; otherwise a basket call instead.
 # param: notional = 1000 | amount | Notional
@@ -19,10 +21,10 @@
     breached = 0
 
 schedule(2027-02-04, 2027-12-04, 1M, US, F)
-    if spot(0) < barrier * s0 or spot(1) < barrier * s1 or spot(2) < barrier * s2 then breached = 1 endIf
+    if spot(0) / s0 < barrier or spot(1) / s1 < barrier or spot(2) / s2 < barrier then breached = 1 endIf
 
 2028-01-04
-    if spot(0) < barrier * s0 or spot(1) < barrier * s1 or spot(2) < barrier * s2 then breached = 1 endIf
+    if spot(0) / s0 < barrier or spot(1) / s1 < barrier or spot(2) / s2 < barrier then breached = 1 endIf
     basket = (spot(0) / s0 + spot(1) / s1 + spot(2) / s2) / 3
     if breached = 0 then
         pays notional * (1 + coupon)

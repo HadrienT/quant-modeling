@@ -33,8 +33,7 @@ extern "C" __device__ int qm_pay_slot();
 extern "C" __device__ int qm_factors();
 extern "C" __device__ int qm_step_cols();
 extern "C" __device__ int qm_event_cols();
-extern "C" __device__ int qm_n_risks();
-extern "C" __device__ int qm_n_pillars();
+extern "C" __device__ int qm_n_risks(); // the tangent's directions; the adjoint's scalar parameters (no pillars)
 extern "C" __device__ int qm_surv0();
 extern "C" __device__ int qm_n_surv();
 
@@ -78,7 +77,17 @@ namespace
         f.nK = u.grid_nK;
         f.nT = u.grid_nT;
         f.grid0 = u.grid0;
+        f.gA = u.grid_table;
         return f;
+    }
+
+    /// Local vol on several assets (#644): asset a's grid, from the frame's
+    /// table (ir::kGridTableCols ints an asset; its strike nodes' slope
+    /// coefficients from 3 x its first strike).
+    __device__ __forceinline__ mc::GridView<Real> grid_at(const QmFrame *f, int a)
+    {
+        const int *g = f->gA + 5 * a;
+        return {f->gK + g[0], g[1], f->gT + g[2], g[3], f->th + g[4], f->gS + 3 * g[0]};
     }
 
     /// The unit with the spec's constants in place of the arguments they
@@ -138,6 +147,18 @@ struct BackwardCell
         grid::LeverageCell leverage;
     } cell;
     GridTrail trail;
+    /// Local vol on several assets (#644): the cells of assets 1, 2, ...,
+    /// each kept from its vol's lookup to its accumulation (a step's
+    /// backward sweep looks every asset up before it accumulates any).
+    grid::GridCell *more = nullptr;
+    /// The step leverage's slope adjoint (#672), held until the leverage's
+    /// own accumulate writes both into the cell's two corners: one trail pair
+    /// a step instead of two. The sweep emits the slope's accumulate before
+    /// the leverage's (the slope is read after the leverage in the primal),
+    /// and the leverage's lookup resets it. The local vol's slope adjoint
+    /// the same way (a Milstein step, #725): held until the vol's
+    /// accumulation on the same cell, which writes both and resets it.
+    double slope_adjoint;
 };
 
 // The grid's lookups: the models' own functions (path_steps.hpp), so that a
@@ -162,7 +183,18 @@ extern "C" __device__ double qm_grid_slope(const QmFrame *f, double spot, double
 {
     if (f->cell)
         return grid::grid_slope(grid_of(f), static_cast<const BackwardCell *>(f->cell)->cell.vol);
-    return grid::grid_slope(grid_of(f), spot, t);
+    const mc::GridView<Real> g = grid_of(f); // the vol's lookup left the hints on this cell
+    return grid::grid_slope(g, grid::grid_cell(g, spot, t, hint_of(f)));
+}
+// The slope's own slope (#725): the reverse rule of the slope a Milstein step
+// reads (to the spot), and its tangent (the tangent kernel). Backward, from
+// the vol's cell; forward, a lookup of its own.
+extern "C" __device__ double qm_grid_curvature(const QmFrame *f, double spot, double t)
+{
+    if (f->cell)
+        return grid::grid_curvature(grid_of(f), static_cast<const BackwardCell *>(f->cell)->cell.vol, spot);
+    const mc::GridView<Real> g = grid_of(f);
+    return grid::grid_curvature(g, grid::grid_cell(g, spot, t, hint_of(f)), spot);
 }
 // The accumulations run in the adjoint's backward sweep alone (f->cell set).
 // The local vol's eight nodes go straight to the trail, as the leverage's
@@ -179,6 +211,22 @@ extern "C" __device__ void qm_grid_accumulate(const QmFrame *f, double spot, dou
     grid::grid_accumulate_to(b.cell.vol, f->nT, adjoint, f->grid0, [&](long p, double v)
                              { b.trail.add(p, v); });
 }
+// A Milstein step's slope adjoint (#725, to the nodes): held in the cell, and
+// written with the vol's by qm_grid_and_slope_accumulate, which the code
+// generator calls in place of qm_grid_accumulate in a block that reads the
+// slope -- eight trail pairs a step, not sixteen, as the SLV leverage's
+// (#672). The others keep qm_grid_accumulate, so their bits.
+extern "C" __device__ void qm_grid_slope_accumulate(const QmFrame *f, double, double, double adjoint)
+{
+    static_cast<BackwardCell *>(f->cell)->slope_adjoint += adjoint;
+}
+extern "C" __device__ void qm_grid_and_slope_accumulate(const QmFrame *f, double, double, double adjoint)
+{
+    BackwardCell &b = *static_cast<BackwardCell *>(f->cell);
+    grid::grid_and_slope_accumulate_to(b.cell.vol, f->nT, adjoint, b.slope_adjoint, f->grid0, [&](long p, double v)
+                                       { b.trail.add(p, v); });
+    b.slope_adjoint = 0.0;
+}
 // The SLV leverage the same way: on the backward sweep its cell is looked up
 // once, by the leverage, and kept for its slope and its corners' shares
 // (WP 27 §14.6 left SLV with three lookups a step). The leverage is then the
@@ -189,10 +237,14 @@ extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, dou
     {
         grid::LeverageCell &c = static_cast<BackwardCell *>(f->cell)->cell.leverage;
         c = grid::leverage_cell(grid_of(f), spot, t, hint_of(f));
+        static_cast<BackwardCell *>(f->cell)->slope_adjoint = 0.0;
         return grid::leverage_value(grid_of(f), c);
     }
     return mc::leverage_staircase<Real>(grid_of(f), spot, t, hint_of(f));
 }
+// Forward, the slope's two binary searches stay: reading the path's hints
+// instead (#695) gives the same bits but raises the SLV adjoints' register
+// count, so 56 of them are capped at 128 registers instead of 21 (2026-12-17).
 extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spot, double t)
 {
     if (f->cell)
@@ -202,9 +254,47 @@ extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spo
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint)
 {
     BackwardCell &b = *static_cast<BackwardCell *>(f->cell);
-    grid::leverage_accumulate_to(b.cell.leverage, f->nT, adjoint, f->grid0,
-                                 [&](long p, double v)
-                                 { b.trail.add(p, v); });
+    grid::leverage_and_slope_accumulate_to(b.cell.leverage, f->nT, adjoint, b.slope_adjoint, f->grid0,
+                                           [&](long p, double v)
+                                           { b.trail.add(p, v); });
+    b.slope_adjoint = 0.0;
+}
+// The leverage slope's adjoint (the step's leverage reads the slope, #672):
+// held in the cell and written with the leverage's (above), so the step adds
+// one trail pair, not two. Two pairs cost the corrected step's adjoint 2.4x
+// the held leverage's (european-call/slv, 262 144 paths, V100: 39.8 ms held,
+// 132 ms with the slope's own pair, 2026-12-16).
+extern "C" __device__ void qm_grid_leverage_slope_accumulate(const QmFrame *f, double, double, double adjoint)
+{
+    static_cast<BackwardCell *>(f->cell)->slope_adjoint += adjoint;
+}
+// The same on asset a's grid (local vol on several assets, #644): its own
+// search hints and, backward, its own cell; its nodes' adjoints go to the
+// same trail.
+extern "C" __device__ double qm_grid_vol_of(const QmFrame *f, int a, double spot, double t)
+{
+    const mc::GridView<Real> g = grid_at(f, a);
+    mc::GridHint *hint = hint_of(f) + a;
+    if (f->cell)
+    {
+        grid::GridCell &c = static_cast<BackwardCell *>(f->cell)->more[a - 1];
+        c = grid::grid_cell(g, spot, t, hint);
+        return c.sigma < 1e-6 ? 1e-6 : c.sigma;
+    }
+    return mc::local_vol_bilinear<Real>(g, spot, t, hint);
+}
+extern "C" __device__ double qm_grid_slope_of(const QmFrame *f, int a, double spot, double t)
+{
+    const mc::GridView<Real> g = grid_at(f, a);
+    if (f->cell)
+        return grid::grid_slope(g, static_cast<const BackwardCell *>(f->cell)->more[a - 1]);
+    return grid::grid_slope(g, spot, t);
+}
+extern "C" __device__ void qm_grid_accumulate_of(const QmFrame *f, int a, double spot, double t, double adjoint)
+{
+    BackwardCell &b = *static_cast<BackwardCell *>(f->cell);
+    grid::grid_accumulate_to(b.more[a - 1], f->gA[5 * a + 3], adjoint, f->gA[5 * a + 4], [&](long p, double v)
+                             { b.trail.add(p, v); });
 }
 // A grid parameter's adjoint the generated code writes as a block's output.
 extern "C" __device__ void qm_theta_add(const QmFrame *f, int index, double adjoint)
@@ -259,8 +349,9 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double si
     mc::PathDraws &draws = *static_cast<mc::PathDraws *>(draws_);
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.z = z;
     f.dat = u.baseline;
@@ -405,8 +496,9 @@ extern "C" __device__ void qm_drive(const void *unit_, void *draws_, double *out
         dst[i] = 0.0;
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.dst = dst;
     f.z = z;
@@ -493,8 +585,9 @@ extern "C" __device__ void qm_drive_vibrato(const void *unit_, void *draws_, dou
             s_last = s;
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.dst = dst;
     f.z = z;
@@ -588,11 +681,11 @@ extern "C" __device__ double qm_path(const void *unit, void *draws);
  * The draws are not stored: Philox and the Sobol point regenerate them.
  * The grid's adjoints go to the path's sparse trail as the steps reach its
  * cells; the scalar parameters' stay in `lth` for the path and close the
- * trail, parameters 0 to n_risks - 1 (the forward curve's pillars, the last
- * ones, in `lpil`).
+ * trail, parameters 0 to n_risks - 1, then the forward curve's pillars, kept
+ * in the unit's strided rows (their count is the request's data: one kernel
+ * serves every curve, issue #560).
  */
-extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth,
-                                      double *lpil)
+extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth)
 {
     const PathUnit &u = *static_cast<const PathUnit *>(unit_);
     const mc::PathDraws &draws = *static_cast<const mc::PathDraws *>(draws_);
@@ -604,8 +697,9 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     const long step_cols = qm_step_cols(), event_cols = qm_event_cols();
     double z[mc::ScriptLimits::kAssets + 1]; // + 1: the conditioned coarse path's part a (step_draws)
     QmFrame f = frame_of(u);
-    mc::GridHint hint; // the path's search hints, kept across its steps
-    f.hint = &hint;
+    // the path's search hints, kept across its steps: one per asset's grid
+    mc::GridHint hint[mc::ScriptLimits::kAssets];
+    f.hint = hint;
     f.st = st;
     f.z = z;
     f.dat = u.baseline;
@@ -640,16 +734,27 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     for (int i = 0; i < n_state; ++i)
         ast[i] = 0.0;
     ast[qm_pay_slot()] = 1.0;
-    // The forward curve's pillars, the last risks, in their own array: their
+    // The forward curve's pillars, the last risks, in their own rows: their
     // index is the step's data, and an index known only at run time would
-    // put the model's parameters' adjoints in local memory too (#361).
-    const int n_pillars = qm_n_pillars(), pillar0 = n_risks - n_pillars;
+    // put the model's parameters' adjoints in local memory too (#361). Rows
+    // of the unit's, strided like the checkpoints, sized by the request: the
+    // number of pillars changes with each day's chain, the kernel does not
+    // (#560). Against a local array of the curve's exact count (the kernel
+    // then compiled per count): 0 to +3 % on the page's adjoints, the same
+    // bits; a local array of a fixed bound (128) cost 3 to 28 % (one V100,
+    // 65,536 paths, 2026-12-13): the phoenix autocall under local vol +4.4 %
+    // (273.5 -> 285.6 ms), the rest within 2 %. Warp-interleaved rows, as
+    // local memory lays them out, measured the same.
+    const int n_pillars = u.n_pillars, pillar0 = n_risks;
+    double *lpil = n_pillars > 0 ? u.pillar_adjoints + row : nullptr;
     for (int p = 0; p < pillar0; ++p)
         lth[p] = 0.0;
     for (int j = 0; j < n_pillars; ++j)
-        lpil[j] = 0.0;
+        lpil[j * rows] = 0.0;
     // the cell of a backward step, and the path's trail
     BackwardCell cell{};
+    grid::GridCell more[mc::ScriptLimits::kAssets - 1]; // several assets' grids (#644)
+    cell.more = more;
     cell.trail.index = u.trail_index + row;
     cell.trail.value = u.trail_value + row;
     cell.trail.stride = rows;
@@ -657,6 +762,7 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     f.ast = ast;
     f.lth = lth;
     f.lpil = lpil;
+    f.pil_stride = static_cast<int>(rows);
     f.cell = &cell;
     for (int s = u.n_steps - 1; s >= 0; --s)
     {
@@ -687,7 +793,7 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     for (int p = 0; p < pillar0; ++p)
         cell.trail.add(p, lth[p]);
     for (int j = 0; j < n_pillars; ++j)
-        cell.trail.add(pillar0 + j, lpil[j]);
+        cell.trail.add(pillar0 + j, lpil[j * rows]);
     u.trail_count[row] = cell.trail.n;
     return payoff;
 }
@@ -715,22 +821,25 @@ namespace
 /// the phoenix autocall under SLV on the page's 100 x 129 grid (65 536 paths)
 /// went from 56.5 ms to 17.3 ms (+ 5.3 ms of fold), the whole call from 122 to
 /// 32 ms (one V100, 2026-11-20, issue #342; WP 26 §22).
+/// `width` threads a logical block (logical_block_units): fewer than its
+/// 2 048 units when a replicate's units fill part of its one block, so that
+/// the trails' rows hold only real paths (issue #756).
 __device__ __forceinline__ void adjoint_units(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units,
                                               uint64_t n_blocks, const quantModeling::gpu::detail::PathUnit &fn,
-                                              double *samples)
+                                              double *samples, uint64_t width)
 {
     PathUnit unit = specialised(fn);
     unit.antithetic = false;
     const AdjointUnit paths{unit};
     quantModeling::gpu::detail::logical_block_units(first_block, blocks_per_segment, n_units, n_blocks, paths,
-                                                    samples);
+                                                    samples, width);
 }
 
 extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock)
     qm_script_adjoint(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
-                      quantModeling::gpu::detail::PathUnit fn, double *samples)
+                      quantModeling::gpu::detail::PathUnit fn, double *samples, uint64_t width)
 {
-    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples);
+    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples, width);
 }
 
 /// The same at two blocks a multiprocessor (at most 128 registers a thread),
@@ -744,9 +853,9 @@ extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::k
 /// register allocation, -10 % to +9 % on the risk bench.
 extern "C" __global__ void __launch_bounds__(quantModeling::mc::LogicalBlocks::kThreadsPerBlock, 2)
     qm_script_adjoint_r128(uint64_t first_block, uint64_t blocks_per_segment, uint64_t n_units, uint64_t n_blocks,
-                           quantModeling::gpu::detail::PathUnit fn, double *samples)
+                           quantModeling::gpu::detail::PathUnit fn, double *samples, uint64_t width)
 {
-    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples);
+    adjoint_units(first_block, blocks_per_segment, n_units, n_blocks, fn, samples, width);
 }
 
 #endif

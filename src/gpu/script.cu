@@ -8,6 +8,7 @@
 #include "quantModeling/engines/mc/script_path_host.hpp"
 #include "quantModeling/engines/mc/sobol_bridge.hpp"
 #include "quantModeling/gpu/script.hpp"
+#include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/scripting/cuda_codegen.hpp"
 #include "quantModeling/utils/dual.hpp"
 
@@ -122,10 +123,12 @@ namespace quantModeling::gpu
         /// L2): row e = [exp(r t_e), exp(-r (T_i - t_e)) per df() slot, then
         /// exp((r - q) (T_j - t_e)) per fwd() slot from column fwd_col0, q
         /// spot(0)'s dividend yield -- what ir_path.cpp's path_data writes,
-        /// with the device's exp.
+        /// with the device's exp --, and t_e in column vol_col when a script
+        /// reads vol() on a grid (PathLayout::vol_col; -1: none).
         __global__ void event_rows_kernel(const Time *t, const int *event, int n_steps, double r,
                                           const int *disc_begin, const Time *disc_mats, int cols, double *rows,
-                                          double carry, const int *fwd_begin, const Time *fwd_mats, int fwd_col0)
+                                          double carry, const int *fwd_begin, const Time *fwd_mats, int fwd_col0,
+                                          int vol_col)
         {
             const int s = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (s >= n_steps)
@@ -141,6 +144,8 @@ namespace quantModeling::gpu
                 for (int i = fwd_begin[e]; i < fwd_begin[e + 1]; ++i)
                     row[fwd_col0 + i - fwd_begin[e]] = exp(carry * (fwd_mats[i] - ts));
             row[0] = exp(r * ts);
+            if (vol_col >= 0)
+                row[vol_col] = ts;
         }
 
         /// Check the request, select the device and copy the script and
@@ -181,11 +186,23 @@ namespace quantModeling::gpu
             v.divs = mem.put(dm.divs);
             v.vols = mem.put(dm.vols);
             v.heston = dm.heston;
-            v.grid = {mem.put(dm.K), static_cast<int>(dm.K.size()), mem.put(dm.T_grid),
-                      static_cast<int>(dm.T_grid.size()), mem.put(dm.grid)};
-            // the strike nodes' slope coefficients, computed once (issue #419)
-            v.grid.slope = mem.put(mc::GridView<Real>{dm.K.data(), static_cast<int>(dm.K.size()), nullptr, 0, nullptr}
-                                       .node_slopes());
+            // Asset 0's grid (the one grid but under local vol on several
+            // assets, #644, where the others follow it in K, T_grid and grid).
+            v.grid = {mem.put(dm.K), dm.nK_of(0), mem.put(dm.T_grid), dm.nT_of(0), mem.put(dm.grid)};
+            // the strike nodes' slope coefficients, computed once (issue #419),
+            // each grid's from its own strikes
+            {
+                std::vector<double> slopes;
+                std::size_t k0 = 0;
+                for (int a = 0; a < dm.n_grids(); ++a)
+                {
+                    const std::vector<double> s_a =
+                        mc::GridView<Real>{dm.K.data() + k0, dm.nK_of(a), nullptr, 0, nullptr}.node_slopes();
+                    slopes.insert(slopes.end(), s_a.begin(), s_a.end());
+                    k0 += static_cast<std::size_t>(dm.nK_of(a));
+                }
+                v.grid.slope = mem.put(slopes);
+            }
             v.t = mem.put(dm.t);
             v.draws = mem.put(dm.draws);
             v.event = mem.put(dm.event);
@@ -239,6 +256,74 @@ namespace quantModeling::gpu
 
         /// What a request's draws need on the device; `blocks_per_launch`
         /// comes back capped by the Sobol scratch the memory allows.
+        /// Scratch vectors of `dim` doubles a Sobol unit needs: its gaussians,
+        /// and its raw point under the principal components only.
+        std::size_t sobol_rows_per_thread(const mc::SobolTables &t)
+        {
+            return t.pca.empty() ? 1u : 2u;
+        }
+
+        /// A logical block's Sobol scratch: dim doubles a thread for its
+        /// gaussians, and as many for the raw point under the principal
+        /// components (UnitDraws::begin). 0 without Sobol.
+        std::size_t sobol_bytes_per_block(const ScriptGpuRequest &req, std::size_t threads_per_block)
+        {
+            if (!req.sobol)
+                return 0;
+            return threads_per_block * sobol_rows_per_thread(*req.sobol) * static_cast<std::size_t>(req.sobol->dim) *
+                   sizeof(double);
+        }
+
+        /// Logical blocks a launch of n_blocks takes on `device` when a block
+        /// needs per_block bytes (> 0), `max_per_launch` (0: none) the
+        /// request's own cap: from the memory, never a default.
+        uint64_t launch_blocks(int device, uint64_t n_blocks, std::size_t per_block, std::size_t threads_per_block,
+                               uint64_t max_per_launch)
+        {
+            // At most half of what is free (the cards are shared).
+            const std::size_t budget = detail::launch_budget(device, std::max<uint64_t>(n_blocks, 1) * per_block);
+            uint64_t per_launch = std::max<uint64_t>(1, budget / per_block);
+            // And at most kScratchBytes: one thread per unit (P1g) made a
+            // Sobol launch's scratch 4 096 rows a block (2 048 since 2026-11-16) -- 4.8 GB for the
+            // daily Asian's 1.16 M paths, whose allocation after the last
+            // call's free cost 89 ms of a 131 ms call (one V100,
+            // 2026-11-11). 1 GiB is still 60 blocks of 4 096 threads at
+            // 256 dimensions, more than the card holds at once; the
+            // result does not depend on the launch size.
+            constexpr std::size_t kScratchBytes = std::size_t{1} << 30;
+            // Unless the whole request fits one launch within the budget
+            // and 8 GiB: below one wave a launch takes as long whatever
+            // its block count (each thread's units run in sequence), so
+            // the cap's remainder doubled the time -- SLV's adjoint (a
+            // gradient row of 12 908 parameters per thread, 34 MB a block)
+            // ran 31 blocks, then 1 alone, 52 + 46 ms on one V100 for the
+            // phoenix autocall (lot B of #331, 2026-11-19). 8 GiB, not 4:
+            // the local-vol adjoint's trails take 4.7 GB for the phoenix on
+            // the page's grid (65 536 paths), which ran five launches of
+            // 56 blocks, 7.1 ms each, under 4 GiB and one of 256 blocks in
+            // 18.8 ms above it (one V100, 2026-11-23, issue #350).
+            constexpr std::size_t kOneLaunchBytes = std::size_t{8} << 30;
+            const bool one_launch = n_blocks <= per_launch && n_blocks * per_block <= kOneLaunchBytes;
+            // Nor does kScratchBytes take a launch below one wave of the
+            // card (its threads at full occupancy): the local-vol adjoint
+            // of the page's european call at 1 008 steps (241 MB a block,
+            // 32 blocks just above the budget) ran eight launches of 4
+            // blocks, 11.7 ms of adjoint and 11.1 ms of fold each, where
+            // the budget held 29 (one V100, 2026-12-02, issue #419). Two
+            // launches of 16 now: the page's call on AAPL went from 265.6
+            // to 163.1 ms, the same response to the bit.
+            if (!one_launch)
+                per_launch = std::min<uint64_t>(
+                    per_launch, std::max<uint64_t>({1, kScratchBytes / per_block, wave_blocks(device, threads_per_block)}));
+            if (max_per_launch > 0)
+                per_launch = std::min(per_launch, max_per_launch);
+            per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
+            // The fewest launches that cap allows, of equal size: a short
+            // last launch costs as long as a full one below a wave.
+            const uint64_t n_launches = (std::max<uint64_t>(n_blocks, 1) + per_launch - 1) / per_launch;
+            return (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
+        }
+
         struct DrawSetup
         {
             UnitDraws draws;
@@ -248,11 +333,15 @@ namespace quantModeling::gpu
 
         /// `parallel_units`: one thread per unit (lot P1g), so a logical
         /// block's Sobol scratch is 2 048 rows, not 256.
+        /// `unit_width` (parallel units only, 0: kUnitsPerBlock): the threads
+        /// a logical block takes (logical_block_units' width, issue #756).
         DrawSetup draw_setup(const ScriptGpuRequest &req, const mc::ScriptPathView &v, DeviceArrays &mem, int device,
-                             std::size_t other_bytes_per_block = 0, bool parallel_units = false)
+                             std::size_t other_bytes_per_block = 0, bool parallel_units = false,
+                             std::size_t unit_width = 0)
         {
             const std::size_t threads_per_block =
-                static_cast<std::size_t>(parallel_units ? LB::kUnitsPerBlock : LB::kThreadsPerBlock);
+                parallel_units ? (unit_width > 0 ? unit_width : static_cast<std::size_t>(LB::kUnitsPerBlock))
+                               : static_cast<std::size_t>(LB::kThreadsPerBlock);
             DrawSetup s;
             s.draws.base.seed = req.seed;
             s.draws.base.stride = v.stride;
@@ -285,6 +374,7 @@ namespace quantModeling::gpu
                 sv = t.view(); // host pointers, replaced below
                 sv.V = mem.put(t.V);
                 sv.shift = mem.put(t.shift);
+                sv.pad_key = mem.put(t.pad_key);
                 sv.bridge_index = mem.put(t.bridge_index);
                 sv.left_index = mem.put(t.left_index);
                 sv.right_index = mem.put(t.right_index);
@@ -294,59 +384,16 @@ namespace quantModeling::gpu
                 sv.inv_sqrt_dt = mem.put(t.inv_sqrt_dt);
                 sv.pca = t.pca.empty() ? nullptr : mem.put(t.pca);
                 s.replicates = static_cast<uint64_t>(std::max(1, t.replicates));
-                per_block += threads_per_block * 2u * static_cast<std::size_t>(t.dim) * sizeof(double);
+                per_block += sobol_bytes_per_block(req, threads_per_block);
             }
             if (per_block > 0)
-            {
-                // Launch size from the memory a thread needs, never a default:
-                // at most half of what is free (the cards are shared).
-                const uint64_t n_blocks = LB::count(req.n_units) * s.replicates;
-                const std::size_t budget = detail::launch_budget(device, std::max<uint64_t>(n_blocks, 1) * per_block);
-                uint64_t per_launch = std::max<uint64_t>(1, budget / per_block);
-                // And at most kScratchBytes: one thread per unit (P1g) made a
-                // Sobol launch's scratch 4 096 rows a block (2 048 since 2026-11-16) -- 4.8 GB for the
-                // daily Asian's 1.16 M paths, whose allocation after the last
-                // call's free cost 89 ms of a 131 ms call (one V100,
-                // 2026-11-11). 1 GiB is still 60 blocks of 4 096 threads at
-                // 256 dimensions, more than the card holds at once; the
-                // result does not depend on the launch size.
-                constexpr std::size_t kScratchBytes = std::size_t{1} << 30;
-                // Unless the whole request fits one launch within the budget
-                // and 8 GiB: below one wave a launch takes as long whatever
-                // its block count (each thread's units run in sequence), so
-                // the cap's remainder doubled the time -- SLV's adjoint (a
-                // gradient row of 12 908 parameters per thread, 34 MB a block)
-                // ran 31 blocks, then 1 alone, 52 + 46 ms on one V100 for the
-                // phoenix autocall (lot B of #331, 2026-11-19). 8 GiB, not 4:
-                // the local-vol adjoint's trails take 4.7 GB for the phoenix on
-                // the page's grid (65 536 paths), which ran five launches of
-                // 56 blocks, 7.1 ms each, under 4 GiB and one of 256 blocks in
-                // 18.8 ms above it (one V100, 2026-11-23, issue #350).
-                constexpr std::size_t kOneLaunchBytes = std::size_t{8} << 30;
-                const bool one_launch = n_blocks <= per_launch && n_blocks * per_block <= kOneLaunchBytes;
-                // Nor does kScratchBytes take a launch below one wave of the
-                // card (its threads at full occupancy): the local-vol adjoint
-                // of the page's european call at 1 008 steps (241 MB a block,
-                // 32 blocks just above the budget) ran eight launches of 4
-                // blocks, 11.7 ms of adjoint and 11.1 ms of fold each, where
-                // the budget held 29 (one V100, 2026-12-02, issue #419). Two
-                // launches of 16 now: the page's call on AAPL went from 265.6
-                // to 163.1 ms, the same response to the bit.
-                if (!one_launch)
-                    per_launch = std::min<uint64_t>(
-                        per_launch, std::max<uint64_t>({1, kScratchBytes / per_block, wave_blocks(device, threads_per_block)}));
-                if (s.blocks_per_launch > 0)
-                    per_launch = std::min(per_launch, s.blocks_per_launch);
-                per_launch = std::min<uint64_t>(per_launch, std::max<uint64_t>(n_blocks, 1));
-                // The fewest launches that cap allows, of equal size: a short
-                // last launch costs as long as a full one below a wave.
-                const uint64_t n_launches = (std::max<uint64_t>(n_blocks, 1) + per_launch - 1) / per_launch;
-                s.blocks_per_launch = (std::max<uint64_t>(n_blocks, 1) + n_launches - 1) / n_launches;
-            }
+                s.blocks_per_launch = launch_blocks(device, LB::count(req.n_units) * s.replicates, per_block,
+                                                    threads_per_block, s.blocks_per_launch);
             if (req.sobol)
             {
                 s.draws.rows = static_cast<long>(s.blocks_per_launch * threads_per_block);
-                s.draws.scratch = mem.alloc<double>(static_cast<std::size_t>(s.draws.rows) * 2u *
+                s.draws.scratch = mem.alloc<double>(static_cast<std::size_t>(s.draws.rows) *
+                                                    sobol_rows_per_thread(*req.sobol) *
                                                     static_cast<std::size_t>(req.sobol->dim));
             }
             mem.flush();
@@ -438,17 +485,34 @@ namespace quantModeling::gpu
          * call on AAPL, 163.1 -> 151.9 ms. Looping only over the lanes that share their
          * parameter (a ballot) was slower, 20.8 ms: nearly every lane shares
          * one, and a loop over a mask no longer unrolls.
+         *
+         * Segments (issue #756): a warp per kFoldSegmentPairs pairs of its
+         * 32 trails, into a partial row of its own, which fold_batches adds
+         * in segment order. One warp walked a whole trail, and on the fine
+         * levels of a multilevel run a trail holds steps x 8 local-vol
+         * nodes, ~129 000 pairs at 252 x 64 steps: a launch of one logical
+         * block ran 64 warps, on 8 of the V100's 80 SMs, for 205 ms. With
+         * segments of 4 096 pairs, SPY's corridor variance swap (page
+         * request, levels 0..6, two V100s, 2026-12-18) folds in 2.8 s of
+         * GPU a run instead of 13.6 (15 ms a launch on average instead of
+         * 73), and its wall time goes from 32.96 to 22.26 s. A node's sum
+         * is associated by segment: the risks move by at most 8e-13
+         * relative (5 604 of 20 250 numbers), the price not at all; a trail
+         * of one segment keeps its bits.
          */
         __global__ void fold_trails(const std::int32_t *index, const double *value, const std::int32_t *count,
-                                    long rows, int cap, int n_params, GridOrder order, long n_warps,
-                                    double *warp_rows, int *overflow)
+                                    long rows, int cap, int n_params, GridOrder order, long n_warps, int seg_len,
+                                    int n_segs, double *warp_rows, int *overflow)
         {
             constexpr unsigned kAll = 0xffffffffu;
-            const long c = (static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x) / LB::kWarpSize;
+            const long g = (static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x) / LB::kWarpSize;
             const int lane = static_cast<int>(threadIdx.x % LB::kWarpSize);
-            if (c >= n_warps) // whole warps: blockDim is a multiple of 32
+            if (g >= n_warps * n_segs) // whole warps: blockDim is a multiple of 32
                 return;
-            double *row = warp_rows + c * n_params;
+            // warp c's segment s: its pairs [s * seg_len, (s + 1) * seg_len),
+            // into partial row s of warp c (fold_batches adds them in order s)
+            const long c = g % n_warps, seg = g / n_warps;
+            double *row = warp_rows + (seg * n_warps + c) * n_params;
             for (int p = lane; p < n_params; p += LB::kWarpSize)
                 row[p] = 0.0;
             __syncwarp();
@@ -456,13 +520,16 @@ namespace quantModeling::gpu
             int n = count[t];
             if (n > cap)
             {
-                atomicExch(overflow, 1);
+                if (seg == 0)
+                    atomicExch(overflow, 1);
                 n = cap;
             }
+            const int e0 = static_cast<int>(seg) * seg_len;
+            n = min(n, e0 + seg_len); // this segment's end
             // pair e + 1 is loaded while pair e is added
-            std::int32_t p = n > 0 ? index[t] : -1;
-            double v = n > 0 ? value[t] : 0.0;
-            for (int e = 0; __any_sync(kAll, e < n); ++e)
+            std::int32_t p = e0 < n ? index[static_cast<long>(e0) * rows + t] : -1;
+            double v = e0 < n ? value[static_cast<long>(e0) * rows + t] : 0.0;
+            for (int e = e0; __any_sync(kAll, e < n); ++e)
             {
                 const bool next = e + 1 < n;
                 const std::int32_t p1 = next ? index[static_cast<long>(e + 1) * rows + t] : -1;
@@ -495,18 +562,31 @@ namespace quantModeling::gpu
          * risks'.
          */
         __global__ void fold_batches(const double *warp_rows, int n_params, GridOrder order, long n_batches,
-                                     double *out)
+                                     int unit_warps, long n_warps, int n_segs, double *out)
         {
             const long i = static_cast<long>(blockIdx.x) * blockDim.x + threadIdx.x;
             if (i >= n_batches * n_params)
                 return;
             const long batch = i / n_params, q = i % n_params;
             const long block = batch / LB::kWarpsPerBlock, w = batch % LB::kWarpsPerBlock;
-            const double *first = warp_rows + (block * LB::kThreadsPerBlock * LB::kUnitsPerThread / LB::kWarpSize + w) * n_params +
-                                  q;
+            // a logical block's CUDA warps: unit_warps of them (64, or fewer
+            // when it takes fewer threads than units, issue #756); the
+            // missing ones held no unit, so their rows were zeros, and
+            // 0.0 + x = x: the same sums
+            const double *first = warp_rows + (block * unit_warps + w) * n_params + q;
+            const int k_end = unit_warps / LB::kWarpsPerBlock;
+            const long seg_stride = n_warps * static_cast<long>(n_params);
             double sum = 0.0;
-            for (int k = 0; k < LB::kUnitsPerThread; ++k)
-                sum += first[static_cast<long>(k) * LB::kWarpsPerBlock * n_params];
+            for (int k = 0; k < k_end; ++k)
+            {
+                // the warp's row: its segments' partial rows in order (one
+                // segment: the row itself, the bits of the unsegmented fold)
+                const double *r = first + static_cast<long>(k) * LB::kWarpsPerBlock * n_params;
+                double row = r[0];
+                for (int sg = 1; sg < n_segs; ++sg)
+                    row += r[sg * seg_stride];
+                sum += row;
+            }
             out[batch * n_params + order.param(q)] = sum;
         }
 
@@ -643,6 +723,7 @@ namespace quantModeling::gpu
             u.grid_nT = v.grid.nT;
             u.grid_slope = v.grid.slope;
             u.grid0 = l.th_grid;
+            u.grid_table = data.grid_table.empty() ? nullptr : mem.put(data.grid_table);
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's
             // factors, as the CPU model computes them.
@@ -674,7 +755,7 @@ namespace quantModeling::gpu
                 const unsigned threads = 256;
                 event_rows_kernel<<<static_cast<unsigned>((v.n_steps + threads - 1) / threads), threads>>>(
                     v.t, v.event, v.n_steps, v.r, v.disc_begin, v.disc_mats, l.event_cols, rows, carry, fwd_begin,
-                    fwd_mats, l.fwd_col0);
+                    fwd_mats, l.fwd_col0, l.vol_col);
                 detail::check(cudaGetLastError(), "event rows launch");
                 u.event_rows = rows;
             }
@@ -700,11 +781,49 @@ namespace quantModeling::gpu
 
         /// The kernel `name` of `req`'s generated path, compiled (or found in
         /// the caches) for `kernel`; without it, why the interpreter runs.
+        KernelKind kind_of(PathKernel kernel)
+        {
+            switch (kernel)
+            {
+            case PathKernel::Tangent:
+                return KernelKind::Tangent;
+            case PathKernel::Adjoint:
+                return KernelKind::Adjoint;
+            case PathKernel::Vibrato:
+                return KernelKind::Vibrato;
+            default:
+                return KernelKind::Price;
+            }
+        }
+
+        /// What compile() did, for the calling thread's kernel log (#626).
+        void record_built(PathKernel kernel, const jit::Compiled &built, bool cached)
+        {
+            KernelLogEntry e;
+            e.kind = kind_of(kernel);
+            e.outcome = cached            ? KernelOutcome::InMemory
+                        : built.from_disk ? KernelOutcome::ReadFromCache
+                                          : KernelOutcome::Compiled;
+            e.ms = cached ? 0.0 : built.compile_ms;
+            record_kernel(e);
+        }
+
         CompiledKernels compiled_kernels(const ScriptGpuRequest &req, PathKernel kernel, const char *name)
         {
             CompiledKernels out;
             const auto refuse = [&](const std::string &why)
             {
+                // A compile-only process (issue #560) runs nothing, not even
+                // the interpreter.
+                if (compile_only_arch() != 0)
+                    throw KernelsCompiledOnly("compile only: no kernel to compile, the interpreter would run (" + why +
+                                              ")");
+                record_kernel({kind_of(kernel), KernelOutcome::Interpreted, 0.0, why});
+                // A compile request (#626) launches nothing either: the CPU
+                // takes the run (KernelCompiledForRequest is a GpuUnavailable).
+                if (kernel_compile_only())
+                    throw KernelCompiledForRequest("compile only: no GPU kernel, the interpreter would run (" + why +
+                                                   ")");
                 // A coarse path conditioned on the fine one reads the fine
                 // level's draws two a step (WP 26 §26.2): only the compiled
                 // driver knows how.
@@ -726,6 +845,15 @@ namespace quantModeling::gpu
                 if (req.program && req.program->has_forward)
                     throw InvalidInput("GPU: fwd() needs the kernels compiled from the IR, and they are not "
                                        "available here (" +
+                                       why + ")");
+                if (req.program && req.program->has_vol)
+                    throw InvalidInput("GPU: vol() needs the kernels compiled from the IR, and they are not "
+                                       "available here (" +
+                                       why + ")");
+                // Local vol on several assets is stepped by the IR alone (#644).
+                if (req.model->kind == DeviceModel::Kind::LocalVol && req.model->n_assets > 1)
+                    throw InvalidInput("GPU: local vol on several underlyings needs the kernels compiled from the "
+                                       "IR, and they are not available here (" +
                                        why + ")");
                 out.note = "interpreted bytecode (" + why + ")";
                 return out;
@@ -762,6 +890,48 @@ namespace quantModeling::gpu
                                             why, &cached);
             if (!built)
                 return refuse(why);
+            record_built(kernel, *built, cached);
+            // A compile-only process (#560), or a compile request (#626).
+            const bool request_only = compile_only_arch() == 0 && kernel_compile_only();
+            if (compile_only_arch() != 0 || request_only)
+            {
+                // Issue #560: the kernel is in the cache, nothing is launched.
+                // A multilevel run under local vol (GpuQmcLevel) prices its
+                // coarse levels on the kernel conditioned on the fine path,
+                // which only a level past the first reaches: built here too,
+                // as the run that stops at this one would have needed it.
+                const bool coarse = req.model->kind == DeviceModel::Kind::LocalVol && req.program &&
+                                    req.program->has_monitor && req.sobol != nullptr &&
+                                    req.model->half_share.empty() &&
+                                    (kernel == PathKernel::Price || kernel == PathKernel::Adjoint);
+                std::string note = cached ? "already compiled" : built->from_disk ? "in the kernel cache" : "compiled";
+                if (coarse)
+                {
+                    const scripting::CudaSource half = scripting::cuda_path_source(
+                        *req.ir, static_cast<int>(req.model->kind), req.model->n_assets, kernel,
+                        req.model->variance_scheme == mc::VarianceScheme::QE, true, req.model->milstein_before_dates,
+                        req.model->curve.has_value(), req.model->curve_pillars);
+                    std::string half_why;
+                    bool half_cached = false;
+                    if (!half.source.empty())
+                    {
+                        const auto half_built = jit::compile(half.source + scripting::cuda_spec_source(spec), fatbin,
+                                                             devices.front(), half_why, &half_cached);
+                        if (!half_built)
+                        {
+                            const std::string failed = "compile only: the coarse level's kernel failed: " + half_why;
+                            if (request_only)
+                                throw KernelCompiledForRequest(failed);
+                            throw KernelsCompiledOnly(failed);
+                        }
+                        record_built(kernel, *half_built, half_cached);
+                    }
+                    note += ", with the coarse level's";
+                }
+                if (request_only)
+                    throw KernelCompiledForRequest("compile only: " + note);
+                throw KernelsCompiledOnly("compile only: " + note);
+            }
             for (int device : devices)
             {
                 void *fn = jit::kernel(built, device, name, why);
@@ -844,6 +1014,16 @@ namespace quantModeling::gpu
         /// 50,000 paths fold into one slice, as fast as the single buffer
         /// was (16 slices cost it 2-3 ms, zeroing their sums).
         constexpr uint64_t kFoldMinSliceBlocks = 16;
+        /// Pairs of a trail one warp of fold_trails folds (issue #756). A
+        /// constant, so that the sums do not depend on the launch: a trail
+        /// of at most this many pairs folds as before, to the bit. Measured
+        /// on SPY's corridor variance swap (page request, local vol, levels
+        /// 0..6, two V100s, 2026-12-18), warm wall: 1 segment 32.96 s; 256
+        /// pairs 25.79; 1 024: 23.76; 2 048: 22.71; 4 096: 22.26; 8 192:
+        /// 22.41; 16 384: 23.40; 32 768: 26.51. Shorter segments zero and
+        /// re-read more partial rows of every risk; longer ones leave the
+        /// card idle again.
+        constexpr int kFoldSegmentPairs = 4096;
     } // namespace
 
     void forget_compiled_scripts()
@@ -851,11 +1031,18 @@ namespace quantModeling::gpu
         jit::forget_compiled();
     }
 
-    ScriptKernelsRebuilt rebuild_script_kernels(int device)
+    ScriptKernelsRebuilt rebuild_script_kernels(int device, int max_age_days)
     {
-        detail::require_device(device);
-        const jit::Rebuilt r = jit::rebuild_stale(device);
-        return {r.current, r.rebuilt, r.failed};
+        if (compile_only_arch() == 0) // a compile-only process has its architecture (#560)
+            detail::require_device(device);
+        const jit::Rebuilt r = jit::rebuild_stale(device, max_age_days);
+        return {r.current, r.rebuilt, r.failed, r.dropped};
+    }
+
+    ScriptKernelsPruned prune_script_kernels(int max_age_days)
+    {
+        const jit::Pruned p = jit::prune_stale(max_age_days);
+        return {p.current, p.recent, p.removed, p.removed_bytes, p.kept_bytes};
     }
 
     std::string script_kernel_cache_dir()
@@ -995,8 +1182,8 @@ namespace quantModeling::gpu
                                ")");
         const scripting::ir::PathLayout layout =
             scripting::ir::path_layout(req.model->kind, req.model->n_assets, *req.ir, true, false,
-                                       !req.model->half_share.empty(), false, req.model->curve.has_value(),
-                                       req.model->curve_pillars);
+                                       !req.model->half_share.empty(), req.model->milstein_before_dates,
+                                       req.model->curve.has_value(), req.model->curve_pillars);
         // The risks: the model's scalar parameters, then its grid's points.
         const int n_params =
             layout.n_risks + (layout.th_grid >= 0 ? static_cast<int>(req.model->grid.size()) : 0);
@@ -1012,70 +1199,115 @@ namespace quantModeling::gpu
         const auto slice_begin = [&](uint64_t c)
         { return (c / per_rep) * bps + bps * (c % per_rep) / per_rep; };
 
+        // Per thread: the compiled adjoint's checkpoints (the model's
+        // state per drawing step, the script's variables and the payoff
+        // per date).
+        long trail_len = 0;
+        {
+            long drawing = 0;
+            for (int d : req.model->draws)
+                drawing += d ? 1 : 0;
+            // per date, what qm_drive saves: every slot past the
+            // model's (the variables, the payoff, and the last step's
+            // forward and variance when the script reads them)
+            // per drawing step: the model's state and the survivals'
+            // running products
+            trail_len = drawing * (layout.n_model + layout.n_surv) +
+                        static_cast<long>(req.program->n_events()) * (layout.n_state() - layout.n_model);
+        }
+        trail_len = std::max<long>(trail_len, 1);
+        // and its gradient trail's pairs, at most: every statement of a
+        // block runs at most once a run (the IR has no loops), so the
+        // bound holds by construction (issue #342)
+        long cap = 0;
+        {
+            long drawing = 0;
+            for (int d : req.model->draws)
+                drawing += d ? 1 : 0;
+            cap = drawing * compiled.grid_writes_step +
+                  static_cast<long>(req.program->n_events()) * compiled.grid_writes_event +
+                  compiled.grid_writes_init + layout.n_risks;
+        }
+        if (cap > INT32_MAX / 2)
+            throw InvalidInput("GPU: the per-path adjoint's gradient trail would be too long");
+        cap = std::max<long>(cap, 1);
+
+        // Launch size from the memory a unit needs (its checkpoints, its
+        // trail, a Sobol point), never a default; each batch's dense row
+        // on top. Phoenix autocall under SLV on the page's 100 x 129
+        // leverage grid (65 536 paths, 504 steps): ~21 KB a path in a
+        // single launch, where the dense row took 100 KB a thread at 8
+        // paths a thread.
+        const std::size_t per_unit = static_cast<std::size_t>(trail_len) * sizeof(double) +
+                                     static_cast<std::size_t>(cap) * (sizeof(std::int32_t) + sizeof(double)) +
+                                     sizeof(std::int32_t) + static_cast<std::size_t>(layout.n_pillars) * sizeof(double);
+        // The threads a logical block takes (issue #756): all its 2 048
+        // units, or, when a replicate's units fill part of its one block
+        // (the fine levels of a multilevel run: 1 024 points a
+        // replicate), those units rounded up to whole CUDA blocks -- the
+        // rest held no path, yet their trails took half the memory that
+        // bounds a launch. The units, their draws and the sums' order do
+        // not change: the same bits. SPY's corridor variance swap (page
+        // request, levels 0..6, two V100s, 2026-12-18): 32.35 -> 18.74 s
+        // warm, the page's default 2.34 -> 1.99 s, 30 375 numbers each
+        // the same bits.
+        const std::size_t width =
+            bps == 1 && req.n_units < static_cast<uint64_t>(LB::kUnitsPerBlock)
+                ? std::max<std::size_t>(LB::kThreadsPerBlock,
+                                        (static_cast<std::size_t>(req.n_units) + LB::kThreadsPerBlock - 1) /
+                                            LB::kThreadsPerBlock * LB::kThreadsPerBlock)
+                : static_cast<std::size_t>(LB::kUnitsPerBlock);
+        const std::size_t unit_warps = width / LB::kWarpSize; // 64 a full logical block
+        // The fold's segments of a trail (issue #756): a warp per
+        // kFoldSegmentPairs pairs of its 32 trails, each into a partial
+        // row of its own.
+        const int seg_len = kFoldSegmentPairs;
+        const int n_segs = static_cast<int>((cap + seg_len - 1) / seg_len);
+        const std::size_t per_block =
+            width * per_unit +
+            (unit_warps * static_cast<std::size_t>(n_segs) + LB::kWarpsPerBlock) * np * sizeof(double);
+
+        // The cards: kMinBlocksPerDevice's rule, and every card as soon as
+        // one card alone would need more than one launch. That rule weighs
+        // a card's start-up against blocks of a cheap kernel; the adjoint's
+        // trail, steps x grid nodes a path, holds a launch at a few blocks
+        // on the fine levels of a multilevel run, which then queue on one
+        // card: the corridor variance swap of SPY (page request, levels
+        // 0..6) ran 66 launches of at most 2 blocks, 24.8 of its 32.0 s of
+        // GPU, on card 0 while card 1 was idle 99 % of the time (issue #756,
+        // 2026-12-18). Both cards now: 32.35 -> 17.49 s warm (card 1 busy
+        // 92 %), and SPY's default request 2.34 -> 1.82 s, two V100s, the
+        // price and its 5 095 risks the same bits. The cards share whole
+        // slices, so the risks are the same bits on any number of them
+        // (ADR-G5).
+        const std::vector<int> devices = devices_of(req);
+        std::size_t n_cards = devices_used(devices.size(), bps * reps);
+        if (n_cards < devices.size() &&
+            launch_blocks(devices.front(), bps * reps,
+                          per_block + sobol_bytes_per_block(req, width), width, req.max_blocks_per_launch) < bps * reps)
+            n_cards = devices.size();
+        n_cards = std::min<std::size_t>(n_cards, static_cast<std::size_t>(n_slices));
+
         // Each device: its slices, folded as their batches arrive.
         auto job = [&](int device, uint64_t c0, uint64_t c1)
         {
             DeviceArrays mem;
             const mc::ScriptPathView v = device_view(req, mem, device);
             const detail::StackLimitRestore release_stack;
-            // Per thread: the compiled adjoint's checkpoints (the model's
-            // state per drawing step, the script's variables and the payoff
-            // per date).
-            long trail_len = 0;
-            {
-                long drawing = 0;
-                for (int d : req.model->draws)
-                    drawing += d ? 1 : 0;
-                // per date, what qm_drive saves: every slot past the
-                // model's (the variables, the payoff, and the last step's
-                // forward and variance when the script reads them)
-                // per drawing step: the model's state and the survivals'
-                // running products
-                trail_len = drawing * (layout.n_model + layout.n_surv) +
-                            static_cast<long>(req.program->n_events()) * (layout.n_state() - layout.n_model);
-            }
-            trail_len = std::max<long>(trail_len, 1);
-            // and its gradient trail's pairs, at most: every statement of a
-            // block runs at most once a run (the IR has no loops), so the
-            // bound holds by construction (issue #342)
-            long cap = 0;
-            {
-                long drawing = 0;
-                for (int d : req.model->draws)
-                    drawing += d ? 1 : 0;
-                cap = drawing * compiled.grid_writes_step +
-                      static_cast<long>(req.program->n_events()) * compiled.grid_writes_event +
-                      compiled.grid_writes_init + layout.n_risks;
-            }
-            if (cap > INT32_MAX / 2)
-                throw InvalidInput("GPU: the per-path adjoint's gradient trail would be too long");
-            cap = std::max<long>(cap, 1);
-
-            // Launch size from the memory a unit needs (its checkpoints, its
-            // trail, a Sobol point), never a default; each batch's dense row
-            // on top. Phoenix autocall under SLV on the page's 100 x 129
-            // leverage grid (65 536 paths, 504 steps): ~21 KB a path in a
-            // single launch, where the dense row took 100 KB a thread at 8
-            // paths a thread.
-            const std::size_t per_unit = static_cast<std::size_t>(trail_len) * sizeof(double) +
-                                         static_cast<std::size_t>(cap) * (sizeof(std::int32_t) + sizeof(double)) +
-                                         sizeof(std::int32_t);
-            constexpr std::size_t kUnitWarps = LB::kUnitsPerBlock / LB::kWarpSize; // 64 a logical block
-            const std::size_t per_block = static_cast<std::size_t>(LB::kUnitsPerBlock) * per_unit +
-                                          (kUnitWarps + LB::kWarpsPerBlock) * np * sizeof(double);
-            const DrawSetup s = draw_setup(req, v, mem, device, per_block, true);
+            const DrawSetup s = draw_setup(req, v, mem, device, per_block, true, width);
             const uint64_t span = slice_begin(c1) - slice_begin(c0);
             // (No host staging cap any more: the rows are folded on the card,
             // fold_slices, and their memory is in per_block.)
             const uint64_t per_launch = std::min<uint64_t>(s.blocks_per_launch, std::max<uint64_t>(span, 1));
-            const long rows = static_cast<long>(per_launch) * LB::kUnitsPerBlock;
+            const long rows = static_cast<long>(per_launch) * static_cast<long>(width);
             const long max_batches = static_cast<long>(per_launch) * LB::kWarpsPerBlock;
             const auto urows = static_cast<std::size_t>(rows);
             double *d_trail = mem.alloc<double>(urows * static_cast<std::size_t>(trail_len));
             auto *d_index = mem.alloc<std::int32_t>(urows * static_cast<std::size_t>(cap));
             double *d_value = mem.alloc<double>(urows * static_cast<std::size_t>(cap));
             auto *d_count = mem.alloc<std::int32_t>(urows);
-            double *d_warp_rows = mem.alloc<double>(static_cast<std::size_t>(per_launch) * kUnitWarps * np);
+            double *d_warp_rows =
+                mem.alloc<double>(static_cast<std::size_t>(per_launch) * unit_warps * static_cast<std::size_t>(n_segs) * np);
             double *d_rows = mem.alloc<double>(static_cast<std::size_t>(max_batches) * np);
             int *d_overflow = mem.alloc<int>(1);
             detail::check(cudaMemset(d_overflow, 0, sizeof(int)), "cudaMemset");
@@ -1086,6 +1318,16 @@ namespace quantModeling::gpu
             path.trail_count = d_count;
             path.trail_cap = static_cast<std::int32_t>(cap);
             path.rows = rows;
+            // The forward curve's pillars' adjoints, one row each: the kernel
+            // reads their count, so it does not depend on the curve (#560).
+            if (rows > INT32_MAX)
+                throw InvalidInput("GPU: the per-path adjoint's launch is too large");
+            path.n_pillars = layout.n_pillars;
+            if (layout.n_pillars > 0)
+                path.pillar_adjoints = mem.alloc<double>(urows * static_cast<std::size_t>(layout.n_pillars));
+            // Time-major rows for one grid; several assets' grids (#644) keep
+            // the risks' order (the identity: the same sums, in a row's other
+            // place).
             GridOrder order;
             if (layout.th_grid >= 0 && !req.model->grid.empty() &&
                 static_cast<long>(path.grid0) + static_cast<long>(path.grid_nK) * path.grid_nT == n_params)
@@ -1127,14 +1369,14 @@ namespace quantModeling::gpu
             auto after = [&](uint64_t b0, uint64_t count)
             {
                 const long n_batches = static_cast<long>(count) * LB::kWarpsPerBlock;
-                const long n_warps = static_cast<long>(count) * static_cast<long>(kUnitWarps);
-                fold_trails<<<static_cast<unsigned>((n_warps * LB::kWarpSize + 255) / 256), 256>>>(
-                    d_index, d_value, d_count, rows, static_cast<int>(cap), n_params, order, n_warps, d_warp_rows,
-                    d_overflow);
+                const long n_warps = static_cast<long>(count) * static_cast<long>(unit_warps);
+                fold_trails<<<static_cast<unsigned>((n_warps * n_segs * LB::kWarpSize + 255) / 256), 256>>>(
+                    d_index, d_value, d_count, rows, static_cast<int>(cap), n_params, order, n_warps, seg_len, n_segs,
+                    d_warp_rows, d_overflow);
                 detail::check(cudaGetLastError(), "fold_trails launch");
                 const long cells = n_batches * n_params;
-                fold_batches<<<static_cast<unsigned>((cells + 255) / 256), 256>>>(d_warp_rows, n_params, order,
-                                                                                  n_batches, d_rows);
+                fold_batches<<<static_cast<unsigned>((cells + 255) / 256), 256>>>(
+                    d_warp_rows, n_params, order, n_batches, static_cast<int>(unit_warps), n_warps, n_segs, d_rows);
                 detail::check(cudaGetLastError(), "fold_batches launch");
                 // batch 8 c + w is warp w of block c: the rows are already
                 // batch-major per block, in block order -- the order the
@@ -1173,16 +1415,17 @@ namespace quantModeling::gpu
                 detail::check(cudaGetLastError(), "fold_slices launch");
             };
             void *fn = compiled.on(req, device);
-            uint64_t n_units = req.n_units, per_segment = bps;
+            uint64_t n_units = req.n_units, per_segment = bps, unit_width = width;
             const detail::LaunchUnits<double> launch = [&](uint64_t b, uint64_t count, double *d_samples)
             {
                 // a unit past n_units writes no trail: its length must read 0
                 detail::check(cudaMemsetAsync(d_count, 0, urows * sizeof(std::int32_t)), "cudaMemset");
-                void *args[] = {&b, &per_segment, &n_units, &count, &path, &d_samples};
-                jit::launch(fn, detail::unit_grid(count), LB::kThreadsPerBlock, args);
+                void *args[] = {&b, &per_segment, &n_units, &count, &path, &d_samples, &unit_width};
+                jit::launch(fn, static_cast<unsigned>(count * width / LB::kThreadsPerBlock), LB::kThreadsPerBlock,
+                            args);
             };
             const std::vector<WelfordAccumulator> price = detail::run_block_range_units<WelfordAccumulator, double>(
-                device, first, last, bps, req.n_units, per_launch, launch, after);
+                device, first, last, bps, req.n_units, per_launch, launch, after, width);
             int overflow = 0;
             detail::check(cudaMemcpy(&overflow, d_overflow, sizeof(int), cudaMemcpyDeviceToHost), "cudaMemcpy");
             {
@@ -1217,9 +1460,8 @@ namespace quantModeling::gpu
                     price.begin() + static_cast<std::ptrdiff_t>(slice_begin(c + 1) - first));
             return slices;
         };
-        // as many cards as the blocks would use, sharing whole slices
-        const std::vector<FoldSlice> slices = detail::run_on_n_devices<FoldSlice>(
-            devices_of(req), devices_used(devices_of(req).size(), bps * reps), n_slices, job);
+        // n_cards of the devices (above), sharing whole slices
+        const std::vector<FoldSlice> slices = detail::run_on_n_devices<FoldSlice>(devices, n_cards, n_slices, job);
 
         // The slices merge in their order -- the same sums whatever the
         // number of devices. Pseudo-random: batches of one warp (512 paths),
@@ -1259,6 +1501,7 @@ namespace quantModeling::gpu
         }
 
         ScriptAdjointGpuResult res;
+        res.gpus = static_cast<int>(n_cards);
         res.note = std::string(capped ? "adjoint kernel (capped at 128 registers), " : "adjoint kernel, ") +
                    compiled.note;
         res.risks.assign(np, 0.0);

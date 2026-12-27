@@ -19,6 +19,11 @@ services:
     image: ghcr.io/hadrient/quant-modeling:${COMMIT_SHA:-latest}
     container_name: quant-modeling
     restart: unless-stopped
+    # How long `docker stop` waits before it kills (default 10 s). An idle API
+    # stops in about a second. The worst case is longer: 8 s for the requests in
+    # progress (web/entrypoint.sh), then up to 20 s for the threads and the
+    # audit flush when Kafka does not answer, then the telemetry (issue #865).
+    stop_grace_period: 60s
     labels:
       # Same name as OTEL_SERVICE_NAME below: the compose service is `app`.
       service.name: quant-modeling-api
@@ -84,6 +89,10 @@ services:
       # never depends on the platform. IP_HMAC_SECRET is optional: unset, it
       # reuses JWT_SECRET to hash IPs (contract §1, ADR-009).
       - QM_AUDIT_SINK=${QM_AUDIT_SINK:-kafka}
+      # Without this, "kafka" is refused and events stay in the spool. Written
+      # here and nowhere else: a development API must never reach that Kafka
+      # (api/app/audit/sinks.py, issue #856).
+      - QM_AUDIT_KAFKA_ALLOWED=1
       - QM_KAFKA_BOOTSTRAP=${QM_KAFKA_BOOTSTRAP:-kafka:9092}
       - QM_AUDIT_IP_HMAC_SECRET=${QM_AUDIT_IP_HMAC_SECRET:-}
       # Replay of a recorded valuation (WP 18e, POST /api/admin/replay/{id}):

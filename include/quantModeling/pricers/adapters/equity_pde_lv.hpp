@@ -22,7 +22,10 @@ namespace quantModeling
      *        (pde::solve_pde_2d, modified Craig-Sneyd): delta and gamma off
      *        the grid, dV/dv0 in the diagnostics; discretisation_bias from a
      *        solve on half the cells and steps, (half - fine) / 3 (second
-     *        order, measured in P3).
+     *        order, measured in P3). With product.compute_greeks and
+     *        product.risk_report, the adjoint of the fine solve (#614) in
+     *        risks: the Heston parameters, rate, div and, for SLV, dV/dL per
+     *        leverage node.
      */
     PricingResult price_pde_stoch_vol(const PdeStochVolInput &in);
 

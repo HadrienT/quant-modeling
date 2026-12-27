@@ -701,6 +701,13 @@ namespace quantModeling::scripting
                 expect(TokenKind::RParen, "')' to close 'fwd(...)'");
                 return node;
             }
+            case TokenKind::Vol:
+            {
+                advance();
+                expect(TokenKind::LParen, "'(' after 'vol'");
+                expect(TokenKind::RParen, "')' -- vol() takes no argument: the volatility of spot() at the date");
+                return std::make_unique<NodeVol>();
+            }
             case TokenKind::Yf:
             case TokenKind::FwdRate:
             {

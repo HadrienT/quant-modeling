@@ -1,6 +1,7 @@
 # title: Basket call
 # category: Multi-asset
 # underlyings: 3
+# source: Choi, Sum of All Black-Scholes-Merton Models: An Efficient Pricing Method for Spread, Basket, and Asian Options, Journal of Futures Markets, 2018
 # source: Bouzoubaa & Osseiran, Exotic Options and Hybrids: A Guide to Structuring, Pricing and Trading, Wiley, 2010
 # summary: A call on the equally weighted average performance of three stocks: diversification makes it cheaper than three calls.
 # param: notional = 1000 | amount | Notional

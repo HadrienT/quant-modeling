@@ -14,6 +14,9 @@ from .schemas import MethodologySection, PricingResponse
 
 QuoteSetId = Literal["usd-sofr", "eur-illustrative"]
 SwaptionModel = Literal["bachelier", "black", "sabr", "hull_white"]
+#: A row of the model-by-model table: the models, plus SABR by its 2D PDE, a
+#: check of Hagan's expansion on the same parameters (issue #632).
+SwaptionPriceKey = Literal["bachelier", "black", "sabr", "sabr_pde", "hull_white"]
 
 # ── Quotes ───────────────────────────────────────────────────────────────────
 
@@ -211,7 +214,7 @@ class HullWhiteCalibrationResult(BaseModel):
 
 
 class SwaptionModelPrice(BaseModel):
-    key: SwaptionModel
+    key: SwaptionPriceKey
     model: str
     price: float
     implied_normal_vol: Optional[float]
@@ -267,19 +270,12 @@ class MarketSwaptionVol(BaseModel):
     expiry: float
     tenor: float
     normal_vol: float = Field(
-        description="Median over the window, every trade, rate units"
+        description="Median over the window, rate units, of the trades whose "
+        "premium convention is known (issue 887)"
     )
     low: float = Field(description="Lower quartile")
     high: float = Field(description="Upper quartile")
     trades: int
-    quartile_trades: int = Field(
-        description="The trades the quartiles rest on: those whose premium "
-        "convention is known (not bilateral), or every trade when fewer than "
-        "three are (issue 193)"
-    )
-    quartiles_known: bool = Field(
-        description="False when the quartiles fall back on every trade"
-    )
 
 
 class RejectedTrades(BaseModel):

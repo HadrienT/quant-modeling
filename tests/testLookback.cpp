@@ -1,11 +1,17 @@
+// Lookbacks as the site prices them: the product library's fixed- and
+// floating-strike lookback calls (api/app/product_library), rendered on one
+// year from 2026-06-01 (tests/library_cases), on the script route under
+// Black-Scholes (blueprint WP 36, lot 6). The puts have no template, so no
+// Monte Carlo of theirs is tested here (the maintainer's choice of
+// 2026-12-12).
+
 #include <gtest/gtest.h>
 
-#include "quantModeling/models/equity/black_scholes.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include "quantModeling/pricers/pricer.hpp"
 #include "quantModeling/pricers/registry.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
 
 namespace quantModeling
 {
@@ -20,169 +26,71 @@ namespace quantModeling
         constexpr Real q = 0.02;
         constexpr Real sigma = 0.20;
 
-        // ---- Helpers -------------------------------------------------------
-
         PricingResult price_vanilla(bool is_call)
         {
             VanillaBSInput in{S0, K, T, r, q, sigma, is_call};
-            PricingRequest request{
-                InstrumentKind::EquityVanillaOption,
-                ModelKind::BlackScholes,
-                EngineKind::Analytic,
-                PricingInput{in}};
+            PricingRequest request{InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, EngineKind::Analytic,
+                                   PricingInput{in}};
             return default_registry().price(request);
         }
 
-        PricingResult price_lookback(
-            bool is_call,
-            LookbackStyle style,
-            LookbackExtremum extremum,
-            int n_paths = 200000, int seed = 42)
+        PricingResult price_case(const std::string &id, Real vol = sigma, int n_paths = 200000, int seed = 42,
+                                 bool greeks = false)
         {
-            LookbackBSInput in{};
-            in.spot = S0;
-            in.strike = K;
-            in.maturity = T;
-            in.rate = r;
-            in.dividend = q;
-            in.vol = sigma;
-            in.is_call = is_call;
-            in.style = style;
-            in.extremum = extremum;
-            in.n_steps = 0;
-            in.n_paths = n_paths;
-            in.seed = seed;
-
-            PricingRequest request{
-                InstrumentKind::EquityLookbackOption,
-                ModelKind::BlackScholes,
-                EngineKind::MonteCarlo,
-                PricingInput{in}};
-            return default_registry().price(request);
+            const auto &c = library_test::rendered(id);
+            EXPECT_DOUBLE_EQ(library_test::maturity(c), T) << id;
+            PricingSettings s = library_test::paths(n_paths, seed);
+            s.mc_device = ComputeDevice::Cpu;
+            return price_by_script(library_test::route(c, library_test::black_scholes(S0, r, q, vol)), s, greeks);
         }
 
     } // namespace
 
-    // ---- Fixed-strike sanity bounds ----------------------------------------
+    // ---- Sanity bounds -----------------------------------------------------
 
-    // Fixed-strike lookback call on the maximum always pays at least as much as
-    // a vanilla call with the same strike, because max(S) >= S_T.
+    // The fixed-strike call on the maximum pays at least the vanilla call of
+    // the same strike, because max(S) >= S_T.
     TEST(LookbackMC, FixedStrikeCallMaxIsAboveVanillaCall)
     {
         const PricingResult vanilla = price_vanilla(true);
-        const PricingResult lookback = price_lookback(
-            true, LookbackStyle::FixedStrike, LookbackExtremum::Maximum);
-
+        const PricingResult lookback = price_case("fixed_lookback_call_k100_1y");
         EXPECT_GT(lookback.npv, vanilla.npv);
-        EXPECT_GT(lookback.mc_std_error, 0.0);
     }
 
-    // Fixed-strike lookback put on the minimum always pays at least as much as
-    // a vanilla put with the same strike, because min(S) <= S_T.
-    TEST(LookbackMC, FixedStrikePutMinIsAboveVanillaPut)
-    {
-        const PricingResult vanilla = price_vanilla(false);
-        const PricingResult lookback = price_lookback(
-            false, LookbackStyle::FixedStrike, LookbackExtremum::Minimum);
-
-        EXPECT_GT(lookback.npv, vanilla.npv);
-        EXPECT_GT(lookback.mc_std_error, 0.0);
-    }
-
-    // ---- Floating-strike correctness ---------------------------------------
-
-    // Float call pays S_T - S_min >= 0, and since S_min <= S0 by construction
-    // (initialised at S0, path can only move down from there), float call >= vanilla ATM call.
+    // The floating-strike call pays S_T - min(S) >= S_T - S0, and is never
+    // negative: above the ATM vanilla call.
     TEST(LookbackMC, FloatingStrikeCallAboveVanillaCall)
     {
         const PricingResult vanilla = price_vanilla(true);
-        const PricingResult lookback = price_lookback(
-            true, LookbackStyle::FloatingStrike, LookbackExtremum::Minimum);
-
+        const PricingResult lookback = price_case("floating_lookback_call_1y");
         EXPECT_GT(lookback.npv, vanilla.npv);
-        EXPECT_GT(lookback.mc_std_error, 0.0);
     }
-
-    // Float put pays S_max - S_T >= 0, and since S_max >= S0, float put >= vanilla ATM put.
-    TEST(LookbackMC, FloatingStrikePutAboveVanillaPut)
-    {
-        const PricingResult vanilla = price_vanilla(false);
-        const PricingResult lookback = price_lookback(
-            false, LookbackStyle::FloatingStrike, LookbackExtremum::Maximum);
-
-        EXPECT_GT(lookback.npv, vanilla.npv);
-        EXPECT_GT(lookback.mc_std_error, 0.0);
-    }
-
-    // The engine must derive the correct extremum for floating-strike options
-    // regardless of the extremum field value. A floating call priced with
-    // extremum=Minimum and extremum=Maximum should give the same result because
-    // the engine ignores the field for FloatingStrike.
-    TEST(LookbackMC, FloatingStrikeIgnoresExtremumField)
-    {
-        const PricingResult p_min = price_lookback(
-            true, LookbackStyle::FloatingStrike, LookbackExtremum::Minimum, 300000, 7);
-        const PricingResult p_max = price_lookback(
-            true, LookbackStyle::FloatingStrike, LookbackExtremum::Maximum, 300000, 7);
-
-        // Same seed => identical paths => price must be bit-exact.
-        EXPECT_NEAR(p_min.npv, p_max.npv, 1e-12);
-    }
-
-    // ---- Greeks are populated ----------------------------------------------
 
     TEST(LookbackMC, GreeksArePopulated)
     {
-        const PricingResult res = price_lookback(
-            true, LookbackStyle::FixedStrike, LookbackExtremum::Maximum);
-
+        const PricingResult res = price_case("fixed_lookback_call_k100_1y", sigma, 50000, 42, true);
         ASSERT_TRUE(res.greeks.delta.has_value());
         ASSERT_TRUE(res.greeks.gamma.has_value());
         ASSERT_TRUE(res.greeks.vega.has_value());
         ASSERT_TRUE(res.greeks.rho.has_value());
-        ASSERT_TRUE(res.greeks.theta.has_value());
-
-        // Delta of a call-on-max must be positive.
         EXPECT_GT(*res.greeks.delta, 0.0);
-
-        // Std errors must be non-negative.
+        EXPECT_GT(*res.greeks.vega, 0.0);
         EXPECT_GE(*res.greeks.delta_std_error, 0.0);
         EXPECT_GE(*res.greeks.vega_std_error, 0.0);
         EXPECT_GE(*res.greeks.gamma_std_error, 0.0);
-        EXPECT_GE(*res.greeks.theta_std_error, 0.0);
         EXPECT_GE(*res.greeks.rho_std_error, 0.0);
     }
 
-    // ---- Monotonicity in volatility ----------------------------------------
-
-    // Higher vol -> higher lookback price (true for both fixed and floating).
+    // Higher vol -> higher lookback price, fixed and floating alike.
     TEST(LookbackMC, PriceIncreasesWithVol)
     {
-        auto price_with_vol = [](Real v)
+        for (const char *id : {"fixed_lookback_call_k100_1y", "floating_lookback_call_1y"})
         {
-            LookbackBSInput in{};
-            in.spot = S0;
-            in.strike = K;
-            in.maturity = T;
-            in.rate = r;
-            in.dividend = q;
-            in.vol = v;
-            in.is_call = true;
-            in.style = LookbackStyle::FixedStrike;
-            in.extremum = LookbackExtremum::Maximum;
-            in.n_paths = 200000;
-            in.seed = 99;
-            in.compute_greeks = false; // the price only (#335: the tape timed out under ASan)
-            PricingRequest request{
-                InstrumentKind::EquityLookbackOption,
-                ModelKind::BlackScholes,
-                EngineKind::MonteCarlo,
-                PricingInput{in}};
-            return default_registry().price(request).npv;
-        };
-
-        EXPECT_LT(price_with_vol(0.10), price_with_vol(0.30));
-        EXPECT_LT(price_with_vol(0.30), price_with_vol(0.50));
+            const Real low = price_case(id, 0.10).npv, mid = price_case(id, 0.30).npv,
+                       high = price_case(id, 0.50).npv;
+            EXPECT_LT(low, mid) << id;
+            EXPECT_LT(mid, high) << id;
+        }
     }
 
     // ---- The script route's adjoint on the route's threads (#335) ----------
@@ -190,18 +98,10 @@ namespace quantModeling
     // in batch order, so the greeks are the same bits on one thread or four.
     TEST(ScriptRouteThreads, AdjointGreeksAreTheSameBitsOnAnyNumberOfThreads)
     {
-        ScriptRoute route;
-        route.valuation = script_builders::valuation();
-        route.maturity = 1.0;
-        route.model.model = "black_scholes";
-        route.model.spot = 100.0;
-        route.model.rate = 0.03;
-        route.model.dividend = 0.01;
-        route.model.vol = 0.2;
+        ScriptRoute route =
+            library_test::route(library_test::rendered("european_call_k100_1y"),
+                                library_test::black_scholes(100.0, 0.03, 0.01, 0.2));
         route.name = "threads test";
-        const int days = ticks_for(1.0);
-        route.script = [days](const scripting::ScriptModelSpec &, int shift)
-        { return script_builders::european(true, 100.0, days + shift); };
         auto priced = [&](int threads)
         {
             PricingSettings settings;
@@ -224,44 +124,33 @@ namespace quantModeling
 
     TEST(LookbackMC, ReproducibleWithSeed)
     {
-        const PricingResult p1 = price_lookback(
-            true, LookbackStyle::FixedStrike, LookbackExtremum::Maximum, 100000, 11);
-        const PricingResult p2 = price_lookback(
-            true, LookbackStyle::FixedStrike, LookbackExtremum::Maximum, 100000, 11);
-
-        EXPECT_NEAR(p1.npv, p2.npv, 1e-12);
-        EXPECT_NEAR(p1.mc_std_error, p2.mc_std_error, 1e-12);
+        const PricingResult p1 = price_case("fixed_lookback_call_k100_1y", sigma, 100000, 11);
+        const PricingResult p2 = price_case("fixed_lookback_call_k100_1y", sigma, 100000, 11);
+        EXPECT_EQ(p1.npv, p2.npv);
+        EXPECT_EQ(p1.mc_std_error, p2.mc_std_error);
     }
 
-    // ---- The script route's delta (WP 26 P3) ------------------------------
-    // Black-Scholes is homogeneous of degree one in (S0, K): V(λS0, λK) =
-    // λV, so Euler's identity gives delta = (V - K dV/dK) / S0, from prices
-    // alone. The route's delta (central differences, the initial spot moving
-    // with the model's) must satisfy it.
-
-    TEST(LookbackMC, DeltaSatisfiesEulersIdentity)
+    // ---- The script route's delta ------------------------------------------
+    // Started today, the product's first event (its strike and running
+    // maximum) is fixed on today's spot, and the bumped runs hold it fixed,
+    // as the site does: the route's delta is the derivative of the price in
+    // the model's spot alone, the fixing held. Against the central
+    // difference of prices on common random numbers.
+    TEST(LookbackMC, DeltaIsTheBumpOfTheSpotWithTheFixingHeld)
     {
-        auto price_k = [](Real k)
+        const auto &c = library_test::rendered("fixed_lookback_call_k100_1y");
+        auto priced = [&](Real spot, bool greeks)
         {
-            LookbackBSInput in{};
-            in.spot = S0;
-            in.strike = k;
-            in.maturity = T;
-            in.rate = r;
-            in.dividend = q;
-            in.vol = sigma;
-            in.is_call = true;
-            in.n_paths = 1 << 17;
-            in.seed = 9;
-            return default_registry().price(
-                {InstrumentKind::EquityLookbackOption, ModelKind::BlackScholes, EngineKind::MonteCarlo, PricingInput{in}});
+            ScriptRoute route = library_test::route(c, library_test::black_scholes(spot, r, q, sigma));
+            route.historical_fixings = {{c.valuation, {S0}}};
+            PricingSettings s = library_test::paths(1 << 17, 9);
+            s.mc_device = ComputeDevice::Cpu;
+            return price_by_script(route, s, greeks);
         };
-        const PricingResult base = price_k(K);
-        const Real dVdK = (price_k(K + 1.0).npv - price_k(K - 1.0).npv) / 2.0;
-        const Real euler = (base.npv - K * dVdK) / S0;
+        const PricingResult base = priced(S0, true);
+        const Real fd = (priced(S0 + 0.5, false).npv - priced(S0 - 0.5, false).npv) / 1.0;
         ASSERT_TRUE(base.greeks.delta.has_value());
-        EXPECT_NEAR(*base.greeks.delta, euler, 4.0 * base.greeks.delta_std_error.value_or(0.0) + 2e-3)
-            << "Euler " << euler;
+        EXPECT_NEAR(*base.greeks.delta, fd, 4.0 * base.greeks.delta_std_error.value_or(0.0) + 2e-3) << "bump " << fd;
     }
 
 } // namespace quantModeling

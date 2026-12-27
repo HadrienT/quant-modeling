@@ -88,19 +88,28 @@ struct QmFrame
     const double *tm;       // the date's terms
     const double *gK;       // the local-vol grid's strikes and times
     const double *gT;
-    int nK, nT, grid0, reserved;
+    int nK, nT, grid0;
+    int pil_stride;         // pillar j's adjoint at lpil[j * pil_stride]
     void *cell;             // the adjoint's backward sweep: the grid cell of the step
     void *hint;             // the path's last grid indices, for the lookups (not read here)
     const double *gS;       // the strike nodes' slope coefficients (not read here)
-    double *lpil;           // the forward curve's pillars' adjoints, this path's
+    double *lpil;           // the forward curve's pillars' adjoints, this path's (their count is data)
+    const int *gA;          // local vol on several assets: each asset's grid (not read here)
 };
 
 extern "C" __device__ double qm_grid_vol(const QmFrame *f, double spot, double t);
 extern "C" __device__ double qm_grid_slope(const QmFrame *f, double spot, double t);
 extern "C" __device__ void qm_grid_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ double qm_grid_curvature(const QmFrame *f, double spot, double t);
+extern "C" __device__ void qm_grid_slope_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ void qm_grid_and_slope_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ double qm_grid_vol_of(const QmFrame *f, int asset, double spot, double t);
+extern "C" __device__ double qm_grid_slope_of(const QmFrame *f, int asset, double spot, double t);
+extern "C" __device__ void qm_grid_accumulate_of(const QmFrame *f, int asset, double spot, double t, double adjoint);
 extern "C" __device__ double qm_grid_leverage(const QmFrame *f, double spot, double t);
 extern "C" __device__ double qm_grid_leverage_slope(const QmFrame *f, double spot, double t);
 extern "C" __device__ void qm_grid_leverage_accumulate(const QmFrame *f, double spot, double t, double adjoint);
+extern "C" __device__ void qm_grid_leverage_slope_accumulate(const QmFrame *f, double spot, double t, double adjoint);
 extern "C" __device__ void qm_theta_add(const QmFrame *f, int index, double adjoint);
 
 static __device__ __forceinline__ double qm_clamp01(double v)
@@ -163,6 +172,32 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
             if (declared > 0)
                 o << ";\n";
             std::string pad = indent;
+            // A block that holds a slope's adjoint (a Milstein step's
+            // backward sweep, #725) writes it with the vol's: its GridAccum
+            // calls the fused accumulation, every other block the plain one.
+            const bool slope_adjoint = std::any_of(b.code.begin(), b.code.end(), [](const ir::Inst &i)
+                                                   { return i.op == Op::GridSlopeAccum; });
+            if (slope_adjoint)
+            {
+                // The held adjoint is written by the vol's accumulation that
+                // follows it: check that one does, on the same cell.
+                std::int32_t held = -1;
+                for (std::int32_t k = 0; k < n; ++k)
+                {
+                    const ir::Inst &in = b.code[static_cast<std::size_t>(k)];
+                    if (in.op == Op::GridSlopeAccum)
+                        held = k;
+                    else if (in.op == Op::GridAccum && held >= 0)
+                    {
+                        const ir::Inst &h = b.code[static_cast<std::size_t>(held)];
+                        if (h.b != in.b || h.c != in.c)
+                            throw InvalidInput("script IR: a slope's adjoint on another cell than its vol's");
+                        held = -1;
+                    }
+                }
+                if (held >= 0)
+                    throw InvalidInput("script IR: a slope's adjoint with no vol accumulation after it");
+            }
             for (std::int32_t k = 0; k < n; ++k)
             {
                 const ir::Inst &in = b.code[static_cast<std::size_t>(k)];
@@ -197,6 +232,7 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                     case Op::Spot:
                     case Op::Df:
                     case Op::Fwd:
+                    case Op::Vol:
                     case Op::Surv:
                     case Op::Num:
                         throw InvalidInput("script IR: a script-level block reached the CUDA backend unbound");
@@ -267,23 +303,49 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                         o << x(k) << " = (" << a << " != 0.0) ? " << c << " : " << x(in.c) << ";";
                         break;
                     case Op::Up:
-                        o << x(k) << " = qm_up(" << a << ", " << lit(in.x) << ", " << lit(2.0 * in.x) << ");";
+                        o << x(k) << " = qm_up(" << a << ", " << c << ", 2.0 * " << c << ");";
                         break;
                     case Op::Tent:
-                        o << x(k) << " = qm_tent(" << a << ", " << lit(in.x) << ");";
+                        o << x(k) << " = qm_tent(" << a << ", " << c << ");";
                         break;
+                    // Asset 0's grid is the frame's own; another asset's
+                    // (local vol on several, #644) the _of lookups'.
                     case Op::GridVol:
-                        o << x(k) << " = qm_grid_vol(f, " << a << ", " << c << ");";
+                        if (in.x == 0.0)
+                            o << x(k) << " = qm_grid_vol(f, " << a << ", " << c << ");";
+                        else
+                            o << x(k) << " = qm_grid_vol_of(f, " << static_cast<int>(in.x) << ", " << a << ", " << c
+                              << ");";
                         break;
                     case Op::GridSlope:
-                        o << x(k) << " = qm_grid_slope(f, " << a << ", " << c << ");";
+                        if (in.x == 0.0)
+                            o << x(k) << " = qm_grid_slope(f, " << a << ", " << c << ");";
+                        else
+                            o << x(k) << " = qm_grid_slope_of(f, " << static_cast<int>(in.x) << ", " << a << ", " << c
+                              << ");";
                         break;
                     case Op::GridAccum:
-                        o << "qm_grid_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        if (in.x == 0.0)
+                            o << (slope_adjoint ? "qm_grid_and_slope_accumulate(f, " : "qm_grid_accumulate(f, ") << c
+                              << ", " << x(in.c) << ", " << a << ");";
+                        else
+                            o << "qm_grid_accumulate_of(f, " << static_cast<int>(in.x) << ", " << c << ", " << x(in.c)
+                              << ", " << a << ");";
                         break;
-                    case Op::GridCurv:
+                    case Op::GridCurv: // a Milstein step's (#725): local vol on one asset
+                        if (in.x != 0.0)
+                            throw InvalidInput("script IR: Milstein before the dates is local vol's on one asset");
+                        o << x(k) << " = qm_grid_curvature(f, " << a << ", " << c << ");";
+                        break;
+                    case Op::GridSlopeAccum: // held, written by the vol's GridAccum (above)
+                        if (in.x != 0.0)
+                            throw InvalidInput("script IR: Milstein before the dates is local vol's on one asset");
+                        o << "qm_grid_slope_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        break;
+                    case Op::GridThird:
                     case Op::GridAccumDir:
                     case Op::GridSlopeAccumDir:
+                    case Op::GridCurvAccumDir:
                         throw InvalidInput("script IR: the second order through the local-vol grid runs on the "
                                            "host only (no device code)");
                     case Op::GridLev:
@@ -295,6 +357,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                     case Op::GridLevAccum:
                         o << "qm_grid_leverage_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
                         break;
+                    case Op::GridLevSlopeAccum:
+                        o << "qm_grid_leverage_slope_accumulate(f, " << c << ", " << x(in.c) << ", " << a << ");";
+                        break;
                     case Op::CurveShift: // a pillar shift, at zero (WP 32)
                         o << x(k) << " = 0.0;";
                         break;
@@ -305,10 +370,14 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                             throw InvalidInput("script IR: the forward curve's pillars are the adjoint's scalar "
                                                "parameters");
                         // Their own array (#361): an index known only at run
-                        // time puts the whole array in local memory, and
-                        // f->lth, the model's parameters, stays in registers.
-                        o << "if (" << c << " >= 0.0) f->lpil[static_cast<int>(" << c << ")] += " << x(in.c)
-                          << " * " << a << ";";
+                        // time puts the whole array in memory, and f->lth, the
+                        // model's parameters, stays in registers. Strided by
+                        // the launch's rows in global memory (#560), so that
+                        // their count is data: one kernel whatever the curve.
+                        // (A local array of a fixed bound, 128, instead cost
+                        // the adjoints 3 to 28 %, one V100, 2026-12-13.)
+                        o << "if (" << c << " >= 0.0) f->lpil[static_cast<int>(" << c << ") * f->pil_stride] += "
+                          << x(in.c) << " * " << a << ";";
                         break;
                     }
 
@@ -371,9 +440,12 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                 if (out.cls == Op::State)
                     o << slot(e, out.index, out.tag) << (out.add ? " += " : " = ") << x(out.value) << ";\n";
                 else if (out.cls == Op::Theta && out.index < e.local_thetas) // a scalar parameter's adjoint
-                    o << (out.index < e.pillar0 ? "f->lth[" : "f->lpil[")
-                      << (out.index < e.pillar0 ? out.index : out.index - e.pillar0) << "] += " << x(out.value)
-                      << ";\n";
+                {
+                    if (out.index < e.pillar0)
+                        o << "f->lth[" << out.index << "] += " << x(out.value) << ";\n";
+                    else
+                        o << "f->lpil[" << out.index - e.pillar0 << " * f->pil_stride] += " << x(out.value) << ";\n";
+                }
                 else if (out.cls == Op::Theta)
                     o << "qm_theta_add(f, " << out.index << ", " << x(out.value) << ");\n";
                 else
@@ -387,7 +459,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         {
             int n = 0;
             for (const ir::Inst &in : b.code)
-                n += in.op == ir::Op::GridAccum ? 8 : (in.op == ir::Op::GridLevAccum ? 2 : 0);
+                n += in.op == ir::Op::GridAccum
+                         ? 8
+                         : (in.op == ir::Op::GridLevAccum ? 2 : 0);
             for (const ir::Out &out : b.outs)
                 n += out.cls == ir::Op::Theta && out.index >= local_thetas ? 1 : 0;
             return n;
@@ -441,14 +515,19 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
             out.why = "Vibrato covers one underlying under Black-Scholes or local vol";
             return out;
         }
-        if (half && (kind != DeviceModel::Kind::LocalVol || kernel == PathKernel::Vibrato))
+        if (half && (kind != DeviceModel::Kind::LocalVol || n_assets != 1 || kernel == PathKernel::Vibrato))
         {
             out.why = "the coarse path's conditioning on the fine one runs under local vol, without Vibrato";
             return out;
         }
-        if (milstein && (kind != DeviceModel::Kind::LocalVol || kernel != PathKernel::Price))
+        if (milstein && (kind != DeviceModel::Kind::LocalVol || n_assets != 1))
         {
-            out.why = "Milstein before the dates prices on the GPU under local vol; its risks run on the CPU's tape";
+            out.why = "Milstein before the dates is local vol's, on one underlying";
+            return out;
+        }
+        if (curve && kind == DeviceModel::Kind::LocalVol && n_assets != 1)
+        {
+            out.why = "local vol on several underlyings steps on a flat rate";
             return out;
         }
         const ir::PathProgram primal =
@@ -465,10 +544,11 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         constant(src, "qm_factors", l.factors);
         constant(src, "qm_step_cols", l.step_cols);
         constant(src, "qm_event_cols", l.event_cols);
-        constant(src, "qm_n_risks", l.n_risks);
-        // The forward curve's pillars: the last n_pillars risks, whose
-        // adjoints the path keeps apart (f->lpil, #361).
-        constant(src, "qm_n_pillars", l.n_pillars);
+        // The adjoint's: the model's scalar parameters alone. The forward
+        // curve's pillars follow them, their adjoints kept apart (f->lpil,
+        // #361), and their count is the request's data (PathUnit::n_pillars),
+        // not a constant of the source: a kernel serves every curve (#560).
+        constant(src, "qm_n_risks", kernel == PathKernel::Adjoint ? l.n_risks - l.n_pillars : l.n_risks);
         // The bridge survivals' running products: state a step both reads
         // and overwrites, which the adjoint checkpoints with the model's.
         constant(src, "qm_surv0", l.surv0());
@@ -534,15 +614,15 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                 out.grid_writes_step = grid_writes(adj.step, l.n_risks);
                 for (const ir::Block &b : adj.events)
                     out.grid_writes_event = std::max(out.grid_writes_event, grid_writes(b, l.n_risks));
+                // The pillars' adjoints are the unit's rows (qm_drive), not
+                // an array of the curve's count: the source does not depend
+                // on the day's curve (#560).
                 src << "extern \"C\" __device__ double qm_drive(const void *unit, void *draws, double *st, double "
-                       "*ast, double *lth, double *lpil);\n"
+                       "*ast, double *lth);\n"
                     << "extern \"C\" __device__ double qm_path(const void *unit, void *draws)\n{\n"
                     << "    double st[" << ns << "];\n    double ast[" << ns << "];\n    double lth["
-                    << std::max(1, e.pillar0) << "];\n";
-                if (l.n_pillars > 0)
-                    src << "    double lpil[" << l.n_pillars << "];\n    return qm_drive(unit, draws, st, ast, lth, lpil);\n}\n";
-                else
-                    src << "    return qm_drive(unit, draws, st, ast, lth, nullptr);\n}\n";
+                    << std::max(1, e.pillar0) << "];\n"
+                    << "    return qm_drive(unit, draws, st, ast, lth);\n}\n";
                 break;
             }
         }

@@ -4,11 +4,12 @@ blueprint/wp/26-performance.md, lot P0 (issue #206). Runs against the
 ``quantmodeling`` wheel: what the site runs.
 
     .venv/bin/python benchmarks/perf_matrix.py [--target 1e-3] [--budget 90]
-        [--only barrier] [--no-gpu] [--out benchmarks/results]
+        [--only barrier] [--config "CPU PCG32"] [--no-gpu]
+        [--out benchmarks/results] [--module-dir DIR] [--compare DIR]
 
-For each product, the hand-written engine (the registry's Monte-Carlo route)
-and, where a script equivalent is written below, the generic script engine in
-four configurations: CPU pseudo-random (PCG32, antithetic), CPU Sobol + bridge
+For each product, the hand-written engine where one is left (the registry's
+Monte-Carlo route: the vanilla, since WP 36 lot 6) and the generic script
+engine in four configurations: CPU pseudo-random (PCG32, antithetic), CPU Sobol + bridge
 (16 replicates), GPU Philox, GPU Sobol.
 
 Time to error:
@@ -22,6 +23,22 @@ The timed run is repeated three times, the median is kept.
 
 Every CPU run is single-threaded: no Monte-Carlo pricing of the wheel uses
 more than one thread today.
+
+Which module (#643): the venv's scikit-build-core editable install puts a
+finder first in ``sys.meta_path`` that loads the main tree's module whatever
+``PYTHONPATH`` says (and may rebuild it on import). ``--module-dir DIR`` drops
+that finder and imports ``quantmodeling`` from DIR, and fails if the module
+loaded is not DIR's. The JSON's ``meta`` records the module file and its
+``build_sha()`` in every mode.
+
+Comparing two builds (#643, the method of WP 26 §29): ``--compare DIR`` times
+the same route with the same path count on the base build (``--module-dir``,
+else the default import) and on DIR's, in separate processes, interleaved
+A B A B ..., ``--reps`` times each, and reports min(B) / min(A) per route. On
+the shared server one build gives 0.156 s or 0.286 s from one process to the
+next, so a median of three cannot see a 10 % change; the minimum of several
+interleaved runs can. The path count is the time-to-error count found on A.
+``--cpu N`` pins every timed process to core N.
 """
 
 from __future__ import annotations
@@ -30,6 +47,7 @@ import argparse
 import datetime as dt
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -38,12 +56,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-import quantmodeling as q
+#: The quantmodeling module, imported by load_quantmodeling() once the
+#: arguments say from where.
+q = None
 
 VALUATION = dt.date(2026, 1, 1)
 S0, K, R, Q, VOL = 100.0, 100.0, 0.03, 0.0, 0.2
 WEEKS = [VALUATION + dt.timedelta(days=7 * k) for k in range(1, 53)]
-T_WEEKLY = 364.0 / 365.0  # the 52 weekly dates, ACT/365F, as hand-written steps
 MAX_PATHS = 1 << 24
 
 # A smooth local-volatility grid: 20 % at the money, a skew, a term structure.
@@ -54,21 +73,17 @@ LV_SIGMA = [
 ]  # row-major K x T
 
 
-def lv_surface() -> "q.LocalVolSurface":
-    s = q.LocalVolSurface()
-    s.K_grid, s.T_grid, s.sigma_loc_flat = LV_K, LV_T, LV_SIGMA
-    return s
-
-
 # ── Runs ─────────────────────────────────────────────────────────────────────
 
 # A run prices with n paths and returns (npv, std error, diagnostics).
 Run = Callable[[int], tuple]
 
 
-def hand(fn, make) -> Run:
+def hand(fn: str, make) -> Run:
+    # fn is the module's function name, looked up at run time: the module is
+    # imported after the arguments are read.
     def run(n: int):
-        res = fn(make(n))
+        res = getattr(q, fn)(make(n))
         return res["npv"], res["mc_std_error"], res.get("diagnostics", "")
 
     return run
@@ -162,248 +177,7 @@ def vanilla(n):
     return i
 
 
-def asian_bs(n):
-    i = q.AsianBSInput()
-    i.spot, i.strike, i.maturity, i.rate, i.dividend, i.vol, i.is_call = (
-        S0,
-        K,
-        1.0,
-        R,
-        Q,
-        VOL,
-        True,
-    )
-    i.average_type, i.n_paths, i.seed = q.AsianAverageType.Arithmetic, n, 1
-    return i
-
-
-def asian_lv(n):
-    i = q.AsianLocalVolInput()
-    i.spot, i.strike, i.maturity, i.rate, i.dividend, i.is_call = S0, K, 1.0, R, Q, True
-    i.surface, i.average_type, i.n_paths, i.seed = (
-        lv_surface(),
-        q.AsianAverageType.Arithmetic,
-        n,
-        1,
-    )
-    return i
-
-
-def barrier_bs(greeks: bool):
-    def make(n):
-        i = q.BarrierBSInput()
-        i.spot, i.strike, i.maturity, i.rate, i.dividend, i.vol = (
-            S0,
-            K,
-            T_WEEKLY,
-            R,
-            Q,
-            VOL,
-        )
-        i.is_call, i.barrier_type, i.barrier_level, i.rebate = (
-            True,
-            q.BarrierType.UpAndOut,
-            130.0,
-            0.0,
-        )
-        i.n_steps, i.brownian_bridge, i.compute_greeks, i.n_paths, i.seed = (
-            52,
-            False,
-            greeks,
-            n,
-            1,
-        )
-        return i
-
-    return make
-
-
-def barrier_lv(n):
-    i = q.BarrierLocalVolInput()
-    i.spot, i.strike, i.maturity, i.rate, i.dividend, i.surface = (
-        S0,
-        K,
-        T_WEEKLY,
-        R,
-        Q,
-        lv_surface(),
-    )
-    i.is_call, i.barrier_type, i.barrier_level, i.rebate = (
-        True,
-        q.BarrierType.UpAndOut,
-        130.0,
-        0.0,
-    )
-    i.n_steps, i.brownian_bridge, i.compute_greeks, i.n_paths, i.seed = (
-        52,
-        False,
-        False,
-        n,
-        1,
-    )
-    return i
-
-
-def lookback_bs(n):
-    i = q.LookbackBSInput()
-    i.spot, i.strike, i.maturity, i.rate, i.dividend, i.vol, i.is_call = (
-        S0,
-        K,
-        T_WEEKLY,
-        R,
-        Q,
-        VOL,
-        True,
-    )
-    i.style, i.extremum = q.LookbackStyle.FixedStrike, q.LookbackExtremum.Maximum
-    i.n_steps, i.n_paths, i.seed = 52, n, 1
-    return i
-
-
-def lookback_lv(n):
-    i = q.LookbackLocalVolInput()
-    i.spot, i.strike, i.maturity, i.rate, i.dividend, i.is_call = (
-        S0,
-        K,
-        T_WEEKLY,
-        R,
-        Q,
-        True,
-    )
-    i.surface, i.style, i.extremum = (
-        lv_surface(),
-        q.LookbackStyle.FixedStrike,
-        q.LookbackExtremum.Maximum,
-    )
-    i.n_steps, i.n_paths, i.seed = 52, n, 1
-    return i
-
-
-def basket(n):
-    i = q.BasketBSInput()
-    i.spots, i.vols, i.dividends, i.weights = (
-        THREE["spots"],
-        THREE["vols"],
-        THREE["dividends"],
-        [1 / 3] * 3,
-    )
-    i.correlations, i.strike, i.maturity, i.rate, i.is_call = CORR3, K, 1.0, R, True
-    i.n_paths, i.seed = n, 1
-    return i
-
-
-def rainbow(n):
-    i = q.RainbowBSInput()
-    i.spots, i.vols, i.dividends, i.correlations = (
-        THREE["spots"],
-        THREE["vols"],
-        THREE["dividends"],
-        CORR3,
-    )
-    i.strike, i.maturity, i.rate, i.is_call, i.notional = 1.0, 1.0, R, True, 100.0
-    i.n_paths, i.seed = n, 1
-    return i
-
-
 QUARTERS = [0.25, 0.5, 0.75, 1.0]
-
-
-def autocall(n):
-    i = q.AutocallBSInput()
-    i.spot, i.rate, i.dividend, i.vol, i.notional = S0, R, Q, VOL, 100.0
-    i.observation_dates, i.autocall_barrier, i.coupon_barrier = QUARTERS, 1.0, 0.8
-    i.put_barrier, i.coupon_rate, i.memory_coupon, i.ki_continuous = (
-        0.6,
-        0.02,
-        True,
-        False,
-    )
-    i.n_paths, i.seed = n, 1
-    return i
-
-
-def mountain(n):
-    i = q.MountainBSInput()
-    i.spots, i.vols, i.dividends, i.correlations = (
-        THREE["spots"],
-        THREE["vols"],
-        THREE["dividends"],
-        CORR3,
-    )
-    i.observation_dates, i.strike, i.rate, i.is_call, i.notional = (
-        [1 / 3, 2 / 3, 1.0],  # one date per asset
-        0.0,  # strike on the average return
-        R,
-        True,
-        100.0,
-    )
-    i.n_paths, i.seed = n, 1
-    return i
-
-
-def dispersion(n):
-    i = q.DispersionBSInput()
-    i.spots, i.vols, i.dividends, i.correlations = (
-        THREE["spots"],
-        THREE["vols"],
-        THREE["dividends"],
-        CORR3,
-    )
-    i.weights, i.maturity, i.rate, i.notional, i.strike_spread = (
-        [1 / 3] * 3,
-        1.0,
-        R,
-        100.0,
-        0.0,
-    )
-    i.observation_dates = [k / 52 for k in range(1, 53)]
-    i.n_paths, i.seed = n, 1
-    return i
-
-
-def var_swap(n):
-    i = q.VarianceSwapBSInput()
-    i.spot, i.maturity, i.rate, i.dividend, i.vol, i.notional, i.strike_var = (
-        S0,
-        1.0,
-        R,
-        Q,
-        VOL,
-        100.0,
-        0.03,  # off-market: a relative error needs a non-zero value
-    )
-    i.observation_dates, i.n_paths, i.seed = [k / 52 for k in range(1, 53)], n, 1
-    return i
-
-
-def vol_swap(n):
-    i = q.VolatilitySwapBSInput()
-    i.spot, i.maturity, i.rate, i.dividend, i.vol, i.notional, i.strike_vol = (
-        S0,
-        1.0,
-        R,
-        Q,
-        VOL,
-        100.0,
-        0.15,  # off-market
-    )
-    i.observation_dates, i.n_paths, i.seed = [k / 52 for k in range(1, 53)], n, 1
-    return i
-
-
-def quanto(n):
-    i = q.QuantoBSInput()
-    i.spot, i.strike, i.maturity, i.rate_domestic, i.rate_foreign = S0, K, 1.0, R, 0.01
-    i.dividend, i.vol, i.fx_rate, i.fx_vol, i.correlation, i.is_call = (
-        Q,
-        VOL,
-        1.1,
-        0.1,
-        -0.3,
-        True,
-    )
-    i.n_paths, i.seed = n, 1
-    return i
 
 
 @dataclass
@@ -418,74 +192,66 @@ class Product:
 
 
 def products() -> list[Product]:
+    # Since WP 36 lot 6 the vanilla is the only product left with a
+    # hand-written Monte-Carlo route; the others are the generic script
+    # engine only (the site prices the product library's templates).
     return [
         Product(
             "vanilla",
             "Vanilla call (BS)",
-            hand(q.price_vanilla_bs_mc, vanilla),
+            hand("price_vanilla_bs_mc", vanilla),
             "with pathwise Greeks",
             script(f"{ONE_YEAR}\n    pays max(spot() - 100, 0)\n"),
         ),
         Product(
             "asian_bs",
-            "Arithmetic Asian, 252 fixings (BS)",
-            hand(q.price_asian_bs_mc, asian_bs),
-            "with Greeks (theta resimulated)",
+            "Arithmetic Asian, daily fixings (BS)",
+            None,
+            "",
             script(DAILY_ASIAN),
-            "daily TARGET dates (~256), not the engine's 252 equal steps",
+            "daily TARGET dates (~256)",
         ),
         Product(
             "asian_lv",
-            "Arithmetic Asian, 252 fixings (local vol)",
-            hand(q.price_asian_lv_mc, asian_lv),
-            "with Greeks",
+            "Arithmetic Asian, daily fixings (local vol)",
+            None,
+            "",
             script(DAILY_ASIAN, **LV_KW),
             "daily TARGET dates (~256)",
         ),
         Product(
             "barrier_bs",
             "Up-and-out call, 52 weekly dates (BS)",
-            hand(q.price_barrier_bs_mc, barrier_bs(False)),
-            "price only",
+            None,
+            "",
             script(weekly_barrier_script()),
-            "same 52 dates",
-            extra_hand=[
-                (
-                    "hand-written, with bump Greeks",
-                    hand(q.price_barrier_bs_mc, barrier_bs(True)),
-                    "9 simulations a path",
-                )
-            ],
         ),
         Product(
             "barrier_lv",
             "Up-and-out call, 52 weekly dates (local vol)",
-            hand(q.price_barrier_lv_mc, barrier_lv),
-            "price only",
+            None,
+            "",
             script(weekly_barrier_script(), **LV_KW),
-            "same 52 dates",
         ),
         Product(
             "lookback_bs",
             "Fixed-strike lookback call, 52 weekly dates (BS)",
-            hand(q.price_lookback_bs_mc, lookback_bs),
-            "with pathwise Greeks",
+            None,
+            "",
             script(weekly_lookback_script()),
-            "same 52 dates",
         ),
         Product(
             "lookback_lv",
             "Fixed-strike lookback call, 52 weekly dates (local vol)",
-            hand(q.price_lookback_lv_mc, lookback_lv),
-            "with Greeks",
+            None,
+            "",
             script(weekly_lookback_script(), **LV_KW),
-            "same 52 dates",
         ),
         Product(
             "basket",
             "Basket call, 3 assets (BS)",
-            hand(q.price_basket_bs_mc, basket),
-            "with Greeks",
+            None,
+            "",
             script(
                 f"{ONE_YEAR}\n    pays max((spot(0) + spot(1) + spot(2)) / 3 - 100, 0)\n",
                 **THREE,
@@ -494,50 +260,13 @@ def products() -> list[Product]:
         Product(
             "worst_of",
             "Worst-of call, 3 assets (BS)",
-            hand(q.price_worst_of_bs_mc, rainbow),
+            None,
             "",
             script(
                 f"{ONE_YEAR}\n    pays 100 * max(min(spot(0) / 100, min(spot(1) / 100, spot(2) / 100)) - 1, 0)\n",
                 **THREE,
             ),
         ),
-        Product(
-            "best_of",
-            "Best-of call, 3 assets (BS)",
-            hand(q.price_best_of_bs_mc, rainbow),
-            "",
-        ),
-        Product(
-            "autocall",
-            "Autocall, 4 quarterly dates (BS)",
-            hand(q.price_autocall_bs_mc, autocall),
-            "",
-        ),
-        Product(
-            "mountain",
-            "Mountain range, 3 assets, 3 dates (BS)",
-            hand(q.price_mountain_bs_mc, mountain),
-            "",
-        ),
-        Product(
-            "dispersion",
-            "Dispersion swap, 3 assets, 52 dates (BS)",
-            hand(q.price_dispersion_bs_mc, dispersion),
-            "",
-        ),
-        Product(
-            "var_swap",
-            "Variance swap, 52 dates (BS)",
-            hand(q.price_variance_swap_bs_mc, var_swap),
-            "",
-        ),
-        Product(
-            "vol_swap",
-            "Volatility swap, 52 dates (BS)",
-            hand(q.price_volatility_swap_bs_mc, vol_swap),
-            "",
-        ),
-        Product("quanto", "Quanto call (BS)", hand(q.price_quanto_bs_mc, quanto), ""),
     ]
 
 
@@ -595,6 +324,196 @@ def time_to_error(run: Run, target: float, budget: float, quasi: bool) -> dict:
     )
 
 
+# ── Which module ─────────────────────────────────────────────────────────────
+
+
+def load_quantmodeling(module_dir: Optional[str]):
+    """Import quantmodeling, from module_dir when given (#643)."""
+    global q
+    if module_dir:
+        where = Path(module_dir).resolve()
+        if not where.is_dir():
+            raise SystemExit(f"--module-dir {module_dir}: not a directory")
+        # scikit-build-core's editable finder (_editable_skbc_quantmodeling,
+        # installed by a .pth) answers before sys.path is searched.
+        sys.meta_path[:] = [
+            f for f in sys.meta_path if not type(f).__module__.startswith("_editable_")
+        ]
+        sys.path.insert(0, str(where))
+    try:
+        import quantmodeling
+    except ImportError as e:
+        if not module_dir:
+            raise
+        raise SystemExit(f"--module-dir {module_dir}: {e}") from e
+
+    q = quantmodeling
+    if module_dir:
+        loaded = Path(q.__file__).resolve()
+        if where not in loaded.parents:
+            raise SystemExit(
+                f"--module-dir {module_dir}: imported {loaded} instead of the "
+                "directory's module"
+            )
+    return q
+
+
+def module_stamp() -> dict:
+    """The module file and the commit it was built from."""
+    sha = q.build_sha() if hasattr(q, "build_sha") else "unknown"
+    return dict(module=str(Path(q.__file__).resolve()), build_sha=sha)
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
+
+
+def routes(only: str, config: str, no_gpu: bool) -> list[tuple]:
+    """(product, configuration label, run, note, quasi) for every route kept
+    by the filters."""
+    out = []
+    for p in products():
+        if only and only not in p.key:
+            continue
+        configs = [("hand-written", p.hand, p.hand_note, False)] if p.hand else []
+        configs += [(lbl, run, note, False) for lbl, run, note in p.extra_hand]
+        if p.script:
+            for lbl, sampler, rng, device in SCRIPT_CONFIGS:
+                if device == "gpu" and no_gpu:
+                    continue
+                configs.append(
+                    (
+                        lbl,
+                        p.script(sampler, rng, device),
+                        p.script_note,
+                        sampler == "sobol",
+                    )
+                )
+        out += [(p, *c) for c in configs if not config or config in c[0]]
+    return out
+
+
+def find_route(product: str, config: str) -> tuple:
+    for r in routes(product, "", False):
+        if r[0].key == product and r[1] == config:
+            return r
+    raise SystemExit(f"no route {product} / {config}")
+
+
+# ── Interleaved comparison of two builds (#643) ──────────────────────────────
+
+
+def child(spec: dict) -> dict:
+    """One process's work for --compare: the time-to-error path count of a
+    route (op 'paths') or one timed run at a given path count (op 'time')."""
+    if spec.get("cpu") is not None:
+        os.sched_setaffinity(0, {spec["cpu"]})
+    load_quantmodeling(spec.get("module_dir"))
+    p, lbl, run, note, quasi = find_route(spec["product"], spec["config"])
+    if spec["op"] == "paths":
+        r = time_to_error(run, spec["target"], spec["budget"], quasi)
+    else:
+        run(1 << 10)  # warm-up, as time_to_error does
+        secs, npv, se, _ = timed(run, spec["paths"])
+        r = dict(seconds=secs, npv=npv, se=se)
+    r.update(module_stamp())
+    return r
+
+
+def run_child(spec: dict) -> dict:
+    cmd = [sys.executable]
+    if spec.get("module_dir"):
+        cmd.append("-S")  # no site: no editable finder, no .pth at all
+    cmd += [str(Path(__file__).resolve()), "--child", json.dumps(spec)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip().splitlines()[-1:] or proc.returncode)
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def compare(args) -> int:
+    builds = {"A": args.module_dir, "B": args.compare}
+    stamps: dict = {}
+    rows = []
+    for p, lbl, _run, note, _quasi in routes(args.only, args.config, args.no_gpu):
+        base = dict(product=p.key, config=lbl, cpu=args.cpu)
+        row = dict(product=p.key, label=p.label, config=lbl, note=note)
+        try:
+            sizing = run_child(
+                dict(
+                    base,
+                    op="paths",
+                    module_dir=builds["A"],
+                    target=args.target,
+                    budget=args.budget,
+                )
+            )
+            if sizing["status"] != "measured":
+                raise RuntimeError(f"A: {sizing['status']} at the budget")
+            n = sizing["paths"]
+            times: dict = {"A": [], "B": []}
+            npv: dict = {}
+            for _ in range(args.reps):
+                for b in ("A", "B"):
+                    r = run_child(dict(base, op="time", module_dir=builds[b], paths=n))
+                    times[b].append(r["seconds"])
+                    npv[b] = r["npv"]
+                    stamps[b] = dict(module=r["module"], build_sha=r["build_sha"])
+            a, bb = min(times["A"]), min(times["B"])
+            row.update(
+                paths=n,
+                a_seconds=times["A"],
+                b_seconds=times["B"],
+                a_min=a,
+                b_min=bb,
+                ratio=bb / a,
+                npv_a=npv["A"],
+                npv_b=npv["B"],
+                same_npv=npv["A"] == npv["B"],
+            )
+            print(
+                f"{p.key:12s} {lbl:32s} {n:>10,} paths  A {a:.4f} s  B {bb:.4f} s  "
+                f"B/A {bb / a:.3f}{'' if npv['A'] == npv['B'] else '  (npv differs)'}",
+                flush=True,
+            )
+        except Exception as e:  # a route that fails is reported, not hidden
+            row.update(status="error", error=str(e)[:200])
+            print(f"{p.key:12s} {lbl:32s} error: {row['error']}", flush=True)
+        rows.append(row)
+
+    meta = dict(
+        date=dt.datetime.now().isoformat(timespec="seconds"),
+        sha=git_sha(),
+        mode="compare",
+        reps=args.reps,
+        cpu=args.cpu,
+        target=args.target,
+        budget=args.budget,
+        python=sys.version.split()[0],
+        a=stamps.get("A", {}),
+        b=stamps.get("B", {}),
+    )
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    tag = f"{meta['a'].get('build_sha', 'A')}-vs-{meta['b'].get('build_sha', 'B')}"
+    path = out / f"{dt.date.today().isoformat()}-compare-{tag}.json"
+    path.write_text(json.dumps(dict(meta=meta, rows=rows), indent=1))
+    print(f"\nA = {meta['a']}\nB = {meta['b']}\nwritten {path}")
+
+    print(
+        f"\n| Product | Configuration | Paths | min A | min B | B / A (min of {args.reps}) |"
+    )
+    print("|---|---|---|---|---|---|")
+    for r in rows:
+        if "ratio" in r:
+            print(
+                f"| {r['label']} | {r['config']} | {r['paths']:,} | {r['a_min']:.4f} s "
+                f"| {r['b_min']:.4f} s | {r['ratio']:.3f} |"
+            )
+        else:
+            print(f"| {r['label']} | {r['config']} | error | | | |")
+    return 0
+
+
 def git_sha() -> str:
     try:
         return subprocess.check_output(
@@ -621,42 +540,51 @@ def main() -> int:
     ap.add_argument(
         "--budget", type=float, default=90.0, help="seconds a single run may take"
     )
-    ap.add_argument("--only", default="")
+    ap.add_argument("--only", default="", help="products whose key contains this")
+    ap.add_argument(
+        "--config", default="", help="configurations whose label contains this"
+    )
     ap.add_argument("--no-gpu", action="store_true")
     ap.add_argument("--out", default="benchmarks/results")
+    ap.add_argument(
+        "--module-dir",
+        help="import quantmodeling from this directory, not the venv's editable install",
+    )
+    ap.add_argument(
+        "--compare",
+        metavar="DIR",
+        help="time the module in DIR against the base one, interleaved, min of --reps",
+    )
+    ap.add_argument(
+        "--reps", type=int, default=7, help="--compare: timed runs per build"
+    )
+    ap.add_argument(
+        "--cpu", type=int, help="--compare: pin every timed process to this core"
+    )
+    ap.add_argument("--child", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
+    if args.child:
+        print(json.dumps(child(json.loads(args.child))))
+        return 0
+    if args.compare:
+        return compare(args)
+
+    load_quantmodeling(args.module_dir)
     rows = []
-    for p in products():
-        if args.only and args.only not in p.key:
-            continue
-        configs = [("hand-written", p.hand, p.hand_note, False)]
-        configs += [(lbl, run, note, False) for lbl, run, note in p.extra_hand]
-        if p.script:
-            for lbl, sampler, rng, device in SCRIPT_CONFIGS:
-                if device == "gpu" and args.no_gpu:
-                    continue
-                configs.append(
-                    (
-                        lbl,
-                        p.script(sampler, rng, device),
-                        p.script_note,
-                        sampler == "sobol",
-                    )
-                )
-        for lbl, run, note, quasi in configs:
-            try:
-                r = time_to_error(run, args.target, args.budget, quasi)
-            except Exception as e:  # a route that fails is reported, not hidden
-                r = dict(status="error", error=str(e)[:200])
-            r.update(product=p.key, label=p.label, config=lbl, note=note)
-            rows.append(r)
-            print(
-                f"{p.key:12s} {lbl:32s} {fmt(r):>18s}  "
-                f"npv {r.get('npv', float('nan')):.5g}  rel se {r.get('rel_se', float('nan')):.2e}  "
-                f"paths {r.get('paths', 0):,}  {r.get('error', '')}",
-                flush=True,
-            )
+    for p, lbl, run, note, quasi in routes(args.only, args.config, args.no_gpu):
+        try:
+            r = time_to_error(run, args.target, args.budget, quasi)
+        except Exception as e:  # a route that fails is reported, not hidden
+            r = dict(status="error", error=str(e)[:200])
+        r.update(product=p.key, label=p.label, config=lbl, note=note)
+        rows.append(r)
+        print(
+            f"{p.key:12s} {lbl:32s} {fmt(r):>18s}  "
+            f"npv {r.get('npv', float('nan')):.5g}  rel se {r.get('rel_se', float('nan')):.2e}  "
+            f"paths {r.get('paths', 0):,}  {r.get('error', '')}",
+            flush=True,
+        )
 
     meta = dict(
         date=dt.datetime.now().isoformat(timespec="seconds"),
@@ -664,6 +592,7 @@ def main() -> int:
         target=args.target,
         budget=args.budget,
         python=sys.version.split()[0],
+        **module_stamp(),
     )
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

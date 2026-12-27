@@ -1,6 +1,8 @@
 import type { PricingResult } from "@/shared/api";
 import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
+import type { SmileDynamics } from "../deltaDynamics";
+import { DynamicsBadge } from "../DeltaDynamics";
 
 type Greeks = PricingResult["greeks"];
 
@@ -33,7 +35,14 @@ const ROWS: {
  * a parallel shift of the local-vol grid); a stochastic-vol model has gamma
  * alone.
  */
-export function SecondOrderRows({ greeks }: { greeks: Greeks }) {
+export function SecondOrderRows({
+	greeks,
+	dynamics,
+}: {
+	greeks: Greeks;
+	/** the smile dynamics gamma assumes (issue 559) */
+	dynamics?: SmileDynamics | null;
+}) {
 	const rows = ROWS.filter((r) => greeks[r.key] != null);
 	return (
 		<tbody aria-label="Second-order greeks">
@@ -50,6 +59,7 @@ export function SecondOrderRows({ greeks }: { greeks: Greeks }) {
 				<tr key={r.key} className="border-t border-hairline">
 					<td className="py-1 pr-2 text-ink">
 						{r.name}
+						{r.key === "gamma" && <DynamicsBadge dynamics={dynamics} />}
 						{/* an error as large as half the value: noise, said so (issue 430) */}
 						{Math.abs(greeks[r.key] ?? 0) <=
 							2 * (greeks[`${r.key}_std_error`] ?? 0) && (
@@ -81,11 +91,15 @@ export function SecondOrderRows({ greeks }: { greeks: Greeks }) {
 export function SecondOrderNote({
 	greeks,
 	method,
+	block,
 }: {
 	greeks: Greeks;
 	method: string;
+	/** per underlying (issue 696): vanna and volga per asset there */
+	block?: { vanna?: number[] | null } | null;
 }) {
-	const single = greeks.vanna == null && greeks.volga == null;
+	const single =
+		greeks.vanna == null && greeks.volga == null && block?.vanna == null;
 	return (
 		<p className="text-2xs text-ink-muted">
 			Second order: {method}. A central difference has a bias of the order of

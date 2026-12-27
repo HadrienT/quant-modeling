@@ -37,22 +37,11 @@ namespace quantModeling
         const PathSimulationSettings &settings = {});
 
     /**
-     * Illustrative SABR paths via Euler discretisation of
-     *   dF = alpha*F^beta*dW1, dalpha = nu*alpha*dW2, dW1 dW2 = rho dt.
-     *
-     * alpha's own marginal SDE (dalpha = nu*alpha*dW2, no drift) is a
-     * driftless GBM and is simulated exactly:
-     * alpha_{t+dt} = alpha_t * exp(-0.5*nu^2*dt + nu*sqrt(dt)*Z2). F has no
-     * such closed form for beta != 0, 1 (that is precisely why SABR pricing
-     * goes through Hagan's formula or the arbitrage-free PDE rather than
-     * simulation -- see models/equity/sabr_pde.hpp), so F is advanced by a
-     * plain Euler step, absorbed at 0 if it would go negative (F^beta is
-     * undefined below 0 for non-integer beta).
-     *
-     * This is a display/illustration tool, not a pricing engine: it is not
-     * held to the same discretisation-bias standard as
-     * models/equity/sabr_pde.hpp's arbitrage-free solver, and should not be
-     * used to price anything.
+     * SABR paths, dF = alpha*F^beta*dW1, dalpha = nu*alpha*dW2,
+     * dW1 dW2 = rho dt, drawn by SABRSimModel
+     * (models/equity/sabr_sim_model.hpp) through simulate_model_paths, so
+     * the chart shows the same law as the distribution and the Monte Carlo
+     * prices (#602). The forward is absorbed at 0.
      */
     SimulatedPaths simulate_sabr_paths(
         Real forward, const SABRParams &params, Real ttm,

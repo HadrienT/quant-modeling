@@ -142,12 +142,17 @@ namespace quantModeling::scripting::ir
             case Op::Phi:
             case Op::FuzzyPhi:
             case Op::FuzzyPhiPay:
-            case Op::GridAccum:
             case Op::GridLevAccum:
+            case Op::GridLevSlopeAccum:
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c));
+                break;
+            case Op::GridAccum: // x: the asset whose grid (#644)
+            case Op::GridSlopeAccum:
+                id = b.raw(in.op, m(in.a), m(in.b), m(in.c), in.x);
                 break;
             case Op::GridAccumDir:
             case Op::GridSlopeAccumDir:
+            case Op::GridCurvAccumDir:
             case Op::CurveAccum:
                 id = b.raw(in.op, m(in.a), m(in.b), m(in.c), in.x);
                 break;
@@ -463,6 +468,7 @@ namespace quantModeling::scripting::ir
             bool has_knock_out() const { return has_knock_out_; }
             /// The maturities of the event just lowered's fwd() slots.
             const std::vector<Time> &fwd_mats() const { return fwd_mats_; }
+            bool has_vol() const { return has_vol_; } ///< an event lowered so far reads vol()
             /// The numbers of the event just lowered, in the order its
             /// `Param` instructions name them.
             const std::vector<double> &term_values() const { return term_values_; }
@@ -506,6 +512,12 @@ namespace quantModeling::scripting::ir
                     fwd_mats_.resize(n.slot + 1, 0.0);
                 fwd_mats_[n.slot] = n.maturity;
                 push(b_.value(Op::Fwd, i));
+            }
+            // Bound to the path as the model's volatility of its state (ir_path.cpp).
+            void visit(const NodeVol &) override
+            {
+                has_vol_ = true;
+                push(b_.value(Op::Vol));
             }
             // a number once resolved, not one of the product's terms
             void visit(const NodeYf &n) override
@@ -845,11 +857,24 @@ namespace quantModeling::scripting::ir
                 if (!interpolated && (n.discrete || n.eps <= 0.0))
                     return push_degree(b_.value(op, x, b_.constant(0.0)));
                 const double eps = interpolated ? n.discrete_eps : n.eps;
+                // The half-width is the ramp's second operand: a product's
+                // term when the terms are data (terms_as_parameters), so that
+                // one compiled kernel serves every width -- a library
+                // product's is a fraction of its initial level, so it moves
+                // with the spot (#376) -- a constant otherwise.
+                std::int32_t width = -1;
+                if (terms_)
+                {
+                    term_values_.push_back(eps);
+                    width = b_.raw(Op::Param, static_cast<std::int32_t>(term_values_.size()) - 1);
+                }
+                else
+                    width = b_.constant(eps);
                 // The ramp, linear or C1 (u^2 (3 - 2 u), the interpreter's
                 // operations in its order).
                 const auto ramp = [&](Op which)
                 {
-                    const std::int32_t u = b_.value(which, x, -1, eps);
+                    const std::int32_t u = b_.value(which, x, width);
                     if (!smooth_)
                         return u;
                     return b_.mul(b_.mul(u, u), b_.sub(b_.constant(3.0), b_.mul(b_.constant(2.0), u)));
@@ -905,6 +930,7 @@ namespace quantModeling::scripting::ir
             bool has_bridge_ = false, has_last_step_ = false, has_knock_out_ = false;
             std::vector<StepMonitor> quantities_;
             std::vector<Time> fwd_mats_;
+            bool has_vol_ = false;
         };
     } // namespace
 
@@ -927,6 +953,7 @@ namespace quantModeling::scripting::ir
             s.has_knock_out = s.has_knock_out || lowering.has_knock_out();
             s.event_fwd_mats.push_back(lowering.fwd_mats());
             s.has_forward = s.has_forward || !lowering.fwd_mats().empty();
+            s.has_vol = s.has_vol || lowering.has_vol();
             auto it = std::find(s.blocks.begin(), s.blocks.end(), b);
             if (it == s.blocks.end())
             {
@@ -960,6 +987,8 @@ namespace quantModeling::scripting::ir
                     return "load_df";
                 case Op::Fwd:
                     return "load_fwd";
+                case Op::Vol:
+                    return "load_vol";
                 case Op::Surv:
                     return "load_survival";
                 case Op::Num:
@@ -982,6 +1011,12 @@ namespace quantModeling::scripting::ir
                     return "grid_accumulate";
                 case Op::GridCurv:
                     return "grid_curvature";
+                case Op::GridSlopeAccum:
+                    return "grid_slope_accumulate";
+                case Op::GridThird:
+                    return "grid_third";
+                case Op::GridCurvAccumDir:
+                    return "grid_curvature_accumulate_direction";
                 case Op::GridAccumDir:
                     return "grid_accumulate_direction";
                 case Op::GridSlopeAccumDir:
@@ -992,6 +1027,8 @@ namespace quantModeling::scripting::ir
                     return "grid_leverage_slope";
                 case Op::GridLevAccum:
                     return "grid_leverage_accumulate";
+                case Op::GridLevSlopeAccum:
+                    return "grid_leverage_slope_accumulate";
                 case Op::CurveShift:
                     return "curve_shift";
                 case Op::CurveAccum:
@@ -1131,8 +1168,6 @@ namespace quantModeling::scripting::ir
                         o << ", %" << in.b;
                     if (operands & 4u)
                         o << ", %" << in.c;
-                    if (in.op == Op::Up || in.op == Op::Tent)
-                        o << ", eps " << number(in.x);
             }
             o << '\n';
             if (in.op == Op::If || in.op == Op::Else || in.op == Op::FuzzyIf || in.op == Op::FuzzyElse)

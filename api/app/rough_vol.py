@@ -17,6 +17,9 @@ live source): the SVI slices the Dupire grid is made of (surface_slices).
   paths (C++ market/rough_bergomi_calibration.hpp): the fit is deterministic
   for a snapshot, and its Monte-Carlo error is reported per quote.
 
+A fit above MAX_IV_RMSE of implied-vol RMSE, or with a parameter on a bound
+of its box, is refused (issue #146), stored or new, as Heston's is (#189).
+
 One calibration per (ticker, snapshot, rate), cached in process and stored
 (storage.py) under a digest of everything it reads, like stochastic_vol.py.
 """
@@ -31,7 +34,7 @@ from typing import List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import calibration_store
+from . import calibration_store, cancellation
 from .keyed_cache import KeyedCache
 from .market_snapshot import LocalVolMarket
 from .telemetry import tracer
@@ -50,10 +53,34 @@ STEPS_PER_YEAR = 400
 SEED = 1
 METHOD = 1
 PREFIX = "calibrations/rough-bergomi"
+#: Largest implied-vol RMSE of a rough Bergomi fit that is used: Heston's
+#: limit (stochastic_vol.MAX_IV_RMSE, 4 vol points, issue #189), for want of
+#: a history of rough Bergomi fits to set one from. Production stores two,
+#: both SPY: 0.50 vol points (worst 1.48) on 49 points over 7 maturities on
+#: the 2026-11-13 snapshot, 0.79 (worst 1.81) on 21 over 3 on 2026-11-24
+#: (read on 2026-12-13, issue #146). Both sit well below Heston's healthy
+#: group (0.9 to 2.8), so the same line does not refuse a fit that reprices
+#: its surface; the Monte-Carlo resolution of a fit (mc_vol_error, about a
+#: quarter of a vol point) is an order below it.
+MAX_IV_RMSE = 0.04
+#: The box calibrate_rough_bergomi fits (H, eta, rho) in, as
+#: src/market/rough_bergomi_calibration.cpp sets it (lower_bounds /
+#: upper_bounds). Its Levenberg-Marquardt clamps every step to the box, so a
+#: parameter that ends on a bound is where the clamp stopped it, not a
+#: minimum: the surface asked for a value outside the model's range (the
+#: 2026-10-02 SPY fit of issue #146: H = 0.02 and rho = +0.2, both bounds).
+PARAM_BOUNDS = {"H": (0.02, 0.45), "eta": (0.2, 5.0), "rho": (-0.99, 0.2)}
+#: A parameter within this share of its range of a bound is on it.
+BOUND_TOLERANCE = 1e-6
 
 
 class RoughCalibrationUnavailable(RuntimeError):
     """The surface does not support a rough Bergomi calibration."""
+
+
+class RoughCalibrationRefused(RoughCalibrationUnavailable):
+    """The same, and it will not for as long as the surface and the settings
+    are these: the only failure the process cache keeps (issue #846)."""
 
 
 @dataclass(frozen=True)
@@ -144,6 +171,42 @@ def targets(
     return out, atm_t, atm_w
 
 
+def _at_bounds(rv: RoughVol) -> List[str]:
+    """The fitted parameters that ended on a bound of the box, as text."""
+    out: List[str] = []
+    for name, (lo, hi) in PARAM_BOUNDS.items():
+        value = float(getattr(rv, name))
+        tol = BOUND_TOLERANCE * (hi - lo)
+        if value <= lo + tol:
+            out.append(f"{name} = {value:g} at its floor {lo:g}")
+        elif value >= hi - tol:
+            out.append(f"{name} = {value:g} at its cap {hi:g}")
+    return out
+
+
+def _refuse_poor_fit(rv: RoughVol) -> None:
+    """A fit that does not reprice its surface, or whose parameters the
+    box stopped, is not a calibration of this market (issue #146, as
+    stochastic_vol does for Heston since #189)."""
+    where = (
+        f"the rough Bergomi fit to the {rv.ticker} surface of "
+        f"{rv.snapshot.isoformat()}"
+    )
+    if not rv.iv_rmse <= MAX_IV_RMSE:
+        raise RoughCalibrationRefused(
+            f"{where} does not reprice it: implied-vol RMSE of "
+            f"{rv.iv_rmse * 100:.1f} vol points (worst point "
+            f"{rv.iv_worst * 100:.1f}) over {rv.n_quotes} points on "
+            f"{rv.n_maturities} maturities, above the {MAX_IV_RMSE * 100:g} accepted"
+        )
+    bounds = _at_bounds(rv)
+    if bounds:
+        raise RoughCalibrationRefused(
+            f"{where} ended on the bounds of its parameters ({'; '.join(bounds)}): "
+            "the surface asks for values outside the model's range"
+        )
+
+
 def _calibrate(market: LocalVolMarket) -> RoughVol:
     start = time.perf_counter()
     tgt, atm_t, atm_w = targets(market)
@@ -153,6 +216,10 @@ def _calibrate(market: LocalVolMarket) -> RoughVol:
             f"fewer than two maturities between {MIN_TTM:g} and {MAX_TTM:g} years: not "
             "enough short-dated term structure to fit rough Bergomi"
         )
+    # Not cancellation.stoppable(): this fit takes 17 to 24 s on two cores
+    # against the route's 20 s, and no warm-up runs it. Stopped, it would never
+    # end and the model could not be priced at all; it ends a few seconds after
+    # the 408 instead, and the next request finds it stored (issue #846).
     fit = qm.calibrate_rough_bergomi(
         tgt,
         atm_t,
@@ -216,6 +283,8 @@ def calibrate(market: LocalVolMarket) -> RoughVol:
     def compute() -> RoughVol:
         stored = _load(key)
         if stored is not None:
+            # A fit stored before the rule existed is refused like a new one.
+            _refuse_poor_fit(stored)
             return stored
         with tracer.start_as_current_span(
             "calibration.rough_bergomi",
@@ -226,11 +295,26 @@ def calibrate(market: LocalVolMarket) -> RoughVol:
             except (RuntimeError, ValueError) as exc:
                 if isinstance(exc, RoughCalibrationUnavailable):
                     raise
+                if isinstance(exc, qm.InvalidInput):
+                    raise RoughCalibrationRefused(str(exc)) from exc
                 raise RoughCalibrationUnavailable(str(exc)) from exc
+        # A refused fit is not stored: the refusal is not a calibration.
+        _refuse_poor_fit(result)
         _save(key, result)
         return result
 
-    return _cache.get(key, compute)
+    with cancellation.calibrating(
+        f"rough Bergomi to the {market.ticker} surface", stops=False
+    ):
+        return _cache.get(key, compute, refusals=(RoughCalibrationRefused,))
 
 
-__all__ = ["RoughCalibrationUnavailable", "RoughVol", "calibrate", "targets"]
+__all__ = [
+    "MAX_IV_RMSE",
+    "PARAM_BOUNDS",
+    "RoughCalibrationRefused",
+    "RoughCalibrationUnavailable",
+    "RoughVol",
+    "calibrate",
+    "targets",
+]

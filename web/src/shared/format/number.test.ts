@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, formatNumber, formatSigned } from "./number";
+import {
+	formatDuration,
+	formatFixed,
+	formatNumber,
+	formatSigned,
+} from "./number";
 
 describe("formatNumber", () => {
 	it("renders a dash for missing values", () => {
@@ -40,5 +45,13 @@ describe("formatDuration", () => {
 		expect(formatDuration(12.345)).toBe("12.3 ms");
 		expect(formatDuration(1843)).toBe("1.84 s");
 		expect(formatDuration(null)).toBe("—");
+	});
+});
+
+describe("formatFixed", () => {
+	it("keeps exactly the decimals asked, without grouping", () => {
+		expect(formatFixed(4.3, 2)).toBe("4.30");
+		expect(formatFixed(1234.5, 0)).toBe("1235");
+		expect(formatFixed(null, 2)).toBe("—");
 	});
 });

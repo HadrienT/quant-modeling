@@ -8,6 +8,7 @@
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -45,10 +46,26 @@ namespace quantModeling
      * profile so that it starts from the amount actually computed today.
      *
      * Like collateral, it is a post-processing of the cube (ADR-X2): it
-     * depends on neither product nor model. The same amount is taken for
-     * both parties, as the margin rules for non-cleared derivatives require
-     * each to post to the other.
+     * depends on neither product nor model. The regression's own amount is
+     * one figure for both parties: it bounds the move on either side. A
+     * margin rule need not be: SIMM's curvature depends on the sign of the
+     * sensitivities (simm::TwoSidedMargin), so the profile takes one anchor
+     * for the margin **received** and one for the margin **posted** (#824).
+     *
+     * Who needs which (Gregory, The xVA Challenge; the margin received
+     * covers our exposure, the margin posted the counterparty's):
+     *   received  EE and PFE, hence CVA (wrong-way risk included) and the
+     *             trades' shares of it; the EAD (NICA), hence KVA;
+     *   posted    ENE, hence DVA; MVA, the cost of funding what is posted.
+     * FCA, FBA and ColVA read neither: the margin is segregated.
      */
+
+    /// Whose margin an amount is.
+    enum class MarginSide
+    {
+        Received, ///< posted by the counterparty: covers our exposure
+        Posted    ///< posted by us: covers the counterparty's exposure to us
+    };
 
     struct DimSettings
     {
@@ -63,9 +80,13 @@ namespace quantModeling
         /// instance): the profile is scaled to start from it. Unset: the
         /// model's own figure.
         std::optional<Real> im_today;
+        /// The same for the margin posted, when it is not the one received.
+        /// Unset: `im_today` for both. Needs a positive `im_today`.
+        std::optional<Real> im_today_posted;
     };
 
-    /// The initial margin of one netting set on the paths of a cube.
+    /// The initial margin of one netting set on the paths of a cube, one way:
+    /// received or posted.
     struct InitialMargin
     {
         /// The dates of the collateralised cube: those whose lagged date
@@ -84,6 +105,39 @@ namespace quantModeling
         std::vector<Real> expected;
         /// E[D(t) IM(t)]: what MVA integrates.
         std::vector<Real> discounted_expected;
+        /// Monte-Carlo standard error of `expected`, date by date: that of
+        /// the mean of D(t) IM(t) over the paths, divided by P(0, t)
+        /// (item P1 of blueprint/wp/23-xva.md §20). For a regression margin
+        /// it holds the regression's own noise too (DynamicInitialMargin::
+        /// margin, #154 P1); for SIMM on every path there is none.
+        std::vector<Real> expected_error;
+        /**
+         * @brief influence[p * times.size() + r]: what path p adds, through
+         *        the fitted coefficients, to the estimate of E[D(t_r) IM(t_r)]
+         *        (#154 P1).
+         *
+         * Filled when the margin was evaluated on the very paths the
+         * regression was fitted on (MarginPaths::Fitted), empty otherwise.
+         * D(t_r) IM(t_r) + influence is the estimator's linearisation path
+         * by path (the delta method, Glasserman 2003 §4.1.4 eq. 4.26): its
+         * mean is `discounted_expected`, its dispersion the estimator's
+         * error with the regression's noise -- what an adjustment summing
+         * the margin over the dates (the MVA) takes its error from.
+         */
+        std::vector<Real> influence;
+    };
+
+    /// Whether the paths a regression margin is evaluated on are those it was
+    /// fitted on.
+    enum class MarginPaths
+    {
+        /// Paths drawn apart from the fit (a pilot on another stream, fresh
+        /// paths for a backtest): the fit's noise is independent of theirs
+        /// and adds to it.
+        Independent,
+        /// The fitting paths themselves (xva_report fits and evaluates on one
+        /// cube): each path's share of the fit moves with its own margin.
+        Fitted,
     };
 
     /**
@@ -114,15 +168,68 @@ namespace quantModeling
                                         const std::vector<std::size_t> &trades = {},
                                         const DimSettings &settings = {}, ThreadPool *pool = nullptr);
 
-        /// The margin on the paths of `paths`, which must have the grid the
-        /// model was fitted on.
-        InitialMargin margin(const ExposurePaths &paths) const;
+        /**
+         * @brief fit(paths, mpor, trades, settings).scaled(scaling).margin(
+         *        paths), the same amounts to the bit, for a caller that wants
+         *        the margin and not its error: the shares of each trade, one
+         *        fit per subset of the netting set (#154 B4).
+         *
+         * Each path's margin is read off the fit, which has evaluated the
+         * regressions there already, and the fit's noise (#154 P1) is not
+         * computed: `expected_error` and `influence` are left empty.
+         */
+        static InitialMargin fitted_margin(const ExposurePaths &paths, Time margin_period_of_risk,
+                                           const std::vector<std::size_t> &trades, const DimSettings &settings,
+                                           Real scaling);
 
+        /**
+         * @brief The margin on the paths of `paths`, which must have the grid
+         *        the model was fitted on.
+         *
+         * The error of E[IM(t)] holds the regression's own noise (#154 P1):
+         * the coefficients, today's margin and the anchor's scaling are
+         * estimated on the fitting paths, and their noise moves the whole
+         * profile, which the dispersion of D(t) IM(t) over the paths alone
+         * does not see (at one date, 15 times the conditional error). Each
+         * fitting path's influence on the estimate (the stacked least-squares
+         * estimating equations linearised, the delta method: Glasserman
+         * 2003 §4.1.4 eq. 4.26; the sandwich of White 1980, Tsay 2010 eq.
+         * 2.49) is kept at the fit.
+         *
+         * @param sample MarginPaths::Fitted when `paths` is the cube the model
+         *               was fitted on: the error is the dispersion of D IM +
+         *               influence, path by path, and `influence` is filled.
+         *               Independent: the fit's variance is added to the
+         *               dispersion of D IM.
+         * @throws InvalidInput on another grid, or Fitted on another number
+         *         of paths.
+         */
+        InitialMargin margin(const ExposurePaths &paths, MarginPaths sample = MarginPaths::Independent) const;
+
+        /**
+         * @brief The variance the fit's noise adds to Σ_r w_r E[D(t_r) IM(t_r)]
+         *        estimated on paths independent of the fit: Var(Σ_r w_r
+         *        influence_r) over the fitting paths, divided by their
+         *        number. One weight per reporting date (the MVA's, for
+         *        instance); a single 1 at date r gives that date's.
+         * @throws InvalidInput on a weight count other than the dates'.
+         */
+        Real fit_variance(const std::vector<Real> &weights) const;
+        /// fit_variance() of each reporting date alone.
+        std::vector<Real> fit_variance_by_date() const;
+
+        /// Those of the margin received; posted() has the other side's.
         Real today() const { return scaling_ * today_; }
         Real scaling() const { return scaling_; }
 
-        /// The same model with another scaling: the netting set's factor
-        /// applied to one of its subsets.
+        /// Whether the margin posted is another amount than the one received
+        /// (DimSettings::im_today_posted).
+        bool two_sided() const { return posted_scaling_ != scaling_; }
+        /// The model of the margin posted: this one, on its own anchor.
+        DynamicInitialMargin posted() const;
+
+        /// The same model with another scaling, both ways: the netting set's
+        /// factor applied to one of its subsets.
         DynamicInitialMargin scaled(Real scaling) const;
 
         /// The grid it was fitted on, and the netted trades.
@@ -131,12 +238,19 @@ namespace quantModeling
 
         /**
          * @brief The fitted model as plain arrays, for an evaluation on the
-         *        device (risk/initial_margin_path.hpp): initial_margin_at()
+         *        device (risk/initial_margin_path.hpp): initial_margins_at()
          *        on the value at the lagged date gives what margin() gives.
          */
         InitialMarginTable table() const;
 
       private:
+        /// fit(), or with `raw` (paths x reporting dates) the unscaled margin
+        /// of every path at the dates with a regression written to it, in
+        /// place of the fit's noise.
+        static DynamicInitialMargin fit_paths(const ExposurePaths &paths, Time margin_period_of_risk,
+                                              const std::vector<std::size_t> &trades, const DimSettings &settings,
+                                              ThreadPool *pool, std::vector<Real> *raw);
+
         std::vector<Time> grid_;
         std::vector<std::size_t> trades_;
         Time mpor_ = 0.0;
@@ -158,6 +272,31 @@ namespace quantModeling
         /// Unscaled margin in place today.
         Real today_ = 0.0;
         Real scaling_ = 1.0;
+        /// The factor of the margin posted.
+        Real posted_scaling_ = 1.0;
+        /// Whether scaling_ is DimSettings::im_today over today_, an estimate
+        /// (scaled() sets a given factor instead).
+        bool anchored_ = false;
+
+        /// The fit's noise, path by path on the fitting cube (#154 P1).
+        struct Influence
+        {
+            std::size_t paths = 0;
+            /// unit[p * dates + r]: path p's influence on E[D IM] at date r
+            /// through the regressions' coefficients, for a unit scaling.
+            std::vector<Real> unit;
+            /// Path p's influence on log today_, over the longest period that
+            /// starts today; 0 without one.
+            std::vector<Real> today;
+            /// E[D raw IM] at each date on the fitting paths (unit scaling).
+            std::vector<Real> expected;
+        };
+        /// Shared between the copies scaled() makes.
+        std::shared_ptr<const Influence> influence_;
+
+        /// Path p's influence at date r for this model's scaling and anchor,
+        /// with `expected` E[D raw IM(t_r)].
+        Real influence_at(std::size_t p, std::size_t r, Real expected) const;
     };
 
     /**
@@ -170,10 +309,12 @@ namespace quantModeling
      * DynamicInitialMargin is a model of it. It is the SIMM of **all** the
      * trades of the cube.
      *
+     * @param side ExposurePaths::simm or simm_posted.
      * @throws InvalidInput on a cube simulated without SIMM, or a grid
      *         without the lagged dates.
      */
-    InitialMargin simm_initial_margin(const ExposurePaths &paths, Time margin_period_of_risk);
+    InitialMargin simm_initial_margin(const ExposurePaths &paths, Time margin_period_of_risk,
+                                      MarginSide side = MarginSide::Received);
 
     /// How often the margin was not enough, date by date.
     struct MarginBacktest

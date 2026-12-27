@@ -1,6 +1,8 @@
 #ifndef UTILS_RNG_HPP
 #define UTILS_RNG_HPP
 
+#include "quantModeling/core/platform.hpp"
+
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -14,14 +16,15 @@ struct Pcg32
     uint64_t state = 0;
     uint64_t inc = 0; // stream selector (odd)
 
-    Pcg32(uint64_t seed, uint64_t stream_id)
+    // Host and device: the GPU SABR paths draw the CPU route's stream (#600).
+    QM_HOST_DEVICE Pcg32(uint64_t seed, uint64_t stream_id)
     {
         // stream_id defines an independant stream (inc must be odd)
         inc = (stream_id << 1u) | 1u;
         seed_rng(seed);
     }
 
-    void seed_rng(uint64_t seed)
+    QM_HOST_DEVICE void seed_rng(uint64_t seed)
     {
         state = 0;
         (*this)();
@@ -29,7 +32,7 @@ struct Pcg32
         (*this)();
     }
 
-    uint32_t operator()()
+    QM_HOST_DEVICE uint32_t operator()()
     {
         uint64_t oldstate = state;
         state = oldstate * 6364136223846793005ULL + inc;
@@ -50,7 +53,7 @@ struct Pcg32
      * "advance" trick (O'Neill, 2014), not something specific to this repo.
      * All arithmetic is mod 2^64 via natural uint64_t overflow.
      */
-    void skip(uint64_t n)
+    QM_HOST_DEVICE void skip(uint64_t n)
     {
         uint64_t cur_mult = 6364136223846793005ULL;
         uint64_t cur_plus = inc;
@@ -73,12 +76,24 @@ struct Pcg32
     static constexpr uint32_t max() { return 0xFFFFFFFFu; }
 };
 
-inline double uniform01(Pcg32 &rng)
+QM_HOST_DEVICE inline double uniform01(Pcg32 &rng)
 {
-    constexpr double inv =
-        1.0 / (double(std::numeric_limits<uint32_t>::max()) + 1.0);
-    double u = (double(rng()) + 0.5) * inv; // (0,1)
+    constexpr double inv = 1.0 / 4294967296.0; // 1 / (2^32)
+    double u = (double(rng()) + 0.5) * inv;    // (0,1)
     return u;
+}
+
+/// Two independent gaussians from two uniforms of (0, 1), host and device.
+QM_HOST_DEVICE inline void box_muller(double u1, double u2, double &z0, double &z1)
+{
+    using std::cos;
+    using std::log;
+    using std::sin;
+    using std::sqrt;
+    const double r = sqrt(-2.0 * log(u1));
+    const double theta = 2.0 * M_PI * u2;
+    z0 = r * cos(theta);
+    z1 = r * sin(theta);
 }
 
 struct NormalBoxMuller
@@ -93,15 +108,10 @@ struct NormalBoxMuller
             hasSpare = false;
             return spare;
         }
-        double u1 = uniform01(rng);
-        double u2 = uniform01(rng);
-
-        double r = std::sqrt(-2.0 * std::log(u1));
-        double theta = 2.0 * M_PI * u2;
-
-        double z0 = r * std::cos(theta);
-        double z1 = r * std::sin(theta);
-
+        const double u1 = uniform01(rng); // u1 then u2: two statements, a fixed order
+        const double u2 = uniform01(rng);
+        double z0 = 0.0, z1 = 0.0;
+        box_muller(u1, u2, z0, z1);
         spare = z1;
         hasSpare = true;
         return z0;

@@ -99,28 +99,6 @@ namespace quantModeling
         EXPECT_GT(res.npv, 0.0);
     }
 
-    TEST(Registry, BarrierMCWorks)
-    {
-        BarrierBSInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
-        in.rate = r;
-        in.dividend = q;
-        in.vol = sigma;
-        in.is_call = true;
-        in.barrier_type = BarrierType::DownAndOut;
-        in.barrier_level = 80.0;
-        in.n_paths = 50000;
-        in.seed = 1;
-
-        PricingRequest req{InstrumentKind::EquityBarrierOption,
-                           ModelKind::BlackScholes, EngineKind::MonteCarlo,
-                           PricingInput{in}};
-        const auto res = default_registry().price(req);
-        EXPECT_GT(res.npv, 0.0);
-    }
-
     TEST(Registry, AmericanBinomialWorks)
     {
         AmericanVanillaBSInput in{S0, K, T, r, q, sigma, false};
@@ -150,10 +128,9 @@ namespace quantModeling
     TEST(Registry, UnregisteredComboThrows)
     {
         VanillaBSInput in{S0, K, T, r, q, sigma, true};
-        // No lookback is priced by the PDE (WP 33 leaves path-dependent
-        // states to Monte Carlo).
-        PricingRequest req{InstrumentKind::EquityLookbackOption,
-                           ModelKind::BlackScholes, EngineKind::PDEFiniteDifference,
+        // The variance swap has no tree.
+        PricingRequest req{InstrumentKind::VarianceSwap,
+                           ModelKind::BlackScholes, EngineKind::BinomialTree,
                            PricingInput{in}};
         EXPECT_THROW(default_registry().price(req), UnsupportedInstrument);
     }
@@ -209,54 +186,5 @@ namespace quantModeling
     // ─────────────────────────────────────────────────────────────────────────
     //  Local vol registry paths
     // ─────────────────────────────────────────────────────────────────────────
-
-    TEST(Registry, DupireLocalVolLookbackWorks)
-    {
-        // No vanilla+DupireLocalVol is registered; use Lookback instead
-        LookbackLocalVolInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
-        in.rate = r;
-        in.dividend = q;
-        in.is_call = true;
-        in.style = LookbackStyle::FixedStrike;
-        in.extremum = LookbackExtremum::Maximum;
-        in.surface.K_grid = {50.0, 200.0};
-        in.surface.T_grid = {0.01, 2.0};
-        in.surface.sigma_loc_flat = {0.20, 0.20, 0.20, 0.20};
-        in.n_paths = 10000;
-        in.seed = 1;
-
-        PricingRequest req{InstrumentKind::EquityLookbackOption,
-                           ModelKind::DupireLocalVol, EngineKind::MonteCarlo,
-                           PricingInput{in}};
-        const auto res = default_registry().price(req);
-        EXPECT_GT(res.npv, 0.0);
-    }
-
-    TEST(Registry, DupireBarrierWorks)
-    {
-        BarrierLocalVolInput in{};
-        in.spot = S0;
-        in.strike = K;
-        in.maturity = T;
-        in.rate = r;
-        in.dividend = q;
-        in.is_call = true;
-        in.barrier_type = BarrierType::DownAndOut;
-        in.barrier_level = 80.0;
-        in.surface.K_grid = {50.0, 200.0};
-        in.surface.T_grid = {0.01, 2.0};
-        in.surface.sigma_loc_flat = {0.20, 0.20, 0.20, 0.20};
-        in.n_paths = 30000;
-        in.seed = 1;
-
-        PricingRequest req{InstrumentKind::EquityBarrierOption,
-                           ModelKind::DupireLocalVol, EngineKind::MonteCarlo,
-                           PricingInput{in}};
-        const auto res = default_registry().price(req);
-        EXPECT_GT(res.npv, 0.0);
-    }
 
 } // namespace quantModeling

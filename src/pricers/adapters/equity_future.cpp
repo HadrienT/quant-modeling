@@ -22,7 +22,7 @@ namespace quantModeling
             0.0);
 
         MarketView market = {};
-        PricingSettings settings = {0, 0, true, 0, 0, 0};
+        PricingSettings settings;
         PricingContext ctx{market, settings, model};
 
         BSEquityFutureAnalyticEngine engine(ctx);

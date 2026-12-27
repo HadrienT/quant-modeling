@@ -12,8 +12,9 @@
 #   tolerance this reference allows, and the trees use up to 87 % of it for that
 #   reason, not their own error: testAmericanOracle.cpp holds the engines to the
 #   oracle instead (PDE 6e-5, CRR 8e-4, trinomial 1.5e-3).
-# - LSM itself (100,000 paths, 50 exercise dates a year, as in the paper): within the FD
-#   cent plus 3 standard errors and LSM's small low bias -> 2e-2.
+# - LSM itself: the product library's american-put template on the script route, against
+#   the oracle and LS's own LSM column (testAmericanOracle.cpp, LongstaffSchwartzLsm; the
+#   hand-written LSM route and its two cases here went in WP 36 lot 6).
 #
 # The trinomial and PDE cases failed until #410 and #411 were fixed; they pass since.
 
@@ -553,7 +554,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.478
     tolerance:
@@ -581,7 +581,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.84
     tolerance:
@@ -609,7 +608,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 7.101
     tolerance:
@@ -637,7 +635,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 8.508
     tolerance:
@@ -665,7 +662,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 3.25
     tolerance:
@@ -693,7 +689,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 3.745
     tolerance:
@@ -721,7 +716,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.148
     tolerance:
@@ -749,7 +743,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 7.67
     tolerance:
@@ -777,7 +770,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 2.314
     tolerance:
@@ -805,7 +797,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 2.885
     tolerance:
@@ -833,7 +824,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 5.312
     tolerance:
@@ -861,7 +851,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.92
     tolerance:
@@ -889,7 +878,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.617
     tolerance:
@@ -917,7 +905,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 2.212
     tolerance:
@@ -945,7 +932,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.582
     tolerance:
@@ -973,7 +959,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.248
     tolerance:
@@ -1001,7 +986,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.11
     tolerance:
@@ -1029,7 +1013,6 @@
       vol: 0.2
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.69
     tolerance:
@@ -1057,7 +1040,6 @@
       vol: 0.4
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 3.948
     tolerance:
@@ -1085,7 +1067,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 5.647
     tolerance:
@@ -1113,7 +1094,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 4.478
     tolerance:
@@ -1141,7 +1121,6 @@
       vol: 0.4
       maturity_years: 2.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 6.92
     tolerance:
@@ -1169,7 +1148,6 @@
       vol: 0.2
       maturity_years: 1.0
       tree_steps: 2000
-      compute_greeks: false
     expected:
       price: 1.11
     tolerance:
@@ -1181,66 +1159,6 @@
       status: IND
       checked: text
     tags: [black_scholes, american, put, tree, literature]
-
-  - id: lsm2001_amer_put_S36_v20_T1_lsm
-    family: golden
-    instrument: EquityAmericanOption
-    model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
-    inputs:
-      option_type: put
-      spot: 36.0
-      strike: 40.0
-      rate: 0.06
-      dividend: 0.0
-      vol: 0.2
-      maturity_years: 1.0
-      n_paths: 100000
-      exercise_per_year: 50
-      seed: 1
-      compute_greeks: false
-    expected:
-      price: 4.478
-    tolerance:
-      abs: 0.02
-    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
-    provenance:
-      doc_key: longstaff-schwartz-2001-lsm
-      locator: Table 1, finite-difference American column
-      status: IND
-      checked: text
-    tags: [black_scholes, american, put, lsm, monte_carlo, literature]
-
-  - id: lsm2001_amer_put_S44_v40_T2_lsm
-    family: golden
-    instrument: EquityAmericanOption
-    model: black_scholes
-    method: monte_carlo
-    engine: monte_carlo
-    inputs:
-      option_type: put
-      spot: 44.0
-      strike: 40.0
-      rate: 0.06
-      dividend: 0.0
-      vol: 0.4
-      maturity_years: 2.0
-      n_paths: 100000
-      exercise_per_year: 50
-      seed: 1
-      compute_greeks: false
-    expected:
-      price: 5.647
-    tolerance:
-      abs: 0.02
-    source: "Longstaff & Schwartz (2001), RFS 14(1), Table 1 (kbase: longstaff-schwartz-2001-lsm), finite-difference American column"
-    provenance:
-      doc_key: longstaff-schwartz-2001-lsm
-      locator: Table 1, finite-difference American column
-      status: IND
-      checked: text
-    tags: [black_scholes, american, put, lsm, monte_carlo, literature]
 
   - id: lsm2001_euro_put_S40_v20_T1_pde
     family: golden

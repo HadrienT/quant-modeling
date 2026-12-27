@@ -121,8 +121,12 @@ namespace quantModeling
         /// Last date at which the trade can still pay.
         virtual Time maturity() const = 0;
 
-        /// Value today, in closed form.
+        /// Value today, in closed form (a script's is a Monte-Carlo price).
         virtual Real value_today() const = 0;
+
+        /// Monte-Carlo standard error of value_today(); 0 when it is not
+        /// simulated (#154 A6).
+        virtual Real value_today_error() const { return 0.0; }
 
         /// Called once by the engine, before any path, with the final grid
         /// (t_1 < ... < t_n; today, t = 0, is not on it).
@@ -194,13 +198,17 @@ namespace quantModeling
          *        evaluates (engines/xva/exposure_program.hpp). Called after
          *        bind(), for one unit of the trade.
          *
-         * The default says the trade has no such form: a value read from a
-         * regression or replayed by a script stays on the CPU.
+         * The default says the trade has no such form: a value replayed by
+         * a script stays on the CPU.
          *
          * @return false, leaving the program untouched, when the trade cannot
          *         be written that way.
          */
         virtual bool compile(xva::ExposureProgram & /*program*/) const { return false; }
+
+        /// Whether compile() can be asked for, once fit() has run for a
+        /// trade that needs a pilot: known before the pilot is drawn.
+        virtual bool has_program() const { return !needs_pilot(); }
 
         // ── Sensitivities (lot X5b) ─────────────────────────────────────
 
@@ -230,14 +238,46 @@ namespace quantModeling
             return false;
         }
 
+        // ── Supervisory delta (#154 B5) ─────────────────────────────────
+
+        /// True when the trade is an option whose SA-CCR supervisory delta
+        /// reads an underlying price P (CRE52.40): underlying_price() then
+        /// gives P on the path.
+        virtual bool has_underlying_price() const { return false; }
+
+        /**
+         * @brief The underlying price P of the option at grid[i] on this
+         *        path, for one unit: the forward swap rate of the swap a
+         *        European swaption exercises into. Called after bind(), only
+         *        when has_underlying_price().
+         */
+        virtual Real underlying_price(std::size_t /*i*/, const Real * /*state*/) const { return 0.0; }
+
+        /// P today; the same quantity as sa_ccr::OptionTerms::underlying_price.
+        virtual Real underlying_price_today() const { return 0.0; }
+
         // ── Valuation by regression (lot X4) ────────────────────────────
 
         /// True when value() is a regression that fit() must estimate first.
         virtual bool needs_pilot() const { return false; }
 
-        /// Called once by the engine, after bind() and before any path of
-        /// the main simulation, when needs_pilot().
+        /// Called by the engine after bind() and before any path of the main
+        /// simulation, when needs_pilot(). Called again without a bind() when
+        /// another run on the same grid draws another pilot (the historical
+        /// scenarios after the pricing ones): it replaces the earlier fit.
         virtual void fit(const PilotPaths & /*pilot*/) {}
+
+        /**
+         * @brief The most memory, in bytes, fit() holds at once on a pilot of
+         *        `paths` paths on the bound grid, the pilot's own two
+         *        matrices apart (#154 A7). Called after bind().
+         *
+         * A script keeps every path's flows by date and its variables after
+         * each event: several times the pilot for a long script, which the
+         * engine adds to the pilot before it draws it
+         * (ExposureSimulationSettings::memory_limit_bytes).
+         */
+        virtual std::size_t fit_memory(std::size_t /*paths*/) const { return 0; }
 
         /// Most regressors one date can have.
         static constexpr std::size_t kMaxRegressors = quantModeling::kMaxRegressors;

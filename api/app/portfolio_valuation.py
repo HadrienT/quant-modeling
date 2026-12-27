@@ -25,7 +25,10 @@ Desk practice, within what the stored market data allows:
 - **Daily P&L** = V(d) − V(d−1) + cash flows of d, where V is the market value
   of the holdings at the end of d and a flow is −(quantity × price + fees)
   of each trade of d: what was paid out. Summed over a portfolio's life it is
-  its total P&L (realised + unrealised, test_portfolio_valuation.py).
+  its total P&L (realised + unrealised, test_portfolio_valuation.py). A day
+  that cannot be marked has no P&L: the next marked day d carries
+  V(d) − V(a) + the flows of every calendar day in (a, d], a its last mark,
+  and says so (`pnl_since` / `day_pnl_since` = a), #173.
 - **EOD marks are computed once**: a past date's mark of an instrument is
   stored (MarkStore) and reused, as a desk keeps its official end-of-day
   marks instead of recomputing the past each time.
@@ -51,7 +54,8 @@ import numpy as np
 import pandas as pd
 import quantmodeling as qm
 
-from . import db, fx, portfolio_rates, portfolio_scripts, rates, valuation
+from .fixings import OnOrBefore
+from . import cancellation, db, fx, portfolio_rates, portfolio_scripts, rates, valuation
 from .portfolio_ledger import Holding, QTY_EPS, sorted_trades
 from . import portfolio_models
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
@@ -74,9 +78,6 @@ VOL_WINDOW = 63
 VOL_MIN_RETURNS = 20
 #: Business days (Mon–Fri) in a year: the clock the realised vol runs on.
 WEEKDAYS_PER_YEAR = YEAR_DAYS * 5 / 7
-#: Asset/FX correlation window (calendar days) and fewest common returns.
-CORR_DAYS = 365
-CORR_MIN_RETURNS = 60
 #: Market data read before a window, for the vol proxy and on-or-before lookups.
 LOOKBACK_DAYS = 140
 
@@ -84,20 +85,9 @@ LOOKBACK_DAYS = 140
 # ── Market data for a valuation run ──────────────────────────────────────────
 
 
-class _OnOrBefore:
-    """A dated series with on-or-before lookup."""
-
-    def __init__(self, rows: List[Tuple[date, Any]]):
-        rows = sorted(rows, key=lambda r: r[0])
-        self.dates = [d for d, _ in rows]
-        self.values = [v for _, v in rows]
-
-    def at(self, d: date) -> Optional[Tuple[date, Any]]:
-        i = bisect.bisect_right(self.dates, d) - 1
-        return (self.dates[i], self.values[i]) if i >= 0 else None
-
-    def __bool__(self) -> bool:
-        return bool(self.dates)
+#: A dated series with on-or-before lookup (closes, curves, FX): the one
+#: the script fixings read (fixings.py).
+_OnOrBefore = OnOrBefore
 
 
 class MarketData:
@@ -175,42 +165,6 @@ class MarketData:
             return self._closes[key]
         return self.closes(ticker)
 
-    def fx_realised_vol(
-        self, ccy: str, base: str, d: date
-    ) -> Optional[Tuple[date, float]]:
-        if ccy == base:
-            return None
-        try:
-            return realised_vol_of(self.fx(ccy, base), d)
-        except fx.FxUnavailable:
-            return None
-
-    def asset_fx_correlation(
-        self, ticker: str, ccy: str, base: str, d: date
-    ) -> Optional[Tuple[date, float]]:
-        """Correlation of daily log returns of the asset (in its currency)
-        and of the FX rate (base per ccy), over the year to d, on common
-        dates. None below CORR_MIN_RETURNS common returns."""
-        if ccy == base:
-            return None
-        try:
-            fxs = self.fx(ccy, base)
-        except fx.FxUnavailable:
-            return None
-        a = self.closes_from(ticker, d - timedelta(days=CORR_DAYS))
-        lo = d - timedelta(days=CORR_DAYS)
-        fx_by = dict(zip(fxs.dates, fxs.values))
-        common = [
-            (t, v, fx_by[t])
-            for t, v in zip(a.dates, a.values)
-            if lo <= t <= d and t in fx_by
-        ]
-        if len(common) - 1 < CORR_MIN_RETURNS:
-            return None
-        arr = np.log(np.asarray([[v, x] for _, v, x in common], dtype=float))
-        r = np.diff(arr, axis=0)
-        return common[-1][0], float(np.corrcoef(r[:, 0], r[:, 1])[0, 1])
-
 
 def realised_vol_of(s: _OnOrBefore, d: date) -> Optional[Tuple[date, float]]:
     """Annualised realised vol over the VOL_WINDOW business days up to d:
@@ -274,8 +228,25 @@ def _mark_derivative(
     md: MarketData,
     today: Optional[date] = None,
 ) -> Mark:
+    """A derivative position's mark: a script of the library
+    (portfolio_scripts). A position booked with a hand-written pricer is
+    rewritten as the library's term sheet when its portfolio is read
+    (portfolio_ledger.migrate, WP 36 lot 4); one the library has no term
+    sheet for is not marked, and says so: no other pricer stands in."""
     if isinstance(spec, ScriptSpec):
         return portfolio_scripts.mark(spec, d, md, today)
+    return Mark(None, spec.currency, note=portfolio_scripts.not_converted(spec))
+
+
+def mark_view(
+    spec: DerivativeSpec,
+    d: date,
+    md: MarketData,
+    today: Optional[date] = None,
+) -> Mark:
+    """The desk model's mark of a script position's view (portfolio_scripts:
+    the script itself, or the closed form of a European, a digital or a
+    forward whose first date fixed its strike), on the day's market inputs."""
     ccy = spec.currency
     if d >= spec.expiry:
         return Mark(
@@ -283,11 +254,6 @@ def _mark_derivative(
             ccy,
             note=f"expired on {spec.expiry}: book its settlement as a closing trade",
         )
-    # "script": a script position's view (portfolio_scripts), marked by
-    # portfolio_models on the market inputs set below.
-    product = valuation.PRODUCTS.get(spec.product)
-    if product is None and spec.product != "script":
-        return Mark(None, ccy, note=f"unknown product {spec.product!r}")
     params = dict(spec.params)
     inputs: List[Input] = []
     t = (spec.expiry - d).days / YEAR_DAYS
@@ -340,44 +306,7 @@ def _mark_derivative(
         return Mark(None, ccy, inputs, note=f"pricing failed: {exc}")
     if desk is not None:
         return desk
-    # A product outside the desk policy: its catalog pricer, flat vol.
-    if u and "vol" in params:
-        got = md.realised_vol(u, d)
-        if got is not None:
-            # A stress scenario's parallel vol shift (portfolio_risk.py).
-            params["vol"] = max(got[1] + float(getattr(md, "vol_shift", 0.0)), 0.01)
-            inputs.append(
-                Input(f"vol {u} (63-day realised, proxy)", "proxied", got[1], got[0])
-            )
-        else:
-            inputs.append(Input("vol", "default", params["vol"]))
-    elif "vol" in params:
-        inputs.append(Input("vol", "default", params["vol"]))
-    try:
-        req = product.request.model_validate(params)
-        priced = valuation.price(spec.product, req)
-    except Exception as exc:  # noqa: BLE001 — one position must not sink the book
-        return Mark(None, ccy, inputs, note=f"pricing failed: {exc}")
-    g = priced.response.greeks
-    return Mark(
-        float(priced.response.npv),
-        ccy,
-        inputs,
-        {
-            "delta": g.delta,
-            "gamma": g.gamma,
-            "vega": g.vega,
-            "theta": g.theta,
-            "rho": g.rho,
-        },
-        model=ModelInfo(
-            "Black-Scholes, flat volatility",
-            "catalog pricer",
-            "A product outside the desk-model policy: its own pricer at the "
-            "realised-volatility proxy.",
-            [ModelParam(i.name, i.value, status=i.status) for i in inputs],
-        ),
-    )
+    return Mark(None, ccy, inputs, note=f"no desk model for {spec.product!r}")
 
 
 class MarkStore:
@@ -389,8 +318,13 @@ class MarkStore:
     #: Bumped whenever the way a mark is computed changes, so that marks
     #: stored by an older method are never served as today's (v2: the desk-
     #: model policy of portfolio_models.py; v3: path-dependent products under
-    #: stochastic-local vol; v4: its leverage from the floored variance).
-    METHOD = 4
+    #: stochastic-local vol; v4: its leverage from the floored variance; v5:
+    #: the library's puts and put digitals by their closed form, WP 36 lot 4;
+    #: v6: path-dependent products on the option market's forward curve, the
+    #: leverage calibrated on it, #679; v7: vanillas, digitals and futures
+    #: on that curve too, and the smile's moneyness measured at its
+    #: forwards, #687, #710).
+    METHOD = 7
 
     def __init__(self) -> None:
         self._mem: Dict[str, Dict[str, dict]] = {}
@@ -533,7 +467,8 @@ def prefetch_marks(pf: Portfolio, days: List[date], md: MarketData) -> None:
         md.curve(spec.currency)
     if len(jobs) > 1:
         with ThreadPoolExecutor(min(WORKERS, len(jobs))) as ex:
-            list(ex.map(lambda j: mark(j[0], j[1], md), jobs))
+            # bound: a mark not started yet stops once the route gave up (#358)
+            list(ex.map(cancellation.bind(lambda j: mark(j[0], j[1], md)), jobs))
 
 
 # ── Snapshot ─────────────────────────────────────────────────────────────────
@@ -560,6 +495,9 @@ class PositionView:
     greeks: Dict[str, Optional[float]]
     note: Optional[str]
     model: Optional[ModelInfo] = None
+    #: The day P&L is measured from this earlier mark when the previous
+    #: business day could not be marked (None: from the previous business day).
+    day_pnl_since: Optional[date] = None
 
 
 @dataclass
@@ -598,36 +536,6 @@ def _replay_base(pf: Portfolio, as_of: date, md: MarketData):
     return local, base
 
 
-def with_contract_starts(pf: Portfolio) -> Portfolio:
-    """A path-dependent product observes from its contract's start: the
-    `start_date` of its terms, or else the first trade on it (when it was
-    struck). Written into the spec, so the stored marks are keyed by it."""
-    first: Dict[str, date] = {}
-    for t in pf.transactions:
-        first[t.instrument_id] = min(
-            first.get(t.instrument_id, t.trade_date), t.trade_date
-        )
-    out = []
-    changed = False
-    for i in pf.instruments:
-        spec = i.spec
-        if (
-            isinstance(spec, DerivativeSpec)
-            and spec.product in portfolio_models.SCRIPTED
-            and "start_date" not in spec.params
-            and i.id in first
-        ):
-            spec = spec.model_copy(
-                update={
-                    "params": {**spec.params, "start_date": first[i.id].isoformat()}
-                }
-            )
-            i = i.model_copy(update={"spec": spec})
-            changed = True
-        out.append(i)
-    return pf.model_copy(update={"instruments": out}) if changed else pf
-
-
 def _ccy(instrument: Instrument, md: MarketData) -> str:
     spec = instrument.spec
     if isinstance(spec, RateFxSpec):
@@ -647,7 +555,6 @@ def previous_business_day(d: date) -> date:
 
 
 def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Snapshot:
-    pf = with_contract_starts(pf)
     # From the first trade: its cost basis is converted at its trade-date FX.
     first = min((t.trade_date for t in pf.transactions), default=as_of)
     md = md or MarketData(min(first, previous_business_day(as_of)))
@@ -655,7 +562,6 @@ def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Sna
     by_id = {i.id: i for i in pf.instruments}
     holding, base_holding = _replay_base(pf, as_of, md)
     prev = previous_business_day(as_of)
-    prev_holdings = {k: v.quantity for k, v in _holdings_at(pf, prev).items()}
     warnings: List[str] = []
     views: List[PositionView] = []
     for iid, h in holding.items():
@@ -674,11 +580,14 @@ def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Sna
             if mv is None or fx_rate is None
             else mv * fx_rate - hb.average_cost * h.quantity
         )
-        day = _day_pnl(
-            pf, inst, as_of, prev, h.quantity, prev_holdings.get(iid, 0.0), md
-        )
+        day, since = _day_pnl(pf, inst, as_of, prev, h.quantity, md)
         if m.note and abs(h.quantity) > QTY_EPS:
             warnings.append(f"{inst.label or iid}: {m.note}")
+        if since is not None:
+            warnings.append(
+                f"{inst.label or iid}: no mark on {prev.isoformat()}, its day P&L "
+                f"is measured from its last mark, on {since.isoformat()}."
+            )
         views.append(
             PositionView(
                 iid,
@@ -700,6 +609,7 @@ def snapshot(pf: Portfolio, as_of: date, md: Optional[MarketData] = None) -> Sna
                 m.greeks,
                 m.note,
                 m.model,
+                since,
             )
         )
     if pf.positions:
@@ -752,16 +662,40 @@ def _flows_base(
     )
 
 
-def _day_pnl(pf, inst, d, prev, qty_d, qty_prev, md) -> Optional[float]:
+#: How many business days before the previous one a day P&L looks back for
+#: the position's last mark when the previous business day has none.
+BRIDGE_DAYS = 5
+
+
+def _quantity_at(pf: Portfolio, inst_id: str, d: date) -> float:
+    h = _holdings_at(pf, d).get(inst_id)
+    return h.quantity if h else 0.0
+
+
+def _day_pnl(pf, inst, d, prev, qty_d, md) -> Tuple[Optional[float], Optional[date]]:
+    """The position's P&L of day d, from its value at the previous business
+    day's close plus the trades of the days in between. A previous day
+    without a mark does not break the chain: the P&L is then measured from
+    the last mark within BRIDGE_DAYS business days before it, and that date
+    is returned (None when the previous business day was marked)."""
     v1 = _value_base(inst, qty_d, d, md, pf.base_currency)
-    v0 = _value_base(inst, qty_prev, prev, md, pf.base_currency)
-    if v1 is None or v0 is None:
-        return None
+    if v1 is None:
+        return None, None
+    anchor = prev
+    for _ in range(BRIDGE_DAYS + 1):
+        v0 = _value_base(
+            inst, _quantity_at(pf, inst.id, anchor), anchor, md, pf.base_currency
+        )
+        if v0 is not None:
+            break
+        anchor = previous_business_day(anchor)
+    else:
+        return None, None
     flows = sum(
         _flows_base(pf, inst.id, day, md, _ccy(inst, md))
-        for day in _days_between(prev, d)
+        for day in _days_between(anchor, d)
     )
-    return v1 - v0 + flows
+    return v1 - v0 + flows, (None if anchor == prev else anchor)
 
 
 def _days_between(prev: date, d: date):
@@ -782,6 +716,10 @@ class HistoryPoint:
     market_value: Optional[float]
     daily_pnl: Optional[float]
     cumulative_pnl: Optional[float]
+    #: The daily P&L is measured from this earlier day's value when the
+    #: business days in between could not be marked (None: from the
+    #: previous business day).
+    pnl_since: Optional[date] = None
 
 
 def business_days(start: date, end: date) -> List[date]:
@@ -798,7 +736,6 @@ def history(
     the snapshot's total P&L."""
     if not pf.transactions:
         return [], []
-    pf = with_contract_starts(pf)
     first = min(t.trade_date for t in pf.transactions)
     start = max(start, first)
     days = business_days(start, end)
@@ -809,29 +746,47 @@ def history(
     warnings: List[str] = []
     prev = previous_business_day(days[0])
     prefetch_marks(pf, [prev] + days, md)
-    prev_value = _portfolio_value(pf, prev, md, by_id)
+    # The last marked day and its value: a day without a mark does not break
+    # the chain, the next marked day's P&L is measured from the last mark
+    # (its trades and those of the unmarked days included).
+    anchor, anchor_value = prev, _portfolio_value(pf, prev, md, by_id)
     points: List[HistoryPoint] = []
     cumulative = snapshot(pf, prev).total_pnl if prev >= first else 0.0
+    instrument_ids = {t.instrument_id for t in pf.transactions}
     for d in days:
+        cancellation.check()
         value = _portfolio_value(pf, d, md, by_id)
-        flows = sum(
-            _flows_base(pf, t_id, day, md, _ccy(by_id[t_id], md))
-            for t_id in {t.instrument_id for t in pf.transactions}
-            for day in _days_between(prev, d)
-        )
-        if value is None or prev_value is None:
-            pnl = None
+        if value is None:
+            points.append(HistoryPoint(d, None, None, None))
+            continue
+        if anchor_value is None:
+            # Nothing marked since the window opened: no day P&L to chain
+            # from, the cumulative P&L restarts from this day's total.
+            cumulative = snapshot(pf, d).total_pnl
+            points.append(HistoryPoint(d, value, None, cumulative))
         else:
-            pnl = value - prev_value + flows
+            flows = sum(
+                _flows_base(pf, t_id, day, md, _ccy(by_id[t_id], md))
+                for t_id in instrument_ids
+                for day in _days_between(anchor, d)
+            )
+            pnl = value - anchor_value + flows
             cumulative += pnl
-        points.append(
-            HistoryPoint(d, value, pnl, cumulative if pnl is not None else None)
+            since = None if anchor == previous_business_day(d) else anchor
+            points.append(HistoryPoint(d, value, pnl, cumulative, since))
+        anchor, anchor_value = d, value
+    unmarked = [p.date for p in points if p.market_value is None]
+    if unmarked:
+        span = (
+            unmarked[0].isoformat()
+            if len(unmarked) == 1
+            else f"{len(unmarked)} days, from {unmarked[0].isoformat()} to "
+            f"{unmarked[-1].isoformat()}"
         )
-        prev, prev_value = d, value
-    if any(p.daily_pnl is None for p in points):
         warnings.append(
-            "Some days have no P&L: a position could not be marked on them "
-            "(no close stored, or a derivative past its expiry without a settlement trade)."
+            f"No P&L on {span}: a position could not be marked "
+            "(no close stored, or a derivative past its expiry without a settlement trade). "
+            "The next marked day's P&L is measured from the last mark."
         )
     return points, warnings
 
@@ -879,8 +834,13 @@ METHODOLOGY = [
             "maturity (Black-Scholes is then only the quoting convention; American "
             "options on a binomial tree). Digitals are the strike derivative of the "
             "vanilla on the smile: the flat-vol price corrected by vega × skew. Asians, "
-            "barriers and lookbacks run on Dupire local volatility built from the same "
-            "surface, which reprices every vanilla of the day.",
+            "barriers and lookbacks run on stochastic-local volatility: Heston fitted to "
+            "the same surface, times a leverage that makes it reprice every vanilla of "
+            "the day (Dupire local volatility where Heston cannot be fitted). Where the "
+            "chain gives the market's forwards, every one of these products reads that "
+            "forward curve, as on the Price page, not the stored dividend yield: the "
+            "vanillas, digitals and futures take their forward at expiry from it, the "
+            "others step on it, and the smile measures moneyness against it.",
             "Without a stored chain there is no smile to fit: the volatility is the "
             "underlying's realised volatility over the last 63 business days — a proxy, "
             "shown as such. It is measured over elapsed time (squared log returns "
@@ -959,6 +919,10 @@ METHODOLOGY = [
             "business day + the day's cash flows (what trades paid or received). A past "
             "day's derivative marks are computed once and kept, like a desk's official "
             "end-of-day marks, not recomputed each time.",
+            "A day on which a position cannot be marked has no P&L, and it does not "
+            "break the chain: the next marked day's P&L is measured from the last "
+            "mark, with the cash flows of the days in between, so the daily P&L still "
+            "sums to the total P&L. The page names the days without a mark.",
         ],
     ),
 ]

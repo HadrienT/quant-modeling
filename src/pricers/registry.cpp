@@ -2,25 +2,18 @@
 
 #include "quantModeling/pricers/adapters/bonds.hpp"
 #include "quantModeling/pricers/adapters/equity_asian.hpp"
-#include "quantModeling/pricers/adapters/equity_asian_lv.hpp"
 #include "quantModeling/pricers/adapters/equity_quanto.hpp"
 #include "quantModeling/pricers/adapters/equity_barrier.hpp"
-#include "quantModeling/pricers/adapters/equity_barrier_lv.hpp"
-#include "quantModeling/pricers/adapters/equity_basket.hpp"
 #include "quantModeling/pricers/adapters/equity_digital.hpp"
 #include "quantModeling/pricers/adapters/equity_future.hpp"
-#include "quantModeling/pricers/adapters/equity_lookback.hpp"
-#include "quantModeling/pricers/adapters/equity_lookback_lv.hpp"
 #include "quantModeling/pricers/adapters/equity_vanilla.hpp"
 #include "quantModeling/pricers/adapters/equity_vanilla_american.hpp"
 #include "quantModeling/pricers/adapters/rates_short_rate.hpp"
-#include "quantModeling/pricers/adapters/equity_autocall.hpp"
-#include "quantModeling/pricers/adapters/equity_mountain.hpp"
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
-#include "quantModeling/pricers/adapters/equity_dispersion.hpp"
+#include "quantModeling/pricers/adapters/forward_sabr.hpp"
 #include "quantModeling/pricers/adapters/fx.hpp"
 #include "quantModeling/pricers/adapters/commodity.hpp"
-#include "quantModeling/pricers/adapters/equity_rainbow.hpp"
+#include "quantModeling/pricers/adapters/commodity_schwartz_smith.hpp"
 
 namespace quantModeling
 {
@@ -83,14 +76,6 @@ namespace quantModeling
                 });
 
             r.register_pricer(
-                {InstrumentKind::EquityVanillaOption, ModelKind::QuantoBlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<QuantoBSInput>(request.input);
-                    return price_quanto_vanilla_bs(in, EngineKind::MonteCarlo);
-                });
-
-            r.register_pricer(
                 {InstrumentKind::EquityVanillaOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
                 [](const PricingRequest &request)
                 {
@@ -123,6 +108,14 @@ namespace quantModeling
                 });
 
             r.register_pricer(
+                {InstrumentKind::EquityAmericanVanillaOption, ModelKind::BlackScholes, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                {
+                    const auto &in = std::get<AmericanVanillaBSInput>(request.input);
+                    return price_equity_vanilla_american_bs(in, EngineKind::Analytic);
+                });
+
+            r.register_pricer(
                 {InstrumentKind::EquityAmericanVanillaOption, ModelKind::BlackScholes, EngineKind::BinomialTree},
                 [](const PricingRequest &request)
                 {
@@ -136,14 +129,6 @@ namespace quantModeling
                 {
                     const auto &in = std::get<AmericanVanillaBSInput>(request.input);
                     return price_equity_vanilla_american_bs(in, EngineKind::TrinomialTree);
-                });
-
-            r.register_pricer(
-                {InstrumentKind::EquityAmericanVanillaOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<AmericanVanillaBSInput>(request.input);
-                    return price_equity_vanilla_american_bs(in, EngineKind::MonteCarlo);
                 });
 
             r.register_pricer(
@@ -163,19 +148,11 @@ namespace quantModeling
                 });
 
             r.register_pricer(
-                {InstrumentKind::EquityAsianOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
+                {InstrumentKind::EquityAsianOption, ModelKind::BlackScholes, EngineKind::PDEFiniteDifference},
                 [](const PricingRequest &request)
                 {
                     const auto &in = std::get<AsianBSInput>(request.input);
-                    return price_equity_asian_bs(in, EngineKind::MonteCarlo);
-                });
-
-            r.register_pricer(
-                {InstrumentKind::EquityBarrierOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<BarrierBSInput>(request.input);
-                    return price_equity_barrier_bs_mc(in);
+                    return price_equity_asian_bs(in, EngineKind::PDEFiniteDifference);
                 });
 
             r.register_pricer(
@@ -211,22 +188,6 @@ namespace quantModeling
                 });
 
             r.register_pricer(
-                {InstrumentKind::EquityLookbackOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<LookbackBSInput>(request.input);
-                    return price_equity_lookback_bs_mc(in);
-                });
-
-            r.register_pricer(
-                {InstrumentKind::EquityBasketOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<BasketBSInput>(request.input);
-                    return price_equity_basket_bs_mc(in);
-                });
-
-            r.register_pricer(
                 {InstrumentKind::EquityFuture, ModelKind::BlackScholes, EngineKind::Analytic},
                 [](const PricingRequest &request)
                 {
@@ -248,30 +209,6 @@ namespace quantModeling
                 {
                     const auto &in = std::get<FixedRateBondInput>(request.input);
                     return price_fixed_rate_bond_flat(in);
-                });
-
-            r.register_pricer(
-                {InstrumentKind::EquityBarrierOption, ModelKind::DupireLocalVol, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<BarrierLocalVolInput>(request.input);
-                    return price_equity_barrier_lv_mc(in);
-                });
-
-            r.register_pricer(
-                {InstrumentKind::EquityLookbackOption, ModelKind::DupireLocalVol, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<LookbackLocalVolInput>(request.input);
-                    return price_equity_lookback_lv_mc(in);
-                });
-
-            r.register_pricer(
-                {InstrumentKind::EquityAsianOption, ModelKind::DupireLocalVol, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<AsianLocalVolInput>(request.input);
-                    return price_equity_asian_lv_mc(in);
                 });
 
             // ── Short-rate: ZCB ──────────────────────────────────────────────
@@ -313,19 +250,6 @@ namespace quantModeling
                     });
             }
 
-            // ── Short-rate: BondOption — MC ──────────────────────────────────
-
-            for (auto mk : {ModelKind::Vasicek, ModelKind::CIR, ModelKind::HullWhite})
-            {
-                r.register_pricer(
-                    {InstrumentKind::BondOption, mk, EngineKind::MonteCarlo},
-                    [](const PricingRequest &request)
-                    {
-                        const auto &in = std::get<ShortRateBondOptionInput>(request.input);
-                        return price_bond_option_short_rate_mc(in);
-                    });
-            }
-
             // ── Short-rate: CapFloor — analytic ──────────────────────────────
 
             for (auto mk : {ModelKind::Vasicek, ModelKind::CIR, ModelKind::HullWhite})
@@ -336,19 +260,6 @@ namespace quantModeling
                     {
                         const auto &in = std::get<ShortRateCapFloorInput>(request.input);
                         return price_capfloor_short_rate_analytic(in);
-                    });
-            }
-
-            // ── Short-rate: CapFloor — MC ────────────────────────────────────
-
-            for (auto mk : {ModelKind::Vasicek, ModelKind::CIR, ModelKind::HullWhite})
-            {
-                r.register_pricer(
-                    {InstrumentKind::CapFloor, mk, EngineKind::MonteCarlo},
-                    [](const PricingRequest &request)
-                    {
-                        const auto &in = std::get<ShortRateCapFloorInput>(request.input);
-                        return price_capfloor_short_rate_mc(in);
                     });
             }
 
@@ -365,39 +276,6 @@ namespace quantModeling
                     });
             }
 
-            // ── Short-rate: Caplet — MC ──────────────────────────────────────
-
-            for (auto mk : {ModelKind::Vasicek, ModelKind::CIR, ModelKind::HullWhite})
-            {
-                r.register_pricer(
-                    {InstrumentKind::Caplet, mk, EngineKind::MonteCarlo},
-                    [](const PricingRequest &request)
-                    {
-                        const auto &in = std::get<ShortRateCapletInput>(request.input);
-                        return price_caplet_short_rate_mc(in);
-                    });
-            }
-
-            // ── Equity: Autocall — MC ────────────────────────────────────────
-
-            r.register_pricer(
-                {InstrumentKind::Autocall, ModelKind::BlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<AutocallBSInput>(request.input);
-                    return price_equity_autocall_bs_mc(in);
-                });
-
-            // ── Equity: Mountain (Himalaya) — MC ─────────────────────────────
-
-            r.register_pricer(
-                {InstrumentKind::Mountain, ModelKind::BlackScholes, EngineKind::MonteCarlo},
-                [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<MountainBSInput>(request.input);
-                    return price_equity_mountain_bs_mc(in);
-                });
-
             // ── Volatility: Variance Swap — Analytic ─────────────────────────
 
             r.register_pricer(
@@ -408,35 +286,53 @@ namespace quantModeling
                     return price_variance_swap_bs_analytic(in);
                 });
 
-            // ── Volatility: Variance Swap — MC ──────────────────────────────
+            // ── Volatility: variance and volatility swaps under Heston, Bates
+            //    and Merton, and the volatility swap under BS — Analytic (#506)
 
             r.register_pricer(
-                {InstrumentKind::VarianceSwap, ModelKind::BlackScholes, EngineKind::MonteCarlo},
+                {InstrumentKind::VolatilitySwap, ModelKind::BlackScholes, EngineKind::Analytic},
                 [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<VarianceSwapBSInput>(request.input);
-                    return price_variance_swap_bs_mc(in);
-                });
+                { return price_volatility_swap_bs_analytic(std::get<VolatilitySwapBSInput>(request.input)); });
 
-            // ── Volatility: Volatility Swap — MC ─────────────────────────────
+            const auto heston_input = [](const PricingRequest &request) -> const RealisedVarianceHestonInput &
+            {
+                const auto &in = std::get<RealisedVarianceHestonInput>(request.input);
+                if (request.model == ModelKind::Heston && in.jump_intensity != 0.0)
+                    throw InvalidInput("Heston has no jumps: a jump intensity asks for ModelKind::Bates");
+                return in;
+            };
+            for (auto mk : {ModelKind::Heston, ModelKind::Bates})
+            {
+                r.register_pricer({InstrumentKind::VarianceSwap, mk, EngineKind::Analytic},
+                                  [heston_input](const PricingRequest &request)
+                                  { return price_variance_swap_heston_analytic(heston_input(request)); });
+                r.register_pricer({InstrumentKind::VolatilitySwap, mk, EngineKind::Analytic},
+                                  [heston_input](const PricingRequest &request)
+                                  { return price_volatility_swap_heston_analytic(heston_input(request)); });
+            }
 
             r.register_pricer(
-                {InstrumentKind::VolatilitySwap, ModelKind::BlackScholes, EngineKind::MonteCarlo},
+                {InstrumentKind::VarianceSwap, ModelKind::MertonJumpDiffusion, EngineKind::Analytic},
                 [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<VolatilitySwapBSInput>(request.input);
-                    return price_volatility_swap_bs_mc(in);
-                });
+                { return price_variance_swap_merton_analytic(std::get<RealisedVarianceMertonInput>(request.input)); });
+            r.register_pricer(
+                {InstrumentKind::VolatilitySwap, ModelKind::MertonJumpDiffusion, EngineKind::Analytic},
+                [](const PricingRequest &request)
+                { return price_volatility_swap_merton_analytic(std::get<RealisedVarianceMertonInput>(request.input)); });
 
-            // ── Dispersion: Dispersion Swap — MC ─────────────────────────────
+            // ── Option on a forward under shifted SABR (issue #632) ─────────
+            // Analytic: Hagan et al. 2002's expansion into Black-76. PDE: the
+            // model's own 2D PDE, no expansion (issue #500), for long expiries
+            // and large vol-of-vol, where the expansion drifts.
 
             r.register_pricer(
-                {InstrumentKind::DispersionSwap, ModelKind::BlackScholes, EngineKind::MonteCarlo},
+                {InstrumentKind::ForwardOption, ModelKind::SABR, EngineKind::Analytic},
                 [](const PricingRequest &request)
-                {
-                    const auto &in = std::get<DispersionBSInput>(request.input);
-                    return price_dispersion_bs_mc(in);
-                });
+                { return price_forward_option_sabr_analytic(std::get<ForwardOptionSABRInput>(request.input)); });
+            r.register_pricer(
+                {InstrumentKind::ForwardOption, ModelKind::SABR, EngineKind::PDEFiniteDifference},
+                [](const PricingRequest &request)
+                { return price_forward_option_sabr_pde(std::get<ForwardOptionSABRInput>(request.input)); });
 
             // ── FX: Forward — Analytic ───────────────────────────────────────
 
@@ -478,24 +374,28 @@ namespace quantModeling
                     return price_commodity_option_analytic(in);
                 });
 
-            // ── Rainbow: Worst-of Option — MC ─────────────────────────
+            // ── Commodity: Schwartz-Smith futures and futures options (#525) ─
 
             r.register_pricer(
-                {InstrumentKind::WorstOfOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
+                {InstrumentKind::CommodityFuture, ModelKind::SchwartzSmith, EngineKind::Analytic},
                 [](const PricingRequest &request)
                 {
-                    const auto &in = std::get<RainbowBSInput>(request.input);
-                    return price_worst_of_bs_mc(in);
+                    return price_commodity_future_schwartz_smith_analytic(
+                        std::get<SchwartzSmithFutureInput>(request.input));
                 });
-
-            // ── Rainbow: Best-of Option — MC ──────────────────────────
-
             r.register_pricer(
-                {InstrumentKind::BestOfOption, ModelKind::BlackScholes, EngineKind::MonteCarlo},
+                {InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith, EngineKind::Analytic},
                 [](const PricingRequest &request)
                 {
-                    const auto &in = std::get<RainbowBSInput>(request.input);
-                    return price_best_of_bs_mc(in);
+                    return price_commodity_future_option_schwartz_smith_analytic(
+                        std::get<SchwartzSmithFutureOptionInput>(request.input));
+                });
+            r.register_pricer(
+                {InstrumentKind::CommodityFutureOption, ModelKind::SchwartzSmith, EngineKind::MonteCarlo},
+                [](const PricingRequest &request)
+                {
+                    return price_commodity_future_option_schwartz_smith_mc(
+                        std::get<SchwartzSmithFutureOptionInput>(request.input));
                 });
 
             return r;

@@ -86,16 +86,42 @@ def _schedule_overflow(script: str, event_dates: list[str]) -> str | None:
 def _explain(error: str) -> str:
     if "historical fixing" in error:
         return (
-            f"{error}\nAn event on or before the valuation date needs a "
-            "historical fixing, and this playground has no way to enter one: "
-            "every event must be strictly after the valuation date."
+            f"{error}\nAn event before the valuation date needs a historical "
+            "fixing, and this playground has no way to enter one: every event "
+            "must be on or after the valuation date (an event on it reads "
+            "today's spot)."
         )
     return error
 
 
-def check_script(script: str, valuation_date: str, day_count: str) -> CheckResult:
+def _today_fixing(script: str, valuation_date: str, day_count: str) -> dict:
+    """An event on the valuation date reads today's spot, as on the page
+    (#514): fixed here on the smoke spot, one per asset, counted on the
+    script started a day later so that no date is past yet. Empty when no
+    date is the valuation date, or when the script does not parse (the
+    check below then reports why)."""
+    if valuation_date not in script:
+        return {}
+    from ..product_templates import start_on
+
+    ahead = start_on(script, date.fromisoformat(valuation_date) + timedelta(days=1))
     try:
-        parsed = qm.validate_script(script, valuation_date, day_count)
+        n = int(
+            qm.validate_script(ahead, valuation_date, day_count)["analysis"][
+                "n_underlyings"
+            ]
+        )
+    except (RuntimeError, ValueError):
+        return {}
+    return {valuation_date: [_SMOKE["spot"]] * n}
+
+
+def check_script(script: str, valuation_date: str, day_count: str) -> CheckResult:
+    fixings = _today_fixing(script, valuation_date, day_count)
+    try:
+        parsed = qm.validate_script(
+            script, valuation_date, day_count, historical_fixings=fixings
+        )
     except (RuntimeError, ValueError) as exc:
         return CheckResult(False, error=_explain(str(exc)))
     overflow = _schedule_overflow(script, [e["date"] for e in parsed["events"]])
@@ -129,6 +155,7 @@ def check_script(script: str, valuation_date: str, day_count: str) -> CheckResul
             _SMOKE["seed"],
             "pseudo",
             "none",
+            historical_fixings=fixings,
             **multi,
         )
     except (RuntimeError, ValueError) as exc:

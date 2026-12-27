@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Tuple
 
 import quantmodeling as qm
 
-from . import db, swaption_market
+from . import cancellation, db, swaption_market
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import RateFxSpec, add_years, whole_years
 
@@ -138,7 +138,9 @@ class RatesHistory:
                     "model a Bermudan is priced with"
                 )
             _, times, dfs = self.curve(ccy, obs)
-            fit = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
+            fit = cancellation.stoppable(
+                qm.calibrate_hull_white, times, dfs, times, dfs, vols, 1, 1, None
+            )
             self._hull_white[(ccy, obs)] = (fit["mean_reversion"], fit["sigma"])
         return self._hull_white[(ccy, obs)]
 
@@ -256,8 +258,8 @@ def _mark_swaption(spec: RateFxSpec, d: date, md: Any) -> Mark:
     grid = history.vols(spec.currency, obs)
     if not grid:
         raise NoMark(
-            f"no {spec.currency} swaption traded in the {VOL_WINDOW_DAYS} days to "
-            f"{obs}: no volatility to price it with"
+            f"no volatility could be read off the {spec.currency} swaptions traded in "
+            f"the {VOL_WINDOW_DAYS} days to {obs}"
         )
     e, t, vol = min(grid, key=lambda v: (v[0] - expiry) ** 2 + (v[1] - tenor) ** 2)
     out = qm.price_swaption(

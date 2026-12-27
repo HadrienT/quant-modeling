@@ -61,7 +61,8 @@ class CsaInput(BaseModel):
         default=None,
         gt=0,
         description="The initial margin actually computed today (a SIMM amount): "
-        "the projected profile is scaled to start from it",
+        "the projected profile is scaled to start from it, the margin received and "
+        "the margin posted alike",
     )
     collateral_rate_spread: float = Field(
         default=0.0,
@@ -141,6 +142,11 @@ class CapitalInput(BaseModel):
     )
 
 
+#: The version of the ISDA SIMM methodology used when a request names none:
+#: the library's default (`qm.simm_versions()`, checked by a test).
+DEFAULT_SIMM_VERSION = "2.8+2512"
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -174,8 +180,16 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and every trade has a closed form, the CPU otherwise; the "
+        "has one and no trade is a script, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
+    )
+    simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
+        # A factory, so that the generated client may leave the field out: the
+        # site follows the server's default instead of holding its own.
+        default_factory=lambda: DEFAULT_SIMM_VERSION,
+        description="Version of the ISDA SIMM methodology, when the initial "
+        "margin is SIMM: its parameters, recalibrated by ISDA. The current "
+        "default when left out; the response names it",
     )
 
 
@@ -218,10 +232,27 @@ class XvaTrade(BaseModel):
     script: Optional[str] = Field(description="The text of a scripted trade")
     maturity: float = Field(description="Years to the trade's last payment")
     value_today: float
+    value_today_error: Optional[float] = Field(
+        description="Monte-Carlo standard error of the value today of a scripted "
+        "trade, which is simulated; none for a value in closed form or on a "
+        "lattice"
+    )
     standalone_cva: float
     incremental_cva: float
     marginal_cva: Optional[float] = Field(
-        description="Euler share of the CVA; none under a CSA"
+        description="Euler share of the CVA (under wrong-way risk, with each "
+        "scenario's default probability held); none under a CSA"
+    )
+    standalone_cva_error: float = Field(
+        description="Monte-Carlo standard error of the stand-alone CVA, path by path"
+    )
+    incremental_cva_error: float = Field(
+        description="Monte-Carlo standard error of the incremental CVA: that of "
+        "the paired difference path by path, not of two independent estimates"
+    )
+    marginal_cva_error: Optional[float] = Field(
+        description="Monte-Carlo standard error of the marginal CVA; none when "
+        "it is none"
     )
 
 
@@ -273,6 +304,9 @@ class Adjustments(BaseModel):
     )
     dva_independent: Estimate
     cva_unilateral: float
+    cva_unilateral_error: float = Field(
+        description="Monte-Carlo standard error of the unilateral CVA, path by path"
+    )
     fca: float
     fba: float
     colva: float = Field(description="Rate paid on the collateral; 0 without a CSA")
@@ -288,8 +322,8 @@ class Adjustments(BaseModel):
     )
     colva_error: float
     mva_error: float = Field(
-        description="Standard error of the MVA given the margin model: without "
-        "the noise of the regression that fitted it"
+        description="Standard error of the MVA, with the noise of the regression "
+        "that fitted the margin model"
     )
     kva_error: float = Field(
         description="Standard error of the KVA, by batch means: the capital is "
@@ -299,20 +333,39 @@ class Adjustments(BaseModel):
 
 
 class SimmToday(BaseModel):
-    """Today's ISDA SIMM of the netting set, by margin type."""
+    """Today's ISDA SIMM of the netting set, by margin type: the margin
+    received, and the margin posted, which is the SIMM of the opposite
+    sensitivities (the counterparty's own calculation). Delta and vega are the
+    same both ways, curvature is not."""
 
     delta: float
     vega: float
-    curvature: float
-    total: float
+    curvature: float = Field(description="Of the margin received")
+    total: float = Field(description="Margin received")
+    curvature_posted: float = Field(description="Of the margin posted")
+    total_posted: float = Field(description="Margin posted")
+    version: str = Field(description="Version of the ISDA SIMM methodology")
 
 
 class InitialMarginOut(BaseModel):
-    """The initial margin each party posts, on the dates of the exposure."""
+    """The initial margins on the dates of the exposure: the one received from
+    the counterparty (CVA and KVA are under it) and the one posted to it (DVA is
+    under it, the MVA is its cost). They differ when the margin is SIMM and the
+    netting set holds options."""
 
-    today: float
+    today: float = Field(description="Margin received today")
+    posted_today: float = Field(description="Margin posted today")
     times: List[float]
-    expected: List[float]
+    expected: List[float] = Field(description="E[IM(t)], margin received")
+    expected_posted: List[float] = Field(description="E[IM(t)], margin posted")
+    expected_posted_error: List[float] = Field(
+        description="Monte-Carlo standard error of expected_posted, as expected_error"
+    )
+    expected_error: List[float] = Field(
+        description="Monte-Carlo standard error of E[IM(t)] at each date. Under "
+        "the regression model it holds the regression's own noise (the delta "
+        "method on the fitted coefficients)"
+    )
     requested: Literal["auto", "simm", "regression"]
     model: Literal["simm", "regression"] = Field(
         description="What the margin of each scenario is computed with"
@@ -335,6 +388,10 @@ class CapitalOut(BaseModel):
     cva_capital_today: float = Field(description="BA-CVA capital on that EAD")
     times: List[float]
     expected_ead: List[float]
+    expected_ead_error: List[float] = Field(
+        description="Monte-Carlo standard error of E[EAD(t)] at each date: path "
+        "by path under SA-CCR, by batch means under the internal models method"
+    )
     discounted_capital: List[float] = Field(
         description="E[D(t) K(t)], both charges: what KVA integrates"
     )
@@ -494,6 +551,12 @@ class XvaResponse(BaseModel):
     portfolio_label: str
     lesson: str
     value_today: float
+    value_today_error: Optional[float] = Field(
+        description="Upper bound of the Monte-Carlo standard error of the value "
+        "today: the sum of the trades' errors, reached when they come from the "
+        "same random numbers, as several scripts' do; none when no trade's "
+        "value is simulated"
+    )
     trades: List[XvaTrade]
     #: Exposure after collateral when there is a CSA.
     exposure: PricingExposure
@@ -523,6 +586,13 @@ class XvaResponse(BaseModel):
         "the same bits for any count"
     )
     device_reason: str = Field(description="Why this device, in plain terms")
+    evaluation: Literal["reduction", "cube"] = Field(
+        description="How the figures were read off the paths. reduction: on the "
+        "GPUs that drew them, the paths never coming back. cube: on the CPU, from "
+        "the value of every trade at every date of every path. The same figures "
+        "to 1e-9 on the same paths"
+    )
+    evaluation_reason: str = Field(description="Why this route, in plain terms")
     compute_ms: float
     warnings: List[str]
     methodology: List[MethodologySection]
@@ -596,6 +666,10 @@ class AdjustmentRisks(BaseModel):
         "correlation). None: a basis point",
     )
     move_label: Optional[str] = None
+    trades: Optional[int] = Field(
+        default=None,
+        description="For a swaption volatility: the number of trades whose median it is",
+    )
 
 
 class SensitivityAdjustments(BaseModel):
@@ -641,11 +715,20 @@ class XvaSensitivitiesResponse(BaseModel):
     others: List[AdjustmentRisks] = Field(
         description="Losses given default and funding spreads"
     )
+    foreign_swap_rates: List[AdjustmentRisks] = Field(
+        default_factory=list,
+        description="With a second currency: its par swap rates (Euribor)",
+    )
+    foreign_swaption_vols: List[AdjustmentRisks] = Field(
+        default_factory=list,
+        description="With a second currency: the swaption volatilities its rate "
+        "model is calibrated on",
+    )
     second_factor: List[AdjustmentRisks] = Field(
         default_factory=list,
         description="With a second currency or a share: the exchange rate or the "
-        "share's price, its market volatility, its curve (the dividend yield, or "
-        "the foreign zero rates), the foreign rate model and the correlations",
+        "share's price, its market volatility, the share's dividend yield and the "
+        "correlations",
     )
     #: To what the model is written in.
     model_risks: List[AdjustmentRisks]

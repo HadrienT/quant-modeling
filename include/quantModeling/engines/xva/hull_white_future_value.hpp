@@ -55,9 +55,9 @@ namespace quantModeling
                                                    const HullWhiteCurveModel &model);
 
     /**
-     * @brief Bermudan swaption, physically settled, **bought** (a sold one is
-     *        a negative quantity in the engine): the one trade here without
-     *        a closed form, valued by regression (lot X4).
+     * @brief Bermudan swaption, physically or cash settled, **bought** (a
+     *        sold one is a negative quantity in the engine): the one trade
+     *        here without a closed form, valued by regression (lot X4).
      *
      * Each path carries its **exercise state**. Until it exercises, the
      * Bermudan is worth its continuation value, a regression on the state
@@ -66,6 +66,13 @@ namespace quantModeling
      * exact under Hull-White — and exercises when the swap is worth more
      * (Longstaff & Schwartz 2001). From then on the trade *is* that swap:
      * its exact value, negative ones included, and its coupons.
+     *
+     * Cash settled (`bermudan.cash_settled`, lot A4 of §20): the same rule,
+     * fitted on the same targets, but exercising pays the swap's value on
+     * the exercise date as one cash flow, and the trade is worth nothing
+     * from then on (Gregory 2020, §11.2.6 note 15). Its exposure is that of
+     * the physical one up to the exercise date and zero after, its price
+     * the same.
      *
      * value_today() is the lattice price (hull_white_bermudan_swaption): the
      * exercise rule fitted here is an estimate of the optimal one, so the

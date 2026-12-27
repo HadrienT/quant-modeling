@@ -26,12 +26,15 @@
 #include <gtest/gtest.h>
 
 #include "quantModeling/engines/analytic/heston_cos.hpp"
+#include "quantModeling/models/equity/merton_jump_diffusion_sim_model.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/pricers/adapters/equity_vanilla.hpp"
 #include "quantModeling/pricers/adapters/equity_vol_swap.hpp"
 #include "quantModeling/pricers/registry.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
+#include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/pricers/script_route.hpp"
+#include "support/library_product.hpp"
+#include "support/qe_variance_swap_oracle.hpp"
 #include "support/lewis_fourier.hpp"
 #include "support/variance_swap_oracle.hpp"
 
@@ -153,32 +156,114 @@ namespace quantModeling
             return 2.0 / T * (r * T - (std::exp(r * T) - 1.0)) * 1e4 + std::exp(r * T) * portfolio;
         }
 
-        /// The script route's dates: hours (8760 a year), the maturity exact.
-        struct Schedule
+        /// A rendered variance or volatility swap of the library
+        /// (tests/library_cases): its return dates (every event but the
+        /// first, the start) and its annualisation 252 / n.
+        struct TemplateSwap
         {
-            std::vector<int> ticks;
+            library_test::RenderedCase c;
             std::vector<double> times;
+            double scale;
+            double T;
         };
-        Schedule schedule_of(double T, const std::vector<double> &wanted)
+        TemplateSwap template_swap(const std::string &id)
         {
-            std::set<int> ticks;
-            for (const double t : wanted)
-                ticks.insert(std::max(1, ticks_for(t)));
-            Schedule s;
-            const double year_per_tick = T / ticks_for(T);
-            for (const int d : ticks)
+            TemplateSwap t;
+            t.c = library_test::rendered(id);
+            t.times = library_test::event_times(t.c.script, t.c.valuation);
+            t.times.erase(t.times.begin());
+            t.scale = 252.0 / static_cast<double>(t.times.size());
+            t.T = t.times.back();
+            return t;
+        }
+        // The templates' default terms: variance notional 10,000, vega
+        // notional 1,000 (per point, so 100,000 per unit of vol), strike 20 %.
+        constexpr double kVarianceNotional = 10000.0, kVegaNotional = 100.0 * 1000.0, kVolStrike = 0.2;
+
+        // ── the library's analytic engines (#506), through the registry ──
+        // Each returns the fair strike: the price of a unit notional at a
+        // zero strike, undiscounted. `scale` 0 is the library's 1 / T.
+
+        double fair_strike(InstrumentKind instrument, ModelKind model, const PricingInput &in, double r, double T)
+        {
+            const PricingResult res = default_registry().price({instrument, model, EngineKind::Analytic, in});
+            return res.npv / std::exp(-r * T);
+        }
+
+        double sv_engine(InstrumentKind instrument, const HestonSV &p, double T, const std::vector<double> &times,
+                         double scale, double r = kR, double q = 0.0, const LogJumps &j = {})
+        {
+            RealisedVarianceHestonInput in{};
+            in.spot = 100.0;
+            in.rate = r;
+            in.dividend = q;
+            in.heston = HestonParams{p.v0, p.kappa, p.theta, p.xi, p.rho};
+            in.jump_intensity = j.lambda;
+            in.jump_mean = j.a;
+            in.jump_vol = j.b;
+            in.maturity = T;
+            in.strike = 0.0;
+            in.notional = 1.0;
+            in.observation_dates = times;
+            in.annualisation = scale;
+            return fair_strike(instrument, j.lambda > 0.0 ? ModelKind::Bates : ModelKind::Heston, in, r, T);
+        }
+
+        double merton_engine(InstrumentKind instrument, double sigma, const LogJumps &j, double T,
+                             const std::vector<double> &times, double scale, double r = kR, double q = 0.0)
+        {
+            RealisedVarianceMertonInput in{};
+            in.spot = 100.0;
+            in.rate = r;
+            in.dividend = q;
+            in.vol = sigma;
+            in.jump_intensity = j.lambda;
+            in.jump_mean = j.a;
+            in.jump_vol = j.b;
+            in.maturity = T;
+            in.strike = 0.0;
+            in.notional = 1.0;
+            in.observation_dates = times;
+            in.annualisation = scale;
+            return fair_strike(instrument, ModelKind::MertonJumpDiffusion, in, r, T);
+        }
+
+        double bs_engine(InstrumentKind instrument, double sigma, double T, const std::vector<double> &times,
+                         double scale, double r = kR, double q = 0.0)
+        {
+            if (instrument == InstrumentKind::VarianceSwap)
             {
-                s.ticks.push_back(d);
-                s.times.push_back(d * year_per_tick);
+                VarianceSwapBSInput in{};
+                in.spot = 100.0;
+                in.rate = r;
+                in.dividend = q;
+                in.vol = sigma;
+                in.maturity = T;
+                in.strike_var = 0.0;
+                in.notional = 1.0;
+                in.observation_dates = times;
+                in.annualisation = scale;
+                return fair_strike(instrument, ModelKind::BlackScholes, in, r, T);
             }
-            return s;
+            VolatilitySwapBSInput in{};
+            in.spot = 100.0;
+            in.rate = r;
+            in.dividend = q;
+            in.vol = sigma;
+            in.maturity = T;
+            in.strike_vol = 0.0;
+            in.notional = 1.0;
+            in.observation_dates = times;
+            in.annualisation = scale;
+            return fair_strike(instrument, ModelKind::BlackScholes, in, r, T);
         }
-        /// The library's default schedule: floor(252 T) evenly spaced dates.
-        Schedule default_schedule(double T)
-        {
-            const int n = std::max(1, static_cast<int>(252.0 * T));
-            return schedule_of(T, equal_times(n, T));
-        }
+
+        constexpr InstrumentKind kVar = InstrumentKind::VarianceSwap, kVol = InstrumentKind::VolatilitySwap;
+        /// Engine against oracle: the variance strikes are both exact (two
+        /// closed forms; a Gauss-Legendre quadrature of smooth exponentials
+        /// for the oracle's Heston), the volatility strikes two independent
+        /// quadratures of one transform.
+        constexpr double kVarianceAgreement = 1e-13, kVolatilityAgreement = 1e-12;
     } // namespace
 
     // ── the oracle against the literature ─────────────────────────────────
@@ -199,6 +284,11 @@ namespace quantModeling
                 const double ours = test_support::heston_sum_squared_returns(s.p, equal_times(n, s.T), s.r, s.q) / s.T;
                 const double ck = test_support::heston_discrete_strike_choi_kwok(s.p, s.T, n, s.r, s.q);
                 EXPECT_NEAR(ours, ck, 1e-14 * ck) << "n=" << n;
+                // the library's Heston engine (#506), a third route: the
+                // moments of v in closed form
+                const double engine = sv_engine(kVar, s.p, s.T, equal_times(n, s.T), 0.0, s.r, s.q);
+                record_margin("heston_engine_vs_choi_kwok_n" + std::to_string(n), engine, ck, 1e-14 * ck);
+                EXPECT_NEAR(engine, ck, 1e-14 * ck) << "n=" << n;
             }
     }
 
@@ -241,14 +331,17 @@ namespace quantModeling
             "bs monthly");
     }
 
-    TEST(VolDerivativesOracle, ReproducesBroadieJainTable5)
+    TEST(VolDerivativesEngines, ReproducesBroadieJainTable5)
     {
         // Table 5: sqrt of the fair variance strike and the fair volatility
-        // strike, in %, m = n - 1. Columns BS, SV and J; SVJ apart below.
+        // strike, in %, m = n - 1, priced by the library's analytic engines
+        // (#506) and checked against the oracle. Columns BS, SV and J; SVJ
+        // apart below.
         struct Row
         {
             std::string id;
-            double published, ours;
+            double published, ours, oracle;
+            bool volatility;
         };
         std::vector<Row> rows;
         const char *freq[3] = {"monthly", "weekly", "daily"};
@@ -260,24 +353,34 @@ namespace quantModeling
             const double bs_var[3] = {13.86, 13.33, 13.27}, sv_var[3] = {13.92, 13.41, 13.29},
                          j_var[3] = {13.87, 13.39, 13.29}, bs_vol[3] = {13.54, 13.33, 13.28},
                          j_vol[3] = {12.80, 12.56, 12.50};
-            rows.push_back({std::string("bs_var_") + freq[i], bs_var[i],
-                            pct(sc * test_support::bs_sum_squared_returns(kSigmaBS, t, kR, 0.0))});
-            rows.push_back({std::string("sv_var_") + freq[i], sv_var[i],
-                            pct(sc * test_support::heston_sum_squared_returns(kSV, t, kR, 0.0))});
+            rows.push_back({std::string("bs_var_") + freq[i], bs_var[i], pct(bs_engine(kVar, kSigmaBS, 1.0, t, sc)),
+                            pct(sc * test_support::bs_sum_squared_returns(kSigmaBS, t, kR, 0.0)), false});
+            rows.push_back({std::string("sv_var_") + freq[i], sv_var[i], pct(sv_engine(kVar, kSV, 1.0, t, sc)),
+                            pct(sc * test_support::heston_sum_squared_returns(kSV, t, kR, 0.0)), false});
             rows.push_back({std::string("j_var_") + freq[i], j_var[i],
-                            pct(sc * test_support::bs_sum_squared_returns(kSigmaJ, t, kR, 0.0, kJumpsJ))});
-            rows.push_back({std::string("bs_vol_") + freq[i], bs_vol[i],
-                            100.0 * test_support::bs_discrete_volatility_strike(kSigmaBS, t, kR, 0.0, sc)});
+                            pct(merton_engine(kVar, kSigmaJ, kJumpsJ, 1.0, t, sc)),
+                            pct(sc * test_support::bs_sum_squared_returns(kSigmaJ, t, kR, 0.0, kJumpsJ)), false});
+            rows.push_back({std::string("bs_vol_") + freq[i], bs_vol[i], 100.0 * bs_engine(kVol, kSigmaBS, 1.0, t, sc),
+                            100.0 * test_support::bs_discrete_volatility_strike(kSigmaBS, t, kR, 0.0, sc), true});
             rows.push_back({std::string("j_vol_") + freq[i], j_vol[i],
-                            100.0 * test_support::bs_discrete_volatility_strike(kSigmaJ, t, kR, 0.0, sc, kJumpsJ)});
+                            100.0 * merton_engine(kVol, kSigmaJ, kJumpsJ, 1.0, t, sc),
+                            100.0 * test_support::bs_discrete_volatility_strike(kSigmaJ, t, kR, 0.0, sc, kJumpsJ), true});
         }
-        rows.push_back({"bs_var_continuous", 13.26, 100.0 * kSigmaBS});
-        rows.push_back({"sv_var_continuous", 13.26, pct(test_support::continuous_variance_strike(kSV, 1.0))});
-        rows.push_back({"j_var_continuous", 13.26,
-                        pct(kSigmaJ * kSigmaJ + kJumpsJ.lambda * (kJumpsJ.a * kJumpsJ.a + kJumpsJ.b * kJumpsJ.b))});
-        rows.push_back({"sv_vol_continuous", 13.09, 100.0 * test_support::heston_continuous_volatility_strike(kSV, 1.0)});
-        rows.push_back({"j_vol_continuous", 12.48,
-                        100.0 * test_support::merton_continuous_volatility_strike(kSigmaJ, 1.0, kJumpsJ)});
+        rows.push_back({"bs_var_continuous", 13.26, pct(bs_engine(kVar, kSigmaBS, 1.0, {}, 0.0)), 100.0 * kSigmaBS, false});
+        rows.push_back({"sv_var_continuous", 13.26, pct(sv_engine(kVar, kSV, 1.0, {}, 0.0)),
+                        pct(test_support::continuous_variance_strike(kSV, 1.0)), false});
+        rows.push_back({"j_var_continuous", 13.26, pct(merton_engine(kVar, kSigmaJ, kJumpsJ, 1.0, {}, 0.0)),
+                        pct(kSigmaJ * kSigmaJ + kJumpsJ.lambda * (kJumpsJ.a * kJumpsJ.a + kJumpsJ.b * kJumpsJ.b)), false});
+        rows.push_back({"sv_vol_continuous", 13.09, 100.0 * sv_engine(kVol, kSV, 1.0, {}, 0.0),
+                        100.0 * test_support::heston_continuous_volatility_strike(kSV, 1.0), true});
+        rows.push_back({"j_vol_continuous", 12.48, 100.0 * merton_engine(kVol, kSigmaJ, kJumpsJ, 1.0, {}, 0.0),
+                        100.0 * test_support::merton_continuous_volatility_strike(kSigmaJ, 1.0, kJumpsJ), true});
+        for (const Row &row : rows)
+        {
+            const double tol = (row.volatility ? kVolatilityAgreement : kVarianceAgreement) * row.oracle;
+            record_margin("bj_table5_engine_vs_oracle_" + row.id, row.ours, row.oracle, tol);
+            EXPECT_NEAR(row.ours, row.oracle, tol) << row.id;
+        }
 
         // Misprints, each recomputed two ways (closed form here, and the
         // Laplace route or a Monte Carlo in the prototype): BS weekly and
@@ -305,18 +408,30 @@ namespace quantModeling
         }
     }
 
-    TEST(VolDerivativesOracle, ReproducesBroadieJainSvj)
+    TEST(VolDerivativesEngines, ReproducesBroadieJainSvj)
     {
         // Table 2's SVJ jump mean a = -0.12 does not give the SVJ values: the
         // continuous strike is then 13.056 %, not the 13.261 % every model was
         // set to. a = -0.1389 (close to J's -0.14) gives it, and then, without
         // further fitting, the continuous volatility strike 12.222 % (Table
         // 3), the one-month VIX 12.11 % (eq. 6.4) and Table 6's continuous
-        // strikes at 1 month, 6 months and 30 years.
-        EXPECT_NEAR(pct(test_support::continuous_variance_strike(kSVJ, 1.0, kJumpsSVJPrinted)), 13.0559, 1e-4);
-        EXPECT_NEAR(pct(test_support::continuous_variance_strike(kSVJ, 1.0, kJumpsSVJ)), 13.261, 1e-3);
-        EXPECT_NEAR(100.0 * test_support::heston_continuous_volatility_strike(kSVJ, 1.0, kJumpsSVJ), 12.222,
-                    kTwoDecimals);
+        // strikes at 1 month, 6 months and 30 years. Each strike is the Bates
+        // engine's (#506), checked against the oracle.
+        const auto var_strike = [](double T, const LogJumps &j)
+        {
+            const double ours = sv_engine(kVar, kSVJ, T, {}, 0.0, kR, 0.0, j);
+            const double oracle = test_support::continuous_variance_strike(kSVJ, T, j);
+            EXPECT_NEAR(ours, oracle, kVarianceAgreement * oracle) << T;
+            return ours;
+        };
+        EXPECT_NEAR(pct(var_strike(1.0, kJumpsSVJPrinted)), 13.0559, 1e-4);
+        EXPECT_NEAR(pct(var_strike(1.0, kJumpsSVJ)), 13.261, 1e-3);
+        const double vol_strike = sv_engine(kVol, kSVJ, 1.0, {}, 0.0, kR, 0.0, kJumpsSVJ);
+        const double vol_oracle = test_support::heston_continuous_volatility_strike(kSVJ, 1.0, kJumpsSVJ);
+        record_margin("bj_svj_vol_continuous_engine_vs_oracle", vol_strike, vol_oracle,
+                      kVolatilityAgreement * vol_oracle);
+        EXPECT_NEAR(vol_strike, vol_oracle, kVolatilityAgreement * vol_oracle);
+        EXPECT_NEAR(100.0 * vol_strike, 12.222, kTwoDecimals);
         // VIX^2 = theta + (v0 - theta)(1 - e^{-kappa tau}) / (kappa tau) +
         // 2 lambda (m - a), tau = 30 / 365 (eq. 6.1).
         const double tau = 30.0 / 365.0;
@@ -326,17 +441,18 @@ namespace quantModeling
         EXPECT_NEAR(pct(vix2), 12.11, kTwoDecimals);
         const double maturities[4] = {1.0 / 12.0, 0.5, 1.0, 30.0}, table6[4] = {12.29, 12.97, 13.26, 13.63};
         for (int i = 0; i < 4; ++i)
-            EXPECT_NEAR(pct(test_support::continuous_variance_strike(kSVJ, maturities[i], kJumpsSVJ)), table6[i],
-                        kTwoDecimals)
-                << maturities[i];
+            EXPECT_NEAR(pct(var_strike(maturities[i], kJumpsSVJ)), table6[i], kTwoDecimals) << maturities[i];
         // The discrete SVJ strikes still miss: Table 5 and the text give
         // (14.06 %)^2 monthly, Table 3's own analytic column 13.891 and its
-        // simulation 13.854; the oracle gives 13.909 (a Monte Carlo of the
-        // model, 400,000 paths, 13.902 +- 0.11 in the prototype).
-        const double ours = pct(bj_scale(12, 1.0) *
-                                test_support::heston_sum_squared_returns(kSVJ, equal_times(12, 1.0), kR, 0.0, kJumpsSVJ));
-        EXPECT_NEAR(ours, 13.909, 1e-3);
-        EXPECT_GT(14.06 - ours, 0.1);
+        // simulation 13.854; the engine and the oracle give 13.909 (a Monte
+        // Carlo of the model, 400,000 paths, 13.902 +- 0.11 in the prototype).
+        const auto monthly = equal_times(12, 1.0);
+        const double ours = sv_engine(kVar, kSVJ, 1.0, monthly, bj_scale(12, 1.0), kR, 0.0, kJumpsSVJ);
+        const double oracle =
+            bj_scale(12, 1.0) * test_support::heston_sum_squared_returns(kSVJ, monthly, kR, 0.0, kJumpsSVJ);
+        EXPECT_NEAR(ours, oracle, kVarianceAgreement * oracle);
+        EXPECT_NEAR(pct(ours), 13.909, 1e-3);
+        EXPECT_GT(14.06 - pct(ours), 0.1);
     }
 
     TEST(VolDerivativesOracle, ReproducesDemeterfiDermanKamalZouTable1)
@@ -480,37 +596,31 @@ namespace quantModeling
 
     TEST(VolDerivativesEngines, BlackScholesVarianceSwapMonteCarloOnItsSchedule)
     {
-        // The registry's variance swap pays N ((1 / T) sum ln-return^2 - K)
-        // on its schedule; its fair strike there is sum (sigma^2 dt + mu^2
-        // dt^2) / T. Daily (the default), monthly, and with a dividend.
+        // The library's variance swap pays N (252 / n sum ln-return^2 - K^2)
+        // on its dates; its expectation there is sum (sigma^2 dt + mu^2 dt^2).
+        // Daily (the template's), monthly, and with a dividend.
         struct Case
         {
-            double T, r, q, vol;
-            std::vector<double> dates;
+            const char *id;
+            double r, q, vol;
         };
-        const Case cases[] = {{1.0, kR, 0.0, kSigmaBS, {}},
-                              {1.0, 0.05, 0.0, 0.3, equal_times(12, 1.0)},
-                              {0.5, 0.08, 0.03, 0.6, equal_times(6, 0.5)}};
+        const Case cases[] = {{"variance_swap_1d_1y", kR, 0.0, kSigmaBS},
+                              {"variance_swap_1m_1y", 0.05, 0.0, 0.3},
+                              {"variance_swap_1m_6m", 0.08, 0.03, 0.6}};
         int seed = 11;
         for (const Case &c : cases)
         {
-            VarianceSwapBSInput in{};
-            in.spot = 100.0;
-            in.rate = c.r;
-            in.dividend = c.q;
-            in.vol = c.vol;
-            in.maturity = c.T;
-            in.strike_var = c.vol * c.vol;
-            in.notional = 100.0;
-            in.observation_dates = c.dates;
-            in.seed = seed++;
-            const Schedule s = c.dates.empty() ? default_schedule(c.T) : schedule_of(c.T, c.dates);
-            const double fair = test_support::bs_sum_squared_returns(c.vol, s.times, c.r, c.q) / c.T;
-            const double exact = in.notional * std::exp(-c.r * c.T) * (fair - in.strike_var);
-            const auto mc = price_variance_swap_bs_mc(in);
-            const std::string id = "bs_varswap_mc_n" + std::to_string(s.times.size());
-            record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            const TemplateSwap t = template_swap(c.id);
+            const double fair = bs_engine(kVar, c.vol, t.T, t.times, t.scale, c.r, c.q);
+            const double oracle = t.scale * test_support::bs_sum_squared_returns(c.vol, t.times, c.r, c.q);
+            EXPECT_NEAR(fair, oracle, kVarianceAgreement * oracle) << c.id;
+            const double exact = kVarianceNotional * std::exp(-c.r * t.T) * (fair - kVolStrike * kVolStrike);
+            const auto mc = library_test::price(t.c, library_test::black_scholes(100.0, c.r, c.q, c.vol),
+                                                library_test::paths(200000, seed++));
+            const std::string id = std::string("bs_varswap_mc_") + c.id;
+            const double v = library_test::npv(mc), se = library_test::std_error(mc);
+            record_margin(id, v, exact, 3.0 * se, se);
+            EXPECT_NEAR(v, exact, 3.0 * se) << id;
         }
     }
 
@@ -551,42 +661,36 @@ namespace quantModeling
 
     TEST(VolDerivativesEngines, BlackScholesVolatilitySwapMonteCarloAgainstLaplace)
     {
-        // E[sqrt((1 / T) sum ln-return^2)] exactly by the Laplace transform of
-        // a sum of squared normals.
+        // E[sqrt(252 / n sum ln-return^2)] exactly by the Laplace transform
+        // of a sum of squared normals, on the library's volatility swap.
         struct Case
         {
-            double T, r, q, vol;
-            std::vector<double> dates;
+            const char *id;
+            double r, q, vol;
         };
-        const Case cases[] = {{1.0, kR, 0.0, kSigmaBS, {}}, {1.0, 0.05, 0.0, 0.3, equal_times(12, 1.0)}};
+        const Case cases[] = {{"volatility_swap_1d_1y", kR, 0.0, kSigmaBS}, {"volatility_swap_1m_1y", 0.05, 0.0, 0.3}};
         int seed = 21;
         for (const Case &c : cases)
         {
-            VolatilitySwapBSInput in{};
-            in.spot = 100.0;
-            in.rate = c.r;
-            in.dividend = c.q;
-            in.vol = c.vol;
-            in.maturity = c.T;
-            in.strike_vol = c.vol;
-            in.notional = 100.0;
-            in.observation_dates = c.dates;
-            in.seed = seed++;
-            const Schedule s = c.dates.empty() ? default_schedule(c.T) : schedule_of(c.T, c.dates);
-            const double fair = test_support::bs_discrete_volatility_strike(c.vol, s.times, c.r, c.q, 1.0 / c.T);
-            const double exact = in.notional * std::exp(-c.r * c.T) * (fair - in.strike_vol);
-            const auto mc = price_volatility_swap_bs_mc(in);
-            const std::string id = "bs_volswap_mc_n" + std::to_string(s.times.size());
-            record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            const TemplateSwap t = template_swap(c.id);
+            const double fair = bs_engine(kVol, c.vol, t.T, t.times, t.scale, c.r, c.q);
+            const double oracle = test_support::bs_discrete_volatility_strike(c.vol, t.times, c.r, c.q, t.scale);
+            EXPECT_NEAR(fair, oracle, kVolatilityAgreement * oracle) << c.id;
+            const double exact = kVegaNotional * std::exp(-c.r * t.T) * (fair - kVolStrike);
+            const auto mc = library_test::price(t.c, library_test::black_scholes(100.0, c.r, c.q, c.vol),
+                                                library_test::paths(200000, seed++));
+            const std::string id = std::string("bs_volswap_mc_") + c.id;
+            const double v = library_test::npv(mc), se = library_test::std_error(mc);
+            record_margin(id, v, exact, 3.0 * se, se);
+            EXPECT_NEAR(v, exact, 3.0 * se) << id;
         }
     }
 
     namespace
     {
-        /// e^{-rT} E[(1 / T) sum ln-return^2] on `s` by the scripted Monte
-        /// Carlo (Heston, QE, as the site), on the GPU when present.
-        PricingResult scripted_heston_variance(const HestonSV &p, const Schedule &s, double T, double steps_per_year,
+        /// The library's variance swap under Heston (QE, as the site), on the
+        /// script route, on the GPU when present.
+        PricingResult scripted_heston_variance(const HestonSV &p, const TemplateSwap &t, double steps_per_year,
                                                int paths, int seed)
         {
             scripting::ScriptModelSpec m;
@@ -597,63 +701,305 @@ namespace quantModeling
             m.heston = HestonParams{p.v0, p.kappa, p.theta, p.xi, p.rho};
             m.max_dt = 1.0 / steps_per_year;
             m.variance_scheme = mc::VarianceScheme::QE;
-            ScriptRoute route;
-            route.valuation = script_builders::valuation();
-            route.maturity = T;
-            route.model = m;
-            const int pay = ticks_for(T);
-            route.script = [&](const scripting::ScriptModelSpec &spec, int shift)
-            {
-                return script_builders::realised_swap(false, spec.spot, 0.0, 1.0, T, s.ticks,
-                                                      std::max(s.ticks.back(), pay + shift));
-            };
             PricingSettings settings;
             settings.mc_paths = paths;
             settings.mc_seed = seed;
             settings.mc_device = ComputeDevice::Auto;
-            return price_by_script(route, settings, false);
+            return price_by_script(library_test::route(t.c, m), settings, false);
+        }
+
+        /// The Heston engine's price of the template, checked against the
+        /// oracle's strike.
+        double heston_variance_exact(const HestonSV &p, const TemplateSwap &t)
+        {
+            const double fair = sv_engine(kVar, p, t.T, t.times, t.scale);
+            const double oracle = t.scale * test_support::heston_sum_squared_returns(p, t.times, kR, 0.0);
+            EXPECT_NEAR(fair, oracle, kVarianceAgreement * oracle);
+            return kVarianceNotional * std::exp(-kR * t.T) * (fair - kVolStrike * kVolStrike);
         }
     } // namespace
 
     TEST(VolDerivativesEngines, HestonVarianceSwapScriptedOnBroadieJain)
     {
-        // Broadie-Jain's SV parameters, the library's m = n convention,
-        // monthly, weekly and daily, daily time steps: within 3 standard
-        // errors of the exact discrete strike (CPU and GPU agree to 1e-15).
-        for (const int n : kSampling)
+        // Broadie-Jain's SV parameters, monthly, weekly and daily schedules,
+        // in two parts (#733; three 200,000-path runs at daily steps took
+        // 143 s of the CI's CPU until then):
+        //
+        // 1. QE at daily steps prices the exact discrete strike. The scheme's
+        //    expectation comes without noise from the backward recursion of
+        //    support/qe_variance_swap_oracle.hpp (Andersen 2008's QE-M step,
+        //    `andersen-2008-heston-qe`, through the library's
+        //    qe_variance_step, on the grid price_by_script prices: daily
+        //    steps, halved). The test asked the Monte Carlo for this within 3
+        //    of its standard errors at 200,000 paths, 0.972, 0.0799 and
+        //    0.0133 on the three schedules (measured 2026-12-17): the same
+        //    bound now holds without noise, and the scheme is low, as on the
+        //    monthly ladder below. Measured: 0.0177, 0.00455 and 0.00054
+        //    below the exact strike.
+        // 2. The script route runs that scheme on each schedule: its Monte
+        //    Carlo within 3 standard errors of the recursion at the same
+        //    steps. The recursion holds at any step, so the monthly and
+        //    weekly swaps step on their own dates (12 and 52 a year), where a
+        //    path costs about 1 / 21 and 1 / 5 of a daily one; the daily swap
+        //    needs daily steps, on 65,536 paths (16 Sobol batches of 4,096; the
+        //    route rounds a batch up to a power of two, so 200,000 paths
+        //    ran 262,144). Standard errors measured: 0.59 and 0.071 (below
+        //    the daily-step runs' 0.97 and 0.080 at 200,000 paths), 0.043 on
+        //    the daily one (0.037 at 131,072 paths for twice the time, 0.0133
+        //    before: the price of the time;
+        //    BlackScholesVarianceSwapMonteCarloOnItsSchedule holds that
+        //    template at 200,000 paths against its exact value too).
+        struct Row
         {
-            const Schedule s = schedule_of(1.0, equal_times(n, 1.0));
-            const auto mc = scripted_heston_variance(kSV, s, 1.0, 252.0, 200000, 31 + n);
-            const double exact = std::exp(-kR) * test_support::heston_sum_squared_returns(kSV, s.times, kR, 0.0);
-            const std::string id = "heston_varswap_script_n" + std::to_string(n);
-            record_margin(id, mc.npv, exact, 3.0 * mc.mc_std_error, mc.mc_std_error);
-            EXPECT_NEAR(mc.npv, exact, 3.0 * mc.mc_std_error) << id;
+            const char *id;
+            double se_200k; ///< the former runs' standard error, daily steps
+            double engine_steps;
+            int paths;
+        };
+        const test_support::QeOracleGrid coarse{200, 32, 24}, fine{400, 48, 32};
+        for (const Row row : {Row{"variance_swap_1m_1y", 0.972, 12.0, 200000},
+                              Row{"variance_swap_1w_1y", 0.0799, 52.0, 200000},
+                              Row{"variance_swap_1d_1y", 0.0133, 252.0, 65536}})
+        {
+            const TemplateSwap t = template_swap(row.id);
+            const double exact = heston_variance_exact(kSV, t);
+            const double df = std::exp(-kR * t.T);
+            auto scheme_npv = [&](double steps, const test_support::QeOracleGrid &grid)
+            {
+                // the grid price_by_script reads its price on: every step halved
+                const TimeLine priced = refine_steps(add_monitoring_steps(t.times, 1.0 / steps), 2);
+                const auto o = test_support::qe_sum_squared_returns(kSV, t.times, priced, kR, 0.0, grid);
+                EXPECT_NEAR(o.surrogate_grid, o.surrogate_exact, 1e-12 * o.surrogate_exact) << row.id << " " << steps;
+                return kVarianceNotional * df * (t.scale * o.qe - kVolStrike * kVolStrike);
+            };
+            const std::string name = std::string("heston_varswap_script_") + row.id;
+
+            // 1. The scheme at daily steps against the exact strike.
+            const double daily = scheme_npv(252.0, coarse);
+            if (row.engine_steps == 12.0)
+            {
+                // The recursion's own convergence where the swap's variance is
+                // largest: a finer V grid and more quadrature nodes move it by
+                // 5e-11 (measured), far below the bias it measures.
+                const double daily_fine = scheme_npv(252.0, fine);
+                record_margin(name + "_oracle_grid", daily, daily_fine, 1e-12 * std::abs(daily_fine));
+                EXPECT_NEAR(daily, daily_fine, 1e-12 * std::abs(daily_fine)) << row.id;
+            }
+            record_margin(name + "_qe_daily", daily, exact, 3.0 * row.se_200k);
+            EXPECT_GT(exact - daily, 0.0) << row.id << ": QE low on E[realised variance]";
+            EXPECT_LT(exact - daily, 3.0 * row.se_200k) << row.id;
+
+            // 2. The script route's Monte Carlo against the recursion.
+            const double scheme = row.engine_steps == 252.0 ? daily : scheme_npv(row.engine_steps, coarse);
+            const auto mc = scripted_heston_variance(kSV, t, row.engine_steps, row.paths,
+                                                     31 + static_cast<int>(t.times.size()));
+            record_margin(name, mc.npv, scheme, 3.0 * mc.mc_std_error, mc.mc_std_error);
+            EXPECT_NEAR(mc.npv, scheme, 3.0 * mc.mc_std_error) << name;
         }
+    }
+
+    // HestonVarianceSwapScriptedOnBroadieJain's daily row at the resolution it
+    // had before #733: the script route's Monte Carlo at daily steps on
+    // 200,000 paths (standard error 0.0133, against 0.043 at 65,536 paths on
+    // CI), within 3 standard errors of the scheme's recursion. Label `long`:
+    // not run by the CI, run by scripts/test_affected.py --pr (maintainer,
+    // 2026-12-17).
+    TEST(VolDerivativesEnginesLong, HestonDailyVarianceSwapScriptedAtFullResolution)
+    {
+        const TemplateSwap t = template_swap("variance_swap_1d_1y");
+        const double df = std::exp(-kR * t.T);
+        const TimeLine priced = refine_steps(add_monitoring_steps(t.times, 1.0 / 252.0), 2);
+        const auto o =
+            test_support::qe_sum_squared_returns(kSV, t.times, priced, kR, 0.0, test_support::QeOracleGrid{200, 32, 24});
+        const double scheme = kVarianceNotional * df * (t.scale * o.qe - kVolStrike * kVolStrike);
+        const auto mc = scripted_heston_variance(kSV, t, 252.0, 200000, 31 + static_cast<int>(t.times.size()));
+        std::cout << "[varswap] daily, 200,000 paths: " << mc.npv << " +- " << mc.mc_std_error << ", scheme " << scheme
+                  << "\n";
+        EXPECT_NEAR(mc.npv, scheme, 3.0 * mc.mc_std_error);
+        EXPECT_LT(mc.mc_std_error, 0.02); // the resolution this test keeps
     }
 
     TEST(VolDerivativesEngines, HestonQeTimeStepBiasOnAMonthlyVarianceSwap)
     {
-        // QE's step bias on E[realised variance], monthly schedule, 4 million
-        // paths (standard error 2.5e-7 to 5e-7), measured on two seeds
-        // 2026-12-10: -1.03e-5 at 16 steps a year, -4.6e-6 to -4.9e-6 at 32,
-        // -1.3e-6 to -1.4e-6 at 64 (the site's: 8e-5 relative, 4e-5 on the
-        // volatility strike), -2e-7 to -3.4e-7 at 252. It halves with the
-        // step (first order) and is below 3 standard errors at 252 (#505).
-        const Schedule s = schedule_of(1.0, equal_times(12, 1.0));
-        const double exact = std::exp(-kR) * test_support::heston_sum_squared_returns(kSV, s.times, kR, 0.0);
-        double previous = 1.0;
-        for (const double steps : {16.0, 32.0, 64.0})
+        // QE's step bias on E[realised variance], monthly schedule (#505).
+        // The scheme's own expectation comes without Monte Carlo noise from
+        // the backward recursion of support/qe_variance_swap_oracle.hpp
+        // (Andersen 2008's QE-M step, `andersen-2008-heston-qe`, through the
+        // library's qe_variance_step, on the grid price_by_script prices),
+        // so the whole ladder of steps costs a few seconds where four runs
+        // of 4 million paths took 1023 to 1125 s on the CI's CPU (#726). A
+        // Monte Carlo of the engine itself then checks the recursion within
+        // its standard error, at the step where the bias is largest.
+        //
+        // Measured 2026-12-17 (exact - scheme, in the template's price; per
+        // unit of the sum of squared returns, divide by 10,000 x 21 x the
+        // discount factor, 2.034e5): 1.783 at 16 steps a year, 0.832 at 32,
+        // 0.2335 at 64 (the site's: 8.6e-5 of the price), 0.0664 at 128,
+        // 0.0177 at 252. The 4-million-path runs read 1.03e-5, 4.6e-6 to
+        // 4.9e-6, 1.3e-6 to 1.4e-6 and 2e-7 to 3.4e-7 per unit (#505, on
+        // the GPU tree then). The engine on the CPU today, 4 million paths:
+        // 1.830 +- 0.059 and 1.789 +- 0.052 at 16 (seeds 7 and 8), 0.310 +-
+        // 0.075 at 64 (seed 7), against the recursion's 1.783 and 0.2335. The bias falls by 2.1, 3.6, 3.5 and 3.8
+        // from one step to the next: second order in the end (Var(ln S' |
+        // V) is off by dt^3 a step, WP 34 § 10), not the first order the
+        // Monte Carlo alone suggested.
+        const TemplateSwap s = template_swap("variance_swap_1m_1y");
+        const double exact = heston_variance_exact(kSV, s);
+        const double df = std::exp(-kR * s.T);
+        auto scheme_npv = [&](double steps, const test_support::QeOracleGrid &grid)
         {
-            const auto mc = scripted_heston_variance(kSV, s, 1.0, steps, 4000000, 7);
-            const double bias = exact - mc.npv;
-            record_margin("heston_qe_bias_steps" + std::to_string(int(steps)), mc.npv, exact, 3.0 * mc.mc_std_error,
-                          mc.mc_std_error);
-            EXPECT_GT(bias, 2.0 * mc.mc_std_error) << steps; // low, measurably
-            EXPECT_LT(bias, previous) << steps;
-            previous = bias;
+            // price_by_script prices every step halved (its bias estimate,
+            // WP 26 § 9.4): the grid its price is read on
+            const TimeLine priced = refine_steps(add_monitoring_steps(s.times, 1.0 / steps), 2);
+            const auto o = test_support::qe_sum_squared_returns(kSV, s.times, priced, kR, 0.0, grid);
+            // The machinery on the affine surrogate: its closed form and the
+            // grid agree to rounding (measured 1.7e-13 relative at 504 steps).
+            EXPECT_NEAR(o.surrogate_grid, o.surrogate_exact, 1e-12 * o.surrogate_exact) << steps;
+            return kVarianceNotional * df * (s.scale * o.qe - kVolStrike * kVolStrike);
+        };
+        // The recursion's own convergence, at the site's 64 steps: doubling
+        // the V grid and adding quadrature nodes moves the price by 6e-14
+        // relative (measured), so 1e-11 leaves every bias below exact to
+        // 1e-7 of itself.
+        const test_support::QeOracleGrid coarse{200, 32, 24}, fine{400, 48, 32};
+        const double at64 = scheme_npv(64.0, coarse);
+        const double at64_fine = scheme_npv(64.0, fine);
+        record_margin("heston_qe_oracle_grid_steps64", at64, at64_fine, 1e-11 * std::abs(at64_fine));
+        EXPECT_NEAR(at64, at64_fine, 1e-11 * std::abs(at64_fine));
+
+        std::map<int, double> bias;
+        double previous = 1e300;
+        for (const int steps : {16, 32, 64, 128, 252})
+        {
+            const double scheme = steps == 64 ? at64 : scheme_npv(steps, coarse);
+            bias[steps] = exact - scheme;
+            record_margin("heston_qe_bias_steps" + std::to_string(steps), scheme, exact, std::abs(exact));
+            EXPECT_GT(bias[steps], 0.0) << steps; // low
+            EXPECT_LT(bias[steps], previous) << steps;
+            previous = bias[steps];
         }
-        const auto fine = scripted_heston_variance(kSV, s, 1.0, 252.0, 4000000, 7);
-        record_margin("heston_qe_bias_steps252", fine.npv, exact, 3.0 * fine.mc_std_error, fine.mc_std_error);
-        EXPECT_NEAR(fine.npv, exact, 3.0 * fine.mc_std_error);
+        // Faster than first order between 64 and 252: a first-order bias
+        // would fall by 252 / 64 = 3.9, a second-order one by 15.5.
+        EXPECT_GT(bias[64] / bias[252], 252.0 / 64.0) << "the bias falls no faster than the step";
+
+        // The engine at 16 steps a year (the largest bias), seed 7: 600,000
+        // paths put its standard error at 0.29 (Sobol), the bias 6 of them
+        // away. About 8 s of the test's 12 (price_by_script runs the halved
+        // and the unhalved grid).
+        constexpr int kPaths = 600000;
+        const auto mc = scripted_heston_variance(kSV, s, 16.0, kPaths, 7);
+        const double scheme16 = exact - bias[16];
+        record_margin("heston_qe_engine_vs_recursion_steps16", mc.npv, scheme16, 3.0 * mc.mc_std_error,
+                      mc.mc_std_error);
+        EXPECT_NEAR(mc.npv, scheme16, 3.0 * mc.mc_std_error) << "the engine against the recursion";
+        EXPECT_GT(exact - mc.npv, 2.0 * mc.mc_std_error) << "the engine's own bias, measurably low";
+        // Zero at 252: below 3 standard errors of the 4-million-path run
+        // that pinned it, 0.052 at the least (measured above, seed 8; the
+        // step barely moves it).
+        constexpr double kSe4m = 0.052;
+        record_margin("heston_qe_bias_steps252_vs_4m_paths", exact - bias[252], exact, 3.0 * kSe4m, kSe4m);
+        EXPECT_LT(bias[252], 3.0 * kSe4m);
+    }
+
+    // ── the analytic engines off the paper's grid (#506) ───────────────────
+
+    TEST(VolDerivativesEngines, AnalyticEnginesAgainstTheOracleWithADividendAndAnUnevenSchedule)
+    {
+        // Every model, a dividend, an uneven schedule, a Feller-breaking
+        // Heston and the library's 1 / T: the engines against the oracle's
+        // independent routes (its Gauss-Legendre moments of v, its Laplace
+        // quadrature).
+        const std::vector<double> uneven{0.05, 0.3, 0.31, 0.9, 1.4, 2.0};
+        const HestonSV rough{0.09, 1.5, 0.04, 0.9, -0.3};
+        const LogJumps jumps{0.8, -0.05, 0.2};
+        const double r = 0.05, q = 0.02, T = 2.0, sc = 1.0 / T;
+        struct Case
+        {
+            const char *id;
+            double ours, oracle;
+            bool volatility;
+        };
+        const Case cases[] = {
+            {"heston_var_uneven", sv_engine(kVar, rough, T, uneven, 0.0, r, q),
+             sc * test_support::heston_sum_squared_returns(rough, uneven, r, q), false},
+            {"bates_var_uneven", sv_engine(kVar, rough, T, uneven, 0.0, r, q, jumps),
+             sc * test_support::heston_sum_squared_returns(rough, uneven, r, q, jumps), false},
+            {"merton_var_uneven", merton_engine(kVar, 0.3, jumps, T, uneven, 0.0, r, q),
+             sc * test_support::bs_sum_squared_returns(0.3, uneven, r, q, jumps), false},
+            {"bates_var_continuous", sv_engine(kVar, rough, T, {}, 0.0, r, q, jumps),
+             test_support::continuous_variance_strike(rough, T, jumps), false},
+            {"merton_vol_uneven", merton_engine(kVol, 0.3, jumps, T, uneven, 0.0, r, q),
+             test_support::bs_discrete_volatility_strike(0.3, uneven, r, q, sc, jumps), true},
+            {"bs_vol_uneven", bs_engine(kVol, 0.3, T, uneven, 0.0, r, q),
+             test_support::bs_discrete_volatility_strike(0.3, uneven, r, q, sc), true},
+            {"heston_vol_continuous", sv_engine(kVol, rough, T, {}, 0.0, r, q),
+             test_support::heston_continuous_volatility_strike(rough, T), true},
+            {"bates_vol_continuous", sv_engine(kVol, rough, T, {}, 0.0, r, q, jumps),
+             test_support::heston_continuous_volatility_strike(rough, T, jumps), true},
+            {"merton_vol_continuous", merton_engine(kVol, 0.3, jumps, T, {}, 0.0, r, q),
+             test_support::merton_continuous_volatility_strike(0.3, T, jumps), true},
+        };
+        for (const Case &c : cases)
+        {
+            const double tol = (c.volatility ? kVolatilityAgreement : kVarianceAgreement) * c.oracle;
+            record_margin(std::string("engine_vs_oracle_") + c.id, c.ours, c.oracle, tol);
+            EXPECT_NEAR(c.ours, c.oracle, tol) << c.id;
+        }
+        // The Merton case at 40 digits (mpmath, the same transform):
+        EXPECT_NEAR(merton_engine(kVol, 0.3, jumps, T, uneven, 0.0, r, q), 0.32820076070460213, 1e-14);
+        // A volatility swap is below the root of the variance swap (Jensen),
+        // and a flat Black-Scholes vol has the continuous strike sigma.
+        EXPECT_LT(sv_engine(kVol, rough, T, {}, 0.0, r, q), std::sqrt(sv_engine(kVar, rough, T, {}, 0.0, r, q)));
+        EXPECT_NEAR(bs_engine(kVol, 0.3, T, {}, 0.0, r, q), 0.3, 1e-14);
+    }
+
+    TEST(VolDerivativesEngines, AnalyticEnginesRefuseWhatTheyDoNotPrice)
+    {
+        // A discrete volatility swap under stochastic variance has no
+        // transform here (Monte Carlo prices it); Heston has no jumps.
+        EXPECT_THROW(sv_engine(kVol, kSV, 1.0, equal_times(12, 1.0), 0.0), UnsupportedInstrument);
+        RealisedVarianceHestonInput in{};
+        in.spot = 100.0;
+        in.rate = kR;
+        in.heston = HestonParams{kSV.v0, kSV.kappa, kSV.theta, kSV.xi, kSV.rho};
+        in.jump_intensity = 0.1;
+        in.maturity = 1.0;
+        in.strike = 0.04;
+        EXPECT_THROW(default_registry().price({kVar, ModelKind::Heston, EngineKind::Analytic, in}), InvalidInput);
+        EXPECT_NO_THROW(default_registry().price({kVar, ModelKind::Bates, EngineKind::Analytic, in}));
+        in.heston.xi = 0.0;
+        EXPECT_THROW(default_registry().price({kVar, ModelKind::Bates, EngineKind::Analytic, in}), InvalidInput);
+    }
+
+    TEST(VolDerivativesEngines, MertonSwapsMonteCarloOnTheTemplatesAgainstTheEngine)
+    {
+        // The jump models on the Monte Carlo route: the library's variance
+        // and volatility swap scripts under MertonJumpDiffusionSimModel (an
+        // exact simulation on the event dates), against the Merton engine on
+        // the template's schedule and 252 / n.
+        const double sigma = 0.2, r = 0.03, q = 0.01;
+        const LogJumps j{1.5, -0.08, 0.12};
+        int seed = 41;
+        for (const char *id : {"variance_swap_1m_1y", "volatility_swap_1m_1y"})
+        {
+            const TemplateSwap t = template_swap(id);
+            const bool variance = std::string(id).rfind("variance", 0) == 0;
+            const double fair = merton_engine(variance ? kVar : kVol, sigma, j, t.T, t.times, t.scale, r, q);
+            const double oracle = variance
+                                      ? t.scale * test_support::bs_sum_squared_returns(sigma, t.times, r, q, j)
+                                      : test_support::bs_discrete_volatility_strike(sigma, t.times, r, q, t.scale, j);
+            EXPECT_NEAR(fair, oracle, (variance ? kVarianceAgreement : kVolatilityAgreement) * oracle) << id;
+            const double exact = std::exp(-r * t.T) * (variance ? kVarianceNotional * (fair - kVolStrike * kVolStrike)
+                                                                : kVegaNotional * (fair - kVolStrike));
+            const ValuationContext ctx{t.c.valuation};
+            scripting::ScriptModelSpec spot;
+            spot.spot = 100.0;
+            const ScriptedProduct<Real> product(t.c.script, ctx, {}, library_test::fixed_today(t.c.valuation, spot));
+            MertonJumpDiffusionSimModel<Real> model(100.0, r, q, sigma, j.lambda, j.a, j.b);
+            const auto mc = simulate_script(product, model, library_test::paths(200000, seed++));
+            const double v = library_test::npv(mc), se = library_test::std_error(mc);
+            record_margin(std::string("merton_mc_") + id, v, exact, 3.0 * se, se);
+            EXPECT_NEAR(v, exact, 3.0 * se) << id;
+        }
     }
 } // namespace quantModeling

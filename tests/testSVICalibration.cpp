@@ -4,7 +4,9 @@
 #include "quantModeling/market/svi_calibration.hpp"
 #include "quantModeling/utils/stats.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace quantModeling
@@ -167,9 +169,12 @@ namespace quantModeling
         for (const auto &sq : quotes)
         {
             const Real fitted_iv = svi_implied_vol(sq.log_moneyness, ttm, result.params);
-            EXPECT_NEAR(fitted_iv, sq.market_iv, 2e-3);
+            // The quotes are the truth's own vols, so the fit is exact up to
+            // the search's tolerance (#794: 2e-3 before, when the
+            // five-parameter Levenberg-Marquardt stopped short of it).
+            EXPECT_NEAR(fitted_iv, sq.market_iv, 1e-6);
         }
-        EXPECT_LT(result.report.rmse, 2e-3);
+        EXPECT_LT(result.report.rmse, 1e-6);
         EXPECT_TRUE(result.butterfly_arbitrage_free);
     }
 
@@ -215,6 +220,136 @@ namespace quantModeling
         b.params = nice_params();
 
         EXPECT_FALSE(svi_slices_are_calendar_arbitrage_free(a, b, -1.0, 1.0));
+    }
+
+    // ── Quasi-explicit reduction (#794) ─────────────────────────────────────
+
+    namespace
+    {
+        /// A slice with little curvature over its quoted range (large sigma,
+        /// negative a, narrow k): the flat valley of a, b and sigma where the
+        /// five-parameter Levenberg-Marquardt stopped at its iteration cap on
+        /// most stored TSLA slices. A deterministic wiggle of 0.3 vol point
+        /// stands for the quotes' noise, so no parameter set fits exactly.
+        std::vector<SVISliceQuote> flat_valley_quotes(Real ttm)
+        {
+            SVIParams p;
+            p.a = -0.15;
+            p.b = 0.35;
+            p.rho = -0.5;
+            p.m = 0.05;
+            p.sigma = 1.4;
+            std::vector<SVISliceQuote> quotes;
+            for (int i = 0; i < 21; ++i)
+            {
+                SVISliceQuote q;
+                q.log_moneyness = -0.25 + 0.025 * i;
+                q.market_iv = svi_implied_vol(q.log_moneyness, ttm, p) + 0.003 * std::sin(1.7 * i + 0.3);
+                q.weight = 1.0 + 0.5 * std::cos(0.9 * i);
+                quotes.push_back(q);
+            }
+            return quotes;
+        }
+
+        Real weighted_cost(const std::vector<SVISliceQuote> &quotes, Real ttm, const SVIParams &p)
+        {
+            Real c = 0.0;
+            for (const auto &q : quotes)
+            {
+                const Real e = svi_implied_vol(q.log_moneyness, ttm, p) - q.market_iv;
+                c += q.weight * e * e;
+            }
+            return c;
+        }
+    } // namespace
+
+    TEST(SVIQuasiExplicit, TheLinearFitIsTheMinimumOverItsPolytope)
+    {
+        // Property: no feasible (a, c, d) has a lower cost than the
+        // enumerated face minimisers, here against 200,000 feasible points
+        // drawn over the box, and the fit itself is feasible.
+        std::vector<Real> y, z, u;
+        for (int i = 0; i < 15; ++i)
+        {
+            y.push_back(-2.0 + 0.3 * i);
+            z.push_back(0.05 + 0.02 * std::sin(0.8 * i) - 0.015 * (-2.0 + 0.3 * i));
+            u.push_back(1.0 + 0.4 * std::cos(1.3 * i));
+        }
+        detail::SviLinearBounds box;
+        box.a_lo = -0.1;
+        box.a_hi = 0.2;
+        box.c_hi = 0.02; // binds: the unconstrained fit wants a larger c
+        box.rho_max = 0.999;
+        const detail::SviLinearFit fit = detail::svi_linear_fit(y, z, u, box);
+        EXPECT_GE(fit.a, box.a_lo - 1e-14);
+        EXPECT_LE(fit.a, box.a_hi + 1e-14);
+        EXPECT_GE(fit.c, -1e-14);
+        EXPECT_LE(fit.c, box.c_hi + 1e-14);
+        EXPECT_LE(std::fabs(fit.d), box.rho_max * fit.c + 1e-14);
+
+        auto cost = [&](Real a, Real c, Real d)
+        {
+            Real acc = 0.0;
+            for (std::size_t i = 0; i < y.size(); ++i)
+            {
+                const Real e = a + d * y[i] + c * std::sqrt(y[i] * y[i] + 1.0) - z[i];
+                acc += u[i] * e * e;
+            }
+            return acc;
+        };
+        EXPECT_NEAR(cost(fit.a, fit.c, fit.d), fit.cost, 1e-15);
+        std::uint64_t state = 12345;
+        auto uniform = [&]
+        {
+            state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+            return static_cast<Real>(state >> 11) * 0x1.0p-53;
+        };
+        for (int n = 0; n < 200000; ++n)
+        {
+            const Real a = box.a_lo + (box.a_hi - box.a_lo) * uniform();
+            const Real c = box.c_hi * uniform();
+            const Real d = box.rho_max * c * (2.0 * uniform() - 1.0);
+            ASSERT_GE(cost(a, c, d), fit.cost * (1.0 - 1e-12)) << a << " " << c << " " << d;
+        }
+    }
+
+    TEST(SVIQuasiExplicit, AFlatValleyConvergesToAFirstOrderMinimum)
+    {
+        const Real ttm = 0.4;
+        const auto quotes = flat_valley_quotes(ttm);
+        const auto result = calibrate_svi_slice(quotes, ttm);
+        EXPECT_TRUE(result.report.converged);
+        const Real cost = weighted_cost(quotes, ttm, result.params);
+
+        // Five-parameter Levenberg-Marquardt started at the result has no
+        // descent left to take: the profile's minimum is the full problem's
+        // (up to the search's tolerance, 1e-9 of the cost).
+        const SVISliceObjective objective(quotes, ttm);
+        const auto polish = calibration::levenberg_marquardt(objective, SVISliceObjective::pack(result.params));
+        const Real polished = weighted_cost(quotes, ttm, SVISliceObjective::unpack(polish.params));
+        EXPECT_GE(polished, cost * (1.0 - 1e-9));
+
+        // And no start of the former multi-start search finds a lower cost.
+        for (const auto &start : objective.initial_guess_candidates())
+        {
+            const auto lm = calibration::levenberg_marquardt(objective, start);
+            const Real c = weighted_cost(quotes, ttm, SVISliceObjective::unpack(lm.params));
+            EXPECT_GE(c, cost * (1.0 - 1e-9));
+        }
+    }
+
+    TEST(SVIQuasiExplicit, TheFitDoesNotDependOnTheQuotesOrder)
+    {
+        // The slice is a function of the quotes, not of a path: reversing
+        // them gives the same smile to the search's tolerance.
+        const Real ttm = 0.4;
+        auto quotes = flat_valley_quotes(ttm);
+        const auto forward = calibrate_svi_slice(quotes, ttm);
+        std::reverse(quotes.begin(), quotes.end());
+        const auto backward = calibrate_svi_slice(quotes, ttm);
+        for (const auto &q : quotes)
+            EXPECT_NEAR(svi_implied_vol(q.log_moneyness, ttm, forward.params),
+                        svi_implied_vol(q.log_moneyness, ttm, backward.params), 1e-7);
     }
 
 } // namespace quantModeling

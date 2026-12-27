@@ -32,7 +32,7 @@ from typing import Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import db, swaption_market
+from . import cancellation, db, swaption_market
 from .compute_timing import phase
 from .rates_derivatives_schemas import (
     CalibrationPoint,
@@ -257,7 +257,8 @@ def _calibrate(
 ) -> dict:
     """About a second of C++, and the same for every strike, side or notional
     priced on one set of quotes: kept by its inputs."""
-    return qm.calibrate_hull_white(
+    return cancellation.stoppable(
+        qm.calibrate_hull_white,
         list(ois_t),
         list(ois_d),
         list(proj_t),
@@ -451,6 +452,101 @@ def _swaption_risk(
     return risk, greeks
 
 
+#: Hagan's expansion against the PDE, in bp of lognormal vol, past which the
+#: expansion is flagged as off. The PDE's own accuracy at its default grid is
+#: under a bp (0.73 bp on BENCHOP-SLV set I, 0.8 bp against the exact rho = 0
+#: price at 10 and 20 years, issue #500); a gap is put on Hagan only when it is
+#: several times that. Five bp is our choice, not a published threshold.
+_SABR_EXPANSION_BP = 5.0
+
+
+def _sabr_expansion_warning(sw: SwaptionInput, out: dict) -> List[ModelWarning]:
+    """Hagan's expansion is right to O(nu^2 T) in implied vol; the PDE solves
+    the same SABR without it. Their gap is the expansion's error at this
+    swaption: from under a bp at short expiries to 17-36 % of the price at
+    T = 10, nu = 0.8 (BENCHOP-SLV set II) and up to 3,500 bp of vol against
+    Antonov & Spector 2012's Monte Carlo (issue #500). A gap within
+    `_SABR_EXPANSION_BP` is not flagged: the two rows show it."""
+    gap_bp = (out["sabr_lognormal_vol"] - out["sabr_pde_lognormal_vol"]) * 1e4
+    if not math.isfinite(gap_bp) or abs(gap_bp) <= _SABR_EXPANSION_BP:
+        return []
+    nu2t = sw.sabr.nu**2 * sw.expiry
+    return [
+        ModelWarning(
+            code="sabr_expansion",
+            severity="warning",
+            message=(
+                f"Hagan's SABR formula is an expansion in ν²T (here {nu2t:.2f}); "
+                "solving the same SABR by its 2D PDE gives an implied lognormal "
+                f"vol {abs(gap_bp):.0f} bp {'lower' if gap_bp > 0 else 'higher'}. "
+                "At this expiry and vol-of-vol the expansion is off: "
+                "the PDE row is the SABR price."
+            ),
+        )
+    ]
+
+
+#: A strike within this of the forward swap rate is at the money.
+_AT_THE_MONEY_BP = 1.0
+
+
+def _no_smile_warning(
+    strike: float, forward: float, more: str = ""
+) -> List[ModelWarning]:
+    """The vols are at-the-money quotes: a strike away from the forward swap
+    rate has no smile in its price."""
+    off_the_money_bp = abs(strike - forward) * 1e4
+    if off_the_money_bp <= _AT_THE_MONEY_BP:
+        return []
+    return [
+        ModelWarning(
+            code="atm_vol_off_the_money",
+            severity="warning",
+            message=(
+                f"The strike is {off_the_money_bp:.0f} bp away from the forward "
+                "swap rate, and the vol is an at-the-money quote: the quotes "
+                "carry no smile, so the price ignores it." + more
+            ),
+        )
+    ]
+
+
+def hull_white_smile_warning(strike: float, forward: float) -> List[ModelWarning]:
+    """The same under a Hull-White calibrated to those vols (issue #889). Its
+    normal smile is nearly flat, an assumption the quotes do not check: a
+    lognormal short rate with the same at-the-money Europeans moves a Bermudan
+    by 25 to 61 bp of notional at 100 to 200 bp out of the money, by 3 at the
+    money (the validation file of the Bermudan, section `smile`)."""
+    return _no_smile_warning(
+        strike,
+        forward,
+        " Hull-White, fitted to at-the-money vols, gives nearly the same normal "
+        "vol to every strike. Measured on two Bermudans 100 to 200 bp out of the "
+        "money, another model with the same at-the-money vols moved the value by "
+        "25 to 61 bp of notional.",
+    )
+
+
+def bermudan_conventions_notice(actual_360: bool = False) -> ModelWarning:
+    """What a Bermudan's price leaves out of its contract (issue #890).
+    `actual_360`: the coupons do count actual days over 360 (a script priced
+    under that day count)."""
+    decides = (
+        "The holder is taken to decide on the very date the swap starts, with no "
+        "notice period. On two at-the-money Bermudans a week's notice lowered the "
+        "value by 1.5 and 1.9 bp of notional."
+    )
+    counts = (
+        " The coupons do not count actual days over 360, as SOFR swaps do: "
+        "against years of exactly 1, that lowered the same two by 0.6 and 1.9 bp."
+    )
+    return ModelWarning(
+        code="bermudan_conventions",
+        severity="info",
+        message=decides + ("" if actual_360 else counts),
+    )
+
+
 def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
     q, sw = req.curves, req.swaption
     ois, proj = _bootstrap(q)
@@ -477,6 +573,9 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
         ),
         hull_white=(hw.mean_reversion, hw.sigma),
         bermudan_exercises=exercises,
+        # SABR also by its 2D PDE (issue #632): one solve, 75 to 100 ms; the
+        # risks below stay on the priced model and do not repeat it.
+        sabr_pde=sw.sabr is not None,
     )
     forward, annuity, strike = out["forward"], out["annuity"], out["strike"]
     prices: List[SwaptionModelPrice] = []
@@ -517,6 +616,15 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
             "SABR (shifted, Hagan 2002)",
             f"implied lognormal vol {out['sabr_lognormal_vol']:.1%}",
         )
+        if "sabr_pde" in out:
+            nx, ny, nt = out["sabr_pde_grid"]
+            add(
+                "sabr_pde",
+                "SABR (shifted, 2D PDE)",
+                f"implied lognormal vol {out['sabr_pde_lognormal_vol']:.1%}, "
+                f"the same α, β, ρ, ν without Hagan's expansion; "
+                f"grid {nx} × {ny} × {nt} steps",
+            )
     add(
         "hull_white",
         "Hull-White (calibrated)",
@@ -536,19 +644,12 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
     risk, greeks = _swaption_risk(q, sw, strike, model, normal_vol, hw, npv)
 
     warnings: List[ModelWarning] = []
-    off_the_money_bp = abs(strike - forward) * 1e4
-    if model == "bachelier" and sw.normal_vol is None and off_the_money_bp > 1.0:
-        warnings.append(
-            ModelWarning(
-                code="atm_vol_off_the_money",
-                severity="warning",
-                message=(
-                    f"The strike is {off_the_money_bp:.0f} bp away from the forward "
-                    "swap rate, and the vol is an at-the-money quote: the quotes "
-                    "carry no smile, so the price ignores it."
-                ),
-            )
-        )
+    if model == "bachelier" and sw.normal_vol is None:
+        warnings.extend(_no_smile_warning(strike, forward))
+    if model == "hull_white":
+        warnings.extend(hull_white_smile_warning(strike, forward))
+    if "sabr_pde" in out:
+        warnings.extend(_sabr_expansion_warning(sw, out))
     if model == "hull_white":
         warnings.append(
             ModelWarning(
@@ -562,6 +663,8 @@ def price_swaption(req: SwaptionPricingRequest) -> SwaptionPricingResponse:
                 ),
             )
         )
+    if sw.exercise == "bermudan":
+        warnings.append(bermudan_conventions_notice())
 
     return SwaptionPricingResponse(
         npv=npv,
@@ -679,11 +782,13 @@ def quotes_methodology(set_id: str) -> List[MethodologySection]:
                     "which the files do not say: on the trades with long expiries "
                     "most premiums sit at that level, a few at the level of a "
                     "premium paid up front. A straddle traded on a platform carries "
-                    "the premium of both legs on each leg and counts for half. A bilateral "
-                    "trade's premium may be one leg's or both legs', and nothing in the "
-                    "files says which: those trades enter the median, which a minority "
-                    "does not move, but not the quartiles, which rest on the trades whose "
-                    "convention is known (marked when a point has too few of them). These "
+                    "the premium of both legs on each leg and counts for half, as does a "
+                    "bilateral straddle reported as one trade. The premium of a call or "
+                    "a put on its own, or of a straddle reported as one trade on a "
+                    "platform, may be one leg's or both legs', and nothing in the files "
+                    "says which: those trades are left out, and so is a point with fewer "
+                    "than three others, or one at half or twice the level of the other "
+                    "points. These "
                     "are medians of a handful of trades, not a dealer's surface: read the "
                     "trade counts.",
                 ],
@@ -846,8 +951,6 @@ def market_request(today: Optional[date] = None) -> Dict:
                 "normal_vol": p.normal_vol,
                 "low": p.low,
                 "high": p.high,
-                "quartile_trades": p.quartile_trades,
-                "quartiles_known": p.quartiles_known,
                 "trades": p.trades,
             }
             for p in grid.points

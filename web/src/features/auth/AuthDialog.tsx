@@ -58,7 +58,7 @@ export function AuthDialog() {
 					<DialogDescription>
 						{expired
 							? "Your session expired — sign in again to continue. Your work on this page is kept."
-							: "An account only stores server-side portfolios. Everything else works without one."}
+							: "An account keeps your portfolios and backtest runs on the server. Everything else works without one."}
 					</DialogDescription>
 				</DialogHeader>
 

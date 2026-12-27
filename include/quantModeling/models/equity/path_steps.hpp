@@ -185,7 +185,8 @@ namespace quantModeling::mc
          * (clamped at the ends, where the outer weight is 0). The weights
          * are functions of the spot itself (T) inside the grid and constants
          * outside, where the surface is flat in S; dw[k] = d w[k] / d S
-         * (0 outside). A two-node grid, or values linear in the strike, give
+         * (0 outside), not computed when `dw` is null (a lookup of the value
+         * alone, #451). A two-node grid, or values linear in the strike, give
          * the linear interpolation.
          */
         QM_HOST_DEVICE void strike_hermite(const T &S_t, int idx[4], T w[4], T dw[4], int *hint = nullptr) const
@@ -203,7 +204,8 @@ namespace quantModeling::mc
             if (h <= 1e-12)
             {
                 w[0] = w[2] = w[3] = T(0.0), w[1] = T(1.0);
-                dw[0] = dw[1] = dw[2] = dw[3] = T(0.0);
+                if (dw != nullptr)
+                    dw[0] = dw[1] = dw[2] = dw[3] = T(0.0);
                 return;
             }
             double a0, b0, c0, a1, b1, c1;
@@ -218,6 +220,8 @@ namespace quantModeling::mc
             w[1] = h00 + h * h10 * b0 + h * h11 * a1;
             w[2] = h01 + h * h10 * c0 + h * h11 * b1;
             w[3] = h * h11 * c1;
+            if (dw == nullptr)
+                return;
             if (!inside)
             {
                 dw[0] = dw[1] = dw[2] = dw[3] = T(0.0);
@@ -242,13 +246,21 @@ namespace quantModeling::mc
             const double Sc = std::clamp(S, K[0], K[nK - 1]);
             int i0, i1;
             bracket(K, nK, Sc, i0, i1);
-            const double h = K[i1] - K[i0];
             idx[0] = i0 > 0 ? i0 - 1 : i0;
             idx[1] = i0;
             idx[2] = i1;
             idx[3] = i1 + 1 < nK ? i1 + 1 : i1;
+            strike_hermite_curvature_in(i0, i1, S, d2w);
+        }
+
+        /// The same in the cell (i0, i1) already found -- strike_hermite's
+        /// idx[1] and idx[2] -- without its search: a backward step looks
+        /// its cell up once (#725, the reverse rule of the vol's slope).
+        QM_HOST_DEVICE void strike_hermite_curvature_in(int i0, int i1, double S, double d2w[4]) const
+        {
             d2w[0] = d2w[1] = d2w[2] = d2w[3] = 0.0;
-            if (h <= 1e-12 || Sc != S)
+            const double h = K[i1] - K[i0];
+            if (h <= 1e-12 || S < K[0] || S > K[nK - 1])
                 return;
             double a0, b0, c0, a1, b1, c1;
             node_slope(i0, a0, b0, c0);
@@ -260,6 +272,35 @@ namespace quantModeling::mc
             d2w[1] = e00 + h * e10 * b0 + h * e11 * a1;
             d2w[2] = e01 + h * e10 * c0 + h * e11 * b1;
             d2w[3] = h * e11 * c1;
+        }
+
+        /// The third derivatives of strike_hermite's weights in the spot,
+        /// d3w[k] = d^3 w[k] / d S^3: constant in a cell (the Hermite basis
+        /// is cubic in u = (S - K[i0]) / h, its third derivatives 12, 6,
+        /// -12 and 6 over h^3), 0 outside the strikes. The tangent of the
+        /// curvature (second order through a Milstein step, #725).
+        QM_HOST_DEVICE void strike_hermite_third(double S, int idx[4], double d3w[4]) const
+        {
+            const double Sc = std::clamp(S, K[0], K[nK - 1]);
+            int i0, i1;
+            bracket(K, nK, Sc, i0, i1);
+            const double h = K[i1] - K[i0];
+            idx[0] = i0 > 0 ? i0 - 1 : i0;
+            idx[1] = i0;
+            idx[2] = i1;
+            idx[3] = i1 + 1 < nK ? i1 + 1 : i1;
+            d3w[0] = d3w[1] = d3w[2] = d3w[3] = 0.0;
+            if (h <= 1e-12 || Sc != S)
+                return;
+            double a0, b0, c0, a1, b1, c1;
+            node_slope(i0, a0, b0, c0);
+            node_slope(i1, a1, b1, c1);
+            const double h3 = h * h * h;
+            const double f00 = 12.0 / h3, f10 = 6.0 / h3, f01 = -12.0 / h3, f11 = 6.0 / h3;
+            d3w[0] = h * f10 * a0;
+            d3w[1] = f00 + h * f10 * b0 + h * f11 * a1;
+            d3w[2] = f01 + h * f10 * c0 + h * f11 * b1;
+            d3w[3] = h * f11 * c1;
         }
 
         /// Strike weight of S_t in its cell: a function of the spot itself
@@ -295,8 +336,8 @@ namespace quantModeling::mc
     {
         using std::max;
         int idx[4], j0, j1;
-        T w[4], dw[4];
-        g.strike_hermite(S_t, idx, w, dw, hint ? &hint->k : nullptr);
+        T w[4];
+        g.strike_hermite(S_t, idx, w, nullptr, hint ? &hint->k : nullptr);
         t = std::clamp(t, g.T_grid[0], g.T_grid[g.nT - 1]);
         bracket(g.T_grid, g.nT, t, j0, j1, hint ? &hint->t : nullptr);
         const double T0 = g.T_grid[j0];
@@ -339,17 +380,42 @@ namespace quantModeling::mc
         return max(lev, 1e-4);
     }
 
+    /// leverage_staircase's slope in the spot, dL/dS: the cell's
+    /// (L(i1) - L(i0)) / (K(i1) - K(i0)) in the strike's linear
+    /// interpolation, 0 outside the strikes (the leverage is flat there) and
+    /// where the floor at 1e-4 binds -- scripting's leverage_slope
+    /// (ir_grid.hpp), which the IR's step reads, with the nodes as T.
+    template <class T>
+    QM_HOST_DEVICE T leverage_staircase_slope(const GridView<T> &g, const T &S_t, double t)
+    {
+        int i0, i1;
+        const T wK = g.strike_weight(S_t, i0, i1);
+        const double S = value_of(S_t);
+        const bool inside = S >= g.K[0] && S <= g.K[g.nK - 1];
+        const double dK = g.K[i1] - g.K[i0];
+        const double tc = std::clamp(t, g.T_grid[0], g.T_grid[g.nT - 1]);
+        const int j = lower_index(g.T_grid, g.nT, tc);
+        const int jcol = (j > 0) ? j - 1 : 0;
+        const double w = value_of(wK);
+        const bool free = (1.0 - w) * value_of(g.at(i0, jcol)) + w * value_of(g.at(i1, jcol)) > 1e-4;
+        if (!free || !inside || dK <= 1e-12)
+            return T(0.0);
+        return (g.at(i1, jcol) - g.at(i0, jcol)) / dK;
+    }
+
     /// Euler step of the log-spot under local vol: S *= exp((r - q - σ²/2)dt + σ√dt z).
     /// Returns the step's variance of the log-spot, σ² dt, for the barrier
     /// monitoring of bridge_survival() (unused, it costs nothing).
-    /// `z` may be a T: a knock-out's conditioned draw (#369).
+    /// `z` may be a T: a knock-out's conditioned draw (#369). `hint`, when
+    /// given, starts the cell searches from the path's previous cell (the
+    /// same cell, so the same bits).
     template <class T, class Z = double>
     QM_HOST_DEVICE T local_vol_step(const GridView<T> &sigma_loc, const T &r, const T &q, T &S, double t,
-                                    double dt, const Z &z)
+                                    double dt, const Z &z, GridHint *hint = nullptr)
     {
         using std::exp;
         using std::sqrt;
-        const T sig = local_vol_bilinear(sigma_loc, S, t);
+        const T sig = local_vol_bilinear(sigma_loc, S, t, hint);
         const T drift = (r - q - 0.5 * sig * sig) * dt;
         const T vol_sqrt_dt = sig * sqrt(dt);
         S *= exp(drift + vol_sqrt_dt * z);
@@ -524,7 +590,10 @@ namespace quantModeling::mc
         using std::log;
         using std::sqrt;
         // Written in the operations the IR has, in its order (ir_path.cpp's
-        // step block compiles the same expressions for the GPU's kernels).
+        // step block compiles the same expressions for the GPU's kernels,
+        // e^{-kappa dt} and dt^2 / 6 from the step's row). w multiplies by
+        // 1 / vbar rather than divide: the GPU adjoint then takes one
+        // division where it took two (issue #695).
         const double k = h.kappa, th = h.theta, xi = h.xi, rho = h.rho;
         const double ekt = exp(-k * dt);
         const double one_m = 1.0 - ekt;
@@ -583,18 +652,107 @@ namespace quantModeling::mc
         S = S * std::exp(mean + sd * z_s);
     }
 
-    /// One SLV step by QE (price runs, #317): qe_step with the leverage read
-    /// at the step's start, as slv_step reads it. z_v drives the variance,
-    /// z_s the spot's independent part.
+    /// slv_step_leverage's correction on a leverage L, its slope in the spot
+    /// dL/dS, the spot S and the variance v at the step's start: L sqrt(1 +
+    /// e) as documented there.
+    template <class T>
+    QM_HOST_DEVICE T slv_corrected_leverage(const T &L, const T &slope, const T &S, const T &v, const T &kappa,
+                                            const T &theta, const T &xi, const T &rho, double dt)
+    {
+        using std::exp;
+        using std::max;
+        using std::sqrt;
+        // Written in the operations the IR has, in its order (ir_path.cpp's
+        // step block compiles the same expressions for the GPU's kernels,
+        // e^{-kappa dt} and dt^2 / 6 from the step's row). w multiplies by
+        // 1 / vbar rather than divide: the GPU adjoint then takes one
+        // division where it took two (issue #695).
+        const T vq = max(v, 0.0);
+        const T ekt = exp(-kappa * dt);
+        const T m = theta + (vq - theta) * ekt;
+        const T vbar = max(0.5 * (vq + m), 1e-14);
+        const T w = (0.5 * vq * dt + kappa * (theta - vq) * (dt * dt / 6.0)) * (1.0 / vbar);
+        const T e = 2.0 * slope * S * rho * xi * w;
+        return L * sqrt(max(1.0 + e, 1e-4));
+    }
+
+    /**
+     * @brief The leverage an SLV step holds over (t, t + dt] (#672, #452):
+     *        L(S_t, t) corrected, to first order in dt, for the covariance
+     *        of the log-spot and the variance within the step.
+     *
+     * Holding L(S_t) over the step gives the spot the variance L(S_t)² ∫v,
+     * where the model's is ∫ L(S_u)² v_u du. To first order in dt their
+     * expectations differ by (L²)_x Cov(x_u, v_u) integrated over the step,
+     * x = ln S, and Cov(x_u, v_u) = ρ ξ L ∫_0^u E[v_s] ds: with ρ < 0 a spot
+     * that rises carries a variance that falls. Where the leverage is steep
+     * in the spot -- the PDE leverage at a low Feller ratio ν = 2κθ/ξ², with
+     * L from about 0.5 to 2 within 5 % of the spot -- this term dominates
+     * the step's error, and it biases the frozen step upward. So
+     *
+     *   L_eff² = L² (1 + e),  e = 2 (dL/dS) S ρ ξ w,
+     *   w = ∫_0^dt ∫_0^u E[v_s] ds du / ∫_0^dt E[v_u] du
+     *     ≈ (v dt / 2 + κ (θ - v) dt² / 6) / v̄,  v̄ = (v + E[v_dt]) / 2,
+     *
+     * with v = max(v_t, 0) and E[v_dt] = θ + (v - θ) e^{-κ dt}; w goes from
+     * dt/3 at v = 0 to dt/2. e is a function of the step's start only, so the
+     * QE step's martingale correction stays exact, and no draw is spent.
+     * dL/dS is the leverage cell's slope (leverage_staircase_slope): no
+     * other lookup (+12 % on the QE step's own time, measured on the CPU).
+     * 1 + e is floored at 1e-4 (L_eff >= L/100): where the linearisation
+     * fails (e < -0.75 on 1.4 % of the steps at ν = 0.05 and 1/252, none at
+     * ν = 0.10 and 1/504) a floor at 0.25 measured worse (3m ATM +3.65 %
+     * against the backward PDE instead of +2.68 %).
+     *
+     * Not a weak-order-2 step: the error stays first order, with a smaller
+     * constant. Measured against the backward 2D PDE with the same leverage
+     * (price_pde_stoch_vol 400 x 200 x 800, converged to 0.01 %; reflecting
+     * the variance at 5 moves the Monte Carlo by < 0.001 %), SPY 2026-12-14
+     * chain_iv + eSSVI, its PDE leverage (production settings) with ξ set to
+     * give ν, 524,288 paths with a Heston control variate, QE, the leverage
+     * read at the step's end as SLVSimModel reads it; error in % of the
+     * price, 3m ATM / 1y ATM / 1y K = 1.1 (standard errors 0.04 to 0.15):
+     *
+     *   ν     held L(S_t), 1/504    corrected, 1/252     corrected, 1/504
+     *   0.15  +0.40 +0.05 +0.15     +0.33 +0.07 +0.18    +0.12 -0.02 +0.01
+     *   0.10  +1.05 +0.23 +0.62     +1.01 +0.19 +0.64    +0.50 +0.11 +0.35
+     *   0.077 +1.77 +0.45 +1.21     +1.90 +0.39 +1.24    +1.04 +0.26 +0.81
+     *   0.05  +4.13 +0.91 +2.61     +3.48 +0.96 +2.88    +2.63 +0.56 +1.79
+     *
+     * so the corrected step at 1/252 is about as accurate as the held one at
+     * 1/504, and at 1/504 as the held one at 1/1008. Production's own fit
+     * (ν = 0.25): every case within 0.07 % either way. The legacy #651
+     * surface (rough, the leverage capped) keeps most of its 1y error: 1y
+     * K = 1.1 +6.09 % -> +5.48 %. At 1/50 the correction overshoots (ν =
+     * 0.10, 3m ATM: +8.7 % held, -3.0 % corrected; ν = 0.25, 1y K = 1.1:
+     * -0.00 % held, -0.31 % corrected). The calibration's particles keep the
+     * held leverage: with the correction at their default 1/50 their
+     * leverage reprices the #432 fixture worse (benchmarks/slv_repricing.cpp,
+     * SLV - LV mean -37.6 bp -> -47.2 bp). Full tables: #672.
+     */
+    template <class T>
+    QM_HOST_DEVICE T slv_step_leverage(const GridView<T> &leverage, const HestonParamsT<T> &h, const T &S, const T &v,
+                                       double t, double dt)
+    {
+        const T L = leverage_staircase(leverage, S, t);
+        const T slope = leverage_staircase_slope(leverage, S, t);
+        return slv_corrected_leverage(L, slope, S, v, h.kappa, h.theta, h.xi, h.rho, dt);
+    }
+
+    /// One SLV step by QE (price runs, #317): qe_step with the leverage
+    /// slv_step_leverage gives at the step's start, as slv_step reads it.
+    /// z_v drives the variance, z_s the spot's independent part.
     QM_HOST_DEVICE inline void slv_qe_step(const GridView<double> &leverage, const HestonParamsT<double> &h, double r,
                                            double q, double &S, double &v, double t, double dt, double z_v,
                                            double z_s)
     {
-        const double L = leverage_staircase(leverage, S, t);
+        const double L = slv_step_leverage(leverage, h, S, v, t, dt);
         qe_step(h, L, r, q, S, v, dt, z_v, z_s);
     }
 
-    /// One SLV step: Heston with the spot's vol scaled by the leverage L(S, t).
+    /// One SLV step: Heston with the spot's vol scaled by the leverage
+    /// slv_step_leverage gives at the step's start (L(S, t) corrected for the
+    /// step's spot-variance covariance, #672).
     template <class T, class Z = double>
     QM_HOST_DEVICE void slv_step(const GridView<T> &leverage, const HestonParamsT<T> &h, const T &r, const T &q,
                                  T &S, T &v, double t, double dt, const Z &z_spot, double z_indep)
@@ -603,7 +761,7 @@ namespace quantModeling::mc
         using std::max;
         using std::sqrt;
         const double sqdt = std::sqrt(dt);
-        const T Lp = leverage_staircase(leverage, S, t);
+        const T Lp = slv_step_leverage(leverage, h, S, v, t, dt);
         const T v_plus = max(v, variance_floor());
         const T sqrt_v_plus = sqrt(v_plus);
         const T log_return = (r - q - 0.5 * Lp * Lp * v_plus) * dt + Lp * sqrt_v_plus * (sqdt * z_spot);

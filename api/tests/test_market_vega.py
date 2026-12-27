@@ -10,7 +10,7 @@ from datetime import date
 import pytest
 import quantmodeling as qm
 
-from app import market_snapshot, market_vega
+from app import market_snapshot, market_vega, pricing_service, product_templates
 from app.schemas import ScriptedProductRequest
 
 SNAP = date(2026, 9, 11)
@@ -71,6 +71,8 @@ def _market(
         rate=RATE,
         k_min=r["k_min"],
         k_max=r["k_max"],
+        quoted_k_min=r["quoted_k_min"],
+        n_strikes=len(r["K_grid"]),
         surface_model=r["surface_model"],
     )
 
@@ -110,12 +112,17 @@ def test_the_quote_vegas_add_up_to_moving_the_whole_chain(chain, monkeypatch):
     out = market_vega.market_vega(_req())
     h = 0.005  # half a vol point each way
 
+    # the product the price route prices: started on the market date
+    script = product_templates.start_on(
+        product_templates.render("european-call", {}, SNAP), SNAP
+    )
+
     def price(shift):
         m = _market(shift, model=chain.surface_model)
         total = 0.0
         for b in range(market_vega.BATCHES):
             total += qm.price_script(
-                __import__("app").product_templates.render("european-call", {}, SNAP),
+                script,
                 SPOT,
                 RATE,
                 DIV,
@@ -128,11 +135,35 @@ def test_the_quote_vegas_add_up_to_moving_the_whole_chain(chain, monkeypatch):
                 T_grid=m.T_grid,
                 sigma_loc_flat=m.sigma_loc_flat,
                 steps_per_year=52,
+                historical_fixings={SNAP.isoformat(): [SPOT]},
             )["npv"]
         return total / market_vega.BATCHES
 
     bumped = (price(h) - price(-h)) / (2 * h) * 0.01  # per vol point
     assert out.total_vega == pytest.approx(bumped, rel=0.1, abs=4 * out.total_std_error)
+
+
+@pytest.mark.parametrize("product", ["european-call", "phoenix-autocall"])
+def test_it_prices_the_product_the_price_route_prices(chain, monkeypatch, product):
+    # #577: not dated, the product starts on the market date with the spot as
+    # its fixing -- the price route's script, not a forward start a week on
+    seen = []
+    real = qm.price_script
+
+    def spy(script, *a, **kw):
+        seen.append((script, kw.get("historical_fixings")))
+        return real(script, *a, **kw)
+
+    monkeypatch.setattr(qm, "price_script", spy)
+    req = _req(product=product, n_paths=8_000)
+    market_vega.market_vega(req)
+    placed = pricing_service.place_term_sheet(req, product_templates.get(product))
+    expected, fixings = pricing_service._fix_past(
+        req, placed.script, SNAP, [SPOT], start_today=True
+    )
+    assert seen and all(s == expected and f == fixings for s, f in seen)
+    assert min(product_templates._ISO.findall(expected)) == SNAP.isoformat()
+    assert fixings == {SNAP.isoformat(): [SPOT]}
 
 
 def test_the_vega_sits_at_the_product_maturity(chain):
@@ -188,3 +219,46 @@ def test_on_the_gpu_the_superbucket_is_the_tapes(chain):
     assert gpu.total_vega == pytest.approx(cpu.total_vega, rel=1e-8)
     for g, c in zip(gpu.quotes, cpu.quotes):
         assert g.vega == pytest.approx(c.vega, rel=1e-7, abs=1e-9)
+
+
+def test_under_heston_the_vega_goes_through_hestons_calibration(chain, monkeypatch):
+    # #653: model='heston' is the parameter risks chained through the Heston
+    # fit (heston_quote_vega.py, tested there), not the local vol's.
+    from app import heston_quote_vega
+
+    seen = []
+    monkeypatch.setattr(
+        heston_quote_vega,
+        "heston_market_vega",
+        lambda req, m, placed: seen.append((req.model, m)) or "heston's",
+    )
+    assert market_vega.market_vega(_req(model="heston")) == "heston's"
+    assert seen == [("heston", chain)]
+
+
+def test_under_slv_the_local_vol_vega_says_what_slvs_would_need(chain, monkeypatch):
+    from app import stochastic_vol
+
+    monkeypatch.setattr(stochastic_vol, "calibrate_slv", lambda m: None)
+    out = market_vega.market_vega(_req(model="slv", n_paths=8_000))
+    assert out.model == "local_vol"
+    assert out.notes == [market_vega.SLV_NOTE]
+    assert "leverage" in out.notes[0] and "Fokker-Planck" in out.notes[0]
+    assert market_vega.market_vega(_req(model="local_vol", n_paths=8_000)).notes == []
+
+
+def test_a_refused_slv_has_no_vega_note(chain, monkeypatch):
+    # issue #881: the note says the leverage reprices the vanillas. Refused,
+    # it does not: 'slv' is the price's error, 'auto' the local vol it took.
+    from app import stochastic_vol
+
+    def refused(m):
+        raise stochastic_vol.CalibrationRefused("held at its cap")
+
+    monkeypatch.setattr(stochastic_vol, "calibrate_slv", refused)
+    with pytest.raises(ValueError, match="'slv' cannot be calibrated: held at its cap"):
+        market_vega.market_vega(_req(model="slv"))
+    out = market_vega.market_vega(
+        _req(product="double-barrier-call", model="auto", n_paths=8_000)
+    )
+    assert out.model == "local_vol" and out.notes == []

@@ -1,7 +1,7 @@
 import { Bar, Line, LinePath } from "@visx/shape";
 import { Cartesian } from "../Cartesian";
 import { ChartFrame, type LegendItem } from "../ChartFrame";
-import { niceDomain } from "../format";
+import { niceDomain, stepFixed } from "../format";
 import { useChartTheme } from "../theme";
 
 export type DensityHistogram = {
@@ -99,7 +99,7 @@ export function DensityChart({
 				yDomain={[0, niceDomain(ys)[1]]}
 				xLabel={xLabel}
 				xFormat={xFormat}
-				yFormat={(v) => v.toPrecision(2)}
+				yFormat={stepFixed}
 				margin={{ top: 12, right: 28, bottom: 34, left: 56 }}
 			>
 				{({ xScale, yScale, innerHeight }) => (

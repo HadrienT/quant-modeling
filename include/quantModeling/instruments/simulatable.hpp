@@ -2,10 +2,13 @@
 #define QM_INSTRUMENTS_SIMULATABLE_HPP
 
 #include "quantModeling/core/sample.hpp"
+#include "quantModeling/core/smoothing_plan.hpp"
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
 
+#include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -91,6 +94,34 @@ namespace quantModeling
          */
         virtual bool analytic_control(Real & /*mean*/) const { return false; }
         virtual Real control_value(const PayoffState * /*state*/) const { return 0.0; }
+
+        /**
+         * @brief Where the payoff jumps or has a corner, when the product
+         *        opts into the numerical smoothing of its multilevel levels
+         *        (engines/mc/numerical_smoothing.hpp, issue #748); null, the
+         *        default, for the payoff as it stands. Only the multilevel
+         *        estimators read it.
+         */
+        virtual const SmoothingPlan *smoothing_plan() const { return nullptr; }
+
+        /**
+         * @brief The same, when the product opts into the analytic
+         *        preintegration of its plain runs, prices and adjoint risks
+         *        (engines/mc/preintegration.hpp, issue #747). The engines
+         *        read it when the model has an affine log-spot, and run as
+         *        without it otherwise.
+         */
+        virtual const SmoothingPlan *preintegration_plan() const { return nullptr; }
+
+        /// payoffs() of a path on which only `events` (increasing) do
+        /// something: the others are neither read nor run. `state` as
+        /// payoffs_with_state's, or null for payoffs(). Provided by a
+        /// product with a preintegration_plan().
+        virtual void payoffs_of_events(const Scenario<T> & /*path*/, std::span<const std::size_t> /*events*/,
+                                       std::vector<T> & /*out*/, PayoffState * /*state*/) const
+        {
+            throw InvalidInput("payoffs_of_events: this product has no preintegration plan");
+        }
     };
 
 } // namespace quantModeling

@@ -34,7 +34,9 @@ services:
       # Audit trail (blueprint WP 18). "spool" by default in development: the
       # `dataplatform` network leads to the PRODUCTION quant-platform, whose
       # audit database is append-only — a dev event sent there stays forever.
-      # "kafka" + QM_KAFKA_BOOTSTRAP only against a disposable broker.
+      # "kafka" is refused here: it needs the switch that only
+      # docker-compose.prod.yml sets (api/app/audit/sinks.py). A disposable
+      # broker: run the API outside this file, on a network of its own.
       # IP_HMAC_SECRET is optional: unset, it reuses JWT_SECRET to hash IPs.
       - QM_AUDIT_SINK=${QM_AUDIT_SINK:-spool}
       - QM_KAFKA_BOOTSTRAP=${QM_KAFKA_BOOTSTRAP:-kafka:9092}

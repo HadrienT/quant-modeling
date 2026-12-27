@@ -6,11 +6,14 @@
  *
  * - CIR (Cox, Ingersoll & Ross 1985, kbase `cox-et-al-1985-theory-term-
  *   structure-interest`; Brigo & Mercurio 2006 eq. 3.78): zero-coupon bond
- *   and its European options through the non-central chi-square CDF, summed
- *   as a Poisson mixture of regularised gamma functions from the Poisson mode
- *   outwards (so that a large non-centrality, short expiries, does not
- *   underflow); options on coupon bonds by Jamshidian's (1989) decomposition
- *   at the rate r* where the bond is worth the strike.
+ *   and its European options through the non-central chi-square CDF and its
+ *   complement, a Poisson mixture of regularised gamma functions run by
+ *   their recurrence in k (noncentral_chi2_ld), the whole closed form in long
+ *   double and the put from the complementary CDFs, not by parity: within
+ *   ~1e-16 of a 50-digit mpmath evaluation on the CDFs, 1e-14 on the option
+ *   prices above 1e-30, Feller-violating k < 2 included (#543, #544);
+ *   options on coupon bonds by Jamshidian's (1989) decomposition at the rate
+ *   r* where the bond is worth the strike.
  * - Vasicek and Ho-Lee: the zero-coupon bond with ln A written through the
  *   series of g(x) = [(1 - e^-x) - x + (1 - e^-x)^2 / 2] / x, which the
  *   closed form evaluates by cancelling two terms of size sigma^2 tau^3 /
@@ -32,6 +35,7 @@
 #include "heston_lewis_oracle.hpp"
 #include "sabr_oracle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <functional>
@@ -45,95 +49,193 @@ namespace quantModeling::test_support::rates
         return 0.5 * std::erfc(-x / std::sqrt(2.0));
     }
 
-    /// Regularised lower incomplete gamma P(a, x), to full relative precision
-    /// when it is small (the series), 1 - Q above a + 1.
+    /// Regularised lower incomplete gamma P(a, x), long double inside.
     inline double regularized_gamma_p(double a, double x)
     {
-        if (x <= 0.0)
-            return 0.0;
-        if (x < a + 1.0)
+        long double P, Q;
+        regularized_gamma_ld(a, x, P, Q);
+        return static_cast<double>(P);
+    }
+
+    /// CDF (upper = false) or complementary CDF (upper = true) of a
+    /// non-central chi-square with k degrees of freedom and non-centrality
+    /// lambda, in long double: sum_j w_j f(k / 2 + j) / sum_j w_j with
+    /// w_j = Pois(j; lambda / 2) and f = P(., x / 2) or Q(., x / 2), each side
+    /// from its own gamma function, never 1 - the other (#543).
+    ///
+    /// The library evaluates every f(k / 2 + j) in double on its own. The
+    /// oracle evaluates one in `stride` directly, in long double, and reaches
+    /// the others by the recurrences
+    ///   P(a - 1, y) = P(a, y) + G(a - 1),  Q(a + 1, y) = Q(a, y) + G(a),
+    ///   G(a) = y^a e^-y / Gamma(a + 1),
+    /// each run in the direction where it only adds: P downwards from
+    /// j_hi = mode + 12 sqrt(m) + 60, Q upwards from j_lo = mode - 12 sqrt(m)
+    /// - 60. It carries the ratio r = G / f in place of G (r' = r c / (1 + r),
+    /// which damps its own rounding); the direct evaluations renew f and r,
+    /// so that no term carries the rounding of a distant one's exponent. The
+    /// Poisson weights come by recurrence and are normalised by their own
+    /// total; beyond j_hi or below j_lo they add up to under e^-72 of it. The
+    /// sweep stops on a bound of what it leaves out, relative to the sum
+    /// itself: past the mode the weights fall at least geometrically (ratio
+    /// rho) and f <= f_max (1 for Q, P(k / 2, y) for P), so the rest is under
+    /// f_max w rho / (1 - rho); in a far tail the terms themselves fall
+    /// geometrically sooner (below). Within 2e-16 of a 60-digit mpmath sum
+    /// for k in [0.5, 40], lambda up to 5e4, both tails.
+    inline long double noncentral_chi2_ld(long double x, long double k, long double lambda, bool upper)
+    {
+        if (x <= 0.0L)
+            return upper ? 1.0L : 0.0L;
+        const long double y = 0.5L * x, a0 = 0.5L * k, m = 0.5L * lambda, ln_y = std::log(y);
+        long double lnP, lnQ;
+        if (m == 0.0L)
         {
-            double term = 1.0 / a, sum = term;
-            for (int n = 1; n < 100000; ++n)
+            log_regularized_gamma_ld(a0, y, lnP, lnQ);
+            return std::exp(upper ? lnQ : lnP);
+        }
+        constexpr long double eps = 1e-22L;
+        const long mode = static_cast<long>(std::floor(m));
+        const long span = static_cast<long>(std::ceil(12.0L * std::sqrt(m) + 60.0L));
+        const long stride = std::max(4L, span / 64);
+        const long start = upper ? std::max(0L, mode - span) : mode + span;
+        // f's largest value along the sweep: Q <= 1, P(a, y) <= P(k / 2, y)
+        long double f_max = 1.0L;
+        if (!upper)
+        {
+            log_regularized_gamma_ld(a0, y, lnP, lnQ);
+            f_max = std::exp(lnP);
+        }
+        // while f underflows long double, its logarithm is carried instead,
+        // and a direct evaluation takes over as soon as f is representable
+        constexpr long double ln_tiny = -11000.0L;
+        long double f = 0.0L, ln_f = 0.0L, r = 0.0L, w = 1.0L, sum = 0.0L, weights = 0.0L;
+        bool renew = true;
+        for (long j = start, n = 0;; j += upper ? 1 : -1, ++n)
+        {
+            if (renew || n % stride == 0) // f and r from a direct evaluation
             {
-                term *= x / (a + n);
-                sum += term;
-                if (std::abs(term) < 1e-17 * std::abs(sum))
+                const long double a = a0 + j;
+                log_regularized_gamma_ld(a, y, lnP, lnQ);
+                ln_f = upper ? lnQ : lnP;
+                f = ln_f > ln_tiny ? std::exp(ln_f) : 0.0L;
+                // r = G(a) / Q(a) upwards, G(a - 1) / P(a) downwards
+                r = std::exp(log_gamma_prefactor_ld(a, y) - (upper ? std::log(a) : ln_y) - ln_f);
+                renew = false;
+            }
+            sum += w * f;
+            weights += w;
+            if (!upper && j == 0)
+                break;
+            // the next weight, f and r, and the ratio rho of the weights after
+            const long double w_next = upper ? w * m / (j + 1) : w * j / m;
+            const long double f_next = f * (1.0L + r);
+            const long double r_next = r * (upper ? y / (a0 + j + 1) : (a0 + j - 1) / y) / (1.0L + r);
+            const long double rho = upper ? m / (j + 2) : (j - 1) / m;
+            if ((upper ? j > mode : j < mode) && rho < 1.0L)
+            {
+                if (w_next == 0.0L)
+                    break;
+                // the weights left out, and the terms: under them times f_max
+                const long double rest = w_next / (1.0L - rho);
+                bool terms_done = rest * f_max <= eps * sum;
+                // or, in a far tail where f is tiny, geometric: the factor c of
+                // r' = r c / (1 + r) falls along the sweep, so once r' <= r the
+                // ratios rho (1 + r) of the terms only fall from tau on
+                const long double tau = rho * (1.0L + r_next);
+                if (!terms_done && r_next <= r && tau < 1.0L)
+                    terms_done = w_next * f_next / (1.0L - tau) <= eps * sum;
+                if (rest <= eps * weights && terms_done)
+                    break;
+                // a result under double's smallest denormal, whatever is left
+                if (sum + rest * f_max < 1e-340L * weights)
                     break;
             }
-            return sum * std::exp(a * std::log(x) - x - std::lgamma(a));
+            w = w_next;
+            if (f == 0.0L)
+            {
+                ln_f += std::log1p(r);
+                renew = ln_f > ln_tiny;
+            }
+            f = f_next;
+            r = r_next;
         }
-        return 1.0 - regularized_gamma_q(a, x);
+        return sum / weights;
     }
 
-    /// CDF of a non-central chi-square with k degrees of freedom and
-    /// non-centrality lambda: sum_j Pois(j; lambda / 2) P(k / 2 + j, x / 2),
-    /// from the mode of the Poisson weights in both directions.
     inline double noncentral_chi2_cdf(double x, double k, double lambda)
     {
-        if (x <= 0.0)
-            return 0.0;
-        const double m = 0.5 * lambda;
-        const int mode = static_cast<int>(std::floor(m));
-        const auto log_weight = [m](int j)
-        { return m > 0.0 ? j * std::log(m) - m - std::lgamma(j + 1.0) : (j == 0 ? 0.0 : -INFINITY); };
-        double sum = 0.0;
-        for (int j = mode; j >= 0; --j)
-        {
-            const double w = std::exp(log_weight(j));
-            sum += w * regularized_gamma_p(0.5 * k + j, 0.5 * x);
-            if (w < 1e-20 && j < mode - 5)
-                break;
-        }
-        for (int j = mode + 1;; ++j)
-        {
-            const double w = std::exp(log_weight(j));
-            sum += w * regularized_gamma_p(0.5 * k + j, 0.5 * x);
-            if (w < 1e-20)
-                break;
-        }
-        return sum;
+        return static_cast<double>(noncentral_chi2_ld(x, k, lambda, false));
+    }
+    inline double noncentral_chi2_ccdf(double x, double k, double lambda)
+    {
+        return static_cast<double>(noncentral_chi2_ld(x, k, lambda, true));
     }
 
-    /// dr = a (b - r) dt + sigma sqrt(r) dW.
+    /// dr = a (b - r) dt + sigma sqrt(r) dW, evaluated in long double: an
+    /// at-the-money option is the difference of two terms some hundred times
+    /// its size, which double would leave at 1e-13.
     struct Cir
     {
         double a, b, sigma, r0;
 
-        double h() const { return std::sqrt(a * a + 2.0 * sigma * sigma); }
-        /// A(tau) and B(tau) of P(t, t + tau) = A exp(-B r(t)).
-        void ab(double tau, double &A, double &B) const
+        long double h() const
         {
-            const double g = h(), em1 = std::expm1(g * tau);
-            const double den = 2.0 * g + (a + g) * em1;
-            A = std::pow(2.0 * g * std::exp(0.5 * (a + g) * tau) / den, 2.0 * a * b / (sigma * sigma));
-            B = 2.0 * em1 / den;
+            const long double A = a, s = sigma;
+            return std::sqrt(A * A + 2.0L * s * s);
         }
-        double zcb(double tau, double r) const
+        /// A(tau) and B(tau) of P(t, t + tau) = A exp(-B r(t)).
+        void ab(long double tau, long double &A, long double &B) const
         {
-            double A, B;
+            const long double g = h(), em1 = std::expm1(g * tau), s2 = (long double)sigma * sigma;
+            const long double den = 2.0L * g + (a + g) * em1;
+            A = std::pow(2.0L * g * std::exp(0.5L * (a + g) * tau) / den, 2.0L * a * b / s2);
+            B = 2.0L * em1 / den;
+        }
+        long double zcb_ld(long double tau, long double r) const
+        {
+            long double A, B;
             ab(tau, A, B);
             return A * std::exp(-B * r);
         }
+        double zcb(double tau, double r) const { return static_cast<double>(zcb_ld(tau, r)); }
         double zcb(double T) const { return zcb(T, r0); }
 
-        /// Call at T on the bond maturing at S, strike X (Brigo-Mercurio 3.78).
-        double zcb_call(double T, double S, double X) const
+        /// Call and put at T on the bond maturing at S, strike X
+        /// (Brigo-Mercurio 3.78), the put from the complementary CDFs.
+        /// `legs`, if given, receives the sum of the two terms' sizes, the
+        /// scale a double evaluation of the same difference rounds at.
+        long double zcb_option_ld(bool call, double T, double S, double X, long double *legs = nullptr) const
         {
-            const double g = h(), s2 = sigma * sigma;
-            const double rho = 2.0 * g / (s2 * std::expm1(g * T));
-            const double psi = (a + g) / s2;
-            double A, B;
-            ab(S - T, A, B);
-            const double rbar = std::log(A / X) / B;
-            const double k = 4.0 * a * b / s2;
-            const double c = 2.0 * rho * rho * r0 * std::exp(g * T);
-            return zcb(S) * noncentral_chi2_cdf(2.0 * rbar * (rho + psi + B), k, c / (rho + psi + B)) -
-                   X * zcb(T) * noncentral_chi2_cdf(2.0 * rbar * (rho + psi), k, c / (rho + psi));
+            const long double g = h(), s2 = (long double)sigma * sigma;
+            const long double rho = 2.0L * g / (s2 * std::expm1(g * T));
+            const long double psi = (a + g) / s2;
+            long double A, B;
+            ab((long double)S - T, A, B);
+            const long double P0S = zcb_ld(S, r0), XP0T = X * zcb_ld(T, r0);
+            if (!(X < A)) // the bond never reaches the strike
+            {
+                if (legs)
+                    *legs = call ? 0.0L : XP0T + P0S;
+                return call ? 0.0L : XP0T - P0S;
+            }
+            const long double rbar = std::log(A / X) / B;
+            const long double k = 4.0L * a * b / s2;
+            const long double c = 2.0L * rho * rho * r0 * std::exp(g * T);
+            const long double x1 = 2.0L * rbar * (rho + psi + B), l1 = c / (rho + psi + B);
+            const long double x2 = 2.0L * rbar * (rho + psi), l2 = c / (rho + psi);
+            const long double bond_leg = P0S * noncentral_chi2_ld(x1, k, l1, !call);
+            const long double cash_leg = XP0T * noncentral_chi2_ld(x2, k, l2, !call);
+            if (legs)
+                *legs = bond_leg + cash_leg;
+            return call ? bond_leg - cash_leg : cash_leg - bond_leg;
         }
-        double zcb_put(double T, double S, double X) const
+        double zcb_call(double T, double S, double X) const { return static_cast<double>(zcb_option_ld(true, T, S, X)); }
+        double zcb_put(double T, double S, double X) const { return static_cast<double>(zcb_option_ld(false, T, S, X)); }
+        /// The legs of zcb_option_ld, the size its difference cancels from.
+        double zcb_option_legs(bool call, double T, double S, double X) const
         {
-            return zcb_call(T, S, X) - zcb(S) + X * zcb(T);
+            long double legs = 0.0L;
+            zcb_option_ld(call, T, S, X, &legs);
+            return static_cast<double>(legs);
         }
 
         /// Option at T on cash flows `amounts` at `times` (all > T), strike K,

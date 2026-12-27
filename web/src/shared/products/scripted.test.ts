@@ -5,12 +5,7 @@ import {
 	DEFAULT_PRODUCT_KEY,
 	resolveProductKey,
 } from "./catalog";
-import {
-	ANALYTIC_SCRIPTED,
-	PDE_SCRIPTED,
-	SCRIPTED_PRODUCTS,
-	scriptedKey,
-} from "./scripted";
+import { SCRIPTED_PRODUCTS, scriptedKey } from "./scripted";
 import { fieldsFromSchema } from "./zodFields";
 
 describe("scripted catalog entries", () => {
@@ -55,11 +50,8 @@ describe("scripted catalog entries", () => {
 				expect(["analytic", "mc", "pde"], `${p.key}: ${e.key}`).toContain(
 					e.key,
 				);
-		for (const slug of ANALYTIC_SCRIPTED) {
-			const d = CATALOG_BY_KEY.get(scriptedKey(slug))!;
-			expect(d.engines[0]!.key).toBe(
-				PDE_SCRIPTED.has(slug) ? "pde" : "analytic",
-			);
+		for (const p of SCRIPTED_PRODUCTS) {
+			const d = CATALOG_BY_KEY.get(scriptedKey(p.slug))!;
 			expect(d.toRequest(d.defaults, "analytic")).toMatchObject({
 				engine: "analytic",
 			});
@@ -67,15 +59,43 @@ describe("scripted catalog entries", () => {
 		}
 	});
 
-	it("opens the PDE's products on the PDE under local vol, Monte Carlo a tab away", () => {
-		for (const slug of PDE_SCRIPTED) {
-			const d = CATALOG_BY_KEY.get(scriptedKey(slug))!;
-			expect(d, slug).toBeDefined();
-			expect(d.engines[0]!.key, slug).toBe("pde");
-			expect(
-				d.engines.some((e) => e.key === "mc"),
-				slug,
-			).toBe(true);
+	it("shows the three methods, greys one with its reason, and opens on the PDE or Monte Carlo", () => {
+		for (const p of SCRIPTED_PRODUCTS) {
+			const d = CATALOG_BY_KEY.get(scriptedKey(p.slug))!;
+			expect(d.engines.map((e) => e.key)).toEqual(["pde", "analytic", "mc"]);
+			// WP 36 D4: never Analytic first, the PDE when it covers today
+			const pde = d.engines[0]!.unavailable!(d.defaults);
+			expect(d.defaultEngine, p.slug).toBe(pde === null ? "pde" : "mc");
+			for (const e of d.engines) {
+				const why = e.unavailable!(d.defaults);
+				expect(why === null || why.length > 10, p.slug).toBe(true);
+			}
+		}
+		const call = CATALOG_BY_KEY.get("script-european-call")!;
+		const [pde, analytic, mc] = call.engines.map((e) => e.unavailable!);
+		const later = { ...call.defaults, start: "2999-01-04" };
+		expect(pde!(later)).toMatch(/starting later/);
+		expect(analytic!(later)).toMatch(/forward smile/);
+		expect(analytic!({ ...later, source: "typed" })).toBeNull();
+		expect(mc!(later)).toBeNull();
+		const past = { ...call.defaults, start: "2020-01-02" };
+		expect(pde!(past)).toBeNull();
+		expect(pde!({ ...past, source: "typed" })).toMatch(/stored closes/);
+		expect(pde!({ ...call.defaults, model: "heston" })).toMatch(
+			/local vol or Black-Scholes/,
+		);
+		const asian = CATALOG_BY_KEY.get("script-asian-call")!;
+		expect(asian.engines[1]!.unavailable!(asian.defaults)).toMatch(
+			/no closed form/,
+		);
+		expect(asian.defaultEngine).toBe("mc");
+	});
+
+	it("opens the PDE's products on the PDE under local vol", () => {
+		for (const p of SCRIPTED_PRODUCTS.filter(
+			(p) => p.defaultMethod === "pde",
+		)) {
+			const d = CATALOG_BY_KEY.get(scriptedKey(p.slug))!;
 			expect(d.toRequest(d.defaults, "pde")).toMatchObject({
 				engine: "pde",
 				model: "auto",
@@ -86,7 +106,7 @@ describe("scripted catalog entries", () => {
 	it("prices a rates product on a government curve, with no ticker and no model", () => {
 		const d = CATALOG_BY_KEY.get("script-fixed-rate-bond")!;
 		expect(d.category).toBe("fixed-income");
-		expect(d.engines.map((e) => e.key)).toEqual(["analytic", "mc"]);
+		expect(d.defaultEngine).toBe("mc");
 		const body = d.toRequest(
 			{ ...d.defaults, currency: "EUR" },
 			"analytic",

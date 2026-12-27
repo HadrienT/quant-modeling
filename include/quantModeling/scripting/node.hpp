@@ -151,6 +151,17 @@ namespace quantModeling::scripting
         std::size_t slot = unindexed;
     };
 
+    /// The instantaneous volatility of the underlying at the event, `vol()`:
+    /// the diffusion coefficient of d ln S of spot(0) on the path's state
+    /// (Sample::inst_vol, issue #691, WP 16 §16) -- sigma under Black-Scholes,
+    /// sigma_loc(S_t, t) under local vol, sqrt(v_t) under Heston, L(S_t, t)
+    /// sqrt(v_t) under SLV. What a continuation value depends on besides the
+    /// spot, hence a regressor of exercise(); the build_defline pass asks the
+    /// model for it at the dates that read it.
+    struct NodeVol final : NodeT<NodeVol>
+    {
+    };
+
     /// The year fraction between two dates, `yf(2027-01-15, 2027-07-15)`, by
     /// the script's day count (the ValuationContext's): a constant once
     /// resolved, filled into `value` by the discount-lookup resolution pass.

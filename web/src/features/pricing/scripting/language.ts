@@ -139,6 +139,11 @@ const FUNCTION_COMPLETIONS: Completion[] = [
 		type: "function",
 		detail: "the second underlying's level (spot(0) is spot())",
 	},
+	{
+		label: "vol()",
+		type: "function",
+		detail: "the model's instantaneous volatility of spot()",
+	},
 	{ label: "min(", type: "function", detail: "min(a, b)" },
 	{ label: "max(", type: "function", detail: "max(a, b)" },
 	{ label: "log(", type: "function", detail: "log(x)" },

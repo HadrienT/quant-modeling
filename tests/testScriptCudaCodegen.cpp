@@ -5,12 +5,14 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/valuation_context.hpp"
+#include "quantModeling/models/device_model.hpp"
 #include "quantModeling/scripting/cuda_codegen.hpp"
 
 // Lot P1b of blueprint/wp/26-performance.md, generated from the IR since lot
@@ -146,7 +148,7 @@ namespace quantModeling
             std::string script = "2026-07-01\n    alive = 1\n";
             for (int m = 1; m <= months; ++m)
             {
-                char date[16];
+                char date[32]; // room for any int the format could print (-Wformat-truncation)
                 std::snprintf(date, sizeof date, "20%02d-%02d-01", 26 + (6 + m) / 12, 1 + (6 + m) % 12);
                 script += std::string(date) + "\n    if spot() >= " + std::to_string(barrier) +
                           " then alive = 0 endIf\n";
@@ -169,6 +171,39 @@ namespace quantModeling
         EXPECT_EQ(up_and_out(100.0, 130.0, 12, false), up_and_out(100.0, 130.0, 30, false));
     }
 
+    // #376: a library product's smoothing width is a fraction of its initial
+    // level, so its value in units of the spot moves with the spot every day.
+    // With the terms as data it is data too: the price and the adjoint
+    // kernels of a fuzzy product are the same source whatever the width --
+    // one compiled kernel per product shape, as the warm-up prepares it.
+    TEST(ScriptCudaCodegen, SmoothingWidthIsDataWithTheTerms)
+    {
+        const std::string script = "2026-07-01\n    alive = 1\n"
+                                   "2026-10-01\n    if spot() >= 130 then alive = 0 endIf\n"
+                                   "2027-01-04\n    if spot() >= 130 then alive = 0 endIf\n"
+                                   "    pays alive * max(spot() - 100, 0)\n";
+        const auto source = [&](double eps, bool terms, scripting::PathKernel kernel)
+        {
+            ScriptSettings ss;
+            ss.fuzzy = true;
+            ss.default_eps = eps;
+            ss.terms_as_parameters = terms;
+            const ScriptedProduct<Real> product(script, kCtx, ss);
+            const scripting::CudaSource src =
+                scripting::cuda_path_source(product.ir(), 0, static_cast<int>(product.n_underlyings()), kernel);
+            EXPECT_TRUE(src.why.empty()) << src.why;
+            return src.source;
+        };
+        for (const auto kernel : {scripting::PathKernel::Price, scripting::PathKernel::Adjoint})
+        {
+            const std::string a = source(3.0, true, kernel);
+            EXPECT_NE(a.find("qm_up("), std::string::npos) << a;
+            EXPECT_EQ(a, source(21.54389999999999, true, kernel)) << "another width, the same kernel";
+            // a user's script keeps its numbers, the width with them, as constants
+            EXPECT_NE(source(3.0, false, kernel), source(21.54389999999999, false, kernel));
+        }
+    }
+
     TEST(ScriptCudaCodegen, SpecIsWrittenAsConstants)
     {
         scripting::CudaKernelSpec spec;
@@ -181,6 +216,62 @@ namespace quantModeling
         EXPECT_NE(src.find("qm_spec_n_assets() { return 3; }"), std::string::npos);
         EXPECT_NE(src.find("qm_spec_sobol() { return 1; }"), std::string::npos);
         EXPECT_NE(src.find("qm_spec_antithetic() { return 0; }"), std::string::npos);
+    }
+
+    // Issue #560: the forward curve's number of pillars, which changes with
+    // each day's option chain, is the request's data. Every library script on
+    // one underlying, under each model the GPU differentiates on a curve,
+    // gives the same adjoint source whatever the curve's pillar count -- so
+    // its kernel can be compiled before any market is known (at the image's
+    // build) and serves every curve.
+    TEST(ScriptCudaCodegen, AdjointSourceDoesNotDependOnThePillarCount)
+    {
+        using Kind = DeviceModel::Kind;
+        int n = 0;
+        for (const auto &entry : std::filesystem::directory_iterator(QM_PRODUCT_LIBRARY_DIR))
+        {
+            if (entry.path().extension() != ".qms")
+                continue;
+            std::ifstream in(entry.path());
+            std::stringstream text;
+            text << in.rdbuf();
+            if (library_script_has_exercise(text.str()))
+                continue;
+            ScriptSettings ss;
+            ss.terms_as_parameters = true;
+            std::unique_ptr<ScriptedProduct<Real>> product;
+            try
+            {
+                product = std::make_unique<ScriptedProduct<Real>>(text.str(), kCtx, ss);
+            }
+            catch (const std::exception &)
+            {
+                continue; // a rates script: no equity model
+            }
+            if (product->n_underlyings() != 1)
+                continue;
+            for (Kind kind : {Kind::BlackScholes, Kind::LocalVol, Kind::Heston, Kind::SLV})
+            {
+                const auto adjoint = [&](int pillars)
+                {
+                    return scripting::cuda_path_source(product->ir(), static_cast<int>(kind), 1,
+                                                       scripting::PathKernel::Adjoint, false, false, false, true,
+                                                       pillars);
+                };
+                const scripting::CudaSource few = adjoint(3);
+                if (!few.why.empty())
+                    continue; // a script the model's IR does not cover
+                const scripting::CudaSource many = adjoint(61);
+                ASSERT_TRUE(many.why.empty()) << entry.path().stem() << ": " << many.why;
+                EXPECT_EQ(few.source, many.source) << entry.path().stem() << " under kind " << static_cast<int>(kind);
+                EXPECT_EQ(few.grid_writes_step, many.grid_writes_step);
+                EXPECT_EQ(few.grid_writes_event, many.grid_writes_event);
+                EXPECT_EQ(few.source.find("qm_n_pillars"), std::string::npos);
+                EXPECT_NE(few.source.find("f->pil_stride"), std::string::npos) << "the pillars' adjoints are written";
+                ++n;
+            }
+        }
+        EXPECT_GT(n, 100);
     }
 
 } // namespace quantModeling

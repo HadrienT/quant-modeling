@@ -10,8 +10,15 @@ description: Use when a quant-modeling change reads market data (prices, option 
 Everything is read from **the Postgres database fed by `~/data-ingest`**:
 prices, option chains, dividend yields, FRED curves, ICE BofA credit spreads,
 XBRL facts from S&P 500 10-Ks / 10-Qs, traded swaps and swaptions published by
-DTCC (SOFR, €STR, Euribor), traded FX options published by DTCC, historical
-default rates by rating published by ESMA.
+DTCC (SOFR, €STR, Euribor), traded FX options and single-name CDS published by
+DTCC (CDS: read by `api/app/issuer_credit.py` only, no page uses it), historical
+default rates by rating published by ESMA; for the backtest page, Kenneth
+French's daily factors (`factors.french_daily`, every vintage kept: read the
+first one) and the per-filing items of the 10-Ks / 10-Qs (`fundamentals.items`,
+known from their `filed` date, never their period end), and the sector of
+each S&P 500 member at the time (`prices.sp500_sectors`, spells by scheme
+`gics` or `sic`, `valid_from <= d < valid_to`; GICS stays on the server, never
+shown).
 
 Data that is absent or too old is an **explicit error**, never a fallback.
 Script pricing paths go through `api/app/market_snapshot.py`, which does not
@@ -37,10 +44,20 @@ its own forward and discount, and a closed form on its forward and discount at
 its expiry (WP 32). Several underlyings and Hull-White keep the flat carry at
 the product's maturity (WP 31 L6). An empty `rate` means the market's.
 
+A stored `discount` counts `discount_ttm` years, from the premium's payment to
+the exercise's (data-ingest#111), not always `ttm`; NULL or no column means
+`ttm`, and 0 means no interest at all. The pricers read DF(T) alone, so their
+flat rate stays `-ln DF / T`; a rate **shown** to a user is
+`MarketCarry.zero_rate` (#853), None when there is none.
+
 ## Implied-vol surface: `QM_VOL_SURFACE`
 
-`essvi` in production (WP 30 E2, E4); `svi` is the code's default and the
-rollback.
+`essvi` (WP 30 E2, E4) in production and, since #762, the code's default; `svi`
+is the rollback and what the tests about SVI set themselves. With no variable
+set, a dev run is therefore on legacy + eSSVI, production's documented rollback.
+A benchmark that reads the market calls `benchmarks/market_settings.py`, which
+takes production's settings unless the environment says otherwise, and prints
+them.
 
 ## Out of scope
 

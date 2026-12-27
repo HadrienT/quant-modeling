@@ -1,22 +1,15 @@
-import asyncio
 import functools
-import os
 import platform
-import threading
-import time
 from typing import Callable, TypeVar
 
 import quantmodeling as qm
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 from .. import (
-    cancellation,
+    compute_slots,
     convergence,
-    gpu_pool,
-    greeks_fallback,
     path_budget,
     telemetry,
     valuation,
@@ -35,25 +28,9 @@ from ..schemas import (
     ComputeDevicesResponse,
     ComputeTimings,
     ConvergenceResponse,
-    AmericanVanillaRequest,
-    AsianRequest,
-    AutocallRequest,
-    BarrierRequest,
-    BasketRequest,
-    CommodityForwardRequest,
-    CommodityOptionRequest,
-    DatedAsianRequest,
-    DigitalRequest,
-    DispersionSwapRequest,
-    FXForwardRequest,
-    FXOptionRequest,
-    FixedRateBondRequest,
-    FutureRequest,
-    LookbackRequest,
-    MountainRequest,
+    KernelReport,
     PricingResponse,
-    QuantoRequest,
-    RainbowRequest,
+    ScriptCompileResponse,
     ScriptRequest,
     ScriptValidateRequest,
     ScriptValidateResponse,
@@ -62,93 +39,29 @@ from ..schemas import (
     RiskProfileRequest,
     RiskProfileResponse,
     RiskProfileRow,
-    VanillaRequest,
-    VarianceSwapRequest,
-    VolatilitySwapRequest,
-    ZeroCouponBondRequest,
 )
 
 router = APIRouter()
-#: A pricing's computing time, from when it has a slot, before a 408.
-_PRICING_TIMEOUT_SECONDS = 20
-#: Pricings computing at once (issue #347). Without a bound every request ran
-#: at once on the container's 2 CPUs and 2 GB, each slower and all their
-#: memory added up. Three: two CPU-heavy pricings side by side, and a third,
-#: usually on the GPU, which needs little CPU.
-_PRICING_SLOTS = int(os.environ.get("QM_PRICING_SLOTS") or 3)
-#: How long a pricing waits for a slot before a 429 (the server is busy).
-_SLOT_WAIT_SECONDS = float(os.environ.get("QM_PRICING_SLOT_WAIT_S") or 10)
-#: Held by the worker thread for as long as it computes -- past a 408 too, so
-#: an abandoned pricing still counts until it has stopped.
-_slots = threading.BoundedSemaphore(_PRICING_SLOTS)
 _T = TypeVar("_T")
+#: A pricing's computing time, from when it has a slot, before a 408.
+_PRICING_TIMEOUT_SECONDS = compute_slots.PRICING_TIMEOUT_S
 
 
 logger = get_logger()
 
 
-class _Busy(Exception):
-    """Every pricing slot stayed taken for _SLOT_WAIT_SECONDS."""
-
-
 async def _run_with_timeout(func: Callable[..., _T], *args, slot: bool = True) -> _T:
-    """`func(*args)` in a worker thread, once it has one of the pricing slots
-    (`slot=False`: a parse, no slot), within _PRICING_TIMEOUT_SECONDS of
-    computing. No slot within _SLOT_WAIT_SECONDS: 429. Past the timeout: 408,
-    and the pricing's cancellation flag is set, so it stops at its next
-    check (cancellation.py) instead of running on with nobody waiting; it
-    keeps its slot until it has stopped."""
-    flag = threading.Event()
-    loop = asyncio.get_running_loop()
-
-    def _start_the_clock() -> None:
-        try:
-            timeout.reschedule(loop.time() + _PRICING_TIMEOUT_SECONDS)
-        except RuntimeError:  # the job already finished and the block exited
-            pass
-
-    def job() -> _T:
-        if slot and not _slots.acquire(timeout=_SLOT_WAIT_SECONDS):
-            raise _Busy()
-        try:
-            if flag.is_set():  # abandoned while it waited
-                raise cancellation.Cancelled("abandoned before it started")
-            # the computing time starts now, not when the request came
-            loop.call_soon_threadsafe(_start_the_clock)
-            with gpu_pool.busy():
-                return cancellation.run_with(
-                    flag,
-                    func,
-                    *args,
-                    deadline=time.perf_counter() + _PRICING_TIMEOUT_SECONDS,
-                )
-        finally:
-            if slot:
-                _slots.release()
-
-    try:
-        # first the wait for a slot (the job gives up on its own at
-        # _SLOT_WAIT_SECONDS), then the job moves the deadline
-        async with asyncio.timeout(_SLOT_WAIT_SECONDS + 5.0) as timeout:
-            return await run_in_threadpool(job)
-    except _Busy as exc:
-        logger.warning(
-            "pricing refused: every slot busy", extra={"slots": _PRICING_SLOTS}
-        )
-        raise HTTPException(
-            status_code=429,
-            detail=f"The pricing server is busy: every slot ({_PRICING_SLOTS}) is taken. "
-            "Retry in a few seconds.",
-        ) from exc
-    except TimeoutError as exc:
-        flag.set()
-        raise HTTPException(
-            status_code=408,
-            detail=f"Pricing timed out after {_PRICING_TIMEOUT_SECONDS} seconds. Reduce paths or grid steps and retry.",
-        ) from exc
-    except BaseException:
-        flag.set()  # the request went away: nobody reads the result
-        raise
+    """`func(*args)` in one of the computing slots shared with the other
+    heavy routes (compute_slots.py; `slot=False`: a parse, no slot), within
+    the pricing timeout: 429 when every slot stays taken, 408 past the
+    timeout, the pricing then stopping at its next cancellation check."""
+    return await compute_slots.run(
+        func,
+        *args,
+        slot=slot,
+        timeout_s=compute_slots.PRICING_TIMEOUT_S,
+        what="pricing",
+    )
 
 
 async def _price(
@@ -213,64 +126,52 @@ async def _price(
         update={
             "compute_ms": priced.duration_s * 1000,
             "timings": _timings(priced),
+            "kernels": _kernels(priced.kernels),
         }
     )
-    if product_id not in _OWN_GREEKS:
-        start = time.perf_counter()
-        response = await _with_every_greek(product, req, response)
-        response.timings.greeks_ms = (time.perf_counter() - start) * 1000
     return response
 
 
+def _compiled_ms(kernels: list[dict]) -> float:
+    return sum(k["ms"] for k in kernels if k["outcome"] == "compiled")
+
+
 def _timings(priced: valuation.Priced) -> ComputeTimings:
-    """The pricing's phases in milliseconds, the remainder as `other`."""
+    """The pricing's phases in milliseconds, the remainder as `other`; a
+    kernel compile (issue 626) is its own phase, taken out of the engine's
+    (where the runs compile), else out of the remainder."""
     ms = {k: v * 1000 for k, v in priced.phases.items()}
     market, calibration, engine = (
         ms.get("market", 0.0),
         ms.get("calibration", 0.0),
         ms.get("engine", 0.0),
     )
+    other = max(priced.duration_s * 1000 - market - calibration - engine, 0.0)
+    compile_ms = _compiled_ms(priced.kernels)
+    from_engine = min(compile_ms, engine)
+    from_other = min(compile_ms - from_engine, other)
     return ComputeTimings(
         market_ms=market,
         calibration_ms=calibration,
-        engine_ms=engine,
-        other_ms=max(priced.duration_s * 1000 - market - calibration - engine, 0.0),
+        engine_ms=engine - from_engine,
+        compile_ms=from_engine + from_other,
+        other_ms=other - from_other,
     )
 
 
-#: Products whose sensitivities are not the five greeks of an option, or come
-#: by another route: rates (PV01, the workbench's own panel) and scripts (the
-#: adjoint risk report, or their own bumps).
-_OWN_GREEKS = frozenset(
-    {"interest_rate_swap", "swaption", "script", "scripted_product", "dated_asian"}
-)
-
-
-async def _with_every_greek(
-    product: valuation.Product, req: BaseModel, response: PricingResponse
-) -> PricingResponse:
-    """The greeks the engine left out, by bumping and revaluing
-    (greeks_fallback.py). They are an addition to the answer: when the bumps
-    fail or run out of time, the pricing is returned as it is."""
-
-    def run() -> PricingResponse:
-        completed, names = greeks_fallback.complete(
-            req, response, lambda r: product.price(r).npv
-        )
-        return completed.model_copy(update={"bumped_greeks": names})
-
-    try:
-        return await _run_with_timeout(run)
-    except Exception:  # noqa: BLE001 — never lose a price to its greeks
-        logger.warning("greeks by bump failed", exc_info=True)
-        return response
-
-
-@router.post("/price/option/vanilla", response_model=PricingResponse)
-async def price_vanilla_endpoint(req: VanillaRequest) -> PricingResponse:
-    # device="gpu" on a server without one is the caller's to fix: a 422 that
-    # says so, not a 500 (blueprint/wp/19-gpu.md §8).
-    return await _price("vanilla", req, user_errors=(qm.GpuUnavailable,))
+def _kernels(kernels: list[dict]) -> KernelReport | None:
+    """What the pricing did with its GPU kernels; None when it asked for none
+    (a run that took the interpreter asked for none either)."""
+    asked = [k for k in kernels if k["outcome"] != "interpreted"]
+    if not asked:
+        return None
+    count = lambda outcome: sum(k["outcome"] == outcome for k in asked)  # noqa: E731
+    return KernelReport(
+        compiled=count("compiled"),
+        read_from_cache=count("read_from_cache"),
+        in_memory=count("in_memory"),
+        compile_ms=_compiled_ms(asked),
+    )
 
 
 @functools.cache
@@ -293,23 +194,6 @@ def compute_devices_endpoint() -> ComputeDevicesResponse:
         gpus=list(qm.gpu_devices()),
         gpu_compiled=bool(qm.gpu_compiled()),
     )
-
-
-@router.post("/price/option/american-vanilla", response_model=PricingResponse)
-async def price_american_vanilla_endpoint(
-    req: AmericanVanillaRequest,
-) -> PricingResponse:
-    return await _price("american_vanilla", req)
-
-
-@router.post("/price/option/asian", response_model=PricingResponse)
-async def price_asian_endpoint(req: AsianRequest) -> PricingResponse:
-    return await _price("asian", req)
-
-
-@router.post("/price/option/dated-asian", response_model=PricingResponse)
-async def price_dated_asian_endpoint(req: DatedAsianRequest) -> PricingResponse:
-    return await _price("dated_asian", req)
 
 
 @router.post("/price/scripted", response_model=PricingResponse)
@@ -375,6 +259,19 @@ async def market_vega_endpoint(req: ScriptedProductRequest) -> MarketVegaRespons
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/price/scripted/compile", response_model=ScriptCompileResponse)
+async def compile_script_endpoint(req: ScriptRequest) -> ScriptCompileResponse:
+    """The GPU kernels Price would run for the request (its model, sampler and
+    greeks), compiled without pricing (kernel_compile.py, issue 626). A
+    malformed script or missing market data is a 422, as for Price."""
+    from .. import kernel_compile
+
+    try:
+        return await _run_with_timeout(kernel_compile.compile_script, req)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/price/scripted/validate", response_model=ScriptValidateResponse)
 async def validate_script_endpoint(
     req: ScriptValidateRequest,
@@ -385,43 +282,6 @@ async def validate_script_endpoint(
         return await _run_with_timeout(validate_script, req, slot=False)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.post("/price/option/barrier", response_model=PricingResponse)
-async def price_barrier_endpoint(req: BarrierRequest) -> PricingResponse:
-    return await _price("barrier", req)
-
-
-@router.post("/price/option/digital", response_model=PricingResponse)
-async def price_digital_endpoint(req: DigitalRequest) -> PricingResponse:
-    return await _price("digital", req)
-
-
-@router.post("/price/option/lookback", response_model=PricingResponse)
-async def price_lookback_endpoint(req: LookbackRequest) -> PricingResponse:
-    return await _price("lookback", req)
-
-
-@router.post("/price/option/basket", response_model=PricingResponse)
-async def price_basket_endpoint(req: BasketRequest) -> PricingResponse:
-    return await _price("basket", req)
-
-
-@router.post("/price/future", response_model=PricingResponse)
-async def price_future_endpoint(req: FutureRequest) -> PricingResponse:
-    return await _price("future", req)
-
-
-@router.post("/price/bond/zero-coupon", response_model=PricingResponse)
-async def price_zero_coupon_bond_endpoint(
-    req: ZeroCouponBondRequest,
-) -> PricingResponse:
-    return await _price("zero_coupon_bond", req)
-
-
-@router.post("/price/bond/fixed-rate", response_model=PricingResponse)
-async def price_fixed_rate_bond_endpoint(req: FixedRateBondRequest) -> PricingResponse:
-    return await _price("fixed_rate_bond", req)
 
 
 # Rates: priced on the quotes the request carries. A RuntimeError is the C++
@@ -439,88 +299,12 @@ async def price_swaption_endpoint(req: SwaptionPricingRequest) -> PricingRespons
     return await _price("swaption", req, user_errors=(RuntimeError,))
 
 
-@router.post("/price/structured/autocall", response_model=PricingResponse)
-async def price_autocall_endpoint(req: AutocallRequest) -> PricingResponse:
-    return await _price("autocall", req)
-
-
-@router.post("/price/structured/mountain", response_model=PricingResponse)
-async def price_mountain_endpoint(req: MountainRequest) -> PricingResponse:
-    return await _price("mountain", req)
-
-
-@router.post("/price/volatility/variance-swap", response_model=PricingResponse)
-async def price_variance_swap_endpoint(req: VarianceSwapRequest) -> PricingResponse:
-    return await _price("variance_swap", req)
-
-
-@router.post("/price/volatility/volatility-swap", response_model=PricingResponse)
-async def price_volatility_swap_endpoint(req: VolatilitySwapRequest) -> PricingResponse:
-    return await _price("volatility_swap", req)
-
-
-@router.post("/price/volatility/dispersion-swap", response_model=PricingResponse)
-async def price_dispersion_swap_endpoint(req: DispersionSwapRequest) -> PricingResponse:
-    return await _price("dispersion_swap", req)
-
-
-@router.post("/price/fx/forward", response_model=PricingResponse)
-async def price_fx_forward_endpoint(req: FXForwardRequest) -> PricingResponse:
-    return await _price("fx_forward", req)
-
-
-@router.post("/price/option/quanto", response_model=PricingResponse)
-async def price_quanto_endpoint(req: QuantoRequest) -> PricingResponse:
-    """A foreign asset paid in the domestic currency at a fixed rate: Black-Scholes
-    with the quanto drift adjustment. `rho` in the greeks is the domestic-rate rho;
-    the model's inputs (rates, vols, correlation) are the caller's."""
-    return await _price("quanto", req, user_errors=(RuntimeError, ValueError))
-
-
-@router.post("/price/fx/option", response_model=PricingResponse)
-async def price_fx_option_endpoint(req: FXOptionRequest) -> PricingResponse:
-    return await _price("fx_option", req)
-
-
-@router.post("/price/commodity/forward", response_model=PricingResponse)
-async def price_commodity_forward_endpoint(
-    req: CommodityForwardRequest,
-) -> PricingResponse:
-    return await _price("commodity_forward", req)
-
-
-@router.post("/price/commodity/option", response_model=PricingResponse)
-async def price_commodity_option_endpoint(
-    req: CommodityOptionRequest,
-) -> PricingResponse:
-    return await _price("commodity_option", req)
-
-
-@router.post("/price/option/rainbow", response_model=PricingResponse)
-async def price_rainbow_endpoint(req: RainbowRequest) -> PricingResponse:
-    return await _price("rainbow", req)
-
-
 #: The Monte-Carlo pricing routes, each with a sibling `<route>/convergence`
 #: taking the same request (convergence.py). A test checks that this covers
 #: every product with a path count.
 MC_ROUTES = {
-    "/price/option/vanilla": "vanilla",
-    "/price/option/american-vanilla": "american_vanilla",
-    "/price/option/asian": "asian",
-    "/price/option/dated-asian": "dated_asian",
     "/price/scripted": "script",
     "/price/scripted-product": "scripted_product",
-    "/price/option/barrier": "barrier",
-    "/price/option/lookback": "lookback",
-    "/price/option/basket": "basket",
-    "/price/structured/autocall": "autocall",
-    "/price/structured/mountain": "mountain",
-    "/price/volatility/variance-swap": "variance_swap",
-    "/price/volatility/volatility-swap": "volatility_swap",
-    "/price/volatility/dispersion-swap": "dispersion_swap",
-    "/price/option/quanto": "quanto",
-    "/price/option/rainbow": "rainbow",
 }
 
 
@@ -536,9 +320,7 @@ def _convergence_route(product_id: str):
         except (convergence.NotMonteCarlo, qm.GpuUnavailable) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (RuntimeError, ValueError) as exc:
-            if product_id in ("script", "scripted_product"):
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            raise
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     endpoint.__name__ = f"convergence_{product_id}"
     return endpoint

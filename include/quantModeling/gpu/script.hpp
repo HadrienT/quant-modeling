@@ -65,6 +65,9 @@ namespace quantModeling::gpu
         // from the IR compute fwd() (WP 16 §15)
         if (p.has_forward && !script_jit_enabled())
             return "fwd() runs in the GPU kernels compiled from the IR, and compilation is off (QM_SCRIPT_JIT=0)";
+        // nor the model's volatility at a date (vol(), issue #691)
+        if (p.has_vol && !script_jit_enabled())
+            return "vol() runs in the GPU kernels compiled from the IR, and compilation is off (QM_SCRIPT_JIT=0)";
         // the interpreted kernels have no exercise rule: only the kernels
         // compiled from the IR decide (WP 26 §16)
         if (p.has_exercise && !script_jit_enabled())
@@ -75,6 +78,11 @@ namespace quantModeling::gpu
         if (p.has_monitor && !script_jit_enabled())
             return "lastStep*() and survivalAbove() / survivalBelow() run in the GPU kernels compiled from the IR, "
                    "and compilation is off (QM_SCRIPT_JIT=0)";
+        // the interpreted kernels step one local-vol grid: several assets'
+        // run in the kernels compiled from the IR only (#644)
+        if (m.kind == DeviceModel::Kind::LocalVol && m.n_assets > 1 && !script_jit_enabled())
+            return "local vol on several underlyings runs in the GPU kernels compiled from the IR, and compilation "
+                   "is off (QM_SCRIPT_JIT=0)";
         if (p.has_bridge && m.n_assets != 1)
             return "survivalAbove() / survivalBelow() cover one underlying";
         if (p.has_bridge && m.kind != DeviceModel::Kind::BlackScholes && m.kind != DeviceModel::Kind::LocalVol)
@@ -166,7 +174,8 @@ namespace quantModeling::gpu
     {
         int current = 0; ///< kernels of the cache already built for this library
         int rebuilt = 0; ///< kernels of an older build compiled again
-        int failed = 0;  ///< sources that no longer compile (dropped)
+        int failed = 0;  ///< sources that no longer compile (removed)
+        int dropped = 0; ///< an older build's kernels unused for longer than the limit (removed, not compiled)
     };
 
     /// Compile again, for this build of the library, every script the cache
@@ -174,8 +183,26 @@ namespace quantModeling::gpu
     /// each kernel's source): after a deployment that changed the kernel,
     /// the scripts priced before -- the catalogue's shapes and the users'
     /// scripts -- are ready before the first request. No effect without a
-    /// cache directory; on a CPU-only build returns zeros.
-    ScriptKernelsRebuilt rebuild_script_kernels(int device = 0);
+    /// cache directory; on a CPU-only build returns zeros. A kernel of an
+    /// older build that nobody used for `max_age_days` is removed instead
+    /// (negative: no limit), and a rebuilt one keeps its date of last use.
+    ScriptKernelsRebuilt rebuild_script_kernels(int device = 0, int max_age_days = -1);
+
+    struct ScriptKernelsPruned
+    {
+        int current = 0; ///< kernels built for this library, kept
+        int recent = 0;  ///< an older build's kernels used within the age limit, kept
+        int removed = 0; ///< an older build's kernels unused for longer (and stray temporaries)
+        std::uintmax_t removed_bytes = 0;
+        std::uintmax_t kept_bytes = 0;
+    };
+
+    /// The development cache's clean-up (issue #620): every kernel the
+    /// cache directory holds for an older build of the library and that no
+    /// process read for `max_age_days` is removed. A read refreshes its
+    /// file's date, so another branch's kernels stay while it is in use.
+    /// Needs no device; on a CPU-only build returns zeros.
+    ScriptKernelsPruned prune_script_kernels(int max_age_days);
 
     /// Drop the compiled kernels this process holds in memory, as a restart
     /// would: the next request reads the cache on disk, or compiles. For
@@ -226,6 +253,9 @@ namespace quantModeling::gpu
         /// Which adjoint ran: the kernel generated from the IR, or the one
         /// written by hand (and why).
         std::string note;
+        /// The cards the run went to: gpus_used(req), or every card when
+        /// one alone would take more than one launch (issue #756).
+        int gpus = 1;
     };
 
     /// The per-path adjoint of a script: d price / d (every scalar parameter

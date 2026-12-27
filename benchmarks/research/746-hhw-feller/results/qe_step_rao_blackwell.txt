@@ -1,0 +1,10 @@
+# rho_sv -0.9 rho_sr -0.5 rho_vr 0.5 xi 1 kappa 0.5, call K = 125.496, 2^20 paths, seed 11
+# dt_coarse  coarse price (se)  coarse-fine plain (se)  coarse-fine with controls (se)  seconds
+ 0.020833  46.58141 (0.01856)  +0.024432 (0.010967)  -0.001249 (0.001808)  80.5
+ 0.010417  46.52868 (0.01866)  -0.010584 (0.010865)  -0.004004 (0.001824)  172.1
+ 0.005208  46.56660 (0.01876)  +0.024491 (0.010776)  -0.001532 (0.001826)  351.7
+# rho_sv -0.9 rho_sr 0.5 rho_vr -0.5 xi 1 kappa 0.5, call K = 125.496, 2^20 paths, seed 11
+# dt_coarse  coarse price (se)  coarse-fine plain (se)  coarse-fine with controls (se)  seconds
+ 0.020833  51.16189 (0.02374)  +0.018610 (0.009482)  -0.003111 (0.002956)  76.2
+ 0.010417  51.11419 (0.02383)  -0.010089 (0.009428)  -0.002833 (0.002958)  144.4
+Terminated

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { ProductDescriptor } from "@/shared/products";
 import { type ComputeDevice, deviceLabel, usePricing } from "@/shared/api";
+import { replicatesNote } from "@/shared/format";
 import {
 	ComputeBreakdown,
 	ComputeTime,
@@ -12,6 +13,8 @@ import {
 	Uncertainty,
 } from "@/shared/ui";
 import { ErrorState, MetricRowSkeleton } from "@/shared/ui/states";
+import { DeltaDynamicsNote } from "./DeltaDynamics";
+import { smileDynamics } from "./deltaDynamics";
 import { GreeksTable } from "./GreeksTable";
 import { McAccuracy } from "./McAccuracy";
 import { MissingGreeks } from "./MissingGreeks";
@@ -19,9 +22,11 @@ import { pricingBody } from "./requestBody";
 import { CurveRisks, PILLAR } from "./scripting/CurveRisks";
 import { ScriptGreeks } from "./scripting/ScriptGreeks";
 import { secondOrderRefusal } from "./scripting/secondOrderRefusal";
+import { SettlementPanel } from "./SettlementPanel";
 
 type Result = NonNullable<ReturnType<typeof usePricing>["data"]> & {
 	model_choice?: {
+		model?: string;
 		calibration?: unknown;
 		rates_calibration?: unknown;
 		underlyings?: { ticker?: string | null }[] | null;
@@ -86,6 +91,20 @@ export function ResultsPanel({
 
 	const r = q.data;
 	const g = r.greeks;
+	const rates = descriptor.scripted?.market === "rates";
+	const dynamics = smileDynamics({
+		engine,
+		model: r.model_choice?.model,
+		rates,
+		typed: values.source === "typed",
+	});
+	const hasDelta =
+		g?.delta != null || (r.risks ?? []).some((x) => /^spot/.test(x.label));
+	// every date past: the settlement, not a price (WP 36)
+	if (r.settlement)
+		return (
+			<SettlementPanel settlement={r.settlement} diagnostics={r.diagnostics} />
+		);
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -123,7 +142,11 @@ export function ResultsPanel({
 							/>
 						</div>
 					</div>
-					<ComputeBreakdown timings={r.timings} engine={engine} />
+					<ComputeBreakdown
+						timings={r.timings}
+						engine={engine}
+						kernels={r.kernels}
+					/>
 					{isMc && <McAccuracy r={r} />}
 					{r.diagnostics && (
 						<details className="text-2xs text-ink-muted">
@@ -140,9 +163,16 @@ export function ResultsPanel({
 				<ScriptGreeks
 					risks={r.risks ?? []}
 					names={underlyingNames(r, values)}
+					dynamics={dynamics}
+					method={isMc ? undefined : "central bumps of the closed form"}
+					intervalNote={isMc ? replicatesNote(r.diagnostics) : null}
 					secondOrder={
 						r.second_order_method
-							? { greeks: r.greeks, method: r.second_order_method }
+							? {
+									greeks: r.greeks,
+									method: r.second_order_method,
+									block: r.second_order,
+								}
 							: undefined
 					}
 					footer={
@@ -162,14 +192,17 @@ export function ResultsPanel({
 			) : (
 				<GreeksTable
 					greeks={g as Record<string, number | null | undefined>}
-					rates={descriptor.scripted?.market === "rates"}
+					rates={rates}
 					bumped={r.bumped_greeks ?? []}
 					sameDraws={isMc}
+					dynamics={dynamics}
+					intervalNote={isMc ? replicatesNote(r.diagnostics) : null}
 				/>
 			)}
+			{dynamics && hasDelta && <DeltaDynamicsNote dynamics={dynamics} />}
 			{/* a closed form on the curve: its exact rho by expiry (WP 32 F6) */}
 			{(r.risks ?? []).every((x) => PILLAR.test(x.label)) && (
-				<CurveRisks pillars={r.risks ?? []} exact />
+				<CurveRisks pillars={r.risks ?? []} exact on="canvas" />
 			)}
 
 			{r.bond_analytics &&

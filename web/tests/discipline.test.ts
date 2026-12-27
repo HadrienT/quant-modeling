@@ -98,3 +98,83 @@ describe("feature files stay small (WP 07 / 11 pitfalls)", () => {
 		expect(big).toEqual([]);
 	});
 });
+
+describe("segmented groups use the shared component (web-design §6, issue 717)", () => {
+	// A hand-rolled segmented group: a `.map(` whose callback returns a raw
+	// <button> (or a shared <Button>, possibly inside a Tooltip) as its first
+	// element, styled by a ternary that picks the accent for the selected one.
+	// Tabs (role="tab", an underlined tab bar is another pattern) and list or
+	// table rows (whose first element is an <li>/<tr>) are not segments.
+	const ACCENT_TERNARY =
+		/\?\s*["'`][^"'`]*\b(bg-accent|text-accent|border-accent)\b/;
+	const VARIANT_TERNARY = /variant=\{[^}]*\?\s*["']primary["']/;
+	// §6.5: the engine tabs are one filled-amber group with a two-line label
+	// and greyed, struck-through methods: not a Segmented.
+	const ALLOWED = [/pricing[/\\]EngineChoice\.tsx$/];
+
+	function mapCallbacks(src: string): string[] {
+		const out: string[] = [];
+		for (const m of src.matchAll(/\.map\(/g)) {
+			let depth = 0;
+			let i = m.index + 4;
+			for (; i < src.length; i++) {
+				if (src[i] === "(") depth++;
+				else if (src[i] === ")" && --depth === 0) break;
+			}
+			out.push(src.slice(m.index, i));
+		}
+		return out;
+	}
+
+	function handRolled(src: string): boolean {
+		const code = src
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/^\s*\/\/.*$/gm, "");
+		return mapCallbacks(code).some((cb) => {
+			const first = /<([A-Za-z][\w.]*)[\s>]/.exec(cb)?.[1];
+			const el =
+				first === "Tooltip"
+					? /<TooltipTrigger[^>]*>\s*<(\w+)/.exec(cb)?.[1]
+					: first;
+			if (el !== "button" && el !== "Button") return false;
+			if (/role=["']tab["']/.test(cb)) return false;
+			return el === "button"
+				? ACCENT_TERNARY.test(cb)
+				: VARIANT_TERNARY.test(cb);
+		});
+	}
+
+	it("detects the patterns it is meant to catch", () => {
+		const raw = `{VIEWS.map(([key, label]) => (
+			<button key={key} onClick={() => setView(key)}
+				className={\`px-3 \${view === key ? "bg-accent text-accent-ink" : "text-ink-secondary"}\`}>
+				{label}
+			</button>
+		))}`;
+		const soft = `{CCYS.map((c) => (
+			<button aria-pressed={c === value} className={
+				"border " + (c === value ? "border-accent bg-accent-soft" : "border-control-border")}>
+				{c}
+			</button>
+		))}`;
+		const variant = `{(["buy", "sell"] as const).map((s) => (
+			<Button key={s} variant={side === s ? "primary" : "secondary"}>{s}</Button>
+		))}`;
+		const tabs = `{tabs.map((x) => (
+			<button role="tab" className={on ? "border-accent text-ink" : "border-transparent"}>{x.label}</button>
+		))}`;
+		const rows = `{rows.map((b) => (
+			<tr key={b.id}><td><button className={b.id === id ? "text-accent" : ""}>history</button></td></tr>
+		))}`;
+		expect([raw, soft, variant].map(handRolled)).toEqual([true, true, true]);
+		expect([tabs, rows].map(handRolled)).toEqual([false, false]);
+	});
+
+	it("no feature hand-rolls a segmented group", () => {
+		const offenders = files
+			.filter((f) => /[/\\]features[/\\]/.test(f) && f.endsWith(".tsx"))
+			.filter((f) => !ALLOWED.some((a) => a.test(f)))
+			.filter((f) => handRolled(read(f)));
+		expect(offenders.map(rel)).toEqual([]);
+	});
+});

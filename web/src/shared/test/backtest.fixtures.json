@@ -2705,8 +2705,12 @@
 			"trials": 6,
 			"deflated_sharpe_ratio": 0.9664945,
 			"best_description": "minimum variance, Ledoit-Wolf (2004) covariance, estimated on the 126 daily returns that end on the decision day, each weight between 0 % and 100 %, rebalanced on the first day of each month; held: the assets quoted on every day of the window and in the universe on the decision day",
+			"source": "journal",
+			"grid_trials": 6,
 			"journal_trials": 0,
-			"journal": "No other configuration was tried on this universe and period (0 recorded run(s) read from the audit trail)."
+			"family_trials": 0,
+			"ledger": null,
+			"journal": "Counted: the 6 configuration(s) of this grid and 0 from the audit-trail journal (no research family: run the validation in one to count its trial ledger instead). No other configuration was tried on this universe and period (0 recorded run(s) read from the audit trail)."
 		},
 		"overfitting": {
 			"probability": 0.5142857,

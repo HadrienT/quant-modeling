@@ -77,8 +77,6 @@ export type Position = Schemas["Position-Output"];
 export type PositionInput = Schemas["Position-Input"];
 export type PortfolioSummary = Schemas["PortfolioSummary"];
 export type AccountExport = Schemas["AccountExport"];
-export type PortfolioRiskSummary = Schemas["PortfolioRiskSummary"];
-export type BatchPriceResponse = Schemas["BatchPriceResponse"];
 
 export type BacktestUniverse = Schemas["UniverseResponse"];
 export type BacktestAsset = Schemas["Asset"];
@@ -99,6 +97,25 @@ export type BacktestHedgeResult = Schemas["HedgeResult"];
 export type BacktestTask = Schemas["TaskStatus"];
 export type BacktestRiskModelRequest = Schemas["RiskModelRequest"];
 export type BacktestRiskModel = Schemas["RiskModelResponse"];
+/** A strategy script over SPX options on the end-of-day history (B18). */
+export type BacktestOptionsRequest = Schemas["OptionStrategyRequest"];
+export type BacktestOptions = Schemas["OptionStrategyResponse"];
+/** The strategy report of quant-backtest B14 (ADR-016): every figure with its
+ * interval, every chart as series, every omission with its reason. */
+export type BacktestStrategyReport = Schemas["StrategyReportResponse"];
+export type BacktestReportSection = Schemas["ReportSection"];
+export type BacktestReportChart = Schemas["ReportChart"];
+export type BacktestReportTable = Schemas["ReportTable"];
+/** A strategy script of quant-backtest B11 and the data it runs on (issue 622). */
+export type BacktestScriptRequest = Schemas["StrategyScriptRequest"];
+export type BacktestScript = Schemas["StrategyScriptResponse"];
+/** A report promoted to quant-trading, or the checks that refuse it
+ * (ADR-012): the package is `quant-trading.promotion.v1`. */
+export type BacktestPromotion = Schemas["PromotionResponse"];
+export type BacktestPromotionCheck = Schemas["PromotionCheck"];
+export type ResearchFamily = Schemas["ResearchFamily"];
+export type LedgerTrial = Schemas["LedgerTrial"];
+export type ReportTrials = Schemas["ReportTrials"];
 
 export type AuthResponse = Schemas["AuthResponse"];
 

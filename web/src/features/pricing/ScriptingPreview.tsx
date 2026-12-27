@@ -10,6 +10,7 @@ import { ScriptRejected } from "./scripting/ScriptRejected";
 import { ScriptResult } from "./scripting/ScriptResult";
 import { ValidationSummary } from "./scripting/ValidationSummary";
 import { AssistantSidebar } from "./scripting/assistant/AssistantSidebar";
+import { CompileSummary } from "./scripting/CompileSummary";
 import { useScriptingForm } from "./useScriptingForm";
 
 /**
@@ -19,7 +20,7 @@ import { useScriptingForm } from "./useScriptingForm";
  * structured products of Bouzoubaa & Osseiran as scripts.
  *
  * The layout of the direction A mockup (WP 35 lot 7): a toolbar (library,
- * the product in one line, Validate and Price), then the editor, the
+ * the product in one line, Validate, Compile and Price), then the editor, the
  * parser's strip and the results in the main column; the run settings, the
  * assistant and the language reference as tabs beside it.
  */
@@ -64,6 +65,14 @@ export default function ScriptingPreview() {
 							{s.validate.isPending ? "Validating…" : "Validate"}
 							<kbd className="font-mono text-2xs text-ink-muted">⌘S</kbd>
 						</Button>
+						<Button
+							variant="secondary"
+							disabled={s.compile.isPending}
+							onClick={s.compileScript}
+							title="Compile the GPU kernels Price would run, without pricing"
+						>
+							{s.compile.isPending ? "Compiling…" : "Compile"}
+						</Button>
 						<Button size="lg" onClick={s.submit}>
 							{s.price.isFetching ? "Pricing…" : "Price"}
 							<kbd className="font-mono text-2xs opacity-70">⌘↵</kbd>
@@ -93,6 +102,7 @@ export default function ScriptingPreview() {
 					{s.validate.data && (
 						<ValidationSummary result={s.validate.data} script={s.script} />
 					)}
+					{s.compiled && <CompileSummary result={s.compiled} />}
 					<div className="flex flex-col gap-4 py-4 lg:px-4">
 						{s.price.isLoading && <MetricRowSkeleton />}
 						{s.error && <ScriptRejected error={s.error} />}

@@ -138,6 +138,9 @@ namespace quantModeling
             st.rng->skip_to(first_path);
 
             double price_sum = 0.0;
+            // The likelihood-ratio part of the risks (#495).
+            const bool scored = m.has_path_score() && st.num_params > 0;
+            std::vector<Real> score(st.num_params), score_term(st.num_params, 0.0);
             for (std::size_t p = 0; p < batch_size; ++p)
             {
                 tape.rewind_to_mark();
@@ -147,6 +150,13 @@ namespace quantModeling
                 product.payoffs(st.path, st.payoffs);
                 Number result = agg(st.payoffs);
                 price_sum += result.value();
+                if (scored)
+                {
+                    std::fill(score.begin(), score.end(), 0.0);
+                    m.add_path_score(score);
+                    for (std::size_t j = 0; j < st.num_params; ++j)
+                        score_term[j] += result.value() * score[j];
+                }
                 result.propagate_to_mark();
             }
 
@@ -157,7 +167,7 @@ namespace quantModeling
             {
                 Number::propagate_mark_to_start();
                 for (std::size_t j = 0; j < st.num_params; ++j)
-                    br.risk_means[j] = m.parameters()[j]->adjoint() /
+                    br.risk_means[j] = (m.parameters()[j]->adjoint() + score_term[j]) /
                                        static_cast<Real>(batch_size);
                 tape.reset_adjoints_before_mark();
             }

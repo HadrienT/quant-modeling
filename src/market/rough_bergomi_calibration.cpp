@@ -59,7 +59,7 @@ namespace quantModeling
                                                     const std::vector<Time> &ttm,
                                                     const std::vector<Real> &total_variance,
                                                     const RoughBergomiSurfaceSettings &mc,
-                                                    RoughBergomiParams initial)
+                                                    RoughBergomiParams initial, const calibration::StopTest &stop)
     {
         if (targets.size() < 3)
             throw InvalidInput("calibrate_rough_bergomi: need at least three quotes for three parameters");
@@ -76,6 +76,7 @@ namespace quantModeling
         lm.step_tol = 1e-6;
         lm.gradient_tol = 1e-9;
         lm.max_iterations = 60;
+        lm.stop = stop;
         out.report = calibration::levenberg_marquardt(objective, {initial.H, initial.eta, initial.rho}, lm);
         out.params = RoughBergomiObjective::unpack(out.report.params);
 

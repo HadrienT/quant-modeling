@@ -48,7 +48,7 @@ namespace quantModeling
         }
 
         out.a.resize(n);
-        std::vector<Real> previous(N, 1.0), tilt(N);
+        std::vector<Real> previous(N, 1.0), alive(N), tilt(N);
         Time last = 0.0;
         for (std::size_t i = 0; i < n; ++i)
         {
@@ -63,25 +63,36 @@ namespace quantModeling
                 for (const std::size_t k : set)
                     v += paths.trade_values[k][p * n + i];
                 tilt[p] = b * v;
+                alive[p] = paths.discount_weight[p * n + i] * previous[p];
                 top = std::max(top, tilt[p]);
             }
             for (std::size_t p = 0; p < N; ++p)
                 tilt[p] = std::exp(tilt[p] - top);
 
-            // The market's survival, as the average over the paths.
-            const Real target = counterparty.survival(paths.times[i]);
-            // mean_p[q_{i-1} exp(-exp(c) tilt dt)] is decreasing in c:
-            // bisection on c = a_i + top.
-            const auto priced = [&](Real c)
+            // Σ_p D_i q_{i-1} exp(-exp(c) tilt dt) is decreasing in c:
+            // bisection on c = a_i + top, for the market's share of what
+            // the paths alive at t_{i-1} are worth.
+            const auto priced = [&](Real scale)
             {
-                const Real scale = std::exp(c) * dt;
-                Real sum = 0.0;
+                // Compensated (Neumaier) sum: the root of this mean is only
+                // as exact as the mean, and a plain running sum over 50 000
+                // paths moved a(t) enough to move the CVA by 5e-13 and a
+                // trade's share by 1.2e-12 of the CVA against the device's
+                // pairwise sums (#281, end of G8, 2026-12-17); compensated,
+                // 2e-15 and 3e-14.
+                Real sum = 0.0, compensation = 0.0;
                 for (std::size_t p = 0; p < N; ++p)
-                    sum += previous[p] * std::exp(-scale * tilt[p]);
-                return sum / static_cast<Real>(N);
+                {
+                    const Real x = alive[p] * std::exp(-scale * tilt[p]);
+                    const Real t = sum + x;
+                    compensation += std::abs(sum) >= std::abs(x) ? (sum - t) + x : (x - t) + sum;
+                    sum = t;
+                }
+                return sum + compensation;
             };
+            const Real target = period_survival(counterparty, paths.times, i) * priced(0.0);
             Real lo = -80.0, hi = 80.0;
-            if (priced(lo) < target || priced(hi) > target)
+            if (priced(std::exp(lo) * dt) < target || priced(std::exp(hi) * dt) > target)
                 throw InvalidInput(
                     "wrong-way risk: no hazard level gives the market survival at t=" +
                     std::to_string(paths.times[i]) +
@@ -90,7 +101,7 @@ namespace quantModeling
             for (int iteration = 0; iteration < 200 && hi - lo > 1e-13; ++iteration)
             {
                 const Real mid = 0.5 * (lo + hi);
-                (priced(mid) > target ? lo : hi) = mid;
+                (priced(std::exp(mid) * dt) > target ? lo : hi) = mid;
             }
             const Real c = 0.5 * (lo + hi);
             out.a[i] = c - top;
@@ -99,6 +110,51 @@ namespace quantModeling
             {
                 previous[p] *= std::exp(-scale * tilt[p]);
                 out.survival[p * n + i] = previous[p];
+            }
+        }
+        return out;
+    }
+
+    HazardCalibrationInfluence
+    hazard_calibration_influence(const HazardCalibration &calibration,
+                                 const std::function<void(std::size_t i, std::vector<Real> &d)> &slope)
+    {
+        const PathwiseSurvival &survival = calibration.survival;
+        const std::size_t n = survival.dates(), N = survival.paths;
+        HazardCalibrationInfluence out;
+        out.to_period_survival.assign(n, 0.0);
+        out.path.assign(N, 0.0);
+        if (survival.a.empty())
+            return out;
+        if (calibration.discount.size() != N * n)
+            throw InvalidInput("wrong-way risk: the discount weights are not those of the survival's grid");
+        std::vector<Real> d(N), carried(N, 0.0), hazard(N);
+        for (std::size_t i = n; i-- > 0;)
+        {
+            slope(i, d);
+            Real on_mean = 0.0, on_survival = 0.0, before = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                // λ_i Δt_i, from the survival itself; a path whose survival
+                // underflowed to zero weighs nothing. Two logarithms: the
+                // ratio overflows on a survival below 1e-308.
+                const Real q = survival.survival[p * n + i];
+                hazard[p] = q > 0.0 ? std::log(survival.before(p, i)) - std::log(q) : 0.0;
+                d[p] = d[p] * q + carried[p];
+                on_mean += d[p] * hazard[p];
+                on_survival += calibration.discount[p * n + i] * q * hazard[p];
+                before += calibration.discount[p * n + i] * survival.before(p, i);
+            }
+            // No default in the period: the paths say nothing about a_i.
+            const Real y = on_survival > 0.0 ? on_mean / on_survival : 0.0;
+            out.to_period_survival[i] = y * before / static_cast<Real>(N);
+            const Real target = period_survival(calibration.counterparty, survival.times, i);
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                const Real residual = y * calibration.discount[p * n + i] *
+                                      (survival.survival[p * n + i] - target * survival.before(p, i));
+                carried[p] = d[p] - residual;
+                out.path[p] -= residual;
             }
         }
         return out;

@@ -75,16 +75,61 @@ namespace quantModeling
         bool butterfly_arbitrage_free = false;
     };
 
+    namespace detail
+    {
+        /// The box of SVI's linear parameters for fixed (m, sigma), in the
+        /// quasi-explicit coordinates of De Marco & Martini (Zeliade 2009):
+        /// y = (k - m) / sigma, w = a + d y + c sqrt(y^2 + 1), c = b sigma,
+        /// d = rho b sigma. a in [a_lo, a_hi], c in [0, c_hi], |d| <= rho_max c:
+        /// exactly SVISliceObjective's bounds on a, b and rho.
+        struct SviLinearBounds
+        {
+            Real a_lo = 0.0, a_hi = 0.0, c_hi = 0.0, rho_max = 0.999;
+        };
+
+        struct SviLinearFit
+        {
+            Real a = 0.0, c = 0.0, d = 0.0;
+            Real cost = 0.0; ///< sum_i u_i (a + d y_i + c r_i - z_i)^2 at the fit
+        };
+
+        /// The exact minimiser of sum_i u_i (a + d y_i + c r_i - z_i)^2 on the
+        /// polytope of `bounds` (r_i = sqrt(y_i^2 + 1)): a convex quadratic on
+        /// a polytope, so its minimum is the lowest feasible minimiser over the
+        /// affine hulls of the faces, which are enumerated (at most three of
+        /// the six constraints active, 42 linear solves), as Zeliade's paper
+        /// does on its own constraint set.
+        SviLinearFit svi_linear_fit(const std::vector<Real> &y, const std::vector<Real> &z,
+                                    const std::vector<Real> &u, const SviLinearBounds &bounds);
+
+        /// The slice's weighted implied-vol cost minimised over (a, b, rho) for
+        /// fixed (m, sigma): Gauss-Newton on sqrt(w / T), each step a
+        /// svi_linear_fit in total variance, with backtracking so the cost
+        /// never rises. `params` receives the minimiser; returns the cost
+        /// sum_i weight_i (iv_model_i - iv_i)^2.
+        Real svi_profile_cost(const std::vector<SVISliceQuote> &quotes, Real ttm, Real m, Real sigma,
+                              const SviLinearBounds &bounds, SVIParams &params);
+    } // namespace detail
+
     /**
-     * Fit SVI to one maturity slice's cleaned quotes.
+     * Fit SVI to one maturity slice's cleaned quotes, by the quasi-explicit
+     * reduction (De Marco & Martini, Zeliade 2009, cited by Bossu 2014 ch. 2
+     * "Focus on SVI model fitting"; the two-step routine of Teng & Li 2025
+     * §4.3): for fixed (m, sigma) the total variance is linear in (a, c, d),
+     * so the cost profiled over them (detail::svi_profile_cost) leaves a
+     * two-parameter search, run by Nelder-Mead in (m, ln sigma) from the best
+     * points of a grid. Raw SVI's a, b and sigma trade off along a flat
+     * valley when the quoted range shows little curvature; Levenberg-Marquardt
+     * on all five parameters stopped there at its iteration cap on 95 of 140
+     * stored slices (#794), so the slice returned depended on the path. The
+     * profile removes that valley's three linear directions exactly.
      *
-     * Runs Levenberg-Marquardt from every candidate in
-     * SVISliceObjective::initial_guess_candidates() and keeps the best --
-     * scored by RMSE, with a penalty against any candidate that lands
-     * outside the butterfly-arbitrage-free region, so a slightly worse but
-     * arbitrage-free fit is preferred over a marginally tighter one that
-     * isn't. A single start is not enough on a real chain (see
-     * initial_guess_candidates' doc comment).
+     * The cost is the objective's own (weighted implied-vol residuals, same
+     * bounds as SVISliceObjective), and the candidates are ranked by it,
+     * arbitrage-free ones first. `settings.max_iterations` bounds the
+     * Nelder-Mead iterations of each start; `report.iterations` sums them
+     * over the starts and `report.converged` says whether the chosen start
+     * met its tolerance.
      */
     SVISliceCalibration calibrate_svi_slice(
         std::vector<SVISliceQuote> quotes, Real ttm,

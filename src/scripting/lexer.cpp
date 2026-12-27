@@ -194,6 +194,19 @@ namespace quantModeling::scripting
 
         bool is_keyword = false;
         const TokenKind kind = keyword_kind(lowered, is_keyword);
+        // vol() came after scripts that name a variable `vol` (issue #691):
+        // it is the function only where a parenthesis follows.
+        if (!is_keyword && lowered == "vol")
+        {
+            std::size_t ahead = 0;
+            while (peek(ahead) == ' ' || peek(ahead) == '\t')
+                ++ahead;
+            if (peek(ahead) == '(')
+            {
+                add(TokenKind::Vol, std::move(s), sl, sc);
+                return;
+            }
+        }
         add(is_keyword ? kind : TokenKind::Identifier, std::move(s), sl, sc);
     }
 

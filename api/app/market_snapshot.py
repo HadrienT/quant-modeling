@@ -21,7 +21,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
@@ -50,6 +50,9 @@ MAX_DIVIDEND_GAP_DAYS = 30
 
 #: The log-moneyness band requested for the Dupire grid (each maturity is
 #: then computed on its own quoted band within it, WP 26 §9.3) and its size.
+#: Under eSSVI the grid goes on below the lowest quoted strike, at the same
+#: spacing, down to about 30 % of the spot (the calibration's
+#: essvi_grid_k_min, #880): it then has more than N_STRIKES strikes.
 K_MIN, K_MAX = -0.6, 0.6
 N_STRIKES, N_MATURITIES = 100, 50
 
@@ -74,14 +77,15 @@ OPTION_DATA = ("legacy", "chain_iv")
 
 #: The implied-vol surface the local vol is built from (WP 30, E2): `svi`
 #: (SVI slices, a calendar-consistent subset) or `essvi` (extended SSVI free
-#: of static arbitrage, on spaced pillars, E4). Production sets it in
-#: docker-compose.prod.yml; a rollback is this variable.
+#: of static arbitrage, on spaced pillars, E4). `essvi` by default: production
+#: and its rollback (QM_OPTION_DATA=legacy) both serve it, so a run with no
+#: variable set is on a surface production can serve (issue #762).
 VOL_SURFACE_ENV = "QM_VOL_SURFACE"
 VOL_SURFACES = ("svi", "essvi")
 
 
 def vol_surface() -> str:
-    value = os.environ.get(VOL_SURFACE_ENV, "svi").strip().lower() or "svi"
+    value = os.environ.get(VOL_SURFACE_ENV, "essvi").strip().lower() or "essvi"
     if value not in VOL_SURFACES:
         raise ValueError(
             f"{VOL_SURFACE_ENV}={value!r}: expected one of {', '.join(VOL_SURFACES)}"
@@ -96,6 +100,12 @@ def option_data() -> str:
             f"{OPTION_DATA_ENV}={value!r}: expected one of {', '.join(OPTION_DATA)}"
         )
     return value
+
+
+def settings_line() -> str:
+    """The market settings a measurement ran on, for a script to print beside
+    its numbers: they decide the surface, hence the result (issue #762)."""
+    return f"{OPTION_DATA_ENV}={option_data()} {VOL_SURFACE_ENV}={vol_surface()}"
 
 
 #: A ticker counts as having a usable option chain if the active source
@@ -134,6 +144,9 @@ class LocalVolMarket:
     #: what the superbucket (market_vega.py) rebuilds it with.
     k_min: float = -0.6
     k_max: float = 0.6
+    #: Where the quoted strikes start, the low end of what a surface shown to a
+    #: reader spans: above k_min when eSSVI carried the grid further down.
+    quoted_k_min: float = -0.6
     n_strikes: int = 100
     n_maturities: int = 50
     #: The implied-vol surface the grid came from ("svi" or "essvi") and the
@@ -156,6 +169,9 @@ class LocalVolMarket:
     #: the horizon, for what still reads scalars (several underlyings,
     #: Hull-White); a closed form reads the curve at its expiry (F6).
     curve: Optional["chain_iv.MarketCurve"] = None
+    #: chain_iv only: how `curve` was continued past the ticker's last listed
+    #: expiry on its index's forwards (D2: SPY on ^SPX, #684), else None.
+    extension: Optional["chain_iv.ProxyExtension"] = None
 
     def curve_kwargs(self) -> Dict[str, List[float]]:
         """The module's forward_times / forwards / forward_dfs arguments:
@@ -348,7 +364,7 @@ def _iv_chain(ticker: str, load: "db.ChainIvLoad", spot: float) -> _Chain:
             )
         if proxy_load is not None:
             proxy_rows, proxy_fp, _ = _iv_rows(proxy, proxy_load)
-            expiries = read_store(db.options_chain_iv_expiries, ticker, snap)
+            expiries, _ = market_expiries(ticker, snap)
             if expiries:
                 quotes = chain_iv.carried_onto(
                     proxy_rows, chain_iv.CarryCurve.of(expiries, spot)
@@ -458,6 +474,109 @@ def read_store(fn, *args):
         ) from exc
 
 
+def market_expiries(
+    ticker: str, snap: date
+) -> Tuple[list, Optional["chain_iv.ProxyExtension"]]:
+    """A ticker's accepted expiries of options.chain_iv_expiries on `snap`:
+    its market forwards and discounts. A fund with a European index proxy
+    (D2: SPY on ^SPX) is continued past its last listed expiry on the
+    index's forwards less the fund's fee (chain_iv.extended_by_proxy,
+    #684), so its curve reaches the index's last expiry; the extension is
+    returned with them, None when there is none."""
+    expiries = read_store(db.options_chain_iv_expiries, ticker, snap)
+    proxy = chain_iv.EUROPEAN_PROXY.get(ticker)
+    if not expiries or proxy is None:
+        return expiries, None
+    proxy_expiries = read_store(db.options_chain_iv_expiries, proxy, snap)
+    return chain_iv.extended_by_proxy(
+        expiries, proxy_expiries or [], proxy, chain_iv.EXPENSE_RATIO.get(ticker, 0.0)
+    )
+
+
+def extension_warning(
+    ticker: str, snap: date, ext: "chain_iv.ProxyExtension"
+) -> Dict[str, str]:
+    """The response's note that a fund's forward curve runs past its last
+    listed expiry on its index's (market_expiries)."""
+    listed = ", ".join(f"{t:.2f}y" for t in ext.ttms)
+    basis = f"{ext.basis * 1e4:+.0f} bp" if ext.basis == ext.basis else "not measured"
+    return {
+        "code": "forward_extended_by_proxy",
+        "severity": "info",
+        "message": (
+            f"{ticker}'s listed options end at {ext.anchor:.2f}y on "
+            f"{snap.isoformat()}. Past it, its forward curve follows "
+            f"{ext.proxy}'s parity forwards ({listed}), less {ticker}'s "
+            f"{ext.expense_ratio:.4%} a year expense ratio, from {ticker}'s "
+            f"own forward at {ext.anchor:.2f}y (ln F/S {basis} from "
+            f"{ext.proxy}'s there), and {ext.proxy}'s discounts."
+        ),
+    }
+
+
+def _days(years: float) -> str:
+    """A time in days, to a tenth: "3 days", "1 day", "541.7 days"."""
+    n = f"{years * 365.0:.1f}".removesuffix(".0")
+    return f"{n} day" if n == "1" else f"{n} days"
+
+
+def carry_numbers(carry: "chain_iv.MarketCarry") -> str:
+    """The flat carry, rate and dividend yield at the horizon, as the
+    `market_carry` note gives them. The rate is the market's zero rate over
+    the days its discount counts (#853); where those are not the calendar
+    days, the note says so, since rate - carry is then not the yield."""
+    head = f"carry {carry.carry:.4%}, "
+    tail = f"dividend yield of {carry.dividend:.4%}."
+    if carry.counts_calendar_time:
+        return f"{head}rate {carry.rate:.4%}, so a {tail}"
+    counted = (
+        f"The market's discount counts {_days(carry.interest)} of interest, from "
+        "the premium's payment to the exercise's, over "
+        f"{_days(carry.horizon)} to the horizon"
+    )
+    if carry.typed:
+        return (
+            f"{head}typed rate {carry.rate:.4%}, so a pricing yield of "
+            f"{carry.dividend:.4%}, which is not the market's dividend yield. "
+            f"{counted}: the carry and the pricing yield hold that interest, per "
+            "year to the horizon."
+        )
+    if carry.zero_rate is None:
+        return (
+            f"{head}no rate (the market's discount counts no interest to this "
+            "horizon: the premium and the exercise are paid on the same day), "
+            f"{tail}"
+        )
+    return (
+        f"{head}rate {carry.zero_rate:.4%}, {tail} {counted}: the rate is per "
+        "year of the former, the carry and the yield per year of the latter."
+    )
+
+
+def rate_override_message(carry: "chain_iv.MarketCarry") -> str:
+    """The `rate_override` warning: the typed rate against the market's zero
+    rate (#853). The typed rate discounts over the calendar time to each
+    date, which the text says where the market's discount counts other days."""
+    if carry.zero_rate is None:
+        what = (
+            "discount, which counts no interest to this horizon (the premium and "
+            "the exercise are paid on the same day)"
+        )
+    elif carry.counts_calendar_time:
+        what = f"{carry.zero_rate:.4%} for discounting"
+    else:
+        what = (
+            f"{carry.zero_rate:.4%} for discounting, over {_days(carry.horizon)} "
+            f"where the market's discount counts {_days(carry.interest)} of "
+            "interest, so the price differs even at the same rate"
+        )
+    return (
+        f"The typed rate {carry.rate:.4%} replaces the market's {what}; the "
+        "forward stays the market's. Leave the rate empty to price on the "
+        "market's discount."
+    )
+
+
 #: The horizon a market is fitted to when the caller names none (a display,
 #: not a product): one year.
 DEFAULT_HORIZON_YEARS = 1.0
@@ -530,9 +649,10 @@ def _local_vol_market(
 
     carry = None
     curve = None
+    extension = None
     typed_rate = rate
     if data == "chain_iv":
-        expiries = read_store(db.options_chain_iv_expiries, ticker, snap)
+        expiries, extension = market_expiries(ticker, snap)
         if not expiries:
             raise MarketDataUnavailable(
                 f"no accepted expiry for '{ticker}' on {snap.isoformat()} in "
@@ -545,11 +665,14 @@ def _local_vol_market(
             years = float(horizon)
         else:
             years = DEFAULT_HORIZON_YEARS
-        carry = chain_iv.MarketCarry.at(expiries, spot, max(years, 1.0 / 365.0), rate)
         # The projected discrete dividends the forwards were built with:
         # jumps of the forward at their ex-dates (WP 33 §4.6).
         dividends = read_store(db.options_chain_iv_dividends, ticker, snap) or []
         curve = chain_iv.MarketCurve.of(expiries, spot, typed_rate, dividends)
+        # The flat carry is the curve's forward at the horizon (#709).
+        carry = chain_iv.MarketCarry.at(
+            expiries, spot, max(years, 1.0 / 365.0), rate, curve
+        )
         rate, dividend = carry.rate, carry.dividend
         div_row = None
     else:
@@ -674,9 +797,7 @@ def _local_vol_market(
                     "simulation on one underlying reads every date's own forward "
                     "and discount, and a closed form the curve's at its expiry. "
                     f"Several underlyings and Hull-White take the flat carry at "
-                    f"{carry.horizon:.2f}y: "
-                    f"carry {carry.carry:.4%}, rate {carry.rate:.4%}, so a "
-                    f"dividend yield of {carry.dividend:.4%}."
+                    f"{carry.horizon:.2f}y: {carry_numbers(carry)}"
                 ),
             }
         )
@@ -709,17 +830,14 @@ def _local_vol_market(
                     ),
                 }
             )
+        if extension is not None:
+            warnings.append(extension_warning(ticker, snap, extension))
         if carry.typed:
             warnings.append(
                 {
                     "code": "rate_override",
                     "severity": "warning",
-                    "message": (
-                        f"The typed rate {carry.rate:.4%} replaces the market's "
-                        f"{carry.market_rate:.4%} for discounting; the forward "
-                        "stays the market's. Leave the rate empty to price on the "
-                        "market's discount."
-                    ),
+                    "message": rate_override_message(carry),
                 }
             )
     if snap != valuation_date:
@@ -761,7 +879,8 @@ def _local_vol_market(
         rate=rate,
         k_min=float(result.get("k_min", K_MIN)),
         k_max=float(result.get("k_max", K_MAX)),
-        n_strikes=N_STRIKES,
+        quoted_k_min=float(result.get("quoted_k_min", K_MIN)),
+        n_strikes=len(result["K_grid"]),
         n_maturities=N_MATURITIES,
         surface_model=str(result.get("surface_model", "svi")),
         essvi_forward_smoothing=float(result.get("essvi_forward_smoothing", 0.1)),
@@ -771,6 +890,7 @@ def _local_vol_market(
         carry=carry,
         expiries=tuple(expiries) if carry is not None else (),
         curve=curve,
+        extension=extension,
     )
 
 

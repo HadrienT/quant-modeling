@@ -228,18 +228,21 @@ namespace quantModeling::test_support
                 for (const double t : times)
                 {
                     const double dt = t - prev;
-                    // 1 - mixture, term by term, so that it keeps its digits
-                    double one_minus = 0.0, pk = std::exp(-j.lambda * dt), mass = 0.0;
+                    // 1 - mixture, term by term, so that it keeps its digits:
+                    // sum_k p_k (1 - E_k), never 1 - sum_k p_k, whose rounding
+                    // (1e-16) over the transform's O(s) near s = 0 cost 1.5e-9
+                    // of a volatility strike at lambda dt = 0.5 (found by the
+                    // Merton engine of #506, checked at 40 digits)
+                    double one_minus = 0.0, pk = std::exp(-j.lambda * dt);
                     for (int k = 0; k < 40; ++k)
                     {
-                        mass += pk;
                         one_minus += pk * -std::expm1(gaussian_square_log_laplace(
                                               mu * dt + k * j.a, std::sqrt(sigma * sigma * dt + k * j.b * j.b), c));
                         pk *= j.lambda * dt / (k + 1);
                         if (j.lambda == 0.0 || pk < 1e-18)
                             break;
                     }
-                    total += std::log1p(-(one_minus + (1.0 - mass)));
+                    total += std::log1p(-one_minus);
                     prev = t;
                 }
                 return total;

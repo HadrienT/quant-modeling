@@ -2,6 +2,7 @@
 #define QM_RISK_CAPITAL_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/risk/capital_path.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/regulatory/ba_cva.hpp"
@@ -31,11 +32,16 @@ namespace quantModeling
      * EAD(t) is computed path by path from the cube, with add-ons computed
      * once per date on the **aged** trades.
      *
-     * Approximations, all on the supervisory side: an option keeps the
-     * moneyness it has today in its supervisory delta, and once its last
-     * exercise date has passed it is carried as its underlying swap, as if
-     * exercised. The market-risk capital of the hedges and the leverage
-     * ratio are left out.
+     * The supervisory delta of an option (CRE52.40) takes the underlying
+     * price P of the date the add-on is computed at: when the caller gives
+     * the path of P (CapitalInputs::option_underlying, item B5 of
+     * blueprint/wp/23-xva.md §20), the add-on is computed path by path, with
+     * each path's P and the exercise date T still to run; past its last
+     * exercise date a European is carried as its underlying where it ended
+     * in the money and is gone where it did not. Without that path the
+     * option keeps today's moneyness and, past its last exercise date, is
+     * carried as its underlying swap, as if exercised. The market-risk
+     * capital of the hedges and the leverage ratio are left out.
      *
      * **The internal models method** (CRE53) is the other way to the
      * exposure at default: EAD = alpha × Effective EPE, read off the
@@ -97,6 +103,37 @@ namespace quantModeling
                                                   const std::vector<Real> &discount, Time from,
                                                   Real current_exposure);
 
+    /**
+     * @brief The path of an option's underlying price P (CRE52.40: spot,
+     *        forward...), for the supervisory delta at future moneyness
+     *        (#154 B5).
+     */
+    struct OptionUnderlyingPaths
+    {
+        /// P at (path p, date i), at `p * dates + i` like the cube; the
+        /// same quantity as OptionTerms::underlying_price (a forward swap
+        /// rate for a swaption, the spot or forward for an equity option).
+        std::vector<Real> values;
+        /// Read the exercise state of each path off its moneyness at the
+        /// last exercise date: true for a European, exercised exactly when
+        /// it ends in the money. False keeps carrying an expired option as
+        /// its underlying on every path, as for a Bermudan, which may have
+        /// been exercised before its last date.
+        bool exercise_by_moneyness = true;
+    };
+
+    /// The state of an option's underlying on one path, at one date.
+    struct OptionPathState
+    {
+        /// P at the date.
+        Real underlying = 0.0;
+        /// P at the option's last exercise date, or the last grid date
+        /// before it (today's P when there is none). Read only past it.
+        Real underlying_at_exercise = 0.0;
+        /// See OptionUnderlyingPaths::exercise_by_moneyness.
+        bool exercise_by_moneyness = true;
+    };
+
     struct CapitalInputs
     {
         ExposureMethod method = ExposureMethod::SaCcr;
@@ -107,6 +144,15 @@ namespace quantModeling
         /// margin; its NICA is the independent amount (the initial margin of
         /// a path is added to it).
         std::optional<sa_ccr::MarginAgreement> margin;
+        /**
+         * @brief Empty, or one entry per trade (same order as `trades`):
+         *        the path of the underlying price of an option, empty for a
+         *        linear trade or an option left at today's moneyness. When
+         *        any is given, the SA-CCR add-on of a future date is
+         *        computed on each path (#154 B5). Not read by the internal
+         *        models method.
+         */
+        std::vector<std::optional<OptionUnderlyingPaths>> option_underlying;
 
         /// One-year probability of default of the counterparty, before the
         /// floor of 0.05 % (CRE32.4).
@@ -133,6 +179,17 @@ namespace quantModeling
         Real cva_capital_today = 0.0;
         /// E[EAD(t)], under the t-forward measure like the exposure profiles.
         std::vector<Real> expected_ead;
+        /**
+         * @brief Monte-Carlo standard error of `expected_ead`, date by date
+         *        (item P1 of blueprint/wp/23-xva.md §20). Under SA-CCR the
+         *        EAD is a function of each path: the error of the mean of
+         *        D(t) EAD(t) over the paths, divided by P(0, t). Under the
+         *        internal models method it is a function of the whole
+         *        expected profile (the Effective EPE of the year ahead): by
+         *        batch means (error_batches()), like the Effective EPE's.
+         *        Conditional on any initial margin model.
+         */
+        std::vector<Real> expected_ead_error;
         /// E[D(t) K(t)], by charge and in total: what KVA integrates.
         std::vector<Real> discounted_default_capital;
         std::vector<Real> discounted_cva_capital;
@@ -149,6 +206,22 @@ namespace quantModeling
      *        underlying, in the direction the option gave.
      */
     std::optional<sa_ccr::Trade> aged_trade(const sa_ccr::Trade &trade, Time t);
+
+    /**
+     * @brief The same trade on one path (#154 B5): an option still to be
+     *        exercised takes the path's underlying price P in its
+     *        supervisory delta (CRE52.40), with T the time left to its last
+     *        exercise date (CRE52.42). Where P + λ <= 0 the delta is its
+     *        limit: a call is worth no effective notional (the trade is
+     *        dropped), a put is its underlying, short the risk factor when
+     *        bought. Past its last exercise date, under
+     *        OptionPathState::exercise_by_moneyness, the option is its
+     *        underlying where P ended in the money (above the strike for a
+     *        call, below for a put) and is gone otherwise. A linear trade
+     *        is aged_trade(trade, t).
+     */
+    std::optional<sa_ccr::Trade> aged_trade(const sa_ccr::Trade &trade, Time t,
+                                            const OptionPathState &state);
 
     /**
      * @brief The effective maturity of the netting set at t: the
@@ -183,6 +256,48 @@ namespace quantModeling
      */
     CapitalProfile projected_capital(const ExposurePaths &netting_set, const CapitalInputs &inputs,
                                      const InitialMargin *margin_received = nullptr);
+
+    // ── From a reduction, without the cube (#281 step 6) ─────────────────
+
+    /**
+     * @brief projected_capital() under the internal models method from the
+     *        expected exposures alone: the method reads nothing else.
+     *
+     * @param ee               EE(t_k), undiscounted, net of all collateral.
+     * @param batch_ee         the same profile on each of the
+     *        error_batches() batches of paths, for `expected_ead_error`.
+     * @param exposure_today   max(V - C - IM, 0) today.
+     * @throws InvalidInput as projected_capital().
+     */
+    CapitalProfile internal_model_capital(const std::vector<Time> &times, const std::vector<Real> &discount,
+                                          const std::vector<Real> &ee,
+                                          const std::vector<std::vector<Real>> &batch_ee, Real exposure_today,
+                                          const CapitalInputs &inputs);
+
+    /**
+     * @brief The SA-CCR projection as arrays a path is evaluated on
+     *        (risk/capital_path.hpp, capital_path_ead()): the same EAD as
+     *        projected_capital() on the paths of the same cube.
+     *
+     * @param inputs     `option_underlying` is not read.
+     * @param times      the reporting dates.
+     * @param on_path    one entry per trade: the option's index among those
+     *        whose P the path gives, or -1 for a trade that is the same on
+     *        every path. As OptionUnderlyingPaths::exercise_by_moneyness, a
+     *        path's option is exercised where it ends in the money.
+     * @param exercise_date per trade read on the path: the index of the last
+     *        reporting date on or before its last exercise date, where P
+     *        decides the exercise (-1: today's price does). Filled.
+     * @throws InvalidInput as projected_capital(), and on a path-dependent
+     *         trade that is not an interest rate option.
+     */
+    CapitalPathTable sa_ccr_path_table(const CapitalInputs &inputs, const std::vector<Time> &times,
+                                       const std::vector<int> &on_path, std::vector<int> &exercise_date);
+
+    /// Today's EAD and capital, on V - C before initial margin and the margin
+    /// held: fills the three `_today` fields. SA-CCR only.
+    void sa_ccr_capital_today(CapitalProfile &profile, const CapitalInputs &inputs, Real value_minus_collateral,
+                              Real margin_held);
 
 } // namespace quantModeling
 

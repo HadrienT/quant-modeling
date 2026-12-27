@@ -21,7 +21,10 @@
  * the bridge then consumes its coordinates by order of importance -- every
  * factor's W(T) first -- and hands back the model's increments in time
  * order. Same integers as the CPU, same arithmetic: the GPU's gaussians are
- * the CPU's up to the last ulps of the bridge's multiply-adds.
+ * the CPU's up to the last ulps of the bridge's multiply-adds. Coordinates
+ * past the Joe-Kuo table's 21 201 are SobolSequence's padding (issue #707),
+ * Philox uniforms of (replicate key, point, coordinate): the bridge reads
+ * them last, for the finest midpoints of the path.
  *
  * The bisection bridge needs the whole point before it writes the first
  * increment: `dim` doubles per path. On the device they live in per-thread
@@ -35,8 +38,11 @@ namespace quantModeling::mc
 
     struct SobolBridgeView
     {
-        const uint32_t *V = nullptr;     ///< dim x 32 direction integers, dimension-major
+        const uint32_t *V = nullptr;     ///< min(dim, 21 201) x 32 direction integers, dimension-major
         const uint32_t *shift = nullptr; ///< replicates x dim digital shifts (Owen: the seeds)
+        /// replicates padding keys (sobol_pad_key): the coordinates beyond
+        /// the Joe-Kuo table's 21 201 (issue #707); read only then.
+        const uint64_t *pad_key = nullptr;
         int dim = 0;
         bool owen = false;        ///< Owen's scrambling instead of the digital shift
         bool owen_nested = false; ///< with owen: a coin per node (owen_scramble_nested)
@@ -64,6 +70,10 @@ namespace quantModeling::mc
         const uint32_t *sh = v.shift + rep * static_cast<uint64_t>(v.dim);
         auto coord = [&](int j)
         {
+            // Owen's padding (issue #707): past the table, a Philox uniform
+            // of (replicate, point, coordinate), as SobolSequence draws it.
+            if (j >= sobol_detail::kMaxDimension)
+                return inverse_normal_cdf(sobol_pad_uniform(v.pad_key[rep], p, static_cast<uint32_t>(j)));
             const uint32_t bits = sobol_randomise(sobol_point_bits_aligned(v.V + 32L * j, p), sh[j], v.owen, v.owen_nested);
             return inverse_normal_cdf(sobol_to_uniform(bits, 0u));
         };
@@ -135,6 +145,7 @@ namespace quantModeling::mc
     struct SobolTables
     {
         std::vector<uint32_t> V, shift;
+        std::vector<uint64_t> pad_key; ///< one per replicate (see SobolBridgeView)
         std::vector<int> bridge_index, left_index, right_index;
         std::vector<double> left_weight, right_weight, std_dev, inv_sqrt_dt;
         std::vector<double> pca; ///< the principal components; empty for the bridge
@@ -152,6 +163,7 @@ namespace quantModeling::mc
             SobolBridgeView v;
             v.V = V.data();
             v.shift = shift.data();
+            v.pad_key = pad_key.data();
             v.dim = dim;
             v.owen = owen;
             v.owen_nested = owen_nested;

@@ -63,8 +63,61 @@ export async function* streamScriptingChat(
 		signal,
 		parseAs: "stream",
 	});
-	if (!data) return;
-	const reader = (data as ReadableStream<Uint8Array>).getReader();
+	if (data)
+		yield* readEvents<AssistantEvent>(data as ReadableStream<Uint8Array>);
+}
+
+export type StrategyChatRequest = components["schemas"]["StrategyChatRequest"];
+
+/** A located error of the strategy engine (`validate_strategy`). */
+export type StrategyScriptError = {
+	line: number;
+	column: number;
+	message: string;
+};
+
+/** One `data:` payload of the strategy assistant's stream (issue 622; the
+ * shape is api/app/assistant/strategy/schemas.py, StrategyChatEvent). */
+export type StrategyEvent =
+	| { type: "quota"; remaining: number }
+	| { type: "delta"; text: string }
+	/** The draft was rejected by the engine; a new one follows. */
+	| { type: "retry"; attempt: number; errors: StrategyScriptError[] }
+	/** The sentence leaves a choice open: nothing was defaulted. */
+	| { type: "question"; question: string; options: string[] }
+	| {
+			type: "script";
+			script: string;
+			valid: boolean;
+			errors: StrategyScriptError[];
+			/** Written by the engine (describe_strategy), never by the model. */
+			read_back: string | null;
+			fingerprint: string | null;
+			warm_up: string | null;
+			universe: "sp500_members" | "all" | null;
+	  }
+	| { type: "error"; message: string }
+	| { type: "done" };
+
+/** One turn of the strategy assistant of the backtest page. */
+export async function* streamStrategyChat(
+	body: StrategyChatRequest,
+	signal: AbortSignal,
+): AsyncGenerator<StrategyEvent> {
+	const { data } = await api.POST("/api/assistant/strategy/chat", {
+		body,
+		signal,
+		parseAs: "stream",
+	});
+	if (data)
+		yield* readEvents<StrategyEvent>(data as ReadableStream<Uint8Array>);
+}
+
+/** The `data:` payloads of a Server-Sent Events body. */
+async function* readEvents<T>(
+	stream: ReadableStream<Uint8Array>,
+): AsyncGenerator<T> {
+	const reader = stream.getReader();
 	const decoder = new TextDecoder("utf-8");
 	let buffer = "";
 	try {
@@ -78,7 +131,7 @@ export async function* streamScriptingChat(
 				const block = buffer.slice(0, cut);
 				buffer = buffer.slice(cut + 2);
 				const line = block.split("\n").find((l) => l.startsWith("data:"));
-				if (line) yield JSON.parse(line.slice(5).trim()) as AssistantEvent;
+				if (line) yield JSON.parse(line.slice(5).trim()) as T;
 			}
 		}
 	} finally {

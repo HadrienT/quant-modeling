@@ -3,22 +3,13 @@ import { Field } from "@/shared/ui";
 /** No greeks, the adjoint's first order, or that plus gamma, vanna, volga. */
 export type GreeksChoice = "none" | "first" | "second";
 
-/**
- * Greeks and fuzzy logic for a script. The greeks come from one adjoint run
- * on the price's own paths; the second order from that adjoint bumped (on
- * the GPU); smoothed comparisons (and their default width) are what gives a
- * digital or a barrier greeks at all.
- */
-export function FuzzyFields(props: {
+/** The adjoint's greeks: first order, then second on top. */
+function GreeksSwitches(props: {
 	greeks: GreeksChoice;
 	onGreeks: (v: GreeksChoice) => void;
-	fuzzy: boolean;
-	onFuzzy: (v: boolean) => void;
-	eps: string;
-	onEps: (v: string) => void;
 }) {
 	return (
-		<div className="flex flex-wrap items-center gap-4">
+		<>
 			<label
 				className="flex items-center gap-2 text-sm"
 				title="Every model parameter's sensitivity from one adjoint Monte-Carlo run, at about 3 to 5 times the cost of the price alone."
@@ -44,6 +35,29 @@ export function FuzzyFields(props: {
 				/>
 				+ second order (gamma, vanna, volga)
 			</label>
+		</>
+	);
+}
+
+/**
+ * Greeks and fuzzy logic for a script. The greeks come from one adjoint run
+ * on the price's own paths; the second order from that adjoint bumped (on
+ * the GPU); smoothed comparisons (and their default width) are what gives a
+ * digital or a barrier greeks at all.
+ */
+export function FuzzyFields(props: {
+	/** The model has an adjoint; without one the greeks switches are absent. */
+	adjoint?: boolean;
+	greeks: GreeksChoice;
+	onGreeks: (v: GreeksChoice) => void;
+	fuzzy: boolean;
+	onFuzzy: (v: boolean) => void;
+	eps: string;
+	onEps: (v: string) => void;
+}) {
+	return (
+		<div className="flex flex-wrap items-center gap-4">
+			{props.adjoint !== false && <GreeksSwitches {...props} />}
 			<label className="flex items-center gap-2 text-sm">
 				<input
 					type="checkbox"

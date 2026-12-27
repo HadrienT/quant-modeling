@@ -18,6 +18,9 @@ option(QM_ENABLE_CUDA "Build the CUDA Monte-Carlo backend (blueprint/wp/19-gpu.m
 # executable, after every change. Without mold nothing changes -- the CI and
 # the production image keep GNU ld. QM_USE_MOLD=OFF forces GNU ld.
 option(QM_USE_MOLD "Link with mold when it is installed" ON)
+# CI turns it on (#541): a warning in the project's own C++ fails the build.
+# Third-party headers come in as system includes, so they cannot trip it.
+option(QM_WARNINGS_AS_ERRORS "Treat compiler warnings in the project's C++ as errors" OFF)
 if(QM_USE_MOLD AND NOT DEFINED CMAKE_LINKER_TYPE)
   find_program(QM_MOLD_PROGRAM mold)
   if(QM_MOLD_PROGRAM)
@@ -42,10 +45,12 @@ set_target_properties(quantModeling PROPERTIES
 target_sources(quantModeling
     PRIVATE
         src/aad/tape.cpp
+        src/gpu/kernel_log.cpp
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
-        src/utils/sobol_directions.cpp
+        src/utils/lets_be_rational.cpp
+        src/utils/data/sobol_directions.cpp
         src/utils/brownian_pca.cpp
         src/core/date.cpp
         src/core/period.cpp
@@ -65,14 +70,18 @@ target_sources(quantModeling
         src/market/schedule.cpp
         src/engines/base.cpp
         src/engines/analytic/barrier.cpp
+        src/engines/analytic/discrete_barrier.cpp
         src/engines/analytic/black_scholes.cpp
+        src/engines/analytic/american_alo.cpp
         src/engines/analytic/asian.cpp
         src/engines/analytic/curve_closed_forms.cpp
         src/engines/analytic/future.cpp
+        src/engines/analytic/bond_yield.cpp
         src/engines/analytic/bonds.cpp
         src/engines/mc/black_scholes.cpp
         src/engines/tree/binomial.cpp
         src/engines/tree/trinomial.cpp
+        src/engines/pde/core/adjoint.cpp
         src/engines/pde/core/events.cpp
         src/engines/pde/core/grid.cpp
         src/engines/pde/core/lcp.cpp
@@ -83,6 +92,7 @@ target_sources(quantModeling
         src/engines/pde/pde_solver_1d.cpp
         src/engines/pde/pde_solver_2d.cpp
         src/engines/pde/pde_engine_1d.cpp
+        src/engines/pde/asian_vecer.cpp
         src/engines/pde/pde_forward_1d.cpp
         src/engines/pde/pde_pricing.cpp
         src/market/discount_curve.cpp
@@ -91,14 +101,23 @@ target_sources(quantModeling
         src/market/credit_curve.cpp
         src/market/credit_bootstrap.cpp
         src/engines/analytic/cds.cpp
+        src/instruments/credit/standard_cds.cpp
         src/instruments/rates/swap.cpp
         src/market/multi_curve_bootstrap.cpp
         src/engines/analytic/swap.cpp
         src/models/rates/hull_white_curve.cpp
+        src/models/rates/cheyette.cpp
+        src/models/rates/cheyette_sim_model.cpp
+        src/models/rates/cheyette_sv.cpp
+        src/models/rates/cheyette_sv_sim_model.cpp
+        src/engines/analytic/cheyette_sv_swaption.cpp
+        src/market/cheyette_sv_calibration.cpp
+        src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
         src/models/credit/merton_structural.cpp
+        src/models/commodity/schwartz_smith.cpp
         src/risk/exposure_metrics.cpp
         src/risk/xva.cpp
         src/risk/exposure_paths.cpp
@@ -107,6 +126,8 @@ target_sources(quantModeling
         src/risk/capital.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
+        src/risk/simm_parameters.cpp
+        src/risk/simm_portfolio.cpp
         src/risk/xva_report.cpp
         src/market/historical_rate_dynamics.cpp
         src/engines/xva/hull_white_future_value.cpp
@@ -117,10 +138,17 @@ target_sources(quantModeling
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
         src/engines/xva/exposure_engine.cpp
+        src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
+        src/risk/regulatory/frtb_drc.cpp
+        src/risk/regulatory/frtb_rrao.cpp
+        src/risk/regulatory/frtb_sbm.cpp
+        src/risk/regulatory/frtb_sbm_rules.cpp
+        src/risk/regulatory/frtb_sensitivities.cpp
+        src/risk/trade_risks.cpp
         src/risk/regulatory/sa_ccr.cpp
         src/risk/regulatory/irb.cpp
         src/risk/regulatory/ba_cva.cpp
@@ -135,7 +163,9 @@ target_sources(quantModeling
         src/market/dupire_from_svi.cpp
         src/market/vol_surface_pipeline.cpp
         src/market/sabr_calibration.cpp
+        src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
+        src/market/smile_factors.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
@@ -143,14 +173,8 @@ target_sources(quantModeling
         src/instruments/equity/vanilla.cpp
         src/instruments/equity/asian.cpp
         src/instruments/equity/barrier.cpp
-        src/instruments/equity/basket.cpp
-        src/instruments/equity/lookback.cpp
         src/instruments/equity/future.cpp
-        src/instruments/equity/autocall.cpp
-        src/instruments/equity/mountain.cpp
         src/instruments/equity/variance_swap.cpp
-        src/instruments/equity/dispersion.cpp
-        src/instruments/equity/rainbow.cpp
         src/instruments/fx/forward.cpp
         src/instruments/fx/option.cpp
         src/instruments/commodity/forward.cpp
@@ -159,15 +183,20 @@ target_sources(quantModeling
         src/instruments/rates/fixed_rate_bond.cpp
         src/models/equity/sabr.cpp
         src/models/equity/sabr_pde.cpp
+        src/models/equity/sabr_pde_2d.cpp
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
+        src/engines/analytic/heston_hull_white_h1.cpp
+        src/engines/analytic/heston_hull_white_exact.cpp
         src/engines/mc/heston_qe.cpp
         src/engines/mc/rough_bergomi_hybrid.cpp
         src/engines/mc/rough_bergomi_surface.cpp
         src/market/rough_bergomi_calibration.cpp
         src/engines/mc/path_simulation.cpp
         src/engines/mc/path_distribution.cpp
+        src/engines/mc/sabr_path_distribution.cpp
         src/engines/mc/script_engine.cpp
+        src/engines/mc/variance_risks_crn.cpp
         src/models/rates/flat_rate.cpp
         src/models/rates/vasicek.cpp
         src/models/rates/gaussian_bond_option.cpp
@@ -180,16 +209,13 @@ target_sources(quantModeling
         src/engines/analytic/variance_swap.cpp
         src/engines/analytic/fx.cpp
         src/engines/analytic/commodity.cpp
+        src/engines/analytic/schwartz_smith.cpp
         src/pricers/registry.cpp
         src/pricers/script_route.cpp
-        src/pricers/script_builders.cpp
+        src/pricers/book_valuation.cpp
+        src/pricers/pnl_explain.cpp
         src/pricers/adapters/equity_barrier.cpp
-        src/pricers/adapters/equity_vanilla_lv.cpp
         src/pricers/adapters/equity_pde_lv.cpp
-        src/pricers/adapters/equity_asian_lookback_script.cpp
-        src/pricers/adapters/equity_multi_asset_script.cpp
-        src/pricers/adapters/equity_realised_variance_script.cpp
-        src/pricers/adapters/rates_short_rate_script.cpp
         src/pricers/adapters/equity_vanilla.cpp
         src/pricers/adapters/equity_quanto.cpp
         src/pricers/adapters/equity_vanilla_american.cpp
@@ -198,9 +224,12 @@ target_sources(quantModeling
         src/pricers/adapters/bonds.cpp
         src/pricers/adapters/rates_short_rate.cpp
         src/pricers/adapters/equity_vol_swap.cpp
+        src/pricers/adapters/forward_sabr.cpp
         src/pricers/adapters/fx.cpp
         src/pricers/adapters/commodity.cpp
+        src/pricers/adapters/commodity_schwartz_smith.cpp
         src/engines/analytic/digital.cpp
+        src/engines/analytic/multi_asset.cpp
         src/instruments/equity/digital.cpp
         src/pricers/adapters/equity_digital.cpp
         src/utils/thread_pool.cpp
@@ -230,6 +259,7 @@ if(QM_ENABLE_CUDA)
           src/gpu/vanilla_bs.cu
           src/gpu/rng.cu
           src/gpu/paths.cu
+          src/gpu/sabr.cu
           src/gpu/script.cu
           src/gpu/exposure.cu
           src/gpu/slv_calibration.cu
@@ -314,8 +344,16 @@ target_compile_options(quantModeling PRIVATE
 )
 
 if(QM_NATIVE_ARCH)
+  # -ffp-contract=off (#741): the host's FMA would let the compiler fuse
+  # a * b + c wherever it sees one, and differently in each inlining
+  # context, so the IR, whose operations round one by one, would stop
+  # giving the bytecode's and the hand-written paths' bits (11 ScriptIr*
+  # tests failed: mc::last_step_black's d1 = log(F/K)/sd + 0.5 sd, the
+  # local-vol grid's Hermite weights, the model steps). Without contraction
+  # every operation rounds as on the baseline ISA, so this build computes
+  # the production's numbers (blueprint/wp/26-performance.md, section #741).
   target_compile_options(quantModeling PUBLIC
-    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-march=native>
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-march=native -ffp-contract=off>
   )
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
   # The baseline ISA, said rather than left to the compiler's default: some
@@ -341,21 +379,89 @@ if(QM_BUILD_CLI)
   # adjoint differentiation, against one valuation.
   add_executable(qm_xva_aad_bench benchmarks/xva_aad_cost.cpp)
   target_link_libraries(qm_xva_aad_bench PRIVATE quantModeling)
+  # Item G9 of blueprint/wp/23-xva.md §20 (#154): the flows of the margin
+  # period by a loop over the period against prefix sums.
+  add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
+  target_link_libraries(qm_mpor_flows_bench PRIVATE quantModeling)
+  # Issue #311: the bias / noise trade-off of the Heston variance-parameter
+  # risks by central differences with common random numbers, below Feller.
+  add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
+  target_link_libraries(qm_heston_crn_bumps PRIVATE quantModeling)
   # Issue #317: Heston's discretisation bias, Euler against QE, against COS.
   add_executable(qm_heston_qe_bias benchmarks/heston_qe_bias.cpp)
   target_link_libraries(qm_heston_qe_bias PRIVATE quantModeling)
+  # Issue #664: Grzelak-Oosterlee's H1-HW and H2-HW against the Monte-Carlo
+  # Heston-Hull-White, and what each costs a calibration.
+  add_executable(qm_heston_hull_white_h2 benchmarks/heston_hull_white_h2.cpp)
+  target_link_libraries(qm_heston_hull_white_h2 PRIVATE quantModeling)
+  # Issue #722: the Heston-Hull-White step's weak order by coupled levels,
+  # Rao-Blackwellised given the variance's draws.
+  add_executable(qm_heston_hull_white_order benchmarks/heston_hull_white_order.cpp)
+  target_link_libraries(qm_heston_hull_white_order PRIVATE quantModeling)
+  # Issue #494: the scripted Monte Carlo's RQMC standard error over many
+  # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
+  add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)
+  target_link_libraries(qm_rqmc_se_study PRIVATE quantModeling)
   # Issue #432: the calibrated SLV's repricing of its own surface, split
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
   target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
+  # Issue #681: the PDE leverage read by the forward density, the backward
+  # 2D PDE and the Monte Carlo, against Black-Scholes or local vol.
+  add_executable(qm_slv_pde_vs_mc benchmarks/slv_pde_vs_mc.cpp)
+  target_link_libraries(qm_slv_pde_vs_mc PRIVATE quantModeling)
   # Issue #432 lot 5: SLV calibrated to a Heston surface prices exotics as
   # Heston does (leverage 1 in theory).
   add_executable(qm_slv_heston_exotics benchmarks/slv_heston_exotics.cpp)
   target_link_libraries(qm_slv_heston_exotics PRIVATE quantModeling)
+  # Issue #380 item 2: the knock-ins' European part in closed form against
+  # the discretised model's Monte Carlo (BS, local vol, Heston, SLV).
+  add_executable(qm_knock_in_european_part benchmarks/knock_in_european_part.cpp)
+  target_link_libraries(qm_knock_in_european_part PRIVATE quantModeling)
+  add_executable(qm_knock_in_equal_time benchmarks/knock_in_equal_time.cpp)
+  target_link_libraries(qm_knock_in_equal_time PRIVATE quantModeling)
   # Issue #363: the multilevel corrections' variance decay, hard payoffs
   # against the conditional primitives (Giles & Szpruch 2012, §3.2-3.5).
   add_executable(qm_mlmc_conditional_bench benchmarks/mlmc_conditional.cpp)
   target_link_libraries(qm_mlmc_conditional_bench PRIVATE quantModeling)
+  # Issue #374 lead 1: numerical smoothing (Bayer, Ben Hammouda & Tempone)
+  # against the hard payoff and the conditioned knock-outs, a study (WP 26).
+  add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
+  target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
+  # Issue #748: the library's numerically smoothed levels against the
+  # conditioned writings on the same draws (variances, beta, cost).
+  add_executable(qm_mlmc_numerical_smoothing_bench benchmarks/mlmc_numerical_smoothing.cpp)
+  target_link_libraries(qm_mlmc_numerical_smoothing_bench PRIVATE quantModeling)
+  # Issue #747: the analytic preintegration of digitals and daily knock-outs
+  # against today's writings (bias, delta's variance, price, time a path).
+  add_executable(qm_preintegration_bench benchmarks/preintegration.cpp)
+  target_link_libraries(qm_preintegration_bench PRIVATE quantModeling)
+  # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
+  # correction (Lakshtanov 2026) against the smoothing widths, CPU.
+  add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
+  target_link_libraries(qm_boundary_correction_bench PRIVATE quantModeling)
+  # Issue #892: what the smoothing widths cost the page's delta and gamma under
+  # Heston and SLV on a frozen market, CPU.
+  add_executable(qm_smoothing_width_sv_bench benchmarks/smoothing_width_sv.cpp)
+  target_link_libraries(qm_smoothing_width_sv_bench PRIVATE quantModeling)
+  # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
+  # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
+  add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
+  target_link_libraries(qm_lsm_dual_bench PRIVATE quantModeling)
+  target_include_directories(qm_lsm_dual_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #692: the LSM pilot's time and heap allocations, compiled and on
+  # the tree evaluator, and the library's early-exercise prices to the bit.
+  add_executable(qm_lsm_pilot_bench benchmarks/lsm_pilot.cpp)
+  target_link_libraries(qm_lsm_pilot_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_lsm_pilot_bench PRIVATE QM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  # Issue #691: the American put's rule under Heston with and without vol()
+  # among its regressors, against the 2D PDE.
+  add_executable(qm_lsm_vol_bench benchmarks/lsm_stochastic_vol.cpp)
+  target_link_libraries(qm_lsm_vol_bench PRIVATE quantModeling)
+  # Issue #686: a daily Bermudan's time error against the floor of steps
+  # after each exercise date.
+  add_executable(qm_pde_exercise_floor benchmarks/pde_exercise_floor.cpp)
+  target_link_libraries(qm_pde_exercise_floor PRIVATE quantModeling)
   # WP 26 lot P0: hand-written reference paths, the ceiling of the script
   # engine's CPU rows in benchmarks/perf_matrix.py.
   add_executable(qm_reference_bench benchmarks/reference/reference_cpu.cpp)
@@ -366,6 +472,12 @@ if(QM_BUILD_CLI)
   add_executable(qm_script_ir_adjoint_bench benchmarks/script_ir_adjoint_bench.cpp)
   target_link_libraries(qm_script_ir_adjoint_bench PRIVATE quantModeling)
   target_compile_definitions(qm_script_ir_adjoint_bench PRIVATE
+    QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
+  # Issue #615: the page's multi-asset default under 'auto' (local vol on
+  # three Dupire surfaces, the CPU tape's adjoint), on the production's cores.
+  add_executable(qm_multi_asset_lv_bench benchmarks/multi_asset_local_vol_bench.cpp)
+  target_link_libraries(qm_multi_asset_lv_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_multi_asset_lv_bench PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
   add_executable(qm_script_cpu_bench benchmarks/script_cpu_bench.cpp)
   target_link_libraries(qm_script_cpu_bench PRIVATE quantModeling)
@@ -385,6 +497,16 @@ if(QM_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
   find_package(yaml-cpp CONFIG REQUIRED)
 
+  # Issue #505: the QE step's bias on Europeans and on realised variance, by
+  # Monte Carlo and by a deterministic recursion (WP 34 § #505 batch 16;
+  # here, beside the tests, for the template's dates).
+  add_executable(qm_heston_qe_505_b16 benchmarks/heston_qe_505_b16.cpp)
+  target_include_directories(qm_heston_qe_505_b16 PRIVATE tests/support)
+  target_compile_definitions(qm_heston_qe_505_b16 PRIVATE
+    QM_LIBRARY_CASES_DIR="${PROJECT_SOURCE_DIR}/tests/library_cases"
+    QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library")
+  target_link_libraries(qm_heston_qe_505_b16 PRIVATE quantModeling yaml-cpp::yaml-cpp)
+
   add_executable(quantModeling_tests
     tests/testAADNumber.cpp
     tests/testAADTape.cpp
@@ -394,8 +516,13 @@ if(QM_BUILD_TESTS)
     tests/testAADSecondOrder.cpp
     tests/testMultiAssetBSSimModel.cpp
     tests/testMultiAssetLocalVolSimModel.cpp
+    tests/testMultiAssetLocalVolIr.cpp
+    tests/testLocalVolStepAad.cpp
     tests/testLocalVolSimModel.cpp
     tests/testMlmc.cpp
+    tests/testNumericalSmoothing.cpp
+    tests/testLibrarySmoothingWidth.cpp
+    tests/testPreintegration.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -403,6 +530,7 @@ if(QM_BUILD_TESTS)
     tests/testVasicekSimModel.cpp
     tests/testSLVSimModel.cpp
     tests/testSLVHestonExotics.cpp
+    tests/testVarianceRisksCrn.cpp
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
@@ -428,23 +556,33 @@ if(QM_BUILD_TESTS)
     tests/testScriptFuzzy.cpp
     tests/testScriptParity.cpp
     tests/testScriptForward.cpp
+    tests/testScriptVol.cpp
     tests/testScriptSeasoned.cpp
     tests/testSimulationEngine.cpp
     tests/testBSAna.cpp
+    tests/testZeroVolLimits.cpp
+    tests/testBarrierSmallVol.cpp
     tests/testLiteratureCorpus.cpp
     tests/testModelFreeIdentities.cpp
     tests/testAmericanOracle.cpp
+    tests/testLsmDual.cpp
+    tests/testAmericanAlo.cpp
     tests/testBarrierLookbackLiterature.cpp
     tests/testAsianLiterature.cpp
     tests/testHestonLiterature.cpp
     tests/testJumpLiterature.cpp
     tests/testLocalVolLiterature.cpp
     tests/testSABRLiterature.cpp
+    tests/testForwardOptionSABR.cpp
     tests/testMultiAssetLiterature.cpp
+    tests/testMinMaxLowVol.cpp
     tests/testVolDerivativesLiterature.cpp
+    tests/testSeasonedVarianceSwap.cpp
     tests/testRatesLiterature.cpp
     tests/testSpecialFunctions.cpp
     tests/testFxCommodityLiterature.cpp
+    tests/testFxConventions.cpp
+    tests/testSchwartzSmith.cpp
     tests/testCreditLiterature.cpp
     tests/testXvaLiterature.cpp
     tests/testQuanto.cpp
@@ -459,12 +597,20 @@ if(QM_BUILD_TESTS)
     tests/testDigital.cpp
     tests/testBarrier.cpp
     tests/testBinomial.cpp
+    tests/testTreeGreeks.cpp
     tests/testTrinomial.cpp
     tests/testPDE.cpp
+    tests/testPDEAdjoint.cpp
+    tests/testPDEAdjoint2D.cpp
     tests/testPDEBarrier.cpp
+    tests/testPDECashDividend.cpp
+    tests/testBookValuation.cpp
+    tests/testPnlExplain.cpp
+    tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
     tests/testSLVPDE.cpp
+    tests/testSLVStepLeverage.cpp
     tests/testDiscountCurve.cpp
     tests/testForwardCurve.cpp
     tests/testForwardCurveModels.cpp
@@ -472,8 +618,10 @@ if(QM_BUILD_TESTS)
     tests/testCurveBootstrap.cpp
     tests/testCredit.cpp
     tests/testMertonStructural.cpp
+    tests/testBlackCoxStructural.cpp
     tests/testExposureMetrics.cpp
     tests/testXvaIntegrals.cpp
+    tests/testExposureDates.cpp
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
@@ -484,20 +632,36 @@ if(QM_BUILD_TESTS)
     tests/testCollateral.cpp
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
+    tests/testCapitalFutureDelta.cpp
+    tests/testCapitalUnderlyingPaths.cpp
+    tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
+    tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp
+    tests/testSaCvaFxEquity.cpp
     tests/testXvaReport.cpp
     tests/testHistoricalMeasure.cpp
+    tests/testFrtbSbm.cpp
+    tests/testFrtbDefaultRisk.cpp
+    tests/testTradeRisks.cpp
     tests/testSaCcr.cpp
     tests/testRegulatoryCapital.cpp
     tests/testRates.cpp
     tests/testLsm.cpp
+    tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
+    tests/testCheyette.cpp
+    tests/testCheyetteSv.cpp
+    tests/testHestonHullWhite.cpp
+    tests/testHestonHullWhiteH1.cpp
+    tests/testHestonHullWhiteExact.cpp
+    tests/testHestonHullWhiteRefusal.cpp
     tests/testHybridCurveAdjoints.cpp
+    tests/testHybridCarryCurve.cpp
     tests/testCurveAwareBSSimModel.cpp
     tests/testRawVolSurface.cpp
     tests/testSVI.cpp
@@ -529,9 +693,9 @@ if(QM_BUILD_TESTS)
     tests/testShortRateModels.cpp
     tests/testStructuredProducts.cpp
     tests/testNewProducts.cpp
-    tests/testRainbow.cpp
     tests/testInverseNormal.cpp
     tests/testSobol.cpp
+    tests/testCalibrationStop.cpp
     tests/testLevenbergMarquardt.cpp
     tests/testPhilox.cpp
     tests/testLogicalBlocks.cpp
@@ -546,6 +710,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptBatch.cpp
     tests/testSamplerDefault.cpp
     tests/testDual.cpp
+    tests/testClosedFormGreeks.cpp
     tests/testMultiControl.cpp
     tests/testVarianceReduction.cpp
     tests/testSobolAndImportance.cpp
@@ -565,8 +730,12 @@ if(QM_BUILD_TESTS)
   target_compile_definitions(quantModeling_tests PRIVATE
     QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
     QM_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data"
+    # SPY's frozen market (benchmarks/slv_freeze_market.py).
+    QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     # The literature reference corpus (blueprint WP 34).
     QM_LITERATURE_DIR="${PROJECT_SOURCE_DIR}/tests/literature"
+    # The library's templates rendered on the tests' term sheets (WP 36 lot 6).
+    QM_LIBRARY_CASES_DIR="${PROJECT_SOURCE_DIR}/tests/library_cases"
   )
 
   target_compile_options(quantModeling_tests PRIVATE
@@ -574,7 +743,11 @@ if(QM_BUILD_TESTS)
   )
 
   include(GoogleTest)
-  gtest_discover_tests(quantModeling_tests)
+  # Suites named *Long keep a slow test's full resolution where the CI runs a
+  # faster, coarser twin (#733): labelled `long`, left out of the CI (ctest
+  # -LE long) and of test_affected.py's level 1, run by its --pr level.
+  gtest_discover_tests(quantModeling_tests TEST_FILTER "-*Long.*")
+  gtest_discover_tests(quantModeling_tests TEST_FILTER "*Long.*" PROPERTIES LABELS long)
 
   # GPU tests: only with the CUDA backend, labelled so that they can be run
   # (or skipped) as a group -- `ctest -L gpu`. The GitHub CI has no GPU and
@@ -585,16 +758,21 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuPaths.cpp
       tests/gpu/testGpuScripts.cpp
       tests/gpu/testGpuForward.cpp
+      tests/gpu/testGpuVol.cpp
       tests/gpu/testGpuForwardCurve.cpp
       tests/gpu/testGpuScriptJit.cpp
       tests/gpu/testGpuParallelUnits.cpp
       tests/gpu/testGpuRisks.cpp
+      tests/gpu/testGpuMultiAssetLocalVol.cpp
       tests/gpu/testGpuSobolIs.cpp
       tests/gpu/testGpuTwoCards.cpp
       tests/gpu/testGpuMlqmc.cpp
       tests/gpu/testGpuExposure.cpp
       tests/gpu/testGpuSlvCalibration.cpp
       tests/gpu/testGpuPdeAdi.cpp
+      tests/gpu/testGpuOutOfMemory.cpp
+      tests/gpu/testGpuSabr.cpp
+      tests/gpu/testGpuVarianceRisksCrn.cpp
     )
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
@@ -604,6 +782,10 @@ if(QM_BUILD_TESTS)
       $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>
     )
     gtest_discover_tests(quantModeling_gpu_tests PROPERTIES LABELS gpu)
+    # The development kernel cache's clean-up, run by scripts/test_affected.py
+    # before the GPU suite (issue #620).
+    add_executable(qm_kernel_cache tools/qm_kernel_cache.cpp)
+    target_link_libraries(qm_kernel_cache PRIVATE quantModeling)
   endif()
 endif()
 
@@ -633,6 +815,15 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # WP 33 lot G: a strip of strikes by the 2D ADI PDE, CPU against GPU.
   add_executable(qm_gpu_pde_adi_bench benchmarks/gpu_pde_adi.cpp)
   target_link_libraries(qm_gpu_pde_adi_bench PRIVATE quantModeling)
+  # Issue #600: the /simulation page's SABR distribution, CPU against GPU.
+  add_executable(qm_sabr_distribution_bench benchmarks/sabr_distribution.cpp)
+  target_link_libraries(qm_sabr_distribution_bench PRIVATE quantModeling)
+  target_compile_definitions(qm_sabr_distribution_bench PRIVATE QM_BENCH_SABR_DEVICE)
+  # Issue #632: Antonov-Spector 2012's Monte Carlo tables against ours on the
+  # GPU (1e7 paths a table) and the 2D PDE.
+  add_executable(qm_sabr_antonov_spector_mc_bench benchmarks/sabr_antonov_spector_mc.cpp)
+  target_link_libraries(qm_sabr_antonov_spector_mc_bench PRIVATE quantModeling)
+  target_include_directories(qm_sabr_antonov_spector_mc_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   add_executable(qm_gpu_bench benchmarks/gpu_time_to_error.cpp)
   target_link_libraries(qm_gpu_bench PRIVATE quantModeling)
   # Lot X7 of blueprint/wp/23-xva.md: the exposure of a netting set, time for
@@ -720,4 +911,14 @@ if(QM_BUILD_PYTHON)
   message(STATUS "quantmodeling build stamp: ${QM_BUILD_SHA}")
 
   add_subdirectory(bindings/python)
+endif()
+
+# ---- Warnings as errors (#541) ----
+# On every C++ target of the project that carries the warning flags above.
+if(QM_WARNINGS_AS_ERRORS)
+  foreach(qm_target quantModeling quantModeling_cli qm_price_script quantModeling_tests quantModeling_gpu_tests)
+    if(TARGET ${qm_target})
+      target_compile_options(${qm_target} PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Werror>)
+    endif()
+  endforeach()
 endif()

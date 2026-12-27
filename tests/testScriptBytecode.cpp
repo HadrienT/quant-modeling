@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <Eigen/Core>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -115,8 +116,12 @@ namespace quantModeling
         }
     }
 
-    // Under AAD the bytecode records the same tape: every risk, to the bit.
-    TEST(ScriptBytecode, AadRisksAreBitIdenticalToTheTree)
+    // Under AAD the bytecode records the same values: the price to the bit.
+    // The risks to the rounding of their accumulation: the bytecode records
+    // log(a / b) ^ c and q + log(a / b) ^ c as one node (issue 634; the
+    // variance swaps' daily squared log-returns), whose partials are the
+    // tree's chained products in another order. Measured: 3e-16 relative.
+    TEST(ScriptBytecode, AadPricesAreBitIdenticalAndRisksMatchTheTree)
     {
         for (const auto &s : library())
             for (bool fuzzy : {false, true})
@@ -134,7 +139,8 @@ namespace quantModeling
                 EXPECT_EQ(r[1].price, r[0].price) << s.name << (fuzzy ? " fuzzy" : "");
                 ASSERT_EQ(r[1].risks.size(), r[0].risks.size()) << s.name;
                 for (std::size_t i = 0; i < r[0].risks.size(); ++i)
-                    EXPECT_EQ(r[1].risks[i], r[0].risks[i]) << s.name << (fuzzy ? " fuzzy " : " ") << r[0].risk_labels[i];
+                    EXPECT_NEAR(r[1].risks[i], r[0].risks[i], 1e-13 * std::max(1.0, std::abs(r[0].risks[i])))
+                        << s.name << (fuzzy ? " fuzzy " : " ") << r[0].risk_labels[i];
             }
     }
 

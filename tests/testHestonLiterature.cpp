@@ -43,9 +43,10 @@
 #include "quantModeling/engines/pde/pde_solver_2d.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/pricers/context.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/pricers/script_route.hpp"
 #include "support/heston_lewis_oracle.hpp"
+#include "support/library_product.hpp"
+#include "support/rqmc_tolerance.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -215,29 +216,22 @@ namespace quantModeling
         }
     }
 
-    TEST(HestonEngines, CosDefaultTruncationIsTooNarrowForFatTails)
+    TEST(HestonEngines, CosDefaultsAreLewisOnEveryCase)
     {
-        // Issue #471. The default (160 terms, L = 10 at every maturity) is
-        // what the calibration and the closed forms use. Its range,
-        // x + c1 +- L sqrt(c2), is narrower than Fang & Oosterlee's rule, so
-        // on their own case (Feller violated, xi = 0.58) it misses by 3.0e-4
-        // at T = 1 whatever N, where the paper reports 6.2e-7 at N = 160
-        // (Table 4); L = 15 gives 1.8e-6, L = 20 1.1e-8, L = 30 4e-13 at
-        // N = 1024. Kahl-Jaeckel's case is 2.1e-4 off at N = 160 and 1.2e-3
-        // at N = 512 (the N = 160 value is a lucky cancellation). Lewis's
-        // and BENCHOP's cases, thinner tails, are within 5e-7.
+        // Issue #471. The defaults are what the calibration and the closed
+        // forms use. Their range was x + c1 +- 10 sqrt(c2), narrower than
+        // Fang & Oosterlee's rule: on their own case (Feller violated,
+        // xi = 0.58) it missed by 3.0e-4 at T = 1 whatever N, where the paper
+        // reports 6.2e-7 at N = 160 (Table 4), and Kahl-Jaeckel's case by
+        // 2.1e-4. The range is now (49)'s, sqrt(c2 + sqrt(c4)), at L = 14, and
+        // N doubles until the series' tail is below 1e-12.
         auto cos = [](const Case &c)
         { return heston_cos_price(forward(c.o), c.K, c.o.T, std::exp(-c.o.r * c.o.T), params(c.o), c.call); };
         for (const auto &c : all_cases())
         {
-            const double err = cos(c) - c.value;
-            record_margin("cos_default_" + c.id, cos(c), c.value, 5e-7);
-            if (c.id == "fang_oosterlee_T1")
-                EXPECT_NEAR(err, -3.04857501e-4, 1e-10) << "the known error moved, re-measure (#471)";
-            else if (c.id == "kahl_jaeckel")
-                EXPECT_NEAR(err, -2.0858784e-4, 1e-9) << "the known error moved, re-measure (#471)";
-            else
-                EXPECT_NEAR(err, 0.0, 5e-7) << c.id;
+            const double v = cos(c);
+            record_margin("cos_default_" + c.id, v, c.value, 1e-10);
+            EXPECT_NEAR(v, c.value, 1e-10) << c.id;
         }
     }
 
@@ -283,6 +277,17 @@ namespace quantModeling
 
     namespace
     {
+        /// The library's European on the case (tests/library_cases): strike
+        /// 1.0 or 0.8 of the spot, one year from 2026-06-01 to 2027-06-01.
+        library_test::RenderedCase template_for(double K, double S, bool call)
+        {
+            if (call && K == S)
+                return library_test::rendered("european_call_k100_1y");
+            if (!call && K == 0.8 * S)
+                return library_test::rendered("european_put_k80_1y");
+            throw std::runtime_error("no rendered European for this strike");
+        }
+
         PricingResult scripted(const HestonLewisOracle &o, double K, bool call, mc::VarianceScheme scheme,
                                int steps_per_year)
         {
@@ -294,18 +299,19 @@ namespace quantModeling
             m.heston = params(o);
             m.max_dt = 1.0 / steps_per_year;
             m.variance_scheme = scheme;
-            ScriptRoute route;
-            route.valuation = script_builders::valuation();
-            route.maturity = o.T;
-            route.model = m;
-            const int days = ticks_for(o.T);
-            route.script = [call, K, days](const scripting::ScriptModelSpec &, int shift)
-            { return script_builders::european(call, K, days + shift); };
+            const auto &c = template_for(K, o.S, call);
+            EXPECT_DOUBLE_EQ(library_test::maturity(c), o.T);
+            // 200,000 paths: the scripting page's default (api/app/schemas.py,
+            // n_paths; the Pricing page runs 20,000 to 50,000), and the count
+            // at which WP 34 §7 measured this route's RQMC standard error
+            // over 300 seeds -- the calibration rqmc_z rests on. (400,000
+            // until #733: 108 s of the CI's CPU for the QE test, 82 s for the
+            // Euler one, with no tolerance resting on the count.)
             PricingSettings s;
-            s.mc_paths = 400000;
+            s.mc_paths = 200000;
             s.mc_seed = 7;
             s.mc_device = ComputeDevice::Cpu;
-            return price_by_script(route, s, false);
+            return price_by_script(library_test::route(c, m), s, false);
         }
 
         std::vector<Case> script_cases()
@@ -323,16 +329,18 @@ namespace quantModeling
     {
         // The Pricing page's route: the scripted Monte Carlo, variance by QE,
         // 64 steps a year (api/app/pricing_service.py).
-        // The standard error comes from 16 randomised-QMC batches: over 12
-        // seeds at 200,000 paths (2026-12-09) the errors' spread was 1.2
-        // times the reported mean SE, and the mean error -3e-4 for an SE of
-        // 3.8e-3, so no bias, but a z-score with tails heavier than a
-        // Gaussian's (#494).
+        // The standard error comes from 16 randomised-QMC batches: over 300
+        // seeds at 200,000 paths (2026-12-15, WP 34 §7) it is unbiased (the
+        // errors' spread 0.96 to 1.03 times the RMS SE) and the z-score
+        // follows a t(15): 3.5 SEs fail a correct engine with probability
+        // 0.32 %, not a Gaussian's 0.05 % (#494). rqmc_z(3.5) = 4.45 SEs
+        // restores the 0.05 %.
+        const double z = test_support::rqmc_z(3.5);
         for (const auto &c : script_cases())
         {
             const auto r = scripted(c.o, c.K, c.call, mc::VarianceScheme::QE, 64);
-            record_margin("script_qe_" + c.id, r.npv, c.value, 3.5 * r.mc_std_error, r.mc_std_error);
-            EXPECT_NEAR(r.npv, c.value, 3.5 * r.mc_std_error) << c.id;
+            record_margin("script_qe_" + c.id, r.npv, c.value, z * r.mc_std_error, r.mc_std_error);
+            EXPECT_NEAR(r.npv, c.value, z * r.mc_std_error) << c.id;
         }
     }
 
@@ -343,7 +351,8 @@ namespace quantModeling
         for (const auto &c : script_cases())
         {
             const auto r = scripted(c.o, c.K, c.call, mc::VarianceScheme::Euler, 64);
-            record_margin("script_euler_" + c.id, r.npv, c.value, 3.5 * r.mc_std_error, r.mc_std_error);
+            record_margin("script_euler_" + c.id, r.npv, c.value, test_support::rqmc_z(3.5) * r.mc_std_error,
+                          r.mc_std_error);
         }
     }
 } // namespace quantModeling

@@ -102,7 +102,7 @@ def test_the_carry_is_the_markets_discount_and_forward_at_the_horizon():
     assert c.market_rate == pytest.approx(RATE, abs=1e-14)
     assert c.carry == pytest.approx(CARRY, abs=1e-14)
     assert (c.rate, c.dividend) == pytest.approx((RATE, RATE - CARRY), abs=1e-14)
-    # Between two expiries, the carry and the zero rate are interpolated.
+    # Between two expiries: the curve's forward and discount (#709, #719).
     mid = chain_iv.MarketCarry.at(EXPIRIES, SPOT, 0.75, None)
     assert mid.carry == pytest.approx(CARRY, abs=1e-14)
 

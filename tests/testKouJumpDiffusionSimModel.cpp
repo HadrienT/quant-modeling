@@ -163,6 +163,34 @@ namespace quantModeling
 
     // ── the AAD trap, closed ─────────────────────────────────────────────
 
+    TEST(KouJumpDiffusionSimModel, TheJumpBudgetIsTheSmallestWithATailBelowTheTolerance)
+    {
+        // Issue #496: the budget B is the smallest with P(N > B) < 1e-16,
+        // checked against the tail summed term by term.
+        using Model = KouJumpDiffusionSimModel<Real>;
+        const auto tail_after = [](double mean, int n)
+        {
+            double pmf = std::exp(-mean), tail = 0.0;
+            for (int j = 1; j < 2000; ++j)
+            {
+                pmf *= mean / j;
+                if (j > n)
+                    tail += pmf;
+            }
+            return tail;
+        };
+        for (const double mean : {0.01, 0.5, 1.0, 7.0, 40.0, 300.0})
+        {
+            const int b = Model::jump_budget(mean);
+            EXPECT_LT(tail_after(mean, b), Model::kJumpTailProbability) << mean;
+            // The geometric bound is tight to a factor (n + 2) / (n + 2 - mean):
+            // the budget is at most one above the smallest.
+            EXPECT_GE(tail_after(mean, b - 2), Model::kJumpTailProbability) << mean;
+        }
+        EXPECT_EQ(Model::jump_budget(0.0), 1);
+        EXPECT_THROW(Model::jump_budget(600.0), InvalidInput);
+    }
+
     TEST(KouJumpDiffusionSimModel, CloneKeepsItsOwnParameterPointers)
     {
         KouJumpDiffusionSimModel<Real> model(100.0, 0.03, 0.0, 0.2, 0.5, 0.4, 3.0, 4.0);
@@ -185,10 +213,14 @@ namespace quantModeling
                    p = 0.35, eta1 = 3.0, K = 100.0, Tm = 1.0;
         const double base_eta2 = 4.0;
         const double h = 1e-4;
-        // diffusion, poisson-uniform, then max_jumps_per_step (default 10)
-        // jump-slot draws
+        // diffusion, poisson-uniform, then the step's jump-slot draws: as
+        // many as the model's budget, which depends on lambda dt since #496
+        // (a hand-written 10 read past the end of z, caught by ASan)
+        EuroCallT<Real> sizing(K, Tm);
+        KouJumpDiffusionSimModel<Real> dims(S0, r, q, sigma, lambda, p, eta1, base_eta2);
+        dims.init(sizing.timeline(), sizing.defline());
         std::vector<double> z = {0.3, 0.95};
-        z.resize(2 + 10, -1.5); // a handful of "down" draws so >=1 jump lands and is exercised
+        z.resize(dims.sim_dim(), -1.5); // a handful of "down" draws so >=1 jump lands and is exercised
 
         EuroCallT<Number> product(K, Tm);
 

@@ -22,4 +22,4 @@ Disallow: /
 User-agent: MJ12bot
 Disallow: /
 
-Sitemap: https://tramonihadrien.com/sitemap.xml
+Sitemap: https://quant.tramonihadrien.com/sitemap.xml

@@ -37,9 +37,9 @@ def test_the_smoothed_scripts_of_the_library_parse():
 
     for slug in ("digital-call", "digital-put"):
         t = pt.get(slug)
-        assert t.greeks == "last-step" and t.eps == 3
+        assert t.greeks == "last-step" and t.eps == 0.03
         script = pt.render(slug, {}, SNAP)
-        smoothed = pt.smoothed_last_step(script, t.eps)
+        smoothed = pt.smoothed_last_step(script, pt.width(t.eps, 100.0))
         code = "".join(line.partition("#")[0] for line in smoothed.splitlines())
         assert "lastStepDigital" not in code and "smooth(spot() - (" in code
         assert (
@@ -51,7 +51,7 @@ def test_the_smoothed_scripts_of_the_library_parse():
 
 
 def test_last_step_needs_eps_and_last_step_digital():
-    text = pt.get("digital-call").text.replace("# eps: 3\n", "")
+    text = pt.get("digital-call").text.replace("# eps: 0.03\n", "")
     with pytest.raises(ValueError, match="last-step"):
         pt.parse("digital-call", text)
 
@@ -75,7 +75,7 @@ def _digital(model: str, **kw):
 
 def test_a_library_digital_under_heston_takes_smoothed_greeks(store):  # noqa: F811
     r = _digital("heston")
-    assert "threshold smoothed at eps 3" in r.diagnostics
+    assert "threshold smoothed at +- 3 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.greeks.delta > 2 * r.greeks.delta_std_error
     codes = {w.code for w in r.warnings}
     assert "last_step_digital_greeks_withheld" not in codes

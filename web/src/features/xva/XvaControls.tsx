@@ -1,11 +1,5 @@
 import type { XvaPortfolios, XvaRating } from "@/shared/api";
-import {
-	Segmented,
-	Select,
-	Tooltip,
-	TooltipContent,
-	TooltipTrigger,
-} from "@/shared/ui";
+import { Segmented, Select } from "@/shared/ui";
 import { CsaTerms } from "./CsaTerms";
 import { FUNDING_BP, PATHS, type XvaView, isOffered } from "./state";
 
@@ -112,37 +106,16 @@ export function XvaControls({
 			{view.csa !== "none" && <CsaTerms view={view} onChange={onChange} />}
 			<div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
 				<span>Wrong-way risk</span>
-				<div
-					role="group"
-					aria-label="Wrong-way risk scenario"
-					className="flex flex-wrap gap-1"
-				>
-					{options.wrong_way_scenarios.map((s) => (
-						<Tooltip key={s.id}>
-							<TooltipTrigger asChild>
-								<button
-									type="button"
-									aria-pressed={s.wrong_way_risk === view.wwr}
-									onClick={() => onChange({ wwr: s.wrong_way_risk })}
-									className={
-										"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap max-sm:h-control-lg " +
-										(s.wrong_way_risk === view.wwr
-											? "border-accent bg-accent-soft font-semibold text-accent"
-											: "border-control-border text-ink-secondary hover:text-ink")
-									}
-								>
-									{s.label}
-								</button>
-							</TooltipTrigger>
-							<TooltipContent
-								side="bottom"
-								className="max-w-sm leading-relaxed"
-							>
-								{s.explanation}
-							</TooltipContent>
-						</Tooltip>
-					))}
-				</div>
+				<Segmented
+					label="Wrong-way risk scenario"
+					options={options.wrong_way_scenarios.map((s) => ({
+						value: s.wrong_way_risk,
+						label: s.label,
+						tooltip: s.explanation,
+					}))}
+					value={view.wwr}
+					onChange={(wwr) => onChange({ wwr })}
+				/>
 			</div>
 		</div>
 	);

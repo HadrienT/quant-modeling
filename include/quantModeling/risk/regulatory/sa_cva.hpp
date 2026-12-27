@@ -6,6 +6,8 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
+#include <vector>
 
 /**
  * @file sa_cva.hpp
@@ -13,7 +15,9 @@
  *        MAR50.77), for what a netting set of interest-rate trades in one of
  *        the specified currencies needs: the interest-rate delta and vega and
  *        the counterparty credit spread delta
- *        (blueprint/wp/23-xva.md §14.13, lot X8).
+ *        (blueprint/wp/23-xva.md §14.13, lot X8), and the foreign-exchange
+ *        and equity delta and vega (MAR50.59 to 50.62, 50.70 to 50.73;
+ *        issue #173).
  *
  * The capital is computed from the **sensitivities of the regulatory CVA** —
  * the unilateral CVA, the bank's own default left out (MAR50.3) — to
@@ -24,9 +28,22 @@
  *   K_b  = sqrt(Σ_k WS_k² + Σ_k Σ_{l≠k} ρ_kl WS_k WS_l + R Σ_k (WS_k^hdg)²)   (MAR50.53),
  *   K    = m_CVA sqrt(Σ_b K_b² + Σ_b Σ_{c≠b} γ_bc S_b S_c),
  *
- * and the classes add up (MAR50.43, 50.45). One currency and one
- * counterparty give one bucket per class: K = m_CVA K_b. No hedge is
- * recognised here, so the hedging-disallowance term is zero.
+ * with S_b = max(-K_b, min(K_b, Σ_k WS_k)) (MAR50.53(3)), and the classes
+ * add up (MAR50.43, 50.45). One currency and one counterparty give one
+ * bucket for the interest-rate and credit-spread classes: K = m_CVA K_b, with
+ * no hedge recognised, so the hedging-disallowance term is zero there.
+ *
+ * The FX and equity classes have one risk factor per bucket (MAR50.61(1),
+ * 50.62(1), 50.72(1), 50.73(1)): a bucket is a currency other than the
+ * reporting one (MAR50.59), or an equity bucket of Table 11 (MAR50.70). With
+ * one factor, K_b = sqrt(WS_b² + R (WS_b^hdg)²) and S_b = WS_b, where
+ * WS_b = RW_b (s_b^CVA - s_b^hdg) (MAR50.51, 50.52: the CVA counted positive,
+ * the hedge's value from the bank's side). These two classes take eligible
+ * hedge sensitivities, so the term R = 0.01 is live there.
+ *
+ * The aggregation formulas of MAR50.51 to 50.53 are images in the corpus
+ * copy of the text (only their prose is transcribed); the formulas above are
+ * those of the published standard, consistent with that prose.
  *
  * Every figure below is read from the text; the paragraph is quoted next to
  * it.
@@ -55,12 +72,70 @@ namespace quantModeling::sa_cva
     /// Correlation between two tenors of the same name (MAR50.65).
     inline constexpr Real credit_spread_tenor_correlation = 0.90;
 
+    /// The hedging-disallowance parameter R (MAR50.53(1)).
+    inline constexpr Real hedging_disallowance = 0.01;
+
+    /// Risk weight of every exchange rate against the reporting currency
+    /// (MAR50.61(3)).
+    inline constexpr Real fx_delta_risk_weight = 0.11;
+    /// Risk weight of the FX volatilities (MAR50.62(3)).
+    inline constexpr Real fx_vega_risk_weight = 1.0;
+    /// Cross-bucket correlation between two currencies (MAR50.60).
+    inline constexpr Real fx_cross_bucket_correlation = 0.6;
+
+    /// Number of equity buckets, Table 11 of MAR50.70: 1 to 8 large caps by
+    /// region and sector, 9 and 10 small caps, 11 the other sector, 12 and 13
+    /// qualified indices.
+    inline constexpr int equity_bucket_count = 13;
+    /// Equity delta risk weights by bucket, Table 12 of MAR50.72(3)
+    /// (index 0 is bucket 1).
+    inline constexpr std::array<Real, 13> equity_delta_risk_weights{0.55, 0.60, 0.45, 0.55, 0.30, 0.35, 0.40,
+                                                                    0.50, 0.70, 0.50, 0.70, 0.15, 0.25};
+    /// Equity vega risk weight of a bucket (MAR50.73(3)): 78 % for the large
+    /// market-cap buckets (1 to 8 and 12), 100 % for the others.
+    Real equity_vega_risk_weight(int bucket);
+    /// Equity cross-bucket correlation γ_bc (MAR50.71): 15 % within buckets
+    /// 1 to 10, 75 % between 12 and 13, 45 % between 12 or 13 and 1 to 10,
+    /// 0 with bucket 11.
+    Real equity_cross_bucket_correlation(int b, int c);
+
     /// m_CVA (MAR50.41).
     inline constexpr Real default_multiplier = 1.0;
 
     /// Risk weight of a counterparty's credit spread, Table 7 of MAR50.65:
     /// by sector, and by investment grade against high yield or not rated.
     Real credit_spread_risk_weight(ba_cva::Sector sector, ba_cva::CreditQuality quality);
+
+    /**
+     * @brief The sensitivities to the FX risk factors of one currency other
+     *        than the reporting one (MAR50.59): the change of the aggregate CVA
+     *        (or of the eligible hedges' value) for a 1 % relative shift of the
+     *        spot rate, or of all its volatilities, divided by 0.01
+     *        (MAR50.61(2), 50.62(2)). Entries with the same currency are added.
+     */
+    struct FxSensitivity
+    {
+        std::string currency;
+        Real delta = 0.0;
+        Real vega = 0.0;
+        Real delta_hedge = 0.0;
+        Real vega_hedge = 0.0;
+    };
+
+    /**
+     * @brief The sensitivities to the equity risk factors of one bucket of
+     *        Table 11 (MAR50.70): every reference name of the bucket shifted
+     *        together by 1 % relative, the change divided by 0.01
+     *        (MAR50.72(2), 50.73(2)). Entries with the same bucket are added.
+     */
+    struct EquitySensitivity
+    {
+        int bucket = 11; ///< 1 to 13, the text's numbering.
+        Real delta = 0.0;
+        Real vega = 0.0;
+        Real delta_hedge = 0.0;
+        Real vega_hedge = 0.0;
+    };
 
     /**
      * @brief The sensitivities of the regulatory CVA of one counterparty, as
@@ -80,6 +155,10 @@ namespace quantModeling::sa_cva
         std::array<Real, 5> credit_spread_delta{};
         ba_cva::Sector sector = ba_cva::Sector::Other;
         ba_cva::CreditQuality quality = ba_cva::CreditQuality::HighYieldOrNotRated;
+        /// One entry per foreign currency the CVA depends on (MAR50.59).
+        std::vector<FxSensitivity> fx;
+        /// One entry per equity bucket the CVA depends on (MAR50.70).
+        std::vector<EquitySensitivity> equity;
     };
 
     struct Capital
@@ -87,12 +166,21 @@ namespace quantModeling::sa_cva
         Real interest_rate_delta = 0.0;
         Real interest_rate_vega = 0.0;
         Real credit_spread_delta = 0.0;
+        Real fx_delta = 0.0;
+        Real fx_vega = 0.0;
+        Real equity_delta = 0.0;
+        Real equity_vega = 0.0;
 
-        Real total() const { return interest_rate_delta + interest_rate_vega + credit_spread_delta; }
+        Real total() const
+        {
+            return interest_rate_delta + interest_rate_vega + credit_spread_delta + fx_delta + fx_vega +
+                   equity_delta + equity_vega;
+        }
     };
 
-    /// @throws InvalidInput on a sensitivity that is not finite or a
-    ///         multiplier below one.
+    /// @throws InvalidInput on a sensitivity that is not finite, a
+    ///         multiplier below one, an equity bucket outside 1 to 13 or an
+    ///         FX entry without a currency.
     Capital capital(const Sensitivities &s, Real multiplier = default_multiplier);
 
     /**

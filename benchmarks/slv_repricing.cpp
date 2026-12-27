@@ -29,7 +29,10 @@
 // calibrator [particles]  particles, or pde: the forward Fokker-Planck PDE
 //                     (calibrate_slv_leverage_pde, WP 33 P4, #456) on
 //                     pde_nx [200] x pde_nv [100] cells, pde_steps [200] a year,
-//                     pde_power [1] (2: steps dense at the start, t ~ (k/N)^2)
+//                     pde_power [1] (2: steps dense at the start, t ~ (k/N)^2),
+//                     pde_xc [1] (the x grid's sinh concentration around
+//                     the spot, a share of the horizon's sd; #662),
+//                     pde_corr [0] (corrector_iterations, #694)
 // dump [none]         a file the leverage is written to, one value a line
 // flat_dk [1.6]       case=flat: the strike grid's spacing, from 40 to 200
 // max_dt [0.02]       the calibration's Euler substep and leverage spacing
@@ -57,6 +60,7 @@
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/models/equity/slv_sim_model.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
+#include "slv_market.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -71,118 +75,11 @@
 #include <vector>
 
 using namespace quantModeling;
+using qm_bench::Market;
+using qm_bench::Slice;
 
 namespace
 {
-    struct Slice
-    {
-        Real ttm;
-        SVIParams p;
-        Real k_lo, k_hi;
-    };
-
-    struct Market
-    {
-        std::string name;
-        Real spot = 0, rate = 0, dividend = 0;
-        HestonParams heston;
-        std::optional<ForwardCurve> curve;
-        std::vector<Real> K_grid, T_grid, sigma_loc;
-        std::vector<Slice> slices; ///< empty: the flat surface below
-        Real flat_vol = 0;
-
-        Real forward(Time t) const { return curve->forward(t); }
-        Real discount(Time t) const { return curve->discount(t); }
-        Real implied_vol(Real k, const Slice *s) const
-        {
-            return s ? svi_implied_vol(k, s->ttm, s->p) : flat_vol;
-        }
-    };
-
-    Market flat_market(Real dK)
-    {
-        Market m;
-        m.name = "flat 25 %, Feller 0.17";
-        m.spot = 100.0;
-        m.rate = 0.03;
-        m.dividend = 0.01;
-        m.flat_vol = 0.25;
-        m.heston = HestonParams{0.06, 2.0, 0.06, 1.2, -0.5};
-        m.curve = ForwardCurve::flat(m.spot, m.rate, m.dividend);
-        for (Real K = 40.0; K <= 200.0 + 1e-9; K += dK)
-            m.K_grid.push_back(K);
-        for (int j = 1; j <= 20; ++j)
-            m.T_grid.push_back(0.05 * static_cast<Real>(j));
-        m.sigma_loc.assign(m.K_grid.size() * m.T_grid.size(), m.flat_vol);
-        return m;
-    }
-
-    std::vector<Real> numbers(std::istringstream &in)
-    {
-        std::vector<Real> out;
-        Real x;
-        while (in >> x)
-            out.push_back(x);
-        return out;
-    }
-
-    Market read_fixture(const std::string &path)
-    {
-        std::ifstream f(path);
-        if (!f)
-            throw std::runtime_error("cannot open " + path);
-        Market m;
-        std::vector<Real> ct, cf, cd;
-        std::string line, ticker, snapshot;
-        while (std::getline(f, line))
-        {
-            if (line.empty() || line[0] == '#')
-                continue;
-            std::istringstream in(line);
-            std::string key;
-            in >> key;
-            if (key == "ticker")
-                in >> ticker;
-            else if (key == "snapshot")
-                in >> snapshot;
-            else if (key == "spot")
-                in >> m.spot;
-            else if (key == "rate")
-                in >> m.rate;
-            else if (key == "dividend")
-                in >> m.dividend;
-            else if (key == "heston")
-            {
-                const auto h = numbers(in);
-                m.heston = HestonParams{h.at(0), h.at(1), h.at(2), h.at(3), h.at(4)};
-            }
-            else if (key == "curve_times")
-                ct = numbers(in);
-            else if (key == "curve_forwards")
-                cf = numbers(in);
-            else if (key == "curve_dfs")
-                cd = numbers(in);
-            else if (key == "K_grid")
-                m.K_grid = numbers(in);
-            else if (key == "T_grid")
-                m.T_grid = numbers(in);
-            else if (key == "sigma_loc")
-                m.sigma_loc = numbers(in);
-            else if (key == "slice")
-            {
-                const auto s = numbers(in);
-                m.slices.push_back(Slice{s.at(0), SVIParams{s.at(1), s.at(2), s.at(3), s.at(4), s.at(5)}, s.at(6),
-                                         s.at(7)});
-            }
-        }
-        m.name = ticker + " " + snapshot;
-        m.curve = ct.empty() ? ForwardCurve::flat(m.spot, m.rate, m.dividend)
-                             : ForwardCurve::from_pillars(m.spot, ct, cf, cd);
-        if (m.sigma_loc.size() != m.K_grid.size() * m.T_grid.size() || m.slices.empty())
-            throw std::runtime_error(path + ": incomplete fixture");
-        return m;
-    }
-
     struct Option
     {
         Time T;
@@ -308,7 +205,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "0.5"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}, {"calibrator", "particles"}, {"pde_nx", "200"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "1"}};
+    std::map<std::string, std::string> kv{{"case", "flat"}, {"paths", "1048576"}, {"seed", "7"}, {"threads", "16"}, {"particles", "50000"}, {"cseed", "1"}, {"tau", "0.5"}, {"kernel", "1.5"}, {"estimator", "exact"}, {"min_sd", "0.004"}, {"flat_dk", "1.6"}, {"cdevice", "cpu"}, {"dump", ""}, {"max_dt", "0.02"}, {"price_dt", "0.003968253968253968"}, {"scheme", "qe"}, {"cthreads", "1"}, {"lv", "1"}, {"csv", ""}, {"calibrator", "particles"}, {"pde_nx", "200"}, {"pde_nv", "100"}, {"pde_steps", "200"}, {"pde_power", "1"}, {"pde_xc", "1"}, {"pde_corr", "0"}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -320,7 +217,7 @@ int main(int argc, char **argv)
         }
         kv[a.substr(0, eq)] = a.substr(eq + 1);
     }
-    const Market m = kv["case"] == "flat" ? flat_market(std::stod(kv["flat_dk"])) : read_fixture(kv["case"]);
+    const Market m = kv["case"] == "flat" ? qm_bench::flat_market(std::stod(kv["flat_dk"])) : qm_bench::read_fixture(kv["case"]);
     const std::vector<Option> opts = options_of(m);
     const Vanillas product(opts);
 
@@ -376,6 +273,8 @@ int main(int argc, char **argv)
     pde_cal.v_intervals = std::stoul(kv["pde_nv"]);
     pde_cal.steps_per_year = std::stod(kv["pde_steps"]);
     pde_cal.time_power = std::stod(kv["pde_power"]);
+    pde_cal.x_concentration = std::stod(kv["pde_xc"]);
+    pde_cal.corrector_iterations = std::stoul(kv["pde_corr"]);
     if (kv["calibrator"] == "pde")
         std::printf("calibrator: the forward PDE, %zu x %zu cells, %g steps a year\n", pde_cal.x_intervals,
                     pde_cal.v_intervals, pde_cal.steps_per_year);

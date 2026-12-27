@@ -27,13 +27,17 @@
 #include "quantModeling/scripting/visitors/if_processor.hpp"
 #include "quantModeling/utils/stats.hpp"
 #include "quantModeling/scripting/visitors/script_analyzer.hpp"
+#include "quantModeling/scripting/visitors/smoothing_planner.hpp"
 #include "quantModeling/scripting/visitors/var_indexer.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <map>
+#include <type_traits>
 #include <optional>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -92,10 +96,16 @@ namespace quantModeling
         struct Opportunity
         {
             std::size_t event;
-            std::vector<double> regressors;
             double exercised;
         };
         std::vector<Opportunity> opportunities;
+        /// Every opportunity's regressors, one row of n_regressors per
+        /// opportunity in their order (#692: one array per path, not one
+        /// heap vector per opportunity).
+        std::size_t n_regressors = 0;
+        std::vector<double> regressors;
+
+        const double *regressors_of(std::size_t k) const { return regressors.data() + k * n_regressors; }
     };
 
     struct ScriptSettings
@@ -118,7 +128,7 @@ namespace quantModeling
         /// instead of holding them as constants, so that one kernel serves
         /// every set of terms and every number of dates of the same product
         /// shape (blueprint/wp/27-ir-ad.md §6.1, lot L1b). For the scripts
-        /// the library writes (pricers/script_builders); a script a user
+        /// of the product library (api/app/product_library); a script a user
         /// wrote keeps its numbers as constants. Same bits either way.
         bool terms_as_parameters = false;
         /// knockOutAbove / Below as the thresholds they stand for (#369 L2):
@@ -134,6 +144,28 @@ namespace quantModeling
         /// second derivative cannot see. Another smoothing, so another
         /// (equally small) bias on the price: off by default.
         bool smooth_ramp = false;
+        /// Numerical smoothing as the level estimator of a multilevel run
+        /// (engines/mc/numerical_smoothing.hpp, issue #748): the payoff the
+        /// script stands for, knock-outs and lastStep*() as the thresholds
+        /// they replace, integrated along the path's terminal Brownian
+        /// direction between its roots. Same expectation, level by level.
+        /// Needs a hard script of a few levels known today (the planner
+        /// refuses the others: scripting/visitors/smoothing_planner.hpp) and
+        /// a model with log_spot_tangent() (local vol, CPU). A run that is
+        /// not multilevel does not read it.
+        bool numerical_smoothing = false;
+        /// Analytic preintegration of the plain runs, simulate() and
+        /// simulate_aad() (engines/mc/preintegration.hpp, issue #747): each
+        /// path's payoff replaced by its expectation over the terminal value
+        /// of the spot's own Brownian motion, in closed form between the
+        /// roots of the script's levels. Same price; and pathwise greeks that
+        /// see the jumps, with no smoothing width. The hard script: knock-outs
+        /// and lastStep*() stand for their thresholds. A script outside the
+        /// planner's rules (preintegration_refusal() says why), a model whose
+        /// log-spot is not affine (local vol, SLV) and the other engines
+        /// (GPU, multilevel) price as without it. Second order: see
+        /// simulate_aad_second_order. CPU only.
+        bool preintegration = false;
         /// A historical event holding exercise() or call() is a right that
         /// was not used: the holder (or the issuer) would have booked the
         /// exercise as a closing trade. The whole event is then skipped by
@@ -264,9 +296,9 @@ namespace quantModeling
             }
             policy_.issuer = has_exercise_ && exercises.front()->issuer;
 
-            if (knock_outs && scripting::has_knock_out(historical_events_))
-                throw InvalidInput("knockOutAbove() / knockOutBelow() on a past date: the path up to the "
-                                   "valuation date is known; script the barrier on the fixings instead");
+            // A knock-out or a last-step payoff on a past date is read off its
+            // fixing by the replay (Evaluator::set_historical, WP 36); a
+            // survival between two past fixings is refused there.
             const std::vector<std::vector<Time>> historical_mats =
                 scripting::DiscountLookupResolver(ctx).resolve(historical_events_);
             for (std::size_t i = 0; i < historical_mats.size(); ++i)
@@ -282,14 +314,20 @@ namespace quantModeling
                     throw InvalidInput("ScriptedProduct: fwd() is not supported in a historical (pre-valuation) "
                                        "event (" +
                                        historical_events_[i].date.to_iso() + ")");
+            for (const scripting::Event &event : historical_events_)
+                if (scripting::reads_vol(event))
+                    throw InvalidInput("ScriptedProduct: vol() is not supported in a historical (pre-valuation) "
+                                       "event (" +
+                                       event.date.to_iso() + "): a past fixing is a price, not a volatility");
             const std::vector<std::vector<StepMonitor>> historical_barriers =
                 scripting::StepMonitorResolver().resolve(historical_events_);
             for (std::size_t i = 0; i < historical_barriers.size(); ++i)
-                if (!historical_barriers[i].empty())
-                    throw InvalidInput("ScriptedProduct: survivalAbove() / survivalBelow() on a past date (" +
-                                       historical_events_[i].date.to_iso() +
-                                       "): the path between past fixings is not known; script the barrier "
-                                       "on the fixings instead");
+                for (const StepMonitor &m : historical_barriers[i])
+                    if (m.kind == StepQuantity::Survival)
+                        throw InvalidInput("ScriptedProduct: survivalAbove() / survivalBelow() on a past date (" +
+                                           historical_events_[i].date.to_iso() +
+                                           "): the path between past fixings is not known; script the barrier "
+                                           "on the fixings instead");
 
             // The historical fixings first: a knock-out's level may read
             // them (`barrier * s0`, s0 struck on a past date).
@@ -310,6 +348,33 @@ namespace quantModeling
             const std::vector<std::vector<Time>> forward_mats =
                 scripting::ForwardLookupResolver(ctx).resolve(events_);
             defline_ = scripting::build_defline(events_, discount_mats, barriers, forward_mats);
+            if (settings.numerical_smoothing)
+            {
+                if (settings.fuzzy)
+                    throw InvalidInput("numerical smoothing integrates the hard payoff: not a fuzzy script");
+                std::vector<double> known(baseline_.size());
+                for (std::size_t v = 0; v < known.size(); ++v)
+                    known[v] = to_double(baseline_[v]);
+                smoothing_ = scripting::SmoothingPlanner::plan(events_, known, indexer.count());
+            }
+            if (settings.preintegration)
+            {
+                if (settings.fuzzy)
+                    preintegration_refusal_ = "a fuzzy script is smoothed already";
+                else
+                    try
+                    {
+                        std::vector<double> known(baseline_.size());
+                        for (std::size_t v = 0; v < known.size(); ++v)
+                            known[v] = to_double(baseline_[v]);
+                        preintegration_ =
+                            scripting::SmoothingPlanner::plan(events_, known, indexer.count(), kMaxPreintegrationRoots);
+                    }
+                    catch (const InvalidInput &e)
+                    {
+                        preintegration_refusal_ = e.what();
+                    }
+            }
 
             if (settings.fuzzy)
             {
@@ -576,7 +641,7 @@ namespace quantModeling
         {
             if (compiled_)
                 return exercise_pilot_compiled(path, buffers_, pilot_);
-            return exercise_pilot_tree(path, *evaluator_);
+            return exercise_pilot_tree(path, *evaluator_, pilot_);
         }
 
         /// The compiled script (empty when ScriptSettings::bytecode is off).
@@ -587,6 +652,22 @@ namespace quantModeling
         const scripting::ir::Script &ir() const { return ir_; }
         /// Variable state every future path starts from (empty: all zero).
         const std::vector<T> &baseline() const { return baseline_; }
+
+        const SmoothingPlan *smoothing_plan() const override { return smoothing_ ? &*smoothing_ : nullptr; }
+
+        /// Roots a path the preintegration takes. A root is a closed form
+        /// and a piece two runs of the script's active events, so the
+        /// limit is well above the numerical smoothing's; the bound keeps a
+        /// barrier written as an if on every date, whose cost is quadratic
+        /// in the dates, on today's route.
+        static constexpr std::size_t kMaxPreintegrationRoots = 16;
+        const SmoothingPlan *preintegration_plan() const override
+        {
+            return preintegration_ ? &*preintegration_ : nullptr;
+        }
+        /// Why ScriptSettings::preintegration was not taken (empty: it was,
+        /// or was not asked).
+        const std::string &preintegration_refusal() const { return preintegration_refusal_; }
 
         const TimeLine &timeline() const override { return timeline_; }
         const std::vector<SampleDef> &defline() const override { return defline_; }
@@ -604,6 +685,13 @@ namespace quantModeling
         /// What the historical events' `pays` added up to, undiscounted: the
         /// cash flows a seasoned product already paid (not in today's price).
         double historical_payments() const { return historical_payments_; }
+        /// The same flows one by one: each historical event that paid
+        /// something, with what it paid (undiscounted, in date order). A
+        /// product whose every event is past is settled by them (WP 36).
+        const std::vector<std::pair<Date, double>> &historical_flows() const
+        {
+            return historical_flows_;
+        }
 
         /// Which model dynamics this script's price depends on (see
         /// scripting/visitors/script_analyzer.hpp) -- input to
@@ -641,14 +729,22 @@ namespace quantModeling
             std::vector<int> if_mode;
         };
 
-        /// The compiled pilot's scratch: the variables and the payoff at the
-        /// start of each event, and the decisions the never-exercised run
-        /// reached.
+        /// The pilot's scratch: the variables and the payoff at the start of
+        /// each event, and the decisions the never-exercised run reached
+        /// (compiled); the evaluator's states there (tree).
         struct PilotScratch
         {
             std::vector<T> vars, payoffs;
+            // The exercised branches' tails (#685, #692 on the tree): the
+            // variables at the start of event i of a branch already run that
+            // paid nothing from there on (tail_ok[i]), and the branch being
+            // run.
+            std::vector<T> tail_vars, run_vars, run_payoffs;
+            std::vector<char> tail_ok;
             std::vector<std::int32_t> log_events;
             std::vector<double> log_regressors;
+            std::vector<typename scripting::Evaluator<T>::State> at_start;
+            typename scripting::Evaluator<T>::ExerciseLog seen;
         };
 
         /// What one thread of the pilot needs (fit_exercise_policy on a
@@ -678,9 +774,153 @@ namespace quantModeling
         {
             if (compiled_)
                 return exercise_pilot_compiled(path, state.buffers, state.scratch);
-            return exercise_pilot_tree(path, *state.evaluator);
+            return exercise_pilot_tree(path, *state.evaluator, state.scratch);
         }
 
+        /// The tree evaluator's pilot without its shortcuts: every exercised
+        /// branch run to the end. The oracle of the shortcuts (tests); a
+        /// product on the tree evaluator only (ScriptSettings::bytecode off,
+        /// or a script the bytecode refuses).
+        ExercisePilotPath exercise_pilot_every_branch(const Scenario<T> &path, PilotState &state) const
+        {
+            if (!state.evaluator)
+                throw InvalidInput("exercise_pilot_every_branch: the product runs the bytecode");
+            return exercise_pilot_tree(path, *state.evaluator, state.scratch, nullptr, false);
+        }
+
+        /**
+         * @brief One thread's state for the dual (upper) bound of an
+         *        early-exercise script (engines/mc/lsm_dual.hpp): the pilot's
+         *        buffers, and the never-exercised run of the last outer path,
+         *        kept at the start of every event so that a sub-simulation
+         *        branching off that path restarts there.
+         */
+        struct DualState
+        {
+            std::unique_ptr<PilotState> pilot;
+            std::vector<typename scripting::Evaluator<T>::State> at_start; ///< tree evaluator
+            double never = 0.0;                                            ///< the outer path never exercised
+        };
+
+        std::unique_ptr<DualState> make_dual_state() const
+        {
+            if (!has_exercise_ || !policy_set_)
+                throw InvalidInput("dual bound: the script needs exercise() / call() and a fitted exercise rule");
+            auto s = std::make_unique<DualState>();
+            s->pilot = make_pilot_state();
+            return s;
+        }
+
+        /// The outer path of the dual bound: exercise_pilot's values, the
+        /// never-exercised run kept in `s` for dual_continuation.
+        ExercisePilotPath dual_outer(const Scenario<T> &path, DualState &s) const
+        {
+            ExercisePilotPath out = compiled_ ? exercise_pilot_compiled(path, s.pilot->buffers, s.pilot->scratch)
+                                              : exercise_pilot_tree(path, *s.pilot->evaluator, s.pilot->scratch, &s.at_start);
+            s.never = out.never;
+            return out;
+        }
+
+        /**
+         * @brief A sub-simulation of the dual bound: the value of `path`,
+         *        which coincides with the last dual_outer path on every event
+         *        before `first`, under the exercise rule from event `first`
+         *        on, the right unexercised before (Andersen & Broadie 2004).
+         *
+         * Restarts from the outer path's never-exercised state at the start
+         * of event `first`, so the events before it are not run again;
+         * `first` past the last event is the outer path never exercised.
+         * `stopped`, when given, receives the event where the rule exercised
+         * on `path` (the number of events if it never did): a stopping time
+         * of the path, for the dual's control variates.
+         */
+        double dual_continuation(const Scenario<T> &path, std::size_t first, DualState &s,
+                                 std::size_t *stopped = nullptr) const
+        {
+            return dual_restart(path, first, -1, s, stopped);
+        }
+
+        /// A sub-simulation of the dual bound: the value of `path` (as
+        /// dual_continuation's) with the right exercised at `event`, a date
+        /// where the outer path reached exercise() / call(). Its mean over
+        /// the sub-simulations is the value of exercising there, given the
+        /// path so far, when what exercising pays depends on what follows.
+        double dual_exercised(const Scenario<T> &path, std::size_t event, DualState &s) const
+        {
+            return dual_restart(path, event, static_cast<std::int64_t>(event), s);
+        }
+
+        /// A sub-simulation of the dual bound: the value of `path` (as
+        /// dual_continuation's) never exercised from event `first` on.
+        double dual_never(const Scenario<T> &path, std::size_t first, DualState &s) const
+        {
+            return dual_restart(path, first, -2, s);
+        }
+
+      private:
+        /// From the outer path's never-exercised state at the start of
+        /// `first`: under the rule (`at` = -1), never exercised (-2), or
+        /// exercised at event `at` (>= 0).
+        double dual_restart(const Scenario<T> &path, std::size_t first, std::int64_t at, DualState &s,
+                            std::size_t *stopped = nullptr) const
+        {
+            const std::size_t n_events = events_.size();
+            if (stopped)
+                *stopped = n_events;
+            if (first >= n_events)
+                return s.never;
+            if (!compiled_)
+            {
+                scripting::Evaluator<T> &ev = *s.pilot->evaluator;
+                if (at == -1)
+                    ev.set_exercise_policy(&policy_);
+                else if (at == -2)
+                    ev.set_exercise_never();
+                else
+                    ev.set_exercise_at(static_cast<std::size_t>(at));
+                ev.restore(s.at_start[first]);
+                for (std::size_t i = first; i < n_events; ++i)
+                {
+                    run_event(path, i, ev);
+                    if (stopped && *stopped == n_events && ev.exercised())
+                        *stopped = i;
+                }
+                const double value = static_cast<double>(ev.payoff());
+                ev.set_exercise_policy(&policy_);
+                return value;
+            }
+            MachineBuffers &b = s.pilot->buffers;
+            const PilotScratch &w = s.pilot->scratch;
+            const std::size_t n_vars = static_cast<std::size_t>(program_.n_vars);
+            std::copy_n(w.vars.begin() + static_cast<std::ptrdiff_t>(first * n_vars), n_vars, b.vars.begin());
+            scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
+                                    b.if_mode.data(), w.payoffs[first]};
+            const scripting::ProgramView view = program_.view();
+            const scripting::ExerciseView rule = exercise_view();
+            m.exercise = &rule;
+            if (at == -2)
+                m.exercise_mode = scripting::ExerciseMode::Never;
+            else if (at >= 0)
+            {
+                m.exercise_mode = scripting::ExerciseMode::AtEvent;
+                m.exercise_at = static_cast<std::int32_t>(at);
+            }
+            for (std::size_t i = first; i < n_events; ++i)
+            {
+                const Sample<T> &smp = path[i];
+                check_event_sizes(smp, i);
+                scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
+                                     smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
+                                     smp.forwards.data(), &smp.inst_vol);
+                if (stopped && *stopped == n_events && m.exercised)
+                    *stopped = i;
+            }
+            if (m.exercise_twice)
+                throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
+            return static_cast<double>(m.payoff);
+        }
+
+      public:
         /// The tree evaluator's per-thread state (bytecode off, or an early
         /// exercise the bytecode does not take): a copy of the product's evaluator -- its variables,
         /// baseline and settings, and the exercise rule it points to, which
@@ -718,6 +958,23 @@ namespace quantModeling
                 return;
             }
             payoffs_compiled(path, out, static_cast<MachineBuffers &>(state));
+        }
+
+        void payoffs_of_events(const Scenario<T> &path, std::span<const std::size_t> events, std::vector<T> &out,
+                               typename ISimulatableProduct<T>::PayoffState *state) const override
+        {
+            if (runs_bytecode())
+            {
+                run_compiled(path, out, state ? *static_cast<MachineBuffers *>(state) : buffers_, events.size(),
+                             [&](std::size_t k)
+                             { return events[k]; });
+                return;
+            }
+            scripting::Evaluator<T> &evaluator = state ? *static_cast<TreeState *>(state)->evaluator : *evaluator_;
+            evaluator.initialize();
+            for (const std::size_t i : events)
+                run_event(path, i, evaluator);
+            out.assign(1, evaluator.payoff());
         }
 
         /// The batched interpreter's buffers (P1a): kBatch lanes of
@@ -776,7 +1033,7 @@ namespace quantModeling
                 const double *discounts[W];
                 const double *survivals[W];
                 const double *forwards[W];
-                double numeraire[W];
+                double numeraire[W], inst_vol[W];
                 for (std::size_t i = 0; i < events_.size(); ++i)
                 {
                     for (int l = 0; l < W; ++l)
@@ -787,10 +1044,11 @@ namespace quantModeling
                         survivals[l] = smp.monitored.data();
                         forwards[l] = smp.forwards.data();
                         numeraire[l] = smp.numeraire;
+                        inst_vol[l] = smp.inst_vol;
                     }
                     check_event_sizes((*paths[0])[i], i);
                     scripting::run_event_batch(view, program_.event_begin[i], program_.event_begin[i + 1], m, spots,
-                                               discounts, numeraire, lanes, survivals, forwards);
+                                               discounts, numeraire, lanes, survivals, forwards, inst_vol);
                 }
                 if (m.exercise_twice)
                     throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
@@ -814,13 +1072,18 @@ namespace quantModeling
          * @param variables  when not null: timeline().size() rows of
          *                   variable_names().size() values, row by row — the
          *                   state after each event.
+         * @param exercised  when not null: timeline().size() values, whether
+         *                   the right of exercise() / call() has been used
+         *                   by the end of each event.
          */
         void replay(const Scenario<T> &path, std::vector<T> &cumulative,
-                    std::vector<T> *variables = nullptr) const
+                    std::vector<T> *variables = nullptr, std::vector<char> *exercised = nullptr) const
         {
             cumulative.resize(events_.size());
             if (variables != nullptr)
                 variables->clear();
+            if (exercised != nullptr)
+                exercised->assign(events_.size(), 0);
             evaluator_->initialize();
             for (std::size_t i = 0; i < events_.size(); ++i)
             {
@@ -829,6 +1092,8 @@ namespace quantModeling
                 if (variables != nullptr)
                     variables->insert(variables->end(), evaluator_->variables().begin(),
                                       evaluator_->variables().end());
+                if (exercised != nullptr)
+                    (*exercised)[i] = evaluator_->exercised() ? 1 : 0;
             }
         }
 
@@ -881,7 +1146,7 @@ namespace quantModeling
                 check_event_sizes(smp, i);
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
                                      smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
-                                     smp.forwards.data());
+                                     smp.forwards.data(), &smp.inst_vol);
                 if (m.exercise_twice)
                     throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
             };
@@ -898,6 +1163,37 @@ namespace quantModeling
             m.exercise_log = nullptr;
             m.exercise_mode = scripting::ExerciseMode::AtEvent;
             out.opportunities.reserve(static_cast<std::size_t>(log.count));
+            out.n_regressors = exercise_regressors_;
+            out.regressors.resize(static_cast<std::size_t>(log.count) * exercise_regressors_);
+            // A branch exercised at event e runs e and the events after it,
+            // but past e what an event does is a function of the variables
+            // and the payoff at its start and of the path alone: exercise()
+            // answers false there in every branch and in the never-exercised
+            // run, and only `pays` touches the payoff. So a branch stops at
+            // the first event i > e where (#685)
+            // - its variables and payoff are the never-exercised run's at i
+            //   (the right was exercised where the script ignores it, out of
+            //   the money): its value is that run's, to the bit;
+            // - its variables are those of an earlier branch at i whose
+            //   payoff did not move from i to the end (an American's
+            //   branches all reach the day after their exercise with
+            //   done = 1): it pays nothing more either. To the bit when the
+            //   tail pays nothing; a tail whose flows cancelled exactly on
+            //   the earlier branch's payoff is the one case this would miss.
+            // An American's branch then runs two events instead of all the
+            // dates left: the pilot is linear in the dates, not quadratic
+            // (daily put on SPY, 248 dates, 20,000 paths: 5,767 events run
+            // a path after its never-exercised run, then 2 a branch).
+            constexpr bool memo = std::is_same_v<T, double>;
+            if constexpr (memo)
+            {
+                w.tail_vars.resize(n_events * n_vars);
+                w.run_vars.resize(n_events * n_vars);
+                w.run_payoffs.resize(n_events);
+                w.tail_ok.assign(n_events, 0);
+            }
+            const auto same = [n_vars](const T *x, const T *y)
+            { return n_vars == 0 || std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
             for (std::int32_t k = 0; k < log.count; ++k)
             {
                 const auto event = static_cast<std::size_t>(log.events[k]);
@@ -906,12 +1202,53 @@ namespace quantModeling
                 m.exercised = false;
                 m.exercise_event = -1;
                 m.exercise_at = log.events[k];
+                std::size_t stop = n_events;
+                bool as_never = false;
                 for (std::size_t i = event; i < n_events; ++i)
+                {
+                    if constexpr (memo)
+                    {
+                        if (i > event)
+                        {
+                            if (std::memcmp(&m.payoff, &w.payoffs[i], sizeof(T)) == 0 &&
+                                same(b.vars.data(), w.vars.data() + i * n_vars))
+                            {
+                                m.payoff = static_cast<T>(out.never);
+                                as_never = true;
+                                stop = i;
+                                break;
+                            }
+                            if (w.tail_ok[i] && same(b.vars.data(), w.tail_vars.data() + i * n_vars))
+                            {
+                                stop = i;
+                                break;
+                            }
+                            std::copy_n(b.vars.data(), n_vars, w.run_vars.data() + i * n_vars);
+                            w.run_payoffs[i] = m.payoff;
+                        }
+                    }
                     run(i);
+                }
+                if constexpr (memo)
+                {
+                    // This branch's own tails that paid nothing: from where
+                    // it stopped back while its payoff stood still (it ran
+                    // to the end or reached an earlier such tail).
+                    if (!as_never)
+                        for (std::size_t i = stop; i-- > event + 1;)
+                        {
+                            if (std::memcmp(&w.run_payoffs[i], &m.payoff, sizeof(T)) != 0)
+                                break;
+                            std::copy_n(w.run_vars.data() + i * n_vars, n_vars, w.tail_vars.data() + i * n_vars);
+                            w.tail_ok[i] = 1;
+                        }
+                }
                 const double *r = w.log_regressors.data() +
                                   static_cast<std::size_t>(k) * static_cast<std::size_t>(scripting::kMaxExerciseRegressors);
-                out.opportunities.push_back(
-                    {event, std::vector<double>(r, r + exercise_regressors_), static_cast<double>(m.payoff)});
+                std::copy_n(r, exercise_regressors_,
+                            out.regressors.begin() + static_cast<std::ptrdiff_t>(k) *
+                                                         static_cast<std::ptrdiff_t>(exercise_regressors_));
+                out.opportunities.push_back({event, static_cast<double>(m.payoff)});
             }
             return out;
         }
@@ -921,31 +1258,98 @@ namespace quantModeling
         /// branch exercised at event e is the same path up to e, so it
         /// restarts there), then once per decision reached. Leaves `ev`
         /// under the product's rule.
-        ExercisePilotPath exercise_pilot_tree(const Scenario<T> &path, scripting::Evaluator<T> &ev) const
+        /// `keep`: where the states at the start of every event go (the
+        /// dual bound restarts its sub-simulations there); null: `w`'s.
+        /// `shortcuts`: a branch stops where exercise_pilot_compiled's does
+        /// (#692, the same values to the bit); off, every branch runs to the
+        /// end (the oracle, exercise_pilot_every_branch).
+        ExercisePilotPath exercise_pilot_tree(const Scenario<T> &path, scripting::Evaluator<T> &ev, PilotScratch &w,
+                                              std::vector<typename scripting::Evaluator<T>::State> *keep = nullptr,
+                                              bool shortcuts = true) const
         {
-            using Eval = scripting::Evaluator<T>;
             ExercisePilotPath out;
-            std::vector<typename Eval::ExerciseObservation> seen;
-            std::vector<typename Eval::State> at_start;
-            at_start.reserve(events_.size());
+            const std::size_t n_events = events_.size();
+            auto &at_start = keep != nullptr ? *keep : w.at_start;
+            // Assigned in place: a path reuses the previous one's vectors.
+            at_start.resize(n_events);
+            w.seen.clear();
             ev.set_exercise_never();
-            ev.record_exercises(&seen);
+            ev.record_exercises(&w.seen);
             ev.initialize();
-            for (std::size_t i = 0; i < events_.size(); ++i)
+            for (std::size_t i = 0; i < n_events; ++i)
             {
-                at_start.push_back(ev.state());
+                at_start[i].variables = ev.variables();
+                at_start[i].payoff = ev.payoff();
                 run_event(path, i, ev);
             }
             out.never = static_cast<double>(ev.payoff());
             ev.record_exercises(nullptr);
-            for (auto &obs : seen)
+            const std::size_t n_vars = ev.variables().size();
+            // The log's rows are the opportunities' regressors, in order
+            // (ExerciseLog::add checked their count).
+            out.n_regressors = w.seen.width;
+            out.opportunities.reserve(w.seen.size());
+            out.regressors.assign(w.seen.regressors.begin(), w.seen.regressors.end());
+            // The compiled pilot's shortcuts (#685), on the evaluator's
+            // state: past the exercised event, exercise() answers false in
+            // every branch and in the never-exercised run, and only `pays`
+            // touches the payoff, so the variables and the payoff at an
+            // event's start decide the rest of the branch. It stops at the
+            // first later event where they are the never-exercised run's
+            // (its value is that run's), or where its variables are those of
+            // an earlier branch whose payoff did not move from there to the
+            // end (it pays nothing more). See exercise_pilot_compiled.
+            const bool memo = std::is_same_v<T, double> && shortcuts;
+            if (memo)
             {
-                ev.set_exercise_at(obs.event);
-                ev.restore(at_start[obs.event]);
-                for (std::size_t i = obs.event; i < events_.size(); ++i)
+                w.tail_vars.resize(n_events * n_vars);
+                w.run_vars.resize(n_events * n_vars);
+                w.run_payoffs.resize(n_events);
+                w.tail_ok.assign(n_events, 0);
+            }
+            const auto same = [n_vars](const T *x, const T *y)
+            { return n_vars == 0 || std::memcmp(x, y, n_vars * sizeof(T)) == 0; };
+            for (const std::size_t event : w.seen.events)
+            {
+                ev.set_exercise_at(event);
+                ev.restore(at_start[event]);
+                std::size_t stop = n_events;
+                bool as_never = false;
+                for (std::size_t i = event; i < n_events; ++i)
+                {
+                    if constexpr (std::is_same_v<T, double>)
+                        if (memo && i > event)
+                        {
+                            const T *v = ev.variables().data();
+                            if (std::memcmp(&ev.payoff(), &at_start[i].payoff, sizeof(T)) == 0 &&
+                                same(v, at_start[i].variables.data()))
+                            {
+                                as_never = true;
+                                stop = i;
+                                break;
+                            }
+                            if (w.tail_ok[i] && same(v, w.tail_vars.data() + i * n_vars))
+                            {
+                                stop = i;
+                                break;
+                            }
+                            std::copy_n(v, n_vars, w.run_vars.data() + i * n_vars);
+                            w.run_payoffs[i] = ev.payoff();
+                        }
                     run_event(path, i, ev);
-                out.opportunities.push_back(
-                    {obs.event, std::move(obs.regressors), static_cast<double>(ev.payoff())});
+                }
+                if constexpr (std::is_same_v<T, double>)
+                    if (memo && !as_never)
+                        // This branch's own tails that paid nothing: from
+                        // where it stopped back while its payoff stood still.
+                        for (std::size_t i = stop; i-- > event + 1;)
+                        {
+                            if (std::memcmp(&w.run_payoffs[i], &ev.payoff(), sizeof(T)) != 0)
+                                break;
+                            std::copy_n(w.run_vars.data() + i * n_vars, n_vars, w.tail_vars.data() + i * n_vars);
+                            w.tail_ok[i] = 1;
+                        }
+                out.opportunities.push_back({event, as_never ? out.never : static_cast<double>(ev.payoff())});
             }
             ev.set_exercise_policy(policy_.empty() ? nullptr : &policy_);
             return out;
@@ -1040,6 +1444,8 @@ namespace quantModeling
             const std::int32_t max_fwd = program_.event_max_fwd[i];
             if (max_fwd >= 0 && static_cast<std::size_t>(max_fwd) >= smp.forwards.size())
                 throw InvalidInput("fwd(): the model did not fill this event's forwards");
+            if (program_.event_reads_vol[i] != 0 && !(to_double(smp.inst_vol) >= 0.0)) // NaN: Sample::allocate's mark
+                throw InvalidInput("vol(): the model gives no instantaneous volatility");
             const std::int32_t max_surv = program_.event_max_surv[i];
             if (max_surv >= 0 && static_cast<std::size_t>(max_surv) >= smp.monitored.size())
                 throw InvalidInput("survivalAbove/Below(): the model did not fill this event's survival "
@@ -1067,6 +1473,15 @@ namespace quantModeling
 
         void payoffs_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b) const
         {
+            run_compiled(path, out, b, events_.size(), [](std::size_t k)
+                         { return k; });
+        }
+
+        /// The events event(0), ..., event(n - 1) of a path, in order.
+        template <class EventAt>
+        void run_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b, std::size_t n,
+                          EventAt event) const
+        {
             start_variables(b.vars);
             scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
                                     b.if_mode.data(), T(0)};
@@ -1074,13 +1489,14 @@ namespace quantModeling
             const scripting::ExerciseView rule = exercise_view();
             if (has_exercise_)
                 m.exercise = &rule;
-            for (std::size_t i = 0; i < events_.size(); ++i)
+            for (std::size_t k = 0; k < n; ++k)
             {
+                const std::size_t i = event(k);
                 const Sample<T> &smp = path[i];
                 check_event_sizes(smp, i);
                 scripting::run_event(view, program_.event_begin[i], program_.event_begin[i + 1], m,
                                      smp.spots.data(), smp.discounts.data(), smp.numeraire, smp.monitored.data(),
-                                     smp.forwards.data());
+                                     smp.forwards.data(), &smp.inst_vol);
             }
             if (m.exercise_twice)
                 throw InvalidInput("exercise() / call() is reached twice in one event: one decision per date");
@@ -1127,9 +1543,11 @@ namespace quantModeling
             scripting::Evaluator<T> replay; // always hard (see class doc)
             replay.set_variable_count(n_variables);
             replay.set_suppress_payoff(true);
+            replay.set_historical(true);
             replay.initialize();
 
             Scenario<T> fixing_sample(1);
+            double paid = 0.0;
             for (const scripting::Event &event : historical_events_)
             {
                 const auto it = fixings.find(event.date);
@@ -1144,6 +1562,10 @@ namespace quantModeling
                 replay.set_event(fixing_sample, 0);
                 for (const scripting::ExprTree &statement : event.statements)
                     replay.run(*statement);
+                const double now = to_double(replay.suppressed_payoff());
+                if (now != paid)
+                    historical_flows_.emplace_back(event.date, now - paid);
+                paid = now;
             }
             historical_payments_ = to_double(replay.suppressed_payoff());
             return replay.variables();
@@ -1153,6 +1575,9 @@ namespace quantModeling
         std::vector<scripting::Event> historical_events_; ///< replayed once, at construction
         TimeLine timeline_;
         std::vector<SampleDef> defline_;
+        std::optional<SmoothingPlan> smoothing_;      ///< ScriptSettings::numerical_smoothing
+        std::optional<SmoothingPlan> preintegration_; ///< ScriptSettings::preintegration
+        std::string preintegration_refusal_;
         std::size_t n_underlyings_ = 1;
         scripting::ScriptAnalysis analysis_;
         std::vector<std::string> variable_names_;
@@ -1163,6 +1588,7 @@ namespace quantModeling
             evaluator_; ///< per-path state (§5.4); hard or fuzzy
         std::vector<T> baseline_;
         double historical_payments_ = 0.0;
+        std::vector<std::pair<Date, double>> historical_flows_;
         scripting::Program program_;
         scripting::ir::Script ir_;
         bool compiled_ = false;

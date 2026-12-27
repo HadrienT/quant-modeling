@@ -199,7 +199,9 @@ namespace quantModeling
         const SuperbucketResult r = bucket(q);
         for (const QuoteVega &v : r.quotes)
             if (v.slice == 2)
+            {
                 EXPECT_EQ(v.vega, 0.0);
+            }
         check_quote_vegas(1e-3);
     }
 

@@ -84,6 +84,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/strategy/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Strategy Chat Endpoint
+         * @description A sentence becomes a quant-backtest strategy script, checked by the
+         *     engine and read back by it; or a question, when the sentence leaves a
+         *     choice open (issue 622). The model never runs anything.
+         */
+        post: operations["strategy_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -179,6 +201,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/families": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Families */
+        get: operations["backtest_families"];
+        put?: never;
+        /** Backtest Open Family */
+        post: operations["backtest_open_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Default Family
+         * @description The family a signed-in account's runs are recorded in when no other
+         *     is picked: opened on the first call, again after the user closed it, the
+         *     same one otherwise (issue 736). A POST, since it may open a family; the
+         *     listing below never does.
+         */
+        post: operations["backtest_default_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Family */
+        get: operations["backtest_family"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Close Family
+         * @description Closed, a family takes no new trial; its trials stay and keep
+         *     counting (ADR-014: a family is closed, never shrunk).
+         */
+        post: operations["backtest_close_family"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backtest Family Trials */
+        get: operations["backtest_family_trials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/families/{family_id}/trials/{trial_id}/promotion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Promotion
+         * @description The `quant-trading.promotion.v1` package of a report of the family
+         *     (quant-trading docs/contract.md §3.5), built only when every criterion
+         *     of ADR-012 and every integrity check passes; otherwise the checks, with
+         *     a refusal that names each one that failed. The report is run again on
+         *     the ledger as it was, recording nothing; nothing is sent to
+         *     quant-trading: the package is returned, to download.
+         */
+        post: operations["backtest_promotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/hedging": {
         parameters: {
             query?: never;
@@ -196,6 +339,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Options
+         * @description A strategy script over SPX options on the end-of-day history
+         *     (quant-backtest B18): a task, polled at `/tasks/{id}`.
+         */
+        post: operations["backtest_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Report */
+        post: operations["backtest_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/risk-model": {
         parameters: {
             query?: never;
@@ -207,6 +388,23 @@ export interface paths {
         put?: never;
         /** Backtest Risk Model */
         post: operations["backtest_risk_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backtest Script */
+        post: operations["backtest_script"];
         delete?: never;
         options?: never;
         head?: never;
@@ -408,28 +606,6 @@ export interface paths {
          *     blueprint/wp/15-future-quant-surfaces.md §1).
          */
         get: operations["cleaned_iv_surface"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/local-vol/price": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Price Local Vol
-         * @description Price a European vanilla option using a Dupire local-volatility surface
-         *     calibrated from the ticker's option chain: clean -> SVI per maturity ->
-         *     Dupire (Gatheral closed form) -> Euler-Maruyama Monte Carlo.
-         */
-        get: operations["price_local_vol"];
         put?: never;
         post?: never;
         delete?: never;
@@ -725,58 +901,6 @@ export interface paths {
         post?: never;
         /** Api Delete Portfolio */
         delete: operations["api_delete_portfolio"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/positions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Add Position */
-        post: operations["api_add_position"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/positions/{position_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Api Update Position */
-        put: operations["api_update_position"];
-        post?: never;
-        /** Api Remove Position */
-        delete: operations["api_remove_position"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolios/{portfolio_id}/price": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Price Portfolio */
-        post: operations["api_price_portfolio"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1211,74 +1335,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/price/bond/fixed-rate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Fixed Rate Bond Endpoint */
-        post: operations["price_fixed_rate_bond"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/bond/zero-coupon": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Zero Coupon Bond Endpoint */
-        post: operations["price_zero_coupon_bond"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/commodity/forward": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Commodity Forward Endpoint */
-        post: operations["price_commodity_forward"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/commodity/option": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Commodity Option Endpoint */
-        post: operations["price_commodity_option"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/price/devices": {
         parameters: {
             query?: never;
@@ -1293,57 +1349,6 @@ export interface paths {
         get: operations["compute_devices"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/future": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Future Endpoint */
-        post: operations["price_future"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/fx/forward": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Fx Forward Endpoint */
-        post: operations["price_fx_forward"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/fx/option": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Fx Option Endpoint */
-        post: operations["price_fx_option"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1367,379 +1372,6 @@ export interface paths {
          *     quoted implied vol. One underlying, a ticker.
          */
         post: operations["market_vega"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/american-vanilla": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price American Vanilla Endpoint */
-        post: operations["price_american_vanilla"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/american-vanilla/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence American Vanilla
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_american_vanilla"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/asian": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Asian Endpoint */
-        post: operations["price_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/asian/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Asian
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/barrier": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Barrier Endpoint */
-        post: operations["price_barrier"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/barrier/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Barrier
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_barrier"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/basket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Basket Endpoint */
-        post: operations["price_basket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/basket/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Basket
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_basket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/dated-asian": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Dated Asian Endpoint */
-        post: operations["price_dated_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/dated-asian/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Dated Asian
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_dated_asian"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/digital": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Digital Endpoint */
-        post: operations["price_digital"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/lookback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Lookback Endpoint */
-        post: operations["price_lookback"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/lookback/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Lookback
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_lookback"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/quanto": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Price Quanto Endpoint
-         * @description A foreign asset paid in the domestic currency at a fixed rate: Black-Scholes
-         *     with the quanto drift adjustment. `rho` in the greeks is the domestic-rate rho;
-         *     the model's inputs (rates, vols, correlation) are the caller's.
-         */
-        post: operations["price_quanto"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/quanto/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Quanto
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_quanto"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/rainbow": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Rainbow Endpoint */
-        post: operations["price_rainbow"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/rainbow/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Rainbow
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_rainbow"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/vanilla": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Vanilla Endpoint */
-        post: operations["price_vanilla"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/option/vanilla/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Vanilla
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_vanilla"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1872,6 +1504,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/price/scripted/compile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compile Script Endpoint
+         * @description The GPU kernels Price would run for the request (its model, sampler and
+         *     greeks), compiled without pricing (kernel_compile.py, issue 626). A
+         *     malformed script or missing market data is a 422, as for Price.
+         */
+        post: operations["compile_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/price/scripted/convergence": {
         parameters: {
             query?: never;
@@ -1915,201 +1569,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/price/structured/autocall": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Autocall Endpoint */
-        post: operations["price_autocall"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/structured/autocall/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Autocall
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_autocall"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/structured/mountain": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Mountain Endpoint */
-        post: operations["price_mountain"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/structured/mountain/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Mountain
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_mountain"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/dispersion-swap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Dispersion Swap Endpoint */
-        post: operations["price_dispersion_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/dispersion-swap/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Dispersion Swap
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_dispersion_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/variance-swap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Variance Swap Endpoint */
-        post: operations["price_variance_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/variance-swap/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Variance Swap
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_variance_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/volatility-swap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Price Volatility Swap Endpoint */
-        post: operations["price_volatility_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/price/volatility/volatility-swap/convergence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convergence Volatility Swap
-         * @description The engine's standard error measured at N/32 ... N/2 paths, each
-         *     point its own pricing: about the cost of the pricing itself. The
-         *     point at N is the pricing route's own answer.
-         */
-        post: operations["convergence_volatility_swap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2123,6 +1582,11 @@ export interface components {
             not_included: string[];
             /** Portfolios */
             portfolios: components["schemas"]["Portfolio-Output"][];
+            /**
+             * Research Families
+             * @default []
+             */
+            research_families: components["schemas"]["ExportedFamily"][];
         };
         /**
          * AdjustmentRisks
@@ -2160,6 +1624,11 @@ export interface components {
              * @description Tenor of the swap, the swaption or the spread
              */
             tenor: number;
+            /**
+             * Trades
+             * @description For a swaption volatility: the number of trades whose median it is
+             */
+            trades?: number | null;
         };
         /** Adjustments */
         Adjustments: {
@@ -2180,6 +1649,11 @@ export interface components {
             cva_rule_of_thumb: number;
             /** Cva Unilateral */
             cva_unilateral: number;
+            /**
+             * Cva Unilateral Error
+             * @description Monte-Carlo standard error of the unilateral CVA, path by path
+             */
+            cva_unilateral_error: number;
             dva: components["schemas"]["Estimate"];
             dva_independent: components["schemas"]["Estimate"];
             /** Fba */
@@ -2215,7 +1689,7 @@ export interface components {
             mva: number;
             /**
              * Mva Error
-             * @description Standard error of the MVA given the margin model: without the noise of the regression that fitted it
+             * @description Standard error of the MVA, with the noise of the regression that fitted the margin model
              */
             mva_error: number;
         };
@@ -2231,103 +1705,6 @@ export interface components {
             shrinkage: (number | null)[];
             /** Weights */
             weights: number[][];
-        };
-        /**
-         * AmericanEngineType
-         * @enum {string}
-         */
-        AmericanEngineType: "binomial" | "trinomial" | "mc";
-        /** AmericanVanillaRequest */
-        AmericanVanillaRequest: {
-            /** Dividend */
-            dividend: number;
-            /** @default binomial */
-            engine: components["schemas"]["AmericanEngineType"];
-            /**
-             * Exercise Per Year
-             * @description engine='mc': Bermudan exercise dates a year standing for continuous exercise.
-             * @default 50
-             */
-            exercise_per_year: number;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @description engine='mc': pricing paths (the exercise rule's pilot is a quarter of them, 20,000 to 200,000).
-             * @default 100000
-             */
-            n_paths: number;
-            /**
-             * Pde Space Steps
-             * @default 100
-             */
-            pde_space_steps: number;
-            /**
-             * Pde Time Steps
-             * @default 100
-             */
-            pde_time_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Tree Steps
-             * @default 100
-             */
-            tree_steps: number;
-            /** Vol */
-            vol: number;
-        };
-        /**
-         * AsianAverageType
-         * @enum {string}
-         */
-        AsianAverageType: "arithmetic" | "geometric";
-        /** AsianRequest */
-        AsianRequest: {
-            /** @default arithmetic */
-            average_type: components["schemas"]["AsianAverageType"];
-            /** Dividend */
-            dividend: number;
-            /** @default analytic */
-            engine: components["schemas"]["EngineType"];
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
         };
         /** Asset */
         Asset: {
@@ -2395,67 +1772,6 @@ export interface components {
             /** Username */
             username: string;
         };
-        /** AutocallRequest */
-        AutocallRequest: {
-            /**
-             * Autocall Barrier
-             * @default 1
-             */
-            autocall_barrier: number;
-            /**
-             * Coupon Barrier
-             * @default 0.8
-             */
-            coupon_barrier: number;
-            /**
-             * Coupon Rate
-             * @default 0.05
-             */
-            coupon_rate: number;
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /**
-             * Ki Continuous
-             * @default false
-             */
-            ki_continuous: boolean;
-            /**
-             * Memory Coupon
-             * @default true
-             */
-            memory_coupon: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 1000
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates: number[];
-            /**
-             * Put Barrier
-             * @default 0.6
-             */
-            put_barrier: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Vol */
-            vol: number;
-        };
         /** BSPathRequest */
         BSPathRequest: {
             /**
@@ -2513,6 +1829,8 @@ export interface components {
             drifted_inputs: components["schemas"]["DriftedTable"][];
             /** Event Id */
             event_id: string;
+            /** Explanation */
+            explanation?: string | null;
             /** Kind */
             kind: string;
             outcome: components["schemas"]["ReplayOutcome"];
@@ -2527,11 +1845,6 @@ export interface components {
                 [key: string]: number | null;
             };
         };
-        /**
-         * BarrierKind
-         * @enum {string}
-         */
-        BarrierKind: "up-and-in" | "up-and-out" | "down-and-in" | "down-and-out";
         /** BarrierOut */
         BarrierOut: {
             /** Barrier */
@@ -2546,100 +1859,6 @@ export interface components {
             vanilla_price: number;
             /** Vanilla Stderr */
             vanilla_stderr: number;
-        };
-        /** BarrierRequest */
-        BarrierRequest: {
-            barrier_kind: components["schemas"]["BarrierKind"];
-            /** Barrier Level */
-            barrier_level: number;
-            /**
-             * Brownian Bridge
-             * @default true
-             */
-            brownian_bridge: boolean;
-            /** Dividend */
-            dividend: number;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 50000
-             */
-            n_paths: number;
-            /**
-             * N Steps
-             * @default 0
-             */
-            n_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Rebate
-             * @default 0
-             */
-            rebate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
-        /** BasketRequest */
-        BasketRequest: {
-            /** Dividends */
-            dividends?: number[];
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Antithetic
-             * @default true
-             */
-            mc_antithetic: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Pairwise Correlation
-             * @default 0
-             */
-            pairwise_correlation: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /** Strike */
-            strike: number;
-            /** Vols */
-            vols: number[];
-            /** Weights */
-            weights?: number[];
-        };
-        /** BatchPriceResponse */
-        BatchPriceResponse: {
-            portfolio: components["schemas"]["Portfolio-Output"];
-            risk_summary: components["schemas"]["PortfolioRiskSummary"];
         };
         /** BenchmarkRate */
         BenchmarkRate: {
@@ -2658,6 +1877,29 @@ export interface components {
             rate: number | null;
             /** Series Id */
             series_id: string;
+        };
+        /**
+         * BlackCoxResponse
+         * @description Black-Cox (1976), calibrated to the same inputs as Merton, the covenant
+         *     at covenant_ratio of the debt's riskless value. Per maturity of the
+         *     StructuralResponse: spreads, default probabilities by the covenant or at
+         *     maturity, and by the covenant alone.
+         */
+        BlackCoxResponse: {
+            /** Asset Value */
+            asset_value: number;
+            /** Asset Vol */
+            asset_vol: number;
+            /** Covenant Default Probabilities */
+            covenant_default_probabilities: number[];
+            /** Covenant Ratio */
+            covenant_ratio: number;
+            /** Default Probabilities */
+            default_probabilities: number[];
+            /** Iterations */
+            iterations: number;
+            /** Spreads */
+            spreads: number[];
         };
         /** BondAnalytics */
         BondAnalytics: {
@@ -2749,6 +1991,11 @@ export interface components {
             ead_today: number;
             /** Expected Ead */
             expected_ead: number[];
+            /**
+             * Expected Ead Error
+             * @description Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method
+             */
+            expected_ead_error: number[];
             /** Investment Grade */
             investment_grade: boolean;
             /** Lgd */
@@ -2841,70 +2088,6 @@ export interface components {
             /** Lib Build */
             lib_build: string;
         };
-        /** CommodityForwardRequest */
-        CommodityForwardRequest: {
-            /**
-             * Convenience Yield
-             * @default 0
-             */
-            convenience_yield: number;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Storage Cost
-             * @default 0
-             */
-            storage_cost: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Vol
-             * @default 0.2
-             */
-            vol: number;
-        };
-        /** CommodityOptionRequest */
-        CommodityOptionRequest: {
-            /**
-             * Convenience Yield
-             * @default 0
-             */
-            convenience_yield: number;
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Storage Cost
-             * @default 0
-             */
-            storage_cost: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
         /** CompaniesResponse */
         CompaniesResponse: {
             /** Companies */
@@ -2960,7 +2143,7 @@ export interface components {
         /**
          * ComputeTimings
          * @description compute_ms split by phase. The phases are exclusive: market + calibration
-         *     + engine + other = compute_ms. greeks_ms comes on top of it.
+         *     + engine + other = compute_ms.
          */
         ComputeTimings: {
             /**
@@ -2969,16 +2152,16 @@ export interface components {
              */
             calibration_ms: number;
             /**
+             * Compile Ms
+             * @description Compiling the script's GPU kernels (NVRTC and nvJitLink), taken out of engine_ms: a one-off cost, the next runs of the same script and model read the kernels from the cache. 0 when none was compiled.
+             * @default 0
+             */
+            compile_ms: number;
+            /**
              * Engine Ms
              * @description The numerical method alone: the Monte-Carlo run(s) with their adjoint greeks, the tree, the PDE or the closed form.
              */
             engine_ms: number;
-            /**
-             * Greeks Ms
-             * @description The greeks the engine did not give, by bumping and revaluing (bumped_greeks): each revaluation reloads its market. Not in compute_ms.
-             * @default 0
-             */
-            greeks_ms: number;
             /**
              * Market Ms
              * @description Reading market data from the database (prices, option chain, dividend, curves) and preparing it.
@@ -3221,7 +2404,7 @@ export interface components {
             initial_margin_model: "auto" | "simm" | "regression";
             /**
              * Initial Margin Today
-             * @description The initial margin actually computed today (a SIMM amount): the projected profile is scaled to start from it
+             * @description The initial margin actually computed today (a SIMM amount): the projected profile is scaled to start from it, the margin received and the margin posted alike
              */
             initial_margin_today?: number | null;
             /**
@@ -3307,65 +2490,28 @@ export interface components {
             last: string;
         };
         /**
-         * DatedAsianRequest
-         * @description Average-price Asian priced from calendar fixing dates through the
-         *     timeline / day-count architecture (distinct from the legacy AsianRequest,
-         *     which takes a single float maturity).
+         * DeflatedLedger
+         * @description The family's trial ledger as the deflated Sharpe ratio read it: the
+         *     counts behind its columns (see blueprint/wp/24-backtest.md).
          */
-        DatedAsianRequest: {
+        DeflatedLedger: {
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Not Aligned */
+            not_aligned: number;
             /**
-             * Day Count
-             * @default ACT/365F
-             * @enum {string}
-             */
-            day_count: "ACT/365F" | "ACT/360" | "30/360" | "ACT/ACT";
-            /**
-             * Dividend
+             * Other Trials
              * @default 0
              */
-            dividend: number;
-            /** Fixing Dates */
-            fixing_dates: string[];
-            /**
-             * Geometric
-             * @default false
-             */
-            geometric: boolean;
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Sampler
-             * @default sobol
-             * @enum {string}
-             */
-            sampler: "pseudo" | "sobol";
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Valuation Date
-             * Format: date
-             * @description Time 0. Defaults to today (UTC) when omitted.
-             */
-            valuation_date?: string;
-            /** Vol */
-            vol: number;
+            other_trials: number;
+            /** Recorded */
+            recorded: number;
+            /** Up To */
+            up_to: number;
         };
         /** DeflatedSharpe */
         DeflatedSharpe: {
@@ -3378,6 +2524,16 @@ export interface components {
             /** Expected Maximum */
             expected_maximum: number | null;
             /**
+             * Family Trials
+             * @default 0
+             */
+            family_trials: number;
+            /**
+             * Grid Trials
+             * @default 0
+             */
+            grid_trials: number;
+            /**
              * Journal
              * @default
              */
@@ -3387,12 +2543,29 @@ export interface components {
              * @default 0
              */
             journal_trials: number;
+            ledger?: components["schemas"]["DeflatedLedger"] | null;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
             /** Sharpe */
             sharpe: number | null;
             /** Sharpe Deviation */
             sharpe_deviation: number | null;
+            /**
+             * Source
+             * @default journal
+             * @enum {string}
+             */
+            source: "family" | "journal";
             /** Trials */
             trials: number;
+            /**
+             * Variance Trials
+             * @default 0
+             */
+            variance_trials: number;
         };
         /**
          * DeltaBucketRow
@@ -3445,13 +2618,14 @@ export interface components {
         };
         /**
          * DerivativeSpec
-         * @description A derivative priced by the pricing registry (valuation.PRODUCTS).
+         * @description A derivative booked with a hand-written pricer, before the product
+         *     library. Read only to be rewritten as the library's term sheet
+         *     (portfolio_ledger.migrate, WP 36 lot 4); one the library has no term
+         *     sheet for is kept, and not marked. Also the internal view of a script
+         *     position the desk models mark (portfolio_scripts, portfolio_models).
          *
          *     `params` is the pricing request at trade time (decimals, as the API takes
-         *     them). At each valuation date its market fields are replaced by that
-         *     day's market (portfolio_valuation.py): spot from `underlying`'s close, the
-         *     time left to `expiry`, the rate from the currency's curve, the vol from
-         *     the underlying's history — whatever the stored market allows.
+         *     them).
          */
         DerivativeSpec: {
             /**
@@ -3478,80 +2652,6 @@ export interface components {
             product: string;
             /** Underlying */
             underlying?: string | null;
-        };
-        /**
-         * DigitalPayoffKind
-         * @enum {string}
-         */
-        DigitalPayoffKind: "cash-or-nothing" | "asset-or-nothing";
-        /** DigitalRequest */
-        DigitalRequest: {
-            /**
-             * Cash Amount
-             * @default 1
-             */
-            cash_amount: number;
-            /** Dividend */
-            dividend: number;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /** @default cash-or-nothing */
-            payoff_type: components["schemas"]["DigitalPayoffKind"];
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
-        };
-        /** DispersionSwapRequest */
-        DispersionSwapRequest: {
-            /** Dividends */
-            dividends?: number[];
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates?: number[];
-            /**
-             * Pairwise Correlation
-             * @default 0
-             */
-            pairwise_correlation: number;
-            /**
-             * Rate
-             * @default 0.05
-             */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /**
-             * Strike Spread
-             * @default 0
-             */
-            strike_spread: number;
-            /** Vols */
-            vols: number[];
-            /** Weights */
-            weights?: number[];
         };
         /** DistributionMarket */
         DistributionMarket: {
@@ -3655,6 +2755,7 @@ export interface components {
             ticker?: string | null;
             /**
              * Ttm
+             * @description Horizon in years: up to 20 for SABR (where Hagan's expansion fails most, issue 711), 5 for the other models.
              * @default 1
              */
             ttm: number;
@@ -3671,6 +2772,12 @@ export interface components {
             /** Atm Vol Stderr */
             atm_vol_stderr: (number | null)[];
             barrier?: components["schemas"]["BarrierOut"] | null;
+            /**
+             * Device
+             * @description Where the paths were simulated: 'cpu', or 'gpu (<card>)' for SABR when the server has a GPU (the same scheme and draws as the CPU).
+             * @default cpu
+             */
+            device: string;
             /** Dividend */
             dividend: number;
             forward_smile?: components["schemas"]["SmileOut"] | null;
@@ -3686,6 +2793,11 @@ export interface components {
             quantile_levels: number[];
             /** Rate */
             rate: number;
+            /**
+             * Sabr Pde Grid
+             * @description SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).
+             */
+            sabr_pde_grid?: number[] | null;
             /** Smiles */
             smiles: components["schemas"]["SmileOut"][];
             /** Spot */
@@ -3736,11 +2848,6 @@ export interface components {
             /** Version */
             version: string;
         };
-        /**
-         * EngineType
-         * @enum {string}
-         */
-        EngineType: "analytic" | "mc" | "binomial" | "trinomial" | "pde";
         /**
          * EquityMarket
          * @description The share of a netting set that holds equity options (lot X14): a
@@ -3836,6 +2943,12 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** ExportedFamily */
+        ExportedFamily: {
+            family: components["schemas"]["ResearchFamily"];
+            /** Trials */
+            trials: components["schemas"]["LedgerTrial"][];
+        };
         /** ExposureProfileOut */
         ExposureProfileOut: {
             /** Ee */
@@ -3865,57 +2978,6 @@ export interface components {
             pfe_error: number[];
             /** Times */
             times: number[];
-        };
-        /** FXForwardRequest */
-        FXForwardRequest: {
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate Domestic */
-            rate_domestic: number;
-            /** Rate Foreign */
-            rate_foreign: number;
-            /**
-             * Spot
-             * @description Spot FX rate (domestic per foreign)
-             */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Vol
-             * @default 0.1
-             */
-            vol: number;
-        };
-        /** FXOptionRequest */
-        FXOptionRequest: {
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate Domestic */
-            rate_domestic: number;
-            /** Rate Foreign */
-            rate_foreign: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** Vol */
-            vol: number;
         };
         /** FactorRegression */
         FactorRegression: {
@@ -3948,6 +3010,49 @@ export interface components {
             r_squared: number | null;
             /** Residual Volatility */
             residual_volatility: number | null;
+        };
+        /** FamilyClose */
+        FamilyClose: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** FamilyCreate */
+        FamilyCreate: {
+            /**
+             * Name
+             * @description e.g. 12-1 momentum on the S&P 500
+             */
+            name: string;
+            /**
+             * Question
+             * @description The research question the family tests.
+             * @default
+             */
+            question: string;
+        };
+        /**
+         * FamilyRun
+         * @description Where a run stands in its research family (`backtest/family.py`).
+         */
+        FamilyRun: {
+            /**
+             * Added
+             * @default true
+             */
+            added: boolean;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Family Name */
+            family_name: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Ids */
+            trial_ids: number[];
         };
         /** FigureCell */
         FigureCell: {
@@ -3987,29 +3092,6 @@ export interface components {
             report_date: string | null;
             /** Url */
             url: string | null;
-        };
-        /** FixedRateBondRequest */
-        FixedRateBondRequest: {
-            /**
-             * Coupon Frequency
-             * @default 1
-             */
-            coupon_frequency: number;
-            /** Coupon Rate */
-            coupon_rate: number;
-            /** Discount Factors */
-            discount_factors?: number[];
-            /** Discount Times */
-            discount_times?: number[];
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
         };
         /** Fold */
         Fold: {
@@ -4125,24 +3207,6 @@ export interface components {
             ratios: components["schemas"]["StatementRow"][];
             /** Rows */
             rows: components["schemas"]["StatementRow"][];
-        };
-        /** FutureRequest */
-        FutureRequest: {
-            /** Dividend */
-            dividend: number;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Notional
-             * @default 1
-             */
-            notional: number;
-            /** Rate */
-            rate: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
         };
         /** FxCorrelationResponse */
         FxCorrelationResponse: {
@@ -4637,6 +3701,11 @@ export interface components {
              * @description 2 kappa theta > xi^2.
              */
             feller: boolean;
+            /**
+             * Horizon
+             * @description Set when the fit left surface slices out (issue 671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.
+             */
+            horizon?: number | null;
             /** Iv Rmse */
             iv_rmse: number;
             /** Iv Worst */
@@ -4655,6 +3724,48 @@ export interface components {
             v0: number;
             /** Xi */
             xi: number;
+        };
+        /**
+         * HestonHullWhiteFit
+         * @description model='heston_hull_white': Heston fitted to the stored surface under
+         *     the Hull-White rates and the two rates correlations, each quote priced
+         *     by the model's own characteristic function (C++
+         *     market/heston_calibration.hpp, calibrate_heston_hull_white).
+         *     iv_rmse / iv_worst: implied-vol errors over the fitted points, in vol
+         *     (0.01 = one vol point). n_quotes / n_maturities: the points they cover;
+         *     the warning heston_hull_white_unpriced counts the others.
+         */
+        HestonHullWhiteFit: {
+            /**
+             * Feller
+             * @description 2 kappa theta > xi^2.
+             */
+            feller: boolean;
+            /**
+             * Horizon
+             * @description Set when the fit left surface slices out (issue 671): the last maturity it sees, in years, the last option expiry with a market forward. The warning heston_fit_beyond_last_expiry lists the slices left out.
+             */
+            horizon?: number | null;
+            /** Iv Rmse */
+            iv_rmse: number;
+            /** Iv Worst */
+            iv_worst: number;
+            /** N Maturities */
+            n_maturities: number;
+            /** N Quotes */
+            n_quotes: number;
+            /**
+             * Parameters
+             * @description Every parameter of the model, Heston's and the rates', with its source.
+             */
+            parameters: components["schemas"]["ParameterSource"][];
+            /**
+             * Rho Bounds
+             * @description The interval rho_{S,v} was fitted in: the (S, v, r) correlation matrix is positive semi-definite inside it.
+             */
+            rho_bounds: number[];
+            /** @description The price at other equity-rates correlations (hull_white.rho_spot_rate_risk, off by default). */
+            rho_spot_rate_risk?: components["schemas"]["RhoSpotRateRisk"] | null;
         };
         /**
          * HestonOverrides
@@ -4808,6 +3919,11 @@ export interface components {
             date: string;
             /** Market Value */
             market_value: number | null;
+            /**
+             * Pnl Since
+             * @description The daily P&L is measured from the portfolio's value on this earlier date, the business days in between having no mark; absent when it is measured from the previous business day.
+             */
+            pnl_since?: string | null;
         };
         /** HistoryRequest */
         HistoryRequest: {
@@ -4891,10 +4007,28 @@ export interface components {
             mean_reversion: number;
             /**
              * Rho
-             * @description Equity-rates correlation.
+             * @description Equity-rates correlation rho_{S,r}. 0 by default under model='hull_white'. Under model='heston_hull_white' the default is the historical estimate (weekly log returns of the ticker against weekly changes of the 5-year Treasury yield over two years; Bouzoubaa and Osseiran 2010, §20.1.1: no traded instrument implies it, historical estimates are the best starting point); a value typed here overrides it.
              * @default 0
              */
             rho: number;
+            /**
+             * Rho Historical
+             * @description model='heston_hull_white' on a ticker: insist on the historical rho_{S,r} (weekly log returns of the ticker against weekly changes of the 5-year Treasury yield over two years, with its 95 % interval in the response), even if `rho` is set, and fail when the history is missing. Without it, the historical estimate is still the default, falling back to 0 with a warning when there is no history.
+             * @default false
+             */
+            rho_historical: boolean;
+            /**
+             * Rho Spot Rate Risk
+             * @description model='heston_hull_white': also price at rho_{S,r} -/+ 0.2 and, when it is the historical estimate, at its 95 % interval's bounds, each on common random numbers with Heston re-fitted. Off by default: it adds 40 pricings and 4 calibrations, about 60 to 70 s on a five-year SPY product, beyond the pricing route's 20 s budget.
+             * @default false
+             */
+            rho_spot_rate_risk: boolean;
+            /**
+             * Rho Variance
+             * @description model='heston_hull_white': the correlation rho_{v,r} of the Heston variance with the short rate. 0 by default: weekly VIX^2 changes against the 5-year yield give about -0.3 on two years, but against the short rate no historical estimate beats 0 (issue 665; de Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero). The Heston fit prices with the full coupling whatever the value.
+             * @default 0
+             */
+            rho_variance: number;
             /**
              * Sigma
              * @description Short-rate vol, rate units (0.01 = 100bp).
@@ -5043,17 +4177,43 @@ export interface components {
         };
         /**
          * InitialMarginOut
-         * @description The initial margin each party posts, on the dates of the exposure.
+         * @description The initial margins on the dates of the exposure: the one received from
+         *     the counterparty (CVA and KVA are under it) and the one posted to it (DVA is
+         *     under it, the MVA is its cost). They differ when the margin is SIMM and the
+         *     netting set holds options.
          */
         InitialMarginOut: {
-            /** Expected */
+            /**
+             * Expected
+             * @description E[IM(t)], margin received
+             */
             expected: number[];
+            /**
+             * Expected Error
+             * @description Monte-Carlo standard error of E[IM(t)] at each date. Under the regression model it holds the regression's own noise (the delta method on the fitted coefficients)
+             */
+            expected_error: number[];
+            /**
+             * Expected Posted
+             * @description E[IM(t)], margin posted
+             */
+            expected_posted: number[];
+            /**
+             * Expected Posted Error
+             * @description Monte-Carlo standard error of expected_posted, as expected_error
+             */
+            expected_posted_error: number[];
             /**
              * Model
              * @description What the margin of each scenario is computed with
              * @enum {string}
              */
             model: "simm" | "regression";
+            /**
+             * Posted Today
+             * @description Margin posted today
+             */
+            posted_today: number;
             /**
              * Reason
              * @description Why this model, in plain terms
@@ -5068,7 +4228,10 @@ export interface components {
             simm_today: components["schemas"]["SimmToday"] | null;
             /** Times */
             times: number[];
-            /** Today */
+            /**
+             * Today
+             * @description Margin received today
+             */
             today: number;
         };
         /** InputView */
@@ -5114,13 +4277,105 @@ export interface components {
             spec: components["schemas"]["EquitySpec"] | components["schemas"]["DerivativeSpec"] | components["schemas"]["RateFxSpec"] | components["schemas"]["ScriptSpec"];
         };
         /**
+         * KernelEntry
+         * @description One GPU kernel a script's pricing runs.
+         */
+        KernelEntry: {
+            /**
+             * Kind
+             * @description price: the paths' payoffs; tangent: forward-mode risks; adjoint: the per-path adjoint (the risks); vibrato: the second order of a payoff that jumps.
+             * @enum {string}
+             */
+            kind: "price" | "tangent" | "adjoint" | "vibrato";
+            /**
+             * Ms
+             * @description Compile (or read) time, in milliseconds.
+             */
+            ms: number;
+            /**
+             * Outcome
+             * @description compiled now, read from the disk cache, or already loaded.
+             * @enum {string}
+             */
+            outcome: "compiled" | "read_from_cache" | "in_memory";
+        };
+        /**
+         * KernelReport
+         * @description What a pricing did with its script's GPU kernels (issue 626).
+         */
+        KernelReport: {
+            /**
+             * Compile Ms
+             * @description The time the compiled ones took, in milliseconds.
+             */
+            compile_ms: number;
+            /**
+             * Compiled
+             * @description Kernels compiled by this pricing.
+             */
+            compiled: number;
+            /**
+             * In Memory
+             * @description Kernels found already loaded by the server.
+             */
+            in_memory: number;
+            /**
+             * Read From Cache
+             * @description Kernels read from the server's disk cache.
+             */
+            read_from_cache: number;
+        };
+        /**
+         * LedgerTrial
+         * @description One row of the trial ledger, as recorded.
+         */
+        LedgerTrial: {
+            /** Created At */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Request Hash */
+            request_hash: string;
+            /** Row Hash */
+            row_hash: string;
+            /** Script */
+            script: string;
+            /** Series Digest */
+            series_digest: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "failed";
+            /** Strategy Fingerprint */
+            strategy_fingerprint: string;
+            /** Tickers */
+            tickers: string[];
+            /** Trial Fingerprint */
+            trial_fingerprint: string;
+            /**
+             * Window End
+             * Format: date
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date
+             */
+            window_start: string;
+        };
+        /**
          * LeverageFit
-         * @description The SLV leverage L(K, T) on the Dupire grid (market/slv_calibration.hpp).
+         * @description The SLV leverage L(K, T) (market/slv_calibration.hpp).
          */
         LeverageFit: {
             /**
              * Clamped Mass
-             * @description Share of the calibration's particles, over every column, in those points: how much of the distribution is not matched.
+             * @description Probability mass on those points, averaged over the calibration's steps: how much of the distribution is not matched.
              */
             clamped_mass?: number | null;
             /**
@@ -5130,40 +4385,18 @@ export interface components {
             clamped_share: number;
             /** Max */
             max: number;
+            /**
+             * Method
+             * @description How the leverage was calibrated: 'fokker_planck_pde' (the forward Fokker-Planck PDE, WP 33 P4).
+             */
+            method: string;
             /** Min */
             min: number;
-            /** N Particles */
-            n_particles: number;
-        };
-        /**
-         * LocalVolResponse
-         * @description Pricing result from the Dupire local-vol MC engine.
-         */
-        LocalVolResponse: {
-            /** Cleaning Summary */
-            cleaning_summary: string;
-            /** Delta */
-            delta?: number | null;
-            /** Diagnostics */
-            diagnostics: string;
-            /** Gamma */
-            gamma?: number | null;
-            /** Mc Std Error */
-            mc_std_error: number;
-            /** N Clean Quotes */
-            n_clean_quotes: number;
-            /** Npv */
-            npv: number;
-            /** Rho */
-            rho?: number | null;
-            /** Spot */
-            spot: number;
-            /** Theta */
-            theta?: number | null;
-            /** Ticker */
-            ticker: string;
-            /** Vega Parallel */
-            vega_parallel?: number | null;
+            /**
+             * Steps Per Year
+             * @description The calibration's time steps a year.
+             */
+            steps_per_year: number;
         };
         /**
          * LocalVolSurfaceResponse
@@ -5185,62 +4418,6 @@ export interface components {
             /** Values */
             values: (number | null)[][];
         };
-        /**
-         * LookbackExtremum
-         * @enum {string}
-         */
-        LookbackExtremum: "minimum" | "maximum";
-        /** LookbackRequest */
-        LookbackRequest: {
-            /** Dividend */
-            dividend: number;
-            /** @default maximum */
-            extremum: components["schemas"]["LookbackExtremum"];
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Antithetic
-             * @default true
-             */
-            mc_antithetic: boolean;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * N Steps
-             * @default 0
-             */
-            n_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /** @default fixed-strike */
-            style: components["schemas"]["LookbackStyle"];
-            /** Vol */
-            vol: number;
-        };
-        /**
-         * LookbackStyle
-         * @enum {string}
-         */
-        LookbackStyle: "fixed-strike" | "floating-strike";
         /** MarketHistoryPoint */
         MarketHistoryPoint: {
             /** Close */
@@ -5312,19 +4489,9 @@ export interface components {
             low: number;
             /**
              * Normal Vol
-             * @description Median over the window, every trade, rate units
+             * @description Median over the window, rate units, of the trades whose premium convention is known (issue 887)
              */
             normal_vol: number;
-            /**
-             * Quartile Trades
-             * @description The trades the quartiles rest on: those whose premium convention is known (not bilateral), or every trade when fewer than three are (issue 193)
-             */
-            quartile_trades: number;
-            /**
-             * Quartiles Known
-             * @description False when the quartiles fall back on every trade
-             */
-            quartiles_known: boolean;
             /** Tenor */
             tenor: number;
             /** Trades */
@@ -5332,8 +4499,9 @@ export interface components {
         };
         /**
          * MarketVegaResponse
-         * @description dV / d(each quoted implied vol) of a library product under the local
-         *     vol of the stored chain: the Dupire superbucket (lot 17h).
+         * @description dV / d(each quoted implied vol) of a library product: under the local
+         *     vol of the stored chain, the Dupire superbucket (lot 17h); under Heston,
+         *     its parameter risks through Heston's calibration (issue 653).
          */
         MarketVegaResponse: {
             /**
@@ -5349,6 +4517,18 @@ export interface components {
             mc_std_error: number;
             /** Method */
             method: string;
+            /**
+             * Model
+             * @description The model differentiated: 'local_vol', the Dupire superbucket through each smile's fit; 'heston', the model-parameter risks chained through Heston's calibration (issue 653), one vega per implied vol Heston was fitted to.
+             * @default local_vol
+             * @enum {string}
+             */
+            model: "local_vol" | "heston";
+            /**
+             * Notes
+             * @description What the figures are not: a parameter frozen on a calibration bound, another model's vega shown in place of the one priced (SLV: what its own would need).
+             */
+            notes?: string[];
             /** Npv */
             npv: number;
             /** Product */
@@ -5448,10 +4628,16 @@ export interface components {
         ModelCalibration: {
             /**
              * Flat Vol
-             * @description Flat Black-Scholes on a ticker: the at-the-money implied vol of the stored smile at the script's last date.
+             * @description Flat Black-Scholes on a ticker: the implied vol of the stored smile at the script's last date, read where flat_vol_point says (a library product's strike or touch level, as the analytic and PDE tabs read it; a script a user wrote, at the money).
              */
             flat_vol?: number | null;
+            /**
+             * Flat Vol Point
+             * @description Where flat_vol was read on the smile: the strike, the touch level or the money.
+             */
+            flat_vol_point?: string | null;
             heston?: components["schemas"]["HestonFit"] | null;
+            heston_hull_white?: components["schemas"]["HestonHullWhiteFit"] | null;
             leverage?: components["schemas"]["LeverageFit"] | null;
             /**
              * Rates Curve
@@ -5492,7 +4678,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            model: "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description hull_white.curve = 'sofr': the SOFR curve and Hull-White calibrated to the traded swaptions. */
             rates_calibration?: components["schemas"]["HullWhiteRatesFit"] | null;
             /** Reason */
@@ -5501,7 +4687,7 @@ export interface components {
              * Requested
              * @enum {string}
              */
-            requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description Set when model_overrides replaced calibrated parameters: which, their calibrated values, and the repricing error before and after. The price is then not market-consistent. */
             scenario?: components["schemas"]["ModelScenario"] | null;
             /**
@@ -5670,49 +4856,6 @@ export interface components {
              */
             severity: "warning" | "info";
         };
-        /** MountainRequest */
-        MountainRequest: {
-            /** Correlations */
-            correlations?: number[][];
-            /** Dividends */
-            dividends?: number[];
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates: number[];
-            /**
-             * Rate
-             * @default 0.05
-             */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /**
-             * Strike
-             * @default 0
-             */
-            strike: number;
-            /** Vols */
-            vols: number[];
-        };
         /**
          * NettingSet
          * @description The trades one master agreement closes out as a single net amount if
@@ -5726,6 +4869,122 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** OptionJournal */
+        OptionJournal: {
+            /** Cost */
+            cost: number[];
+            /** Date */
+            date: string[];
+            /** Delta */
+            delta: (number | null)[];
+            /** Event */
+            event: string[];
+            /** Expiry */
+            expiry: string[];
+            /** Mid */
+            mid: (number | null)[];
+            /** Price */
+            price: number[];
+            /** Quantity */
+            quantity: number[];
+            /** Strike */
+            strike: number[];
+            /** Type */
+            type: string[];
+        };
+        /** OptionStrategyData */
+        OptionStrategyData: {
+            /** Fingerprints */
+            fingerprints: {
+                [key: string]: string;
+            };
+            /** Root */
+            root: string;
+            /** Source */
+            source: string;
+        };
+        /** OptionStrategyRequest */
+        OptionStrategyRequest: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Initial Equity
+             * @default 1000000
+             */
+            initial_equity: number;
+            /**
+             * Max Abs Log Moneyness
+             * @description Strikes read, |ln(K / F)| at most this.
+             * @default 0.25
+             */
+            max_abs_log_moneyness: number;
+            /**
+             * Max Expiry Days
+             * @description Expiries read, calendar days.
+             * @default 70
+             */
+            max_expiry_days: number;
+            /**
+             * Root
+             * @description SPX: AM-settled monthlies; SPXW: PM-settled weeklies.
+             * @default SPX
+             * @enum {string}
+             */
+            root: "SPX" | "SPXW";
+            /**
+             * Script
+             * @description A strategy script over options (underlying, schedule, options, size, costs): the grammar of `GET /api/backtest/grammar`.
+             */
+            script: string;
+            /**
+             * Source
+             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.
+             * @default thetadata
+             * @enum {string}
+             */
+            source: "optionsdx" | "thetadata";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /** OptionStrategyResponse */
+        OptionStrategyResponse: {
+            /** Cash */
+            cash: number[];
+            /** Collateral */
+            collateral: number[];
+            /** Compute Ms */
+            compute_ms: number;
+            /** Conventions */
+            conventions: string;
+            data: components["schemas"]["OptionStrategyData"];
+            /** Dates */
+            dates: string[];
+            engine: components["schemas"]["EngineBuild"];
+            /** Equity */
+            equity: number[];
+            journal: components["schemas"]["OptionJournal"];
+            /** Marks */
+            marks: {
+                [key: string]: number | null;
+            };
+            /** Options Value */
+            options_value: number[];
+            /** Parity Checks */
+            parity_checks: number;
+            /**
+             * Pnl Parts
+             * @description equity - initial equity = premiums + settlements + interest + open_value - costs.
+             */
+            pnl_parts: {
+                [key: string]: number;
+            };
+        };
         /** Overfitting */
         Overfitting: {
             /** Logits */
@@ -5738,6 +4997,18 @@ export interface components {
             probability: number | null;
             /** Splits */
             splits: number;
+        };
+        /**
+         * ParameterSource
+         * @description One parameter of a calibrated model and where its value comes from.
+         */
+        ParameterSource: {
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Value */
+            value: number;
         };
         /** Participation */
         Participation: {
@@ -5835,30 +5106,6 @@ export interface components {
              * @default 1
              */
             version: number;
-        };
-        /**
-         * PortfolioRiskSummary
-         * @description Aggregated risk metrics for a portfolio.
-         */
-        PortfolioRiskSummary: {
-            /** Positions Priced */
-            positions_priced: number;
-            /** Positions Total */
-            positions_total: number;
-            /** Total Delta */
-            total_delta: number;
-            /** Total Gamma */
-            total_gamma: number;
-            /** Total Npv */
-            total_npv: number;
-            /** Total Pnl */
-            total_pnl: number;
-            /** Total Rho */
-            total_rho: number;
-            /** Total Theta */
-            total_theta: number;
-            /** Total Vega */
-            total_vega: number;
         };
         /**
          * PortfolioSummary
@@ -6078,6 +5325,11 @@ export interface components {
             currency: string;
             /** Day Pnl Base */
             day_pnl_base: number | null;
+            /**
+             * Day Pnl Since
+             * @description The day P&L is measured from the position's mark on this earlier date, the previous business day having none; absent when it is measured from the previous business day.
+             */
+            day_pnl_since?: string | null;
             /** Fees Base */
             fees_base: number;
             /**
@@ -6303,12 +5555,12 @@ export interface components {
             bond_analytics?: components["schemas"]["BondAnalytics"] | null;
             /**
              * Bumped Greeks
-             * @description The greeks the engine does not give, computed by bumping an input and revaluing (greeks_fallback.py): finite differences, with no standard error. The others are the engine's own.
+             * @description The greeks the engine does not give, computed by bumping an input and revaluing (the rates pricers, a script's own bumps): finite differences, with no standard error. The others are the engine's own.
              */
             bumped_greeks?: string[];
             /**
              * Compute Ms
-             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network, request parsing and `timings.greeks_ms`.
+             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network and request parsing.
              */
             compute_ms?: number | null;
             /**
@@ -6337,6 +5589,8 @@ export interface components {
              */
             gpus: number;
             greeks: components["schemas"]["Greeks"];
+            /** @description Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for. */
+            kernels?: components["schemas"]["KernelReport"] | null;
             /** Mc Std Error */
             mc_std_error: number;
             /** @description Scripted payoffs only: the model used and why. */
@@ -6352,15 +5606,165 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
             /** Warnings */
             warnings?: components["schemas"]["ModelWarning"][];
+        };
+        /** PromotionAccount */
+        PromotionAccount: {
+            /** Allow Borrowing */
+            allow_borrowing: boolean;
+            /** Allow Short */
+            allow_short: boolean;
+        };
+        /** PromotionBuild */
+        PromotionBuild: {
+            /** Git Sha */
+            git_sha: string;
+            /** Version */
+            version: string;
+        };
+        /** PromotionCheck */
+        PromotionCheck: {
+            /** Detail */
+            detail: string;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "criterion" | "integrity";
+            /** Label */
+            label: string;
+            /** Passed */
+            passed: boolean;
+            /** Source */
+            source?: string | null;
+            /** Threshold */
+            threshold?: number | null;
+            /** Value */
+            value?: number | null;
+        };
+        /** PromotionCriteriaRecord */
+        PromotionCriteriaRecord: {
+            /** Checks */
+            checks: components["schemas"]["PromotionCheck"][];
+            /** Decision */
+            decision: string;
+            /** Thresholds */
+            thresholds: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * PromotionFamily
+         * @description The research family whose trials the report counted. The ledger
+         *     never names the account (`family.owner_key`): neither does this.
+         */
+        PromotionFamily: {
+            /** Closed */
+            closed: boolean;
+            /** Columns */
+            columns: number;
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Question */
+            question: string;
+            /** Recorded */
+            recorded: number;
+            /** Trial Id */
+            trial_id: number;
+            /** Up To */
+            up_to: number;
+        };
+        /**
+         * PromotionPackage
+         * @description `quant-trading.promotion.v1` (quant-trading docs/contract.md §3.5).
+         */
+        PromotionPackage: {
+            account: components["schemas"]["PromotionAccount"];
+            criteria: components["schemas"]["PromotionCriteriaRecord"];
+            data_window: components["schemas"]["PromotionWindow"];
+            /** Fingerprint */
+            fingerprint: string;
+            /**
+             * Format
+             * @constant
+             */
+            format: "quant-trading.promotion.v1";
+            quantbacktest: components["schemas"]["PromotionBuild"];
+            /** Quantmodeling Sha */
+            quantmodeling_sha: string;
+            /** Report */
+            report: {
+                [key: string]: unknown;
+            };
+            /** Report Sha256 */
+            report_sha256: string;
+            /** Script */
+            script: string;
+            trial_family: components["schemas"]["PromotionFamily"];
+        };
+        /** PromotionResponse */
+        PromotionResponse: {
+            /** Checks */
+            checks: components["schemas"]["PromotionCheck"][];
+            /** Filename */
+            filename?: string | null;
+            package?: components["schemas"]["PromotionPackage"] | null;
+            /** Package Json */
+            package_json?: string | null;
+            /** Package Sha256 */
+            package_sha256?: string | null;
+            /** Promotable */
+            promotable: boolean;
+            /** Refusal */
+            refusal?: string | null;
+        };
+        /**
+         * PromotionWindow
+         * @description The window of the strategy and the data it read.
+         */
+        PromotionWindow: {
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            /** Days */
+            days: number;
+            /** End */
+            end: string;
+            /** First */
+            first: string;
+            /** Last */
+            last: string;
+            /** Periods */
+            periods: number;
+            /** Start */
+            start: string;
+            /** Tickers */
+            tickers: string[];
+            /** Universe */
+            universe: string;
+            /** Years */
+            years: number;
         };
         /** Providers */
         Providers: {
@@ -6397,82 +5801,6 @@ export interface components {
             severity: string;
             /** Ticker */
             ticker: string | null;
-        };
-        /**
-         * QuantoRequest
-         * @description A European option on a foreign-currency asset, paid in the domestic
-         *     currency at a conversion rate fixed in advance (Reiner 1992). Rates and
-         *     vols are decimals; `correlation` is corr(asset, FX) with the FX rate
-         *     quoted domestic per foreign (a EUR asset paid in USD: EUR/USD) — the
-         *     /market/fx/correlation endpoint estimates it.
-         */
-        QuantoRequest: {
-            /** Correlation */
-            correlation: number;
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /**
-             * Engine
-             * @default analytic
-             * @enum {string}
-             */
-            engine: "analytic" | "mc";
-            /**
-             * Fx Rate
-             * @description Fixed conversion rate, domestic per foreign.
-             * @default 1
-             */
-            fx_rate: number;
-            /**
-             * Fx Vol
-             * @description FX volatility σ_X.
-             */
-            fx_vol: number;
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Rate Domestic
-             * @description Payment currency's rate.
-             */
-            rate_domestic: number;
-            /**
-             * Rate Foreign
-             * @description Asset currency's rate.
-             */
-            rate_foreign: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /**
-             * Spot
-             * @description Asset, in its own (foreign) currency.
-             */
-            spot: number;
-            /**
-             * Strike
-             * @description In the foreign currency.
-             */
-            strike: number;
-            /**
-             * Vol
-             * @description Asset volatility σ_S.
-             */
-            vol: number;
         };
         /** QuoteVegaRow */
         QuoteVegaRow: {
@@ -6528,60 +5856,6 @@ export interface components {
              * @description Where the bucket is placed on the maturity axis, years
              */
             tenor: number;
-        };
-        /**
-         * RainbowKind
-         * @enum {string}
-         */
-        RainbowKind: "worst-of" | "best-of";
-        /** RainbowRequest */
-        RainbowRequest: {
-            /** Dividends */
-            dividends?: number[];
-            /**
-             * Is Call
-             * @default true
-             */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /**
-             * Pairwise Correlation
-             * @default 0
-             */
-            pairwise_correlation: number;
-            /** @default worst-of */
-            rainbow_kind: components["schemas"]["RainbowKind"];
-            /**
-             * Rate
-             * @default 0.05
-             */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spots */
-            spots: number[];
-            /**
-             * Strike
-             * @description Performance strike (1.0 = ATM)
-             * @default 1
-             */
-            strike: number;
-            /** Vols */
-            vols: number[];
         };
         /**
          * RateFxDraft
@@ -6655,6 +5929,10 @@ export interface components {
          *     The conventions are the exposure engine's: both legs of a swap pay once a
          *     year and it lasts a whole number of years; an FX trade is in euros
          *     against dollars and is valued in dollars.
+         *
+         *     A rates script (a product of the script library on the SOFR curve) is
+         *     held as a ScriptSpec, not here: marked by portfolio_scripts.py, valued in
+         *     its netting set's xVA by regression (portfolio_xva._script_trade).
          *
          *     | product | start | maturity | payer | fixed_rate |
          *     |---|---|---|---|---|
@@ -6897,6 +6175,8 @@ export interface components {
             recorded_code: components["schemas"]["CodeBuild"];
             /** Recorded Npv */
             recorded_npv: number;
+            /** Replayed As */
+            replayed_as?: string | null;
             /** Replayed Npv */
             replayed_npv: number;
         };
@@ -6920,6 +6200,231 @@ export interface components {
             t_statistic: number | null;
             /** Years */
             years: number;
+        };
+        /**
+         * ReportChart
+         * @description A chart as data: the page draws it (ADR-016). `x` holds dates when
+         *     `x_unit` is "date"; `lower` and `upper` are its band, when it has one.
+         */
+        ReportChart: {
+            /** Convention */
+            convention: string;
+            /** Lower */
+            lower?: (number | null)[] | null;
+            /** Unit */
+            unit: string;
+            /** Upper */
+            upper?: (number | null)[] | null;
+            /** X */
+            x: (number | string | null)[];
+            /** X Unit */
+            x_unit: string;
+            /** Y */
+            y: (number | null)[];
+        };
+        /** ReportIdentity */
+        ReportIdentity: {
+            /** Build Info */
+            build_info: {
+                [key: string]: string;
+            };
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            /** Data Fingerprint */
+            data_fingerprint: string | null;
+            script?: components["schemas"]["ReportScript"] | null;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            undefined_days: components["schemas"]["UndefinedDays"];
+        };
+        /**
+         * ReportScript
+         * @description The strategy as a script of quant-backtest B11: for a configuration
+         *     of the page, the script that is the same run to the bit.
+         */
+        ReportScript: {
+            /** Fingerprint */
+            fingerprint: string;
+            /** Read Back */
+            read_back: string;
+            /** Text */
+            text: string;
+        };
+        /** ReportSection */
+        ReportSection: {
+            /** Charts */
+            charts: {
+                [key: string]: components["schemas"]["ReportChart"];
+            };
+            /** Figures */
+            figures: {
+                [key: string]: components["schemas"]["Metric"];
+            };
+            /** Name */
+            name: string;
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Tables */
+            tables: {
+                [key: string]: components["schemas"]["ReportTable"];
+            };
+        };
+        /** ReportTable */
+        ReportTable: {
+            /** Convention */
+            convention: string;
+            /** Units */
+            units: {
+                [key: string]: string;
+            };
+            /** Values */
+            values: {
+                [key: string]: (number | string | null)[];
+            };
+        };
+        /**
+         * ReportTrials
+         * @description The table of trials the report received, and what stayed out of it.
+         */
+        ReportTrials: {
+            /**
+             * Added
+             * @default true
+             */
+            added: boolean;
+            /** Chosen Trial */
+            chosen_trial: number;
+            /** Columns */
+            columns: number;
+            /** Duplicates */
+            duplicates: number;
+            /** Failed */
+            failed: number;
+            /** Family Id */
+            family_id: string;
+            /** Family Name */
+            family_name: string;
+            /** Not Aligned */
+            not_aligned: number;
+            /** Note */
+            note: string;
+            /**
+             * Other Trials
+             * @default 0
+             */
+            other_trials: number;
+            /** Recorded */
+            recorded: number;
+            /** Trial Ids */
+            trial_ids: number[];
+            /** Up To */
+            up_to: number;
+        };
+        /** ResearchFamily */
+        ResearchFamily: {
+            /** Close Reason */
+            close_reason: string | null;
+            /** Closed */
+            closed: boolean;
+            /** Closed At */
+            closed_at: string | null;
+            /** Created At */
+            created_at: string;
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
+            /** Failed */
+            failed: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Question */
+            question: string;
+            /** Trials */
+            trials: number;
+        };
+        /**
+         * RhoSpotRateRisk
+         * @description model='heston_hull_white': the price's sensitivity to the equity-rates
+         *     correlation, which no traded instrument implies (Bouzoubaa and Osseiran
+         *     2010, §20.1.1: "risk-related margins will need to be taken").
+         */
+        RhoSpotRateRisk: {
+            /** Base Rho */
+            base_rho: number;
+            /**
+             * Independent Std Error
+             * @description The standard error a difference of two independent runs of the base path count would have: what common random numbers save.
+             */
+            independent_std_error: number;
+            /**
+             * Method
+             * @description How the scenarios are priced: common random numbers, the Heston re-fitted at each correlation.
+             */
+            method: string;
+            /**
+             * Replicates
+             * @description Paired runs the standard errors are estimated from.
+             */
+            replicates: number;
+            /** Scenarios */
+            scenarios: components["schemas"]["RhoSpotRateScenario"][];
+            /**
+             * Seconds
+             * @description Wall time of the scenarios.
+             */
+            seconds: number;
+        };
+        /**
+         * RhoSpotRateScenario
+         * @description The price at one bumped rho_{S,r} (heston_hull_white.py).
+         */
+        RhoSpotRateScenario: {
+            /**
+             * Change
+             * @description npv minus the base price, on common random numbers.
+             */
+            change?: number | null;
+            /**
+             * Change Std Error
+             * @description The Monte-Carlo standard error of `change`, from paired replicates (same seed and paths at both correlations).
+             */
+            change_std_error?: number | null;
+            /**
+             * Clamped
+             * @description The bump was cut to keep |rho_{S,r}| <= 0.99.
+             * @default false
+             */
+            clamped: boolean;
+            /**
+             * Error
+             * @description Why this scenario could not be priced (the Heston fit failed at that correlation): reported, not dropped.
+             */
+            error?: string | null;
+            /**
+             * Label
+             * @description '-0.2', '+0.2', '95 % low', '95 % high'.
+             */
+            label: string;
+            /**
+             * Npv
+             * @description The price there: the base price plus `change`.
+             */
+            npv?: number | null;
+            /**
+             * Rho
+             * @description The rho_{S,r} priced at, after clamping.
+             */
+            rho: number;
         };
         /**
          * RiskEntry
@@ -7298,6 +6803,11 @@ export interface components {
          *     its price depends on -- never a numerical estimate.
          */
         ScriptAnalysis: {
+            /**
+             * Fuzzy Self Referencing Flags
+             * @description Variables (flags, counters) that a fuzzy run tests, by a discrete comparison, in the condition of an `if` which also assigns them: smoothed, the assignment blends with the variable's own degree, a bias of the order of the width. A variable decided by call() / exercise() alone stays crisp and is not listed.
+             */
+            fuzzy_self_referencing_flags?: string[];
             /** N Underlyings */
             n_underlyings: number;
             /** Nonlinear In Spot */
@@ -7312,6 +6822,34 @@ export interface components {
             spot_comparison: boolean;
             /** Spot Threshold Test */
             spot_threshold_test: boolean;
+        };
+        /**
+         * ScriptCompileResponse
+         * @description POST /price/scripted/compile: the GPU kernels Price would run for the
+         *     request, compiled without pricing.
+         */
+        ScriptCompileResponse: {
+            /**
+             * Compile Ms
+             * @description The time the kernels compiled now took, in milliseconds.
+             * @default 0
+             */
+            compile_ms: number;
+            /**
+             * Gpu
+             * @description Whether this server has a GPU to compile kernels for.
+             */
+            gpu: boolean;
+            /**
+             * Kernels
+             * @description Each kernel, in the order the pricing asks for them.
+             */
+            kernels?: components["schemas"]["KernelEntry"][];
+            /**
+             * Note
+             * @description Why there is nothing to compile, when there is not (the CPU prices these settings, or the script runs interpreted).
+             */
+            note?: string | null;
         };
         /** ScriptEvent */
         ScriptEvent: {
@@ -7428,7 +6966,14 @@ export interface components {
              * @enum {string}
              */
             greeks_method: "none" | "aad";
-            /** @description Parameters of model='hull_white' (defaults when omitted). */
+            /**
+             * Historical Fixings
+             * @description A seasoned script's past fixings: date -> the spot of each underlying on it, for every event on or before the valuation date (an event on the valuation date left out is fixed on the day's spot). Its past events are replayed on them; the flows they paid are not in the price.
+             */
+            historical_fixings?: {
+                [key: string]: number[];
+            } | null;
+            /** @description Parameters of model='hull_white' and model='heston_hull_white' (defaults when omitted). */
             hull_white?: components["schemas"]["HullWhiteInputs"] | null;
             /**
              * Importance Sampling
@@ -7444,7 +6989,7 @@ export interface components {
             knock_outs_as_thresholds: boolean;
             /**
              * Milstein
-             * @description model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 §9.2).
+             * @description model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 §26.5); the plain engine stays log-Euler.
              * @default false
              */
             milstein: boolean;
@@ -7463,17 +7008,17 @@ export interface components {
             mlmc_eps: number;
             /**
              * Mlmc Rel Eps
-             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.
+             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).
              * @default 0.002
              */
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
-            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
             model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
@@ -7523,7 +7068,7 @@ export interface components {
             spot?: number | null;
             /**
              * Steps Per Year
-             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
+             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
             steps_per_year?: number | null;
             /**
@@ -7559,9 +7104,9 @@ export interface components {
          *     form where it has one, by Monte-Carlo otherwise.
          *
          *     `underlying` is the ticker spot() reads (None for a rates product, which
-         *     reads only its curve: `curve`). `closed_form` is set on a position
-         *     converted from a hand-written one: the same payoff in the hand-written
-         *     pricer's terms, which marks it as before.
+         *     reads only its curve: `curve`). `closed_form`: read only, on a position
+         *     stored by version 3, which kept the hand-written terms it was converted
+         *     from; migrate rewrites it as the library's term sheet.
          */
         ScriptSpec: {
             closed_form?: components["schemas"]["DerivativeSpec"] | null;
@@ -7700,10 +7245,12 @@ export interface components {
          * ScriptedProductRequest
          * @description Price a product of the script library (api/app/product_library) from
          *     its term sheet: the terms replace the defaults the script declares. An
-         *     equity product starts on the valuation date, its first fixing today's
-         *     spot (levels in % of the initial level are % of today's spot); a rates
-         *     product a few days later. The response carries the script actually
-         *     priced.
+         *     equity product starts on `start` (the valuation date when not given):
+         *     later, it is a forward start; earlier, its past events are fixed on the
+         *     underlying's stored closes; every date past, the response is its
+         *     settlement (`PricingResponse.settlement`), not a price. A rates product
+         *     starts a few days after the valuation date. The response carries the
+         *     script actually priced.
          */
         ScriptedProductRequest: {
             /**
@@ -7753,12 +7300,22 @@ export interface components {
              */
             dividend: number;
             /**
+             * End
+             * @description The product's last date, in place of `maturity`: the dates in between stretched in proportion, the last one set to the day.
+             */
+            end?: string | null;
+            /**
              * Engine
-             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
+             * @description 'mc': the script under `model` (Monte-Carlo). 'analytic': the closed form, for the products that have one (the European and digital calls and puts, the forward): Black-Scholes at the implied vol of the ticker's stored smile at the option's own strike and expiry, a digital as the strike derivative of that market price (its skew included); the basket call (Choi 2018), the outperformance option (Margrabe at spread 0), the worst-of and best-of calls on three assets (Johnson 1987) under correlated Black-Scholes, each asset at its smile's implied vol at the strike k x its spot and the expiry, deltas and vegas per asset by central bumps (`risks`); the American call and put by Andersen-Lake-Offengenden (2016) under Black-Scholes at the same smile vol, continuous exercise (the script's exercise dates, weekly by default, are the PDE's and the Monte Carlo's). 'pde': the 1D finite-difference PDE under local vol ('auto' or 'local_vol') or Black-Scholes, for the vanillas, digitals, Americans and single-asset barriers (blueprint/wp/33-pde.md): the Pricing page's default for them.
              * @default mc
              * @enum {string}
              */
             engine: "mc" | "analytic" | "pde";
+            /**
+             * Event Dates
+             * @description The product's own dated events between its start and its end (an autocall's call dates), one for one and in order.
+             */
+            event_dates?: string[] | null;
             /**
              * Expiry
              * @description A swaption's (first) exercise, in years. None: one year.
@@ -7776,7 +7333,7 @@ export interface components {
              * @enum {string}
              */
             greeks_method: "none" | "aad";
-            /** @description Parameters of model='hull_white' (defaults when omitted). */
+            /** @description Parameters of model='hull_white' and model='heston_hull_white' (defaults when omitted). */
             hull_white?: components["schemas"]["HullWhiteInputs"] | null;
             /**
              * Importance Sampling
@@ -7791,7 +7348,7 @@ export interface components {
             maturity?: number | null;
             /**
              * Milstein
-             * @description model='local_vol': the Milstein step instead of log-Euler (strong order 1; with mlmc_eps, the levels' variance decays as h^2 on a smooth surface). CPU only. Not advised on a calibrated market grid: where the local vol's slope is steep at the edge of the quoted strikes, it makes the levels' coupling worse (blueprint WP 26 §9.2).
+             * @description model='local_vol': the Milstein step on every step, the steps into a date included, instead of log-Euler. CPU only, and it refuses the closed forms over the step into a date (lastStep*, knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') already takes Milstein on the steps that reach no date, with a step ending at each maturity jump of the surface (blueprint WP 26 §26.5); the plain engine stays log-Euler.
              * @default false
              */
             milstein: boolean;
@@ -7810,17 +7367,17 @@ export interface components {
             mlmc_eps: number;
             /**
              * Mlmc Rel Eps
-             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias.
+             * @description Multilevel target as a share of the price (0.2 % by default), split half to the standard error, half to the discretisation bias. It is the target at 50,000 paths: n_paths scales it by sqrt(50,000 / n_paths), as it would a plain run's error (a multilevel run sizes its levels to the target, not to a path count).
              * @default 0.002
              */
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products).
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); CPU only, prices with greeks_method='none' (no adjoint of its QE variance step).
              * @default auto
              * @enum {string}
              */
-            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white";
+            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
             model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
@@ -7828,6 +7385,16 @@ export interface components {
              * @default 50000
              */
             n_paths: number;
+            /**
+             * Observation Dates
+             * @description The observation dates written out, in place of the product's one observation schedule; each strictly between the start and the end. Not with `observation_frequency`.
+             */
+            observation_dates?: string[] | null;
+            /**
+             * Observation Frequency
+             * @description The tenor of the product's regular observations (its schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that observes on no regular interval refuses it.
+             */
+            observation_frequency?: string | null;
             /** @description Price to this precision instead of n_paths (which is then ignored): pilot, path count, stopping rules (PrecisionTarget). */
             precision?: components["schemas"]["PrecisionTarget"] | null;
             /**
@@ -7869,8 +7436,13 @@ export interface components {
              */
             spot?: number | null;
             /**
+             * Start
+             * @description The product's first date (its strike fixing). After the valuation date: a forward start. Before it: a product already started, its past events fixed on the ticker's stored closes (an explicit error names a missing one); every date past, the response is its settlement. None: the valuation date, the dates moving with it.
+             */
+            start?: string | null;
+            /**
              * Steps Per Year
-             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
+             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
             steps_per_year?: number | null;
             /**
@@ -7930,6 +7502,48 @@ export interface components {
              */
             valuation_date?: string;
         };
+        /**
+         * SecondOrderRisks
+         * @description A script's second order per underlying (issue 696): the gamma matrix
+         *     and each asset's vanna and volga, central differences of the GPU's
+         *     first-order risks (the method in `second_order_method`). For one
+         *     underlying the 1 x 1 matrix is `greeks.gamma`.
+         */
+        SecondOrderRisks: {
+            /**
+             * Gamma
+             * @description d2 price / d S_i d S_j, n x n and symmetric: a cross term is the mean of its two estimates (bump i read on delta j, bump j read on delta i).
+             */
+            gamma: number[][];
+            /** Gamma Std Error */
+            gamma_std_error: number[][];
+            /**
+             * Labels
+             * @description The underlyings' spot labels, in the matrix's order: 'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script).
+             */
+            labels: string[];
+            /**
+             * Spot Bumps
+             * @description Each spot's bump, in its own units (1 % of the spot).
+             */
+            spot_bumps: number[];
+            /**
+             * Vanna
+             * @description d vega_i / d S_i per asset, against its own vol (Black-Scholes) or a parallel shift of its own local-vol grid. Null for a model without one (Heston, SLV).
+             */
+            vanna?: number[] | null;
+            /** Vanna Std Error */
+            vanna_std_error?: number[] | null;
+            /** Vol Bump */
+            vol_bump?: number | null;
+            /**
+             * Volga
+             * @description d vega_i / d vol_i per asset, the same vol direction.
+             */
+            volga?: number[] | null;
+            /** Volga Std Error */
+            volga_std_error?: number[] | null;
+        };
         /** SensitivityAdjustments */
         SensitivityAdjustments: {
             cva: components["schemas"]["Estimate"];
@@ -7949,6 +7563,42 @@ export interface components {
             /** Value */
             value: number | null;
         };
+        /** SettledFlow */
+        SettledFlow: {
+            /**
+             * Amount
+             * @description What the event paid, undiscounted, per unit of the product.
+             */
+            amount: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+        };
+        /**
+         * Settlement
+         * @description A product whose every date is past (WP 36): what its fixings paid.
+         */
+        Settlement: {
+            /**
+             * Fixings
+             * @description The closes the events were fixed on.
+             */
+            fixings: {
+                [key: string]: number[];
+            };
+            /**
+             * Flows
+             * @description Each event that paid something, at its date.
+             */
+            flows: components["schemas"]["SettledFlow"][];
+            /**
+             * Total
+             * @description The flows added up, not compounded: not a price.
+             */
+            total: number;
+        };
         /** SharpeDifference */
         SharpeDifference: {
             analytical: components["schemas"]["Metric"];
@@ -7964,17 +7614,41 @@ export interface components {
         };
         /**
          * SimmToday
-         * @description Today's ISDA SIMM of the netting set, by margin type.
+         * @description Today's ISDA SIMM of the netting set, by margin type: the margin
+         *     received, and the margin posted, which is the SIMM of the opposite
+         *     sensitivities (the counterparty's own calculation). Delta and vega are the
+         *     same both ways, curvature is not.
          */
         SimmToday: {
-            /** Curvature */
+            /**
+             * Curvature
+             * @description Of the margin received
+             */
             curvature: number;
+            /**
+             * Curvature Posted
+             * @description Of the margin posted
+             */
+            curvature_posted: number;
             /** Delta */
             delta: number;
-            /** Total */
+            /**
+             * Total
+             * @description Margin received
+             */
             total: number;
+            /**
+             * Total Posted
+             * @description Margin posted
+             */
+            total_posted: number;
             /** Vega */
             vega: number;
+            /**
+             * Version
+             * @description Version of the ISDA SIMM methodology
+             */
+            version: string;
         };
         /** SimulationCalibrateRequest */
         SimulationCalibrateRequest: {
@@ -8076,8 +7750,19 @@ export interface components {
         };
         /** SmileOut */
         SmileOut: {
+            /**
+             * Absorbed
+             * @description Forward smile: share of the paths absorbed at 0 by the start date (SABR, beta < 1). The forward smile is conditional on the forward alive at t1. 0 for the spot smiles.
+             * @default 0
+             */
+            absorbed: number;
             /** Forward */
             forward: number;
+            /**
+             * Hagan Iv
+             * @description SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.
+             */
+            hagan_iv?: (number | null)[] | null;
             /** Iv Stderr */
             iv_stderr: (number | null)[];
             /**
@@ -8092,6 +7777,11 @@ export interface components {
             model_iv: (number | null)[];
             /** Moneyness */
             moneyness: number[];
+            /**
+             * Pde Iv
+             * @description SABR only, spot smiles: the model's implied vol by its 2D PDE (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null outside the no-arbitrage bounds.
+             */
+            pde_iv?: (number | null)[] | null;
             /** Price Stderr */
             price_stderr: number[];
             /**
@@ -8191,6 +7881,47 @@ export interface components {
             /** Values */
             values: (components["schemas"]["FigureCell"] | null)[];
         };
+        /**
+         * StrategyChatRequest
+         * @description One turn of the strategy assistant. The conversation lives in the
+         *     browser: the client sends the whole history each time, plus the script it
+         *     holds, so a follow-up ("make it quarterly") changes that script.
+         */
+        StrategyChatRequest: {
+            /** Current Script */
+            current_script?: string | null;
+            /** Messages */
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        /**
+         * StrategyReportResponse
+         * @description `strategy_report()` of the wheel, reshaped only: dates into strings,
+         *     NaN into null, the sections into a list in the engine's order.
+         */
+        StrategyReportResponse: {
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            /** Compute Ms */
+            compute_ms: number;
+            data: components["schemas"]["DataRead"];
+            /** Data Fingerprint */
+            data_fingerprint: string;
+            engine: components["schemas"]["EngineBuild"];
+            family?: components["schemas"]["ReportTrials"] | null;
+            identity: components["schemas"]["ReportIdentity"];
+            /** Omitted */
+            omitted: {
+                [key: string]: string;
+            };
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /** Sections */
+            sections: components["schemas"]["ReportSection"][];
+            /** Tickers */
+            tickers: string[];
+            /** Trials */
+            trials: number;
+        };
         /** StrategyRequest */
         StrategyRequest: {
             /** Bootstrap Replications */
@@ -8283,6 +8014,7 @@ export interface components {
             engine: components["schemas"]["EngineBuild"];
             equal_weight: components["schemas"]["Run"];
             factor_regression: components["schemas"]["FactorRegression"];
+            family?: components["schemas"]["FamilyRun"] | null;
             gross: components["schemas"]["Run"] | null;
             /** Quality */
             quality: components["schemas"]["QualityFlag"][];
@@ -8291,6 +8023,95 @@ export interface components {
             strategy: components["schemas"]["Run"];
             /** Tickers */
             tickers: string[];
+        };
+        /**
+         * StrategyScriptRequest
+         * @description A script and the data it runs on. The script declares everything a
+         *     strategy request's method fields say, its costs and execution included.
+         */
+        StrategyScriptRequest: {
+            /** Bootstrap Replications */
+            bootstrap_replications: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Factor Dataset
+             * @default ff3
+             * @enum {string}
+             */
+            factor_dataset: "ff3" | "ff5";
+            /** Initial Capital */
+            initial_capital: number;
+            /** Mean Block Length */
+            mean_block_length: number;
+            /** Newey West Lags */
+            newey_west_lags: number;
+            /** Script */
+            script: string;
+            /** Seed */
+            seed: number;
+            /**
+             * Start
+             * Format: date
+             * @description First day the strategy is invested
+             */
+            start: string;
+            /**
+             * Tickers
+             * @description 2 to 30 tickers for a script on 'universe all'; empty for 'universe sp500_members'.
+             */
+            tickers?: string[];
+        };
+        /** StrategyScriptResponse */
+        StrategyScriptResponse: {
+            allocations: components["schemas"]["Allocations"];
+            benchmark: components["schemas"]["Run"];
+            /** Benchmark Ticker */
+            benchmark_ticker: string;
+            buy_and_hold: components["schemas"]["Run"];
+            /** Canonical */
+            canonical: string;
+            /** Compute Ms */
+            compute_ms: number;
+            /** Conventions */
+            conventions: {
+                [key: string]: string;
+            };
+            cost_summary: components["schemas"]["CostSummary"];
+            data: components["schemas"]["DataRead"];
+            /** Dates */
+            dates: string[];
+            engine: components["schemas"]["EngineBuild"];
+            equal_weight: components["schemas"]["Run"];
+            factor_regression: components["schemas"]["FactorRegression"];
+            family?: components["schemas"]["FamilyRun"] | null;
+            /**
+             * Fingerprint
+             * @description SHA-256 of the canonical form, the title left out.
+             */
+            fingerprint: string;
+            /** First Decision */
+            first_decision: string | null;
+            gross: components["schemas"]["Run"] | null;
+            /** Quality */
+            quality: components["schemas"]["QualityFlag"][];
+            /**
+             * Read Back
+             * @description Generated by the engine from the script, never by an LLM.
+             */
+            read_back: string;
+            rules: components["schemas"]["Rules"];
+            /** Script */
+            script: string;
+            sharpe_difference: components["schemas"]["SharpeDifference"];
+            strategy: components["schemas"]["Run"];
+            /** Tickers */
+            tickers: string[];
+            /** Warm Up */
+            warm_up: string;
         };
         /** StressRequest */
         StressRequest: {
@@ -8398,6 +8219,7 @@ export interface components {
             asset_value?: number | null;
             /** Asset Vol */
             asset_vol?: number | null;
+            black_cox?: components["schemas"]["BlackCoxResponse"] | null;
             company: components["schemas"]["CompanySummary"];
             /** Default Probabilities */
             default_probabilities?: number[] | null;
@@ -8475,12 +8297,12 @@ export interface components {
             bond_analytics?: components["schemas"]["BondAnalytics"] | null;
             /**
              * Bumped Greeks
-             * @description The greeks the engine does not give, computed by bumping an input and revaluing (greeks_fallback.py): finite differences, with no standard error. The others are the engine's own.
+             * @description The greeks the engine does not give, computed by bumping an input and revaluing (the rates pricers, a script's own bumps): finite differences, with no standard error. The others are the engine's own.
              */
             bumped_greeks?: string[];
             /**
              * Compute Ms
-             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network, request parsing and `timings.greeks_ms`.
+             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network and request parsing.
              */
             compute_ms?: number | null;
             /**
@@ -8509,6 +8331,8 @@ export interface components {
              */
             gpus: number;
             greeks: components["schemas"]["Greeks"];
+            /** @description Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for. */
+            kernels?: components["schemas"]["KernelReport"] | null;
             /** Mc Std Error */
             mc_std_error: number;
             /** @description Scripted payoffs only: the model used and why. */
@@ -8524,11 +8348,15 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             swap: components["schemas"]["SwapResult"];
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
@@ -8616,7 +8444,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "bachelier" | "black" | "sabr" | "hull_white";
+            key: "bachelier" | "black" | "sabr" | "sabr_pde" | "hull_white";
             /** Model */
             model: string;
             /** Price */
@@ -8639,12 +8467,12 @@ export interface components {
             bond_analytics?: components["schemas"]["BondAnalytics"] | null;
             /**
              * Bumped Greeks
-             * @description The greeks the engine does not give, computed by bumping an input and revaluing (greeks_fallback.py): finite differences, with no standard error. The others are the engine's own.
+             * @description The greeks the engine does not give, computed by bumping an input and revaluing (the rates pricers, a script's own bumps): finite differences, with no standard error. The others are the engine's own.
              */
             bumped_greeks?: string[];
             /**
              * Compute Ms
-             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network, request parsing and `timings.greeks_ms`.
+             * @description Server-side wall time of the pricing, in milliseconds: market data, calibration and engine (`timings` splits it); excludes network and request parsing.
              */
             compute_ms?: number | null;
             /**
@@ -8673,6 +8501,8 @@ export interface components {
              */
             gpus: number;
             greeks: components["schemas"]["Greeks"];
+            /** @description Script pricings on the GPU: the kernels compiled, read from the cache or found loaded. Null when no GPU kernel was asked for. */
+            kernels?: components["schemas"]["KernelReport"] | null;
             /** Mc Std Error */
             mc_std_error: number;
             /** @description Scripted payoffs only: the model used and why. */
@@ -8688,11 +8518,15 @@ export interface components {
              * @description Scripted library products only: the script priced.
              */
             script?: string | null;
+            /** @description Scripts priced with second_order=True: the gamma matrix and the vanna and volga of each underlying. Null when they were not. */
+            second_order?: components["schemas"]["SecondOrderRisks"] | null;
             /**
              * Second Order Method
              * @description Scripts priced with second_order=True: how gamma, vanna and volga were computed (the bump on the GPU's adjoint, its bumps and pairing). Null when they were not.
              */
             second_order_method?: string | null;
+            /** @description A library product whose every date is past: its settled flows. `npv` is then their sum, undiscounted, and no greek is given. */
+            settlement?: components["schemas"]["Settlement"] | null;
             swaption: components["schemas"]["SwaptionResult"];
             /** @description Where the server time went (compute_timing.py). Null outside the pricing routes. */
             timings?: components["schemas"]["ComputeTimings"] | null;
@@ -8810,6 +8644,7 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            options?: components["schemas"]["OptionStrategyResponse"] | null;
             /** Progress */
             progress: number;
             risk_model?: components["schemas"]["RiskModelResponse"] | null;
@@ -8905,6 +8740,20 @@ export interface components {
             zone: string;
         };
         /**
+         * UndefinedDays
+         * @description The days without a portfolio, and the rule the run applied to them.
+         */
+        UndefinedDays: {
+            /** Count */
+            count: number;
+            /** Dates */
+            dates: string[];
+            /** Messages */
+            messages: string[];
+            /** Rule */
+            rule: string;
+        };
+        /**
          * UnderlyingUsed
          * @description What one underlying of a multi-asset script was priced with.
          */
@@ -8960,6 +8809,11 @@ export interface components {
              * Format: date
              */
             last: string;
+            /**
+             * Report Available
+             * @default false
+             */
+            report_available: boolean;
             /** Stocks */
             stocks: components["schemas"]["Asset"][];
         };
@@ -9071,6 +8925,7 @@ export interface components {
             /** Descriptions */
             descriptions: string[];
             engine: components["schemas"]["EngineBuild"];
+            family?: components["schemas"]["FamilyRun"] | null;
             /** Final Values */
             final_values: (number | null)[];
             overfitting: components["schemas"]["Overfitting"];
@@ -9078,70 +8933,6 @@ export interface components {
             /** Tickers */
             tickers: string[];
             walk_forward: components["schemas"]["WalkForward"];
-        };
-        /** VanillaRequest */
-        VanillaRequest: {
-            /**
-             * @description Monte-Carlo only: where the paths run. Ignored by the other engines.
-             * @default cpu
-             */
-            device: components["schemas"]["ComputeDevice"];
-            /** Dividend */
-            dividend: number;
-            /** @default analytic */
-            engine: components["schemas"]["EngineType"];
-            /**
-             * Is American
-             * @default false
-             */
-            is_american: boolean;
-            /** Is Call */
-            is_call: boolean;
-            /** Maturity */
-            maturity: number;
-            /**
-             * Mc Epsilon
-             * @default 0
-             */
-            mc_epsilon: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Pde Space Steps
-             * @default 100
-             */
-            pde_space_steps: number;
-            /**
-             * Pde Time Steps
-             * @default 100
-             */
-            pde_time_steps: number;
-            /** Rate */
-            rate: number;
-            /**
-             * @description Monte-Carlo on the CPU only; a GPU run always uses Philox.
-             * @default pcg32
-             */
-            rng: components["schemas"]["McRng"];
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /** Strike */
-            strike: number;
-            /**
-             * Tree Steps
-             * @default 100
-             */
-            tree_steps: number;
-            /** Vol */
-            vol: number;
         };
         /** VarLevelView */
         VarLevelView: {
@@ -9217,84 +9008,6 @@ export interface components {
             /** Step */
             step: string;
             var?: components["schemas"]["VarResponse"] | null;
-        };
-        /** VarianceSwapRequest */
-        VarianceSwapRequest: {
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /** @default analytic */
-            engine: components["schemas"]["EngineType"];
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates?: number[];
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Strike Var
-             * @description Annualised variance strike
-             */
-            strike_var: number;
-            /** Vol */
-            vol: number;
-        };
-        /** VolatilitySwapRequest */
-        VolatilitySwapRequest: {
-            /**
-             * Dividend
-             * @default 0
-             */
-            dividend: number;
-            /** Maturity */
-            maturity: number;
-            /**
-             * N Paths
-             * @default 200000
-             */
-            n_paths: number;
-            /**
-             * Notional
-             * @default 100
-             */
-            notional: number;
-            /** Observation Dates */
-            observation_dates?: number[];
-            /** Rate */
-            rate: number;
-            /**
-             * Seed
-             * @default 1
-             */
-            seed: number;
-            /** Spot */
-            spot: number;
-            /**
-             * Strike Vol
-             * @description Annualised vol strike
-             */
-            strike_vol: number;
-            /** Vol */
-            vol: number;
         };
         /** WalkForward */
         WalkForward: {
@@ -9377,6 +9090,8 @@ export interface components {
             drifted_inputs: components["schemas"]["DriftedInput"][];
             /** Event Id */
             event_id: string;
+            /** Limits */
+            limits: string[];
             outcome: components["schemas"]["ReplayOutcome"];
             /** Portfolio */
             portfolio: string;
@@ -9406,7 +9121,7 @@ export interface components {
             csa?: components["schemas"]["CsaInput"] | null;
             /**
              * Device
-             * @description Where the paths are valued. auto: the GPU when the server has one and every trade has a closed form, the CPU otherwise; the response says which and why. gpu refuses to fall back
+             * @description Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back
              * @default auto
              * @enum {string}
              */
@@ -9455,6 +9170,12 @@ export interface components {
              */
             seed: number;
             /**
+             * Simm Version
+             * @description Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it
+             * @enum {string}
+             */
+            simm_version?: "2.8+2512" | "2.9+2606";
+            /**
              * Wrong Way Risk
              * @description Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this × change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional
              * @default 0
@@ -9480,6 +9201,17 @@ export interface components {
              * @description Why this device, in plain terms
              */
             device_reason: string;
+            /**
+             * Evaluation
+             * @description How the figures were read off the paths. reduction: on the GPUs that drew them, the paths never coming back. cube: on the CPU, from the value of every trade at every date of every path. The same figures to 1e-9 on the same paths
+             * @enum {string}
+             */
+            evaluation: "reduction" | "cube";
+            /**
+             * Evaluation Reason
+             * @description Why this route, in plain terms
+             */
+            evaluation_reason: string;
             exposure: components["schemas"]["PricingExposure"];
             exposure_uncollateralised: components["schemas"]["PricingExposure"] | null;
             /**
@@ -9516,6 +9248,11 @@ export interface components {
             trades: components["schemas"]["XvaTrade"][];
             /** Value Today */
             value_today: number;
+            /**
+             * Value Today Error
+             * @description Upper bound of the Monte-Carlo standard error of the value today: the sum of the trades' errors, reached when they come from the same random numbers, as several scripts' do; none when no trade's value is simulated
+             */
+            value_today_error: number | null;
             /** Warnings */
             warnings: string[];
         };
@@ -9611,6 +9348,16 @@ export interface components {
             cost_ratio: number;
             /** Counterparty Spreads */
             counterparty_spreads: components["schemas"]["AdjustmentRisks"][];
+            /**
+             * Foreign Swap Rates
+             * @description With a second currency: its par swap rates (Euribor)
+             */
+            foreign_swap_rates?: components["schemas"]["AdjustmentRisks"][];
+            /**
+             * Foreign Swaption Vols
+             * @description With a second currency: the swaption volatilities its rate model is calibrated on
+             */
+            foreign_swaption_vols?: components["schemas"]["AdjustmentRisks"][];
             hull_white: components["schemas"]["HullWhiteInput"];
             /**
              * Inputs
@@ -9648,7 +9395,7 @@ export interface components {
             sa_cva_unavailable?: string | null;
             /**
              * Second Factor
-             * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, its curve (the dividend yield, or the foreign zero rates), the foreign rate model and the correlations
+             * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations
              */
             second_factor?: components["schemas"]["AdjustmentRisks"][];
             /**
@@ -9694,15 +9441,25 @@ export interface components {
             /** Incremental Cva */
             incremental_cva: number;
             /**
+             * Incremental Cva Error
+             * @description Monte-Carlo standard error of the incremental CVA: that of the paired difference path by path, not of two independent estimates
+             */
+            incremental_cva_error: number;
+            /**
              * Kind
              * @enum {string}
              */
             kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "cashflow";
             /**
              * Marginal Cva
-             * @description Euler share of the CVA; none under a CSA
+             * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
              */
             marginal_cva: number | null;
+            /**
+             * Marginal Cva Error
+             * @description Monte-Carlo standard error of the marginal CVA; none when it is none
+             */
+            marginal_cva_error: number | null;
             /**
              * Maturity
              * @description Years to the trade's last payment
@@ -9725,6 +9482,11 @@ export interface components {
             /** Standalone Cva */
             standalone_cva: number;
             /**
+             * Standalone Cva Error
+             * @description Monte-Carlo standard error of the stand-alone CVA, path by path
+             */
+            standalone_cva_error: number;
+            /**
              * Start
              * @description Start of a swap, expiry of a swaption, first exercise date of a Bermudan (then exercisable each year)
              */
@@ -9733,22 +9495,11 @@ export interface components {
             tenor: number | null;
             /** Value Today */
             value_today: number;
-        };
-        /** ZeroCouponBondRequest */
-        ZeroCouponBondRequest: {
-            /** Discount Factors */
-            discount_factors?: number[];
-            /** Discount Times */
-            discount_times?: number[];
-            /** Maturity */
-            maturity: number;
             /**
-             * Notional
-             * @default 1
+             * Value Today Error
+             * @description Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice
              */
-            notional: number;
-            /** Rate */
-            rate: number;
+            value_today_error: number | null;
         };
         /** DriftedFigure */
         api__app__backtest__record__DriftedFigure: {
@@ -9983,6 +9734,48 @@ export interface operations {
             };
         };
     };
+    strategy_chat: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyChatRequest"];
+            };
+        };
+        responses: {
+            /** @description text/event-stream of StrategyChatEvent payloads (api/app/assistant/strategy/schemas.py). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description `rate_limited`: the assistant slots are busy, retry. `anonymous_quota_exhausted`: a visitor who is not signed in has used the day's free questions, sign in. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_login: {
         parameters: {
             query?: never;
@@ -10160,6 +9953,339 @@ export interface operations {
             };
         };
     };
+    backtest_families: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_open_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_default_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_close_family: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyClose"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFamily"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_family_trials: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerTrial"][];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backtest_promotion: {
+        parameters: {
+            query?: {
+                /** @description The last ledger row the report counted (its `family.up_to`); the trial's own row when omitted. */
+                up_to?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                family_id: string;
+                trial_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The installed engine has no strategy report. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     backtest_hedging: {
         parameters: {
             query?: never;
@@ -10193,6 +10319,119 @@ export interface operations {
             };
             /** @description Too many backtests queued. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionStrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many long runs queued. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backtest_report: {
+        parameters: {
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+                /** @description With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case. */
+                record?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyReportResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The installed engine has no strategy report. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10240,10 +10479,81 @@ export interface operations {
             };
         };
     };
+    backtest_script: {
+        parameters: {
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyScriptResponse"];
+                };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A datum is missing, or the engine refuses the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The market data store is unreachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     backtest_strategy: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+                /** @description With `family`: whether this run is a trial. False shows it without writing to the ledger; `family.trial_ids` then names the row an earlier identical run left, if there is one, and a report counts the family's trials only in that case. */
+                record?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10261,6 +10571,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StrategyResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
@@ -10376,8 +10707,13 @@ export interface operations {
     };
     backtest_validation: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10395,6 +10731,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ValidationResponse"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
@@ -10617,54 +10974,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CleanedIVSurfaceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_local_vol: {
-        parameters: {
-            query: {
-                /** @description Stock ticker, e.g. 'AAPL' */
-                ticker: string;
-                /** @description Option strike price */
-                strike: number;
-                /** @description Time to maturity in years */
-                maturity: number;
-                /** @description True for call, False for put */
-                is_call?: boolean;
-                /** @description Override of the market's discount rate (continuously compounded). Empty: the market's (QM_OPTION_DATA=chain_iv), or 5 % under legacy. */
-                rate?: number | null;
-                /** @description MC simulation paths */
-                n_paths?: number;
-                /** @description Euler steps per year */
-                n_steps_per_year?: number;
-                /** @description RNG seed */
-                seed?: number;
-                /** @description Compute finite-difference greeks */
-                compute_greeks?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LocalVolResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11269,148 +11578,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_add_position: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Position-Input"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Portfolio-Output"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_update_position: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-                position_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Position-Input"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Portfolio-Output"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_remove_position: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-                position_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Portfolio-Output"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_price_portfolio: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchPriceResponse"];
-                };
             };
             /** @description Validation Error */
             422: {
@@ -12116,138 +12283,6 @@ export interface operations {
             };
         };
     };
-    price_fixed_rate_bond: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FixedRateBondRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_zero_coupon_bond: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ZeroCouponBondRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_commodity_forward: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommodityForwardRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_commodity_option: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommodityOptionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     compute_devices: {
         parameters: {
             query?: never;
@@ -12264,105 +12299,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputeDevicesResponse"];
-                };
-            };
-        };
-    };
-    price_future: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FutureRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_fx_forward: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FXForwardRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_fx_option: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FXOptionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -12387,633 +12323,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketVegaResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_american_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AmericanVanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_american_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AmericanVanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_barrier: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BarrierRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_barrier: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BarrierRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_basket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BasketRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_basket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BasketRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_dated_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DatedAsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_dated_asian: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DatedAsianRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_digital: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DigitalRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_lookback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LookbackRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_lookback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LookbackRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_quanto: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["QuantoRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_quanto: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["QuantoRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_rainbow: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RainbowRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_rainbow: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RainbowRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_vanilla: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VanillaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
                 };
             };
             /** @description Validation Error */
@@ -13225,6 +12534,39 @@ export interface operations {
             };
         };
     };
+    compile_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScriptCompileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     convergence_script: {
         parameters: {
             query?: never;
@@ -13278,336 +12620,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScriptValidateResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_autocall: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AutocallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_autocall: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AutocallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_mountain: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MountainRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_mountain: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MountainRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_dispersion_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DispersionSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_dispersion_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DispersionSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_variance_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VarianceSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_variance_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VarianceSwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    price_volatility_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VolatilitySwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PricingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convergence_volatility_swap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VolatilitySwapRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConvergenceResponse"];
                 };
             };
             /** @description Validation Error */

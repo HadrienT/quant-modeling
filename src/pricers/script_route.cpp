@@ -1,6 +1,7 @@
 #include "quantModeling/pricers/script_route.hpp"
 
 #include "quantModeling/engines/mc/lsm.hpp"
+#include "quantModeling/engines/mc/lsm_dual.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
@@ -49,6 +50,8 @@ namespace quantModeling
 
         RouteDays counter_for(const ScriptRoute &route)
         {
+            if (route.calendar_days)
+                return RouteDays(365, 1.0);
             if (route.maturity > 0.0)
                 return RouteDays(std::max(1, ticks_for(route.maturity)), route.maturity);
             return RouteDays(kTicksPerYear, 1.0);
@@ -109,7 +112,7 @@ namespace quantModeling
         {
             const RouteDays counter = counter_for(route);
             ScriptedProduct<Real> product(route.script(spec, days), route_context(route, counter),
-                                          script_settings(route, spec, days));
+                                          script_settings(route, spec, days), route.historical_fixings);
             if (policy)
                 product.set_exercise_policy(*policy);
             auto model = scripting::make_script_model<Real>(spec);
@@ -177,9 +180,10 @@ namespace quantModeling
         // the route's model; every run below prices under it.
         std::optional<scripting::ExercisePolicy> policy;
         std::string lsm_note;
+        std::optional<LsmDualBound> dual;
         {
             ScriptedProduct<Real> probe(route.script(route.model, 0), route_context(route, counter),
-                                        script_settings(route, route.model, 0));
+                                        script_settings(route, route.model, 0), route.historical_fixings);
             if (probe.has_exercise())
             {
                 auto model = scripting::make_script_model<Real>(route.model);
@@ -188,6 +192,17 @@ namespace quantModeling
                                                        {}, workers)
                                        .note();
                 policy = probe.exercise_policy();
+                // The dual bound of that rule (#488), on request only.
+                if (settings.lsm_dual_paths > 0)
+                {
+                    LsmDualSettings ds;
+                    ds.outer_paths = settings.lsm_dual_paths;
+                    ds.inner_paths = settings.lsm_dual_inner_paths;
+                    ds.inner_control = settings.lsm_dual_inner_control;
+                    dual = lsm_dual_bound(probe, *model,
+                                          ds, static_cast<std::uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1),
+                                          workers);
+                }
             }
         }
         const scripting::ExercisePolicy *rule = policy ? &*policy : nullptr;
@@ -207,6 +222,15 @@ namespace quantModeling
         res.device = priced.device;
         res.gpus = priced.gpus;
         res.diagnostics = "WP 26 script route (" + route.name + "): " + priced.diagnostics + lsm_note;
+        if (dual)
+        {
+            // Andersen & Broadie's estimator: the price (the rule's value on
+            // the pricing paths) plus the duality gap of the outer paths,
+            // independent, their errors in quadrature.
+            res.dual_bound = res.npv + dual->gap; // the gap is <= 0 for the issuer
+            res.dual_bound_std_error = std::hypot(res.mc_std_error, dual->gap_std_error);
+            res.diagnostics += " | " + dual->note();
+        }
         if (!greeks)
         {
             res.diagnostics += " | price only";
@@ -237,7 +261,7 @@ namespace quantModeling
             if (settings.mc_device != ComputeDevice::Cpu)
             {
                 ScriptedProduct<Real> product(route.script(route.model, 0), route_context(route, counter),
-                                              ScriptSettings{route.fuzzy});
+                                              ScriptSettings{route.fuzzy}, route.historical_fixings);
                 if (rule)
                     product.set_exercise_policy(*rule);
                 auto model = scripting::make_script_model<Real>(route.model);
@@ -267,7 +291,7 @@ namespace quantModeling
             else
             {
                 ScriptedProduct<aad::Number> product(route.script(route.model, 0), route_context(route, counter),
-                                                     ScriptSettings{route.fuzzy});
+                                                     ScriptSettings{route.fuzzy}, route.historical_fixings);
                 if (rule)
                     product.set_exercise_policy(*rule);
                 auto model = scripting::make_script_model<aad::Number>(route.model);
@@ -338,9 +362,12 @@ namespace quantModeling
             res.greeks.delta_std_error = delta.std_error;
         }
 
-        const SimulationMCResult later = run(route, route.model, kTicksPerDay, settings, rule, workers),
-                                 sooner = run(route, route.model, -kTicksPerDay, settings, rule, workers);
-        const Difference theta = difference({&later, &sooner}, {-1.0, 1.0}, 2.0 * kTicksPerDay * counter.day());
+        // One day each way: kTicksPerDay of the route's hours, or one
+        // calendar day.
+        const int one_day = route.calendar_days ? 1 : kTicksPerDay;
+        const SimulationMCResult later = run(route, route.model, one_day, settings, rule, workers),
+                                 sooner = run(route, route.model, -one_day, settings, rule, workers);
+        const Difference theta = difference({&later, &sooner}, {-1.0, 1.0}, 2.0 * one_day * counter.day());
         res.greeks.theta = theta.value;
         res.greeks.theta_std_error = theta.std_error;
 

@@ -72,8 +72,10 @@ namespace quantModeling
             {
                 EXPECT_TRUE(essvi_butterfly_free(s.slices()[i].params)) << what << ", slice " << i;
                 if (i > 0)
+                {
                     EXPECT_TRUE(essvi_calendar_free(s.slices()[i - 1].params, s.slices()[i].params))
                         << what << ", slices " << i - 1 << ", " << i;
+                }
             }
             // Calendar far into the wings too, on w itself: the slices'
             // asymptotes are where a necessary-only condition lets them cross.
@@ -169,7 +171,9 @@ namespace quantModeling
         {
             ASSERT_TRUE(essvi_butterfly_free(ref[i])) << i;
             if (i > 0)
+            {
                 ASSERT_TRUE(essvi_calendar_free(ref[i - 1], ref[i])) << i;
+            }
             q.push_back(quotes_of(ref[i], T[i]));
         }
         // theta free in each slice: exact
@@ -210,7 +214,7 @@ namespace quantModeling
         const std::vector<ESSVIParams> ref = reference(T);
         std::vector<std::vector<SVISliceQuote>> q;
         for (std::size_t i = 0; i < T.size(); ++i)
-            q.push_back(quotes_of(ref[i], T[i], 0.004, 7 + i));
+            q.push_back(quotes_of(ref[i], T[i], 0.004, static_cast<unsigned>(7 + i)));
         for (SVISliceQuote &x : q[5])
             x.market_iv += 0.02 * std::exp(-x.log_moneyness * x.log_moneyness / 0.02);
         for (SVISliceQuote &x : q[3])
@@ -224,7 +228,9 @@ namespace quantModeling
         expect_arbitrage_free(s, "contradicting");
         for (const ESSVISliceFit &f : fits)
             if (f.feasible)
+            {
                 EXPECT_LT(f.rmse, 0.02) << "T " << f.ttm;
+            }
 
         // The grid: every cell computed, none filled from a neighbour.
         const GridLocalVol grid = build_local_vol_grid(s, 100.0, 0.03, 0.01, -0.6, 0.4, 60, 30);
@@ -250,7 +256,9 @@ namespace quantModeling
         for (std::size_t i = 0; i < T.size(); ++i)
         {
             if (!fits[i].feasible)
+            {
                 EXPECT_FALSE(pillar[i]) << T[i];
+            }
             if (pillar[i])
                 kept.push_back(T[i]);
         }

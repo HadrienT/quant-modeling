@@ -2,7 +2,7 @@ import { LinePath } from "@visx/shape";
 import { curveMonotoneX } from "@visx/curve";
 import { Cartesian } from "../Cartesian";
 import { ChartFrame } from "../ChartFrame";
-import { niceDomain } from "../format";
+import { niceDomain, percentTick } from "../format";
 import { useChartTheme } from "../theme";
 
 export type SkewPoint = {
@@ -102,7 +102,7 @@ export function RiskReversalButterflyChart({
 					)}
 					yDomain={niceDomain(allY, { includeZero: true, clipOutliers: true })}
 					xLabel="Maturity (years)"
-					yFormat={(v) => `${(v * 100).toFixed(1)}%`}
+					yFormat={percentTick}
 					xFormat={(v) => v.toFixed(1)}
 					zeroLine
 				>

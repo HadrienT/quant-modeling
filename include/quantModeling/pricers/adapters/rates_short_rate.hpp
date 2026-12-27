@@ -14,17 +14,14 @@ namespace quantModeling
     // ── Bond option under short-rate models ──────────────────────────────────
 
     PricingResult price_bond_option_short_rate_analytic(const struct ShortRateBondOptionInput &in);
-    PricingResult price_bond_option_short_rate_mc(const struct ShortRateBondOptionInput &in);
 
     // ── Cap / Floor under short-rate models ──────────────────────────────────
 
     PricingResult price_capfloor_short_rate_analytic(const struct ShortRateCapFloorInput &in);
-    PricingResult price_capfloor_short_rate_mc(const struct ShortRateCapFloorInput &in);
 
     // ── Caplet / Floorlet under short-rate models ────────────────────────────
 
     PricingResult price_caplet_short_rate_analytic(const struct ShortRateCapletInput &in);
-    PricingResult price_caplet_short_rate_mc(const struct ShortRateCapletInput &in);
 
 } // namespace quantModeling
 

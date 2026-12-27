@@ -184,12 +184,65 @@ namespace quantModeling
             return false;
         }
 
+        /**
+         * @brief Numerical smoothing (engines/mc/numerical_smoothing.hpp,
+         *        issue #748): ln S of asset 0 at the first `log_spot.size()`
+         *        events on the path of `gaussians`, and its derivatives when
+         *        the gaussians move along `direction`
+         *        (d ln S / dy of the path of gaussians + y direction, at
+         *        y = 0). Both spans have the same size. After init().
+         *
+         * False when the model does not provide it, the default. The spots
+         * are generate_path()'s, to rounding.
+         */
+        virtual bool log_spot_tangent(std::span<const double> /*gaussians*/, std::span<const double> /*direction*/,
+                                      std::span<double> /*log_spot*/, std::span<double> /*dlog_spot*/) const
+        {
+            return false;
+        }
+
+        /**
+         * @brief Analytic preintegration (engines/mc/preintegration.hpp,
+         *        issue #747): get ready to write the path along the spot's
+         *        own Brownian motion W_perp, the part independent of
+         *        everything else the model draws.
+         *
+         * After every init() (on the tape before the mark, under AAD). False
+         * when, given the other draws, ln S is not affine in W_perp -- a
+         * volatility that depends on the spot -- or when the spot has no such
+         * part (|rho| = 1): the default.
+         */
+        virtual bool prepare_affine_log_spot() { return false; }
+
+        /**
+         * @brief One path of `gaussians` (sim_dim() of them) with the terminal
+         *        value y = W_perp(T) / sqrt(T) left free: ln S = log_spot[e] +
+         *        slope[e] y at event e, `y` receiving the draws' own value,
+         *        independent of log_spot and slope.
+         *
+         * The law of generate_path()'s path, not its values: under Heston's
+         * Euler scheme the two gaussians of a step are read as W_perp's and
+         * the variance's, where generate_path() reads the spot's and the
+         * rest of the variance's. After prepare_affine_log_spot().
+         */
+        virtual void affine_log_spot(std::span<const double> /*gaussians*/, std::span<T> /*log_spot*/,
+                                     std::span<T> /*slope*/, double & /*y*/) const
+        {
+            throw InvalidInput("affine_log_spot: this model's log-spot is not affine in a Brownian motion of its own");
+        }
+
         /// Whether the model simulates the product's dates exactly, with no
         /// time step between them (Black-Scholes): its discretisation bias
         /// is then 0 (WP 26 §9.4). False by default -- a model that steps on
         /// a grid of its own, even one it does not expose, must not claim
         /// it.
         virtual bool exact_between_dates() const { return false; }
+
+        /// Whether Sample::inst_vol is a state of its own -- a stochastic
+        /// volatility -- and not a constant or a function of the spot and the
+        /// date: a script's exercise rule that reads vol() then has two
+        /// variables to learn instead of one (fit_exercise_policy, #691).
+        virtual bool stochastic_vol() const { return false; }
 
         /// Valid after init(). Models without Brownian increments to reorder
         /// (or not yet described) keep the default: no bridge.
@@ -220,6 +273,19 @@ namespace quantModeling
         {
             return false;
         }
+
+        /// The likelihood-ratio part of the risks (#495). A parameter that
+        /// moves a draw the tape cannot follow -- a jump intensity, which
+        /// sets a Poisson count decided by a plain double -- has
+        ///   dE[f]/dtheta = E[pathwise derivative] + E[f * dlog p(path)/dtheta],
+        /// and only the first term is on the tape. When has_path_score() is
+        /// true, add_path_score() adds the score dlog p/dtheta_j of the last
+        /// generate_path() to `score[j]` (j indexes parameters()), and the
+        /// first-order adjoint engines add f times it to each risk. Second
+        /// order would need the score's own derivatives: those engines refuse
+        /// such a model.
+        virtual bool has_path_score() const { return false; }
+        virtual void add_path_score(std::span<Real> /*score*/) const {}
 
         /// Non-owning pointers to the model's own differentiable parameters.
         /// A book trap to reproduce exactly: these pointers are invalidated

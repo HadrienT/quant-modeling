@@ -19,15 +19,17 @@ namespace quantModeling::gpu
             const auto j = static_cast<uint32_t>(i % draws);
             out[i] = philox_uniform(seed, first_path + p, j);
         }
-        __global__ void sobol_kernel(const uint32_t *V, const uint32_t *shift, int dim, uint32_t first_point,
-                                     uint32_t n_points, double *out)
+        __global__ void sobol_kernel(const uint32_t *V, const uint32_t *shift, int dim, uint64_t pad_key,
+                                     uint32_t first_point, uint32_t n_points, double *out)
         {
             const uint64_t i = blockIdx.x * static_cast<uint64_t>(blockDim.x) + threadIdx.x;
             if (i >= static_cast<uint64_t>(n_points) * static_cast<uint64_t>(dim))
                 return;
             const auto p = static_cast<uint32_t>(i / static_cast<uint64_t>(dim));
             const auto d = static_cast<int>(i % static_cast<uint64_t>(dim));
-            out[i] = sobol_to_uniform(sobol_point_bits(V + 32 * d, first_point + p), shift[d]);
+            out[i] = d >= sobol_detail::kMaxDimension // the padding (issue #707)
+                         ? sobol_pad_uniform(pad_key, first_point + p, static_cast<uint32_t>(d))
+                         : sobol_to_uniform(sobol_point_bits(V + 32 * d, first_point + p), shift[d]);
         }
     } // namespace
 
@@ -53,7 +55,7 @@ namespace quantModeling::gpu
         cudaMemcpy(d_shift, shift.data(), shift.size_bytes(), cudaMemcpyHostToDevice);
         const unsigned threads = 256;
         const auto blocks = static_cast<unsigned>((n + threads - 1) / threads);
-        sobol_kernel<<<blocks, threads>>>(d_V, d_shift, dim, first_point, n_points, d_out);
+        sobol_kernel<<<blocks, threads>>>(d_V, d_shift, dim, seq.pad_key(), first_point, n_points, d_out);
         const cudaError_t launch = cudaGetLastError();
         const cudaError_t copy = cudaMemcpy(host.data(), d_out, n * sizeof(double), cudaMemcpyDeviceToHost);
         cudaFree(d_V);

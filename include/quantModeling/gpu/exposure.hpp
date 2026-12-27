@@ -7,7 +7,9 @@
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
+#include "quantModeling/engines/xva/simm_program.hpp"
 #include "quantModeling/gpu/device.hpp"
+#include "quantModeling/risk/capital_path.hpp"
 #include "quantModeling/risk/collateral_path.hpp"
 #include "quantModeling/risk/initial_margin_path.hpp"
 #include "quantModeling/utils/accumulators.hpp"
@@ -63,6 +65,14 @@ namespace quantModeling::gpu
         std::vector<Real *> values;
         /// One per trade, or empty when the cash flows are not wanted.
         std::vector<Real *> cashflows;
+        /// Lot G5: the SIMM of the trades taken together, per path and date,
+        /// or null; it needs the bonds' maturities and the parameters. A
+        /// sensitivity that is not finite gives a margin that is not.
+        Real *simm = nullptr;
+        /// The margin posted beside the one received above: both or neither.
+        Real *simm_posted = nullptr;
+        const xva::SimmMaturities *simm_maturities = nullptr;
+        simm::MarginTable simm_table = {};
     };
 
     /// Fills the cube. @return how many devices ran.
@@ -120,6 +130,9 @@ namespace quantModeling::gpu
          * and DVA). Empty for zeros.
          */
         std::vector<Real> positive_weights, negative_weights;
+        /// Weights u_r of a second sum over the positive parts, Σ_r u_r D
+        /// max(V, 0) (the unilateral CVA). Empty for zeros.
+        std::vector<Real> unilateral_weights;
         /**
          * @brief Keep the distribution (lot G3, blueprint/wp/23-xva.md §20):
          *        every path's value V and discount weight at every reporting
@@ -171,16 +184,76 @@ namespace quantModeling::gpu
          * @brief Initial margin per path (#281 step 4, lot G8): a dynamic
          *        initial margin fitted on the host, evaluated on each path
          *        from the netting set's value at the lagged date
-         *        (initial_margin_at()), received and posted alike. One date
+         *        (initial_margins_at()), received and posted. One date
          *        per reporting date, on the same grid dates. Needs the
          *        collateral, and excludes the margin profiles above.
          */
         bool dynamic_margin = false;
         InitialMarginTable margin_model;
         /// With `dynamic_margin`: weights m_r of the per-path sum
-        /// Σ_r m_r D IM -- with running_cost_weights() at FS_B - s_IM, the
+        /// Σ_r m_r D IM, IM the margin posted -- with running_cost_weights() at FS_B - s_IM, the
         /// path's MVA. Empty for zeros.
         std::vector<Real> margin_weights;
+        /**
+         * @brief Wrong-way risk (#281, end of lot G8; risk/wrong_way_risk.hpp):
+         *        the counterparty's hazard on each path is exp(a_i + b V_i),
+         *        V the netted value before collateral, a_i solved on the
+         *        device date by date so that, over all the paths, the
+         *        discounted survival of each period, Σ D_i q_i / Σ D_i q_{i-1},
+         *        is the market's, `survival_target[i]` over that of the date
+         *        before. Then two more sums per
+         *        path, q_r the path's survival at reporting date r:
+         *
+         *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1}
+         *
+         * (α, β: `wrong_way_positive_weights`, `wrong_way_negative_weights`,
+         * per reporting date). With `contributions` each subset's hazard is
+         * driven by its own value, with its own a_i.
+         */
+        bool wrong_way = false;
+        Real wrong_way_b = 0.0;
+        /**
+         * @brief With `wrong_way` and b != 0: the errors of its sums hold the
+         *        noise of the calibration of a_i, solved on the same paths
+         *        (#781; hazard_calibration_influence(), as xva_report()): a
+         *        backward pass over the grid dates on the devices, on the
+         *        exponents the calibration kept.
+         */
+        bool wrong_way_noise = false;
+        /**
+         * @brief With `wrong_way` and `contributions`, no collateral and no
+         *        initial margin: each trade's Euler share of the positive
+         *        wrong-way sum, Σ_r α_r <D v_j 1{V > 0}>_r (q_{r-1} - q_r) with
+         *        the netting set's survival q held (#781).
+         */
+        bool wrong_way_euler = false;
+        /// Per date of the grid: its time and the market survival S_C(t_i).
+        std::vector<Real> times, survival_target;
+        std::vector<Real> wrong_way_positive_weights, wrong_way_negative_weights;
+        /**
+         * @brief How many batches of consecutive paths to sum the positive
+         *        parts over, date by date (error_batches(); 0 for none): what
+         *        the errors of the figures that are not averages over paths
+         *        are read from -- EPE, Effective EPE, and the capital of the
+         *        internal models method. Batch b is [b s, (b + 1) s), s =
+         *        paths / batches, the last one up to the end.
+         */
+        std::size_t batches = 0;
+        /**
+         * @brief SA-CCR capital (#281 step 6, blueprint/wp/23-xva.md §20): on
+         *        each path the EAD of V - C, the initial margin of the path
+         *        (`dynamic_margin`) lowering it and counting as NICA, one
+         *        date of the table per reporting date. `capital_weights` k_r
+         *        are those of the per-path sum Σ_r k_r D EAD -- with the
+         *        capital per unit of EAD times running_cost_weights() at the
+         *        cost of capital, the path's KVA.
+         */
+        bool capital = false;
+        CapitalPathTable capital_table;
+        std::vector<Real> capital_weights;
+        /// Per option read on the path: its trade in the program, and the
+        /// grid date P decides the exercise at (-1 when none is needed).
+        std::vector<int> capital_option_trade, capital_exercise_date;
     };
 
     /// One device's paths at one date, sorted by value.
@@ -196,7 +269,8 @@ namespace quantModeling::gpu
         std::vector<std::vector<SortedExposures>> sorted;
         /// Per reporting date: statistics of D max(V, 0), D min(V, 0), D V.
         std::vector<ExposureDateStats> dates;
-        /// `positive` and `negative`: the two weighted sums; `value` unused.
+        /// `positive` and `negative`: the two weighted sums; `value`: the
+        /// sum of `unilateral_weights`.
         ExposureDateStats weighted;
         /// With NettingSetGpuRequest::contributions, 2K: at 2j the weighted
         /// sums of trade j alone; at 2j + 1 the netting set's minus those of
@@ -213,10 +287,33 @@ namespace quantModeling::gpu
         /// With the running-cost weights: `positive` is the collateral sum.
         ExposureDateStats collateral;
         /// With `dynamic_margin`, per reporting date: `positive` holds the
-        /// statistics of D IM, the discounted margin.
+        /// statistics of D IM, the discounted margin received.
         std::vector<ExposureDateStats> margin_dates;
-        /// With `dynamic_margin`: `positive` is the margin sum (the MVA).
+        /// With `dynamic_margin`: `positive` is the sum over the margin posted (the
+        /// MVA).
         ExposureDateStats margin;
+        /// With `wrong_way`: the netting set's two wrong-way sums, then with
+        /// `contributions` the 2K subsets' as `subsets` holds the others
+        /// (trade j alone; the incremental sums, path by path).
+        ExposureDateStats wrong_way;
+        std::vector<ExposureDateStats> wrong_way_subsets;
+        /// With `wrong_way_noise`: the same sums with the calibration's noise
+        /// added path by path, whose errors are theirs (their means are the
+        /// sums' to the calibration's residual).
+        ExposureDateStats wrong_way_with_noise;
+        std::vector<ExposureDateStats> wrong_way_subsets_with_noise;
+        /// With `wrong_way_euler`, K: `positive` is trade j's share, `value`
+        /// the share plus the calibration's noise (the share itself without
+        /// `wrong_way_noise`): its error.
+        std::vector<ExposureDateStats> wrong_way_euler;
+        /// a_i of the netting set on the grid; empty when b = 0.
+        std::vector<Real> wrong_way_a;
+        /// With `batches`: [batch][reporting date], the sums of D max(V, 0).
+        std::vector<std::vector<Real>> batch_positive;
+        /// With `capital`, per reporting date: `positive` holds D EAD; and
+        /// per batch the sum of the paths' capital sums.
+        std::vector<ExposureDateStats> capital_dates;
+        std::vector<Real> batch_capital;
         int gpus = 0;
     };
 

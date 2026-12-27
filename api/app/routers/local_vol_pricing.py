@@ -1,13 +1,15 @@
 """
-Router — Local-volatility pricing endpoints.
+Router — Local-volatility surfaces.
 
 Pipeline:
   1. Stored option chain      (market_snapshot: the database only, QM_OPTION_DATA)
   2. Clean + calibrate SVI    (C++: quantmodeling.calibrate_vol_surface)
   3. Dupire local-vol grid    (C++: same call)
-  4. Monte-Carlo price        (C++: quantmodeling.price_local_vol_mc)
 
-GET  /local-vol/price
+A European priced under this surface is the product library's european-call
+or european-put on /api/price/scripted-product (the hand-written local-vol
+Monte Carlo and its GET /local-vol/price route went in WP 36 lot 6).
+
 GET  /local-vol/iv-surface
 GET  /local-vol/surface
 GET  /local-vol/raw-surface
@@ -19,16 +21,14 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-import quantmodeling as qm
 from fastapi import APIRouter, HTTPException, Query
 
-from .. import market_snapshot, vol_surface
+from .. import compute_slots, market_snapshot, vol_surface
 from ..logging_utils import get_logger
 from ..schemas import (
     CleanedIVSurfaceResponse,
     DeltaBucketRow,
     DeltaSurfaceResponse,
-    LocalVolResponse,
     LocalVolSurfaceResponse,
 )
 
@@ -74,75 +74,18 @@ def _calibrate(
         "K_grid": m.K_grid,
         "T_grid": m.T_grid,
         "sigma_loc_flat": m.sigma_loc_flat,
-        "k_min": m.k_min,
+        "k_min": m.quoted_k_min,
         "k_max": m.k_max,
+        # The grid's strikes below the lowest quoted one (#880): prices read
+        # them, the displayed surface leaves them out.
+        "n_below_quotes": max(
+            round((m.quoted_k_min - m.k_min) / (m.k_max - m.k_min) * (m.n_strikes - 1)),
+            0,
+        ),
         "cleaning_stats": m.cleaning_stats,
         "rate": m.rate,  # the rate given, or the market's (chain_iv)
     }
     return ticker, m.spot, m.dividend, result
-
-
-@router.get("/price", response_model=LocalVolResponse)
-def price_local_vol(
-    ticker: str = Query(..., description="Stock ticker, e.g. 'AAPL'"),
-    strike: float = Query(..., gt=0, description="Option strike price"),
-    maturity: float = Query(..., gt=0, description="Time to maturity in years"),
-    is_call: bool = Query(True, description="True for call, False for put"),
-    rate: Optional[float] = Query(
-        None,
-        description="Override of the market's discount rate (continuously "
-        "compounded). Empty: the market's (QM_OPTION_DATA=chain_iv), or 5 % under legacy.",
-    ),
-    n_paths: int = Query(
-        50_000, ge=1000, le=500_000, description="MC simulation paths"
-    ),
-    n_steps_per_year: int = Query(
-        252, ge=12, le=2520, description="Euler steps per year"
-    ),
-    seed: int = Query(1, description="RNG seed"),
-    compute_greeks: bool = Query(True, description="Compute finite-difference greeks"),
-) -> LocalVolResponse:
-    """
-    Price a European vanilla option using a Dupire local-volatility surface
-    calibrated from the ticker's option chain: clean -> SVI per maturity ->
-    Dupire (Gatheral closed form) -> Euler-Maruyama Monte Carlo.
-    """
-    ticker, spot, dividend, result = _calibrate(ticker, rate, maturity)
-
-    mc_input = qm.LocalVolInput()
-    mc_input.spot = spot
-    mc_input.strike = strike
-    mc_input.maturity = maturity
-    mc_input.rate = result["rate"]
-    mc_input.dividend = dividend
-    mc_input.is_call = is_call
-    mc_input.K_grid = result["K_grid"]
-    mc_input.T_grid = result["T_grid"]
-    mc_input.sigma_loc_flat = result["sigma_loc_flat"]
-    mc_input.n_paths = n_paths
-    mc_input.n_steps_per_year = n_steps_per_year
-    mc_input.seed = seed
-    mc_input.mc_antithetic = True
-    mc_input.compute_greeks = compute_greeks
-
-    priced = qm.price_local_vol_mc(mc_input)
-    greeks = priced["greeks"]
-    stats = result["cleaning_stats"]
-
-    return LocalVolResponse(
-        ticker=ticker,
-        spot=spot,
-        npv=priced["npv"],
-        mc_std_error=priced["mc_std_error"],
-        delta=greeks.get("delta"),
-        gamma=greeks.get("gamma"),
-        theta=greeks.get("theta"),
-        rho=greeks.get("rho"),
-        vega_parallel=greeks.get("vega"),
-        n_clean_quotes=stats["final_count"],
-        cleaning_summary=_cleaning_summary(stats),
-        diagnostics=priced["diagnostics"],
-    )
 
 
 # -------------------------------------------------------------------------
@@ -201,7 +144,7 @@ def raw_iv_surface(
 
 
 @router.get("/delta-surface", response_model=DeltaSurfaceResponse)
-def delta_surface(
+async def delta_surface(
     ticker: str = Query(..., description="Stock ticker"),
     rate: Optional[float] = Query(
         None,
@@ -213,12 +156,18 @@ def delta_surface(
     buckets (vol_surface.delta_bucket_row) -- reuses the same calibration
     /local-vol/iv-surface and /local-vol/surface already run, just a
     different, more desk-familiar reduction of it."""
+    return await compute_slots.run(_delta_surface, ticker, rate, what="calibration")
+
+
+def _delta_surface(ticker: str, rate: Optional[float]) -> DeltaSurfaceResponse:
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
+    slices = sorted(result["slices"], key=lambda s: s["ttm"])
+    labels = vol_surface.tenor_labels([slc["ttm"] for slc in slices])
     rows = [
-        DeltaBucketRow(**vol_surface.delta_bucket_row(slc))
-        for slc in sorted(result["slices"], key=lambda s: s["ttm"])
+        DeltaBucketRow(**vol_surface.delta_bucket_row({**slc, "tenor_label": lab}))
+        for slc, lab in zip(slices, labels)
     ]
 
     return DeltaSurfaceResponse(
@@ -236,7 +185,7 @@ def delta_surface(
 
 
 @router.get("/iv-surface", response_model=CleanedIVSurfaceResponse)
-def cleaned_iv_surface(
+async def cleaned_iv_surface(
     ticker: str = Query(..., description="Stock ticker"),
     rate: Optional[float] = Query(
         None,
@@ -253,13 +202,18 @@ def cleaned_iv_surface(
     surfaced once the front-end calibration-report screen exists per
     blueprint/wp/15-future-quant-surfaces.md §1).
     """
+    return await compute_slots.run(
+        _cleaned_iv_surface, ticker, rate, what="calibration"
+    )
+
+
+def _cleaned_iv_surface(ticker: str, rate: Optional[float]) -> CleanedIVSurfaceResponse:
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
-    # Reuse the exact log-moneyness range calibrate_vol_surface actually used
-    # for the Dupire grid (already clamped to what every surface slice
-    # observed -- see VolSurfacePipelineResult::k_min), so this surface and /surface
-    # never disagree about how far to extrapolate.
+    # The log-moneyness range the surface's slices are quoted on (see
+    # VolSurfacePipelineResult::quoted_k_min), which /surface shows too, so
+    # that the two never disagree about how far to extrapolate.
     strikes, maturities, values = vol_surface.svi_implied_vol_grid(
         result["slices"],
         spot,
@@ -286,7 +240,7 @@ def cleaned_iv_surface(
 
 
 @router.get("/surface", response_model=LocalVolSurfaceResponse)
-def local_vol_surface(
+async def local_vol_surface(
     ticker: str = Query(..., description="Stock ticker"),
     rate: Optional[float] = Query(
         None,
@@ -297,13 +251,21 @@ def local_vol_surface(
     """The Dupire local-volatility surface, computed analytically from the
     calibrated SVI slices (market/dupire_from_svi.hpp) -- no finite
     differences anywhere in the chain from raw quotes to this grid."""
+    return await compute_slots.run(_local_vol_surface, ticker, rate, what="calibration")
+
+
+def _local_vol_surface(ticker: str, rate: Optional[float]) -> LocalVolSurfaceResponse:
     ticker, spot, dividend, result = _calibrate(ticker, rate)
     stats = result["cleaning_stats"]
 
-    K_grid = result["K_grid"]
     T_grid = result["T_grid"]
-    n_strikes, n_maturities = len(K_grid), len(T_grid)
-    sigma_flat = result["sigma_loc_flat"]  # K-major: sigma_flat[i*n_maturities+j]
+    n_maturities = len(T_grid)
+    # Only the quoted strikes are shown (n_below_quotes).
+    skip = result["n_below_quotes"]
+    K_grid = result["K_grid"][skip:]
+    n_strikes = len(K_grid)
+    # K-major: sigma_flat[i*n_maturities+j]
+    sigma_flat = result["sigma_loc_flat"][skip * n_maturities :]
 
     values = [
         [round(sigma_flat[i * n_maturities + j], 6) for i in range(n_strikes)]

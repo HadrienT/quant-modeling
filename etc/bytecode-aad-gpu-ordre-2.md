@@ -295,6 +295,18 @@ the generated tangent and adjoint hold the decision fixed, like the tape.
 Local-vol AAD risks of a monthly Bermudan put: 44.6 s on two CPUs, 2.0 s on
 a V100.
 
+**Update (2026-12-19, issue #691): `vol()`.** The instruction `Vol` pushes the
+model's instantaneous volatility at the event (`Sample::inst_vol`), so that a
+script can hand it to the regression: `exercise(spot() / s0, vol())`. It is one
+more value the model writes in the sample, read by one more load, like `Fwd`.
+In the IR it is a load too (`ir::Op::Vol`), which `bind_to_path` replaces by
+the expression of the path's own state -- σ under Black-Scholes, the local-vol
+grid at (S, t), sqrt(max(v, floor)) under Heston, that times the leverage under
+SLV -- so the generated tangent and adjoint differentiate it with the IR's
+existing rules: there is no hand-written derivative for it. As a regressor it
+carries none, since the comparison that uses it has none. The interpreted GPU
+kernels do not read it, as they do not read `Fwd` or `Exercise`.
+
 ## I.9 Ce que cela garantit, et ce que cela rapporte
 
 - **Les mêmes bits que l'arbre.** Le bytecode exécute les mêmes opérations
@@ -1082,6 +1094,31 @@ oracle of the tests; the API's second order under local vol stays the bump
 on the GPU's adjoint, checked against it. The SLV leverage (linear by pieces
 in the strike) has no exact route.
 
+**Update (2026-12-17, #725, WP 27 § #725): through a Milstein step.** Local
+vol's Milstein step before the dates (#371) adds ½ σ (S ∂σ/∂S) dt (z² − 1),
+so the step itself reads the vol's slope, and a derivative of the path now
+needs the slope's own derivatives (Glasserman 2004 §7.2.3: the pathwise
+recursion differentiates the diffusion coefficient; Gerstner, Harrach &
+Roth 2019 §2.2 write the Milstein step's sensitivities through ∂σ′/∂Θ).
+Rules per operation, not a hand-written Milstein adjoint:
+
+- first order: a primal `GridSlope` sends its adjoint to the spot through
+  the curvature (`GridCurv`, now on the device too) and to the grid's nodes
+  through their weights' slopes (`GridSlopeAccum`). On the GPU the backward
+  cell holds that adjoint and the vol's `GridAccum` on the same cell writes
+  both, eight trail pairs a step as before (the SLV leverage's slope does
+  the same, #672);
+- second order (host): the curvature's tangent is the Hermite's third
+  derivative (`GridThird`, constant in a cell), and `GridSlopeAccum`'s
+  tangent adds `ā̇ w_n′ + ā w_n″(S) Ṡ` (`GridSlopeAccumDir`,
+  `GridCurvAccumDir`).
+
+One more place where the pathwise second derivative does not exist: the
+curvature jumps at every strike node (the Hermite is C¹, not C²), and a
+Milstein step now reads it. A path that starts on a node -- a spot equal to
+a grid strike -- has no exact node rows there; the bump on the GPU's adjoint,
+which the page uses, does not care.
+
 ## III.4 Laquelle utiliser
 
 | | Bump sur AAD (livre) | Adjoint sur tangent |
@@ -1174,7 +1211,7 @@ and which test checks it against an oracle, so that a path whose role is
 | Path | Where | Role today | Checked by (against) |
 |---|---|---|---|
 | Tree evaluator, hard and fuzzy | `scripting/evaluator.hpp`, `fuzzy_evaluator.hpp` | **Oracle** of the bytecode. Also `ScriptedProduct`'s path when `ScriptSettings::bytecode = false`, which nothing in production sets (decision pending, #378 C3) | `testScriptEval`, `testScriptFuzzy` (its own properties: fuzzy converges to hard as ε shrinks, no condition = hard) |
-| Bytecode, scalar and batched interpreters | `scripting/bytecode.hpp`, `simulate_script_batch` | **CPU production path** (prices; the tape records through it for risks) | `testScriptBytecode` (`HardPricesAreBitIdenticalToTheTree`, `FuzzyPricesAreBitIdenticalToTheTree`, `AadRisksAreBitIdenticalToTheTree`: the tree, to the bit); `testScriptBatch` (the batched interpreter against the scalar one) |
+| Bytecode, scalar and batched interpreters | `scripting/bytecode.hpp`, `simulate_script_batch` | **CPU production path** (prices; the tape records through it for risks) | `testScriptBytecode` (`HardPricesAreBitIdenticalToTheTree`, `FuzzyPricesAreBitIdenticalToTheTree`, `AadPricesAreBitIdenticalAndRisksMatchTheTree`: the tree, prices to the bit, risks to 1e-13 since the tape fuses `log(a / b) ^ c` sums into one node, issue 634); `testScriptBatch` (the batched interpreter against the scalar one) |
 | GPU interpreter | `src/gpu/script.cu` | GPU path when compilation is off (`QM_SCRIPT_JIT=0`) or a script cannot be compiled; the JIT's oracle on the card | `tests/gpu/testGpuScripts` (every library script, every GPU model: the CPU's price, same Philox draws and reduction tree, to the last ulps of `exp`/`sqrt`) |
 | IR → CUDA → NVRTC + nvJitLink | `src/scripting/ir_cuda.cpp`, `src/gpu/script_jit*.{cpp,cu}` | **GPU production path**: prices, tangents (duals, Vibrato) and the generated adjoint | `tests/gpu/testGpuScriptJit` (the GPU interpreter, every library script, crisp and fuzzy, Philox and Sobol); `tests/gpu/testGpuRisks` (`*MatchTheTape`, `LocalVolAdjointMatchesTheTape`: the CPU tape, within 1e-10) |
 | IR reference evaluator, and the IR adjoint on the CPU | `ir::run_block`, `simulate_script_aad_ir` | Tests and `qm_script_ir_adjoint_bench` only (WP 27 §14.4: correct but slower than the tape, no route uses it; decision pending, #378 C3) | `testScriptIr` (`EveryLibraryScriptComputesTheBytecodesBits`: the bytecode, to the bit); `testScriptIrAd` (`*AgreesWithTheTangent`, `*IsTheTapesGradient`: the tangent and the tape) |

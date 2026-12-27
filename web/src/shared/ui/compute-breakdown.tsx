@@ -6,8 +6,17 @@ export type ComputeTimings = {
 	market_ms: number;
 	calibration_ms: number;
 	engine_ms: number;
+	/** Compiling the script's GPU kernels (absent from older responses). */
+	compile_ms?: number;
 	other_ms: number;
-	greeks_ms?: number;
+};
+
+/** The GPU kernels a pricing compiled or found (PricingResponse.kernels). */
+export type KernelReport = {
+	compiled: number;
+	read_from_cache: number;
+	in_memory: number;
+	compile_ms: number;
 };
 
 type Segment = {
@@ -22,14 +31,17 @@ type Segment = {
  * Where a pricing's server time went: market data read from the database,
  * the model's calibration, the engine alone (the Monte-Carlo run, or the
  * closed form) and the rest. The phases are exclusive, so the bar's segments
- * add up to the compute time; the greeks by bump come on top of it.
+ * add up to the compute time.
  */
 export function ComputeBreakdown({
 	timings,
 	engine,
+	kernels,
 	className,
 }: {
 	timings: ComputeTimings | null | undefined;
+	/** What the run did with its GPU kernels: a compile is named (WP 35 §7.2). */
+	kernels?: KernelReport | null;
 	/** The request's engine ("mc", "analytic"…), which names the engine phase. */
 	engine?: string | null;
 	className?: string;
@@ -55,7 +67,14 @@ export function ComputeBreakdown({
 			label: engineLabelOf(engine),
 			ms: timings.engine_ms,
 			swatch: "bg-series-3",
-			help: "The numerical method alone, its adjoint greeks included. The first run of a product shape on the GPU also compiles its kernel here.",
+			help: "The numerical method alone, its adjoint greeks included.",
+		},
+		{
+			key: "compile",
+			label: "Kernel compile",
+			ms: timings.compile_ms ?? 0,
+			swatch: "bg-series-2",
+			help: "Compiling the script's GPU kernels (NVRTC and nvJitLink): once per script and model, the next runs read them from the cache.",
 		},
 		{
 			key: "other",
@@ -70,7 +89,6 @@ export function ComputeBreakdown({
 	// The engine is always listed (it is the question this answers); the
 	// others only when they took a measurable time.
 	const listed = segments.filter((s) => s.key === "engine" || s.ms >= 0.05);
-	const greeks = timings.greeks_ms ?? 0;
 	const summary = listed
 		.map((s) => `${s.label} ${formatDuration(s.ms)}`)
 		.join(", ");
@@ -104,16 +122,20 @@ export function ComputeBreakdown({
 						{formatDuration(s.ms)}
 					</li>
 				))}
-				{greeks >= 0.05 && (
-					<li
-						className="flex items-center gap-1"
-						title="The greeks the engine does not give, by bumping an input and revaluing. Not in the compute time."
-					>
-						<span className="text-ink-secondary">+ greeks by bump</span>
-						{formatDuration(greeks)}
-					</li>
-				)}
 			</ul>
+			{kernels && kernels.compiled > 0 && (
+				<p className="text-xs text-ink-secondary">
+					{kernels.compiled === 1
+						? "This run compiled its GPU kernel"
+						: `This run compiled ${kernels.compiled} GPU kernels`}{" "}
+					in{" "}
+					<span className="font-mono tabular-nums">
+						{formatDuration(kernels.compile_ms)}
+					</span>
+					: a one-off cost, the next runs of this script read{" "}
+					{kernels.compiled === 1 ? "it" : "them"} from the cache.
+				</p>
+			)}
 		</div>
 	);
 }

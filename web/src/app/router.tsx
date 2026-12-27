@@ -155,18 +155,6 @@ const priceRoute = createRoute({
 	component: PricingPage,
 });
 
-// ── Dated Asian (preview of the timeline / calendar engine) ──────────────
-// Not under /price/* — the Vite dev proxy sends every /price/<...> path to the
-// API, so an SPA route there is unreachable in dev.
-const DatedAsianPreview = lazy(
-	() => import("@/features/pricing/DatedAsianPreview"),
-);
-const datedAsianRoute = createRoute({
-	getParentRoute: () => rootRoute,
-	path: "/dated-asian",
-	component: DatedAsianPreview,
-});
-
 // ── Simulation ───────────────────────────────────────────────────────────
 const SimulationPage = lazy(
 	() => import("@/features/simulation/SimulationPage"),
@@ -287,7 +275,6 @@ const routeTree = rootRoute.addChildren([
 	creditRoute,
 	xvaRoute,
 	priceRoute,
-	datedAsianRoute,
 	simulationRoute,
 	scriptingRoute,
 	productsRoute,
@@ -321,7 +308,6 @@ export const ROUTES = NAV_PAGES;
 /** Browser-tab titles; a path missing here gets the bare site name. */
 export const PAGE_TITLES: Record<string, string> = {
 	...Object.fromEntries(ROUTES.map((r) => [r.path, r.label])),
-	"/dated-asian": "Dated Asian",
 	"/legal": "Legal notice",
 	"/privacy": "Privacy policy",
 	"/terms": "Terms & disclaimer",

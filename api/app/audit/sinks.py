@@ -17,8 +17,25 @@ from .envelope import Event
 from .metrics import audit_dropped_total, audit_spool_depth
 
 
+#: Told once what became of an event: True when it is safe (acknowledged by
+#: Kafka, or written to the spool, which is sent again until it is), False when
+#: it was dropped. May run in another thread.
+Settled = Callable[[bool], None]
+
+
+def _tell(on_settled: Settled | None, kept: bool) -> None:
+    """The callback's own failure must not reach the caller, nor end the
+    thread that runs the delivery callbacks."""
+    if on_settled is None:
+        return
+    try:
+        on_settled(kept)
+    except Exception as exc:  # noqa: BLE001
+        print(f"audit: a delivery callback failed: {exc}", file=sys.stderr)
+
+
 class EventSink(Protocol):
-    def publish(self, event: Event) -> None:
+    def publish(self, event: Event, on_settled: Settled | None = None) -> None:
         """Must never raise and must not block the caller."""
         ...
 
@@ -44,7 +61,10 @@ class SpoolSink:
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         return self._dir / f"{day}.jsonl"
 
-    def publish(self, event: Event) -> None:
+    def publish(self, event: Event, on_settled: Settled | None = None) -> None:
+        _tell(on_settled, self._append(event))
+
+    def _append(self, event: Event) -> bool:
         try:
             line = event.model_dump_json() + "\n"
         except Exception as exc:  # noqa: BLE001 — emit() must never break the caller
@@ -53,13 +73,27 @@ class SpoolSink:
                 f"qm_audit_dropped_total: could not serialize {event.type}: {exc}",
                 file=sys.stderr,
             )
-            return
+            return False
         try:
             with self._lock, self._path().open("a", encoding="utf-8") as fh:
                 fh.write(line)
         except OSError as exc:
             audit_dropped_total.inc()
             print(f"qm_audit_dropped_total: spool write failed: {exc}", file=sys.stderr)
+            return False
+        return True
+
+    def drop_off(self, events: List[Event]) -> Path:
+        """Leaves events for the API to send, from another process (a command
+        run beside it). They come as one whole file, under its final name only
+        once complete: appending to the daily file would race with the API's
+        `claim`, whose lock another process does not hold. Raises on failure."""
+        name = f"{datetime.now(timezone.utc):%Y-%m-%d}.{uuid.uuid4().hex[:8]}"
+        partial = self._dir / f"{name}.tmp"
+        partial.write_text(
+            "".join(e.model_dump_json() + "\n" for e in events), encoding="utf-8"
+        )
+        return partial.rename(self._dir / f"{name}.jsonl")
 
     def claim(self) -> List[Path]:
         """Hands the spooled files over to a republisher: each `*.jsonl` is
@@ -103,8 +137,9 @@ class InMemorySink:
     def __init__(self) -> None:
         self.events: List[Event] = []
 
-    def publish(self, event: Event) -> None:
+    def publish(self, event: Event, on_settled: Settled | None = None) -> None:
         self.events.append(event)
+        _tell(on_settled, True)
 
     def close(self) -> None:
         pass
@@ -124,6 +159,10 @@ _TOPIC_BY_TYPE = {
     "xva.valuation": "qm.audit.xva.v1",
     "backtest.run": "qm.audit.backtest.v1",
     "admin.site_pages": "qm.audit.admin.v1",
+    # issue #856 (quant-platform's ADR-023 and ADR-024): a row of the trial
+    # ledger, a strategy's promotion to quant-trading.
+    "backtest.trial": "qm.audit.trial.v1",
+    "backtest.promotion": "qm.audit.promotion.v1",
 }
 _AUTH_TOPIC = "qm.audit.auth.v1"
 
@@ -152,6 +191,9 @@ def route(event: Event) -> tuple[str, str]:
         key = str(payload.get("kind", ""))
     elif topic == "qm.http.access.v1":
         key = str(payload.get("route", ""))
+    elif topic == "qm.audit.trial.v1":
+        # A hash chain is one order for everyone: one ledger per service.
+        key = event.producer.service
     elif event.username:
         key = event.username
     else:
@@ -230,26 +272,23 @@ class KafkaSink:
 
     # -- sending ----------------------------------------------------------
 
-    def publish(self, event: Event) -> None:
-        self._produce(event, on_done=None)
+    def publish(self, event: Event, on_settled: Settled | None = None) -> None:
+        self._produce(event, on_settled)
 
-    def _produce(self, event: Event, on_done: Callable[[], None] | None) -> None:
+    def _produce(self, event: Event, on_settled: Settled | None) -> None:
         def delivered(err, _msg) -> None:
             if err is None:
                 self._delivering_again()
+                _tell(on_settled, True)
             else:
-                self._spool.publish(event)
+                self._spool.publish(event, on_settled)
                 self._spooled(err)
-            if on_done is not None:
-                on_done()
 
         try:
             topic, key = route(event)
         except UnroutableEvent as exc:
             print(f"audit: {exc}; spooled", file=sys.stderr)
-            self._spool.publish(event)
-            if on_done is not None:
-                on_done()
+            self._spool.publish(event, on_settled)
             return
         try:
             value = event.model_dump_json().encode("utf-8")
@@ -258,10 +297,8 @@ class KafkaSink:
             )
         # BufferError (librdkafka's queue is full), KafkaException…
         except Exception as exc:  # noqa: BLE001
-            self._spool.publish(event)
+            self._spool.publish(event, on_settled)
             self._spooled(exc)
-            if on_done is not None:
-                on_done()
 
     # One stderr line when Kafka stops taking events and one when it takes them
     # again — not one per event, which would flood the logs during an outage.
@@ -358,7 +395,7 @@ class KafkaSink:
         remaining = len(events)
         lock = threading.Lock()
 
-        def one_done() -> None:
+        def one_done(_kept: bool) -> None:
             nonlocal remaining
             with lock:
                 remaining -= 1
@@ -367,7 +404,7 @@ class KafkaSink:
                 self._finish_file(path)
 
         for event in events:
-            self._produce(event, on_done=one_done)
+            self._produce(event, one_done)
         return len(events)
 
     def _finish_file(self, path: Path) -> None:
@@ -398,11 +435,16 @@ class KafkaSink:
 _INSTANCE: EventSink | None = None
 
 
-def _spool_dir() -> str:
+def spool_dir() -> str:
     return os.getenv(
         "QM_AUDIT_SPOOL_DIR",
         str(Path(os.getenv("LOG_DIR", "/tmp/quantmodeling")) / "spool"),
     )
+
+
+#: Set to "1" by docker-compose.prod.yml, written there and not read from
+#: .env: the one deployment allowed to speak to the platform's Kafka.
+KAFKA_ALLOWED = "QM_AUDIT_KAFKA_ALLOWED"
 
 
 def get_sink() -> EventSink:
@@ -410,8 +452,19 @@ def get_sink() -> EventSink:
     if _INSTANCE is not None:
         return _INSTANCE
     backend = os.getenv("QM_AUDIT_SINK", "spool").lower()
-    spool = SpoolSink(_spool_dir())
-    if backend == "kafka":
+    spool = SpoolSink(spool_dir())
+    if backend == "kafka" and os.getenv(KAFKA_ALLOWED) != "1":
+        # The platform's audit database is append-only, and a second trial
+        # ledger under this service's name contradicts production's for good
+        # (contract §7). So `QM_AUDIT_SINK=kafka` alone, in a developer's
+        # shell or .env, sends nothing.
+        print(
+            f"audit: QM_AUDIT_SINK=kafka without {KAFKA_ALLOWED}=1: not the "
+            "production stack; events stay in the spool",
+            file=sys.stderr,
+        )
+        _INSTANCE = spool
+    elif backend == "kafka":
         bootstrap = os.getenv("QM_KAFKA_BOOTSTRAP", "kafka:9092")
         try:
             _INSTANCE = KafkaSink(bootstrap, spool)

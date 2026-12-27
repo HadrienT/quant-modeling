@@ -128,9 +128,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 	const [dialogOpen, setDialogOpen] = useState(initialAuthError !== null);
 	const [expired, setExpired] = useState(false);
 
-	useEffect(() => {
-		setAuthToken(readToken());
-	}, []);
+	// During the first render, not in an effect: children's queries start in
+	// their own effects, which run before this component's, and went out
+	// without the token (issue 766). Setting it twice is harmless.
+	useState(() => setAuthToken(readToken()));
 
 	const applyToken = useCallback(
 		async (token: string) => {

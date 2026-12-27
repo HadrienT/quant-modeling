@@ -31,6 +31,11 @@
  * slot range, assigned at compile time, instead of a dynamic frame stack.
  */
 
+namespace quantModeling::aad
+{
+    class Number;
+}
+
 namespace quantModeling::scripting
 {
 
@@ -92,7 +97,8 @@ namespace quantModeling::scripting
         // early exercise (WP 26 §15): pop a regressors; the decision of event
         // b under the fitted rule, 1 / 0 on the value stack (x != 0: on the
         // degree stack, a crisp degree)
-        Exercise
+        Exercise,
+        Vol ///< the current event's instantaneous volatility, Sample::inst_vol (vol(), issue #691)
     };
 
     struct Instr
@@ -201,6 +207,20 @@ namespace quantModeling::scripting
         std::int32_t *events = nullptr;
         double *regressors = nullptr;
         std::int32_t count = 0;
+    };
+
+    /// Whether run_event<T> records some instruction sequences as one node
+    /// (a tape type: aad::Number, issue 634); the double and device types
+    /// run instruction by instruction.
+    template <class T>
+    struct fuses_on_tape
+    {
+        static constexpr bool value = false;
+    };
+    template <>
+    struct fuses_on_tape<aad::Number>
+    {
+        static constexpr bool value = true;
     };
 
     /// One path's machine state. Sizes come from the compiled Program.
@@ -324,7 +344,7 @@ namespace quantModeling::scripting
     template <class T>
     QM_HOST_DEVICE void run_event(const ProgramView &p, int begin, int end, Machine<T> &m, const T *spots,
                                   const T *discounts, const T &numeraire, const T *survivals = nullptr,
-                                  const T *forwards = nullptr)
+                                  const T *forwards = nullptr, const T *inst_vol = nullptr)
     {
         using namespace bytecode_detail;
         int sp = 0; // value stack
@@ -338,6 +358,43 @@ namespace quantModeling::scripting
             switch (in.op)
             {
                 case Op::Const:
+                    // On the CPU tape, `a op x` with the constant as a double:
+                    // one node instead of a leaf and the operation's (issue
+                    // 634), the same value.
+                    if constexpr (fuses_on_tape<T>::value)
+                        if (pc < end && sp > 0)
+                        {
+                            using std::pow;
+                            const Op next = p.code[pc].op;
+                            T &a = S[sp - 1];
+                            const double x = in.x;
+                            bool done = true;
+                            switch (next)
+                            {
+                                case Op::Add:
+                                    a = T(a + x);
+                                    break;
+                                case Op::Sub:
+                                    a = T(a - x);
+                                    break;
+                                case Op::Mul:
+                                    a = T(a * x);
+                                    break;
+                                case Op::Div:
+                                    a = T(a / x);
+                                    break;
+                                case Op::Pow:
+                                    a = T(pow(a, x));
+                                    break;
+                                default:
+                                    done = false;
+                            }
+                            if (done)
+                            {
+                                ++pc;
+                                break;
+                            }
+                        }
                     S[sp++] = T(in.x);
                     break;
                 case Op::Var:
@@ -351,6 +408,9 @@ namespace quantModeling::scripting
                     break;
                 case Op::Fwd:
                     S[sp++] = forwards[in.a];
+                    break;
+                case Op::Vol:
+                    S[sp++] = *inst_vol;
                     break;
                 case Op::Surv:
                     S[sp++] = survivals[in.a];
@@ -382,6 +442,37 @@ namespace quantModeling::scripting
                 }
                 case Op::Div:
                 {
+                    // On the CPU tape, log(a / b) ^ c and q + log(a / b) ^ c as
+                    // one node (issue 634): the same doubles in the same
+                    // order, so the same value, through the expression
+                    // templates instead of a node per operation (a daily sum
+                    // of squared log-returns, the dispersion swap's payoff,
+                    // was half of its adjoint run).
+                    if constexpr (fuses_on_tape<T>::value)
+                        if (pc + 2 < end && p.code[pc].op == Op::Log && p.code[pc + 1].op == Op::Const &&
+                            p.code[pc + 2].op == Op::Pow)
+                        {
+                            using std::log;
+                            using std::pow;
+                            const double c = p.code[pc + 1].x;
+                            const T &b = S[sp - 1];
+                            const T &a = S[sp - 2];
+                            if (pc + 3 < end && p.code[pc + 3].op == Op::Add)
+                            {
+                                const T r = S[sp - 3] + pow(log(a / b), c);
+                                sp -= 3;
+                                S[sp++] = r;
+                                pc += 4;
+                            }
+                            else
+                            {
+                                const T r = pow(log(a / b), c);
+                                sp -= 2;
+                                S[sp++] = r;
+                                pc += 3;
+                            }
+                            break;
+                        }
                     const T b = S[--sp];
                     const T a = S[--sp];
                     S[sp++] = a / b;
@@ -749,7 +840,7 @@ namespace quantModeling::scripting
     inline void run_event_batch(const ProgramView &p, int begin, int end, BatchMachine &m,
                                 const double *const *spots, const double *const *discounts, const double *numeraire,
                                 unsigned lanes, const double *const *survivals = nullptr,
-                                const double *const *forwards = nullptr)
+                                const double *const *forwards = nullptr, const double *inst_vol = nullptr)
     {
         constexpr int W = kBatch;
         struct Frame
@@ -810,6 +901,11 @@ namespace quantModeling::scripting
                 case Op::Fwd:
                     for (int l = 0; l < W; ++l)
                         push[l] = forwards[l][in.a];
+                    ++sp;
+                    break;
+                case Op::Vol:
+                    for (int l = 0; l < W; ++l)
+                        push[l] = inst_vol[l];
                     ++sp;
                     break;
                 case Op::Surv:
@@ -1155,6 +1251,8 @@ namespace quantModeling::scripting
         /// Highest spot index / discount slot / survival slot event e reads
         /// (-1: none).
         std::vector<std::int32_t> event_max_spot, event_max_df, event_max_surv, event_max_fwd;
+        /// Whether event e reads vol() (Sample::inst_vol).
+        std::vector<std::uint8_t> event_reads_vol;
         int n_vars = 0;
         int max_stack = 0;
         int max_degrees = 0;
@@ -1167,6 +1265,9 @@ namespace quantModeling::scripting
         bool has_monitor = false;
         /// The script reads fwd(): the CPU runs it, the GPU kernels refuse it.
         bool has_forward = false;
+        /// The script reads vol(): the same, the CPU runs it and the GPU runs
+        /// it in the kernels compiled from the IR.
+        bool has_vol = false;
         /// Of those, a bridge survival (survivalAbove/Below), which no GPU
         /// kernel computes; a last-step expectation alone runs in the kernels
         /// compiled from the IR (WP 27 §14.9), not in the interpreted ones.

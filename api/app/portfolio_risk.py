@@ -41,7 +41,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 from scipy.stats import binom
 
-from . import portfolio_rates
+from . import cancellation, portfolio_rates
 from . import portfolio_valuation as pv
 from .portfolio_ledger import QTY_EPS
 from .portfolio_marks import Mark
@@ -173,7 +173,7 @@ class _Shocked:
 
     def realised_vol(self, ticker: str, d: date):
         # The base proxy: the scenario's shift is applied where the vol is
-        # used (portfolio_models._asset_vol, the catalog fallback), once.
+        # used (portfolio_models._asset_vol), once.
         return self._md.realised_vol(ticker, d)
 
 
@@ -231,7 +231,6 @@ class StressResult:
 def stress(
     pf: Portfolio, as_of: date, md: Optional[pv.MarketData] = None
 ) -> Tuple[List[StressResult], List[str]]:
-    pf = pv.with_contract_starts(pf)
     md = md or pv.MarketData(as_of)
     by_id = {i.id: i for i in pf.instruments}
     held = [
@@ -256,6 +255,7 @@ def stress(
             label = inst.label or inst.id
             if base[inst.id] is None:
                 continue
+            cancellation.check()  # between the revaluations (#358)
             m = _shocked_mark(inst, as_of, md, sc)
             surface = bool(sc.vol) and (
                 (
@@ -457,7 +457,6 @@ def value_at_risk(
     window: int = VAR_WINDOW,
     progress: Optional[Callable[[float], bool]] = None,
 ) -> VarResult:
-    pf = pv.with_contract_starts(pf)
     by_id = {i.id: i for i in pf.instruments}
     holdings = {
         iid: h.quantity
@@ -535,7 +534,6 @@ def var_history(
     trades would move (Basel's backtesting of internal models)."""
     import hashlib
 
-    pf = pv.with_contract_starts(pf)
     test = pv.business_days(
         np.busday_offset(end, -(days - 1), roll="backward").astype(date), end
     )

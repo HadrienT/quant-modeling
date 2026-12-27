@@ -1,6 +1,7 @@
 #ifndef GPU_SCRIPT_JIT_HPP
 #define GPU_SCRIPT_JIT_HPP
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,11 @@
  * else $XDG_CACHE_HOME/quantmodeling/kernels, else
  * ~/.cache/quantmodeling/kernels; QM_KERNEL_CACHE=0 turns it off. A cache
  * that cannot be read or written is ignored: the script compiles.
+ *
+ * Issue #560: the production image is built with the Pricing page's kernels
+ * compiled on the CPU (QM_KERNEL_COMPILE_ONLY, gpu/device.hpp) into
+ * QM_KERNEL_BAKED_DIR, a read-only directory read when the cache lacks a
+ * kernel; a kernel found there is copied into the cache.
  */
 
 namespace quantModeling::gpu::jit
@@ -63,12 +69,19 @@ namespace quantModeling::gpu::jit
     /// The directory of the kernel cache on disk; empty when it is off.
     std::string disk_cache_dir();
 
+    /// The kernels the production image was built with (issue #560):
+    /// QM_KERNEL_BAKED_DIR, read-only. A kernel the cache lacks is read
+    /// there before it is compiled, and copied into the cache. Empty when
+    /// unset or when the cache is off.
+    std::string disk_baked_dir();
+
     /// What rebuild_stale() found in the cache directory.
     struct Rebuilt
     {
         int current = 0; ///< kernels already linked with this build's kernel
         int rebuilt = 0; ///< stale ones compiled again from their stored source
         int failed = 0;  ///< stale ones that no longer compile (removed)
+        int dropped = 0; ///< stale ones unused for longer than the limit (removed, not compiled)
     };
 
     /// Every script the cache holds a kernel of, linked with an older build
@@ -76,11 +89,34 @@ namespace quantModeling::gpu::jit
     /// architecture) and its stale file removed: after a deployment that
     /// changed the embedded kernel, the scripts seen before are ready before
     /// anyone asks for them. `stop`, when given, is polled between kernels.
-    Rebuilt rebuild_stale(int device, const bool *stop = nullptr);
+    /// A stale kernel no process read for `max_age_days` is removed instead
+    /// (negative: no limit); the others are compiled last used first, and
+    /// keep their date, so that a script nobody prices any more ages from
+    /// one build to the next (issue #786).
+    Rebuilt rebuild_stale(int device, int max_age_days = -1, const bool *stop = nullptr);
+
+    /// What prune_stale() did to the cache directory.
+    struct Pruned
+    {
+        int current = 0; ///< kernels linked with this build's kernel, kept
+        int recent = 0;  ///< stale ones used within the age limit, kept
+        int removed = 0; ///< stale ones (or abandoned temporaries) removed
+        std::uintmax_t removed_bytes = 0;
+        std::uintmax_t kept_bytes = 0;
+    };
+
+    /// The development cache's clean-up (issue #620): every kernel not
+    /// linked with this build's embedded kernel and not used for
+    /// `max_age_days` is removed, with the temporaries an interrupted write
+    /// left behind. A read touches its file, so the age is that of the last
+    /// use: another branch's or worktree's kernels survive while it runs.
+    /// Needs neither a device nor the driver; nothing compiles.
+    Pruned prune_stale(int max_age_days);
 
     /// The kernel `name` of `c`, loaded on `device` (made current), as a
-    /// CUfunction; null and `why` on failure. Modules stay loaded for the
-    /// life of the process.
+    /// CUfunction; null and `why` when the module has no such kernel or
+    /// cannot load; GpuUnavailable when the device fails (no context, out
+    /// of memory). Modules stay loaded for the life of the process.
     void *kernel(const std::shared_ptr<const Compiled> &c, int device, const char *name, std::string &why);
 
     /// The registers a thread of `function` takes (cuFuncGetAttribute); 0

@@ -67,10 +67,10 @@ export function RiskModelSection() {
 				the positions held.
 			</p>
 			<div className="flex flex-wrap items-end gap-3 rounded-md border border-hairline bg-surface p-4">
-				<label className="flex flex-col gap-1 text-sm">
+				<label className="flex max-w-full min-w-0 flex-col gap-1 text-sm">
 					<LabelText>Portfolio</LabelText>
 					<Select
-						className="min-w-64"
+						className="max-w-full min-w-64"
 						value={selected}
 						onChange={(e) => setChoice(e.target.value)}
 					>

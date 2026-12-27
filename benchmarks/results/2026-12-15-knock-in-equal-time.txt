@@ -1,0 +1,57 @@
+# qm_knock_in_equal_time case=benchmarks/data/slv_spy_2026-12-04.txt (device=cpu, then device=gpu), 2026-12-15, one V100, 16 threads
+
+SPY 2026-12-04: spot 728.08; 50000 paths, Sobol RQMC + Philox, cpu, 8 seeds
+
+model   product   |        hard        se        s |     KO part        se        s |     gain    sqrt
+bs      one-touch |    15.52040   0.05030    0.072 |    79.29709   0.03249    0.234 |     0.74    0.86
+        diagnostics: hard [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=261) + Brownian bridge on 16 threads]
+                     KO [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=261) + Brownian bridge on 16 threads]
+bs      di-put    |     6.30728   0.04868    0.071 |    30.66601   0.03112    0.230 |     0.76    0.87
+bs      brc       |   947.46111   0.02898    0.071 |    49.85625   0.01939    0.212 |     0.75    0.86
+bs      bonus     |  1146.09325   0.12397    0.072 |   158.86757   0.07703    0.231 |     0.80    0.90
+lv      one-touch |    24.42062   0.06391    0.192 |    70.41472   0.05024    0.383 |     0.81    0.90
+        diagnostics: hard [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=373) + Brownian bridge on 16 threads]
+                     KO [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=373) + Brownian bridge on 16 threads]
+lv      di-put    |    31.21981   0.06892    0.190 |    11.73299   0.04808    0.376 |     1.04    1.02
+lv      brc       |   916.29580   0.12213    0.191 |    26.90906   0.10000    0.375 |     0.76    0.87
+lv      bonus     |  1080.88674   0.19576    0.192 |    93.65217   0.13402    0.376 |     1.09    1.04
+heston  one-touch |    24.25258   0.10029    0.344 |    70.57486   0.09060    0.501 |     0.84    0.92
+        diagnostics: hard [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=1492) + Brownian bridge on 16 threads]
+                     KO [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=1492) + Brownian bridge on 16 threads]
+heston  di-put    |    31.70922   0.14937    0.343 |    10.32024   0.08958    0.496 |     1.92    1.39
+heston  brc       |   915.31755   0.23341    0.342 |    24.68768   0.19280    0.499 |     1.01    1.00
+heston  bonus     |  1079.29804   0.36474    0.340 |    92.02224   0.26615    0.498 |     1.28    1.13
+slv     one-touch |    25.07433   0.09173    1.033 |    69.77369   0.08463    1.191 |     1.02    1.01
+        diagnostics: hard [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=1396) + Brownian bridge on 16 threads]
+                     KO [SimulationMCEngine + Sobol RQMC (16 batches of 4096 points, dim=1396) + Brownian bridge on 16 threads]
+slv     di-put    |    32.93892   0.15348    1.042 |     9.91274   0.09547    1.235 |     2.18    1.48
+slv     brc       |   914.31837   0.22443    1.059 |    24.80500   0.20713    1.205 |     1.03    1.02
+slv     bonus     |  1076.77600   0.37048    1.068 |    89.59536   0.29496    1.184 |     1.42    1.19
+
+SPY 2026-12-04: spot 728.08; 50000 paths, Sobol RQMC + Philox, gpu, 8 seeds
+
+model   product   |        hard        se        s |     KO part        se        s |     gain    sqrt
+bs      one-touch |    15.52040   0.05030    0.002 |    79.29709   0.03249    0.006 |     0.67    0.82
+        diagnostics: hard [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=261) + Brownian bridge + compiled script (NVRTC, cached)]
+                     KO [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=261) + Brownian bridge + compiled script (NVRTC, cached)]
+bs      di-put    |     6.30728   0.04868    0.002 |    30.66601   0.03112    0.006 |     0.67    0.82
+bs      brc       |   947.46111   0.02898    0.002 |    49.85625   0.01939    0.006 |     0.63    0.79
+bs      bonus     |  1146.09325   0.12397    0.002 |   158.86757   0.07703    0.006 |     0.73    0.86
+lv      one-touch |    24.42062   0.06391    0.005 |    70.41472   0.05024    0.010 |     0.83    0.91
+        diagnostics: hard [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=373) + Brownian bridge + compiled script (NVRTC, cached)]
+                     KO [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=373) + Brownian bridge + compiled script (NVRTC, cached)]
+lv      di-put    |    31.21981   0.06892    0.005 |    11.73299   0.04808    0.010 |     1.05    1.02
+lv      brc       |   916.29580   0.12213    0.005 |    26.90906   0.10000    0.009 |     0.78    0.88
+lv      bonus     |  1080.88674   0.19576    0.005 |    93.65217   0.13402    0.009 |     1.11    1.05
+heston  one-touch |    24.25258   0.10029    0.010 |    70.57486   0.09060    0.016 |     0.79    0.89
+        diagnostics: hard [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=1492) + Brownian bridge + compiled script (NVRTC, cached)]
+                     KO [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=1492) + Brownian bridge + compiled script (NVRTC, cached)]
+heston  di-put    |    31.70922   0.14937    0.010 |    10.32024   0.08958    0.016 |     1.79    1.34
+heston  brc       |   915.31755   0.23341    0.010 |    24.68768   0.19280    0.017 |     0.87    0.93
+heston  bonus     |  1079.29804   0.36474    0.010 |    92.02224   0.26615    0.016 |     1.23    1.11
+slv     one-touch |    25.07433   0.09173    0.019 |    69.77369   0.08463    0.025 |     0.88    0.94
+        diagnostics: hard [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=1396) + Brownian bridge + compiled script (NVRTC, cached)]
+                     KO [SimulationMCEngine on GPU (Tesla V100-PCIE-16GB) + Sobol RQMC (16 batches of 4096 points, dim=1396) + Brownian bridge + compiled script (NVRTC, cached)]
+slv     di-put    |    32.93892   0.15348    0.019 |     9.91274   0.09547    0.025 |     1.96    1.40
+slv     brc       |   914.31837   0.22443    0.019 |    24.80500   0.20713    0.025 |     0.88    0.94
+slv     bonus     |  1076.77600   0.37048    0.019 |    89.59536   0.29496    0.025 |     1.18    1.09

@@ -30,6 +30,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
 
+from market_settings import production_market  # noqa: E402
+
 from app import pricing_service, product_templates  # noqa: E402
 from app.schemas import ScriptedProductRequest  # noqa: E402
 
@@ -145,6 +147,7 @@ def main() -> None:
     ap.add_argument("--only", default="")
     ap.add_argument("--out", default="benchmarks/results/<date>-page-errors.json")
     args = ap.parse_args()
+    production_market()
 
     rows = []
     for slug, t in sorted(product_templates.templates().items()):

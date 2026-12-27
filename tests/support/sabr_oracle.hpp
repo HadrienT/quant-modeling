@@ -45,44 +45,91 @@
 
 namespace quantModeling::test_support
 {
-    /// Regularized upper incomplete gamma Q(a, x) = Gamma(a, x) / Gamma(a):
-    /// the series of P below a + 1, Lentz's continued fraction above.
-    inline double regularized_gamma_q(double a, double x)
+    /// a ln x - x - ln Gamma(a) in long double, the logarithm of the
+    /// incomplete gammas' prefactor. Below a = 100 directly: the terms reach
+    /// a ln a + x, which long double keeps to 5e-20 each. Above, through
+    /// Stirling's series, as a (ln(1 + t) - t) + ln(a / 2 pi) / 2 - R(a) with
+    /// t = (x - a) / a, where nothing of size a ln a cancels (#543).
+    inline long double log_gamma_prefactor_ld(long double a, long double x)
     {
-        if (x <= 0.0)
-            return 1.0;
-        const double log_prefactor = a * std::log(x) - x - std::lgamma(a);
-        if (x < a + 1.0)
+        if (a < 100.0L)
+            return a * std::log(x) - x - std::lgamma(a);
+        const long double ia = 1.0L / a, ia2 = ia * ia;
+        // Stirling's remainder ln Gamma(a) - (a - 1/2) ln a + a - ln(2 pi) / 2,
+        // B_2n / (2n (2n - 1) a^(2n-1)) up to n = 8: under 1e-26 at a = 100.
+        const long double R =
+            ia * (1.0L / 12 + ia2 * (-1.0L / 360 + ia2 * (1.0L / 1260 + ia2 * (-1.0L / 1680 +
+                                                                               ia2 * (1.0L / 1188 + ia2 * (-691.0L / 360360 + ia2 * (1.0L / 156 + ia2 * (-3617.0L / 122400))))))));
+        // ln(1 + t) by log1p near t = 0, by ln(x / a) away from it, where
+        // 1 + t would round t's error into the logarithm (eps / (1 + t))
+        const long double t = (x - a) / a;
+        const long double ln1pt = std::abs(t) < 0.5L ? std::log1p(t) : std::log(x / a);
+        constexpr long double two_pi = 6.283185307179586476925286766559005768L;
+        return a * (ln1pt - t) + 0.5L * std::log(a / two_pi) - R;
+    }
+
+    /// Logarithms of the regularized incomplete gammas P(a, x) and Q(a, x) =
+    /// 1 - P(a, x), in long double: the series of P below a + 1, Lentz's
+    /// continued fraction of Q above, the other one by complement where it is
+    /// >= ~1/2. Logarithms, so that a far tail does not underflow.
+    inline void log_regularized_gamma_ld(long double a, long double x, long double &lnP, long double &lnQ)
+    {
+        if (x <= 0.0L)
         {
-            double term = 1.0 / a, sum = term;
-            for (int n = 1; n < 100000; ++n)
+            lnP = -INFINITY;
+            lnQ = 0.0L;
+            return;
+        }
+        if (x < a + 1.0L)
+        {
+            long double term = 1.0L / a, sum = term;
+            for (int n = 1; n < 10000000; ++n)
             {
                 term *= x / (a + n);
                 sum += term;
-                if (std::abs(term) < 1e-17 * std::abs(sum))
+                if (term < 1e-21L * sum)
                     break;
             }
-            return 1.0 - sum * std::exp(log_prefactor);
+            lnP = log_gamma_prefactor_ld(a, x) + std::log(sum);
+            lnQ = std::log1p(-std::exp(lnP));
+            return;
         }
-        const double tiny = 1e-300;
-        double b = x + 1.0 - a, c = 1.0 / tiny, d = 1.0 / b, h = d;
-        for (int n = 1; n < 100000; ++n)
+        const long double tiny = 1e-4000L;
+        long double b = x + 1.0L - a, c = 1.0L / tiny, d = 1.0L / b, h = d;
+        for (int n = 1; n < 10000000; ++n)
         {
-            const double an = -n * (n - a);
-            b += 2.0;
+            const long double an = -n * (n - a);
+            b += 2.0L;
             d = an * d + b;
             if (std::abs(d) < tiny)
                 d = tiny;
             c = b + an / c;
             if (std::abs(c) < tiny)
                 c = tiny;
-            d = 1.0 / d;
-            const double delta = d * c;
+            d = 1.0L / d;
+            const long double delta = d * c;
             h *= delta;
-            if (std::abs(delta - 1.0) < 1e-16)
+            if (std::abs(delta - 1.0L) < 1e-20L)
                 break;
         }
-        return std::exp(log_prefactor) * h;
+        lnQ = log_gamma_prefactor_ld(a, x) + std::log(h);
+        lnP = std::log1p(-std::exp(lnQ));
+    }
+
+    inline void regularized_gamma_ld(long double a, long double x, long double &P, long double &Q)
+    {
+        long double lnP, lnQ;
+        log_regularized_gamma_ld(a, x, lnP, lnQ);
+        P = std::exp(lnP);
+        Q = std::exp(lnQ);
+    }
+
+    /// Regularized upper incomplete gamma Q(a, x) = Gamma(a, x) / Gamma(a).
+    inline double regularized_gamma_q(double a, double x)
+    {
+        long double P, Q;
+        regularized_gamma_ld(a, x, P, Q);
+        return static_cast<double>(Q);
     }
 
     /// Undiscounted CEV call, forward absorbed at 0, beta in [0, 1).
@@ -94,18 +141,22 @@ namespace quantModeling::test_support
         const double k = 1.0 / (2.0 * sigma * sigma * (1.0 - beta) * (1.0 - beta) * T);
         const double x = k * std::pow(F0, 2.0 * (1.0 - beta));
         const double y = k * std::pow(K, 2.0 * (1.0 - beta));
-        double s1 = 0.0, s2 = 0.0;
+        // in long double, as the gamma functions (#543)
+        long double s1 = 0.0L, s2 = 0.0L, P, Q1, Q2;
+        const long double lx = std::log(static_cast<long double>(x));
         const int n_max = static_cast<int>(x + 40.0 * std::sqrt(x) + 200.0);
         for (int n = 0; n < n_max; ++n)
         {
-            const double w1 = std::exp(n * std::log(x) - x - std::lgamma(n + 1.0));
-            const double w2 = std::exp((n + m) * std::log(x) - x - std::lgamma(n + 1.0 + m));
-            s1 += w1 * regularized_gamma_q(n + 1.0 + m, y);
-            s2 += w2 * regularized_gamma_q(n + 1.0, y);
-            if (n > x && w1 < 1e-20 && w2 < 1e-20)
+            const long double w1 = std::exp(n * lx - x - std::lgamma(n + 1.0L));
+            const long double w2 = std::exp((n + m) * lx - x - std::lgamma(n + 1.0L + m));
+            regularized_gamma_ld(n + 1.0L + m, y, P, Q1);
+            regularized_gamma_ld(n + 1.0L, y, P, Q2);
+            s1 += w1 * Q1;
+            s2 += w2 * Q2;
+            if (n > x && w1 < 1e-20L && w2 < 1e-20L)
                 break;
         }
-        return F0 * s1 - K * s2;
+        return static_cast<double>(F0 * s1 - K * s2);
     }
 
     /// Antonov-Spector's heat kernel G(t, s) (eq. 2.14).

@@ -25,7 +25,8 @@ def test_greeks_only_is_the_euler_adjoint_run_alone():
         return {"npv": 1.0, "greeks": {"delta": 0.5}}
 
     r = ps._qe_price_euler_risks(run, "aad", True, greeks_only=True)
-    assert calls == [("aad", True, "euler", {"bias_estimate": False})]
+    over = {"bias_estimate": False, "exercise_variance_scheme": "qe"}
+    assert calls == [("aad", True, "euler", over)]
     assert r == {"npv": 1.0, "greeks": {"delta": 0.5}}
     # without greeks the flag changes nothing: one QE run
     calls.clear()

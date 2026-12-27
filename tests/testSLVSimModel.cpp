@@ -355,7 +355,12 @@ namespace quantModeling
             EuroCallT<Number> product(100.0, Tm);
             SLVSimModel<Number> model{Number(s0), Number(r), Number(q), Number(heston.v0),
                                       Number(heston.kappa), Number(heston.theta), Number(heston.xi),
-                                      Number(heston.rho), g.K_grid, g.T_grid, lev, settings.max_dt};
+                                      Number(heston.rho), g.K_grid, g.T_grid, lev,
+                                      // priced at 1/252, not the particles' 1/50: the step's
+                                      // leverage correction (#672) is first order, accurate
+                                      // from 1/252; at 1/50 it overshoots on this leverage
+                                      // (-2.6 % against the flat-vol call; -1.6 % at 1/252)
+                                      1.0 / 252.0};
             const AADSimulResults res = simulate_aad(product, model, 20000, 9);
             return Outcome{rough / n, res.price, res.risks[0], res.risk_std_errors[0]};
         };

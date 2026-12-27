@@ -12,11 +12,14 @@ export function ErrorBudget({
 	bias,
 	biasError,
 	value,
+	intervalNote,
 }: {
 	stdError: number | null | undefined;
 	bias: number | null | undefined;
 	biasError: number | null | undefined;
 	value: number;
+	/** what the 1σ means when it comes from replicates (issue 494) */
+	intervalNote?: string | null;
 }) {
 	const se = stdError != null && stdError > 0 ? stdError : null;
 	const hasBias = bias != null && Number.isFinite(bias);
@@ -59,6 +62,7 @@ export function ErrorBudget({
 						: resolved
 							? `The bias (${pct(bias!)} of the price) is not in the ±: finer time steps reduce it, more paths do not.`
 							: `The bias is below what the halved-step estimate can resolve (≈ ${pct(2 * be!)} of the price); it is not in the ±.`}
+				{se != null && intervalNote && ` ${intervalNote}`}
 			</p>
 		</div>
 	);

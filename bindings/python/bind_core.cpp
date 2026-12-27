@@ -12,6 +12,7 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/gpu/device.hpp"
+#include "quantModeling/gpu/kernel_log.hpp"
 #include "quantModeling/gpu/script.hpp"
 #include "quantModeling/gpu/vanilla_bs.hpp"
 #include "quantModeling/market/curve_bootstrap.hpp"
@@ -52,13 +53,70 @@ void register_core(py::module_ &m)
         "section 5.1) -- read by the API's audit trail so a valuation can be "
         "traced to the exact lib_build that produced it.");
 
+    // The library refuses the inputs themselves: the same call would be refused
+    // again. Any other RuntimeError may be a passing fault (a thread or memory
+    // the machine could not give), so only this one may be remembered (#846).
+    // Registered before the GPU's: the last translator registered runs first.
+    py::register_exception<quantModeling::InvalidInput>(m, "InvalidInput", PyExc_RuntimeError);
+    // Issue #846: a calibration stopped by its `cancel` argument. Not a
+    // RuntimeError: a stop is not a refusal of the surface.
+    py::register_exception<quantModeling::calibration::CalibrationStopped>(m, "CalibrationStopped", PyExc_Exception);
+
     // ── GPU backend (blueprint/wp/19-gpu.md §8) ──
-    py::register_exception<quantModeling::gpu::GpuUnavailable>(m, "GpuUnavailable", PyExc_RuntimeError);
+    const auto gpu_unavailable =
+        py::register_exception<quantModeling::gpu::GpuUnavailable>(m, "GpuUnavailable", PyExc_RuntimeError);
+    // Issue #626: a GPU script run of a compile request, its kernel compiled
+    // and nothing launched (a GpuUnavailable: the CPU took that run).
+    py::register_exception<quantModeling::gpu::KernelCompiledForRequest>(m, "KernelCompiledForRequest",
+                                                                         gpu_unavailable.ptr());
+    // Issue #560: a GPU script run of a compile-only process, its kernels
+    // compiled into the kernel cache and nothing launched.
+    py::register_exception<quantModeling::gpu::KernelsCompiledOnly>(m, "KernelsCompiledOnly", PyExc_RuntimeError);
+    m.def("gpu_compile_only_arch", &quantModeling::gpu::compile_only_arch,
+          "The architecture this process compiles GPU script kernels for without running them "
+          "(QM_KERNEL_COMPILE_ONLY, e.g. 70); 0 when it runs them.");
+    // Issue #626: the kernels a pricing compiled, read or found, by thread.
+    m.def("begin_kernel_log", &quantModeling::gpu::begin_kernel_log, py::arg("compile_only") = false,
+          "Opens a kernel log on the calling thread: the GPU script kernels the next calls compile, read "
+          "from the disk cache or find loaded are recorded until end_kernel_log(). compile_only=True: the "
+          "GPU script runs compile their kernels and launch nothing (KernelCompiledForRequest, which "
+          "device 'auto' takes for a reason to run that part on the CPU).");
+    m.def(
+        "end_kernel_log",
+        []()
+        {
+            using quantModeling::gpu::KernelKind;
+            using quantModeling::gpu::KernelOutcome;
+            py::list out;
+            for (const auto &e : quantModeling::gpu::end_kernel_log())
+            {
+                py::dict d;
+                d["kind"] = e.kind == KernelKind::Tangent   ? "tangent"
+                            : e.kind == KernelKind::Adjoint ? "adjoint"
+                            : e.kind == KernelKind::Vibrato ? "vibrato"
+                                                            : "price";
+                d["outcome"] = e.outcome == KernelOutcome::Compiled        ? "compiled"
+                               : e.outcome == KernelOutcome::ReadFromCache ? "read_from_cache"
+                               : e.outcome == KernelOutcome::InMemory      ? "in_memory"
+                                                                           : "interpreted";
+                d["ms"] = e.ms;
+                d["why"] = e.why;
+                out.append(d);
+            }
+            return out;
+        },
+        "Closes the calling thread's kernel log: a list of {kind, outcome, ms, why}, in the order the runs "
+        "asked for them.");
 
     py::enum_<quantModeling::ComputeDevice>(m, "ComputeDevice")
         .value("Cpu", quantModeling::ComputeDevice::Cpu)
         .value("Gpu", quantModeling::ComputeDevice::Gpu)
         .value("Auto", quantModeling::ComputeDevice::Auto);
+
+    py::enum_<quantModeling::TreeMethod>(m, "TreeMethod")
+        .value("CRR", quantModeling::TreeMethod::CRR)
+        .value("LeisenReimer", quantModeling::TreeMethod::LeisenReimer)
+        .value("BBSR", quantModeling::TreeMethod::BBSR);
 
     py::enum_<quantModeling::RngKind>(m, "RngKind")
         .value("Pcg32", quantModeling::RngKind::Pcg32)
@@ -85,23 +143,25 @@ void register_core(py::module_ &m)
 
     m.def(
         "rebuild_script_kernels",
-        [](int device)
+        [](int device, int max_age_days)
         {
             quantModeling::gpu::ScriptKernelsRebuilt r;
             {
                 py::gil_scoped_release release;
-                r = quantModeling::gpu::rebuild_script_kernels(device);
+                r = quantModeling::gpu::rebuild_script_kernels(device, max_age_days);
             }
             py::dict d;
             d["current"] = r.current;
             d["rebuilt"] = r.rebuilt;
             d["failed"] = r.failed;
+            d["dropped"] = r.dropped;
             d["directory"] = quantModeling::gpu::script_kernel_cache_dir();
             return d;
         },
-        py::arg("device") = 0,
+        py::arg("device") = 0, py::arg("max_age_days") = -1,
         "Compile again, for this build, the script kernels the cache on disk holds from an older "
-        "build (QM_KERNEL_CACHE_DIR): {current, rebuilt, failed, directory}.");
+        "build (QM_KERNEL_CACHE_DIR), last used first; those unused for max_age_days are removed "
+        "instead (negative: no limit): {current, rebuilt, failed, dropped, directory}.");
 
     py::enum_<quantModeling::AsianAverageType>(m, "AsianAverageType")
         .value("Arithmetic", quantModeling::AsianAverageType::Arithmetic)
@@ -117,14 +177,6 @@ void register_core(py::module_ &m)
         .value("CashOrNothing", quantModeling::DigitalPayoffType::CashOrNothing)
         .value("AssetOrNothing", quantModeling::DigitalPayoffType::AssetOrNothing);
 
-    py::enum_<quantModeling::LookbackStyle>(m, "LookbackStyle")
-        .value("FixedStrike", quantModeling::LookbackStyle::FixedStrike)
-        .value("FloatingStrike", quantModeling::LookbackStyle::FloatingStrike);
-
-    py::enum_<quantModeling::LookbackExtremum>(m, "LookbackExtremum")
-        .value("Minimum", quantModeling::LookbackExtremum::Minimum)
-        .value("Maximum", quantModeling::LookbackExtremum::Maximum);
-
     py::class_<quantModeling::VanillaBSInput>(m, "VanillaBSInput")
         .def(py::init<>())
         .def_readwrite("spot", &quantModeling::VanillaBSInput::spot)
@@ -138,6 +190,7 @@ void register_core(py::module_ &m)
         .def_readwrite("seed", &quantModeling::VanillaBSInput::seed)
         .def_readwrite("mc_epsilon", &quantModeling::VanillaBSInput::mc_epsilon)
         .def_readwrite("tree_steps", &quantModeling::VanillaBSInput::tree_steps)
+        .def_readwrite("tree_method", &quantModeling::VanillaBSInput::tree_method)
         .def_readwrite("pde_space_steps", &quantModeling::VanillaBSInput::pde_space_steps)
         .def_readwrite("pde_time_steps", &quantModeling::VanillaBSInput::pde_time_steps)
         .def_readwrite("device", &quantModeling::VanillaBSInput::device)
@@ -153,13 +206,9 @@ void register_core(py::module_ &m)
         .def_readwrite("vol", &quantModeling::AmericanVanillaBSInput::vol)
         .def_readwrite("is_call", &quantModeling::AmericanVanillaBSInput::is_call)
         .def_readwrite("tree_steps", &quantModeling::AmericanVanillaBSInput::tree_steps)
+        .def_readwrite("tree_method", &quantModeling::AmericanVanillaBSInput::tree_method)
         .def_readwrite("pde_space_steps", &quantModeling::AmericanVanillaBSInput::pde_space_steps)
-        .def_readwrite("pde_time_steps", &quantModeling::AmericanVanillaBSInput::pde_time_steps)
-        .def_readwrite("n_paths", &quantModeling::AmericanVanillaBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::AmericanVanillaBSInput::seed)
-        .def_readwrite("exercise_per_year", &quantModeling::AmericanVanillaBSInput::exercise_per_year)
-        .def_readwrite("compute_greeks", &quantModeling::AmericanVanillaBSInput::compute_greeks)
-        .def_readwrite("threads", &quantModeling::AmericanVanillaBSInput::threads);
+        .def_readwrite("pde_time_steps", &quantModeling::AmericanVanillaBSInput::pde_time_steps);
 
     py::class_<quantModeling::AsianBSInput>(m, "AsianBSInput")
         .def(py::init<>())
@@ -171,9 +220,6 @@ void register_core(py::module_ &m)
         .def_readwrite("vol", &quantModeling::AsianBSInput::vol)
         .def_readwrite("is_call", &quantModeling::AsianBSInput::is_call)
         .def_readwrite("average_type", &quantModeling::AsianBSInput::average_type)
-        .def_readwrite("n_paths", &quantModeling::AsianBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::AsianBSInput::seed)
-        .def_readwrite("mc_epsilon", &quantModeling::AsianBSInput::mc_epsilon)
         .def_readwrite("compute_greeks", &quantModeling::AsianBSInput::compute_greeks);
 
     py::class_<quantModeling::BarrierBSInput>(m, "BarrierBSInput")
@@ -191,9 +237,6 @@ void register_core(py::module_ &m)
         .def_readwrite("n_steps", &quantModeling::BarrierBSInput::n_steps)
         .def_readwrite("brownian_bridge", &quantModeling::BarrierBSInput::brownian_bridge)
         .def_readwrite("compute_greeks", &quantModeling::BarrierBSInput::compute_greeks)
-        .def_readwrite("n_paths", &quantModeling::BarrierBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::BarrierBSInput::seed)
-        .def_readwrite("mc_epsilon", &quantModeling::BarrierBSInput::mc_epsilon)
         .def_readwrite("pde_space_steps", &quantModeling::BarrierBSInput::pde_space_steps)
         .def_readwrite("pde_time_steps", &quantModeling::BarrierBSInput::pde_time_steps);
 
@@ -210,40 +253,6 @@ void register_core(py::module_ &m)
         .def_readwrite("cash_amount", &quantModeling::DigitalBSInput::cash_amount)
         .def_readwrite("pde_space_steps", &quantModeling::DigitalBSInput::pde_space_steps)
         .def_readwrite("pde_time_steps", &quantModeling::DigitalBSInput::pde_time_steps);
-
-    py::class_<quantModeling::LookbackBSInput>(m, "LookbackBSInput")
-        .def(py::init<>())
-        .def_readwrite("spot", &quantModeling::LookbackBSInput::spot)
-        .def_readwrite("strike", &quantModeling::LookbackBSInput::strike)
-        .def_readwrite("maturity", &quantModeling::LookbackBSInput::maturity)
-        .def_readwrite("rate", &quantModeling::LookbackBSInput::rate)
-        .def_readwrite("dividend", &quantModeling::LookbackBSInput::dividend)
-        .def_readwrite("vol", &quantModeling::LookbackBSInput::vol)
-        .def_readwrite("is_call", &quantModeling::LookbackBSInput::is_call)
-        .def_readwrite("style", &quantModeling::LookbackBSInput::style)
-        .def_readwrite("extremum", &quantModeling::LookbackBSInput::extremum)
-        .def_readwrite("n_steps", &quantModeling::LookbackBSInput::n_steps)
-        .def_readwrite("n_paths", &quantModeling::LookbackBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::LookbackBSInput::seed)
-        .def_readwrite("mc_antithetic", &quantModeling::LookbackBSInput::mc_antithetic)
-        .def_readwrite("mc_epsilon", &quantModeling::LookbackBSInput::mc_epsilon)
-        .def_readwrite("compute_greeks", &quantModeling::LookbackBSInput::compute_greeks);
-
-    py::class_<quantModeling::BasketBSInput>(m, "BasketBSInput")
-        .def(py::init<>())
-        .def_readwrite("spots", &quantModeling::BasketBSInput::spots)
-        .def_readwrite("vols", &quantModeling::BasketBSInput::vols)
-        .def_readwrite("dividends", &quantModeling::BasketBSInput::dividends)
-        .def_readwrite("weights", &quantModeling::BasketBSInput::weights)
-        .def_readwrite("correlations", &quantModeling::BasketBSInput::correlations)
-        .def_readwrite("strike", &quantModeling::BasketBSInput::strike)
-        .def_readwrite("maturity", &quantModeling::BasketBSInput::maturity)
-        .def_readwrite("rate", &quantModeling::BasketBSInput::rate)
-        .def_readwrite("is_call", &quantModeling::BasketBSInput::is_call)
-        .def_readwrite("n_paths", &quantModeling::BasketBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::BasketBSInput::seed)
-        .def_readwrite("mc_antithetic", &quantModeling::BasketBSInput::mc_antithetic);
-
     py::class_<quantModeling::EquityFutureInput>(m, "EquityFutureInput")
         .def(py::init<>())
         .def_readwrite("spot", &quantModeling::EquityFutureInput::spot)
@@ -270,24 +279,6 @@ void register_core(py::module_ &m)
         .def_readwrite("notional", &quantModeling::FixedRateBondInput::notional)
         .def_readwrite("discount_times", &quantModeling::FixedRateBondInput::discount_times)
         .def_readwrite("discount_factors", &quantModeling::FixedRateBondInput::discount_factors);
-
-    py::class_<quantModeling::LocalVolInput>(m, "LocalVolInput")
-        .def(py::init<>())
-        .def_readwrite("spot", &quantModeling::LocalVolInput::spot)
-        .def_readwrite("strike", &quantModeling::LocalVolInput::strike)
-        .def_readwrite("maturity", &quantModeling::LocalVolInput::maturity)
-        .def_readwrite("rate", &quantModeling::LocalVolInput::rate)
-        .def_readwrite("dividend", &quantModeling::LocalVolInput::dividend)
-        .def_readwrite("is_call", &quantModeling::LocalVolInput::is_call)
-        .def_readwrite("K_grid", &quantModeling::LocalVolInput::K_grid)
-        .def_readwrite("T_grid", &quantModeling::LocalVolInput::T_grid)
-        .def_readwrite("sigma_loc_flat", &quantModeling::LocalVolInput::sigma_loc_flat)
-        .def_readwrite("n_paths", &quantModeling::LocalVolInput::n_paths)
-        .def_readwrite("n_steps_per_year", &quantModeling::LocalVolInput::n_steps_per_year)
-        .def_readwrite("seed", &quantModeling::LocalVolInput::seed)
-        .def_readwrite("mc_antithetic", &quantModeling::LocalVolInput::mc_antithetic)
-        .def_readwrite("compute_greeks", &quantModeling::LocalVolInput::compute_greeks);
-
     // The 1D PDE under local vol on a forward curve (WP 33 P1). The surface's
     // grid is flattened as LocalVolInput's; scheme is "auto", "cn" or "trbdf2".
     using quantModeling::PdeLocalVolInput;
@@ -350,7 +341,10 @@ void register_core(py::module_ &m)
                 else
                     throw std::invalid_argument("scheme is 'auto', 'cn' or 'trbdf2'");
             })
-        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks);
+        .def_readwrite("compute_greeks", &PdeLocalVolInput::compute_greeks)
+        .def_readwrite("risk_report", &PdeLocalVolInput::risk_report)
+        .def_readwrite("cash_dividend_times", &PdeLocalVolInput::cash_dividend_times)
+        .def_readwrite("cash_dividend_amounts", &PdeLocalVolInput::cash_dividend_amounts);
 
     // The same product under Heston or SLV, for the 2D PDE (WP 33 P3, P4).
     using quantModeling::PdeStochVolInput;
@@ -408,87 +402,6 @@ void register_core(py::module_ &m)
         .def_readwrite("K_grid", &quantModeling::LocalVolSurface::K_grid)
         .def_readwrite("T_grid", &quantModeling::LocalVolSurface::T_grid)
         .def_readwrite("sigma_loc_flat", &quantModeling::LocalVolSurface::sigma_loc_flat);
-
-    // ── BarrierLocalVolInput ─────────────────────────────────────────────────────────────
-    py::class_<quantModeling::BarrierLocalVolInput>(m, "BarrierLocalVolInput")
-        .def(py::init<>())
-        .def_readwrite("spot", &quantModeling::BarrierLocalVolInput::spot)
-        .def_readwrite("strike", &quantModeling::BarrierLocalVolInput::strike)
-        .def_readwrite("maturity", &quantModeling::BarrierLocalVolInput::maturity)
-        .def_readwrite("rate", &quantModeling::BarrierLocalVolInput::rate)
-        .def_readwrite("dividend", &quantModeling::BarrierLocalVolInput::dividend)
-        .def_readwrite("is_call", &quantModeling::BarrierLocalVolInput::is_call)
-        .def_readwrite("barrier_type", &quantModeling::BarrierLocalVolInput::barrier_type)
-        .def_readwrite("barrier_level", &quantModeling::BarrierLocalVolInput::barrier_level)
-        .def_readwrite("rebate", &quantModeling::BarrierLocalVolInput::rebate)
-        .def_readwrite("n_steps", &quantModeling::BarrierLocalVolInput::n_steps)
-        .def_readwrite("brownian_bridge", &quantModeling::BarrierLocalVolInput::brownian_bridge)
-        .def_readwrite("compute_greeks", &quantModeling::BarrierLocalVolInput::compute_greeks)
-        .def_readwrite("surface", &quantModeling::BarrierLocalVolInput::surface)
-        .def_readwrite("n_paths", &quantModeling::BarrierLocalVolInput::n_paths)
-        .def_readwrite("seed", &quantModeling::BarrierLocalVolInput::seed);
-
-    py::class_<quantModeling::LookbackLocalVolInput>(m, "LookbackLocalVolInput")
-        .def(py::init<>())
-        .def_readwrite("spot", &quantModeling::LookbackLocalVolInput::spot)
-        .def_readwrite("strike", &quantModeling::LookbackLocalVolInput::strike)
-        .def_readwrite("maturity", &quantModeling::LookbackLocalVolInput::maturity)
-        .def_readwrite("rate", &quantModeling::LookbackLocalVolInput::rate)
-        .def_readwrite("dividend", &quantModeling::LookbackLocalVolInput::dividend)
-        .def_readwrite("is_call", &quantModeling::LookbackLocalVolInput::is_call)
-        .def_readwrite("style", &quantModeling::LookbackLocalVolInput::style)
-        .def_readwrite("extremum", &quantModeling::LookbackLocalVolInput::extremum)
-        .def_readwrite("n_steps", &quantModeling::LookbackLocalVolInput::n_steps)
-        .def_readwrite("surface", &quantModeling::LookbackLocalVolInput::surface)
-        .def_readwrite("n_paths", &quantModeling::LookbackLocalVolInput::n_paths)
-        .def_readwrite("seed", &quantModeling::LookbackLocalVolInput::seed)
-        .def_readwrite("mc_antithetic", &quantModeling::LookbackLocalVolInput::mc_antithetic);
-
-    py::class_<quantModeling::AsianLocalVolInput>(m, "AsianLocalVolInput")
-        .def(py::init<>())
-        .def_readwrite("spot", &quantModeling::AsianLocalVolInput::spot)
-        .def_readwrite("strike", &quantModeling::AsianLocalVolInput::strike)
-        .def_readwrite("maturity", &quantModeling::AsianLocalVolInput::maturity)
-        .def_readwrite("rate", &quantModeling::AsianLocalVolInput::rate)
-        .def_readwrite("dividend", &quantModeling::AsianLocalVolInput::dividend)
-        .def_readwrite("is_call", &quantModeling::AsianLocalVolInput::is_call)
-        .def_readwrite("average_type", &quantModeling::AsianLocalVolInput::average_type)
-        .def_readwrite("surface", &quantModeling::AsianLocalVolInput::surface)
-        .def_readwrite("n_paths", &quantModeling::AsianLocalVolInput::n_paths)
-        .def_readwrite("seed", &quantModeling::AsianLocalVolInput::seed)
-        .def_readwrite("mc_antithetic", &quantModeling::AsianLocalVolInput::mc_antithetic);
-
-    py::class_<quantModeling::AutocallBSInput>(m, "AutocallBSInput")
-        .def(py::init<>())
-        .def_readwrite("spot", &quantModeling::AutocallBSInput::spot)
-        .def_readwrite("rate", &quantModeling::AutocallBSInput::rate)
-        .def_readwrite("dividend", &quantModeling::AutocallBSInput::dividend)
-        .def_readwrite("vol", &quantModeling::AutocallBSInput::vol)
-        .def_readwrite("observation_dates", &quantModeling::AutocallBSInput::observation_dates)
-        .def_readwrite("autocall_barrier", &quantModeling::AutocallBSInput::autocall_barrier)
-        .def_readwrite("coupon_barrier", &quantModeling::AutocallBSInput::coupon_barrier)
-        .def_readwrite("put_barrier", &quantModeling::AutocallBSInput::put_barrier)
-        .def_readwrite("coupon_rate", &quantModeling::AutocallBSInput::coupon_rate)
-        .def_readwrite("notional", &quantModeling::AutocallBSInput::notional)
-        .def_readwrite("memory_coupon", &quantModeling::AutocallBSInput::memory_coupon)
-        .def_readwrite("ki_continuous", &quantModeling::AutocallBSInput::ki_continuous)
-        .def_readwrite("n_paths", &quantModeling::AutocallBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::AutocallBSInput::seed);
-
-    py::class_<quantModeling::MountainBSInput>(m, "MountainBSInput")
-        .def(py::init<>())
-        .def_readwrite("spots", &quantModeling::MountainBSInput::spots)
-        .def_readwrite("vols", &quantModeling::MountainBSInput::vols)
-        .def_readwrite("dividends", &quantModeling::MountainBSInput::dividends)
-        .def_readwrite("correlations", &quantModeling::MountainBSInput::correlations)
-        .def_readwrite("observation_dates", &quantModeling::MountainBSInput::observation_dates)
-        .def_readwrite("strike", &quantModeling::MountainBSInput::strike)
-        .def_readwrite("is_call", &quantModeling::MountainBSInput::is_call)
-        .def_readwrite("rate", &quantModeling::MountainBSInput::rate)
-        .def_readwrite("notional", &quantModeling::MountainBSInput::notional)
-        .def_readwrite("n_paths", &quantModeling::MountainBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::MountainBSInput::seed);
-
     py::class_<quantModeling::VarianceSwapBSInput>(m, "VarianceSwapBSInput")
         .def(py::init<>())
         .def_readwrite("spot", &quantModeling::VarianceSwapBSInput::spot)
@@ -499,9 +412,9 @@ void register_core(py::module_ &m)
         .def_readwrite("strike_var", &quantModeling::VarianceSwapBSInput::strike_var)
         .def_readwrite("notional", &quantModeling::VarianceSwapBSInput::notional)
         .def_readwrite("observation_dates", &quantModeling::VarianceSwapBSInput::observation_dates)
-        .def_readwrite("n_paths", &quantModeling::VarianceSwapBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::VarianceSwapBSInput::seed);
-
+        .def_readwrite("realised_sum_sq", &quantModeling::VarianceSwapBSInput::realised_sum_sq)
+        .def_readwrite("last_fixing", &quantModeling::VarianceSwapBSInput::last_fixing)
+        .def_readwrite("annualisation", &quantModeling::VarianceSwapBSInput::annualisation);
     py::class_<quantModeling::VolatilitySwapBSInput>(m, "VolatilitySwapBSInput")
         .def(py::init<>())
         .def_readwrite("spot", &quantModeling::VolatilitySwapBSInput::spot)
@@ -512,24 +425,66 @@ void register_core(py::module_ &m)
         .def_readwrite("strike_vol", &quantModeling::VolatilitySwapBSInput::strike_vol)
         .def_readwrite("notional", &quantModeling::VolatilitySwapBSInput::notional)
         .def_readwrite("observation_dates", &quantModeling::VolatilitySwapBSInput::observation_dates)
-        .def_readwrite("n_paths", &quantModeling::VolatilitySwapBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::VolatilitySwapBSInput::seed);
-
-    py::class_<quantModeling::DispersionBSInput>(m, "DispersionBSInput")
+        .def_readwrite("realised_sum_sq", &quantModeling::VolatilitySwapBSInput::realised_sum_sq)
+        .def_readwrite("last_fixing", &quantModeling::VolatilitySwapBSInput::last_fixing)
+        .def_readwrite("annualisation", &quantModeling::VolatilitySwapBSInput::annualisation);
+    // Heston's five parameters as attributes of the input (HestonParams has
+    // no Python class of its own).
+    using RVHeston = quantModeling::RealisedVarianceHestonInput;
+    py::class_<RVHeston>(m, "RealisedVarianceHestonInput")
         .def(py::init<>())
-        .def_readwrite("spots", &quantModeling::DispersionBSInput::spots)
-        .def_readwrite("vols", &quantModeling::DispersionBSInput::vols)
-        .def_readwrite("dividends", &quantModeling::DispersionBSInput::dividends)
-        .def_readwrite("weights", &quantModeling::DispersionBSInput::weights)
-        .def_readwrite("correlations", &quantModeling::DispersionBSInput::correlations)
-        .def_readwrite("maturity", &quantModeling::DispersionBSInput::maturity)
-        .def_readwrite("strike_spread", &quantModeling::DispersionBSInput::strike_spread)
-        .def_readwrite("rate", &quantModeling::DispersionBSInput::rate)
-        .def_readwrite("notional", &quantModeling::DispersionBSInput::notional)
-        .def_readwrite("observation_dates", &quantModeling::DispersionBSInput::observation_dates)
-        .def_readwrite("n_paths", &quantModeling::DispersionBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::DispersionBSInput::seed);
-
+        .def_readwrite("spot", &RVHeston::spot)
+        .def_readwrite("rate", &RVHeston::rate)
+        .def_readwrite("dividend", &RVHeston::dividend)
+        .def_property(
+            "v0", [](const RVHeston &in)
+            { return in.heston.v0; }, [](RVHeston &in, double v)
+            { in.heston.v0 = v; })
+        .def_property(
+            "kappa", [](const RVHeston &in)
+            { return in.heston.kappa; },
+            [](RVHeston &in, double v)
+            { in.heston.kappa = v; })
+        .def_property(
+            "theta", [](const RVHeston &in)
+            { return in.heston.theta; },
+            [](RVHeston &in, double v)
+            { in.heston.theta = v; })
+        .def_property(
+            "xi", [](const RVHeston &in)
+            { return in.heston.xi; }, [](RVHeston &in, double v)
+            { in.heston.xi = v; })
+        .def_property(
+            "rho", [](const RVHeston &in)
+            { return in.heston.rho; }, [](RVHeston &in, double v)
+            { in.heston.rho = v; })
+        .def_readwrite("jump_intensity", &RVHeston::jump_intensity)
+        .def_readwrite("jump_mean", &RVHeston::jump_mean)
+        .def_readwrite("jump_vol", &RVHeston::jump_vol)
+        .def_readwrite("maturity", &RVHeston::maturity)
+        .def_readwrite("strike", &RVHeston::strike)
+        .def_readwrite("notional", &RVHeston::notional)
+        .def_readwrite("observation_dates", &RVHeston::observation_dates)
+        .def_readwrite("realised_sum_sq", &RVHeston::realised_sum_sq)
+        .def_readwrite("last_fixing", &RVHeston::last_fixing)
+        .def_readwrite("annualisation", &RVHeston::annualisation);
+    using RVMerton = quantModeling::RealisedVarianceMertonInput;
+    py::class_<RVMerton>(m, "RealisedVarianceMertonInput")
+        .def(py::init<>())
+        .def_readwrite("spot", &RVMerton::spot)
+        .def_readwrite("rate", &RVMerton::rate)
+        .def_readwrite("dividend", &RVMerton::dividend)
+        .def_readwrite("vol", &RVMerton::vol)
+        .def_readwrite("jump_intensity", &RVMerton::jump_intensity)
+        .def_readwrite("jump_mean", &RVMerton::jump_mean)
+        .def_readwrite("jump_vol", &RVMerton::jump_vol)
+        .def_readwrite("maturity", &RVMerton::maturity)
+        .def_readwrite("strike", &RVMerton::strike)
+        .def_readwrite("notional", &RVMerton::notional)
+        .def_readwrite("observation_dates", &RVMerton::observation_dates)
+        .def_readwrite("realised_sum_sq", &RVMerton::realised_sum_sq)
+        .def_readwrite("last_fixing", &RVMerton::last_fixing)
+        .def_readwrite("annualisation", &RVMerton::annualisation);
     py::class_<quantModeling::FXForwardInput>(m, "FXForwardInput")
         .def(py::init<>())
         .def_readwrite("spot", &quantModeling::FXForwardInput::spot)
@@ -552,10 +507,7 @@ void register_core(py::module_ &m)
         .def_readwrite("fx_vol", &quantModeling::QuantoBSInput::fx_vol)
         .def_readwrite("correlation", &quantModeling::QuantoBSInput::correlation)
         .def_readwrite("fx_rate", &quantModeling::QuantoBSInput::fx_rate)
-        .def_readwrite("is_call", &quantModeling::QuantoBSInput::is_call)
-        .def_readwrite("n_paths", &quantModeling::QuantoBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::QuantoBSInput::seed)
-        .def_readwrite("mc_epsilon", &quantModeling::QuantoBSInput::mc_epsilon);
+        .def_readwrite("is_call", &quantModeling::QuantoBSInput::is_call);
 
     py::class_<quantModeling::FXOptionInput>(m, "FXOptionInput")
         .def(py::init<>())
@@ -590,20 +542,34 @@ void register_core(py::module_ &m)
         .def_readwrite("maturity", &quantModeling::CommodityOptionInput::maturity)
         .def_readwrite("is_call", &quantModeling::CommodityOptionInput::is_call)
         .def_readwrite("notional", &quantModeling::CommodityOptionInput::notional);
-
-    py::class_<quantModeling::RainbowBSInput>(m, "RainbowBSInput")
+    py::class_<quantModeling::SchwartzSmithModelInput>(m, "SchwartzSmithModelInput")
         .def(py::init<>())
-        .def_readwrite("spots", &quantModeling::RainbowBSInput::spots)
-        .def_readwrite("vols", &quantModeling::RainbowBSInput::vols)
-        .def_readwrite("dividends", &quantModeling::RainbowBSInput::dividends)
-        .def_readwrite("correlations", &quantModeling::RainbowBSInput::correlations)
-        .def_readwrite("maturity", &quantModeling::RainbowBSInput::maturity)
-        .def_readwrite("strike", &quantModeling::RainbowBSInput::strike)
-        .def_readwrite("is_call", &quantModeling::RainbowBSInput::is_call)
-        .def_readwrite("rate", &quantModeling::RainbowBSInput::rate)
-        .def_readwrite("notional", &quantModeling::RainbowBSInput::notional)
-        .def_readwrite("n_paths", &quantModeling::RainbowBSInput::n_paths)
-        .def_readwrite("seed", &quantModeling::RainbowBSInput::seed);
+        .def_readwrite("spot", &quantModeling::SchwartzSmithModelInput::spot)
+        .def_readwrite("rate", &quantModeling::SchwartzSmithModelInput::rate)
+        .def_readwrite("chi0", &quantModeling::SchwartzSmithModelInput::chi0)
+        .def_readwrite("kappa", &quantModeling::SchwartzSmithModelInput::kappa)
+        .def_readwrite("sigma_chi", &quantModeling::SchwartzSmithModelInput::sigma_chi)
+        .def_readwrite("mu_xi", &quantModeling::SchwartzSmithModelInput::mu_xi)
+        .def_readwrite("sigma_xi", &quantModeling::SchwartzSmithModelInput::sigma_xi)
+        .def_readwrite("rho", &quantModeling::SchwartzSmithModelInput::rho)
+        .def_readwrite("lambda_chi", &quantModeling::SchwartzSmithModelInput::lambda_chi);
+
+    py::class_<quantModeling::SchwartzSmithFutureInput, quantModeling::SchwartzSmithModelInput>(m, "SchwartzSmithFutureInput")
+        .def(py::init<>())
+        .def_readwrite("maturity", &quantModeling::SchwartzSmithFutureInput::maturity)
+        .def_readwrite("strike", &quantModeling::SchwartzSmithFutureInput::strike)
+        .def_readwrite("notional", &quantModeling::SchwartzSmithFutureInput::notional);
+
+    py::class_<quantModeling::SchwartzSmithFutureOptionInput, quantModeling::SchwartzSmithModelInput>(
+        m, "SchwartzSmithFutureOptionInput")
+        .def(py::init<>())
+        .def_readwrite("strike", &quantModeling::SchwartzSmithFutureOptionInput::strike)
+        .def_readwrite("expiry", &quantModeling::SchwartzSmithFutureOptionInput::expiry)
+        .def_readwrite("futures_maturity", &quantModeling::SchwartzSmithFutureOptionInput::futures_maturity)
+        .def_readwrite("is_call", &quantModeling::SchwartzSmithFutureOptionInput::is_call)
+        .def_readwrite("notional", &quantModeling::SchwartzSmithFutureOptionInput::notional)
+        .def_readwrite("n_paths", &quantModeling::SchwartzSmithFutureOptionInput::n_paths)
+        .def_readwrite("seed", &quantModeling::SchwartzSmithFutureOptionInput::seed);
 
     py::class_<quantModeling::SABRSliceQuote>(m, "SABRSliceQuote")
         .def(py::init<>())

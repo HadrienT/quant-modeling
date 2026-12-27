@@ -1,6 +1,8 @@
 #include "script_jit.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -244,9 +246,9 @@ namespace quantModeling::gpu::jit
             return h[kernel >= 0 && kernel < 3 ? kernel : 0];
         }
 
-        std::filesystem::path disk_path(const std::string &source, int kernel, int arch)
+        std::filesystem::path disk_path(const std::string &source, int kernel, int arch,
+                                        const std::string &dir = disk_cache_dir())
         {
-            const std::string dir = disk_cache_dir();
             if (dir.empty())
                 return {};
             std::uint64_t h = fnv1a(&arch, sizeof arch, kernel_hash(kernel));
@@ -257,10 +259,10 @@ namespace quantModeling::gpu::jit
         }
 
         /// The cubin stored for exactly this source, architecture and
-        /// kernel; null when there is none (or the file is not ours).
-        std::shared_ptr<Compiled> read_disk(const std::string &source, int kernel, int arch)
+        /// kernel in `dir`; null when there is none (or the file is not ours).
+        std::shared_ptr<Compiled> read_file(const std::string &source, int kernel, int arch, const std::string &dir)
         {
-            const std::filesystem::path path = disk_path(source, kernel, arch);
+            const std::filesystem::path path = disk_path(source, kernel, arch, dir);
             if (path.empty())
                 return nullptr;
             const auto t0 = std::chrono::steady_clock::now();
@@ -290,6 +292,9 @@ namespace quantModeling::gpu::jit
             if (!in)
                 return nullptr;
             out->from_disk = true;
+            // The age prune_stale() reads is that of the last use.
+            std::error_code touched;
+            std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), touched);
             out->compile_ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return out;
@@ -337,6 +342,23 @@ namespace quantModeling::gpu::jit
                 std::filesystem::remove(tmp, ec);
         }
 
+        /// The cubin stored for this source in the kernel cache, else among
+        /// the kernels the image was built with (QM_KERNEL_BAKED_DIR, issue
+        /// #560), which is then copied into the cache: the cache keeps what
+        /// the process used, the baked directory stays read-only.
+        std::shared_ptr<Compiled> read_disk(const std::string &source, int kernel, int arch)
+        {
+            if (auto c = read_file(source, kernel, arch, disk_cache_dir()))
+                return c;
+            const std::string baked = disk_baked_dir();
+            if (baked.empty() || baked == disk_cache_dir())
+                return nullptr;
+            auto c = read_file(source, kernel, arch, baked);
+            if (c)
+                write_disk(source, kernel, arch, *c);
+            return c;
+        }
+
         struct Cache
         {
             std::mutex mu;
@@ -374,19 +396,36 @@ namespace quantModeling::gpu::jit
         return "";
     }
 
-    Rebuilt rebuild_stale(int device, const bool *stop)
+    std::string disk_baked_dir()
+    {
+        if (disk_cache_dir().empty())
+            return "";
+        const char *dir = std::getenv("QM_KERNEL_BAKED_DIR");
+        return dir && *dir ? dir : "";
+    }
+
+    Rebuilt rebuild_stale(int device, int max_age_days, const bool *stop)
     {
         Rebuilt out;
         const std::string dir = disk_cache_dir();
-        const int arch = driver().ok ? arch_of(device) : 0;
+        const int arch = compile_only_arch() != 0 ? compile_only_arch() : driver().ok ? arch_of(device)
+                                                                                      : 0;
         std::error_code ec;
         if (dir.empty() || arch == 0 || !std::filesystem::is_directory(dir, ec))
             return out;
-        std::vector<std::filesystem::path> files;
+        using Clock = std::filesystem::file_time_type::clock;
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
         for (const auto &entry : std::filesystem::directory_iterator(dir, ec))
             if (entry.path().extension() == ".qmk")
-                files.push_back(entry.path());
-        for (const std::filesystem::path &path : files)
+            {
+                std::error_code unreadable;
+                const auto used = std::filesystem::last_write_time(entry.path(), unreadable);
+                if (!unreadable)
+                    files.emplace_back(used, entry.path());
+            }
+        std::sort(files.begin(), files.end(), std::greater<>()); // last used first
+        const auto now = Clock::now();
+        for (const auto &[used, path] : files)
         {
             if (stop && *stop)
                 break;
@@ -413,15 +452,85 @@ namespace quantModeling::gpu::jit
                     ++out.current;
                     continue;
                 }
+                if (max_age_days >= 0 && now - used > std::chrono::hours(24) * max_age_days)
+                {
+                    in.close();
+                    std::filesystem::remove(path, ec);
+                    ++out.dropped;
+                    continue;
+                }
                 source.resize(source_size);
                 in.read(source.data(), static_cast<std::streamsize>(source_size));
                 if (!in)
                     continue;
             }
+            const std::filesystem::path target = disk_path(source, kernel, arch);
+            std::error_code absent;
+            const auto target_used = std::filesystem::last_write_time(target, absent); // a request may have built it already
             std::string why;
             const bool ok = compile(source, kernel, device, why) != nullptr; // reads, or builds and writes, the current file
             ok ? ++out.rebuilt : ++out.failed;
+            if (ok) // a rebuild is not a use: the age is the script's
+                std::filesystem::last_write_time(target, absent ? used : std::max(used, target_used), ec);
             std::filesystem::remove(path, ec);
+        }
+        return out;
+    }
+
+    Pruned prune_stale(int max_age_days)
+    {
+        Pruned out;
+        const std::string dir = disk_cache_dir();
+        std::error_code ec;
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec))
+            return out;
+        const auto now = std::filesystem::file_time_type::clock::now();
+        const auto limit = std::chrono::hours(24) * std::max(max_age_days, 0);
+        std::vector<std::filesystem::path> files;
+        for (const auto &entry : std::filesystem::directory_iterator(dir, ec))
+            if (entry.is_regular_file(ec))
+                files.push_back(entry.path());
+        for (const std::filesystem::path &path : files)
+        {
+            const std::uintmax_t bytes = std::filesystem::file_size(path, ec);
+            const auto written = std::filesystem::last_write_time(path, ec);
+            if (ec)
+                continue;
+            const bool old = now - written > limit;
+            const std::string name = path.filename().string();
+            const bool ours = path.extension() == ".qmk";
+            const bool temporary = name.find(".qmk.tmp") != std::string::npos;
+            if (!ours && !temporary)
+                continue; // not the cache's
+            bool current = false;
+            if (ours)
+            {
+                std::ifstream in(path, std::ios::binary);
+                char magic[sizeof kMagic];
+                std::uint64_t linked_with = 0;
+                std::int32_t stored_arch = 0, kernel = -1;
+                in.read(magic, sizeof magic);
+                in.read(reinterpret_cast<char *>(&linked_with), sizeof linked_with);
+                in.read(reinterpret_cast<char *>(&stored_arch), sizeof stored_arch);
+                in.read(reinterpret_cast<char *>(&kernel), sizeof kernel);
+                if (in && std::memcmp(magic, kMagic, sizeof kMagic) == 0 && kernel >= 0 && kernel <= 2)
+                    current = linked_with == kernel_hash(kernel);
+            }
+            if (current)
+            {
+                ++out.current;
+                out.kept_bytes += bytes;
+            }
+            else if (!old)
+            {
+                ++out.recent;
+                out.kept_bytes += bytes;
+            }
+            else if (std::filesystem::remove(path, ec))
+            {
+                ++out.removed;
+                out.removed_bytes += bytes;
+            }
         }
         return out;
     }
@@ -443,12 +552,16 @@ namespace quantModeling::gpu::jit
     {
         if (cached)
             *cached = false;
-        if (!driver().ok)
+        // A compile-only process (issue #560) names its architecture and
+        // never asks the driver: NVRTC and nvJitLink need neither a GPU nor
+        // the driver, only the target.
+        const int only = compile_only_arch();
+        if (only == 0 && !driver().ok)
         {
             why = "the CUDA driver does not expose the module functions";
             return nullptr;
         }
-        const int arch = arch_of(device);
+        const int arch = only != 0 ? only : arch_of(device);
         if (arch == 0)
         {
             why = "the device's architecture is unknown";
@@ -480,6 +593,8 @@ namespace quantModeling::gpu::jit
 
     void *kernel(const std::shared_ptr<const Compiled> &c, int device, const char *name, std::string &why)
     {
+        if (compile_only_arch() != 0)
+            throw GpuUnavailable("this process only compiles GPU kernels (QM_KERNEL_COMPILE_ONLY)");
         const Driver &d = driver();
         Cache &cc = cache();
         const std::lock_guard<std::mutex> lock(cc.mu);
@@ -489,13 +604,24 @@ namespace quantModeling::gpu::jit
         if (it != cc.loaded.end())
             return reinterpret_cast<void *>(it->second);
 
-        if (cudaSetDevice(device) != cudaSuccess || cudaFree(nullptr) != cudaSuccess) // primary context current
+        // A card that cannot take a context or the module (out of memory:
+        // the cards are shared) would fail the interpreted kernels too: a
+        // device failure, which Auto answers on the CPU (#485), not a
+        // reason to fall back to them.
+        cudaError_t e = cudaSetDevice(device);
+        if (e == cudaSuccess)
+            e = cudaFree(nullptr); // the primary context current
+        if (e != cudaSuccess)
         {
-            why = "cannot make device " + std::to_string(device) + " current";
-            return nullptr;
+            cudaGetLastError();
+            throw GpuUnavailable("cannot make device " + std::to_string(device) +
+                                 " current: " + cudaGetErrorString(e));
         }
         CUmodule module = nullptr;
         CUresult r = d.load(&module, owner->cubin.data());
+        if (r == CUDA_ERROR_OUT_OF_MEMORY)
+            throw GpuUnavailable("loading the compiled script on device " + std::to_string(device) +
+                                 ": " + d.message(r));
         if (r != CUDA_SUCCESS)
         {
             why = "loading the compiled script failed: " + d.message(r);

@@ -41,9 +41,10 @@ export function AccountDataCard({ name }: { name: string }) {
 		<Card className="flex flex-col gap-3">
 			<h2 className="text-sm font-semibold text-ink">Your data</h2>
 			<p className="text-xs text-ink-secondary">
-				Download everything the server holds for this account (profile and
-				portfolios) as JSON, or delete the account and its portfolios for good.
-				What happens to the logs is in the privacy policy.
+				Download this account&apos;s profile, portfolios, research families and
+				backtest runs as JSON, or delete the account and its portfolios for
+				good. The logs and the audit trail are in neither: the privacy policy
+				says how long they are kept.
 			</p>
 			<div className="flex flex-wrap gap-2">
 				<Button

@@ -13,7 +13,9 @@ questions and neither is a CDS quote (single-name CDS quotes are not free):
 2. **Structural (Merton 1974)** — for one company, the asset value and asset
    volatility implied by its equity (market capitalisation and realised
    volatility) and its debt (10-K / 10-Q), and the credit spread and default
-   probability the model then gives at each maturity.
+   probability the model then gives at each maturity; next to it Black-Cox
+   (1976), the same firm with a safety covenant, which defaults at the first
+   touch of its boundary.
 
 Every rate, spread and probability returned is a decimal. `METHODOLOGY` is the
 text the page shows, next to the code it describes.
@@ -82,6 +84,13 @@ PD_HORIZONS = (1.0, 5.0, 10.0)
 STRUCTURAL_MATURITIES = (0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0)
 #: KMV's convention: default point = short-term debt + half the long-term debt.
 LONG_TERM_DEBT_WEIGHT = 0.5
+#: Black-Cox's covenant (section III): the bondholders take the firm over when
+#: its assets touch BLACK_COX_COVENANT_RATIO x the riskless value of the debt,
+#: so a takeover recovers that share of it. 40 % is the market's recovery
+#: convention for senior unsecured debt, the one the hazard curves of this page
+#: assume (the ISDA CDS Standard Model's; O'Kane 2008). The covenant is that
+#: assumption: no company's indentures are read.
+BLACK_COX_COVENANT_RATIO = 0.4
 #: Trading days of daily returns behind the realised equity volatility.
 VOL_WINDOW = 252
 
@@ -300,7 +309,56 @@ class StructuralResult:
     default_probabilities: Optional[List[float]] = None
     distances_to_default: Optional[List[float]] = None
     expected_recoveries: Optional[List[float]] = None
+    black_cox: Optional["BlackCoxResult"] = None
     warnings: Optional[List[str]] = None
+
+
+@dataclass
+class BlackCoxResult:
+    """Black-Cox (1976) calibrated to the same equity value, equity vol, default
+    point and rate as Merton, with the covenant at covenant_ratio."""
+
+    covenant_ratio: float
+    asset_value: float
+    asset_vol: float
+    iterations: int
+    spreads: List[float]
+    #: Default by the covenant or at maturity.
+    default_probabilities: List[float]
+    #: Default by the covenant alone: 1 - Q(boundary not touched).
+    covenant_default_probabilities: List[float]
+
+
+def black_cox(
+    equity: float, vol: float, default_point: float, rate: float
+) -> Optional[BlackCoxResult]:
+    """Black-Cox at the 1-year horizon of Merton's calibration, or None when
+    its calibration does not converge."""
+    ratio = BLACK_COX_COVENANT_RATIO
+    cal = qm.black_cox_calibrate(equity, vol, default_point, rate, ratio, 1.0)
+    if not cal["converged"]:
+        return None
+    ts = qm.black_cox_term_structure(
+        cal["asset_value"],
+        cal["asset_vol"],
+        default_point,
+        rate,
+        ratio,
+        list(STRUCTURAL_MATURITIES),
+    )
+    return BlackCoxResult(
+        covenant_ratio=ratio,
+        asset_value=cal["asset_value"],
+        asset_vol=cal["asset_vol"],
+        iterations=cal["iterations"],
+        # With no default cost a takeover can only help the bondholders
+        # (equity is a down-and-out call, below Merton's call): the spread
+        # is >= 0 for a covenant below the debt's riskless value; the floor
+        # is rounding, as for Merton.
+        spreads=[max(0.0, x) for x in ts["credit_spread"]],
+        default_probabilities=list(ts["default_probability"]),
+        covenant_default_probabilities=[1.0 - x for x in ts["covenant_survival"]],
+    )
 
 
 def is_financial(sic: Optional[str]) -> bool:
@@ -391,6 +449,11 @@ def structural(ticker: str) -> StructuralResult:
         rate,
         list(STRUCTURAL_MATURITIES),
     )
+    bc = black_cox(equity, vol, default_point, rate)
+    if bc is None:
+        warnings.append(
+            "The Black-Cox calibration did not converge: only Merton is shown."
+        )
     return StructuralResult(
         company,
         ticker,
@@ -406,6 +469,7 @@ def structural(ticker: str) -> StructuralResult:
         default_probabilities=list(ts["default_probability"]),
         distances_to_default=list(ts["distance_to_default"]),
         expected_recoveries=list(ts["expected_recovery"]),
+        black_cox=bc,
         warnings=warnings,
     )
 
@@ -480,6 +544,33 @@ STRUCTURAL_METHODOLOGY: List[Tuple[str, List[str]]] = [
             "volatility: the realised volatility of the last 252 daily log returns, "
             "annualised by √252 — backward-looking, where an option-implied volatility "
             "would be forward-looking.",
+        ],
+    ),
+    (
+        "Black-Cox's model",
+        [
+            "The same firm with a safety covenant (Black & Cox 1976): the bondholders "
+            "take it over the first time its assets touch a boundary, rather than only "
+            "at the debt's maturity. Default is a first passage, so a firm can default "
+            "before the debt is due. The boundary is "
+            f"{BLACK_COX_COVENANT_RATIO:.0%} of the debt's riskless value, "
+            "ρ·D·e^{−r(T−t)} (Black-Cox section III): a takeover leaves the bondholders "
+            f"{BLACK_COX_COVENANT_RATIO:.0%} of it, the 40 % recovery convention for "
+            "senior unsecured debt the hazard curves above assume. The covenant is that "
+            "assumption, not read from the company's bond indentures.",
+            "Equity is then a down-and-out call on the assets, priced by the Reiner-"
+            "Rubinstein barrier formula after the change of variable X = V·e^{r(T−t)}, "
+            "which makes the boundary flat. Asset value and volatility are solved from the "
+            "same equity value, equity volatility, default point and rate as Merton's, by "
+            "Newton's method on E = E_BC(V, σ_V) and σ_E·E = (∂E/∂V)·σ_V·V.",
+            "Assets pay nothing out and default costs nothing: at the takeover the "
+            "bondholders receive the firm, worth the boundary. For the same firm the "
+            "covenant can only protect them — equity is a down-and-out call, worth less "
+            "than Merton's call — so the default probability is higher than Merton's "
+            "and the spread no higher. Calibrated to the same equity, the two models "
+            "differ little unless the firm is close to its boundary. Short-dated spreads "
+            "still vanish for a firm far from it: a continuous asset path cannot reach a "
+            "distant boundary in a short time (Duffie & Lando 2001).",
         ],
     ),
     (

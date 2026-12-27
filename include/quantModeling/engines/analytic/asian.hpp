@@ -17,11 +17,12 @@
 namespace quantModeling
 {
     /**
-     * Analytic pricing engine for European-style arithmetic Asian options
-     * using the Turnbull-Wakeman approximation.
-     *
-     * This engine assumes a Black-Scholes model and prices arithmetic average
-     * Asian options using moment matching techniques.
+     * Turnbull-Wakeman's approximation of the arithmetic Asian under
+     * Black-Scholes: a lognormal with the first two moments of the
+     * continuous average. An approximation, kept as such: it is always high,
+     * from +0.12 % to +2.6 % on Linetsky's (2004) cases as sigma^2 T grows
+     * (#493). The exact engine is BSArithmeticAsianPdeEngine
+     * (engines/pde/asian_vecer.hpp), the API's default.
      */
     class BSEuroArithmeticAsianAnalyticEngine final : public EngineBase
     {

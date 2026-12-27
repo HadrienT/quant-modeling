@@ -8,6 +8,7 @@
 #include "quantModeling/gpu/pde_adi.hpp"
 #include "quantModeling/gpu/slv_calibration.hpp"
 #include "quantModeling/gpu/rng.hpp"
+#include "quantModeling/gpu/sabr.hpp"
 #include "quantModeling/gpu/vanilla_bs.hpp"
 
 namespace quantModeling::gpu
@@ -23,6 +24,18 @@ namespace quantModeling::gpu
         return 0;
     }
 
+    int compile_only_arch() noexcept
+    {
+        return 0;
+    }
+
+    void simulate_out_of_memory(bool) noexcept {}
+
+    bool out_of_memory_simulated() noexcept
+    {
+        return false;
+    }
+
     std::string device_name(int)
     {
         return "";
@@ -31,6 +44,16 @@ namespace quantModeling::gpu
     std::size_t free_memory(int)
     {
         return 0;
+    }
+
+    std::size_t total_memory(int)
+    {
+        return 0;
+    }
+
+    double memory_fraction() noexcept
+    {
+        return 1.0;
     }
 
     std::size_t trim_idle_pools(std::size_t)
@@ -60,6 +83,12 @@ namespace quantModeling::gpu
                              "without the CUDA backend: QM_ENABLE_CUDA=ON)");
     }
 
+    SabrPaths simulate_sabr_paths(const SabrPathRequest &)
+    {
+        throw GpuUnavailable("GPU requested, but this server has no usable CUDA device (the pricing library was built "
+                             "without the CUDA backend: QM_ENABLE_CUDA=ON)");
+    }
+
     std::string script_kernel_cache_dir()
     {
         return "";
@@ -67,7 +96,12 @@ namespace quantModeling::gpu
 
     void forget_compiled_scripts() {}
 
-    ScriptKernelsRebuilt rebuild_script_kernels(int)
+    ScriptKernelsRebuilt rebuild_script_kernels(int, int)
+    {
+        return {};
+    }
+
+    ScriptKernelsPruned prune_script_kernels(int)
     {
         return {};
     }

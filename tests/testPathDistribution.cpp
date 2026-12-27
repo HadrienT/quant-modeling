@@ -166,6 +166,58 @@ namespace quantModeling
         EXPECT_NEAR(d.vol_quantiles[4][d.time_grid.size() - 1], alpha, 1e-12);
     }
 
+    TEST(PathDistribution, SabrForwardSmileIsConditionalOnTheForwardAliveAtTheStartDate)
+    {
+        // BENCHOP-SLV set II: beta = 0.5 absorbs a share of the paths at 0
+        // before the forward start date (issue 617: 0 / 0 made the whole
+        // forward smile NaN). The smile is that of the paths alive at t1.
+        const Real F = 0.07, T = 1.0;
+        SABRSimModel<Real> m(F, kR, 0.4, 0.5, -0.6, 0.8, 1.0 / 60.0);
+        DistributionSettings s = settings(10000, 60);
+        s.n_display = 10000;
+        s.forward_start = 30;
+        const PathDistribution d = simulate_path_distribution(m, F, kR, kR, T, s);
+        ASSERT_TRUE(d.has_forward_smile);
+        const SmileEstimate &fs = d.forward_smile;
+        for (std::size_t j = 0; j < fs.moneyness.size(); ++j)
+        {
+            EXPECT_TRUE(std::isfinite(fs.prices[j])) << j;
+            EXPECT_TRUE(std::isfinite(fs.price_stderr[j])) << j;
+            EXPECT_GT(fs.prices[j], 0.0) << j;
+        }
+        EXPECT_TRUE(std::isfinite(fs.implied_vols[2])); // at the money
+
+        // The reported share is the paths at 0 on the start date, and on the
+        // survivors the ratio S_T / S_t1 keeps its forward (S is a martingale
+        // from t1 on): what makes Black-76 on fs.forward the right inversion.
+        long long dead = 0;
+        Real sum = 0.0, sum2 = 0.0;
+        for (const std::vector<Real> &path : d.paths)
+        {
+            if (!(path[s.forward_start] > 0.0))
+            {
+                ++dead;
+                continue;
+            }
+            const Real ratio = path.back() / path[s.forward_start];
+            sum += ratio;
+            sum2 += ratio * ratio;
+        }
+        ASSERT_GT(dead, 0) << "the case must absorb paths before t1";
+        EXPECT_DOUBLE_EQ(fs.absorbed, static_cast<Real>(dead) / 10000.0);
+        const Real alive = 10000.0 - static_cast<Real>(dead), mean = sum / alive;
+        const Real se = std::sqrt((sum2 / alive - mean * mean) / (alive - 1.0));
+        EXPECT_NEAR(mean, fs.forward, 4.0 * se);
+    }
+
+    TEST(PathDistribution, BlackScholesForwardSmileHasNoAbsorbedPath)
+    {
+        BlackScholesSimModel<Real> m(kSpot, kR, kQ, 0.25);
+        DistributionSettings s = settings(2000);
+        s.forward_start = s.n_steps / 2;
+        EXPECT_EQ(simulate_path_distribution(m, kSpot, kR, kQ, 1.0, s).forward_smile.absorbed, 0.0);
+    }
+
     TEST(PathDistribution, UpAndOutCallIsBelowTheCallAndReachesItForAFarBarrier)
     {
         const Real sigma = 0.2;

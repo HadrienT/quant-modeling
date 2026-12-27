@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -462,8 +463,11 @@ Modèle de sensibilités : on part des **deltas, vegas et courbures** du
 portefeuille, au format **CRIF** (*Common Risk Interchange Format*), on les
 multiplie par des poids de risque calibrés par l'ISDA (révisés chaque année)
 et on agrège avec des corrélations. Il imite une VaR 99 % 10 jours sans
-simulation, et surtout il est **le même pour les deux parties**, ce qui
-évite les litiges.
+simulation, et surtout la **méthode** est la même pour les deux parties, ce qui
+évite les litiges. The method, not the amount: each party computes what it
+collects from its own sensitivities, and curvature depends on their sign, so the
+margin received and the margin posted differ as soon as there are options
+(§14.10, #824).
 
 **Structure.**
 
@@ -1292,7 +1296,8 @@ code. Choix à connaître pour les lots suivants :
   $\sum_i f(t_i)\,(t_i - t_{i-1})$ : c'est la formule discrète de Gregory et la
   définition bâloise de l'EEPE (CRE53.13). Erreur d'ordre 1 en pas de temps
   (mesurée dans les tests) ; la variante au point milieu du §7.1 n'est pas
-  codée.
+  codée. **No longer so since #886 (§14.18)**: every integral but the EEPE takes
+  the mean of the two ends of a period.
 - **Profils actualisés** : `risk/xva.hpp` reçoit $EE^*$, $ENE^*$,
   $\mathbb{E}[D\,IM]$, $\mathbb{E}[D\,K]$ déjà actualisés (c'est le moteur qui
   prend l'espérance de la quantité actualisée) ; aucune courbe de taux n'y
@@ -1348,7 +1353,8 @@ dans `tests/testExposureEngine.cpp`.
   écrit sa ligne ; les réductions se font en ordre de chemin sur un thread.
   Mêmes bits sur 1 ou 8 threads (testé).
 - **Grille** : hebdomadaire le premier mois, mensuelle jusqu'à 2 ans,
-  trimestrielle ensuite, plus toutes les dates d'événement.
+  trimestrielle ensuite, plus toutes les dates d'événement. Since #886, also the
+  dates that bound the jumps at the events (§14.18).
 - **Swaption** : à règlement physique ; après l'expiry c'est le swap sur les
   chemins exercés (donc une exposition négative possible). Le prix fermé a
   été généralisé à toute date future (`HullWhiteExerciseRegion` : la région
@@ -1606,10 +1612,13 @@ et `POST /api/xva/netting-set` ; tests dans `tests/testInitialMargin.cpp`,
   pondérée par les notionnels (CRE32.49), pas de plafond pour BA-CVA
   (MAR50.15), bermudan $S$ = première date d'exercice et $T$ = dernière
   (CRE52.32 tableau 1, CRE52.42).
-- **Approximations du capital**, toutes côté réglementaire : le delta
-  prudentiel d'une option garde la monnaie d'aujourd'hui ; passée sa dernière
-  date d'exercice elle est portée comme son swap sous-jacent ; ni capital de
-  marché des couvertures ni ratio de levier.
+- **Approximations du capital**, toutes côté réglementaire : ni capital de
+  marché des couvertures ni ratio de levier. Since #154 B5 the supervisory
+  delta of a European option is taken at each path's moneyness (the forward
+  swap rate under a swaption, the spot under an equity option), and past its
+  exercise date it is carried as its underlying only where it ended in the
+  money; a Bermudan keeps today's moneyness and, past its last exercise date,
+  is carried as its underlying swap.
 - **La PD.** Faute de taux de défaut historiques en base, l'API prend par
   défaut la PD **implicite du spread** de la notation (1,7 % pour BBB), bien
   au-dessus de ce qu'estimerait le système de notation d'une banque : le
@@ -1657,7 +1666,7 @@ un chemin d'un trait, avec son état par thread), le type `script` dans
   les chemins est ignorée. Swap en script contre forme fermée : EE à 2 % du
   pic, PFE à 99 % à 4 %.
 - **Exercice** : la règle vient du LSMC existant (`fit_exercise_policy`), sur
-  le modèle hybride des scripts dont l'action n'est lue par personne. **Le
+  le modèle hybride des scripts dont l'action n'est lue par personne. *(Until 2026-12-21; the state is now read off the evaluator, §20 A5.)* **Le
   script doit consigner l'exercice dans une variable** : vu de l'extérieur, on
   ne sait pas qu'un chemin a exercé. C'est écrit dans l'en-tête et testé (un
   bermudan réglé en espèces vaut exactement zéro après exercice).
@@ -1685,7 +1694,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   set **avant collatéral**. Sur la grille, $\lambda$ est constant sur
   $(t_{i-1}, t_i]$ à $\exp(a_i + b\,V(t_i))$ et la survie du chemin est
   $q_i = q_{i-1}\,e^{-\lambda_i \Delta t_i}$. Post-traitement du cube (ADR-X2).
-- **$a(t)$ comme dans l'article** : à chaque date, la valeur pour laquelle la
+- **$a(t)$ comme dans l'article** (superseded by § « #896 » at the end: a(t) is
+  now solved on the CDS of each period) : à chaque date, la valeur pour laquelle la
   survie **moyenne sur les chemins** est celle du marché (bissection, date
   après date ; l'exposant est décalé de son maximum pour ne jamais déborder).
   $b$ déplace la probabilité de défaut entre scénarios sans en créer. *Écart
@@ -1698,7 +1708,7 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   $-LGD_I \sum D\,V^- q_{i-1}\,(S_I(t_{i-1}) - S_I(t_i))$. Avec $b = 0$ le
   rapport prend le chemin du lot X3 : **mêmes bits** (testé), et le CVA
   indépendant est toujours rendu à côté (`cva_independent`).
-- **Constats** (tests) : la survie moyenne est celle du marché pour tout $b$ ;
+- **Constats** (tests ; mean survival at the market's until #896, the CDS of each period since) : la survie moyenne est celle du marché pour tout $b$ ;
   le défaut est plus fréquent là où la contrepartie doit ; le CVA croît avec
   $b$, **le DVA aussi** (là où la banque doit, la contrepartie survit plus
   longtemps, donc la banque fait plus souvent défaut la première) ; vu de
@@ -1720,7 +1730,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   valeur est haute. C'est une limite du modèle, pas une bonne nouvelle : le
   wrong-way risk d'une position collatéralisée est un **saut au défaut**.
 - **Ce que $b$ ne touche pas** : FCA, FBA, MVA, KVA gardent la courbe de
-  survie de marché ; pas d'allocation d'Euler sous wrong-way risk.
+  survie de marché ; pas d'allocation d'Euler sous wrong-way risk (done since,
+  2026-12-19, § « #154 C4 » at the end).
 
 ### 14.10 Lot X5b : la SIMM, aujourd'hui et sur chaque chemin
 
@@ -1740,7 +1751,16 @@ modèle dans `qm.xva_netting_set` et l'API ; tests dans `tests/testSimm.cpp`,
   seuils de concentration (§74, §81). Chaque constante porte son paragraphe ;
   un test vérifie la symétrie de la matrice et des valeurs relevées dans le
   texte. L'ISDA recalibre chaque année : une nouvelle version est un
-  changement de tables.
+  changement de tables. **Since 2026-12-16 (§20 S6) the tables are data**:
+  `src/risk/simm_parameters/isda-simm-2.8+2512.json` holds them with the
+  version, its source and each table's paragraph;
+  `scripts/gen_simm_parameters.py` generates the `constexpr` header
+  `risk/simm_parameters.hpp` from it (`simm::version`), and a pytest fails
+  when the committed header drifts from the file. A new version is a new JSON
+  file and a rerun of the script. **Since 2026-12-22 (WP 38)** the versions
+  stay side by side in one generated source, `simm::default_version` names the
+  one used when none is, and the six risk classes are in
+  `risk/simm_portfolio.hpp`.
 - **Ce qui est couvert** : une devise, une sous-courbe (la courbe OIS) —
   marges delta (§7), vega (§10) et courbure (§11, avec le facteur $HVR^{-2}$
   propre aux taux). Pas plusieurs devises ni sous-courbes, pas l'inflation ni
@@ -1784,6 +1804,9 @@ modèle dans `qm.xva_netting_set` et l'API ; tests dans `tests/testSimm.cpp`,
   X5), la SIMM par chemin. L'API choisit et l'annonce : SIMM quand toutes les
   transactions savent donner leurs sensibilités, régression sinon, avec la
   raison ; le choix reste possible à la main.
+- **Margin received, margin posted (#824, 2026-12-22)**: two amounts per path,
+  see § #824 at the end of this document. Until then the engine used the margin
+  received on both sides.
 - **Non couverts** : sensibilités d'un bermudan ou d'un script (valorisés par
   régression : leur valeur est une fonction de l'état, pas de chaque point de
   la courbe) — le moteur refuse la SIMM pour un netting set qui en contient ;
@@ -2096,6 +2119,24 @@ contrepartie BBB financière : delta de taux 14 700, vega 25 200, spread
 117 100, **157 000 au total** — le spread de la contrepartie domine, comme
 attendu. Le BA-CVA du même swap vaut 100 600.
 
+**SA-CVA, FX and equity classes** (issue #173, `sa_cva::capital`). The
+foreign-exchange (MAR50.59 to 50.62) and equity (MAR50.70 to 50.73) delta and
+vega classes are in the library: one risk factor per bucket (a currency other
+than the reporting one; an equity bucket of Table 11), risk weights 11 % (FX
+delta), 100 % (FX vega), Table 12 (equity delta), 78 % / 100 % (equity vega,
+large caps / others), cross-bucket correlations 60 % (FX) and 15 / 45 / 75 /
+0 % (equity, MAR50.71). These two classes take eligible-hedge sensitivities:
+$WS_k = RW_k\,(s_k^{CVA} - s_k^{hdg})$ (MAR50.51, 50.52) and
+$K_b = \sqrt{WS_b^2 + R\,(WS_b^{hdg})^2}$ with $R = 0.01$ (MAR50.53), then
+$K = m_{CVA}\sqrt{\sum_b K_b^2 + \sum_{b\neq c}\gamma_{bc}S_bS_c}$ with $S_b$
+clamped to $[-K_b, K_b]$. The aggregation formulas are images in the corpus copy
+of MAR50 (only their prose is transcribed); the published formulas are used.
+Tests: `tests/testSaCvaFxEquity.cpp` (hand-worked cases, a perfect hedge leaves
+$\sqrt{R}$ of it, sign symmetry, homogeneity, order invariance, monotonicity).
+Not yet wired: the exposure engine does not produce the CVA's sensitivities to
+the FX spot and vol or to the equity spot and vol, so the API still reports
+`sa_cva_unavailable` for a two-currency or rate-plus-equity netting set.
+
 **Ce que la mesure a appris sur la tape.**
 
 - Le netting set n'a pas besoin de la valeur de chaque transaction : les flux
@@ -2196,6 +2237,11 @@ EPE 325 373 ± 9 177.
 
 Reste sans erreur : le CVA autonome, incrémental et marginal de chaque
 transaction, le CVA unilatéral, les profils de marge et d'EAD (§20, P1).
+**Since 2026-12-16 they have theirs** (§20 P1): `xva_report` keeps the CVA
+of each path for every subset, the API returns the errors
+(`XvaTrade.*_cva_error`, `Adjustments.cva_unilateral_error`,
+`InitialMarginOut.expected_error`, `CapitalOut.expected_ead_error`); the page
+has no slot for them and is unchanged.
 
 **Pas vérifié** : la page n'a pas été ouverte dans un navigateur contre
 l'API réelle (pile de développement à l'arrêt) ; les tests tournent dans
@@ -2405,6 +2451,31 @@ sur `/xva`. Les marquer chaque jour demande une calibration de Hull-White par
 date (une seconde chacune, sur tout l'historique) ; à faire avec un cache de
 calibrations par date si le besoin se confirme.
 
+*Update (#173, 2026-12-21).* Both are in the ledger now. The Bermudan was
+added in d56e981 (below). The rates scripts came with the script library
+(#313, lot b3, `portfolio_scripts.py`): a product of the library on the
+SOFR curve (swap, European or Bermudan swaption) is booked with its terms,
+marked each day under the day's Hull-White calibration, and enters its
+netting set's xVA as a scripted trade valued by regression
+(`portfolio_xva._script_trade`), its capital by the internal model. A
+script on a government curve is left out of the netting set (the engine
+simulates the SOFR curve), and said. Next to a second factor (a second
+currency or a share) the trades valued by regression, scripts and
+Bermudans, are left out and said; the rest of the netting set is still
+valued (`_without_regression`; before, the whole netting set was refused).
+Tests: `api/tests/test_portfolio_xva_scripts.py`. The
+library's swap fixes at the reset and pays at the end of each period, so
+its exposure runs to the last payment (#803,
+`test_portfolio_xva_library_rates.py`). A library
+swaption is physically settled once booked (#809, maintainer's decision of
+2026-12-21): `product_templates.physically_settled` writes the exercise in a
+variable and pays the swap entered coupon by coupon. Against the same rate
+trade: largest exposure gap 2.3 % of the peak (European) and 1.7 %
+(Bermudan), CVA within 0.6 %. The Pricing page keeps the script that pays
+the swap's value at the exercise: the same price, with a Monte-Carlo error
+about six times smaller for the European. A position booked before stays
+cash-settled, and its netting set says so.
+
 **Lot X13, ce qui est fait.** `POST /api/xva/portfolio` prend le registre, un
 netting set et le côté de la banque (sa notation, ses spreads de financement,
 son coût du capital) ; la notation, le secteur et le recouvrement de la
@@ -2549,11 +2620,13 @@ Limites, dites dans les avertissements de la réponse :
   calibration). Dans un netting set il est valorisé par régression (lot X4),
   donc sans sensibilités adjointes ni seconde devise.
 
-Restent ouverts : les scripts de taux dans le registre ; pour les actions,
+Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
 plusieurs sous-jacents par netting set, les options non européennes et le
-smile entre options ; SA-CVA avec les classes change et action ; le côté euro
-en cotations ; la marge initiale dans les sensibilités ; un jour sans mark
-coupe la chaîne du P&L quotidien de la position.
+smile entre options ; les sensibilités du CVA au change et aux actions qui
+alimenteraient les classes change et action du SA-CVA (le calcul du capital
+est fait, #173) ; la marge
+initiale dans les sensibilités. (The euro side in euro quotes is done:
+§14.17. A day without a mark no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
 
 ### 14.17 L'adjoint à deux facteurs (commencé le 2026-10-12)
 
@@ -2624,8 +2697,7 @@ linéarité en LGD.
   `xva.compute_sensitivities` ne refuse plus une action ni une seconde devise
   (les portefeuilles à deux devises de `/xva` y gagnent aussi leurs
   sensibilités) ; la réponse porte `second_factor` — cours, volatilité de
-  marché, rendement de dividende ou taux zéro en euros, modèle de taux en
-  euros, corrélations —, chaque ligne avec le mouvement pour lequel elle est
+  marché, rendement de dividende, corrélations —, chaque ligne avec le mouvement pour lequel elle est
   affichée (1 % du cours, un point de volatilité, 0,01 de corrélation, un
   point de base). Côté API, le delta du CVA au cours d'une action est vérifié
   contre un cours déplacé en base.
@@ -2634,20 +2706,74 @@ Tests : `tests/testCrossCurrencyXvaRisks.cpp` (12 tests : valeurs = moteur de
 pricing avec et sans CSA sur des books mêlant tout ; adjoint = bump partout),
 `test_xva.py`, `test_portfolio_xva.py`.
 
+**The euro side, to the euro quotes (#173, 2026-12-21).** Until then the euro
+curve was reported by zero rate at each pillar and the euro rate model by its
+two parameters. `xva_foreign_market_risks` applies to the foreign factors the
+map `xva_market_risks` applies to the dollar ones (one code: `rate_side`,
+`add_rate_rows`): $dz/dq$ of the bootstrap, then the implicit function theorem
+on the Hull-White fit, batch by batch, so that each quote keeps its own
+Monte-Carlo error. It runs after `fold_spot_volatility_calibration`: a euro
+swap rate or swaption vol also moves $\sigma_S$, at a fixed market volatility
+of EUR/USD. The hazard curves do not follow, being bootstrapped on the dollar
+curve. A curve that is not the bootstrap of the quotes, or a model that is not
+their fit, is refused.
+
+- *What is shown* (maintainer's decision, 2026-12-21): the rows by euro quote
+  **replace** those of the euro zero rates, $a$ and $\sigma$, as on the dollar
+  side; `model_risks` keeps every input. Each swaption vol, dollar and euro,
+  carries the **number of trades** whose median it is: a vega to a vol made of
+  three trades is hardly a hedge.
+- *Binding, API*: `foreign["swap_rates"]` and `foreign["swaption_vols"]`;
+  `foreign_swap_rates`, `foreign_swaption_vols`, `trades` in the response.
+- *Tests*: every one of 13 euro quotes (7 swap rates, 6 vols that two parameters
+  do not fit exactly) against a central bump of the same estimator on the
+  same scenarios, everything rebuilt (bootstrap, Hull-White, $\sigma_S$), on a
+  book holding every kind of trade. Tolerance $10^{-4}$ of the bump, with no
+  floor; measured with a bump of $10^{-7}$: $2.3 \cdot 10^{-5}$ at worst.
+  From $10^{-6}$ up, a path's exposure changes sign inside the bump and the
+  finite difference itself is off by up to 3 %. The same with the euro mean
+  reversion at its lower bound, where the traded vols of 2026-12-18 put it:
+  only $\sigma$ then follows the quotes, and every vol weighs about the same.
+  The sum of the risks is the parallel bump. Through the API, a ledger
+  netting set in `test_portfolio_xva.py` ($4.6 \cdot 10^{-5}$ at worst).
+
 **Limites, dites dans la réponse :**
 
 - **SA-CVA n'est pas rapporté** pour un netting set à deux facteurs : il
   faudrait ajouter au capital la classe de risque change ou action de MAR50 ;
   un chiffre sans elle le sous-estimerait ;
-- la **courbe en euros** est rapportée par taux zéro à chaque pilier, et le
-  modèle de taux en euros par ses deux paramètres, pas encore ramenés aux taux
-  de swap et aux vols de swaptions en euros (il faut porter ces cotations
-  jusqu'au binding, puis appliquer `xva_market_risks` au côté étranger) ;
 - les **corrélations** sont des estimations : leurs sensibilités disent ce que
   coûte une erreur d'estimation, pas ce qui se couvre ;
 - pas de marge initiale, pas de transaction valorisée par régression, comme
   en X8 ; le coût adjoint / valorisation est renvoyé par l'API mais pas encore
   mesuré dans `qm_xva_aad_bench`.
+
+### 14.18 The dates of the exposure and its integrals (#886, 2026-12-27)
+
+Each period of the grid, a quarter past two years, stood for the exposure at its
+last date, which is a payment date. Under a CSA (`Paid`) that date carries the
+spike of the margin period: ten days counted as a quarter, a CVA 23 to 29 % too
+large. Without one it is the value after the payment, not the one held over the
+quarter: about 3 % too small.
+
+- **Dates.** For each event $e$ the grid has $e - 1$ day; with a margin period of
+  risk, also $e + MPoR - 1$ day and $e + MPoR + \frac12$ day: the exposure falls
+  back at $e + MPoR$, the initial margin just after it. A date already there
+  within the day, on the same side of the jump, does: a trade with daily events
+  keeps its grid. The lagged dates $t - MPoR$ are added after. For the ten-year
+  swap, 70 dates in place of 60 without a CSA, 90 in place of 62 with one.
+- **Integrals.** A period counts for the mean of its two ends (§7.1's second
+  variant); the first one, whose start is today and not in a profile, for its
+  end. This holds for CVA, DVA, FCA, FBA, ColVA, MVA, KVA, the EPE and the
+  wrong-way sums, on the CPU, on the card and in the adjoint. A spike between
+  $e$ and $e + MPoR$ then weighs $MPoR$ to within half a day.
+- **Not changed.** The Effective EPE and the capital read off it keep the
+  regulatory sum (CRE53.13), and the first-to-default factor stays at the start
+  of a period: the bilateral CVA and the DVA keep a first-order error, +0.14 %
+  for the CVA of the ten-year swap.
+- **Measured** by `testExposureDates.cpp`: CVA, DVA, FCA, FBA and EPE within
+  0.5 % of the same paths read on 50 dates a year or more, for the ten-year swap
+  and the balanced book, with and without a ten-day CSA.
 
 ---
 
@@ -2835,10 +2961,10 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A1 | Cible de régression moins bruitée : régresser la valeur estimée à la date suivante plutôt que tous les flux futurs, ou une variable de contrôle en forme fermée | c'est le bruit qui limite : 2 % d'écart sur l'EE à 20 000 chemins pilotes, d'où un pilote quatre fois plus gros que la simulation |
 | A2 | Borne supérieure duale de la règle d'exercice (Andersen-Broadie) | le biais du LSMC n'est borné que par le bas (4,942 pour 4,949 au réseau) |
 | A3 | État d'exercice du bermudan calculé une fois par chemin (`evaluate_path`) au lieu d'être recalculé à chaque date | **Done (2026-11-16)**: `HullWhiteBermudanValue::evaluate_path` finds the exercise date once a path, the same evaluations as `value()`/`cashflow()` (same bits, `ExposureRegression.ABermudansWholePathIsItsDateByDateValues`). A 1Y-into-9Y payer Bermudan, nine dates, 40 000 paths, one thread: 9.0–9.3 s → 3.9 s, of which most is now the pilot's fit (160 000 paths) |
-| A4 | Bermudan réglé en espèces ; régresseurs autres que l'état (taux swap résiduel) | couverture des produits ; qualité de la continuation |
-| A5 | Scripts : rendre l'état « exercé » de l'évaluateur visible comme régime automatique | aujourd'hui le script doit poser lui-même un drapeau, sinon son exposition après exercice est fausse |
-| A6 | Scripts : erreur Monte-Carlo de la valeur d'aujourd'hui ; `forward()` ; scripts actions (le modèle joint existe depuis le lot X14, pour les options européennes) | la valeur d'aujourd'hui d'un script est un prix simulé, sans son erreur |
-| A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas |
+| A4 | Bermudan réglé en espèces ; régresseurs autres que l'état (taux swap résiduel) | couverture des produits ; qualité de la continuation. **First part done (2026-12-21)**: `BermudanSwaption::cash_settled` (key `cash_settled` of a `bermudan` trade in the `xva` binding; the API and the page do not send it yet). Zero-curve, physical-equivalent cash settlement: the codebase has no cash-settled European swaption to follow, so the cash paid on the exercise date is the swap's model value, not the par-yield annuity of the EUR convention; the lattice price is then the physical one. The exercise rule is fitted on the same targets as the physical one; on exercise the path receives that value as one cash flow and the trade is worth nothing afterwards, "identical exposure until the exercise date and then zero exposure thereafter" (Gregory 2020, §11.2.6 note 15). The cash flow's state slope (−G(e, T) per bond) feeds the differential pilot. `ExposureRegression.ACashSettledBermudanHasThePhysicalPriceAndNoExposureAfterExercise`: same paths, same option to the bit before exercise, cash = the physical swap's value at exercise, discounted payoffs equal within 4 standard errors, EE* never above the physical one date by date and zero after the last exercise date; `ACashSettledBermudansWholePathIsItsDateByDateValues` holds `evaluate_path` and the slope (central difference). Open: par-yield cash settlement, regressors other than the state |
+| A5 | Scripts : rendre l'état « exercé » de l'évaluateur visible comme régime automatique | aujourd'hui le script doit poser lui-même un drapeau, sinon son exposition après exercice est fausse. **Done (2026-12-21)**: whether the right has been used is read off the evaluator after each event and is a regime of the regression, whatever the script records; `ExposureScript.ExerciseIsARegimeWithoutAFlagInTheScript`: same exposures, to the bit, with and without the flag |
+| A6 | Scripts : erreur Monte-Carlo de la valeur d'aujourd'hui ; `forward()` ; scripts actions (le modèle joint existe depuis le lot X14, pour les options européennes) | la valeur d'aujourd'hui d'un script est un prix simulé, sans son erreur. **First part done (2026-12-19)**: `FutureValue::value_today_error()`, `ExposurePaths::trade_values_today_error`, `value_today_error` of `/xva` per trade and for the netting set (the sum of the trades' errors, an upper bound: two scripts share their random numbers), shown as ± on the page. With `exercise()` it is the error of the price under the fitted rule. `ExposureScript.TodaysValueCarriesItsMonteCarloError` holds it to the dispersion over 24 seeds against the swap's closed form. Open: `forward()`, equity scripts |
+| A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas. **Done (2026-12-19)**: `FutureValue::fit_memory(paths)` says what a trade's fit works in (a script's flows by date and variables by event, one date's sample and regression; `regression_memory()`), and `HullWhiteExposureEngine::simulate` holds the pilot's two matrices plus the largest fit to `memory_limit_bytes` before it draws the pilot (the trades are fitted one after the other, and the cube is allocated once the pilot is gone). Peak resident memory of five scripts at 20 000 pilot paths, counted / measured: 65 / 64, 67 / 68, 142 / 141, 111 / 116, 147 / 147 MiB; the pilot's matrices alone, the old count, 30 to 79 MiB. `ExposureScript.TheFitsMemoryCountsAgainstTheEnginesLimit` |
 | A8 | Pilote sous la mesure historique : la règle de couverture (3 σ du pilote pour 4 σ des scénarios) est une heuristique | à valider sur des dynamiques extrêmes |
 | A9 | Courbe de forwards en dents de scie sur les données DTCC (lissage, ou ajustement de la courbe aux transactions) | visible dans Market et dans tout profil d'exposition |
 
@@ -2848,9 +2974,9 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 |---|---|---|
 | B1 | DIM : régresser aussi la **dérive** du mouvement | **Done (2026-11-16, maintainer's decision)**: the move's conditional mean is regressed, then its residual's variance; IM = \|μ\| + z σ. Backtest on fresh paths (10Y payer + 5Y receiver, 20 000 paths): 0.86 % up / 1.02 % down over the profile (0.91 / 1.07 before). On a book under CSA with IM: expected IM +0.7 %, MVA −0.8 %, IM today unchanged |
 | B2 | DIM : cas dégénéré après le dernier fixing (mouvement tout en portage) | **Done (2026-11-16)**: with the drift in the margin, and the date's average residual variance standing in where the quadratic is not positive (13 % of the paths at the last quarter), the worst date after the last fixing is exceeded 1.08 % of the time (13 to 40 % before) |
-| B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | le modèle s'y applique déjà (`DynamicInitialMargin::margin`), le rapport ne le fait pas |
-| B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale |
-| B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap |
+| B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | **Done (2026-12-21)**: `historical_exposure(pricing, real_world, inputs)` (`risk/xva_report.hpp`) gives the EE, PFE, EPE and EEPE of the historical scenarios under the report's CSA and initial margin: the DIM is fitted on the pricing cube (the same fit as the report, anchored on today's SIMM when the margin comes from SIMM; SIMM per path falls back to that anchored regression, the historical scenarios carry no SIMM) and read on each historical scenario at its lagged value (`MarginPaths::Independent`). The binding's `risk` block goes through it, so `/xva`'s PFE under initial margin is no longer the variation-margin-only PFE. `XvaReport.InitialMarginShrinksTheHistoricalPfeAndCoversWhatItWasSizedFor`: the margin lowers EE and PFE at every date on the same scenarios; with historical dynamics equal to the pricing model's (a = 3 %, σ = 1 %, θ at the flat 3 % curve), the EEPE left is 5.3 % of the VM-only one under both measures (5.32 % historical, 5.37 % risk-neutral, 10 000 paths), all of it on the coupon dates where the flows paid inside the MPoR are the model (B8), and the 95 % PFE is nil at the other dates under both; at twice the volatility, more than twice the EEPE is left. Without initial margin the figures are those of the former route (`HistoricalExposureWithoutInitialMarginIsTheCollateralisedCubes`) |
+| B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale. **Done (2026-12-19), same bits**: a subset's margin is another function of another value, so there is nothing to cache between subsets in general; what each refit repeated is gone instead. `DynamicInitialMargin::fitted_margin()` reads each path's margin off the fit (no second evaluation, none of P1's noise, which no subset's figure used); the drift and the variance share one pivoted QR per bucket (`BucketedRegressionDesign`, `scripting::ExerciseRegressionDesign`), one factorisation per date instead of two; with two trades the netting set without one is the other alone, two subsets instead of four. `InitialMargin.TheMarginAloneIsTheFittedModelsToTheBit`. The times are to be measured on a quiet machine (`qm_gpu_exposure_bench`, host route) |
+| B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap. **Done (2026-12-21)**: `CapitalInputs::option_underlying` carries, per option, the path of its underlying price P (CRE52.40: spot, forward, the forward swap rate of a swaption); when it is given, `projected_capital` computes the SA-CCR add-on path by path, each option's supervisory delta taking the path's P and the time left to its last exercise date (CRE52.42), with the limits of Φ where P + λ <= 0 (a call has no effective notional, a put is its underlying). Past its last exercise date a European is its underlying where it ended in the money and is gone where it did not (`OptionUnderlyingPaths::exercise_by_moneyness`; a Bermudan, which may have been exercised before, stays carried as its swap). The effective maturity of the IRB charge stays the same on every path. Tests `CapitalFutureDelta.*`: today's moneyness gives today's delta and the same profile to 1e-12, the delta is monotone in P and tends to ±1 deep in the money, each path's EAD is SA-CCR's on that path's trades. The exposure engines export the path of P (`ExposureSimulationSettings::option_underlying`, `ExposurePaths::option_underlying`, `FutureValue::underlying_price`): the forward swap rate K + V/A of the swap a European swaption exercises into in the Hull-White engine (on the CPU from the same draws when the values run on the GPU), the spot of an equity or FX option, and a swaption of either currency, in the two-factor engine; the API's SA-CCR capital passes it on (`bind_xva.cpp`), and the KVA's error batches slice it with the paths. A Bermudan exports none and keeps today's moneyness, carried as its swap past its last exercise date: its exercise state on a path is the regression's, which the capital does not read. Tests `CapitalUnderlyingPaths.*`: today's P is the par rate to 1e-12, deterministic paths keep it, the wired capital is SA-CCR's on each path's trades |
 | B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit) |
 | B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR |
 | B8 | Exposition sous marge initiale avec le traitement « Paid » des flux : pics de coupons | **Done (2026-11-17)**: the page offers the flow treatment of the margin period (Withheld, Paid, Only the bank pays) and, outside Withheld, says that the spikes on the bank's payment dates are the model, which initial margin does not cover |
@@ -2864,8 +2990,8 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | S3 | Plusieurs devises et sous-courbes, inflation, base de change ; les autres classes de risque | la SIMM codée est celle d'un netting set de taux dans une devise |
 | S4 | Parts de chaque transaction sous SIMM par chemin | aujourd'hui calculées avec la régression recalée sur la SIMM |
 | S5 | Vega : interpolation dans le cube de vols plutôt que la vol propre de chaque swaption | suffisant tant que le modèle n'a qu'une volatilité |
-| S6 | Suivre les versions de l'ISDA (recalibrage annuel) : paramètres en données plutôt qu'en constantes | la version 2.8+2512 est codée en dur |
-| S7 | SIMM par chemin sur GPU | 12 × 12 produits par chemin et par date : parallèle par nature ; non fait au lot X7 (voir G5) |
+| S6 | Suivre les versions de l'ISDA (recalibrage annuel) : paramètres en données plutôt qu'en constantes | **Done (2026-12-16)**: risk weights, correlations, concentration thresholds, VRW and HVR are read from `src/risk/simm_parameters/isda-simm-<version>.json` (version, source, paragraphs) by `scripts/gen_simm_parameters.py`, which writes the `constexpr` header `risk/simm_parameters.hpp`: no file is read at run time, and the yearly recalibration (Gregory, *The xVA Challenge*, §9.4.4) is a data change. Same bits: 358 352 SIMM numbers of the tests' portfolios (parameters, 400 random sensitivity sets × 4 currency groups, SIMM on every path of five books, the report's SIMM margins) dumped at `%.17g` before and after are identical; `api/tests/test_simm_parameters.py` checks the header is in sync and that the methodology text names the compiled version |
+| S7 | SIMM par chemin sur GPU | 12 × 12 produits par chemin et par date : parallèle par nature ; non fait au lot X7 (voir G5). **Done (2026-12-21, § #281 step 4 below)** |
 
 ### Sensibilités par AAD (X8)
 
@@ -2884,7 +3010,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| P1 | Erreur Monte-Carlo du CVA autonome, incrémental et marginal de chaque transaction, et des profils de marge et d'EAD ; bruit de la régression dans l'erreur du MVA | les ajustements du netting set ont la leur (§14.14) ; la part de chaque transaction est affichée sans ; **in part (2026-11-17)**: the stand-alone, incremental and Euler CVA of each trade carry their error when reduced path by path (`TradeContribution::*_error`, G1); `xva_report` still leaves them NaN |
+| P1 | Erreur Monte-Carlo du CVA autonome, incrémental et marginal de chaque transaction, et des profils de marge et d'EAD ; bruit de la régression dans l'erreur du MVA | les ajustements du netting set ont la leur (§14.14) ; la part de chaque transaction est affichée sans ; **in part (2026-11-17)**: the stand-alone, incremental and Euler CVA of each trade carry their error when reduced path by path (`TradeContribution::*_error`, G1). **Mostly done (2026-12-16)**: `xva_report` gives every trade's stand-alone, incremental (paired difference, path by path) and marginal CVA its error from the CVA of each path, equal to the engine's reduction `simulate_netting_set` to 1e-9 (`ExposureProgram.TheTradesContributionsAreThoseOfTheReport`, the CPU reference the card is held to); the unilateral CVA has its error, `InitialMargin::expected_error` and `CapitalProfile::expected_ead_error` give the margin and EAD profiles theirs (path by path; the internal-model EAD, a function of the whole profile, by batch means). Seed spread over 24 seeds of 2 000 paths (`XvaReport.TheSharesOfEachTradeAndTheProfilesCarryTheirErrorBetweenSeeds`, standard deviation between seeds over the mean reported error; sampling interval [0.56, 1.44]): the nine shares without a CSA 1.04 to 1.10, unilateral CVA 1.04, SA-CCR EAD at 2y 0.99, internal-model EAD 0.97, SIMM-per-path margin at 2y 1.02, the shares under a CSA with initial margin 0.73 to 0.96. In the API response (fields above); the page has no slot for them and is unchanged. **Left**: the regression's noise. The errors of a regression margin (profile, MVA, shares under initial margin) are conditional on the fitted model; at one date of the profile the regression's own noise dominates between seeds (ratio 15.7 at 2y, about 2 at 5y and 8y; the MVA averages it out, 1.13). Including it needs a refit per batch of paths. **Done (2026-12-17, § #154 P1 below)**: the regression margin's profile and the MVA carry the regression's noise, by the delta method (each path's influence on the fitted coefficients); seed-spread ratios 0.86, 0.69 and 1.15 at 2y, 5y and 8y, MVA 1.03 (96 seeds: 0.94, 0.94, 0.99, 1.11). Left: the trades' shares under initial margin stay conditional on each subset's model (0.73 to 0.96, inside the band) |
 | P2 | Quantiles de la valeur sous la mesure historique | l'éventail et la surface n'existent que sous la mesure de pricing |
 | P3 | Termes du CSA réglables (seuil, MTA, période de marge) | **Done (2026-11-17)**: threshold (both sides), minimum transfer amount, margin period of risk and the flows during it, in the URL like the rest of the view (`CsaTerms.tsx`) |
 | P4 | Scripts de l'utilisateur dans la page (voir K4) | **Done (2026-11-17)**: `custom` is offered when the URL carries a script; see K4 |
@@ -2907,12 +3033,12 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | G1 | **Le rapport xVA réduit sur la carte** : le CVA autonome et incrémental de chaque transaction comme autant de netting sets du même lancement | **Done (2026-11-17, #281 step 2)**: `NettingSetRequest::contributions`. The kernel keeps each trade's values (and flows, under a CSA that needs them) per date, nets the 2K subsets from them in the netting set's order -- only the balance after today's call differs between subsets, computed on the host -- and writes per path the subset's weighted sums: trade j alone, and the netting set minus the set without j (the incremental sum, so its error is the paired difference's, smaller than the stand-alone's). Without a CSA, each trade's Euler share Σ a_r D v_j 1{V > 0} too, the shares adding up to the CVA path by path. No initial margin (each subset's margin is its own model: G8). The CPU engine computes the same from the cube and is held to `xva_report` (1e-9); the card to the CPU at the price tolerance (1e-12), same bits on one launch or several, one card or two, and the netting set's own figures unchanged to the bit. `qm_gpu_exposure_bench` (10 trades under a CSA, 198 dates, 50 000 paths): cube from one V100 + `xva_report` on 16 threads 4.23 s (of which the report 3.1 s), on the card 0.093 s on one V100, 0.052 s on two; worst gap 1.5e-14 of the CVA. **Running costs (2026-11-17, #281 step 3)**: `NettingSetRequest::running_weights` (with `running_cost_weights()`) adds the per-path sums of FCA and FBA on U, the value after variation margin and before initial margin (segregated margin funds nothing), their path-by-path sum (the FVA, its error the pair's), and ColVA on the collateral held (`collateral_held()`), as four more sums of the same launch. The CPU engine is held to `xva_report` (1e-9, errors included; an initial margin profile moves neither sum, to the bit); the card to the CPU at the price tolerance, same bits on one launch or several, one card or two, everything else unchanged to the bit. Same bench, 50 000 paths: 0.096 s on one V100 with the contributions (0.099 s without the running costs: within the noise), 0.055 s on two; worst gap to `xva_report` 1.5e-15 relative |
 | G2 | Paralléliser `xva_report` sur l'hôte : les `2K + 1` appels à `collateralise` sont indépendants | **Done (2026-11-16)**: `xva_report(paths, inputs, pool)` runs the 2K netting sets of the trades' stand-alone and incremental CVA, and the KVA's batches, as pool tasks, each writing its own slot (same bits, `XvaReport.WorkerThreadsChangeTheTimeNotTheNumbers`). Ten swaps under a CSA with regression initial margin, 20 000 paths: 10.3–11.1 s on one thread, 4.8–5.2 s on four, 3.2–3.6 s on sixteen (server under a load of about 10). What stays serial is the netting set's own margin regression (0.65 s), its collateralisation and statistics (0.3 s) and the collateral paths (0.15 s); each subset still refits its own margin model (B4) |
 | G3 | PFE sur la carte (histogramme, ou tri sur la carte) | **Done (2026-11-16, #281 step 1)**: with `NettingSetRequest::distribution` (the default) the kernel keeps each path's value and discount weight per reporting date on the device (one matrix for the netting set, not the cube's one per trade), Thrust sorts each date there, and the host reads the PFE, its error and any quantile off the devices' sorted paths with the CPU's own `weighted_quantiles` -- the CPU's order statistics, the same on one or two cards. 64 510 paths, 198 dates, 10 trades under a CSA: 0.24 s with the PFE against 1.46 s through the cube. When the matrix does not fit the profiles come back alone and `device_note` says so |
-| G4 | Transactions par régression sur la carte : évaluer les polynômes par bucket dans le kernel ; puis le pilote lui-même | bermudans et scripts renvoient tout le netting set sur le CPU |
-| G5 | SIMM par chemin sur la carte (S7) | la marge SIMM renvoie aussi sur le CPU |
+| G4 | Transactions par régression sur la carte : évaluer les polynômes par bucket dans le kernel ; puis le pilote lui-même | bermudans et scripts renvoient tout le netting set sur le CPU. **Bermudans done (2026-12-21, § #281 step 5 below)**: the fitted buckets and the exercise rule are evaluated in the kernel, the pilot stays on the host. **Left**: the scripted trades, whose cash flows the script replays, and the pilot itself |
+| G5 | SIMM par chemin sur la carte (S7) | la marge SIMM renvoie aussi sur le CPU. **Done (2026-12-21, § #281 step 4 below)** |
 | G6 | Mémoire épinglée et pas de remise à zéro du cube rapatrié | 1,7 s pour 2 Gio, contre 0,2 s pour tout le calcul réduit sur la carte |
 | G7 | Fusionner les obligations de même échéance dans `bind` (les coupons flottants se télescopent) | **Done (2026-11-16)**: `HullWhiteSwapValue::add_bond` sums the coefficients of a date's bonds of equal maturity before the exponential. `qm_gpu_exposure_bench 0.002` (10 trades, 198 dates): CPU one thread 4.76 → 3.12 s, sixteen 0.75 → 0.48 s; 2 M paths on one V100 0.96 → 0.72 s, two 0.69 → 0.58 s; the CVA moved by 4e-14 relative |
-| G8 | Marge initiale par chemin et wrong-way risk dans la réduction | **Initial margin per path done (2026-11-17, #281 step 4)**: `NettingSetRequest::margin_model` carries a `DynamicInitialMargin`, fitted by `HullWhiteExposureEngine::fit_initial_margin()` on a pilot cube drawn on the seed's complement (10 000 to 20 000 paths, on the run's device), exported as plain arrays (`InitialMarginTable`, `risk/initial_margin_path.hpp`) and evaluated in the kernel on each path from the netting set's value at the lagged date, received and posted alike; out come E[D IM] per date with its error and the MVA's per-path sum (`margin_weights`). The CPU engine, given the model fitted on the very cube `xva_report` reads, gives the report's exposure, margin profile and MVA with its error (1e-9); the card the CPU's at the price tolerance, same bits on one launch or several, one card or two. `DynamicInitialMargin::fit` now fits its dates on a pool (same bits; `xva_report` passes its own). `qm_gpu_exposure_bench`, 10 trades under a CSA, 50 000 paths, with FCA / FBA / ColVA / MVA: cube on one V100 + `xva_report` on 16 threads 22–25 s (each of the 2K subsets refits its margin, B4); pilot fit + reduction on the card 1.04 s on one V100, 0.87–0.95 s on two, of which the pilot 1.0 s (2.0 s before the pool: 0.58 s its cube from the device, the rest the fit) and the reduction 0.04 s; MVA −179 100 ± 30 against the host's −179 154 ± 31 (another fit of the same model). Measured, not kept: the regression fitted on the rows without copying them to a vector per row (no gain). **Left**: wrong-way risk in the reduction (the hazard on the path's value); the pilot's cube, which only needs the netted value and flows (one pair of matrices instead of one per trade) |
-| G9 | Flux de la période de marge par sommes cumulées | la boucle relit toute la période à chaque date de reporting |
+| G8 | Marge initiale par chemin et wrong-way risk dans la réduction | **Initial margin per path done (2026-11-17, #281 step 4)**: `NettingSetRequest::margin_model` carries a `DynamicInitialMargin`, fitted by `HullWhiteExposureEngine::fit_initial_margin()` on a pilot cube drawn on the seed's complement (10 000 to 20 000 paths, on the run's device), exported as plain arrays (`InitialMarginTable`, `risk/initial_margin_path.hpp`) and evaluated in the kernel on each path from the netting set's value at the lagged date, received and posted alike; out come E[D IM] per date with its error and the MVA's per-path sum (`margin_weights`). The CPU engine, given the model fitted on the very cube `xva_report` reads, gives the report's exposure, margin profile and MVA with its error (1e-9); the card the CPU's at the price tolerance, same bits on one launch or several, one card or two. `DynamicInitialMargin::fit` now fits its dates on a pool (same bits; `xva_report` passes its own). `qm_gpu_exposure_bench`, 10 trades under a CSA, 50 000 paths, with FCA / FBA / ColVA / MVA: cube on one V100 + `xva_report` on 16 threads 22–25 s (each of the 2K subsets refits its margin, B4); pilot fit + reduction on the card 1.04 s on one V100, 0.87–0.95 s on two, of which the pilot 1.0 s (2.0 s before the pool: 0.58 s its cube from the device, the rest the fit) and the reduction 0.04 s; MVA −179 100 ± 30 against the host's −179 154 ± 31 (another fit of the same model). Measured, not kept: the regression fitted on the rows without copying them to a vector per row (no gain). **Wrong-way risk in the reduction done (2026-12-17, § #281 G8 below)**: a(t) solved on the card on all the paths, the CVA and DVA under each path's survival and the trades' shares under each subset's own hazard. **Left**: the pilot's cube, which only needs the netted value and flows (one pair of matrices instead of one per trade) |
+| G9 | Flux de la période de marge par sommes cumulées | la boucle relit toute la période à chaque date de reporting ; **measured, not adopted (2026-12-15)**: the engine's grid carries each reporting date's lagged date and little else, so a window (t - MPoR, t] holds 1.15 grid dates on average (117 reads for 102 reporting dates, 198 dates, the ten-trade book of `qm_gpu_exposure_bench`): one prefix pass over every date then reads more than the loop. `qm_mpor_flows_bench` (4 000 paths, one thread, minimum of 11 runs): balances and V - C of every path 5.7-5.8 ms by the loop against 6.2-6.3 ms by prefix sums (Withheld and OnlyBankPays, 8-9 % slower); on a grid weekly to the horizon (2 078 dates, 5 windows of 5 dates) prefix sums gain 3-10 %, but no caller builds that grid. The whole step is about 0.3 % of the cube's simulation (20 000 paths: 9.1 s for the cube, 0.11 s for `collateralise`), and S(t) - S(t - MPoR) moves 5-23 % of the values by up to 1e-15 of their size. The card reads the flows from global memory in the same loop: a prefix pass would add n reads and n writes per path for about m saved, so it was not tried there |
 
 ### Wrong-way risk (X6)
 
@@ -2920,8 +3046,8 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 |---|---|---|
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
-| C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre |
-| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage |
+| C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre. **Done otherwise (2026-12-27, #896)**: solved on the CDS of each period; the gap was up to 12 % of the CVA, § « #896 » below |
+| C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
 
@@ -2945,7 +3071,260 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | # | Amélioration | Pourquoi |
 |---|---|---|
 | T1 | Rejeu d'un événement `xva.valuation` (issue #141) | prévu au lot X3, pas branché |
-| T2 | ~~Convention de prime des swaptions au-delà de deux ans (issue #142)~~ **fait** : la prime est lue comme payée à l'échéance, la grille va jusqu'à 10 ans | sur les transactions USD d'août à octobre 2026 d'échéance ≥ 5 ans, 72 % sont au niveau que donne la prime actualisée, 6 % au niveau d'une prime payée comptant, 18 % au double (straddles non reconnus, surtout bilatéraux : à traiter) |
+| T2 | ~~Convention de prime des swaptions au-delà de deux ans (issue #142)~~ **fait** : la prime est lue comme payée à l'échéance, la grille va jusqu'à 10 ans | sur les transactions USD d'août à octobre 2026 d'échéance ≥ 5 ans, 72 % sont au niveau que donne la prime actualisée, 6 % au niveau d'une prime payée comptant, 18 % au double (straddles non reconnus, surtout bilatéraux). **Done for that last part (issue #887)**: a row whose premium may be one leg's or both legs' (a call or a put on its own, a one-product straddle on a platform) is left out, and so is a point at half or twice the level of the others; both are counted on the Market page. From 2026-12-14 to 2026-12-24 the fit error goes from 15–23 bp to 3–5 bp in USD and from 22–28 bp to 1–5 bp in EUR, on fewer points (18 to 22 against 21 to 24, 4 to 7 against 10 to 15) |
 | T3 | Calage Heston / rough Bergomi dégénéré sur SPY (issue #146) | la page Scripting valorise sous un modèle qui ne redonne pas un forward |
 | T4 | Grecques de la swaption dans le workbench de pricing | **Done (2026-11-17)**: DV01, its gamma and the vega of the model priced (normal vol, lognormal vol, SABR α or Hull-White σ), by central differences on the whole chain, strike held, Bermudan included (`SwaptionResult.risk`, and `greeks` per unit). Checked against the ATM Bachelier closed form and payer − receiver = the forward swap. Cost: +7 ms European, +145 ms Bermudan |
-| T5 | Temps de réponse de l'API xVA avec régression et marge initiale (5 à 15 s) ; sans régression, 7,6 s à 50 000 chemins après le lot X7 | à surveiller avant la page `/xva` ; voir G1 et G2 |
+| T5 | Temps de réponse de l'API xVA avec régression et marge initiale (5 à 15 s) ; sans régression, 7,6 s à 50 000 chemins après le lot X7 | à surveiller avant la page `/xva` ; voir G1 et G2. **Without initial margin, done (2026-12-21, #281 step 7)**: 0.1 to 1.1 s at 10 000 to 50 000 paths |
+
+### § #154 P1 — the regression margin's noise in its error (2026-12-17)
+
+**Problem.** `DynamicInitialMargin` fits, date by date, the drift μ(t, V) and the variance σ²(t, V) of the move over the MPoR by least squares on the cube, then reads E[IM(t)] = (1/N) Σ D_p IM(V_p) on the same paths. Its error was the dispersion of D IM over the paths, conditional on the fitted coefficients. But IM(V) is a smooth function of the value, so that dispersion is small, while the coefficients' noise shifts the whole profile of a seed: seed-spread ratio (standard deviation between 24 seeds of 2 000 paths over the mean reported error, the book of `XvaReport.TheSharesOfEachTradeAndTheProfilesCarryTheirErrorBetweenSeeds`) 45.7 at ten days, 11.5 at 6 months, 15.7 at 2y, 2.1 at 5y and 8y. Anchored on today's amount (`im_today`, the API's `regression_on_simm`) it is worse, 23 to 59: the anchor's factor im_today / today_ is an estimate on the paths too.
+
+**Two candidates, measured** (same 24 seeds; "cv" is the relative spread of the reported error itself between seeds):
+
+| method | ratio 2y / 5y / 8y / MVA | cv of the error | cost |
+|---|---|---|---|
+| refit per batch of paths (20 batches), batch means (Glasserman 2003 §4.5.1, the batching he gives for estimators linked through a common sample statistic) | 0.90 / 0.70 / 1.16 / 1.05 | 15–20 % (19 degrees of freedom) | 20 more fits of N/20 paths, 0.06 s per report at 2 000 paths |
+| delta method: each path's influence on the estimate through the fitted coefficients (Glasserman 2003 §4.1.4 eq. 4.26; the sandwich covariance of the least-squares coefficients, White 1980, Tsay 2010 eq. 2.49) | 0.86 / 0.69 / 1.15 / 1.03 | 2–3 % | one more pass over the fit's paths: the fit 0.90 → 1.06 s at 20 000 paths and 66 dates (+17 %) |
+
+Both cover; the delta method is kept: its error uses all the paths instead of 20 batch means, so it is six times steadier from one run to the next, and the estimator itself is untouched. **E[IM], the margin on every path and the MVA are byte-identical** (dumped at %.17g against the base, with and without the anchor and the cash flows); only the errors move.
+
+**The influence.** Per date, with φ the basis of the bucket's polynomial (the standardised powers of the value), e = move − μ̂(V), S = Σ φφ', E = Σ e φφ':
+
+  influence_p = g_β' S⁻¹ φ_p e_p + g_γ' S⁻¹ [φ_p (e_p² − σ̂²_p) − 2 E S⁻¹ φ_p e_p] + g_a (e_p² − a) − log-anchor term,
+
+g_β = Σ D sign(μ̂) φ, g_γ = Σ_{σ̂² > 0} D z φ / (2σ̂), g_a = (1/N) Σ_{σ̂² ≤ 0} D z / (2√a) (the dates' average where the fitted variance is not positive); the third term of g_γ's bracket is how the variance's normal equations move with the drift's coefficients. today_ = z √(mean m₀² · MPoR / t₀) gives each path ½ (m₀² − mean) / mean on log today_: anchored, the regression dates move with −log today_ and the dates still on today's margin not at all; unanchored, those dates are today_ itself. Rank-deficient bases (a value that no longer varies) are solved on the span the pivoted QR kept (complete orthogonal decomposition, threshold 1e-10). The influences sum to zero by the normal equations (`InitialMargin.EvaluatedOnItsOwnPathsTheMarginIsUnchangedAndTheInfluenceHasNoMean`).
+
+**Where it is used.** `DynamicInitialMargin::margin(paths, MarginPaths::Fitted)` on the fitting cube (`xva_report`: the netting set's margin and each subset's): the error is the dispersion of D IM + influence path by path, and `InitialMargin::influence` carries it to the MVA's error (`running_cost_errors` sums D IM + influence over the dates). `margin(paths)` on paths apart from the fit (a backtest, the engine's pilot from `fit_initial_margin`): the fit's variance, Var(influence) / N_fit, is added; `fit_variance(weights)` gives it for a sum over the dates, which `simulate_netting_set` adds to E[D IM]'s error and to the margin sum's on the CPU and on the card alike (the kernel is unchanged: the fit's noise is a property of the pilot, computed on the host). Anchored and with the flows, on the fitting paths and apart: `InitialMargin.TheErrorOfTheProfileHoldsTheRegressionsNoiseBetweenSeeds`.
+
+**Not covered.** The trades' stand-alone and incremental CVA under initial margin keep an error conditional on each subset's margin model (the margin enters through the collateral, not linearly; measured 0.73 to 0.96, inside the band). The bucket edges are taken as fixed (their noise is of a lower order for one bucket, the default). Anfuso et al. (2017) and Caspers et al. (2017) are cited through Gregory (2020 §15.5.4) but are not in the knowledge base.
+
+### § #281 G8 — wrong-way risk in the netting set's reduction, on the card (2026-12-17)
+
+**Problem.** Under wrong-way risk (`XvaInputs::wrong_way_b`, lot X6: the counterparty's hazard λ = exp(a(t) + b V(t)), Hull & White 2012; the intensity approach of Gregory, *The xVA Challenge*, §17.6.3, `gregory-2020-xva-challenge`) the CVA and DVA needed the cube on the host: `wrong_way_survival()` solves a(t) date by date so that the survival averaged over all the paths is the market's, a coupling between paths that a per-path reduction cannot do in one pass, and `xva_report()` repeats the solve for each of the 2K subsets of the trades' shares. 50 000 paths, the ten-trade book of `qm_gpu_exposure_bench` under its CSA (198 dates), b = 1e-6 (the API's "wrong-way" scenario): cube from one V100 + `xva_report` on 16 threads 25.9–32.3 s, of which the report 25.2–31.5 s.
+
+**Design.** `NettingSetRequest::wrong_way` (`NettingSetWrongWay`: b, the counterparty curve, the weights α_r = −LGD_C S_I(t_{r−1}) and β_r = −LGD_I (S_I(t_{r−1}) − S_I(t_r))) adds two per-path sums, Σ_r α_r D max(V, 0)(q_{r−1} − q_r) and Σ_r β_r D min(V, 0) q_{r−1}, q_r the path's survival at reporting date r: the report's CVA and DVA under wrong-way risk with their errors. With `contributions` each subset's hazard is driven by its own value with its own a(t), and the trades' rows are read off these sums (no Euler share: the hazard depends on the whole set, as in the report; C4).
+
+- *CPU (the oracle)*: the cube, `wrong_way_survival()` itself, the sums. Held to `xva_report` at 1e-9, errors included, with and without a CSA, b = 2e-6, −1e-6, 0, and under a dynamic initial margin (`ExposureProgram.TheWrongWayRiskOfTheNettingSetIsThatOfTheReport`, `…UnderInitialMarginAreTheReports`); a(t) equal to the bit.
+- *Card*: a first launch writes b V of every path, subset and grid date to the device (S × n × paths doubles, S = 1 + 2K; refused with `GpuUnavailable`, so `Auto` falls back to the CPU with a note, beyond half the free memory); the largest exponent of each (subset, date) is a max reduction (exact in any order); then, date by date, one pass steps every path's survival over the date before and sums Σ q exp(−k t) at the bracket's ends and Σ q t (a start: every path at the mean tilt, below the root by Jensen), and Newton's method on c = a + top runs inside the CPU's bracket [−80, 80], each evaluation tightening it and a step that leaves it replaced by bisection. Partials per logical block by a fixed shared-memory tree, folded on the host in block order: the same bits on one card or two. 198 dates took 981 Newton passes (5 per date, against about 50 bisection passes on the CPU). The netting set's launch then steps each path's survival with the solved exp(c_i) Δt_i and top_i, from values summed as the calibration summed them (products and differences kept apart from FMA). The failures the CPU refuses (a rising survival curve, a b that would put the period's default probability on a handful of paths) are refused with its words.
+- *The CPU's own sum.* Measured against the card at 50 000 paths, the report's plain running sum in `wrong_way_survival()` moved a(t) enough to move the CVA by 5.1e-13 and a trade's share by 1.2e-12 of the CVA (over the price tolerance); the card's pairwise sums were the more exact. The sum is now compensated (Neumaier): gaps 3.7e-15 and 2.8e-14. `xva_report`'s wrong-way figures move by that much (below any displayed digit); a(t) CPU vs card 3e-13 to 4.6e-12 relative (was up to 4.1e-11).
+
+**Measured** (`qm_gpu_exposure_bench`, 2026-12-17, both V100s shared with other jobs at 100 % utilisation for most runs, so the card's times vary with them): with contributions and running costs under b = 1e-6, host route 25.9–32.3 s; card 0.23 s on one V100 and 0.16 s on two in the least loaded run, 2.4–3.2 s while other processes held both cards (each of the ~1 200 small synchronous passes then waits for a time slice). Without wrong-way risk every figure of the bench is the same bits as before the change (CVA −67657.670852358322 on the card), and the times are within the run-to-run noise of the shared cards. CPU vs card on the same paths (`GpuExposureTest.TheWrongWayRiskOnTheDeviceIsTheCpus`, five cases with and without a CSA, b = 0 to 4e-6): CVA within 5e-15 relative, the trades' shares within the price tolerance, the same bits on one launch or several, one card or two, run after run; under a dynamic initial margin too. compute-sanitizer memcheck and racecheck clean.
+
+
+**One host round trip a date (#753, 2026-12-17).** The search's steps moved to card 0: `wrong_way_fold_kernel` folds each pass's partials in the host's block order, card by card, and takes the step (bracket check and start after the first pass, Newton kept in the bracket after the others); a date's Newton passes are queued in rounds of eight that do nothing once every subset is solved, and the host reads the search's state once a round. The bench's 198 dates take 198 host reads (counted), against ~1 200 synchronous passes before. The second card's partials and card 0's parameters go through mapped pinned host memory by DMA queued on each card's stream: the two V100s have no peer access (`nvidia-smi topo`: SYS, peer-to-peer not supported), and a first version with `cudaMemcpyPeerAsync`, which the driver stages through a host buffer, took 0.245 s on two cards. Same bits on one card or two and run after run; a(t) against the CPU unchanged (3.1e-13 to 4.6e-12 relative). Quiet cards: 0.229-0.235 s on one V100 (0.233 before), 0.201-0.204 s on two (0.164 before: the cards' event chain per pass costs more than the host fold of two partial arrays did when nothing else runs). The shared-card case, which this change is for, was not measured (loading the production cards on purpose was declined); memcheck clean.
+**Since done.** The API's route goes through it (step 7, below).
+
+### § #154 C4 — the calibration's noise and the Euler allocation under wrong-way risk (2026-12-19)
+
+*Since #896 the constraint is mean_p D_i (q_i − ρ_i q_{i−1}) = 0, ρ_i = S(t_i) / S(t_{i−1}), and the multipliers follow (last section); the formulas below are those of the plain mean.*
+
+**Problem.** a(t) is solved on the paths the CVA is averaged on (mean_p q_i(p) = S(t_i), date after date), but the error was the dispersion of the path losses with a(t) taken as known. Measured over 24 seeds at 2 000 paths on a payer and a receiver swap, b = ±0.1, with and without a CSA, 28 figures (CVA, DVA, each trade's stand-alone, incremental and marginal CVA): dispersion over reported error from 0.35 to 1.97, 10 figures outside the band [0.56, 1.44] (three sampling standard deviations of a dispersion over 24 seeds). For b < 0 without a CSA the displayed error was half the real one; under a CSA nearly three times too large, the calibration cancelling noise that moves with the level of the survival.
+
+**The influence.** The delta method (Glasserman 2003 §4.1.4 eq. 4.26), as for P1. With L_p the path's loss, d_i = ∂L_p/∂q_i, h_i = λ_i Δt_i and y_i the multiplier of the constraint at date i, path p's share is L_p − Σ_i y_i (q_i(p) − S(t_i)), and stationarity in every a_i gives, backward from w_{n+1} = 0,
+
+  y_i = Σ_p (d_i q_i + w_{i+1}) h_i / Σ_p q_i h_i,  w_i = (d_i − y_i) q_i + w_{i+1}.
+
+One pass over the matrix per figure (`hazard_calibration_influence()`). y_i is also ∂CVA/∂S(t_i) through a(t): a bump of the counterparty's curve with a(t) solved again moves the mean by Σ y_i ΔS(t_i), to 1e-6 (`WrongWayRisk.TheCalibrationsMultipliersAreTheDerivativesToTheMarketSurvival`). The shares have no mean (the calibration holds on the sample), so **no value moves**: of the 1.9 million figures dumped at %.17g against the base only the wrong-way errors differ, and the marginal CVA that was NaN. After: 0.68 to 1.26, every figure inside the band (`WrongWayRiskLong.TheErrorsHoldTheCalibrationsNoiseBetweenSeeds`; the CI runs the two worst cases at 500 paths).
+
+**The allocation.** Gregory §15.2.2: the marginal exposure is the derivative with respect to the trade's weight, and the shares add up. Under wrong-way risk without a CSA, trade j's is −LGD Σ_i E[D v_j 1{V > 0} S_I(t_{i−1}) (q_{i−1} − q_i)], the default probability of each scenario that of the whole set and held while the weight moves. It adds up to the CVA exactly and tends to the independent share as b → 0 (`WrongWayRisk.TheMarginalCvasAddUpToTheCva`). Moving the hazard with the weight too would not add up: b is per unit of currency, so the CVA is homogeneous of degree one in the trades and 1/b together, and those derivatives sum to CVA + b ∂CVA/∂b. Still none under a CSA (§15.2.2, note 5).
+
+**The reduction (#781).** `simulate_netting_set` gives the same figures, CPU and card: `NettingSetWrongWay::hazard_noise_in_errors` (true by default) adds the calibration's noise to the errors of the wrong-way CVA, DVA and each subset's rows, and without a CSA each trade's Euler share comes with its own noise (`ExposureProgram.TheWrongWayRiskOfTheNettingSetIsThatOfTheReport`, both settings). On the card the survivals are rebuilt from the exponents the calibration kept, the backward pass runs date by date over every card's paths, and each date's multipliers are one fold on card 0 in fixed card and block order, mirrored to the others without a host synchronisation: the same bits on one card or two, within 1e-15 relative of the CPU (`GpuExposureTest.TheWrongWayRiskOnTheDeviceIsTheCpus`). The memory it adds is (m + 3) values per noisy sum and path, refused (`GpuUnavailable`) past half of what is free.
+
+**Not covered.** At the time, the API's route: since done (#281 step 7).
+
+### § #281 step 6 — the regulatory capital and the KVA in the reduction, on the card (2026-12-21)
+
+**Problem.** The KVA (Gregory, *The xVA Challenge*, §19, `gregory-2020-xva-challenge`: the cost of holding E[K(t)] over the life of the trades) needs the EAD of every path at every date: `projected_capital()` reads the cube of V - C, then once more per batch of paths for the error. Every `/xva` request asks for it, so none could leave the cube.
+
+**Design.** `NettingSetRequest::capital` (`NettingSetCapital`: the `CapitalInputs`, whether each option's delta follows the path, the weights k_r of Σ_r k_r E[D K](t_r)).
+
+- *SA-CCR.* EAD = α (RC + multiplier × AddOn) (CRE52.1). The add-on of the linear trades and of the options read at today's moneyness is the same on every path: `sa_ccr_path_table()` computes it once per reporting date on the host (`CapitalPathTable`). What moves with the path is V - C and the supervisory delta of a European option at its own moneyness (#154 B5), P = K + side × V / A up to the expiry (`program_underlying_price()`), and, after it, whether the swap it exercised into is there. `capital_path_ead()` puts them together and is written once for host and device (`risk/capital_path.hpp`, `risk/regulatory/sa_ccr_path.hpp`), `projected_capital()` included. The kernel writes D EAD per date and the path's weighted sum; the initial margin of the path (`margin_model`) counts as NICA.
+- *Internal models method.* The EAD is 1.4 × Effective EPE (CRE53), a function of the expected exposures the launch reduces anyway: no kernel work.
+- *Errors.* By batch means over the batches `xva_report()` uses (`error_batches()`, consecutive paths). `batch_sum_kernel` sums each batch cut at the logical blocks, a fixed tree per piece, folded in path order: the same bits for any launch size and one card or two. The same sums give the EPE and the Effective EPE their errors, which the reduction left at zero before.
+
+**Oracle.** `CapitalReduction.*`: the path table against `projected_capital()` at 1e-12, then `simulate_netting_set` against `xva_report` at 1e-9, open, under a CSA and under a dynamic initial margin, by both methods, errors included. `GpuExposureTest.TheCapitalOfEveryPathIsTheCpus`: card against CPU at the price tolerance, the same bits over several launches and on one card or two, every other figure of the launch unchanged to the bit. compute-sanitizer: memcheck clean on that test; racecheck, which takes too long on it, clean on a one-swap request of the API under a CSA with wrong-way risk (step 7), which runs the same kernels.
+
+**Measured** (`qm_gpu_exposure_bench`, both cards idle, ten trades of which two swaptions, CSA, 198 dates, 50 000 paths, contributions and running costs in the same launch):
+
+| | time |
+|---|---|
+| cube from one V100, then `xva_report` on 16 threads | 14.13 s (report 13.12 s) |
+| reduced on one V100, without / with the capital | 0.102 s / 0.105 s |
+| reduced on two V100, without / with the capital | 0.072 s / 0.077 s |
+
+The KVA differs from the report's by 1.6e-15 relative, its error by 1.3e-11 (a difference of batch means). The CVA of the bench keeps its bits.
+
+### § #281 step 7 — the API's requests on the card (2026-12-21)
+
+**Route.** `xva_netting_set` (`bindings/python/bind_xva.cpp`) asks `reduced_xva_report()` (`engines/xva/netting_set_report.hpp`) first, for the netting set, for the same paths without the CSA (on the collateralised grid, the lagged dates kept) and for the historical scenarios. It is one route for the whole request: if any of the three cannot be reduced, everything is read off the cube as before. The response says which with `evaluation` (`reduction` or `cube`) and `evaluation_reason`, shown on the page next to the device's reason.
+
+| goes through the reduction | stays on the cube, and what the reason says |
+|---|---|
+| swaps, European and (since step 5) Bermudan swaptions and fixed cash flows in one currency; with or without a CSA, either treatment of the margin period's flows; wrong-way risk; SA-CCR or the internal models method; the historical profiles | initial margin (by regression or SIMM); a scripted trade; a second currency or a share; the CPU requested; no card, or not enough of its memory |
+
+*Initial margin* is not a matter of memory: the report fits the margin on its own paths, and once more for each of the 2K subsets of the trades' shares. The reduction takes a model fitted on a pilot, another estimate of the same margin: the bench's CVA moves from -10 133.54 to -10 151.60, less than one standard error (25.5) but far beyond the tolerance of this step.
+
+**What the reduction was missing.** The unilateral CVA with its error (`unilateral_weights`: one more sum over the positive parts), the trades' values today, the rule of thumb (`cva_rule_of_thumb()`, shared with the report), and a way to ask for the card or nothing (`device_only`): the CPU's own reduction would draw a cube per report where the old route draws one.
+
+**Oracle.** Every field of `XvaReport` is compared, errors, PFE, quantiles and contributions included, at 1e-9 (`expect_same_report()`): `NettingSetReport.TheReportOfTheReductionIsTheReportOfTheCube` on the CPU and `GpuExposureTest.TheReportReducedOnTheDeviceIsTheReportOfTheCpusCube` (card against the CPU's cube, then two cards against one with a tolerance of zero), seven cases. `test_the_figures_reduced_on_the_card_are_those_of_the_cube` compares every number of the JSON response between `device: "cpu"` and `auto`, and two runs of `auto` to the bit. The replay's tolerance is 1e-12 relative on its six figures, which the two routes meet.
+
+**Measured** (the library call of the API, ten trades of which two swaptions, SA-CCR, historical scenarios, both cards idle, best of six; before: the cube's route in one run of the previously installed module, same CVA and KVA to the ten digits printed):
+
+| | 10 000 paths | 50 000 paths |
+|---|---|---|
+| no CSA | 2.85 → 0.11 s | 15.2 → 0.37 s |
+| CSA | 9.07 → 0.26 s | 47.0 → 0.74 s |
+| CSA and wrong-way risk | 25.3 → 0.48 s | 120.6 → 1.09 s |
+
+### § #281 step 5 — the Bermudans on the card (2026-12-21)
+
+**What the kernel evaluates.** A Bermudan is a regression of its value while it is held and, on each exercise date, the swap it enters into. `HullWhiteBermudanValue::compile()` now writes both in the flat program: the swaps as trades of `ExposureProgram::entered`, the fitted buckets as the plain arrays the initial margin already used on the card (`utils/bucketed_table.hpp`, one evaluation for the host, the kernel, the margin and the Bermudan). `program_exercised()` reads Longstaff and Schwartz's rule once a path and returns the exercise date, not a yes or no; the kernels do not know what a Bermudan is. Physical and cash settlement, both measures, every reduction of steps 1 to 7.
+
+**What stays on the host.** The pilot and its fit: they give the same regressions whichever device runs the paths, so the device moves no figure. A fit is kept as long as the grid, the pilot's paths, its seed, its dispersion and the measure are the same: the netting set with and without its CSA is fitted once.
+
+**What stays on the cube.** A scripted trade: its regressors are the script's variables, which only a replay of the script on each path gives. The reason says so. The adjoint (`xva_risks`) refuses a trade valued by regression, as before: it differentiates closed forms.
+
+**Oracle.** `ExposureProgram.ABermudanFittedOnItsPilotGivesItsOwnValuesAndCashFlows` (the program against the trade), `AnEngineUsedAgainGivesTheFiguresOfAFreshOne` (the fit kept, to the bit) and `GpuExposureTest.TheBermudansOnTheDeviceAreTheCpus`: values and flows of the cube at 1e-12, then the whole `XvaReport` at 1e-9 on five cases, two cards against one with a tolerance of zero.
+
+**Measured** (step 7's ten trades and a Bermudan 1y into 9y; the library call of the API, two cards, best of three, a load of about 15 on the server; before: one run of the previously installed module, same CVA and KVA to the twelve digits printed):
+
+| | 10 000 paths | 50 000 paths |
+|---|---|---|
+| no CSA | 4.33 → 1.48 s | 25.1 → 8.2 s |
+| CSA | 10.9 → 2.96 s | 61.8 → 16.0 s |
+| CSA and wrong-way risk | 23.2 → 3.21 s | not timed before → 17.0 s |
+
+What is left is the pilot, four paths for each path of the run (200 000 at 50 000) and fitted twice, under the pricing measure and under the historical one: moving it to the card is the rest of G4.
+
+### § #281 step 4, end — SIMM per path on the card (2026-12-21)
+
+**What the kernel computes.** `simm_kernel` reads the states the cube's launch has just left on the device and gives the SIMM of the trades taken together, per path and date: `program_simm()` (`engines/xva/simm_program.hpp`) sends each bond of a trade to its own maturity, which the program's sources already held, and an option's vega to the normal volatility its price implies. The SIMM formulas (`risk/simm_math.hpp`) and the Bachelier inversion (`utils/bachelier.hpp`) are written once, called by the CPU and the kernel; the parameters go to the device as one plain struct built from the data file. It is a kernel of its own, so a cube without SIMM is what it was, to the bit.
+
+**Tolerance.** SIMM is made of risks, and is held to the risks' tolerance (1e-10 of the largest). Swaps alone agree to 1.6e-15. With swaptions the worst gap is 2e-12: the volatility is implied by a time value, the price less the intrinsic value, and 1 + d² multiplies the rounding of a price which is a sum of bonds of the size of the notional.
+
+**Oracle.** `ExposureProgram.TheSimmOfTheProgramIsThatOfTheTradesSensitivities` (against each trade's `sensitivities()`), `GpuExposureTest.TheSimmOfEveryPathOnTheDeviceIsTheCpus` (the CPU's SIMM, one launch or several and one card or two to the bit, then the whole report under that margin at 1e-9), `test_the_simm_of_every_path_on_the_card_is_the_cpus` (the API's figures).
+
+**Measured** (`qm_gpu_exposure_bench`, 10 trades, 198 dates, 50 000 paths, a load of about 30 on the server): the simulation with SIMM 2.87 s on 16 threads, 0.51 s on one V100, 0.41 s on two, of which SIMM itself 1.69, 0.07 and 0.05 s.
+
+**What it does not change.** The API's response time under SIMM. Ten trades under a CSA at 10 000 paths, three pairs of runs under the same load: 8.5 to 11.3 s with the CPU's cube, 8.2 to 10.8 s with the card's, which is the noise. Almost all of it is `xva_report()` on the host, which fits a regression margin for each of the 2K subsets of the trades' shares (B4). Reading that report off the card needs each subset's margin there: what is left of the initial margin in the API's route.
+
+### § #824 — The margin posted is not the margin received (2026-12-22)
+
+**The defect.** SIMM was computed once per path, from the bank's sensitivities, and used for the margin the bank collects and for the one it posts. ISDA's *SIMM Governance Framework* states the rule: each party applies the methodology "to the calculation of the SIMM margin they collect from the other", and symmetry means the same approach, not "that the same margin amount be collected". The margin we post is the SIMM of the counterparty's sensitivities, which are ours with the sign changed.
+
+**What differs.** Delta (§7) and vega (§10) are square roots of quadratic forms and concentration factors in |Σ s|: even in the sensitivities. Curvature (§11) is not: θ = min(Σ CVR / Σ|CVR|, 0) and max(Σ CVR + λK, 0) both read the sign of Σ CVR. The holder of an option gains more than it loses in a large move; what the holder collects must cover that gain, and its curvature is charged; what the writer collects covers the holder's loss, which the premium bounds, and its curvature is zero. `simm::two_sided_margin_of` computes both from one set of sums: the second side costs one more λ, not one more SIMM.
+
+**Independent check** (a separate Python calculation: Bachelier prices on the bootstrapped curve, every sensitivity by bump and full repricing, 10 million, 1y into 10y at the money, quotes of 30 September 2026):
+
+| Book | Received, engine | Received, bumps | Posted, engine | Posted, bumps | 99 % gain in 10 days | 99 % loss |
+|---|---|---|---|---|---|---|
+| 10y payer swap | 487,708 | 487,708 | 487,708 | 487,708 | 379,000 | 396,000 |
+| bought swaption | 359,854 | 358,777 | 287,910 | 286,833 | 204,000 | 145,000 |
+| sold swaption | 287,910 | 286,833 | 359,854 | 358,777 | 145,000 | 200,000 |
+
+The gap of 0.3 % is the delta: Hull-White's distribution is not exactly normal. The last two columns reprice the trade after a ten-day normal move of rates, volatility unchanged: they show which side needs the larger margin, not its level (SIMM's weights come from a period of stress).
+
+**Who reads which side.** Gregory's signs, as everywhere in this document.
+
+| Figure | Side | Why |
+|---|---|---|
+| EE, EPE, PFE, Effective EPE, historical PFE | received | our loss if the counterparty defaults is what its margin does not cover |
+| CVA, bilateral, unilateral, under wrong-way risk; stand-alone and incremental CVA of the trades | received | same |
+| SA-CCR EAD (NICA), EAD of the internal model, KVA | received | the capital is on our exposure; the margin we post is segregated and adds nothing |
+| ENE, DVA, also under wrong-way risk | posted | the counterparty's loss is what our margin does not cover |
+| MVA and its error | posted | it is the bank that funds what it posts |
+| FCA, FBA, ColVA | neither | initial margin is segregated: it funds nothing and earns nothing here |
+| Hazard rate of wrong-way risk | neither | it reads the value before margin |
+| Sensitivities by AAD (`xva_risks`, `cross_currency_xva_risks`) | neither | they refuse initial margin, as before |
+
+**The regression margin** (§14.9) is |μ| + zσ, a bound on both sides of the move: one amount, unchanged. When it is anchored on today's SIMM (`RegressionOnSimm`, the historical profile, the trades' shares) it now has two anchors, `DimSettings::im_today` and `im_today_posted`. A margin of today entered by hand (`initial_margin_today`) is one figure and still anchors both sides. Two currencies use the regression alone.
+
+**Results** (quotes of 30 September 2026, 5,000 paths, zero thresholds, ten-day margin period of risk, 50 bp of funding spread, BBB counterparty, A own rating; before § #825, which moves the books with options):
+
+| Book | IM received | IM posted | CVA | DVA | FVA | MVA | KVA | Total |
+|---|---|---|---|---|---|---|---|---|
+| 10y payer swap (the page's default book) | 487,708 | 487,708 | −3.28 | 2.30 | −23 | −9,596 | −2,674 | −12,295 |
+| bought swaption | 359,854 | 359,854 → 287,910 | −1.86 | 1.03 | −25 | −5,858 → −5,511 | −1,664 | −7,548 → −7,201 |
+| sold swaption | 287,910 | 287,910 → 359,854 | −1.48 | 2.05 → 1.29 | 25 | −5,511 → −5,858 | −1,728 | −7,213 → −7,561 |
+| balanced book | 146,537 | 146,537 → 122,723 | −0.91 | 0.48 → 0.49 | −19 | −3,752 → −3,519 | −883 | −4,655 → −4,422 |
+
+Swaps alone, and the books under the regression margin, do not move by a bit; nor do CVA, KVA, EPE and PFE anywhere. The MVA of a sold swaption was 6 % too small in size, that of a bought one 6 % too large: each took the other's, which is the symmetry one expects. Only the option's first year differs, since after the exercise both sides hold a swap. DVA under initial margin is a few units, so its large relative move on a sold option (2.05 → 1.29) carries no money.
+
+**Tests.** The margin posted on a book is the margin received on the opposite book: on one set of sensitivities, to the bit (`tests/testSimm.cpp`), on every path (`SimmPaths.TheMarginPostedOnABookIsTheMarginReceivedOnTheOppositeBook`) and through the report, whose DVA is then the counterparty's CVA (`XvaReport.TheMarginPostedIsWhatTheCounterpartysReportReceives`); swaps alone give one amount; a bought option receives at least what it posts; each figure reads its own side (`EachFigureReadsItsOwnSideOfTheMargin`); CPU against GPU, cube and netting-set kernels. Each place of the fix was removed in turn, ten in all (posted taken for received in the report, in the CPU engine and in the kernel; MVA, DVA or capital on the wrong side; one anchor for both), and at least one test failed each time.
+
+**Cost.** Below what this server can measure, with other work running on it. `qm.xva_netting_set` on one thread, 1,000 paths, best CPU time of five interleaved rounds, before and after: swap 233 and 229 ms, bought swaption 604 and 472 ms, balanced book 1,691 and 1,293 ms; the gaps between rounds of the same build are larger than those. SIMM alone (`qm_gpu_exposure_bench`, 10 trades, 198 dates, 20,000 paths, time with SIMM less time without, one round, the second being disturbed): 0.93 s before and 0.85 s after on 16 threads, 0.07 and 0.09 s on one V100, 0.03 and 0.04 s on two. Memory: one more matrix of doubles, paths × dates, on the host and per launch on the card.
+
+**Records already in the audit trail.** An `xva.valuation` record holds CVA, DVA, EPE and peak PFE. For a netting set with options under SIMM, they may differ from what the engine gives now: the DVA was computed under the wrong margin (#824), and § #825 changes the curvature of the side it charges (all four figures of a book that buys options, the DVA alone of one that sells them). The engine has no switch to bring either defect back. The replay gives both figures of those that moved and says why in `limits`; its outcome is `drifted_code` if the market inputs are the same, `drifted_inputs` if they changed too, as that is read first. New records under initial margin carry the scheme "exact, two-sided margin at standard expiries", which tells them apart. To reproduce an old figure exactly, run the commit the record names.
+
+### § #825 — The curvature is scaled at the standard expiries (2026-12-27)
+
+**The defect.** SIMM's curvature multiplies a vega by SF(t) = ½ min(1, 14 days / t). The engine took t at the option's own expiry, then shared the product between the two standard expiries around it. The text defines the vega risk at the standard expiries, so a CRIF row carries only those: the vega must be shared first, and each share scaled at the expiry it sits on. SF is convex beyond 14 days, so the first order gives the smaller curvature: −22 % at 45 days, −12 % at 9 months, −6 % at 4 years, nothing at a standard expiry (WP 38, B13).
+
+**The fix.** `simm::add_vega` shares the vega and scales each share with `MarginTable::vertex_scale`, computed once per version. CPU and card read the same function. The delta and the vega margin do not move.
+
+**What changes** (quotes of 30 September 2026, 5,000 paths, the setting of § #824's table; "before" is the engine with neither #824 nor #825):
+
+| Book | MVA, before | with #824 | with both | KVA, before | with both | Unilateral CVA, before | with both |
+|---|---|---|---|---|---|---|---|
+| bought swaption (1y into 10y, 10 million) | −5,858 | −5,511 | −5,511 | −1,664 | −1,654 | −1.99 | −1.97 |
+| sold swaption | −5,511 | −5,858 | −5,896 | −1,728 | −1,728 | −1.54 | −1.54 |
+| balanced book | −3,752 | −3,519 | −3,519 | −883 | −881 | −0.99 | −0.98 |
+
+The margin of today is the one of § #824's table: the option expires in one year, a standard expiry. The curvature moves on the later dates of the profile, as the expiry falls between two of them, and only for the side the curvature charges: received on a bought option (CVA, KVA), posted on a sold one (MVA). Swaps have no curvature and do not move.
+
+**Memory.** The second margin (#824) is one more matrix under the engine's limit of 4 GiB. By calculation, not measured: at 50,000 paths and 400 dates, a netting set under SIMM may hold 11 trades instead of 12 when their cash flows are kept (23 instead of 24 otherwise).
+
+**Tests.** `SimmPortfolio.AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`: random books of options at any expiry, given to the engine and as CRIF rows to `simm_portfolio`, agree on both sides and under both versions; at 45 days the curvature is the one worked out by hand. `Simm.TheFiguresOfABookUnderTheFirstVersion` holds the figure of a separate Python calculation. Both were seen to fail with the former order.
+
+### § #896 — The hazard of wrong-way risk reprices the CDS (2026-12-27)
+
+**The defect.** a(t) was solved so that the plain mean of the paths' survival was S(t). The paths are drawn under the measure of the last date, where the mean of a survival prices nothing: with b > 0 on a payer swap the paths that default are those of high rates, whose discount weights are not the average ones. §14.9 recorded the gap as second order. It is not: the CDS the site reads the counterparty's hazard from came back off its quote (first table).
+
+**The condition now.** With D_i the path's discount weight at t_i, a_i solves
+
+  mean_p D_i q_i / mean_p D_i q_{i−1} = S(t_i) / S(t_{i−1}).
+
+The protection of the period (t_{i−1}, t_i] settled at t_i is worth E[D_i (q_{i−1} − q_i)] and its premium E[D_i q_i]: the ratio fixes the spread of the period's CDS. A CDS over several periods has the mean of these spreads weighted by the risky annuity, so with the flat hazard the site reads from a rating's spread it is repriced (to 1e-6, the steps of the grid being unequal); with a term structure of hazards, to within the weights. The condition holds only ratios of discounted means, so it does not depend on the measure of the simulation. No request measured lost its solution: AAA and BBB counterparties, b = ±10 and ±30, with and without a CSA, 1,000 and 20,000 paths.
+
+**The alternative, not taken.** The ticket proposed the risky bond, mean_p D_i q_i = S(t_i) mean_p D_i, which §14.9 had set aside. Measured on this engine:
+
+- it still misses the CDS: the survivors of b > 0 are the paths of low rates, their bond decays more slowly than P S, and the hazard is raised to make up for it;
+- it has no solution on some requests of the page, whose grid has dates a day apart: 1,000 paths, balanced book, ten-day CSA, AAA counterparty, at b = ±10, the page's own scenario; at b = ±30, also for BBB. It is noise: on so few paths the covariance of the survival with the discounting moves from one day to the next by more than the default probability of the day. At 20,000 paths every request measured has a solution.
+
+A bond with recovery holds both legs, so no single rule reprices every credit instrument once default and rates depend on each other. The CDS is the one the site's hazard is read from.
+
+Spread of a CDS on the scenarios, quote at b = 0 of 120.2 bp, lgd 60 %, flat hazard of 2 %, book of `testWrongWayRisk.cpp` (10,000 paths), five and ten years:
+
+| b | Plain mean, before | Risky bond | CDS of each period, now |
+|---|---|---|---|
+| −0.2 | 105.1 / 108.3 | 115.8 / 109.4 | 120.2 / 120.2 |
+| +0.1 | 128.4 / 127.0 | 122.2 / 126.0 | 120.2 / 120.2 |
+| +0.2 | 135.0 / 132.3 | 123.9 / 130.2 | 120.2 / 120.2 |
+
+**What moves** (market of 24 December 2026, 50,000 paths, BBB counterparty, b quoted for 10 million; b = 0 does not move):
+
+| Book | b | CVA before | Risky bond | CVA now | Change |
+|---|---|---|---|---|---|
+| 10-year payer swap | −10 | −7,736 | −7,762 | −8,431 | +9.0 % |
+| 10-year payer swap | 10 | −73,362 | −71,237 | −67,719 | −7.7 % |
+| 10-year payer swap | 20 | −109,931 | −105,277 | −97,807 | −11.0 % |
+| 10-year payer swap, ten-day CSA | −10 | −3,261 | −3,397 | −3,567 | +9.4 % |
+| 10-year payer swap, ten-day CSA | 10 | −3,689 | −3,535 | −3,405 | −7.7 % |
+| 10-year payer swap, ten-day CSA | 20 | −3,981 | −3,700 | −3,485 | −12.5 % |
+| balanced book | −10 | −12,680 | −12,807 | −13,015 | +2.6 % |
+| balanced book | 10 | −33,374 | −32,871 | −32,084 | −3.9 % |
+| balanced book | 20 | −50,776 | −49,164 | −46,795 | −7.8 % |
+| balanced book, ten-day CSA | −10 | −1,005 | −1,017 | −1,034 | +2.9 % |
+| balanced book, ten-day CSA | 10 | −1,338 | −1,311 | −1,285 | −4.0 % |
+| balanced book, ten-day CSA | 20 | −1,634 | −1,559 | −1,494 | −8.6 % |
+
+One standard error is 0.1 to 0.7 % of the CVA. The DVA moves by less than 2.5 %. The table of ratios in §14.9 was measured under the old condition.
+
+**The errors.** The constraint's share on path p is y_i D_i (q_i − ρ_i q_{i−1}), ρ_i = S(t_i) / S(t_{i−1}), in place of y_i (q_i − S(t_i)) (§ « #154 C4 »); the rest of the backward pass is unchanged. Held to the dispersion between seeds by the same test.
+
+**Card.** The calibration keeps each path's discount weight at every date (one more matrix of n × paths doubles, counted in the memory check), its passes sum D_i q in place of q, and the backward pass takes the new share. Same search, same bracket.
+
+**Tests.** `WrongWayRisk.TheCdsOfEveryPeriodIsRepricedWhateverB`, `TheQuotedCdsIsRepricedUnderWrongWayRisk` (both fail with the old rule and with the risky bond), `AHazardIsFoundOnShortPeriodsForAGoodName` (fails with the risky bond).
+
+**Records already in the audit trail.** An `xva.valuation` recorded under a wrong-way scenario holds the old CVA; its replay says so. A record without one is not concerned.

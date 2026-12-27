@@ -3,6 +3,7 @@
 #include <Eigen/Core>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -22,6 +23,7 @@
 #include "quantModeling/models/equity/slv_sim_model.hpp"
 
 #include "library_scripts.hpp"
+#include "../support/cpu_gpu_tolerance.hpp"
 
 // Lot G2 of blueprint/wp/19-gpu.md: the 42 library scripts priced on the GPU
 // give the CPU's price -- same units, same Philox draws, same reduction tree
@@ -47,6 +49,7 @@ namespace quantModeling
         void expect_gpu_equals_cpu(Dyn dyn, bool fuzzy, bool single_asset_only,
                                    mc::VarianceScheme scheme = mc::VarianceScheme::Euler)
         {
+            double worst = 0.0;
             for (const auto &s : library())
             {
                 ScriptSettings ss;
@@ -63,12 +66,18 @@ namespace quantModeling
                 ASSERT_EQ(gpu.device, "gpu") << s.name << ": " << gpu.diagnostics;
                 EXPECT_EQ(gpu.n_paths, cpu.n_paths) << s.name;
                 const double scale = std::max(1.0, std::abs(cpu.npv()));
-                EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << s.name << (fuzzy ? " fuzzy" : "");
+                // The CPU/GPU tolerance of the same draws (cpu_gpu_tolerance.hpp),
+                // not the file's older 1e-9 (#725; the gaps measured are printed).
+                EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv()))
+                    << s.name << (fuzzy ? " fuzzy" : "");
+                worst = std::max(worst, std::abs(gpu.npv() - cpu.npv()) / scale);
                 // A payoff that is the same on every path has no error on the
                 // CPU and the FMAs' rounding on the device (issue #361, lot
                 // 1): the floor is the prices' tolerance.
                 EXPECT_NEAR(gpu.std_error(), cpu.std_error(), 1e-7 * cpu.std_error() + 1e-12 * scale) << s.name;
             }
+            std::printf("model %d%s: worst |gpu - cpu| / max(1, |cpu|) = %.3g\n", static_cast<int>(dyn),
+                        fuzzy ? " fuzzy" : "", worst);
         }
     } // namespace
 
@@ -149,6 +158,7 @@ namespace quantModeling
             "2026-12-01\n    pays lastStepCall(100)\n2027-06-01\n    pays lastStepCall(110)\n",
             mid + "2027-06-01\n    pays lastStepCall(a) + 100 * lastStepDigital(1.05 * a) + lastStepPut(0.95 * a)\n",
         };
+        double worst = 0.0;
         for (const Dyn dyn : {Dyn::BlackScholes, Dyn::LocalVol, Dyn::Heston, Dyn::SLV})
             for (const std::string &source : scripts)
                 for (const auto scheme : {mc::VarianceScheme::Euler, mc::VarianceScheme::QE})
@@ -162,9 +172,11 @@ namespace quantModeling
                     const SimulationMCResult gpu = simulate_script(product, *gpu_model, settings(ComputeDevice::Gpu));
                     ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
                     const double scale = std::max(1.0, std::abs(cpu.npv()));
-                    EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << source;
+                    EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
+                    worst = std::max(worst, std::abs(gpu.npv() - cpu.npv()) / scale);
                     EXPECT_NEAR(gpu.std_error(), cpu.std_error(), 1e-7 * std::max(1e-12, cpu.std_error())) << source;
                 }
+        std::printf("last-step expectations: worst |gpu - cpu| / max(1, |cpu|) = %.3g\n", worst);
     }
 
     // WP 26 P2: the bridge survivals in the kernels compiled from the IR --
@@ -176,6 +188,7 @@ namespace quantModeling
             "2027-06-01\n    pays survivalAbove(80) * survivalBelow(140) * max(spot() - 100, 0)\n",
             "2026-12-01\n    a = survivalBelow(130)\n2027-06-01\n    pays a * survivalBelow(125) * max(spot() - 100, 0)\n",
         };
+        double worst = 0.0;
         for (const Dyn dyn : {Dyn::BlackScholes, Dyn::LocalVol})
             for (const std::string &source : scripts)
             {
@@ -187,9 +200,11 @@ namespace quantModeling
                 ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
                 EXPECT_GT(cpu.npv(), 0.0) << source;
                 const double scale = std::max(1.0, std::abs(cpu.npv()));
-                EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << source;
+                EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
+                worst = std::max(worst, std::abs(gpu.npv() - cpu.npv()) / scale);
                 EXPECT_NEAR(gpu.std_error(), cpu.std_error(), 1e-7 * std::max(1e-12, cpu.std_error())) << source;
             }
+        std::printf("bridge survivals: worst |gpu - cpu| / max(1, |cpu|) = %.3g\n", worst);
     }
 
     // #369 L4: the knock-outs in the kernels compiled from the IR -- the
@@ -211,6 +226,7 @@ namespace quantModeling
             "2026-09-01\n    s1 = spot()\n2026-12-01\n    knockOutAbove(1.15 * s1, 1100)\n"
             "2027-03-01\n    knockOutAbove(1.15 * s1)\n    knockOutBelow(0.7 * s1)\n2027-06-01\n    pays max(spot() - s1, 0)\n",
         };
+        double worst = 0.0;
         for (const Dyn dyn : {Dyn::BlackScholes, Dyn::LocalVol, Dyn::Heston, Dyn::SLV})
             for (const std::string &source : scripts)
                 for (const auto scheme : {mc::VarianceScheme::Euler, mc::VarianceScheme::QE})
@@ -225,11 +241,13 @@ namespace quantModeling
                     ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
                     EXPECT_GT(cpu.npv(), 0.0) << source;
                     const double scale = std::max(1.0, std::abs(cpu.npv()));
-                    EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << static_cast<int>(dyn) << " " << static_cast<int>(scheme)
-                                                                    << "\n"
-                                                                    << source;
+                    EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv()))
+                        << static_cast<int>(dyn) << " " << static_cast<int>(scheme) << "\n"
+                        << source;
+                    worst = std::max(worst, std::abs(gpu.npv() - cpu.npv()) / scale);
                     EXPECT_NEAR(gpu.std_error(), cpu.std_error(), 1e-7 * std::max(1e-12, cpu.std_error())) << source;
                 }
+        std::printf("knock-outs: worst |gpu - cpu| / max(1, |cpu|) = %.3g\n", worst);
     }
 
     // #371 M1: local vol with Milstein on every step that reaches no date,
@@ -255,12 +273,53 @@ namespace quantModeling
             const SimulationMCResult gpu = simulate_script(product, *gpu_model, settings(ComputeDevice::Gpu));
             ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
             EXPECT_GT(cpu.npv(), 0.0) << source;
-            const double scale = std::max(1.0, std::abs(cpu.npv()));
-            EXPECT_NEAR(gpu.npv(), cpu.npv(), 1e-9 * scale) << source;
+            // The CPU/GPU tolerance of the same draws (cpu_gpu_tolerance.hpp),
+            // not the file's older 1e-9: measured on a V100, 2026-12-17, the
+            // three scripts' relative gaps are 0, 1.5e-16 and 0.
+            EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source;
             // and Milstein moved the price off log-Euler's (the step matters)
             auto euler = model(Dyn::LocalVol, 1);
             const SimulationMCResult e = simulate_script(product, *euler, settings(ComputeDevice::Cpu));
             EXPECT_NE(e.npv(), cpu.npv()) << source;
+        }
+    }
+
+    // #371 (b): on a grid whose sigma_loc jumps in T (build_local_vol_grid's
+    // two columns at a slice, T and T (1 + 1e-9)), Milstein before the dates
+    // ends a step at the jump; the device steps on the model's timeline,
+    // so it prices the same numbers.
+    TEST_F(GpuScriptsTest, MilsteinBeforeTheDatesStepsOnTheGridsMaturityJumps)
+    {
+        const std::vector<std::string> scripts = {
+            "2027-06-01\n    pays max(spot() - 100, 0)\n",
+            "2026-12-01\n    a = spot()\n2027-06-01\n    pays 100 * lastStepDigital(105) + a / 100\n",
+        };
+        for (const std::string &source : scripts)
+        {
+            const ScriptedProduct<Real> product(source, kCtx);
+            // A jump at 0.5, then (#725 item 3) one half an hour before the
+            // last date: its own step, shorter than TIMELINE_EPS, and the
+            // step into the date with it (lastStepDigital over half an hour).
+            for (const Real left : {0.5, product.timeline().back() - 0.5 * TIMELINE_EPS})
+            {
+                const Real jump = left * (1.0 + 1e-9);
+                const std::vector<Real> T{0.25, left, jump, 2.0, 5.0};
+                std::vector<Real> grid;
+                for (Real k : kK)
+                    for (Real t : T)
+                        grid.push_back(0.22 + 0.3 * (100.0 - k) / 100.0 + (t >= jump ? 0.08 : 0.0));
+                LocalVolSimModel<Real> cpu_model(100.0, 0.03, 0.01, kK, T, grid), gpu_model = cpu_model;
+                cpu_model.set_milstein_before_dates(true);
+                gpu_model.set_milstein_before_dates(true);
+                const SimulationMCResult cpu = simulate_script(product, cpu_model, settings(ComputeDevice::Cpu));
+                const SimulationMCResult gpu = simulate_script(product, gpu_model, settings(ComputeDevice::Gpu));
+                ASSERT_EQ(gpu.device, "gpu") << source << ": " << gpu.diagnostics;
+                EXPECT_NEAR(gpu.npv(), cpu.npv(), test_support::price_tolerance(cpu.npv())) << source << left;
+                cpu_model.init(product.timeline(), product.defline());
+                const TimeLine &t = cpu_model.sim_timeline();
+                EXPECT_TRUE(std::find(t.begin(), t.end(), left) != t.end()) << source << left;
+                EXPECT_EQ(t.back(), product.timeline().back()) << source << left;
+            }
         }
     }
 

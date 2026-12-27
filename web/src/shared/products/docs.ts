@@ -144,18 +144,28 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			"\\sup_{\\tau\\le T}\\ \\mathbb{E}\\big[e^{-r\\tau}\\max(\\phi(S_\\tau-K),0)\\big],\\quad \\phi=\\pm1",
 		assumptions: [
 			bsDynamics,
-			"Early exercise every week (a Bermudan standing for continuous exercise).",
+			"Early exercise on every business day, as a listed US equity option.",
 		],
 		pricingMethods: [
 			{
 				engine: "Monte-Carlo (payoff script, Longstaff-Schwartz)",
 				detail:
-					"The exercise rule is a least-squares regression of the continuation value on the moneyness $S/S_0$, date by date, fitted on independent pilot paths; the price is the payoff under that rule on fresh paths, under the model the site chooses on the market. Exercise is considered only in the money, the only place it can be optimal. Greeks hold the rule fixed (at the optimal boundary its own sensitivity vanishes).",
+					"The exercise rule is a least-squares regression of the continuation value on the moneyness $S/S_0$ and the model's instantaneous volatility, date by date (under a stochastic volatility the value of waiting depends on both; polynomials in the two, as Feng and Oosterlee 2014), fitted on independent pilot paths; the price is the payoff under that rule on fresh paths, under the model the site chooses on the market. Exercise is considered only in the money, the only place it can be optimal. Greeks hold the rule fixed (at the optimal boundary its own sensitivity vanishes).",
+			},
+			{
+				engine: "PDE (1D, the script's exercise dates)",
+				detail:
+					"Backward induction on a finite-difference grid in the spot, with the exercise value compared to the continuation value at each of the script's dates: the Bermudan the script describes, with no estimated rule, so no low bias from the rule.",
+			},
+			{
+				engine: "Analytic (Andersen-Lake-Offengenden)",
+				detail:
+					"Continuous exercise under Black-Scholes at one vol (the smile's implied vol at the option's strike and expiry, or the typed one): the exercise boundary solved from its integral equation by a Chebyshev collocation, then the price as the European plus the early-exercise premium. It prices exercise at every instant, so it sits slightly above the PDE and Monte Carlo tabs, which price the script's business days: 0.20 bp of spot (0.03 % of the price) for the one-year at-the-money put at r = 4 %, q = 1.5 %, 20 % vol.",
 			},
 		],
 		notes: [
-			"The price is a lower bound: an estimated rule can only lose value against the optimal one, and weekly exercise is worth a little less than continuous. Under Black-Scholes at S = K = 100, one year, 20 % vol, 5 % rate, it is 0.4 % under a 4,000-step binomial tree.",
-			"The library has the American put only. A call on a stock without dividend is never exercised early (Merton 1973): it is the European call. On a dividend payer, exercising is worth it only above the forward held to the expiry, which needs the dividend the script does not see; without that bound an estimated rule can price under the European.",
+			"The price is a lower bound: an estimated rule can only lose value against the optimal one, and exercise on business days is worth a little less than continuous. Under Black-Scholes at S = K = 100, one year, 20 % vol, 5 % rate, it is 0.4 % under the continuous price (Andersen-Lake-Offengenden).",
+			"A call on a stock without dividend is never exercised early (Merton 1973): it is the European call. On a dividend payer, exercising is worth it only above the forward held to the expiry, which needs the dividend the script does not see; without that bound an estimated rule can price under the European.",
 		],
 		references: [
 			{
@@ -174,6 +184,11 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 				label: "Longstaff & Schwartz (2001)",
 				cite: "Valuing American Options by Simulation: A Simple Least-Squares Approach. The Review of Financial Studies 14(1), 113–147.",
 				url: "https://doi.org/10.1093/rfs/14.1.113",
+			},
+			{
+				kind: "paper",
+				label: "Andersen, Lake & Offengenden (2016)",
+				cite: "High-performance American option pricing. Journal of Computational Finance 20(1), 2016.",
 			},
 			MERTON_1973,
 			{
@@ -543,7 +558,7 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Monte-Carlo (the script)",
 				detail:
-					"The swap is a script of the library. Each year the floating leg pays $\\text{fwdRate}(T_{j-1},T_j)\\,\\tau_j$, compounded SOFR worth $1/P(T_{j-1},T_j)-1$ at the period's start, against the fixed rate, both discounted by $\\text{df}(T_j)$. It is simulated under Hull-White on the SOFR curve (exact transitions, no time-step bias), with $(a,\\sigma)$ calibrated to the traded swaptions; its value does not depend on them. The tape gives its risk to each par swap rate the curve was built from, and to all of them together (the DV01), each with its Monte-Carlo error.",
+					"The swap is a script of the library. Each year the floating leg is fixed at the period's start at compounded SOFR, $1/P(T_{j-1},T_j)-1$ (that is $\\text{fwdRate}(T_{j-1},T_j)\\,\\tau_j$), and paid at its end $T_j$ against the fixed coupon, so that each flow falls on its own date. It is simulated under Hull-White on the SOFR curve (exact transitions, no time-step bias), with $(a,\\sigma)$ calibrated to the traded swaptions; its value does not depend on them. The tape gives its risk to each par swap rate the curve was built from, and to all of them together (the DV01), each with its Monte-Carlo error.",
 			},
 			{
 				engine: "Analytic (the curve)",
@@ -608,13 +623,14 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 			{
 				engine: "Diagnostics: the market models and the lattice",
 				detail:
-					"The rates engines price the same trade on the same quotes: Bachelier at the nearest ATM vol, shifted Black and SABR (Hagan et al. 2002's expansion), each with the normal vol it implies, and the Bermudan by backward induction on a grid of the Hull-White state (exact Gaussian transitions). The lattice is the oracle of the Longstaff-Schwartz price.",
+					"The rates engines price the same trade on the same quotes: Bachelier at the nearest ATM vol, shifted Black and SABR (Hagan et al. 2002's expansion), each with the normal vol it implies, and the Bermudan by backward induction on a grid of the Hull-White state (exact Gaussian transitions). The lattice is the oracle of the Longstaff-Schwartz price. With SABR parameters, the same SABR is also solved by its two-dimensional PDE in $(F, \\ln\\alpha)$ (modified Craig-Sneyd ADI, BENCHOP-SLV's reference method), which expands nothing: within 0.73 bp of vol of BENCHOP-SLV's exact set I and 0.8 bp of the exact $\\rho=0$ price at 10 and 20 years. Hagan's expansion is right to $O(\\nu^2T)$ only: it misses BENCHOP-SLV's set II ($T=10$, $\\nu=0.8$) by 17 to 36 % of the price and Antonov & Spector's long-dated Monte Carlo by up to 3,500 bp of vol, where the PDE stays within 9 bp. The gap between the two rows is Hagan's error on this swaption; past 5 bp of vol, several times the PDE's own accuracy (a threshold of ours), it is flagged. The PDE runs on a 300 × 120 × 80 grid, about 0.1 s for the swaption's one strike.",
 			},
 		],
 		notes: [
 			"A Bermudan is worth at least its European: it contains it. The difference, the switch premium, is the value of being able to wait.",
 			"A one-factor, two-parameter model cannot match a whole grid of vols: the fit error shown is the model's, not noise.",
-			"Away from the money, an ATM vol ignores the smile, and so does Hull-White calibrated to ATM vols.",
+			"Away from the money, an ATM vol ignores the smile, and so does Hull-White calibrated to ATM vols. On two Bermudans 100 to 200 bp out of the money, another model with the same ATM vols moved the value by 25 to 61 bp of notional.",
+			"Two conventions of a Bermudan's contract are left out: the notice the holder gives before exercising, and coupons that count actual days over 360. At the money, a week's notice lowered the value of two Bermudans by 1.5 and 1.9 bp of notional, and actual / 360 by 0.6 and 1.9.",
 			"The USD vols are medians of the swaptions actually traded (DTCC), not a dealer's surface: the Market page shows the number of trades behind each.",
 		],
 		references: [
@@ -632,6 +648,21 @@ export const PRODUCT_DOCS: Partial<Record<string, ProductDoc>> = {
 				kind: "book",
 				label: "Andersen & Piterbarg (2010)",
 				cite: "Interest Rate Modeling, Atlantic Financial Press — vol. 1 ch. 5–6 (instruments, curve construction), vol. 2 ch. 10 (one-factor short-rate models), vol. 3 ch. 19 (Bermudan swaptions).",
+			},
+			{
+				kind: "paper",
+				label: "Hagan, Kumar, Lesniewski & Woodward (2002)",
+				cite: "Managing Smile Risk. Wilmott Magazine, 84–108. (SABR and its implied-vol expansion.)",
+			},
+			{
+				kind: "paper",
+				label: "von Sydow et al. (2019)",
+				cite: "BENCHOP-SLV: the BENCHmarking project in Option Pricing – Stochastic and Local Volatility problems (CWI repository, ir.cwi.nl/pub/28249). (SABR problem 1, its reference values and ADI method.)",
+			},
+			{
+				kind: "paper",
+				label: "Antonov & Spector (2012)",
+				cite: "Advanced analytics for the SABR model. SSRN 2026350. (Exact zero-correlation prices and long-dated Monte Carlo smiles.)",
 			},
 		],
 		modelDependency: {

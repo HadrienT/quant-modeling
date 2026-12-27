@@ -5,20 +5,37 @@ Three levels (CLAUDE.md, "Tests: three levels"):
 
   level 1, while developing (default): the C++ tests whose sources depend on a
       changed file (Ninja's recorded dependencies, plus the header named like a
-      changed .cpp) or that read a changed data file at run time (a directory
-      CMakeLists.txt hands them in a *_DIR definition: the script library,
-      tests/data), the GPU tests only when the change reaches them (all of them
-      when it reaches src/gpu/ or the compiled-script kernel), the API tests
-      that import a changed module (all of them when none does, as for a
-      router), and the front end's typecheck, lint and vitest when web/ changed;
-  level 2, before opening a PR (--pr): the whole CPU suite, the whole GPU suite
+      changed .cpp; for a src/ .cpp the pricer registry reaches, every test
+      that includes pricers/registry.hpp, see below) or that read a changed
+      data file at run time (a directory CMakeLists.txt hands them in a *_DIR
+      definition: the script library, tests/data), the GPU tests only when
+      the change reaches them (all of them when it reaches src/gpu/ or the
+      compiled-script kernel), the API tests that import a changed module (all of them when none does, as for a
+      router), and the front end's typecheck, lint, format and vitest when web/ changed;
+  level 2, before opening a PR (--pr): the whole CPU suite, with the `long`
+      label (suites named *Long: full-resolution twins of tests the CI runs
+      coarser, #733; levels 1 and 3 leave them out), the whole GPU suite
       when the change reaches the CUDA code (the CI has no GPU), the whole
       pytest when the API, the bindings or the library changed;
-  level 3, the CI: everything but the GPU, as before.
+  level 3, the CI: everything but the GPU and the `long` label.
 
     scripts/test_affected.py [--pr] [--base origin/main] [--build-dir build-cuda]
                              [--range A..B | --files F...] [--dry-run]
                              [--verbose]
+
+The registry rule (issue #546): a test that prices through default_registry()
+reaches adapters and engines whose headers it never includes, so their
+recorded dependencies miss it. A changed src/ .cpp is "reached by the
+registry" when it is in the closure of src/pricers/registry.cpp under "a .cpp
+is reached when an object already reached was compiled with a header of the
+same name" (registry.cpp -> adapters/equity_quanto.hpp ->
+adapters/equity_quanto.cpp -> engines/tree/trinomial.hpp ->
+engines/tree/trinomial.cpp, ...), read from the library objects' Ninja
+dependencies; any .cpp under src/pricers/ counts too. It over-selects a
+little (a header named like a .cpp it does not declare, a header included but
+not called), never under-selects along that chain, and leaves out the
+library parts the registry never includes (src/risk, the xVA engines, the
+calibrations), so a change there selects as before.
 
 --range lists the files changed by a commit range instead of the working tree
 against --base (to check what a past change would have run); --dry-run prints
@@ -48,6 +65,7 @@ The exit status is the first failing step's, 0 when everything passed.
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import signal
@@ -165,6 +183,21 @@ def ninja_deps(build: Path, target: str) -> set[str]:
     return {line.strip() for line in out.splitlines()[1:] if line.startswith("    ")}
 
 
+def ninja_deps_many(build: Path, targets: list[str]) -> dict[str, set[str]]:
+    """`ninja_deps` for several objects in one call: {object: its deps}."""
+    deps: dict[str, set[str]] = {}
+    current: set[str] | None = None
+    for line in ninja(build, "-t", "deps", *targets).stdout.splitlines():
+        if line.startswith("    "):
+            if current is not None:
+                current.add(line.strip())
+        elif ": #deps" in line:
+            current = deps.setdefault(line.split(": #deps", 1)[0], set())
+        else:
+            current = None
+    return deps
+
+
 EXPLAIN_RE = re.compile(r"^ninja explain: (.*)$")
 PLANNED_RE = re.compile(r"^\[\d+/(\d+)\]")
 
@@ -227,6 +260,48 @@ def paired_headers(src_cpp: str) -> set[str]:
     return {p.as_posix() for p in (ROOT / "include").rglob(f"{stem}.hpp")}
 
 
+REGISTRY_CPP = "src/pricers/registry.cpp"
+REGISTRY_HPP = "include/quantModeling/pricers/registry.hpp"
+_registry_reach: dict[Path, set[str]] = {}
+
+
+def registry_reach(build: Path) -> set[str]:
+    """The library sources (repo-relative) the pricer registry can call
+    (issue #546): src/pricers/registry.cpp, then, as long as the set grows,
+    every src/ .cpp named like a header one of them was compiled with
+    (equity_quanto.hpp in registry.cpp's deps -> adapters/equity_quanto.cpp,
+    whose deps name tree/trinomial.hpp -> engines/tree/trinomial.cpp, ...).
+    A test that prices through default_registry() reaches all of these
+    without including their headers."""
+    if build in _registry_reach:
+        return _registry_reach[build]
+    lib = build / "CMakeFiles" / "quantModeling.dir"
+    objects = {}  # source -> object, for the sources that still exist
+    for obj in lib.rglob("*.cpp.o"):
+        src = obj.relative_to(lib).as_posix()[: -len(".o")]
+        if (ROOT / src).is_file():
+            objects[src] = obj.relative_to(build).as_posix()
+    reach: set[str] = set()
+    if REGISTRY_CPP in objects:
+        deps = ninja_deps_many(build, sorted(objects.values()))
+        by_stem: dict[str, set[str]] = {}
+        for src in objects:
+            by_stem.setdefault(Path(src).stem, set()).add(src)
+        prefixes = (str(ROOT / "include") + "/", str(ROOT / "src") + "/")
+        reach = {REGISTRY_CPP}
+        todo = [REGISTRY_CPP]
+        while todo:
+            for h in deps.get(objects[todo.pop()], ()):
+                if not h.startswith(prefixes) or not h.endswith((".hpp", ".h")):
+                    continue
+                for src in by_stem.get(Path(h).stem, ()):
+                    if src not in reach:
+                        reach.add(src)
+                        todo.append(src)
+    _registry_reach[build] = reach
+    return reach
+
+
 def affected_tests(
     build: Path, target_dir: str, changed: list[str]
 ) -> tuple[list[str], bool]:
@@ -237,6 +312,15 @@ def affected_tests(
     for c in changed:
         if c.startswith("src/") and c.endswith((".cpp", ".cu")):
             absolute |= paired_headers(c)
+    # A library source the registry reaches: every test that includes
+    # pricers/registry.hpp, directly or not, may price through it (#546).
+    sources = [c for c in changed if c.startswith("src/") and c.endswith(".cpp")]
+    # A source under src/pricers/ counts even before it has an object (a new
+    # adapter).
+    if any(c.startswith("src/pricers/") for c in sources) or (
+        sources and any(c in registry_reach(build) for c in sources)
+    ):
+        absolute.add(str(ROOT / REGISTRY_HPP))
     # A test that reads a changed data file, itself or through a header.
     absolute |= data_readers(changed)
     picked = []
@@ -265,6 +349,20 @@ def reaches_kernels(build: Path, changed: list[str]) -> bool:
     targets = [o.relative_to(build).as_posix() for o in gpu_dir.glob("*.o")]
     targets.append("qm_script_jit_kernel.fatbin")
     return any(ninja_deps(build, t) & absolute for t in targets)
+
+
+def prune_kernel_cache(build: Path, console: "Console") -> None:
+    """Before the GPU suite, the kernel cache's clean-up (issue #620): the
+    cubins of older builds of the embedded script kernel that nothing read
+    for a week are removed, and a cold cache is announced -- every script
+    test then compiles its kernels again, which multiplies the suite's
+    time by about five."""
+    tool = build / "qm_kernel_cache"
+    if not tool.exists():
+        return
+    r = run([str(tool), "prune", "7"])
+    for line in r.stdout.splitlines():
+        console.say(f"GPU: {line}")
 
 
 def script_tests(changed: list[str]) -> set[str]:
@@ -349,7 +447,7 @@ INDENT = "     "  # a failure's output, under its "FAILED" line
 @dataclass
 class Step:
     name: str
-    kind: str  # build, ctest, pytest, vitest, tsc, eslint: how to read its output
+    kind: str  # build, ctest, pytest, vitest, tsc, eslint, prettier: how to read its output
     cmd: list[str]
 
 
@@ -385,25 +483,39 @@ def trim(lines: list[str]) -> list[str]:
 
 
 # ctest --output-on-failure prints each failed test's output right under its
-# result line, up to the next line ctest prints itself.
+# result line, up to the next line ctest prints itself. A parametrized test's
+# name can hold spaces, even dots ('Suite.Test/"a ... b"'), so it ends at the
+# last run of dots, which ctest makes at least three long.
 CTEST_RESULT_RE = re.compile(
-    r"^\s*\d+/\d+ Test\s+#\d+: (\S+) \.*\s*(?:\*\*\*)?(.*?)\s+[\d.]+ sec\s*$"
+    r"^\s*\d+/\d+ Test\s+#\d+: (.+) \.{3,}\s*(?:\*\*\*)?(.*?)\s+[\d.]+ sec\s*$"
 )
 CTEST_OWN_RE = re.compile(
     r"^\s*Start\s+\d+: |^\s*\d+/\d+ Test\s+#|^\d+% tests passed|^Total Test time|"
     r"^The following tests|^Label Time Summary|^No tests were found|"
     r"^Errors while running CTest"
 )
-CTEST_LISTED_RE = re.compile(r"^\s*\d+ - (\S+) \((.+)\)\s*$")
+CTEST_LISTED_RE = re.compile(r"^\s*\d+ - (.+) \((.+?)\)\s*$")
 CTEST_TOTAL_RE = re.compile(r"^\d+% tests passed(?:, \d+ tests? failed)? out of (\d+)")
+
+
+def ctest_name(name: str) -> str:
+    # CMake 3.31 with gtest 1.18 leaves the comment of --gtest_list_tests in the
+    # name: "Suite.Test/Case  # GetParam() = 72-byte object <E0-78 ...>" (#834).
+    return name.split("  # GetParam() = ", 1)[0]
 
 
 def ctest_passed(status: str) -> bool:
     return status == "Passed"
 
 
+def ctest_disabled(status: str) -> bool:
+    # A DISABLED_ gtest or a test with the DISABLED property: ctest leaves it
+    # out of its "out of N" total, unlike a skipped test (#731).
+    return status.startswith("Not Run (Disabled)")
+
+
 def ctest_skipped(status: str) -> bool:
-    return status.startswith("Skipped") or status.startswith("Not Run (Disabled)")
+    return status.startswith("Skipped") or ctest_disabled(status)
 
 
 def parse_ctest(lines: list[str], rc: int) -> Outcome:
@@ -416,7 +528,7 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
     no_tests = False
     for line in lines:
         if m := CTEST_RESULT_RE.match(line):
-            name, st = m.group(1), m.group(2)
+            name, st = ctest_name(m.group(1)), m.group(2)
             status[name] = st
             current = None if ctest_passed(st) or ctest_skipped(st) else name
             if current:
@@ -434,7 +546,7 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
             output[current].append(line)
         elif in_list:
             if m := CTEST_LISTED_RE.match(line):
-                listed.append((m.group(1), m.group(2)))
+                listed.append((ctest_name(m.group(1)), m.group(2)))
             else:
                 in_list = False
     failed = list(listed)
@@ -445,17 +557,22 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
         if n not in seen and not ctest_passed(st) and not ctest_skipped(st)
     ]
     passed = sum(ctest_passed(st) for st in status.values())
-    skipped = sum(ctest_skipped(st) for st in status.values())
+    disabled = sum(ctest_disabled(st) for st in status.values())
+    skipped = sum(ctest_skipped(st) for st in status.values()) - disabled
     if no_tests:
         counts = "no test matched the selection"
     else:
         counts = f"{passed} passed, {len(failed)} failed"
         if skipped:
             counts += f", {skipped} skipped"
-        if total is not None and total != passed + len(failed) + skipped:
+        if disabled:
+            counts += f", {disabled} disabled"
+        # ctest's total counts the skipped tests but not the disabled ones.
+        read = passed + len(failed) + skipped
+        if total is not None and total != read:
             counts += (
                 f" (ctest counted {total}: "
-                f"{total - passed - len(failed) - skipped} result(s) unread, see the log)"
+                f"{total - read} result(s) unread, see the log)"
             )
     failures = [
         Failure(f"FAILED {n} ({why})", trim(output.get(n, []))) for n, why in failed
@@ -584,6 +701,20 @@ def parse_tsc(lines: list[str], rc: int) -> Outcome:
     return Outcome(f"{errors} error(s)", [Failure("", trim(lines))])
 
 
+def parse_prettier(lines: list[str], rc: int) -> Outcome:
+    files = [
+        l.split("]", 1)[1].strip()
+        for l in lines
+        if l.startswith("[warn] ") and not l.startswith("[warn] Code style")
+    ]
+    if rc == 0:
+        return Outcome("ok", [])
+    return Outcome(
+        f"{len(files)} file(s) not formatted (npm --prefix web run format)",
+        [Failure("", trim(lines))],
+    )
+
+
 ESLINT_RE = re.compile(r"✖ (\d+) problems? \((\d+) errors?, (\d+) warnings?\)")
 
 
@@ -644,6 +775,7 @@ PARSERS = {
     "vitest": parse_vitest,
     "tsc": parse_tsc,
     "eslint": parse_eslint,
+    "prettier": parse_prettier,
 }
 
 
@@ -736,7 +868,7 @@ class Console:
                 os.close(fd)
             except (OSError, ValueError):
                 pass
-        self.out = open(os.devnull, "w")
+        self.out = _NullTerminal()
         self.live = False
 
     def say(self, line: str = "") -> None:
@@ -759,6 +891,17 @@ class Console:
     def done(self) -> None:
         if self.live:
             self.show("\r\x1b[K", end="")
+
+
+class _NullTerminal(io.TextIOBase):
+    """Where the terminal's lines go once it is gone: nowhere, with no file
+    left open (an unclosed /dev/null was a ResourceWarning, #724)."""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        return len(text)
 
 
 def stop(proc: subprocess.Popen) -> None:
@@ -827,6 +970,8 @@ def run_step(step: Step, console: Console) -> tuple[int, list[str], float]:
         stop(proc)
         console.done()
         raise
+    finally:
+        proc.stdout.close()
     console.current = None
     console.done()
     return rc, lines, time.monotonic() - start
@@ -941,7 +1086,7 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
     steps: list[Step] = []
     if cpp_changed:
         targets = ["quantModeling_tests"] + (
-            ["quantModeling_gpu_tests"] if has_gpu_build else []
+            ["quantModeling_gpu_tests", "qm_kernel_cache"] if has_gpu_build else []
         )
         if not args.dry_run:
             b = Step(
@@ -970,11 +1115,19 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                 + ("level 2" if args.pr else "a build file changed")
                 + ")"
             )
+            # The `long` label (suites named *Long, #733): the full-resolution
+            # twins of tests the CI runs coarser, run at level 2 only.
             steps.append(
                 Step(
                     "CPU suite (all)",
                     "ctest",
-                    ctest + ["-LE", "gpu", f"-j{args.jobs}", "--output-on-failure"],
+                    ctest
+                    + [
+                        "-LE",
+                        "gpu" if args.pr else "gpu|long",
+                        f"-j{args.jobs}",
+                        "--output-on-failure",
+                    ],
                 )
             )
         elif cpu_sources:
@@ -989,7 +1142,7 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
                     ctest
                     + [
                         "-LE",
-                        "gpu",
+                        "gpu|long",
                         "-R",
                         suite_filter(suites),
                         f"-j{args.jobs}",
@@ -1006,6 +1159,9 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
             gpu_sources, gpu_all = affected_tests(
                 build, "quantModeling_gpu_tests.dir", changed
             )
+            selected = gpu_all or reaches_kernels(build, changed) or gpu_sources
+            if selected and not args.dry_run:
+                prune_kernel_cache(build, console)
             if gpu_all or reaches_kernels(build, changed):
                 console.say(
                     "GPU: the change reaches the CUDA code -- the whole GPU suite"
@@ -1034,10 +1190,12 @@ def plan_and_run(args, build: Path, console: Console, summary: list[str]) -> int
     web = [c for c in changed if c.startswith("web/")]
     if web:
         npm = ["npm", "--prefix", "web", "run", "-s"]
-        console.say("web: typecheck, lint and vitest")
+        console.say("web: typecheck, lint, format and vitest")
         steps += [
             Step("web typecheck", "tsc", npm + ["typecheck"]),
             Step("web lint", "eslint", npm + ["lint"]),
+            # The CI's web job runs it first: PR #628 failed there alone.
+            Step("web format", "prettier", npm + ["format:check"]),
             Step("web tests", "vitest", npm + ["test"]),
         ]
 

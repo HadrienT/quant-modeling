@@ -89,14 +89,26 @@ namespace quantModeling
      *        `exercise_times`, to enter the coupons of `swap` that start on or
      *        after that date (the co-terminal swap). Exercise dates are
      *        usually the fixed-leg start dates.
+     *
+     * Physically settled by default: exercising enters the swap. When
+     * `cash_settled`, the holder receives instead, on the exercise date, the
+     * swap's value in cash, computed on the zero curve (the "zero-curve" or
+     * physical-equivalent cash settlement; not the par-yield annuity of the
+     * EUR market convention). Both pay the same value on the exercise date,
+     * so the price is the same; only the exposure after exercise differs:
+     * nothing is left to replace: "the cash-settled swaption has an identical
+     * exposure until the exercise date and then zero exposure thereafter"
+     * (Gregory, The xVA Challenge, 2020, §11.2.6, note 15).
      */
     struct BermudanSwaption final : Instrument
     {
         InterestRateSwap swap;
         std::vector<Time> exercise_times; ///< strictly increasing, > 0
+        bool cash_settled = false;
 
-        BermudanSwaption(InterestRateSwap swap_, std::vector<Time> exercise_times_)
-            : swap(std::move(swap_)), exercise_times(std::move(exercise_times_))
+        BermudanSwaption(InterestRateSwap swap_, std::vector<Time> exercise_times_,
+                         bool cash_settled_ = false)
+            : swap(std::move(swap_)), exercise_times(std::move(exercise_times_)), cash_settled(cash_settled_)
         {
         }
 

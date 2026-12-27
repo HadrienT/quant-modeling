@@ -2,56 +2,16 @@ import type { ReactNode } from "react";
 import type { PricingResult } from "@/shared/api";
 import { Badge } from "@/shared/ui";
 import { Uncertainty } from "@/shared/ui/density";
+import type { SmileDynamics } from "../deltaDynamics";
 import { CurveRisks, PILLAR } from "./CurveRisks";
+import { GammaMatrix, type SecondOrderBlock } from "./GammaMatrix";
+import { ModelParameterRisks, type Risk, RiskRow } from "./RiskRow";
 import { SecondOrderNote, SecondOrderRows } from "./SecondOrderGreeks";
-
-type Risk = NonNullable<PricingResult["risks"]>[number];
-
-/** What each model parameter's sensitivity is called, and its unit. */
-const NAMES: Record<string, [name: string, unit: string]> = {
-	spot: ["Delta", "per 1.00 of spot"],
-	vol: ["Vega", "per 1.00 of vol (÷100 for one vol point)"],
-	rate: ["Rho", "per 1.00 of rate (÷10,000 for one bp)"],
-	div: ["Dividend yield", "per 1.00 of yield (÷10,000 for one bp)"],
-	v0: ["Heston v₀", "initial variance"],
-	kappa: ["Heston κ", "mean reversion of the variance"],
-	theta: ["Heston θ", "long-run variance"],
-	xi: ["Heston ξ", "vol of vol"],
-	rho: ["Spot / vol correlation ρ", "model parameter, not the rate greek"],
-	eta: ["Rough Bergomi η", "vol of vol"],
-	xi0: ["Rough Bergomi ξ₀", "flat forward variance"],
-	// Hull-White rates (a rates product of the library)
-	rate_vol: ["Hull-White σ", "per 1.00 of short-rate vol (÷10,000 for one bp)"],
-	curve_parallel: [
-		"Curve, every quote together",
-		"per 1.00 of rate (÷10,000 for the DV01)",
-	],
-};
-
-/** A curve factor: a par swap rate the curve was built from, or a pillar's
- * zero rate, by its tenor in years. */
-const CURVE = /^(swap_rate|zero)\[([\d.]+)\]$/;
+import { describe, MODEL_PARAMETER } from "./scriptRiskNames";
 
 /** A local-vol or leverage grid node: one sensitivity per (strike, date),
  * `lvol[a:i,j]` for underlying a of several. */
 const GRID = /^(lvol|leverage)\[(?:(\d+):)?\d+,\d+\]$/;
-
-function describe(label: string, names: string[] = []): [string, string] {
-	const curve = CURVE.exec(label);
-	if (curve)
-		return [
-			curve[1] === "swap_rate"
-				? `SOFR ${curve[2]}Y par swap rate`
-				: `Zero rate at ${curve[2]}Y`,
-			"per 1.00 of rate (÷10,000 for one bp)",
-		];
-	const indexed = /^(\w+)\[(\d+)\]$/.exec(label);
-	const [name, unit] = NAMES[indexed ? indexed[1]! : label] ?? [label, ""];
-	const i = indexed ? Number(indexed[2]) : -1;
-	return indexed
-		? [`${name} · ${names[i] ?? `spot(${i})`}`, unit]
-		: [name, unit];
-}
 
 /** The grid nodes' risks summed per surface (per underlying): the price's
  * move per unit of vol when the whole surface shifts in parallel. */
@@ -88,16 +48,30 @@ export function ScriptGreeks({
 	secondOrder,
 	names = [],
 	footer,
+	dynamics,
+	method = "adjoint, same paths as the price",
+	intervalNote,
 }: {
 	risks: Risk[];
 	/** the underlyings' tickers, spot(0) first, to name their greeks */
 	names?: string[];
 	/** why a delta can be exactly zero here, said when it is */
 	zeroDeltaNote?: string;
-	/** gamma, vanna and volga when the request asked for them, and how */
-	secondOrder?: { greeks: PricingResult["greeks"]; method: string };
+	/** gamma, vanna and volga when the request asked for them, and how;
+	 * `block`: per underlying, the gamma matrix (issue 696) */
+	secondOrder?: {
+		greeks: PricingResult["greeks"];
+		method: string;
+		block?: SecondOrderBlock | null;
+	};
 	/** what the table leaves out and how to get it (the Pricing page's) */
 	footer?: ReactNode;
+	/** the smile dynamics delta and gamma assume (issue 559) */
+	dynamics?: SmileDynamics | null;
+	/** how they were computed, in the heading (a closed form's bumps) */
+	method?: string;
+	/** what a std error means when it comes from replicates (issue 494) */
+	intervalNote?: string | null;
 }) {
 	const grid = risks.filter((r) => GRID.test(r.label));
 	// An equity forward curve's pillars (a dividend yield among them) go to
@@ -107,14 +81,17 @@ export function ScriptGreeks({
 	const pillars = risks.filter(isPillar);
 	const scalars = risks.filter((r) => !GRID.test(r.label) && !isPillar(r));
 	const zero = scalars.filter((r) => r.value === 0 && r.std_error === 0);
-	const rows = scalars.filter((r) => !zero.includes(r));
+	const nonzero = scalars.filter((r) => !zero.includes(r));
+	const rows = nonzero.filter((r) => !MODEL_PARAMETER.has(r.label));
+	const modelRows = nonzero.filter((r) => MODEL_PARAMETER.has(r.label));
+	const several = (secondOrder?.block?.labels.length ?? 0) > 1;
 	return (
 		<section
 			aria-label="Greeks"
 			className="flex flex-col gap-2 rounded-md border border-hairline bg-surface p-4"
 		>
 			<h2 className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
-				Greeks · adjoint, same paths as the price
+				Greeks · {method}
 			</h2>
 			<table className="w-full text-sm">
 				<thead>
@@ -127,35 +104,9 @@ export function ScriptGreeks({
 					</tr>
 				</thead>
 				<tbody>
-					{rows.map((r) => {
-						const [name, unit] = describe(r.label, names);
-						const noise = Math.abs(r.value) <= 2 * r.std_error;
-						return (
-							<tr key={r.label} className="border-t border-hairline">
-								<td className="py-1 pr-2 text-ink">
-									{name}
-									{noise && (
-										<Badge tone="neutral" className="ml-2">
-											not significant
-										</Badge>
-									)}
-									<span className="block text-2xs text-ink-muted sm:hidden">
-										{unit}
-									</span>
-								</td>
-								<td className="px-2 py-1 text-right">
-									<Uncertainty
-										value={r.value}
-										stdError={r.std_error}
-										magnitude="greek"
-									/>
-								</td>
-								<td className="hidden py-1 pl-2 text-2xs text-ink-secondary sm:table-cell">
-									{unit}
-								</td>
-							</tr>
-						);
-					})}
+					{rows.map((r) => (
+						<RiskRow key={r.label} risk={r} names={names} dynamics={dynamics} />
+					))}
 					{surfaces(grid, names).map((s) => (
 						<tr key={s.name} className="border-t border-hairline">
 							<td className="py-1 pr-2 text-ink">
@@ -178,9 +129,16 @@ export function ScriptGreeks({
 						</tr>
 					))}
 				</tbody>
-				{secondOrder && <SecondOrderRows greeks={secondOrder.greeks} />}
+				{secondOrder && !several && (
+					<SecondOrderRows greeks={secondOrder.greeks} dynamics={dynamics} />
+				)}
 			</table>
+			{several && <GammaMatrix block={secondOrder!.block!} names={names} />}
 			{secondOrder && <SecondOrderNote {...secondOrder} />}
+			{intervalNote && (
+				<p className="text-2xs text-ink-muted">{intervalNote}</p>
+			)}
+			<ModelParameterRisks risks={modelRows} names={names} />
 			<CurveRisks pillars={pillars} />
 			{zero.length > 0 && (
 				<p className="text-2xs text-ink-muted">

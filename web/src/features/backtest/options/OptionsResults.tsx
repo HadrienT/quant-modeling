@@ -1,0 +1,87 @@
+import type { BacktestOptions } from "@/shared/api";
+import { formatDuration, formatNumber, formatSigned } from "@/shared/format";
+import { PanelHeader } from "@/shared/ui";
+import { GrowthChart } from "@/shared/viz";
+import { PNL_PARTS } from "./form";
+import { OptionsJournal } from "./OptionsJournal";
+
+/**
+ * An option strategy's result: the final equity and its change, the P&L
+ * split that adds up to it, the equity curve, the journal and the
+ * conventions the engine ran under.
+ */
+export function OptionsResults({ data }: { data: BacktestOptions }) {
+	const last = data.equity[data.equity.length - 1] ?? 0;
+	const change = Object.entries(data.pnl_parts).reduce(
+		(sum, [k, v]) => sum + (k === "costs" ? -v : v),
+		0,
+	);
+	return (
+		<div className="flex flex-col gap-4">
+			<div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+				<div className="rounded-md border border-hairline bg-surface">
+					<PanelHeader label="Final equity · USD">
+						{data.dates.length} closes
+					</PanelHeader>
+					<div className="flex flex-col gap-1 p-4">
+						<span className="font-mono text-xl text-accent">
+							{formatNumber(last, "integer")}
+						</span>
+						<span className="font-mono text-xs text-ink-muted">
+							{formatSigned(change, "integer")} over the run
+						</span>
+					</div>
+					<table className="w-full text-sm">
+						<tbody>
+							{PNL_PARTS.map(([key, label, help]) => (
+								<tr key={key} className="border-t border-hairline" title={help}>
+									<td className="px-4 py-1.5 text-ink-secondary">{label}</td>
+									<td className="px-4 py-1.5 text-right font-mono text-ink">
+										{formatSigned(
+											key === "costs"
+												? -(data.pnl_parts[key] ?? 0)
+												: (data.pnl_parts[key] ?? 0),
+											"integer",
+										)}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				<GrowthChart
+					title="Equity"
+					subtitle="Cash plus the options at their mark: the mid, else Black-76 at the last implied vol."
+					dates={data.dates}
+					series={[{ label: "Equity", values: data.equity }]}
+					yLabel="USD"
+					height={300}
+				/>
+			</div>
+			<OptionsJournal journal={data.journal} />
+			<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-md border border-hairline bg-surface p-4 text-sm">
+				<dt className="text-ink-muted">Marks</dt>
+				<dd className="font-mono text-ink">
+					{formatNumber(data.marks.mid ?? 0, "integer")} at the mid,{" "}
+					{formatNumber(data.marks.model ?? 0, "integer")} by the model
+				</dd>
+				<dt className="text-ink-muted">Parity checks</dt>
+				<dd className="font-mono text-ink">
+					{formatNumber(data.parity_checks, "integer")}
+				</dd>
+				<dt className="text-ink-muted">Data</dt>
+				<dd className="font-mono break-all text-ink">
+					{data.data.root} · {data.data.source} ·{" "}
+					{data.data.fingerprints.options?.slice(0, 12)}
+				</dd>
+				<dt className="text-ink-muted">Engine</dt>
+				<dd className="font-mono text-ink">
+					quantbacktest {data.engine.version} ·{" "}
+					{data.engine.git_sha.slice(0, 7)} · {formatDuration(data.compute_ms)}
+				</dd>
+				<dt className="text-ink-muted">Conventions</dt>
+				<dd className="text-ink-secondary">{data.conventions}</dd>
+			</dl>
+		</div>
+	);
+}

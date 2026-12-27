@@ -10,8 +10,10 @@
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
+#include <functional>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -68,11 +70,22 @@ namespace quantModeling
          * keep the market survival curve.
          */
         Real wrong_way_b = 0.0;
+        /**
+         * @brief Whether the errors of the CVA, the DVA and the trades'
+         *        shares under wrong-way risk hold the noise of the
+         *        calibration of a(t), which is solved on the same paths
+         *        (hazard_calibration_influence(), #154 C4). false leaves
+         *        them conditional on the calibrated a(t), the errors
+         *        HullWhiteExposureEngine::simulate_netting_set reports. The
+         *        values do not depend on it.
+         */
+        bool hazard_noise_in_errors = true;
 
         // ── Margin and capital (lot X5) ─────────────────────────────────
 
         /// Initial margin exchanged both ways, as the margin rules for
-        /// non-cleared derivatives require, projected by regression
+        /// non-cleared derivatives require -- each party's amount its own
+        /// (risk/initial_margin.hpp says who reads which) --, by regression
         /// (risk/initial_margin.hpp). Needs a CSA. The cube should carry
         /// the cash flows (ExposureSimulationSettings::keep_cashflows).
         std::optional<DimSettings> initial_margin;
@@ -124,17 +137,32 @@ namespace quantModeling
          *        netting set's CVA, the shares adding up to it exactly.
          *        NaN under a CSA: with a threshold or a minimum transfer
          *        amount the exposure is no longer homogeneous in the trades
-         *        and no exact allocation exists. NaN under wrong-way risk
-         *        too: the hazard depends on the value of the whole set.
+         *        and no exact allocation exists (Gregory, The xVA Challenge,
+         *        §15.2.2, note 5).
+         *
+         * It is the derivative of the exposure with respect to the trade's
+         * weight (§15.2.2), -LGD Σ_i E[D v_j 1{V > 0} PD_i], PD_i the
+         * first-to-default probability of the period. Under wrong-way risk
+         * PD_i is the path's own, λ = exp(a + b V) with V the whole set
+         * (#154 C4): the weight is moved with the counterparty's default
+         * probability of each scenario held, which is what keeps the shares
+         * adding up to the CVA. Moving the hazard with the weight as well
+         * would not: b is per unit of currency, so the CVA is homogeneous of
+         * degree one in the trades and 1/b together, and those derivatives
+         * add up to CVA + b ∂CVA/∂b.
          */
         Real marginal_cva = 0.0;
         /**
-         * @brief Monte-Carlo standard errors of the three, where they are
-         *        computed path by path (HullWhiteExposureEngine::
-         *        simulate_netting_set with `contributions`): the incremental
+         * @brief Monte-Carlo standard errors of the three, from the CVA of
+         *        each path (item P1 of blueprint/wp/23-xva.md §20), in
+         *        xva_report() as in HullWhiteExposureEngine::
+         *        simulate_netting_set with `contributions`: the incremental
          *        one is the error of the paired difference, path by path,
-         *        not of two independent estimates. NaN where they were not
-         *        computed (xva_report, for now: item P1 of §20).
+         *        not of two independent estimates. Under initial margin they
+         *        are conditional on each subset's margin model, like the
+         *        MVA's; under wrong-way risk they hold the calibration's
+         *        noise (XvaInputs::hazard_noise_in_errors). NaN where the
+         *        value is (the marginal CVA under a CSA).
          */
         Real standalone_cva_error = std::numeric_limits<Real>::quiet_NaN();
         Real incremental_cva_error = std::numeric_limits<Real>::quiet_NaN();
@@ -155,8 +183,10 @@ namespace quantModeling
         /// is set. cva / cva_independent is the cost of the wrong-way risk.
         Estimate cva_independent;
         Estimate dva_independent;
-        /// CVA ignoring the bank's own default (and any wrong-way risk).
+        /// CVA ignoring the bank's own default (and any wrong-way risk),
+        /// with its Monte-Carlo error, from the CVA of each path.
         Real cva_unilateral = 0.0;
+        Real cva_unilateral_error = 0.0;
         /// Funding cost and benefit; zero with zero spreads. Under initial
         /// margin they are those of the variation margin alone: segregated
         /// margin funds nothing, its cost is the MVA.
@@ -176,9 +206,10 @@ namespace quantModeling
          * FCA, FBA, their sum, ColVA and MVA are averages over the paths of
          * a sum over the dates: the dispersion of the per-path sums gives
          * the error, correlations between dates included (and between FCA
-         * and FBA, for `fva_error`). The MVA's is conditional on the margin
-         * model: it does not carry the noise of the regression that fitted
-         * it. The KVA's is by batch means (error_batches()): the capital of
+         * and FBA, for `fva_error`). The MVA's holds the regression
+         * margin's own noise: each path's influence on the fitted
+         * coefficients is added to its margin (InitialMargin::influence, the
+         * delta method, #154 P1). The KVA's is by batch means (error_batches()): the capital of
          * the internal models method is a function of the whole expected
          * profile, not an average over paths.
          */
@@ -189,10 +220,19 @@ namespace quantModeling
         Real mva_error = 0.0;
         Real kva_error = 0.0;
 
-        /// The initial margin, when there is one: in place today, and its
-        /// expected profile on the dates of `exposure`.
+        /// The initial margin **received**, when there is one: in place
+        /// today, and its expected profile on the dates of `exposure`. The
+        /// CVA, the trades' shares of it and the KVA are under it.
         Real initial_margin_today = 0.0;
         std::vector<Real> expected_initial_margin;
+        /// Its Monte-Carlo error, date by date (InitialMargin::expected_error).
+        std::vector<Real> expected_initial_margin_error;
+        /// The same for the margin **posted**: the DVA is under it, the MVA
+        /// is its cost. Equal to the above but for a SIMM margin on options,
+        /// whose curvature depends on the side (simm::TwoSidedMargin, #824).
+        Real initial_margin_posted_today = 0.0;
+        std::vector<Real> expected_initial_margin_posted;
+        std::vector<Real> expected_initial_margin_posted_error;
         /// The capital projection behind the KVA, on the dates of `exposure`.
         std::optional<CapitalProfile> capital;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread
@@ -205,8 +245,10 @@ namespace quantModeling
 
     /**
      * @brief Probability that `defaulter` defaults in (t_{i-1}, t_i] with
-     *        `other` still alive at t_{i-1}, per date:
-     *        S_other(t_{i-1}) (S_defaulter(t_{i-1}) - S_defaulter(t_i)).
+     *        `other` still alive at t_{i-1},
+     *        S_other(t_{i-1}) (S_defaulter(t_{i-1}) - S_defaulter(t_i)),
+     *        given per date: weights_of_dates() (risk/xva.hpp) shares each
+     *        period between its two ends.
      *
      * The weights of the first-to-default sums: -LGD times them, applied to
      * the discounted positive exposure of a path, is the CVA of that path.
@@ -216,7 +258,8 @@ namespace quantModeling
 
     /**
      * @brief The weights of a running cost's per-path sum, per date:
-     *        -rate S_C(t_i) S_I(t_i) (t_i - t_{i-1}).
+     *        -rate S_C(t_i) S_I(t_i) times the length the date stands for,
+     *        weights_of_dates() of the steps (risk/xva.hpp).
      *
      * Applied to a path's discounted funding need (or collateral held, or
      * margin posted) and summed over the dates, they give that path's
@@ -226,6 +269,27 @@ namespace quantModeling
      */
     std::vector<Real> running_cost_weights(const std::vector<Time> &times, const CreditCurve &counterparty,
                                            const CreditCurve &own, Real rate);
+
+    /// XvaReport::cva_rule_of_thumb of an exposure profile: -spread × EPE × T.
+    Real cva_rule_of_thumb(const ExposureStatistics &exposure, const XvaInputs &in);
+
+    /**
+     * @brief The capital projection of a netting set and its cost, as
+     *        xva_report() computes them (§11.7): projected_capital() on all
+     *        the paths, `cost` of it, and the error of that cost by batch
+     *        means over error_batches() batches, on the pool.
+     *
+     * @param netting_set  V - C without initial margin, on the reporting dates.
+     * @param grid         the simulation grid the paths of
+     *                     CapitalInputs::option_underlying are on.
+     * @param margin       the initial margin held on each path, or nullptr.
+     * @param cost         the KVA of a profile.
+     */
+    std::pair<CapitalProfile, Estimate> capital_and_cost(const ExposurePaths &netting_set,
+                                                         const std::vector<Time> &grid,
+                                                         const CapitalInputs &inputs, const InitialMargin *margin,
+                                                         const std::function<Real(const CapitalProfile &)> &cost,
+                                                         ThreadPool *pool = nullptr);
 
     /**
      * @brief The report of a netting set.
@@ -245,6 +309,35 @@ namespace quantModeling
      */
     XvaReport xva_report(const ExposurePaths &paths, const XvaInputs &inputs,
                          ThreadPool *pool = nullptr);
+
+    /**
+     * @brief The risk measures of the netting set (EE, PFE, EPE, EEPE) on
+     *        scenarios drawn under the historical measure, under the same
+     *        CSA as the report and, when the inputs carry one, the same
+     *        initial margin (blueprint/wp/23-xva.md §20, #154 B3).
+     *
+     * The initial margin is the dynamic model the report uses, fitted on the
+     * pricing cube (DynamicInitialMargin::fit: the conditional drift and
+     * spread of the move over the MPoR as functions of the value at the
+     * lagged date), and read on each historical scenario at that scenario's
+     * value: the margin a counterparty would post in that state of the
+     * world, as the bank's margin model computes it whatever measure the
+     * scenario was drawn under. Gregory, The xVA Challenge (4th ed.) §9.4:
+     * PFE under initial margin is what the margin leaves of the move over
+     * the MPoR, a small fraction of the PFE under variation margin alone.
+     * With MarginModel::SimmPerPath the historical scenarios carry no SIMM,
+     * and the margin there is the regression anchored on today's SIMM
+     * (MarginModel::RegressionOnSimm).
+     *
+     * @param pricing    the risk-neutral cube the report is computed on.
+     * @param real_world the same trades and grid under the historical
+     *                   measure (ExposureSimulationSettings::historical).
+     * @throws InvalidInput on cubes under the wrong measures, on different
+     *         grids or trades, on initial margin without a CSA, or on what
+     *         collateralise / exposure_statistics reject.
+     */
+    ExposureStatistics historical_exposure(const ExposurePaths &pricing, const ExposurePaths &real_world,
+                                           const XvaInputs &inputs, ThreadPool *pool = nullptr);
 
 } // namespace quantModeling
 

@@ -36,12 +36,14 @@ export function useWorkbench() {
 		asked && CATALOG_BY_KEY.has(asked) ? asked : DEFAULT_PRODUCT_KEY;
 	const descriptor = CATALOG_BY_KEY.get(productKey)!;
 
-	// An engine the product does not offer (an old link to a tree or the PDE,
-	// gone from the site in issue 313) opens its first one.
+	// An engine the product does not offer (an old link to a tree, gone from
+	// the site in issue 313) opens its default: the PDE when it covers the
+	// product, else Monte Carlo (WP 36 D4); a greyed one stays chosen, the
+	// API then says why, and no other engine prices in its place.
 	const engine = (
 		descriptor.engines.some((e) => e.key === search.engine)
 			? search.engine
-			: descriptor.engines[0]!.key
+			: (descriptor.defaultEngine ?? descriptor.engines[0]!.key)
 	) as EngineKey;
 	const values = useMemo(
 		() => ({ ...descriptor.defaults, ...decode(search.p, {}) }),

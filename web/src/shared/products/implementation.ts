@@ -14,6 +14,17 @@ import type { ScriptedProduct } from "./types";
  * changes: the panel then follows.
  */
 
+/** A library product's smoothing half-width, a fraction of its initial
+ * level; on several underlyings, of each one's, on its performance (issue 721). */
+const smoothingWidth = (eps: number | null, underlyings = 1) =>
+	eps == null
+		? ""
+		: `${Number((eps * 100).toPrecision(3))} % of ${
+				underlyings > 1
+					? "each underlying's initial level, on its performance"
+					: "the initial level"
+			}`;
+
 export type Measured = {
 	slug: string;
 	market: string;
@@ -90,7 +101,7 @@ function modelLines(m: Measured, p: ScriptedProduct): Line[] {
 		local_vol: multi
 			? "Each underlying on the Dupire surface [@dupire] of its own stored option chain, built from SVI slices [@svi; @gatheral]; the Brownian drivers correlated by the historical correlation of the stored closes, through a Cholesky factor [@glassermanPaths]."
 			: `The Dupire surface [@dupire] derived from SVI slices [@svi] fitted to the stored option chain of ${m.market} [@gatheral]: every vanilla of that chain reprices.`,
-		slv: "Heston [@heston] fitted to the SVI surface [@svi] by Levenberg-Marquardt on COS prices [@cos], times a leverage function calibrated by the particle method [@guyonHL] so that the model reprices the Dupire marginals [@dupire].",
+		slv: "Heston [@heston] fitted to the SVI surface [@svi] by Levenberg-Marquardt on COS prices [@cos], times a leverage function [@guyonHL] calibrated on the forward Fokker-Planck equation [@renMadanQian] so that the model reprices the Dupire marginals [@dupire].",
 		heston:
 			"Heston [@heston] fitted to the SVI surface [@svi] by Levenberg-Marquardt on COS prices [@cos].",
 		black_scholes:
@@ -134,7 +145,9 @@ function pathLines(m: Measured): Line[] {
 			"Exact: the log-normal transition from one event date to the next, no time step [@glassermanPaths].",
 		hull_white:
 			"Exact: the Gaussian transition of $x$ from one event date to the next, discount factors in closed form [@andersenPiterbarg; @glassermanPaths].",
-		local_vol: `Log-Euler at ${steps} steps a year, the local vol read off the grid at the start of each step. Milstein (strong order 1) is available [@gilesMilstein] but off: on a calibrated grid, steep at the edge of the quoted strikes, it couples the multilevel corrections worse.`,
+		local_vol: /Milstein before the dates/.test(diag)
+			? `Milstein (strong order 1) [@gilesMilstein] on every step that reaches no date, log-Euler on the steps into a date, whose closed forms need a lognormal step; ${steps} steps a year on the coarsest level, plus a step ending at each maturity of the surface, where the local vol jumps in time. The local vol is read at the step's starting spot and its end date.`
+			: `Log-Euler at ${steps} steps a year, the local vol read at the step's starting spot and its end date. The multilevel engine takes Milstein (strong order 1) [@gilesMilstein] on the steps between dates; this plain run does not.`,
 		slv: `The variance by Andersen's quadratic-exponential scheme, martingale-corrected [@andersenQE]; the spot by log-Euler with the leverage held over each step; ${steps} steps a year (on SPY's fit, 64 a year put a one-year put 2 % above 504 a year, 252 within its noise).`,
 		heston: `The variance by Andersen's quadratic-exponential scheme [@andersenQE], ${steps} steps a year and at least 32 over the product's life: nearly exact in law over a long step.`,
 	};
@@ -150,7 +163,11 @@ function pathLines(m: Measured): Line[] {
 	if (m.variance_scheme === "qe")
 		lines.push({
 			label: "For the greeks",
-			text: "A second run steps the variance by full-truncation Euler [@lord]: QE's branches have no pathwise derivative.",
+			text: `A second run steps the variance by full-truncation Euler [@lord]: QE's branches have no pathwise derivative.${
+				m.model === "heston"
+					? " Euler needs finer steps than QE, so that run takes 504 a year. Below the Feller condition, the risks to the variance parameters are differences of QE prices instead."
+					: ""
+			}`,
 		});
 	const why = grab(diag, /discretisation bias not estimated \(([^)]*)\)/);
 	if (m.multilevel)
@@ -259,23 +276,35 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 		);
 	if (m.greeks_smoothing?.startsWith("knock-out"))
 		greeks.push(
-			`Each ${m.greeks_smoothing === "knock-out" ? "barrier date" : "early redemption"} is a knock-out the model conditions on [@glassermanStaum]: the step into the date is drawn on the surviving side and the path carries its survival probability${m.greeks_smoothing === "knock-out" ? "" : ", the redemption paid on the probability it loses"}, so this part of the payoff needs no smoothing. Under Heston and SLV, where the conditioned greeks have infinite variance once Feller fails, the greeks come from a second run on the barriers' thresholds smoothed over a half-width of ${m.eps} [@andreasenSavine].`,
+			`Each ${m.greeks_smoothing === "knock-out" ? "barrier date" : "early redemption"} is a knock-out the model conditions on [@glassermanStaum]: the step into the date is drawn on the surviving side and the path carries its survival probability${m.greeks_smoothing === "knock-out" ? "" : ", the redemption paid on the probability it loses"}, so this part of the payoff needs no smoothing. Under Heston and SLV, where the conditioned greeks have infinite variance once Feller fails, the greeks come from a second run on the barriers' thresholds smoothed over a half-width of ${smoothingWidth(m.eps)} [@andreasenSavine].`,
 		);
 	if (m.eps != null && m.greeks_smoothing === "knock-out-separate")
 		greeks.push(
-			`The coupon barrier stays a comparison: for the greeks it is smoothed over a half-width of ${m.eps}, measured for this product [@andreasenSavine], in a second run; the price comes from the unsmoothed run.`,
+			`The coupon barrier stays a comparison: for the greeks it is smoothed over a half-width of ${smoothingWidth(m.eps)}, measured for this product [@andreasenSavine], in a second run; the price comes from the unsmoothed run.`,
 		);
-	if (m.eps != null && !m.greeks_smoothing?.startsWith("knock-out"))
+	if (m.greeks_smoothing === "last-step")
 		greeks.push(
-			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${m.eps}, measured for this product [@andreasenSavine]; ${
+			`The payout is read as its probability over the model's last step into the expiry, given the path before it (section 3.5 of [@gilesSzpruch]): the threshold's price with a smaller error, and smooth in the spot and the vol. Under Black-Scholes and local volatility the greeks are that probability's own pathwise derivatives, from the run that gives the price, with no smoothing. Under Heston, stochastic-local volatility and rough Bergomi they fail (the last step's volatility comes near zero where Feller fails; rough Bergomi has no closed form over a step, so its delta would read zero): there the price still comes from that run, and the greeks from a second run on the threshold smoothed over a half-width of ${smoothingWidth(m.eps)} [@andreasenSavine]. Second order (gamma, vanna, volga): central differences of these first-order risks, the spot bumped by 1 % and the vol by 25 bp, each pair on the same points.`,
+		);
+	if (
+		m.eps != null &&
+		m.greeks_smoothing !== "last-step" &&
+		!m.greeks_smoothing?.startsWith("knock-out")
+	)
+		greeks.push(
+			`The payoff jumps at a level: for the greeks its comparisons are smoothed over a half-width of ${smoothingWidth(m.eps, p.underlyings)}, measured for this product [@andreasenSavine]; ${
 				m.greeks_smoothing === "joint"
 					? "price and greeks come from one smoothed run (its price moves by less than half an error)"
 					: "the price comes from an unsmoothed run, the greeks from a second, smoothed one (smoothing would move the price by more than half an error)"
 			}. ${
-				/digital/.test(m.slug)
-					? "Second order (gamma, vanna, volga): Vibrato, pathwise up to the last step and a likelihood ratio over it [@vibrato]."
+				p.underlyings > 1
+					? "Second order (the gamma matrix, each underlying's vanna and volga): central differences of the smoothed run's first-order risks, each spot bumped by 1 % and each vol by 25 bp, each pair on the same points."
 					: "Second order: not covered by Vibrato [@vibrato], which needs the jump at the last date; the page says so in its diagnostics."
 			}`,
+		);
+	if (m.greeks_smoothing === "unsmoothed")
+		greeks.push(
+			"The payoff jumps where it freezes its best performer, but the jump only swaps two tied performances and averages out: the pathwise greeks of the unsmoothed run miss little of it (a bias measured at up to 4 % on the delta and 5 % on the vega against a bump of the price), while smoothing the choice over any width adds a noise of the order of the jump over the width [@glassermanGreeks], measured larger than that bias, so the greeks are unsmoothed. Second order: not available, Vibrato [@vibrato] covers one underlying.",
 		);
 	lines.push({ label: "Greeks", text: greeks.join(" ") });
 	const gpus = grab(diag, /(\d+ x Tesla[^,)]*|Tesla[^,)]*)/);

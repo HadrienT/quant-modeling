@@ -5,7 +5,7 @@ import {
 	useLocalVolSurface,
 	useRawIvSurface,
 } from "@/shared/api";
-import { Badge, Metric, MetricRow, SectionLabel } from "@/shared/ui";
+import { Badge, Metric, MetricRow, SectionLabel, Segmented } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import {
 	SmileChart,
@@ -88,22 +88,17 @@ export function SurfaceDiagnostics({ ticker }: { ticker: string }) {
 				</SectionLabel>
 			</div>
 
-			<div className="flex gap-1">
-				{(["raw", "cleaned", "localvol"] as Stage[]).map((s) => (
-					<button
-						key={s}
-						type="button"
-						onClick={() => setStage(s)}
-						className={
-							"h-control-sm rounded-sm border px-2.5 text-xs whitespace-nowrap max-sm:h-control-lg " +
-							(stage === s
-								? "border-accent bg-accent-soft font-semibold text-accent"
-								: "border-control-border text-ink-secondary hover:text-ink")
-						}
-					>
-						{s === "raw" ? "Raw" : s === "cleaned" ? "SVI" : "Dupire"}
-					</button>
-				))}
+			<div className="max-w-full self-start">
+				<Segmented
+					label="Stage"
+					options={[
+						{ value: "raw" as Stage, label: "Raw" },
+						{ value: "cleaned" as Stage, label: "SVI" },
+						{ value: "localvol" as Stage, label: "Dupire" },
+					]}
+					value={stage}
+					onChange={setStage}
+				/>
 			</div>
 
 			<SurfaceView

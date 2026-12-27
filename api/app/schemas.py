@@ -7,14 +7,6 @@ from pydantic import BaseModel, Field, model_validator
 from .util import today_utc
 
 
-class EngineType(str, Enum):
-    analytic = "analytic"
-    mc = "mc"
-    binomial = "binomial"
-    trinomial = "trinomial"
-    pde = "pde"
-
-
 class ComputeDevice(str, Enum):
     """Where a Monte-Carlo pricing runs (blueprint/wp/19-gpu.md §8). `auto`
     takes the GPU when the server has one and the engine supports the request
@@ -32,135 +24,6 @@ class McRng(str, Enum):
 
     pcg32 = "pcg32"
     philox = "philox"
-
-
-class AmericanEngineType(str, Enum):
-    binomial = "binomial"
-    trinomial = "trinomial"
-    #: Longstaff-Schwartz on a script, a Bermudan on 50 dates a year (#313):
-    #: the engine the site offers; the trees stay for the portfolio's marks
-    #: and as its oracle.
-    mc = "mc"
-
-
-class AsianAverageType(str, Enum):
-    arithmetic = "arithmetic"
-    geometric = "geometric"
-
-
-class BarrierKind(str, Enum):
-    up_and_in = "up-and-in"
-    up_and_out = "up-and-out"
-    down_and_in = "down-and-in"
-    down_and_out = "down-and-out"
-
-
-class DigitalPayoffKind(str, Enum):
-    cash_or_nothing = "cash-or-nothing"
-    asset_or_nothing = "asset-or-nothing"
-
-
-class LookbackStyle(str, Enum):
-    fixed_strike = "fixed-strike"
-    floating_strike = "floating-strike"
-
-
-class LookbackExtremum(str, Enum):
-    minimum = "minimum"
-    maximum = "maximum"
-
-
-class VanillaRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    is_american: bool = False
-    engine: EngineType = EngineType.analytic
-    # Capped so that a CPU run (~15 M paths/s on one core) stays inside the
-    # 20 s pricing timeout: a timed-out request cannot stop its C++ thread.
-    n_paths: int = Field(200000, ge=1, le=100_000_000)
-    seed: int = 1
-    mc_epsilon: float = 0.0
-    tree_steps: int = Field(100, ge=10)
-    pde_space_steps: int = Field(100, ge=16)
-    pde_time_steps: int = Field(100, ge=10)
-    device: ComputeDevice = Field(
-        ComputeDevice.cpu,
-        description="Monte-Carlo only: where the paths run. Ignored by the other engines.",
-    )
-    rng: McRng = Field(
-        McRng.pcg32,
-        description="Monte-Carlo on the CPU only; a GPU run always uses Philox.",
-    )
-
-
-class AmericanVanillaRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    engine: AmericanEngineType = AmericanEngineType.binomial
-    tree_steps: int = Field(100, ge=10)
-    pde_space_steps: int = Field(100, ge=16)
-    pde_time_steps: int = Field(100, ge=10)
-    n_paths: int = Field(
-        100_000,
-        ge=1_000,
-        le=2_000_000,
-        description="engine='mc': pricing paths (the exercise rule's pilot is a quarter of them, 20,000 to 200,000).",
-    )
-    seed: int = Field(1, ge=1)
-    exercise_per_year: int = Field(
-        50,
-        ge=1,
-        le=252,
-        description="engine='mc': Bermudan exercise dates a year standing for continuous exercise.",
-    )
-
-
-class AsianRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    average_type: AsianAverageType = AsianAverageType.arithmetic
-    engine: EngineType = EngineType.analytic
-    n_paths: int = 200000
-    seed: int = 1
-    mc_epsilon: float = 0.0
-
-
-class DatedAsianRequest(BaseModel):
-    """Average-price Asian priced from calendar fixing dates through the
-    timeline / day-count architecture (distinct from the legacy AsianRequest,
-    which takes a single float maturity)."""
-
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    valuation_date: date = Field(
-        default_factory=today_utc,
-        description="Time 0. Defaults to today (UTC) when omitted.",
-    )
-    fixing_dates: List[date] = Field(..., min_length=1)
-    strike: float = Field(..., gt=0.0)
-    is_call: bool = True
-    geometric: bool = False
-    day_count: Literal["ACT/365F", "ACT/360", "30/360", "ACT/ACT"] = "ACT/365F"
-    sampler: Literal["pseudo", "sobol"] = "sobol"
-    n_paths: int = Field(200_000, ge=1_000, le=5_000_000)
-    seed: int = 1
 
 
 class ScriptUnderlying(BaseModel):
@@ -191,7 +54,46 @@ class HullWhiteInputs(BaseModel):
     sigma: float = Field(
         0.01, gt=0.0, le=0.1, description="Short-rate vol, rate units (0.01 = 100bp)."
     )
-    rho: float = Field(0.0, ge=-1.0, le=1.0, description="Equity-rates correlation.")
+    rho: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        description="Equity-rates correlation rho_{S,r}. 0 by default under "
+        "model='hull_white'. Under model='heston_hull_white' the default is the "
+        "historical estimate (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years; Bouzoubaa and "
+        "Osseiran 2010, §20.1.1: no traded instrument implies it, historical "
+        "estimates are the best starting point); a value typed here overrides "
+        "it.",
+    )
+    rho_historical: bool = Field(
+        False,
+        description="model='heston_hull_white' on a ticker: insist on the "
+        "historical rho_{S,r} (weekly log returns of the ticker against weekly "
+        "changes of the 5-year Treasury yield over two years, with its 95 % "
+        "interval in the response), even if `rho` is set, and fail when the "
+        "history is missing. Without it, the historical estimate is still the "
+        "default, falling back to 0 with a warning when there is no history.",
+    )
+    rho_spot_rate_risk: bool = Field(
+        False,
+        description="model='heston_hull_white': also price at rho_{S,r} -/+ 0.2 "
+        "and, when it is the historical estimate, at its 95 % interval's bounds, "
+        "each on common random numbers with Heston re-fitted. Off by default: "
+        "it adds 40 pricings and 4 calibrations, about 60 to 70 s on a "
+        "five-year SPY product, beyond the pricing route's 20 s budget.",
+    )
+    rho_variance: float = Field(
+        0.0,
+        gt=-1.0,
+        lt=1.0,
+        description="model='heston_hull_white': the correlation rho_{v,r} of "
+        "the Heston variance with the short rate. 0 by default: weekly VIX^2 "
+        "changes against the 5-year yield give about -0.3 on two years, but "
+        "against the short rate no historical estimate beats 0 (issue 665; de "
+        "Graaf, Kandhai and Reisinger 2016, §5.5, also assume it zero). The "
+        "Heston fit prices with the full coupling whatever the value.",
+    )
     currency: Literal["USD", "EUR", "GBP", "CHF", "JPY"] = "USD"
     curve: Literal["government", "sofr", "flat"] = Field(
         "government",
@@ -357,6 +259,7 @@ class ScriptPricingInputs(BaseModel):
         "slv",
         "rough_bergomi",
         "hull_white",
+        "heston_hull_white",
     ] = Field(
         "auto",
         description=(
@@ -375,11 +278,22 @@ class ScriptPricingInputs(BaseModel):
             "dividend then come from the database. 'hull_white': the equity at a "
             "flat vol (as black_scholes) under stochastic Hull-White rates fitted "
             "to the government curve of `hull_white.currency`; df() in the script "
-            "reads the simulated curve (equity-rates hybrids, rates products)."
+            "reads the simulated curve (equity-rates hybrids, rates products). "
+            "On a ticker both hybrids carry the equity on an implied carry curve "
+            "(repo and dividend) that puts its forward on the option market's at "
+            "every expiry, held flat past the last one (a warning says so). "
+            "'heston_hull_white': Heston under those Hull-White rates, its five "
+            "parameters fitted to the ticker's surface given the rates and the "
+            "correlations hull_white.rho and hull_white.rho_variance (the "
+            "model's own characteristic function); CPU only, "
+            "prices with "
+            "greeks_method='none' (no adjoint of its QE variance step)."
         ),
     )
     hull_white: Optional[HullWhiteInputs] = Field(
-        None, description="Parameters of model='hull_white' (defaults when omitted)."
+        None,
+        description="Parameters of model='hull_white' and model='heston_hull_white' "
+        "(defaults when omitted).",
     )
     model_overrides: Optional[ModelOverrides] = Field(
         None,
@@ -429,7 +343,8 @@ class ScriptPricingInputs(BaseModel):
         description="Time steps per year for local_vol, heston and slv "
         "(ignored by black_scholes, which is simulated exactly). None, the "
         "default: 64 for heston, whose price runs step the variance by QE, "
-        "nearly exact over a long step (WP 26 §20); 252 for slv, whose "
+        "nearly exact over a long step (WP 26 §20), and 504 for its greeks, "
+        "whose run steps it by Euler (a value given here holds for both); 252 for slv, whose "
         "leverage is held over each step (on SPY's fit of 2026-11-19, 64 a "
         "year put a 1y put 2 % above 504 a year, 252 within its noise), and "
         "for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 "
@@ -541,7 +456,10 @@ class ScriptPricingInputs(BaseModel):
         le=0.1,
         description="Multilevel target as a share of the price (0.2 % by "
         "default), split half to the standard error, half to the "
-        "discretisation bias.",
+        "discretisation bias. It is the target at 50,000 paths: n_paths "
+        "scales it by sqrt(50,000 / n_paths), as it would a plain run's error "
+        "(a multilevel run sizes its levels to the target, not to a path "
+        "count).",
     )
     bias_estimate: bool = Field(
         True,
@@ -564,12 +482,13 @@ class ScriptPricingInputs(BaseModel):
     )
     milstein: bool = Field(
         False,
-        description="model='local_vol': the Milstein step instead of "
-        "log-Euler (strong order 1; with mlmc_eps, the levels' variance "
-        "decays as h^2 on a smooth surface). CPU only. Not advised on a "
-        "calibrated market grid: where the local vol's slope is steep at the "
-        "edge of the quoted strikes, it makes the levels' coupling worse "
-        "(blueprint WP 26 §9.2).",
+        description="model='local_vol': the Milstein step on every step, "
+        "the steps into a date included, instead of log-Euler. CPU only, and "
+        "it refuses the closed forms over the step into a date (lastStep*, "
+        "knock-outs). Without it, the multilevel route (mlmc 'auto' or 'on') "
+        "already takes Milstein on the steps that reach no date, with a step "
+        "ending at each maturity jump of the surface (blueprint WP 26 §26.5); "
+        "the plain engine stays log-Euler.",
     )
     greeks_method: Literal["none", "aad"] = Field(
         "none",
@@ -662,6 +581,14 @@ class ScriptRequest(ScriptPricingInputs):
     """Price a payoff described in text."""
 
     script: str = Field(..., min_length=1, description="The script source text.")
+    historical_fixings: Optional[Dict[date, List[float]]] = Field(
+        None,
+        description="A seasoned script's past fixings: date -> the spot of "
+        "each underlying on it, for every event on or before the valuation "
+        "date (an event on the valuation date left out is fixed on the day's "
+        "spot). Its past events are replayed on them; the flows they paid are "
+        "not in the price.",
+    )
     knock_outs_as_thresholds: bool = Field(
         False,
         description="Price knockOutAbove / knockOutBelow as the thresholds they "
@@ -674,10 +601,12 @@ class ScriptRequest(ScriptPricingInputs):
 class ScriptedProductRequest(ScriptPricingInputs):
     """Price a product of the script library (api/app/product_library) from
     its term sheet: the terms replace the defaults the script declares. An
-    equity product starts on the valuation date, its first fixing today's
-    spot (levels in % of the initial level are % of today's spot); a rates
-    product a few days later. The response carries the script actually
-    priced."""
+    equity product starts on `start` (the valuation date when not given):
+    later, it is a forward start; earlier, its past events are fixed on the
+    underlying's stored closes; every date past, the response is its
+    settlement (`PricingResponse.settlement`), not a price. A rates product
+    starts a few days after the valuation date. The response carries the
+    script actually priced."""
 
     product: str = Field(
         ..., min_length=1, description="Library slug, e.g. 'worst-of-autocall'."
@@ -709,13 +638,73 @@ class ScriptedProductRequest(ScriptPricingInputs):
             "digital calls and puts, the forward): Black-Scholes at the "
             "implied vol of the ticker's stored smile at the option's own "
             "strike and expiry, a digital as the strike derivative of that "
-            "market price (its skew included). 'pde': "
+            "market price (its skew included); the basket call (Choi 2018), "
+            "the outperformance option (Margrabe at spread 0), the worst-of "
+            "and best-of calls on three assets (Johnson 1987) under "
+            "correlated Black-Scholes, each asset at its smile's implied vol "
+            "at the strike k x its spot and the expiry, deltas and vegas per "
+            "asset by central bumps (`risks`); the American call and put by "
+            "Andersen-Lake-Offengenden (2016) under Black-Scholes at the same "
+            "smile vol, continuous exercise (the script's exercise dates, "
+            "weekly by default, are the PDE's and the Monte Carlo's). 'pde': "
             "the 1D finite-difference PDE under local vol ('auto' or "
             "'local_vol') or Black-Scholes, for the vanillas, digitals, "
             "Americans and single-asset barriers (blueprint/wp/33-pde.md): "
             "the Pricing page's default for them."
         ),
     )
+    # The term sheet's start and schedule (blueprint/wp/36-term-sheet-
+    # schedules.md): the dates given explicitly or as a regular interval.
+    # With any of these every date is where the term sheet puts it in the
+    # calendar, the start on `start` (the valuation date when not given).
+    start: Optional[date] = Field(
+        None,
+        description="The product's first date (its strike fixing). After the "
+        "valuation date: a forward start. Before it: a product already "
+        "started, its past events fixed on the ticker's stored closes (an "
+        "explicit error names a missing one); every date past, the response "
+        "is its settlement. None: the valuation date, the dates moving with it.",
+    )
+    end: Optional[date] = Field(
+        None,
+        description="The product's last date, in place of `maturity`: the dates "
+        "in between stretched in proportion, the last one set to the day.",
+    )
+    observation_frequency: Optional[str] = Field(
+        None,
+        pattern=r"^[1-9][0-9]{0,2}[DWMY]$",
+        description="The tenor of the product's regular observations (its "
+        "schedule() lines): 1D, 1W, 2W, 1M, 3M, 6M, 1Y. A product that "
+        "observes on no regular interval refuses it.",
+    )
+    observation_dates: Optional[List[date]] = Field(
+        None,
+        min_length=1,
+        description="The observation dates written out, in place of the "
+        "product's one observation schedule; each strictly between the start "
+        "and the end. Not with `observation_frequency`.",
+    )
+    event_dates: Optional[List[date]] = Field(
+        None,
+        min_length=1,
+        description="The product's own dated events between its start and its "
+        "end (an autocall's call dates), one for one and in order.",
+    )
+
+    @model_validator(mode="after")
+    def _one_length(self):
+        if self.start is not None and self.end is not None and self.end <= self.start:
+            raise ValueError(f"the end {self.end} is not after the start {self.start}")
+        if self.end is not None and self.maturity is not None:
+            raise ValueError(
+                "give the product's length as `maturity` or `end`, not both"
+            )
+        if self.observation_frequency is not None and self.observation_dates:
+            raise ValueError(
+                "give the observations as `observation_frequency` or "
+                "`observation_dates`, not both"
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -820,6 +809,14 @@ class ScriptAnalysis(BaseModel):
         "set by the bridge survivals or lastStepDigital, whose values are smooth.",
     )
     path_dependent: bool
+    fuzzy_self_referencing_flags: List[str] = Field(
+        default_factory=list,
+        description="Variables (flags, counters) that a fuzzy run tests, by a "
+        "discrete comparison, in the condition of an `if` which also assigns "
+        "them: smoothed, the assignment blends with the variable's own degree, "
+        "a bias of the order of the width. A variable decided by call() / "
+        "exercise() alone stays crisp and is not listed.",
+    )
 
 
 class ModelRecommendation(BaseModel):
@@ -843,103 +840,6 @@ class ScriptValidateResponse(BaseModel):
     )
 
 
-class BarrierRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    barrier_level: float = Field(..., gt=0.0)
-    barrier_kind: BarrierKind
-    rebate: float = 0.0
-    # Barrier MC runs 9 path-variants per path (CRN Greek scheme);
-    # 50 000 paths keeps latency under ~2 s.  Raise for more precision.
-    n_paths: int = 50000
-    seed: int = 1
-    mc_epsilon: float = 0.0
-    # 0 = auto (50 steps/yr).  Pass > 0 to override.
-    n_steps: int = 0
-    brownian_bridge: bool = True
-
-
-class DigitalRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    payoff_type: DigitalPayoffKind = DigitalPayoffKind.cash_or_nothing
-    cash_amount: float = Field(1.0, gt=0.0)
-
-
-class LookbackRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    vol: float = Field(..., gt=0.0)
-    is_call: bool
-    style: LookbackStyle = LookbackStyle.fixed_strike
-    # extremum is only relevant for fixed-strike; ignored for floating-strike.
-    extremum: LookbackExtremum = LookbackExtremum.maximum
-    n_steps: int = 0  # 0 = auto (252 × T steps)
-    n_paths: int = 200000
-    seed: int = 1
-    mc_antithetic: bool = True
-    mc_epsilon: float = 0.0
-
-
-class BasketRequest(BaseModel):
-    # Per-asset parameters (all lists must have the same length n ≥ 2)
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    weights: List[float] = Field(default_factory=list)
-    # Uniform pairwise correlation ρ ∈ (-1, 1).
-    # The full n×n correlation matrix is C[i][j] = ρ for i≠j, 1 for i=j.
-    pairwise_correlation: float = Field(0.0, ge=-0.999, le=0.999)
-    # Basket-level parameters
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    is_call: bool
-    n_paths: int = 200000
-    seed: int = 1
-    mc_antithetic: bool = True
-
-
-class FutureRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float
-    notional: float = 1.0
-
-
-class ZeroCouponBondRequest(BaseModel):
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    notional: float = 1.0
-    discount_times: List[float] = Field(default_factory=list)
-    discount_factors: List[float] = Field(default_factory=list)
-
-
-class FixedRateBondRequest(BaseModel):
-    maturity: float = Field(..., gt=0.0)
-    rate: float
-    coupon_rate: float = Field(..., ge=0.0)
-    coupon_frequency: int = Field(1, ge=1)
-    notional: float = 1.0
-    discount_times: List[float] = Field(default_factory=list)
-    discount_factors: List[float] = Field(default_factory=list)
-
-
 class Greeks(BaseModel):
     delta: Optional[float] = None
     gamma: Optional[float] = None
@@ -959,6 +859,39 @@ class Greeks(BaseModel):
     volga: Optional[float] = None
     vanna_std_error: Optional[float] = None
     volga_std_error: Optional[float] = None
+
+
+class SecondOrderRisks(BaseModel):
+    """A script's second order per underlying (issue 696): the gamma matrix
+    and each asset's vanna and volga, central differences of the GPU's
+    first-order risks (the method in `second_order_method`). For one
+    underlying the 1 x 1 matrix is `greeks.gamma`."""
+
+    labels: List[str] = Field(
+        description="The underlyings' spot labels, in the matrix's order: "
+        "'spot' for one, 'spot[i]' for several (asset i, spot(i) in the script)."
+    )
+    gamma: List[List[float]] = Field(
+        description="d2 price / d S_i d S_j, n x n and symmetric: a cross term "
+        "is the mean of its two estimates (bump i read on delta j, bump j read "
+        "on delta i)."
+    )
+    gamma_std_error: List[List[float]]
+    spot_bumps: List[float] = Field(
+        description="Each spot's bump, in its own units (1 % of the spot)."
+    )
+    vanna: Optional[List[float]] = Field(
+        None,
+        description="d vega_i / d S_i per asset, against its own vol "
+        "(Black-Scholes) or a parallel shift of its own local-vol grid. Null "
+        "for a model without one (Heston, SLV).",
+    )
+    vanna_std_error: Optional[List[float]] = None
+    volga: Optional[List[float]] = Field(
+        None, description="d vega_i / d vol_i per asset, the same vol direction."
+    )
+    volga_std_error: Optional[List[float]] = None
+    vol_bump: Optional[float] = None
 
 
 class BondAnalytics(BaseModel):
@@ -1004,10 +937,17 @@ class HestonFit(BaseModel):
     n_quotes: int
     n_maturities: int
     feller: bool = Field(..., description="2 kappa theta > xi^2.")
+    horizon: Optional[float] = Field(
+        None,
+        description="Set when the fit left surface slices out (issue 671): "
+        "the last maturity it sees, in years, the last option expiry with a "
+        "market forward. The warning heston_fit_beyond_last_expiry lists the "
+        "slices left out.",
+    )
 
 
 class LeverageFit(BaseModel):
-    """The SLV leverage L(K, T) on the Dupire grid (market/slv_calibration.hpp)."""
+    """The SLV leverage L(K, T) (market/slv_calibration.hpp)."""
 
     min: float
     max: float
@@ -1018,10 +958,15 @@ class LeverageFit(BaseModel):
     )
     clamped_mass: Optional[float] = Field(
         None,
-        description="Share of the calibration's particles, over every column, "
-        "in those points: how much of the distribution is not matched.",
+        description="Probability mass on those points, averaged over the "
+        "calibration's steps: how much of the distribution is not matched.",
     )
-    n_particles: int
+    method: str = Field(
+        ...,
+        description="How the leverage was calibrated: 'fokker_planck_pde' "
+        "(the forward Fokker-Planck PDE, WP 33 P4).",
+    )
+    steps_per_year: int = Field(..., description="The calibration's time steps a year.")
 
 
 class RoughBergomiFit(BaseModel):
@@ -1047,16 +992,119 @@ class RoughBergomiFit(BaseModel):
     mc_vol_error: float
 
 
+class ParameterSource(BaseModel):
+    """One parameter of a calibrated model and where its value comes from."""
+
+    name: str
+    value: float
+    source: str
+
+
+class RhoSpotRateScenario(BaseModel):
+    """The price at one bumped rho_{S,r} (heston_hull_white.py)."""
+
+    label: str = Field(..., description="'-0.2', '+0.2', '95 % low', '95 % high'.")
+    rho: float = Field(..., description="The rho_{S,r} priced at, after clamping.")
+    clamped: bool = Field(
+        False, description="The bump was cut to keep |rho_{S,r}| <= 0.99."
+    )
+    npv: Optional[float] = Field(
+        None, description="The price there: the base price plus `change`."
+    )
+    change: Optional[float] = Field(
+        None, description="npv minus the base price, on common random numbers."
+    )
+    change_std_error: Optional[float] = Field(
+        None,
+        description="The Monte-Carlo standard error of `change`, from paired "
+        "replicates (same seed and paths at both correlations).",
+    )
+    error: Optional[str] = Field(
+        None,
+        description="Why this scenario could not be priced (the Heston fit "
+        "failed at that correlation): reported, not dropped.",
+    )
+
+
+class RhoSpotRateRisk(BaseModel):
+    """model='heston_hull_white': the price's sensitivity to the equity-rates
+    correlation, which no traded instrument implies (Bouzoubaa and Osseiran
+    2010, §20.1.1: "risk-related margins will need to be taken")."""
+
+    base_rho: float
+    method: str = Field(
+        ...,
+        description="How the scenarios are priced: common random numbers, "
+        "the Heston re-fitted at each correlation.",
+    )
+    replicates: int = Field(
+        ..., description="Paired runs the standard errors are estimated from."
+    )
+    independent_std_error: float = Field(
+        ...,
+        description="The standard error a difference of two independent runs "
+        "of the base path count would have: what common random numbers save.",
+    )
+    scenarios: List[RhoSpotRateScenario]
+    seconds: float = Field(..., description="Wall time of the scenarios.")
+
+
+class HestonHullWhiteFit(BaseModel):
+    """model='heston_hull_white': Heston fitted to the stored surface under
+    the Hull-White rates and the two rates correlations, each quote priced
+    by the model's own characteristic function (C++
+    market/heston_calibration.hpp, calibrate_heston_hull_white).
+    iv_rmse / iv_worst: implied-vol errors over the fitted points, in vol
+    (0.01 = one vol point). n_quotes / n_maturities: the points they cover;
+    the warning heston_hull_white_unpriced counts the others."""
+
+    iv_rmse: float
+    iv_worst: float
+    n_quotes: int
+    n_maturities: int
+    feller: bool = Field(..., description="2 kappa theta > xi^2.")
+    rho_bounds: List[float] = Field(
+        ...,
+        description="The interval rho_{S,v} was fitted in: the (S, v, r) "
+        "correlation matrix is positive semi-definite inside it.",
+    )
+    horizon: Optional[float] = Field(
+        None,
+        description="Set when the fit left surface slices out (issue 671): "
+        "the last maturity it sees, in years, the last option expiry with a "
+        "market forward. The warning heston_fit_beyond_last_expiry lists the "
+        "slices left out.",
+    )
+    parameters: List[ParameterSource] = Field(
+        ...,
+        description="Every parameter of the model, Heston's and the rates', "
+        "with its source.",
+    )
+    rho_spot_rate_risk: Optional[RhoSpotRateRisk] = Field(
+        None,
+        description="The price at other equity-rates correlations "
+        "(hull_white.rho_spot_rate_risk, off by default).",
+    )
+
+
 class ModelCalibration(BaseModel):
     ticker: str
     snapshot: date
     heston: Optional[HestonFit] = None
+    heston_hull_white: Optional[HestonHullWhiteFit] = None
     leverage: Optional[LeverageFit] = None
     rough_bergomi: Optional[RoughBergomiFit] = None
     flat_vol: Optional[float] = Field(
         None,
-        description="Flat Black-Scholes on a ticker: the at-the-money implied "
-        "vol of the stored smile at the script's last date.",
+        description="Flat Black-Scholes on a ticker: the implied vol of the "
+        "stored smile at the script's last date, read where flat_vol_point says "
+        "(a library product's strike or touch level, as the analytic and PDE "
+        "tabs read it; a script a user wrote, at the money).",
+    )
+    flat_vol_point: Optional[str] = Field(
+        None,
+        description="Where flat_vol was read on the smile: the strike, the "
+        "touch level or the money.",
     )
     rates_curve: Optional[str] = Field(
         None,
@@ -1183,9 +1231,16 @@ class ModelChoice(BaseModel):
         "slv",
         "rough_bergomi",
         "hull_white",
+        "heston_hull_white",
     ]
     model: Literal[
-        "black_scholes", "local_vol", "heston", "slv", "rough_bergomi", "hull_white"
+        "black_scholes",
+        "local_vol",
+        "heston",
+        "slv",
+        "rough_bergomi",
+        "hull_white",
+        "heston_hull_white",
     ]
     code: str = Field(
         ..., description="Stable key of the reason ('user' when chosen by hand)."
@@ -1212,7 +1267,7 @@ class ModelChoice(BaseModel):
 
 class ComputeTimings(BaseModel):
     """compute_ms split by phase. The phases are exclusive: market + calibration
-    + engine + other = compute_ms. greeks_ms comes on top of it."""
+    + engine + other = compute_ms."""
 
     market_ms: float = Field(
         ...,
@@ -1230,16 +1285,69 @@ class ComputeTimings(BaseModel):
         description="The numerical method alone: the Monte-Carlo run(s) with "
         "their adjoint greeks, the tree, the PDE or the closed form.",
     )
+    compile_ms: float = Field(
+        0.0,
+        description="Compiling the script's GPU kernels (NVRTC and nvJitLink), "
+        "taken out of engine_ms: a one-off cost, the next runs of the same "
+        "script and model read the kernels from the cache. 0 when none was "
+        "compiled.",
+    )
     other_ms: float = Field(
         ...,
         description="What no phase covers: script parsing, model choice, "
         "Python glue.",
     )
-    greeks_ms: float = Field(
-        0.0,
-        description="The greeks the engine did not give, by bumping and "
-        "revaluing (bumped_greeks): each revaluation reloads its market. Not in "
-        "compute_ms.",
+
+
+class KernelReport(BaseModel):
+    """What a pricing did with its script's GPU kernels (issue 626)."""
+
+    compiled: int = Field(..., description="Kernels compiled by this pricing.")
+    read_from_cache: int = Field(
+        ..., description="Kernels read from the server's disk cache."
+    )
+    in_memory: int = Field(
+        ..., description="Kernels found already loaded by the server."
+    )
+    compile_ms: float = Field(
+        ..., description="The time the compiled ones took, in milliseconds."
+    )
+
+
+class KernelEntry(BaseModel):
+    """One GPU kernel a script's pricing runs."""
+
+    kind: Literal["price", "tangent", "adjoint", "vibrato"] = Field(
+        ...,
+        description="price: the paths' payoffs; tangent: forward-mode risks; "
+        "adjoint: the per-path adjoint (the risks); vibrato: the second order "
+        "of a payoff that jumps.",
+    )
+    outcome: Literal["compiled", "read_from_cache", "in_memory"] = Field(
+        ...,
+        description="compiled now, read from the disk cache, or already loaded.",
+    )
+    ms: float = Field(..., description="Compile (or read) time, in milliseconds.")
+
+
+class ScriptCompileResponse(BaseModel):
+    """POST /price/scripted/compile: the GPU kernels Price would run for the
+    request, compiled without pricing."""
+
+    gpu: bool = Field(
+        ..., description="Whether this server has a GPU to compile kernels for."
+    )
+    kernels: List[KernelEntry] = Field(
+        default_factory=list,
+        description="Each kernel, in the order the pricing asks for them.",
+    )
+    compile_ms: float = Field(
+        0.0, description="The time the kernels compiled now took, in milliseconds."
+    )
+    note: Optional[str] = Field(
+        None,
+        description="Why there is nothing to compile, when there is not (the "
+        "CPU prices these settings, or the script runs interpreted).",
     )
 
 
@@ -1289,8 +1397,34 @@ class PrecisionOutcome(BaseModel):
     note: str = ""
 
 
+class SettledFlow(BaseModel):
+    date: date
+    amount: float = Field(
+        ..., description="What the event paid, undiscounted, per unit of the product."
+    )
+
+
+class Settlement(BaseModel):
+    """A product whose every date is past (WP 36): what its fixings paid."""
+
+    flows: List[SettledFlow] = Field(
+        ..., description="Each event that paid something, at its date."
+    )
+    total: float = Field(
+        ..., description="The flows added up, not compounded: not a price."
+    )
+    fixings: Dict[date, List[float]] = Field(
+        ..., description="The closes the events were fixed on."
+    )
+
+
 class PricingResponse(BaseModel):
     npv: float
+    settlement: Optional[Settlement] = Field(
+        None,
+        description="A library product whose every date is past: its settled "
+        "flows. `npv` is then their sum, undiscounted, and no greek is given.",
+    )
     greeks: Greeks
     bond_analytics: Optional[BondAnalytics] = None
     diagnostics: str
@@ -1307,17 +1441,22 @@ class PricingResponse(BaseModel):
         None,
         description="Server-side wall time of the pricing, in milliseconds: "
         "market data, calibration and engine (`timings` splits it); excludes "
-        "network, request parsing and `timings.greeks_ms`.",
+        "network and request parsing.",
     )
     timings: Optional[ComputeTimings] = Field(
         None,
         description="Where the server time went (compute_timing.py). Null "
         "outside the pricing routes.",
     )
+    kernels: Optional[KernelReport] = Field(
+        None,
+        description="Script pricings on the GPU: the kernels compiled, read "
+        "from the cache or found loaded. Null when no GPU kernel was asked for.",
+    )
     bumped_greeks: List[str] = Field(
         default_factory=list,
         description="The greeks the engine does not give, computed by bumping an "
-        "input and revaluing (greeks_fallback.py): finite differences, with no "
+        "input and revaluing (the rates pricers, a script's own bumps): finite differences, with no "
         "standard error. The others are the engine's own.",
     )
     device: Literal["cpu", "gpu"] = Field(
@@ -1333,6 +1472,11 @@ class PricingResponse(BaseModel):
         description="Scripts priced with second_order=True: how gamma, vanna "
         "and volga were computed (the bump on the GPU's adjoint, its bumps and "
         "pairing). Null when they were not.",
+    )
+    second_order: Optional[SecondOrderRisks] = Field(
+        None,
+        description="Scripts priced with second_order=True: the gamma matrix "
+        "and the vanna and volga of each underlying. Null when they were not.",
     )
     precision: Optional[PrecisionOutcome] = Field(
         None, description="Set when priced to a precision (the request's `precision`)."
@@ -1532,237 +1676,6 @@ class RatesHistoryResponse(BaseModel):
     points: List[RateHistoryPoint]
 
 
-# ---------------------------------------------------------------------------
-# Autocall
-# ---------------------------------------------------------------------------
-
-
-class AutocallRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    observation_dates: List[float] = Field(..., min_length=1)
-    autocall_barrier: float = Field(1.0, gt=0.0)
-    coupon_barrier: float = Field(0.8, gt=0.0)
-    put_barrier: float = Field(0.6, gt=0.0)
-    coupon_rate: float = Field(0.05, ge=0.0)
-    notional: float = 1000.0
-    memory_coupon: bool = True
-    ki_continuous: bool = False
-    n_paths: int = 200000
-    seed: int = 1
-
-
-# ---------------------------------------------------------------------------
-# Mountain / Himalaya
-# ---------------------------------------------------------------------------
-
-
-class MountainRequest(BaseModel):
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    correlations: List[List[float]] = Field(default_factory=list)
-    observation_dates: List[float] = Field(..., min_length=1)
-    strike: float = 0.0
-    is_call: bool = True
-    rate: float = 0.05
-    notional: float = 100.0
-    n_paths: int = 200000
-    seed: int = 1
-
-
-# ---------------------------------------------------------------------------
-# Variance Swap
-# ---------------------------------------------------------------------------
-
-
-class VarianceSwapRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    strike_var: float = Field(..., ge=0.0, description="Annualised variance strike")
-    notional: float = 100.0
-    observation_dates: List[float] = Field(default_factory=list)
-    engine: EngineType = EngineType.analytic
-    n_paths: int = 200000
-    seed: int = 1
-
-
-# ---------------------------------------------------------------------------
-# Volatility Swap
-# ---------------------------------------------------------------------------
-
-
-class VolatilitySwapRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    strike_vol: float = Field(..., ge=0.0, description="Annualised vol strike")
-    notional: float = 100.0
-    observation_dates: List[float] = Field(default_factory=list)
-    n_paths: int = 200000
-    seed: int = 1
-
-
-# ---------------------------------------------------------------------------
-# Dispersion Swap
-# ---------------------------------------------------------------------------
-
-
-class DispersionSwapRequest(BaseModel):
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    weights: List[float] = Field(default_factory=list)
-    pairwise_correlation: float = Field(0.0, ge=-0.999, le=0.999)
-    maturity: float = Field(..., gt=0.0)
-    strike_spread: float = 0.0
-    rate: float = 0.05
-    notional: float = 100.0
-    observation_dates: List[float] = Field(default_factory=list)
-    n_paths: int = 200000
-    seed: int = 1
-
-
-# ---------------------------------------------------------------------------
-# FX Forward
-# ---------------------------------------------------------------------------
-
-
-class FXForwardRequest(BaseModel):
-    spot: float = Field(..., gt=0.0, description="Spot FX rate (domestic per foreign)")
-    rate_domestic: float
-    rate_foreign: float
-    vol: float = Field(0.1, ge=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    notional: float = 1.0
-
-
-# ---------------------------------------------------------------------------
-# FX Option
-# ---------------------------------------------------------------------------
-
-
-class FXOptionRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate_domestic: float
-    rate_foreign: float
-    vol: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    is_call: bool = True
-    notional: float = 1.0
-
-
-class QuantoRequest(BaseModel):
-    """A European option on a foreign-currency asset, paid in the domestic
-    currency at a conversion rate fixed in advance (Reiner 1992). Rates and
-    vols are decimals; `correlation` is corr(asset, FX) with the FX rate
-    quoted domestic per foreign (a EUR asset paid in USD: EUR/USD) — the
-    /market/fx/correlation endpoint estimates it."""
-
-    spot: float = Field(
-        ..., gt=0.0, description="Asset, in its own (foreign) currency."
-    )
-    strike: float = Field(..., gt=0.0, description="In the foreign currency.")
-    maturity: float = Field(..., gt=0.0)
-    rate_domestic: float = Field(description="Payment currency's rate.")
-    rate_foreign: float = Field(description="Asset currency's rate.")
-    dividend: float = 0.0
-    vol: float = Field(..., gt=0.0, description="Asset volatility σ_S.")
-    fx_vol: float = Field(..., gt=0.0, description="FX volatility σ_X.")
-    correlation: float = Field(..., ge=-1.0, le=1.0)
-    fx_rate: float = Field(
-        1.0, gt=0.0, description="Fixed conversion rate, domestic per foreign."
-    )
-    is_call: bool = True
-    engine: Literal["analytic", "mc"] = "analytic"
-    n_paths: int = Field(200_000, ge=1_000, le=5_000_000)
-    seed: int = 1
-
-
-# ---------------------------------------------------------------------------
-# Commodity Forward
-# ---------------------------------------------------------------------------
-
-
-class CommodityForwardRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    storage_cost: float = 0.0
-    convenience_yield: float = 0.0
-    vol: float = Field(0.2, ge=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    notional: float = 1.0
-
-
-# ---------------------------------------------------------------------------
-# Commodity Option
-# ---------------------------------------------------------------------------
-
-
-class CommodityOptionRequest(BaseModel):
-    spot: float = Field(..., gt=0.0)
-    rate: float
-    storage_cost: float = 0.0
-    convenience_yield: float = 0.0
-    vol: float = Field(..., gt=0.0)
-    strike: float = Field(..., gt=0.0)
-    maturity: float = Field(..., gt=0.0)
-    is_call: bool = True
-    notional: float = 1.0
-
-
-# ---------------------------------------------------------------------------
-# Rainbow (worst-of / best-of)
-# ---------------------------------------------------------------------------
-
-
-class RainbowKind(str, Enum):
-    worst_of = "worst-of"
-    best_of = "best-of"
-
-
-class RainbowRequest(BaseModel):
-    spots: List[float] = Field(..., min_length=2)
-    vols: List[float] = Field(..., min_length=2)
-    dividends: List[float] = Field(default_factory=list)
-    pairwise_correlation: float = Field(0.0, ge=-0.999, le=0.999)
-    maturity: float = Field(..., gt=0.0)
-    strike: float = Field(1.0, description="Performance strike (1.0 = ATM)")
-    is_call: bool = True
-    rate: float = 0.05
-    notional: float = 100.0
-    rainbow_kind: RainbowKind = RainbowKind.worst_of
-    n_paths: int = 200000
-    seed: int = 1
-
-
-class LocalVolResponse(BaseModel):
-    """Pricing result from the Dupire local-vol MC engine."""
-
-    ticker: str
-    spot: float
-    npv: float
-    mc_std_error: float
-    delta: Optional[float] = None
-    gamma: Optional[float] = None
-    theta: Optional[float] = None
-    rho: Optional[float] = None
-    vega_parallel: Optional[float] = None
-    n_clean_quotes: int
-    cleaning_summary: str
-    diagnostics: str
-
-
 class CleanedIVSurfaceResponse(BaseModel):
     """Cleaned & smoothed IV surface grid (bicubic spline evaluated on a regular mesh)."""
 
@@ -1941,6 +1854,14 @@ class SABRParamsIn(BaseModel):
     nu: float = Field(..., ge=0)
 
 
+#: The distribution's horizon: 20 y for SABR, whose long maturities are
+#: where Hagan's expansion fails and the 2D PDE smile matters (issue 711; route
+#: time measured there), 5 y for the other models as before (a ticker's
+#: surface beyond its listed maturities is extrapolated).
+DISTRIBUTION_MAX_TTM = 5.0
+DISTRIBUTION_MAX_TTM_SABR = 20.0
+
+
 class DistributionRequest(BaseModel):
     """The law of a model's paths (engines/mc/path_distribution.hpp, WP 29).
 
@@ -1958,7 +1879,14 @@ class DistributionRequest(BaseModel):
     sabr: Optional[SABRParamsIn] = None
     heston: Optional[HestonParams] = None
     rate: float = 0.05
-    ttm: float = Field(1.0, gt=0, le=5)
+    ttm: float = Field(
+        1.0,
+        gt=0,
+        le=DISTRIBUTION_MAX_TTM_SABR,
+        description=f"Horizon in years: up to {DISTRIBUTION_MAX_TTM_SABR:g} for "
+        f"SABR (where Hagan's expansion fails most, issue 711), "
+        f"{DISTRIBUTION_MAX_TTM:g} for the other models.",
+    )
     n_steps: int = Field(60, ge=4, le=250)
     n_paths: int = Field(10_000, ge=1_000, le=20_000)
     n_display: int = Field(30, ge=0, le=100)
@@ -2001,6 +1929,11 @@ class DistributionRequest(BaseModel):
                 raise ValueError(
                     f"{self.model.value} needs its parameters and a spot, or a ticker"
                 )
+        if self.model != SimulationModel.sabr and self.ttm > DISTRIBUTION_MAX_TTM:
+            raise ValueError(
+                f"ttm is at most {DISTRIBUTION_MAX_TTM:g} years for "
+                f"{self.model.value} ({DISTRIBUTION_MAX_TTM_SABR:g} for SABR)"
+            )
         if self.barrier <= self.barrier_strike:
             raise ValueError("the barrier must be above the strike")
         if any(m <= 0 for m in self.moneyness):
@@ -2024,9 +1957,29 @@ class SmileOut(BaseModel):
         ..., description="Black-76; null outside the no-arbitrage bounds."
     )
     iv_stderr: List[Optional[float]]
+    absorbed: float = Field(
+        0.0,
+        description=(
+            "Forward smile: share of the paths absorbed at 0 by the start date"
+            " (SABR, beta < 1). The forward smile is conditional on the forward"
+            " alive at t1. 0 for the spot smiles."
+        ),
+    )
     market_iv: Optional[List[Optional[float]]] = Field(
         None,
         description="The stored SVI surface at the same moneyness; null where not quoted.",
+    )
+    hagan_iv: Optional[List[Optional[float]]] = Field(
+        None,
+        description="SABR only, spot smiles: Hagan 2002's implied vol at the same strikes.",
+    )
+    pde_iv: Optional[List[Optional[float]]] = Field(
+        None,
+        description=(
+            "SABR only, spot smiles: the model's implied vol by its 2D PDE"
+            " (sabr_pde_2d.hpp, no expansion; grid in `sabr_pde_grid`); null"
+            " outside the no-arbitrage bounds."
+        ),
     )
 
 
@@ -2098,6 +2051,15 @@ class DistributionResponse(BaseModel):
     forward_smile: Optional[SmileOut] = None
     barrier: Optional[BarrierOut] = None
     market: Optional[DistributionMarket] = None
+    device: str = Field(
+        "cpu",
+        description="Where the paths were simulated: 'cpu', or 'gpu (<card>)' "
+        "for SABR when the server has a GPU (the same scheme and draws as the CPU).",
+    )
+    sabr_pde_grid: Optional[List[int]] = Field(
+        None,
+        description="SABR: the 2D PDE's grid behind `pde_iv` (x, y intervals, time steps).",
+    )
 
 
 class RiskProfileRequest(BaseModel):
@@ -2152,8 +2114,9 @@ class MaturityVega(BaseModel):
 
 
 class MarketVegaResponse(BaseModel):
-    """dV / d(each quoted implied vol) of a library product under the local
-    vol of the stored chain: the Dupire superbucket (lot 17h)."""
+    """dV / d(each quoted implied vol) of a library product: under the local
+    vol of the stored chain, the Dupire superbucket (lot 17h); under Heston,
+    its parameter risks through Heston's calibration (issue 653)."""
 
     product: str
     ticker: str
@@ -2171,4 +2134,17 @@ class MarketVegaResponse(BaseModel):
         "cpu",
         description="Where the adjoint Monte-Carlo ran: the CPU tape, or the "
         "GPU's per-path adjoint (blueprint WP 19 §6).",
+    )
+    model: Literal["local_vol", "heston"] = Field(
+        "local_vol",
+        description="The model differentiated: 'local_vol', the Dupire "
+        "superbucket through each smile's fit; 'heston', the model-parameter "
+        "risks chained through Heston's calibration (issue 653), one vega per "
+        "implied vol Heston was fitted to.",
+    )
+    notes: List[str] = Field(
+        default_factory=list,
+        description="What the figures are not: a parameter frozen on a "
+        "calibration bound, another model's vega shown in place of the one "
+        "priced (SLV: what its own would need).",
     )

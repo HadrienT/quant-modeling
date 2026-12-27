@@ -1,10 +1,11 @@
 #include "quantModeling/engines/analytic/swap.hpp"
 
+#include "linear_legs.hpp"
+#include "quantModeling/utils/bachelier.hpp"
 #include "quantModeling/utils/stats.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace quantModeling
 {
@@ -18,20 +19,16 @@ namespace quantModeling
 
     SwapValuation value_swap(const InterestRateSwap &swap, const MultiCurve &curves)
     {
-        if (swap.fixed_leg.empty() || swap.floating_leg.empty())
-            throw InvalidInput("value_swap: both legs need at least one coupon");
+        const auto legs = linear_legs::swap_legs<Real>(
+            swap, [&](Time t)
+            { return curves.discount.discount(t); },
+            [&](Time t)
+            { return curves.projection.discount(t); });
         SwapValuation v;
-        for (const CouponPeriod &c : swap.fixed_leg)
-            v.annuity += c.accrual * curves.discount.discount(c.payment);
-        Real floating = 0.0;
-        for (const CouponPeriod &c : swap.floating_leg)
-        {
-            const Real F = forward_rate(curves.projection, c.start, c.end, c.accrual);
-            floating += (F + swap.spread) * c.accrual * curves.discount.discount(c.payment);
-        }
-        v.par_rate = floating / v.annuity;
+        v.annuity = legs.annuity;
+        v.par_rate = legs.floating / v.annuity;
         v.fixed_leg = swap.fixed_rate * v.annuity * swap.notional;
-        v.floating_leg = floating * swap.notional;
+        v.floating_leg = legs.floating * swap.notional;
         const Real payer_value = v.floating_leg - v.fixed_leg;
         v.npv = swap.payer ? payer_value : -payer_value;
         return v;
@@ -58,62 +55,20 @@ namespace quantModeling
     Real bachelier_swaption(bool payer, Real forward, Real strike, Time expiry, Real normal_vol,
                             Real annuity)
     {
-        const Real w = payer ? 1.0 : -1.0;
         if (!(expiry > 0.0) || !(normal_vol > 0.0))
-            return annuity * std::max(w * (forward - strike), 0.0);
-        const Real sd = normal_vol * std::sqrt(expiry);
-        const Real d = (forward - strike) / sd;
-        return annuity * (w * (forward - strike) * norm_cdf(w * d) + sd * norm_pdf(d));
+            return annuity * std::max((payer ? 1.0 : -1.0) * (forward - strike), 0.0);
+        return linear_legs::bachelier<Real>(payer, forward, strike, expiry, normal_vol, annuity);
     }
 
     Real bachelier_vega(Real forward, Real strike, Time expiry, Real normal_vol, Real annuity)
     {
-        if (!(expiry > 0.0) || !(normal_vol > 0.0))
-            return 0.0;
-        const Real sd = normal_vol * std::sqrt(expiry);
-        return annuity * std::sqrt(expiry) * norm_pdf((forward - strike) / sd);
+        return bachelier::vega(forward, strike, expiry, normal_vol, annuity);
     }
 
     Real bachelier_implied_vol(bool payer, Real price, Real forward, Real strike, Time expiry,
                                Real annuity)
     {
-        const Real nan = std::numeric_limits<Real>::quiet_NaN();
-        if (!(expiry > 0.0) || !(annuity > 0.0))
-            return nan;
-        const Real intrinsic = annuity * std::max((payer ? 1.0 : -1.0) * (forward - strike), 0.0);
-        // Invert the time value, A (sd φ(d) − |F − K| Φ(−|F − K| / sd)): the
-        // same for payer and receiver, and free of the cancellation the
-        // in-the-money formula carries.
-        const Real target = price - intrinsic;
-        if (!(target > 0.0))
-            return nan;
-        const Real m = std::abs(forward - strike), sqrtT = std::sqrt(expiry);
-        const auto time_value = [&](Real sigma)
-        {
-            const Real sd = sigma * sqrtT;
-            return annuity * (sd * norm_pdf(m / sd) - m * norm_cdf(-m / sd));
-        };
-        // σ → 0 has no time value; σ = 1 (10 000bp) is past any real quote.
-        Real lo = 0.0, hi = 1.0;
-        if (time_value(hi) < target)
-            return nan;
-        // ATM start: time value = A σ √(T / 2π).
-        Real sigma = std::clamp(target / (annuity * sqrtT / std::sqrt(2.0 * M_PI)), 1e-8, hi);
-        for (int iter = 0; iter < 200; ++iter)
-        {
-            const Real diff = time_value(sigma) - target;
-            if (diff == 0.0)
-                return sigma;
-            (diff > 0.0 ? hi : lo) = sigma;
-            const Real vega = annuity * sqrtT * norm_pdf(m / (sigma * sqrtT));
-            Real next = vega > 0.0 ? sigma - diff / vega : 0.5 * (lo + hi);
-            if (!(next > lo && next < hi))
-                next = 0.5 * (lo + hi);
-            if (std::abs(next - sigma) <= 1e-14 * sigma)
-                return next;
-            sigma = next;
-        }
-        return hi - lo <= 1e-10 * hi ? sigma : nan;
+        return bachelier::implied_vol(payer, price, forward, strike, expiry, annuity);
     }
 
     Real sabr_swaption(bool payer, Real forward, Real strike, Time expiry, const SABRParams &params,
@@ -129,6 +84,28 @@ namespace quantModeling
             throw InvalidInput("swaption: the underlying swap must start on or after the expiry");
         const SwapValuation v = value_swap(swaption.swap, curves);
         return {v.par_rate, v.annuity};
+    }
+
+    std::vector<BondCashflow> swap_as_bonds(const InterestRateSwap &swap, Time exercise,
+                                            const MultiCurve &curves)
+    {
+        const InterestRateSwap tail = swap.tail_from(exercise);
+        const Real side = swap.payer ? 1.0 : -1.0;
+        const Real N = swap.notional;
+        const DiscountCurve &d = curves.discount;
+        const DiscountCurve &p = curves.projection;
+        std::vector<BondCashflow> cfs;
+        for (const CouponPeriod &c : tail.fixed_leg)
+            cfs.push_back({c.payment, -side * N * swap.fixed_rate * c.accrual});
+        for (const CouponPeriod &c : tail.floating_leg)
+        {
+            if (std::abs(c.payment - c.end) > 1e-10)
+                throw InvalidInput("swap_as_bonds: floating coupons must pay on their period end");
+            const Real beta = (p.discount(c.start) / p.discount(c.end)) / (d.discount(c.start) / d.discount(c.end));
+            cfs.push_back({c.start, side * N * beta});
+            cfs.push_back({c.end, -side * N * (1.0 - swap.spread * c.accrual)});
+        }
+        return cfs;
     }
 
 } // namespace quantModeling

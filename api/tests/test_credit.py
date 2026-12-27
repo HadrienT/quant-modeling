@@ -357,6 +357,49 @@ def test_structural_reads_the_latest_balance_sheet_and_reproduces_equity(sec):
     assert r.default_probabilities == sorted(r.default_probabilities)
 
 
+def test_structural_shows_black_cox_next_to_merton(sec, client):
+    """Black-Cox (#530) on the same inputs: its calibrated firm prices the
+    observed equity back, and it defaults at least as often as its covenant
+    alone says."""
+    r = credit.structural("ACME")
+    bc, i = r.black_cox, r.inputs
+    assert bc is not None and bc.covenant_ratio == credit.BLACK_COX_COVENANT_RATIO
+    ts = qm.black_cox_term_structure(
+        bc.asset_value,
+        bc.asset_vol,
+        i.default_point,
+        i.rate,
+        bc.covenant_ratio,
+        [1.0],
+    )
+    debt = i.default_point * math.exp(-(i.rate + ts["credit_spread"][0]))
+    assert bc.asset_value - debt == pytest.approx(i.equity_value, rel=1e-9)
+    n = len(credit.STRUCTURAL_MATURITIES)
+    assert len(bc.spreads) == len(bc.default_probabilities) == n
+    assert all(
+        p >= c - 1e-15
+        for p, c in zip(bc.default_probabilities, bc.covenant_default_probabilities)
+    )
+    assert bc.default_probabilities == sorted(bc.default_probabilities)
+    body = client.get("/api/credit/companies/ACME/structural").json()
+    assert body["black_cox"]["covenant_ratio"] == credit.BLACK_COX_COVENANT_RATIO
+    titles = [m["title"] for m in body["methodology"]]
+    assert "Black-Cox's model" in titles
+
+
+def test_a_black_cox_that_does_not_converge_leaves_merton(sec, monkeypatch):
+    monkeypatch.setattr(
+        credit.qm,
+        "black_cox_calibrate",
+        lambda *a, **k: {"converged": False},
+        raising=False,
+    )
+    r = credit.structural("ACME")
+    assert r.unavailable is None and r.asset_value is not None
+    assert r.black_cox is None
+    assert any("Black-Cox calibration did not converge" in w for w in r.warnings)
+
+
 def test_financials_are_not_modelled(sec, client):
     sec["company"] = db.SecCompany(
         1, ("ACME",), "Acme Bank", "6021", "National Commercial Banks", date(2025, 8, 1)

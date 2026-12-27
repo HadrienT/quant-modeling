@@ -89,7 +89,7 @@ namespace quantModeling::scripting::ir
         // label order (mc::dual_directions), then what is not differentiated
         // (the Cholesky factor), then the grid.
         int th_spot = 0, th_rate = 0, th_div = 0, th_vol = 0;
-        int th_chol = -1;   ///< n_assets^2, row-major (several assets)
+        int th_chol = -1;   ///< n_assets^2, row-major (several assets, Black-Scholes)
         int th_heston = -1; ///< v0, kappa, theta, xi, rho
         int th_grid = -1;   ///< the local-vol grid, K-major
         int n_theta = 0;    ///< without the grid
@@ -100,6 +100,11 @@ namespace quantModeling::scripting::ir
         /// The step row's first survival column: level and "above" (1/0)
         /// of each survival slot of the date the step leads to.
         int surv_col0 = 0;
+        /// Local vol on several assets (#644): the step row's first column
+        /// of the correlation factor, n_assets^2 row-major -- data, not
+        /// theta, so that the grids' points follow the scalar risks there
+        /// as under one asset. -1 otherwise.
+        int chol_col0 = -1;
         /// With knock_out: the step row's columns flag (1 when the step
         /// reaches a knock-out date), has_lo, ln lo, has_hi, ln hi -- the
         /// corridor of that date, finite even where absent.
@@ -125,7 +130,7 @@ namespace quantModeling::scripting::ir
         /// `mil_col` is 1 on a step that reaches no product date, which then
         /// adds Milstein's term 1/2 sigma (S dsigma/dS) dt (z^2 - 1), as
         /// mc::local_vol_milstein_step; the steps into a date stay log-Euler.
-        /// Price programs only.
+        /// Risk programs too since #725 (a primal GridSlope's reverse rule).
         bool milstein = false;
         int mil_col = -1;
         /// WP 32 F4: the model steps on a forward curve; the step row's
@@ -157,6 +162,12 @@ namespace quantModeling::scripting::ir
         /// The date row's first fwd() column: tau = T - t (risk), or
         /// e^((r - q) tau) (price), q spot(0)'s dividend yield.
         int fwd_col0 = 1;
+        /// The date row's column holding the date's time t, which vol() reads
+        /// the local vol or the leverage at (issue #691): column 0 of a risk
+        /// program, a column of its own, the last, of a price one (its column
+        /// 0 is the numeraire). -1: no vol(), or a model whose vol is a
+        /// parameter or the state's variance alone.
+        int vol_col = -1;
     };
 
     /// The layout of a script on a model kind; `max_df` from the script's
@@ -206,6 +217,10 @@ namespace quantModeling::scripting::ir
         std::vector<double> baseline;   ///< n_vars (the init block's data row)
         std::vector<std::int32_t> term_begin;
         std::vector<double> terms; ///< every event's terms, one after the other
+        /// Local vol on several assets (#644): per asset, kGridTableCols
+        /// ints (Frame::grid_table), the theta offsets absolute. Empty for
+        /// one grid.
+        std::vector<std::int32_t> grid_table;
     };
 
     /**
@@ -216,6 +231,10 @@ namespace quantModeling::scripting::ir
      */
     PathData path_data(const PathLayout &layout, const DeviceModel &model, const Script &script,
                        const std::vector<std::vector<Time>> &discount_mats, const std::vector<Real> &baseline);
+
+    /// The frame's grids: the model's, asset 0's in the frame's own fields,
+    /// the others through data.grid_table.
+    void set_grids(Frame &f, const PathLayout &layout, const PathData &data, const DeviceModel &model);
 
     /// Scratch of a host path: the state, the values of the longest block.
     struct PathScratch

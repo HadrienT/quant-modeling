@@ -1,0 +1,454 @@
+{
+  "american_call_k100_1y": {
+    "end": "2027-06-01",
+    "product": "american-call",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "american_put_k100_1y": {
+    "end": "2027-06-01",
+    "product": "american-put",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "american_put_k40_s36_1y": {
+    "end": "2027-06-01",
+    "product": "american-put",
+    "terms": {
+      "strike": 1.1111111111111112
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "american_put_k40_s38_1y": {
+    "end": "2027-06-01",
+    "product": "american-put",
+    "terms": {
+      "strike": 1.0526315789473684
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "american_put_k40_s40_2y": {
+    "end": "2028-06-01",
+    "product": "american-put",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "american_put_k40_s42_2y": {
+    "end": "2028-06-01",
+    "product": "american-put",
+    "terms": {
+      "strike": 0.9523809523809523
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "american_put_k40_s44_2y": {
+    "end": "2028-06-01",
+    "product": "american-put",
+    "terms": {
+      "strike": 0.9090909090909091
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "asian_call_k100_1y": {
+    "end": "2027-06-01",
+    "product": "asian-call",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "asian_call_k100_2y": {
+    "end": "2028-06-01",
+    "product": "asian-call",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "asian_call_k110_1y": {
+    "end": "2027-06-01",
+    "product": "asian-call",
+    "terms": {
+      "strike": 1.1
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "asian_call_k90_1y": {
+    "end": "2027-06-01",
+    "product": "asian-call",
+    "terms": {
+      "strike": 0.9
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "basket_call_k100_1y": {
+    "end": "2027-06-01",
+    "product": "basket-call",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "best_of_call_k100_t1": {
+    "end": "2027-06-01",
+    "product": "best-of-call",
+    "terms": {
+      "notional": 100,
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "best_of_call_k90_t2": {
+    "end": "2028-06-01",
+    "product": "best-of-call",
+    "terms": {
+      "notional": 100,
+      "strike": 0.9
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "down_and_in_put_k100_b1_1y": {
+    "end": "2027-06-01",
+    "product": "down-and-in-put",
+    "terms": {
+      "barrier": 0.01,
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "down_and_in_put_k100_b70_1y": {
+    "end": "2027-06-01",
+    "product": "down-and-in-put",
+    "terms": {
+      "barrier": 0.7,
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "european_call_k100_1y": {
+    "end": "2027-06-01",
+    "product": "european-call",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "european_call_k95_1y": {
+    "end": "2027-06-01",
+    "product": "european-call",
+    "terms": {
+      "strike": 0.95
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "european_put_k100_1y": {
+    "end": "2027-06-01",
+    "product": "european-put",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "european_put_k80_1y": {
+    "end": "2027-06-01",
+    "product": "european-put",
+    "terms": {
+      "strike": 0.8
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "european_put_k95_1y": {
+    "end": "2027-06-01",
+    "product": "european-put",
+    "terms": {
+      "strike": 0.95
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "fixed_lookback_call_k100_1y": {
+    "end": "2027-06-01",
+    "product": "fixed-lookback-call",
+    "terms": {
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "fixed_lookback_call_k110_weekly": {
+    "end": "2027-05-31",
+    "observation_dates": [
+      "2026-06-08",
+      "2026-06-15",
+      "2026-06-22",
+      "2026-06-29",
+      "2026-07-06",
+      "2026-07-13",
+      "2026-07-20",
+      "2026-07-27",
+      "2026-08-03",
+      "2026-08-10",
+      "2026-08-17",
+      "2026-08-24",
+      "2026-08-31",
+      "2026-09-07",
+      "2026-09-14",
+      "2026-09-21",
+      "2026-09-28",
+      "2026-10-05",
+      "2026-10-12",
+      "2026-10-19",
+      "2026-10-26",
+      "2026-11-02",
+      "2026-11-09",
+      "2026-11-16",
+      "2026-11-23",
+      "2026-11-30",
+      "2026-12-07",
+      "2026-12-14",
+      "2026-12-21",
+      "2026-12-28",
+      "2027-01-04",
+      "2027-01-11",
+      "2027-01-18",
+      "2027-01-25",
+      "2027-02-01",
+      "2027-02-08",
+      "2027-02-15",
+      "2027-02-22",
+      "2027-03-01",
+      "2027-03-08",
+      "2027-03-15",
+      "2027-03-22",
+      "2027-03-29",
+      "2027-04-05",
+      "2027-04-12",
+      "2027-04-19",
+      "2027-04-26",
+      "2027-05-03",
+      "2027-05-10",
+      "2027-05-17",
+      "2027-05-24"
+    ],
+    "product": "fixed-lookback-call",
+    "terms": {
+      "strike": 1.1
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "fixed_lookback_call_k95_weekly": {
+    "end": "2027-05-31",
+    "observation_dates": [
+      "2026-06-08",
+      "2026-06-15",
+      "2026-06-22",
+      "2026-06-29",
+      "2026-07-06",
+      "2026-07-13",
+      "2026-07-20",
+      "2026-07-27",
+      "2026-08-03",
+      "2026-08-10",
+      "2026-08-17",
+      "2026-08-24",
+      "2026-08-31",
+      "2026-09-07",
+      "2026-09-14",
+      "2026-09-21",
+      "2026-09-28",
+      "2026-10-05",
+      "2026-10-12",
+      "2026-10-19",
+      "2026-10-26",
+      "2026-11-02",
+      "2026-11-09",
+      "2026-11-16",
+      "2026-11-23",
+      "2026-11-30",
+      "2026-12-07",
+      "2026-12-14",
+      "2026-12-21",
+      "2026-12-28",
+      "2027-01-04",
+      "2027-01-11",
+      "2027-01-18",
+      "2027-01-25",
+      "2027-02-01",
+      "2027-02-08",
+      "2027-02-15",
+      "2027-02-22",
+      "2027-03-01",
+      "2027-03-08",
+      "2027-03-15",
+      "2027-03-22",
+      "2027-03-29",
+      "2027-04-05",
+      "2027-04-12",
+      "2027-04-19",
+      "2027-04-26",
+      "2027-05-03",
+      "2027-05-10",
+      "2027-05-17",
+      "2027-05-24"
+    ],
+    "product": "fixed-lookback-call",
+    "terms": {
+      "strike": 0.95
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "floating_lookback_call_1y": {
+    "end": "2027-06-01",
+    "product": "floating-lookback-call",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "floating_lookback_call_weekly": {
+    "end": "2027-05-31",
+    "observation_dates": [
+      "2026-06-08",
+      "2026-06-15",
+      "2026-06-22",
+      "2026-06-29",
+      "2026-07-06",
+      "2026-07-13",
+      "2026-07-20",
+      "2026-07-27",
+      "2026-08-03",
+      "2026-08-10",
+      "2026-08-17",
+      "2026-08-24",
+      "2026-08-31",
+      "2026-09-07",
+      "2026-09-14",
+      "2026-09-21",
+      "2026-09-28",
+      "2026-10-05",
+      "2026-10-12",
+      "2026-10-19",
+      "2026-10-26",
+      "2026-11-02",
+      "2026-11-09",
+      "2026-11-16",
+      "2026-11-23",
+      "2026-11-30",
+      "2026-12-07",
+      "2026-12-14",
+      "2026-12-21",
+      "2026-12-28",
+      "2027-01-04",
+      "2027-01-11",
+      "2027-01-18",
+      "2027-01-25",
+      "2027-02-01",
+      "2027-02-08",
+      "2027-02-15",
+      "2027-02-22",
+      "2027-03-01",
+      "2027-03-08",
+      "2027-03-15",
+      "2027-03-22",
+      "2027-03-29",
+      "2027-04-05",
+      "2027-04-12",
+      "2027-04-19",
+      "2027-04-26",
+      "2027-05-03",
+      "2027-05-10",
+      "2027-05-17",
+      "2027-05-24"
+    ],
+    "product": "floating-lookback-call",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "quanto_call_k105_t05": {
+    "end": "2026-12-01",
+    "product": "quanto-call",
+    "terms": {
+      "fixed_rate": 1.5,
+      "strike": 1.05
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "up_and_out_call_k100_b1000_1y": {
+    "end": "2027-06-01",
+    "product": "up-and-out-call",
+    "terms": {
+      "barrier": 10.0,
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "up_and_out_call_k100_b130_1y": {
+    "end": "2027-06-01",
+    "product": "up-and-out-call",
+    "terms": {
+      "barrier": 1.3,
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "variance_swap_1d_1y": {
+    "end": "2027-06-01",
+    "product": "variance-swap",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "variance_swap_1m_1y": {
+    "end": "2027-06-01",
+    "observation_frequency": "1M",
+    "product": "variance-swap",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "variance_swap_1m_6m": {
+    "end": "2026-12-01",
+    "observation_frequency": "1M",
+    "product": "variance-swap",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "variance_swap_1w_1y": {
+    "end": "2027-06-01",
+    "observation_frequency": "1W",
+    "product": "variance-swap",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "volatility_swap_1d_1y": {
+    "end": "2027-06-01",
+    "product": "volatility-swap",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "volatility_swap_1m_1y": {
+    "end": "2027-06-01",
+    "observation_frequency": "1M",
+    "product": "volatility-swap",
+    "terms": {},
+    "valuation_date": "2026-06-01"
+  },
+  "worst_of_call_k100_t1": {
+    "end": "2027-06-01",
+    "product": "worst-of-call",
+    "terms": {
+      "notional": 100,
+      "strike": 1.0
+    },
+    "valuation_date": "2026-06-01"
+  },
+  "worst_of_call_k90_t2": {
+    "end": "2028-06-01",
+    "product": "worst-of-call",
+    "terms": {
+      "notional": 100,
+      "strike": 0.9
+    },
+    "valuation_date": "2026-06-01"
+  }
+}

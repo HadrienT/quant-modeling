@@ -7,9 +7,9 @@
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/pricers/script_builders.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <string>
@@ -24,6 +24,33 @@ namespace quantModeling
     namespace
     {
         const double S0 = 100.0, kVol = 0.2, kDay = 1.0 / 365.0;
+
+        /// The discrete geometric Asian under flat Black-Scholes, the scalar
+        /// oracle: ln G is normal with mean ln S0 + (r - q - σ²/2) mean(t)
+        /// and variance σ²/n² Σ_ij min(t_i, t_j) (Kemna & Vorst 1990).
+        double geometric_asian_bs(double spot, double rate, double dividend, double vol, double strike, bool is_call,
+                                  const std::vector<double> &times)
+        {
+            const double n = static_cast<double>(times.size());
+            double mean_t = 0.0, sum_min = 0.0;
+            for (double ti : times)
+                mean_t += ti / n;
+            for (double ti : times)
+                for (double tj : times)
+                    sum_min += std::min(ti, tj);
+            const double mu = std::log(spot) + (rate - dividend - 0.5 * vol * vol) * mean_t;
+            const double var = vol * vol * sum_min / (n * n);
+            const double sd = std::sqrt(var);
+            const double forward = std::exp(mu + 0.5 * var);
+            const double df = std::exp(-rate * times.back());
+            auto N = [](double x)
+            { return 0.5 * std::erfc(-x / std::sqrt(2.0)); };
+            if (!(sd > 0.0))
+                return df * std::max(is_call ? forward - strike : strike - forward, 0.0);
+            const double d1 = (mu - std::log(strike) + var) / sd;
+            const double d2 = d1 - sd;
+            return is_call ? df * (forward * N(d1) - strike * N(d2)) : df * (strike * N(-d2) - forward * N(-d1));
+        }
 
         // testForwardCurveModels.cpp's SPX-like curve: a rate from 4.4 % to
         // 5.1 %, a 1.2 % yield, a cash dividend of 1.5 on day 91 as two
@@ -120,7 +147,7 @@ namespace quantModeling
         EXPECT_NEAR(black_scholes_vanilla(flat, kVol, K, T, false).price,
                     black76_call_price(F, K, T, kVol, DF) - DF * (F - K), 1e-12);
         EXPECT_NEAR(geometric_asian(flat, kVol, K, true, kFixings, kFixings.back()).price,
-                    script_builders::geometric_asian_bs(S0, r, q, kVol, K, true, kFixings), 1e-12);
+                    geometric_asian_bs(S0, r, q, kVol, K, true, kFixings), 1e-12);
         // Call-put parity of the digitals: their sum is the zero coupon.
         EXPECT_NEAR(black_scholes_digital(flat, kVol, K, T, true, 1.0).price +
                         black_scholes_digital(flat, kVol, K, T, false, 1.0).price,
@@ -173,7 +200,7 @@ namespace quantModeling
         // The geometric Asian on the flat fit at T reads the wrong forwards
         // at its fixings before the dividend.
         const double r_T = -std::log(c.discount(T)) / T, q_T = r_T - std::log(c.forward(T) / S0) / T;
-        EXPECT_GT(std::abs(script_builders::geometric_asian_bs(S0, r_T, q_T, kVol, 100.0, true, t) -
+        EXPECT_GT(std::abs(geometric_asian_bs(S0, r_T, q_T, kVol, 100.0, true, t) -
                            geometric_asian(c, kVol, 100.0, true, t, T).price),
                   0.05);
     }
@@ -255,6 +282,82 @@ namespace quantModeling
         EXPECT_THROW(geometric_asian(c, kVol, 100.0, true, {}, 1.0), InvalidInput);
         EXPECT_THROW(geometric_asian(c, kVol, 100.0, true, {0.5, 0.2}, 1.0), InvalidInput);
         EXPECT_THROW(arithmetic_asian_levy(c, kVol, 100.0, true, {0.5}, 0.2), InvalidInput);
+    }
+
+    // #380: a Heston European on the curve, the closed-form part of a
+    // knock-in under Heston, and the derivatives the Price page sums with the
+    // knock-out's Monte-Carlo risks.
+    TEST(CurveClosedForms, HestonVanillaIsFangOosterleesValueOnAFlatCurve)
+    {
+        // Fang & Oosterlee (2008) section 5.2: S = K = 100, T = 1, r = q = 0,
+        // kappa 1.5768, theta 0.0398, xi 0.5751, rho -0.5711, v0 0.0175;
+        // their reference 5.785155434.
+        const ForwardCurve c = ForwardCurve::flat(100.0, 0.0, 0.0);
+        const HestonParams p{0.0175, 1.5768, 0.0398, 0.5751, -0.5711};
+        EXPECT_NEAR(heston_vanilla(c, p, 100.0, 1.0, true).value.price, 5.785155434, 1e-9);
+    }
+
+    TEST(CurveClosedForms, HestonVanillaParityPillarsAndDerivatives)
+    {
+        const ForwardCurve c = market_curve();
+        const HestonParams p{0.04, 1.2, 0.05, 0.6, -0.7};
+        const double K = 95.0, T = 0.75;
+        const HestonCurveClosedForm call = heston_vanilla(c, p, K, T, true, 3.0);
+        const HestonCurveClosedForm put = heston_vanilla(c, p, K, T, false, 3.0);
+        // parity on the curve: C - P = DF (F - K), units included
+        EXPECT_NEAR(call.value.price - put.value.price, 3.0 * c.discount(T) * (c.forward(T) - K), 1e-9);
+        // the parity's derivative in ln F is DF F, its second derivative too
+        const double dfF = 3.0 * c.discount(T) * c.forward(T);
+        EXPECT_NEAR(call.value.sensitivity.log_forward[0].second - put.value.sensitivity.log_forward[0].second, dfF,
+                    1e-7 * dfF);
+        EXPECT_NEAR(call.d2_log_forward - put.d2_log_forward, dfF, 1e-5 * dfF);
+        for (int i = 0; i < 5; ++i)
+            EXPECT_NEAR(call.d_params[i], put.d_params[i], 1e-7 * (1.0 + std::abs(put.d_params[i])));
+
+        // each pillar's risk against a bump of that pillar, the price recomputed
+        const auto pillars = curve_pillar_risks(c, put.value.sensitivity);
+        const std::size_t nd = c.discount_curve().pillar_times().size();
+        const double h = 1e-5;
+        for (std::size_t k = 0; k < pillars.size(); ++k)
+        {
+            const bool rate = k < nd;
+            const std::size_t j = rate ? k : k - nd;
+            const double up = heston_vanilla(bumped(c, j, rate, h), p, K, T, false, 3.0).value.price;
+            const double dn = heston_vanilla(bumped(c, j, rate, -h), p, K, T, false, 3.0).value.price;
+            EXPECT_NEAR(pillars[k].value, (up - dn) / (2.0 * h), 1e-5 * (1.0 + std::abs(pillars[k].value)))
+                << pillars[k].label;
+        }
+
+        // the parameters' derivatives against a central difference ten times
+        // finer: the two steps agree to their truncation error, h^2 f''' / 6
+        Real HestonParams::*const fields[5] = {&HestonParams::v0, &HestonParams::kappa, &HestonParams::theta,
+                                               &HestonParams::xi, &HestonParams::rho};
+        for (int i = 0; i < 5; ++i)
+        {
+            const double p0 = p.*fields[i], hh = i == 4 ? 1e-5 : 1e-5 * p0;
+            HestonParams a = p, b = p;
+            a.*fields[i] = p0 + hh;
+            b.*fields[i] = p0 - hh;
+            const double fine = (heston_vanilla(c, a, K, T, false, 3.0).value.price -
+                                 heston_vanilla(c, b, K, T, false, 3.0).value.price) /
+                                (2.0 * hh);
+            EXPECT_NEAR(put.d_params[i], fine, 1e-5 * (1.0 + std::abs(fine))) << i;
+        }
+    }
+
+    TEST(CurveClosedForms, HestonVanillaTendsToBlackScholesWithoutVolOfVol)
+    {
+        // v0 = theta and xi -> 0: a deterministic variance theta, Black-Scholes
+        // at sqrt(theta); the gap is of order xi (the variance's spread).
+        const ForwardCurve c = market_curve();
+        const double theta = 0.04;
+        for (const double xi : {1e-3, 1e-4})
+        {
+            const HestonParams p{theta, 2.0, theta, xi, -0.5};
+            const double h = heston_vanilla(c, p, 105.0, 1.0, true).value.price;
+            const double bs = black_scholes_vanilla(c, std::sqrt(theta), 105.0, 1.0, true).price;
+            EXPECT_NEAR(h, bs, 50.0 * xi * bs) << xi;
+        }
     }
 
 } // namespace quantModeling

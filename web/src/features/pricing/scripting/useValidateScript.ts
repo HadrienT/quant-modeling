@@ -14,12 +14,17 @@ export function useValidateScript() {
 			script: string;
 			valuation_date: string;
 			day_count: DayCount;
+			/** The script's first date is the valuation date, fixed on the
+			 * day's spot (issue 514); it is then read as it is, not moved. */
+			start_today: boolean;
 		}) => {
 			const s = signalWithTimeout(undefined, LONG_TIMEOUT_MS);
 			try {
 				const { data, error } = await api.POST("/price/scripted/validate", {
-					// a script typed here runs on its own dates, not started today
-					body: { ...body, start_today: false },
+					// a script typed here runs on its own dates: start_today only
+					// when its first date already is the valuation date, so that
+					// the server's start_on moves nothing
+					body,
 					signal: s,
 				});
 				if (error !== undefined) throw ApiError.from(error);

@@ -26,12 +26,47 @@ namespace quantModeling::gpu
         using PricingError::PricingError;
     };
 
+    /// Thrown by a GPU script run in a compile-only process (below) once the
+    /// kernels it needs are compiled and stored in the kernel cache: nothing
+    /// was launched, so there is no result. Neither an InvalidInput nor a
+    /// GpuUnavailable: Auto must not take it for a reason to price on the CPU.
+    struct KernelsCompiledOnly : PricingError
+    {
+        using PricingError::PricingError;
+    };
+
     /// True when the library was compiled with the CUDA backend.
     bool compiled_with_cuda() noexcept;
+
+    /**
+     * The architecture of a compile-only process (70 for sm_70), 0 for any
+     * other (issue #560). QM_KERNEL_COMPILE_ONLY=70 (or sm_70), read once:
+     * the process then compiles the script kernels its GPU runs would need,
+     * with NVRTC and nvJitLink for that architecture, stores them in the
+     * kernel cache (QM_KERNEL_CACHE_DIR) and throws KernelsCompiledOnly
+     * instead of launching them. The library never calls the CUDA driver
+     * nor the runtime's device functions there: it runs where there is no
+     * GPU nor driver (the production image's build). nvJitLink itself loads
+     * libcuda when one is installed (nvJitLinkCreate, measured 2026-12-14):
+     * with no libcuda it links (a container without the NVIDIA runtime),
+     * but with a driver and no visible device it fails with an internal
+     * error, so on a GPU server compile with the devices visible, never
+     * under CUDA_VISIBLE_DEVICES= (nothing is launched either way).
+     * device_count() is then 1, a device no run can reach; every other GPU
+     * entry point throws GpuUnavailable. Always 0 on a CPU-only build.
+     */
+    int compile_only_arch() noexcept;
 
     /// Usable CUDA devices, probed once (0 on a CPU-only build, with no
     /// driver, or with CUDA_VISIBLE_DEVICES empty).
     int device_count() noexcept;
+
+    /// Tests only (#485): while on, every CUDA call this process checks fails
+    /// as out of memory, as when another service fills the card -- to check
+    /// that ComputeDevice::Auto then prices on the CPU and Gpu reports the
+    /// error. A no-op on a CPU-only build.
+    void simulate_out_of_memory(bool on) noexcept;
+    bool out_of_memory_simulated() noexcept;
 
     /// Device name, e.g. "Tesla V100-PCIE-16GB" ("" if out of range).
     std::string device_name(int device);
@@ -39,7 +74,20 @@ namespace quantModeling::gpu
     /// Free device memory in bytes right now (cudaMemGetInfo). The cards are
     /// shared with the scripting assistant's LLM: batch sizes are computed
     /// from this, never assumed.
+    /// Under QM_GPU_MEMORY_FRACTION it is never more than what is left of
+    /// this process's share.
     std::size_t free_memory(int device);
+
+    /// The card's whole memory in bytes, whoever holds it (0 if out of range).
+    std::size_t total_memory(int device);
+
+    /// The share of each card this process sizes its launches within:
+    /// QM_GPU_MEMORY_FRACTION in (0, 1), else 1 (no limit). A development
+    /// test run sets it, so that the production API, on the same cards, does
+    /// not find them full and fall back to the CPU (issue #763). It bounds
+    /// the launches, whose size never changes a result; it is not a hard
+    /// limit on every allocation.
+    double memory_fraction() noexcept;
 
     /// Releases what the memory pools of the devices this process has used
     /// hold beyond `keep_bytes` and no allocation uses; returns the bytes

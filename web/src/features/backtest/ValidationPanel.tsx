@@ -1,10 +1,13 @@
+import { Play } from "lucide-react";
 import { useBacktestValidation } from "@/shared/api";
 import type { BacktestValidationRequest } from "@/shared/api";
+import { Button } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { DistributionChart, GrowthChart } from "@/shared/viz";
 import { Explained, Figure } from "@/shared/xva";
 import { percent, ratio } from "./format";
 import { INITIAL_CAPITAL, VALIDATION } from "./state";
+import type { RunFamily } from "./family/useResearchFamily";
 import { SOURCES, TEX } from "./texts";
 
 const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
@@ -13,14 +16,21 @@ const r = (v: number | null | undefined) => (v == null ? "n/a" : ratio(v));
  * Against overfitting: the same universe and costs on a grid of
  * configurations, every one of which counts as a trial. The best of several
  * backtests is biased upwards by the choice itself; the four tests below
- * measure by how much. Asked for when the tab opens: it is a second run.
+ * measure by how much. In a research family each configuration is recorded as
+ * a trial, so the grid runs when asked for, not when the tab opens (issue
+ * 764); outside one it runs at once, and records nothing.
  */
 export function ValidationPanel({
 	request,
+	family,
 }: {
 	request: BacktestValidationRequest | null;
+	family: RunFamily;
 }) {
-	const result = useBacktestValidation(request);
+	const result = useBacktestValidation(
+		family.ready ? request : null,
+		family.id,
+	);
 	if (request == null)
 		return (
 			<p className="text-sm text-ink-secondary">
@@ -32,7 +42,24 @@ export function ValidationPanel({
 	const data = result.data;
 	if (result.error)
 		return <ErrorState error={result.error} onRetry={() => result.refetch()} />;
-	if (!data) return <ChartSkeleton />;
+	if (!data)
+		return result.isFetching || !family.ready || family.id == null ? (
+			<ChartSkeleton />
+		) : (
+			<div className="flex flex-col items-start gap-3 rounded-md border border-hairline bg-surface p-4">
+				<p className="text-xs text-ink-secondary">
+					The tests run{" "}
+					<span className="font-mono text-ink">{request.grid.length}</span>{" "}
+					configurations on these assets and this period. Each is recorded as a
+					trial of the research family, and the deflated Sharpe ratio counts
+					them with the family&apos;s others.
+				</p>
+				<Button onClick={() => void result.refetch()}>
+					<Play className="size-3.5" />
+					Run the overfitting tests
+				</Button>
+			</div>
+		);
 
 	const w = data.walk_forward;
 	const offset = data.dates.indexOf(w.first);
@@ -108,10 +135,14 @@ export function ValidationPanel({
 				Among N configurations with no skill at all, the best one still shows a
 				positive Sharpe ratio: SR₀, which grows with N and with the dispersion V
 				of the ratios tried. The deflated ratio tests the best against that bar
-				instead of against zero. N = {d.trials}: the{" "}
-				{d.trials - d.journal_trials} configurations of this grid
-				{d.journal_trials > 0
-					? ` and ${d.journal_trials} tried before on these assets and this period`
+				instead of against zero. N = {d.trials}: {d.grid_trials} of this grid
+				{d.source === "family"
+					? ` and ${d.family_trials} earlier trials of the research family`
+					: d.journal_trials > 0
+						? ` and ${d.journal_trials} tried before on these assets and this period`
+						: ""}
+				{d.other_trials > 0
+					? `, plus ${d.other_trials} run on another window: counted in N, while V is estimated on the ${d.variance_trials} trials on this grid's dates only`
 					: ""}
 				. {d.journal} The best: {d.best_description}.
 			</Explained>

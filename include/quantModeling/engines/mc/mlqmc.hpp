@@ -106,10 +106,8 @@ namespace quantModeling
                 {
                     auto rep = std::make_unique<Replicate>(product, model, level, s.seed, s.coarse_conditioning);
                     const std::size_t dim = rep->sampler.draws().size();
-                    if (dim > static_cast<std::size_t>(sobol_detail::kMaxDimension))
-                        throw LevelBeyondCapacity("multilevel QMC: level " + std::to_string(level) + " needs " +
-                                                  std::to_string(dim) + " draws per path, more than the " +
-                                                  std::to_string(sobol_detail::kMaxDimension) + " Sobol dimensions");
+                    // Past the Joe-Kuo table's 21 201 dimensions the
+                    // sequence pads with Philox (issue #707): no capacity.
                     // Independent across levels and replicates.
                     const std::uint64_t key = (s.seed << 32) ^ (static_cast<std::uint64_t>(level) << 16) ^
                                               static_cast<std::uint64_t>(r);
@@ -137,6 +135,14 @@ namespace quantModeling
                                       reps_[r]->add(n);
                               });
                 points_ += n;
+                // Smoothed samples' cost is measured (LevelSampler::cost);
+                // summed in replicate order, the same on any pool.
+                if (reps_.front()->sampler.smoothing_work() != nullptr)
+                {
+                    cost_ = 0.0;
+                    for (const auto &rep : reps_)
+                        cost_ += rep->sampler.cost() / static_cast<double>(reps_.size());
+                }
             }
 
             long long points() const override { return points_; }

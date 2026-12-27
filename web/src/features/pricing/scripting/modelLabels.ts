@@ -9,4 +9,5 @@ export const MODEL_LABELS: Record<ScriptModel, string> = {
 	slv: "Stochastic-local vol (calibrated)",
 	rough_bergomi: "Rough Bergomi (calibrated)",
 	hull_white: "Hull-White rates + flat equity vol",
+	heston_hull_white: "Heston + Hull-White rates (calibrated)",
 };

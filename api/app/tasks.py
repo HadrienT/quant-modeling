@@ -18,6 +18,7 @@ restart loses the tasks in flight, which the page reports as an unknown task.
 
 from __future__ import annotations
 
+import contextvars
 import threading
 import time
 import uuid
@@ -87,7 +88,13 @@ def submit(
     on_done: Optional[Callable[[Any], None]] = None,
 ) -> Task:
     """Queue `run(task)`; `on_done(result)` is called on success (the audit
-    event). Raises QueueFull."""
+    event). Raises QueueFull.
+
+    Both run in a copy of the caller's context, as Starlette runs a
+    synchronous route in its threads: the audit events of a long run then
+    name the user, the request and the IP hash of the request that asked for
+    it, like those of a run answered at once (#860). A copy: the request
+    clears its own context when it ends, long before the run does."""
     with _lock:
         _expire(time.time())
         if _pending() >= MAX_PENDING:
@@ -120,7 +127,7 @@ def submit(
         finally:
             task.finished = time.time()
 
-    _executor.submit(work)
+    _executor.submit(contextvars.copy_context().run, work)
     return task
 
 

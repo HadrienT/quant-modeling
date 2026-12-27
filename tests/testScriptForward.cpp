@@ -101,9 +101,13 @@ namespace quantModeling
         for (std::size_t i = 0; i < res.risk_labels.size(); ++i)
         {
             if (res.risk_labels[i] == "div")
+            {
                 EXPECT_NEAR(res.risks[i], -T * S0 * std::exp(-q * T), 4.0 * res.risk_std_errors[i] + 1e-6);
+            }
             if (res.risk_labels[i] == "spot")
+            {
                 EXPECT_NEAR(res.risks[i], std::exp(-q * T), 4.0 * res.risk_std_errors[i] + 1e-9);
+            }
         }
     }
 

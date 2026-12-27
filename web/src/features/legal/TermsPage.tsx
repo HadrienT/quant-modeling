@@ -38,7 +38,7 @@ export default function TermsPage() {
 			<Section title="Accounts">
 				<p>
 					Pricing, market data and the rest of the site work without an account.
-					An account only keeps portfolios on the server.
+					An account keeps your portfolios and your backtest runs on the server.
 				</p>
 				<p>
 					Signing in with Google is the durable way to hold one. A password
@@ -50,12 +50,12 @@ export default function TermsPage() {
 
 			<Section title="Fair use">
 				<p>
-					The scripting assistant and the Monte Carlo engines run on the
-					publisher's own hardware, shared by every visitor. Do not automate
-					bulk requests, scrape the market data, probe the site for
-					vulnerabilities or try to get around its rate limits. The publisher
-					may suspend an account or block traffic that does. A security issue is
-					welcome at <ContactLink />.
+					The Monte Carlo engines run on the publisher&apos;s own hardware,
+					shared by every visitor, and the publisher pays for each question to
+					the assistants. Do not automate bulk requests, scrape the market data,
+					probe the site for vulnerabilities or try to get around its rate
+					limits. The publisher may suspend an account or block traffic that
+					does. A security issue is welcome at <ContactLink />.
 				</p>
 			</Section>
 

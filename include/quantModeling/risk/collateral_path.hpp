@@ -232,7 +232,14 @@ namespace quantModeling
         if (plan.cashflows != static_cast<int>(MarginPeriodCashflows::Paid))
         {
             // Flows due in (t - MPoR, t] that were not exchanged stay in the
-            // close-out amount.
+            // close-out amount. A loop, not prefix sums of the path's flows
+            // (item G9, #154, measured 2026-12-15 by qm_mpor_flows_bench):
+            // the engine's grid holds about one date per window (117 reads
+            // for 102 reporting dates on the ten-trade book), so a pass over
+            // all 198 dates costs more -- prefix sums 8-9 % slower on this
+            // step, 3-10 % faster only on a grid weekly to the horizon, which
+            // nothing builds -- and S(t) - S(t - MPoR) moves the value by up
+            // to 1e-15 of its size.
             const int first = lagged == CollateralPlan::kToday ? 0 : lagged + 1;
             for (int j = first; j <= i; ++j)
             {

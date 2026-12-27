@@ -130,8 +130,19 @@ namespace quantModeling
         const bool gpu_capable = (settings.mc_sampler != SamplerKind::Stratified);
         if (settings.mc_device == ComputeDevice::Gpu && !gpu_capable)
             throw InvalidInput("BSEuroVanillaMCEngine: stratified sampling runs on the CPU only");
-        const bool use_gpu = gpu_capable && (settings.mc_device == ComputeDevice::Gpu ||
-                                             (settings.mc_device == ComputeDevice::Auto && gpu::device_count() > 0));
+        bool use_gpu = gpu_capable && (settings.mc_device == ComputeDevice::Gpu ||
+                                       (settings.mc_device == ComputeDevice::Auto && gpu::device_count() > 0));
+        // Auto on a card that fails during the run (out of memory: the cards
+        // are shared) prices on the CPU, which draws the same points; Gpu
+        // keeps the error (#485).
+        std::string gpu_off;
+        auto fall_back = [&](const gpu::GpuUnavailable &e)
+        {
+            if (settings.mc_device == ComputeDevice::Gpu)
+                throw;
+            use_gpu = false;
+            gpu_off = std::string(" (on the CPU: ") + e.what() + ")";
+        };
         const uint64_t seed = static_cast<uint64_t>(static_cast<uint32_t>(settings.mc_seed));
         // Every usable card by default (lot G4): the result is the same bits.
         const std::vector<int> devices = use_gpu ? gpu::devices_for(settings.mc_gpus) : std::vector<int>{};
@@ -155,11 +166,18 @@ namespace quantModeling
                 req.n_units = n_units;
                 req.seed = seed;
                 req.devices = devices;
-                stats = gpu::simulate_vanilla_terminal(req);
-                diag = "BS MC European vanilla (flat r,q,sigma) on GPU (" + used_label(n_units) +
-                       ") + Philox";
+                try
+                {
+                    stats = gpu::simulate_vanilla_terminal(req);
+                    diag = "BS MC European vanilla (flat r,q,sigma) on GPU (" + used_label(n_units) +
+                           ") + Philox";
+                }
+                catch (const gpu::GpuUnavailable &e)
+                {
+                    fall_back(e);
+                }
             }
-            else
+            if (!use_gpu)
             {
                 stats = vanilla_philox_cpu(spec, optType, settings.mc_antithetic, n_units, seed, is_shift);
                 diag = "BS MC European vanilla (flat r,q,sigma) + Philox";
@@ -198,15 +216,22 @@ namespace quantModeling
                     req.shift = seq.shifts()[0];
                     req.n_points = static_cast<uint64_t>(per_batch);
                     req.devices = devices;
-                    batch = gpu::simulate_vanilla_sobol(req);
+                    try
+                    {
+                        batch = gpu::simulate_vanilla_sobol(req);
+                    }
+                    catch (const gpu::GpuUnavailable &e)
+                    {
+                        fall_back(e);
+                    }
                 }
-                else if (sobol)
+                if (sobol && !use_gpu)
                 {
                     SobolGaussianSource gauss(/*dimension=*/1, batch_seed);
                     batch = run_vanilla_kernel(spec, optType, /*antithetic=*/false,
                                                per_batch, gauss, is_shift);
                 }
-                else
+                else if (!sobol)
                 {
                     StratifiedGaussianSource gauss(Pcg32(batch_seed, 0x5717a7ull), per_batch);
                     batch = run_vanilla_kernel(spec, optType, /*antithetic=*/false,
@@ -245,6 +270,7 @@ namespace quantModeling
         }
         if (is_shift != Real(0))
             diag += " + importance sampling (drift shift to strike)";
+        diag += gpu_off;
 
         // ---- Assemble result
         const Real disc = spec.df;

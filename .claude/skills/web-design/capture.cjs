@@ -39,12 +39,28 @@ const VIEWPORTS = [
 					const out = [];
 					for (const el of document.querySelectorAll("body *")) {
 						const r = el.getBoundingClientRect();
-						if (r.width && r.right > vw + 1 && getComputedStyle(el).position !== "fixed")
-							out.push(`${el.tagName.toLowerCase()} right=${Math.round(r.right)}`);
+						// what a closed <details> holds is not on screen
+						if (el.closest("details:not([open]) > :not(summary)")) continue;
+						if (!(r.width && r.right > vw + 1) || getComputedStyle(el).position === "fixed")
+							continue;
+						// inside a horizontally scrolling row (a tab bar, a table's
+						// box), or clipped by a box that ends inside the page (a
+						// truncated line): it does not widen the page; the scroller
+						// itself is still checked
+						let clipped = false;
+						for (let a = el.parentElement; a && !clipped; a = a.parentElement) {
+							const ox = getComputedStyle(a).overflowX;
+							clipped =
+								/(auto|scroll)/.test(ox) ||
+								(/(hidden|clip)/.test(ox) && a.getBoundingClientRect().right <= vw + 1);
+						}
+						if (!clipped) out.push(`${el.tagName.toLowerCase()} right=${Math.round(r.right)}`);
 					}
 					return out.slice(0, 5);
 				});
-				const slug = route.replace(/\W+/g, "-").replace(/^-|-$/g, "") || "home";
+				// a link's encoded form values (`p=`) would make the name too long
+				const slug =
+					route.replace(/\W+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "home";
 				const file = path.join(out, `${slug}-${theme}-${name}.png`);
 				await page.screenshot({ path: file, fullPage: true });
 				console.log(`${file}${overflow.length ? `  OVERFLOW ${overflow.join(", ")}` : ""}`);

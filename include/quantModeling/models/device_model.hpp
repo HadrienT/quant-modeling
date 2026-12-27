@@ -52,6 +52,13 @@ namespace quantModeling
         /// carry -- the risks then stay on the CPU.
         Real jump_k = 0.0;
         std::vector<Real> K, T_grid, grid; ///< local vol σ(K, T) or SLV leverage, K-major
+        /// Local vol on several assets (MultiAssetLocalVolSimModel, #644):
+        /// one grid per asset, K, T_grid and grid their concatenations in
+        /// asset order, asset a's grid of grid_nK[a] strikes and grid_nT[a]
+        /// times. Empty: one grid, all of K and T_grid. The assets'
+        /// correlation is `chol` and their dividends `divs`, as
+        /// Black-Scholes's.
+        std::vector<int> grid_nK, grid_nT;
 
         /// The simulation grid: one entry per step of the CPU model's
         /// sim_timeline(), in order.
@@ -69,8 +76,8 @@ namespace quantModeling
         std::vector<Real> half_share;
         /// Local vol: Milstein on every step that reaches no product date,
         /// log-Euler on the others (#371, LocalVolSimModel::
-        /// set_milstein_before_dates). Price kernels only: the risks stay on
-        /// the CPU's tape until the IR differentiates the vol's slope.
+        /// set_milstein_before_dates). Every kernel since #725: the IR
+        /// differentiates the vol's slope (GridCurv, GridSlopeAccum).
         bool milstein_before_dates = false;
 
         /// Heston and SLV: how a price run steps the variance (#317). The
@@ -93,6 +100,19 @@ namespace quantModeling
 
         int factors = 1; ///< Brownian draws per drawing step
         int stride = 1;  ///< draws per drawing step (>= factors)
+
+        /// The number of grids: one per asset under local vol on several
+        /// assets, else one (or none).
+        int n_grids() const { return grid_nK.empty() ? 1 : static_cast<int>(grid_nK.size()); }
+        /// Grid a's strike and time counts.
+        int nK_of(int a) const
+        {
+            return grid_nK.empty() ? static_cast<int>(K.size()) : grid_nK[static_cast<std::size_t>(a)];
+        }
+        int nT_of(int a) const
+        {
+            return grid_nT.empty() ? static_cast<int>(T_grid.size()) : grid_nT[static_cast<std::size_t>(a)];
+        }
     };
 
 } // namespace quantModeling

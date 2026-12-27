@@ -23,7 +23,7 @@ namespace quantModeling
         auto model = std::make_shared<FlatRateModel>(static_cast<Real>(in.rate), std::move(curve));
 
         MarketView market = {};
-        PricingSettings settings = {0, 0, true, 0, 0, 0};
+        PricingSettings settings;
         PricingContext ctx{market, settings, model};
 
         FlatRateBondAnalyticEngine engine(ctx);
@@ -40,7 +40,7 @@ namespace quantModeling
         auto model = std::make_shared<FlatRateModel>(static_cast<Real>(in.rate), std::move(curve));
 
         MarketView market = {};
-        PricingSettings settings = {0, 0, true, 0, 0, 0};
+        PricingSettings settings;
         PricingContext ctx{market, settings, model};
 
         FlatRateBondAnalyticEngine engine(ctx);

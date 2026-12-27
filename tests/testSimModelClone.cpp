@@ -177,6 +177,9 @@ namespace quantModeling
             const std::vector<Real *> &theirs = clone.parameters();
             ASSERT_EQ(mine.size(), theirs.size());
             ASSERT_FALSE(mine.empty());
+            // One label per parameter, in order: the gridded models build
+            // them on request (issue 659), apart from the parameters.
+            ASSERT_EQ(original.parameter_labels().size(), mine.size());
             EXPECT_EQ(original.parameter_labels(), clone.parameter_labels());
             // The concrete object starts where its most-derived pointer does.
             const void *original_object = dynamic_cast<const void *>(&original);

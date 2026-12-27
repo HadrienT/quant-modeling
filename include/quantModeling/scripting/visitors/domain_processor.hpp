@@ -110,6 +110,8 @@ namespace quantModeling::scripting
             if (dynamic_cast<const NodeDf *>(&n) || dynamic_cast<const NodeFwd *>(&n) ||
                 dynamic_cast<const NodeYf *>(&n))
                 return Domain::greater_than(0.0);
+            if (dynamic_cast<const NodeVol *>(&n))
+                return Domain::at_least(0.0);
             if (const auto *s = dynamic_cast<const NodeStepQuantity *>(&n))
                 switch (s->kind)
                 {

@@ -21,7 +21,12 @@ namespace quantModeling
         /// pillar, the last segment's forward past the last one. What a
         /// projection curve needs, whose forwards before its first pillar
         /// must not vanish (blueprint/wp/21-rates.md §1).
-        FlatForward
+        FlatForward,
+        /// Zero rate held flat: log-linear from (0, 1) to the first pillar,
+        /// the last pillar's zero rate -ln DF(t_n) / t_n past the last one.
+        /// What an implied carry curve needs (issue 635): q(T) = the last
+        /// observed carry beyond the last option expiry.
+        FlatZeroRate
     };
 
     class DiscountCurve

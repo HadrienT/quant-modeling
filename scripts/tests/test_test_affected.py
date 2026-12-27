@@ -81,6 +81,58 @@ def test_a_clean_ctest_run_is_one_line():
     assert out.failures == []
 
 
+def test_a_disabled_test_is_said_and_not_taken_for_an_unread_result():
+    # #731: ctest leaves a "Not Run (Disabled)" test out of its "out of N"
+    # total, unlike a skipped one; the sample is a GPU run cut to 7 tests.
+    out = ta.parse_ctest(sample("ctest_gpu_disabled.txt"), 0)
+    assert out.counts == "6 passed, 0 failed, 1 disabled"
+    assert out.failures == []
+
+
+def test_a_missing_result_beside_a_disabled_test_is_still_said():
+    lines = [
+        l
+        for l in sample("ctest_gpu_disabled.txt")
+        if "Test #2274:" not in l  # one result line lost
+    ]
+    out = ta.parse_ctest(lines, 0)
+    assert out.counts == (
+        "5 passed, 0 failed, 1 disabled "
+        "(ctest counted 6: 1 result(s) unread, see the log)"
+    )
+
+
+CTEST_MIXED = """\
+Test project /repo/build
+1/5 Test #1: A.One ..........   Passed    0.01 sec
+2/5 Test #2: B.Two ..........***Skipped   0.01 sec
+3/5 Test #3: C.Three ........***Not Run (Disabled)   0.00 sec
+4/5 Test #4: D.Four .........***Failed    0.02 sec
+boom
+5/5 Test #5: E.Five .........   Passed    0.02 sec
+
+75% tests passed, 1 tests failed out of 4
+
+Total Test time (real) =   0.05 sec
+
+The following tests did not run:
+\t  2 - B.Two (Skipped)
+\t  3 - C.Three (Disabled)
+
+The following tests FAILED:
+\t  4 - D.Four (Failed)
+Errors while running CTest
+"""
+
+
+def test_skipped_disabled_and_failed_tests_are_counted_apart():
+    out = ta.parse_ctest(CTEST_MIXED.splitlines(), 8)
+    assert out.counts == "2 passed, 1 failed, 1 skipped, 1 disabled"
+    [failure] = out.failures
+    assert failure.title == "FAILED D.Four (Failed)"
+    assert failure.output == ["boom"]
+
+
 def test_a_crash_and_a_timeout_are_failures_with_their_output():
     text = """\
 1/3 Test  #1: A.One ..........***Exception: SegFault  0.10 sec
@@ -107,6 +159,25 @@ Errors while running CTest
     ]
     assert out.failures[0].output == ["[ RUN      ] A.One", "segfault here"]
     assert out.failures[1].output == ["[ RUN      ] B.Two", "still running"]
+
+
+def test_the_parameter_in_a_parametrized_tests_name_is_not_its_status():
+    # #834: a real run of CMake 3.31.6's ctest on gtest 1.18.0, where every
+    # passing test with a "# GetParam()" comment was printed as FAILED.
+    out = ta.parse_ctest(sample("ctest_getparam.txt"), 8)
+    assert out.counts == "3 passed, 3 failed, 1 skipped, 1 disabled"
+    assert [f.title for f in out.failures] == [
+        "FAILED Every/P.Runs/Case1 (Failed)",
+        "FAILED Every/P.Runs/Case3 (Subprocess aborted)",
+        'FAILED Every/S.Reads/"b ... c   Passed 0.01 sec" (Failed)',
+    ]
+    assert "boom" in out.failures[0].output
+    assert "bad" in out.failures[2].output
+
+
+def test_the_watcher_reads_the_progress_of_parametrized_tests():
+    results = [l for l in sample("ctest_getparam.txt") if re.match(r"\s*\d+/8 ", l)]
+    assert len(results) == 8 and all(tw.CTEST.match(l) for l in results)
 
 
 def test_a_selection_that_matches_nothing_is_a_failure_that_says_so():
@@ -579,3 +650,138 @@ echo '[3/3] Linking CXX executable t'
     assert ta.build_plan(fake_build(tmp_path / "up", ""), ["t"]) == [
         "ninja plans 0 step(s)"
     ]
+
+
+# ------------------------------------------------------------ the registry
+# Issue #546: a test that prices through default_registry() reaches adapters
+# and engines whose headers it never includes.
+
+
+def fake_library(tmp_path, monkeypatch) -> Path:
+    """A repository and its build: registry.cpp includes the quanto
+    adapter's header, the adapter the tree engine's; the xVA code is
+    outside the registry. testQuanto includes registry.hpp only."""
+    repo = tmp_path / "repo"
+    inc = "include/quantModeling"
+    deps = {
+        "quantModeling.dir/src/pricers/registry.cpp.o": [
+            "src/pricers/registry.cpp",
+            f"{inc}/pricers/registry.hpp",
+            f"{inc}/pricers/adapters/quanto.hpp",
+        ],
+        "quantModeling.dir/src/pricers/adapters/quanto.cpp.o": [
+            "src/pricers/adapters/quanto.cpp",
+            f"{inc}/pricers/adapters/quanto.hpp",
+            f"{inc}/engines/tree.hpp",
+        ],
+        "quantModeling.dir/src/engines/tree.cpp.o": [
+            "src/engines/tree.cpp",
+            f"{inc}/engines/tree.hpp",
+        ],
+        "quantModeling.dir/src/risk/xva.cpp.o": [
+            "src/risk/xva.cpp",
+            f"{inc}/risk/xva.hpp",
+        ],
+        "quantModeling_tests.dir/tests/testQuanto.cpp.o": [
+            "tests/testQuanto.cpp",
+            f"{inc}/pricers/registry.hpp",
+        ],
+        "quantModeling_tests.dir/tests/testXva.cpp.o": [
+            "tests/testXva.cpp",
+            f"{inc}/risk/xva.hpp",
+        ],
+    }
+    cases = []
+    for obj, files in deps.items():
+        target = f"CMakeFiles/{obj}"
+        lines = [f"{target}: #deps {len(files)}, deps mtime 1 (VALID)"]
+        lines += [f"    {repo / f}" for f in files] + [""]
+        echo = "\n".join(f"echo '{l}'" for l in lines)
+        cases.append(f"{target}) {echo} ;;")
+    build = fake_build(
+        tmp_path,
+        'shift 4\nfor t in "$@"; do case "$t" in\n'
+        + "\n".join(cases)
+        + "\nesac; done\n",
+    )
+    for obj, files in deps.items():
+        o = build / "CMakeFiles" / obj
+        o.parent.mkdir(parents=True, exist_ok=True)
+        o.touch()
+        for f in files:
+            (repo / f).parent.mkdir(parents=True, exist_ok=True)
+            (repo / f).touch()
+    (repo / "CMakeLists.txt").touch()
+    monkeypatch.setattr(ta, "ROOT", repo)
+    return build
+
+
+def test_an_engine_the_registry_reaches_selects_the_registry_tests(
+    tmp_path, monkeypatch
+):
+    build = fake_library(tmp_path, monkeypatch)
+    assert ta.registry_reach(build) == {
+        "src/pricers/registry.cpp",
+        "src/pricers/adapters/quanto.cpp",
+        "src/engines/tree.cpp",
+    }
+    for changed in ("src/engines/tree.cpp", "src/pricers/adapters/quanto.cpp"):
+        picked = ta.affected_tests(build, "quantModeling_tests.dir", [changed])
+        assert picked == (["tests/testQuanto.cpp"], False)
+
+
+def test_code_outside_the_registry_selects_as_before(tmp_path, monkeypatch):
+    build = fake_library(tmp_path, monkeypatch)
+    picked = ta.affected_tests(build, "quantModeling_tests.dir", ["src/risk/xva.cpp"])
+    assert picked == (["tests/testXva.cpp"], False)
+
+
+def test_a_new_adapter_without_an_object_selects_the_registry_tests(
+    tmp_path, monkeypatch
+):
+    build = fake_library(tmp_path, monkeypatch)
+    picked = ta.affected_tests(
+        build, "quantModeling_tests.dir", ["src/pricers/adapters/new.cpp"]
+    )
+    assert picked == (["tests/testQuanto.cpp"], False)
+
+
+# ------------------------------------------------------- kernel cache (#620)
+
+
+def test_the_kernel_cache_is_pruned_and_a_cold_one_announced(tmp_path):
+    tool = tmp_path / "qm_kernel_cache"
+    tool.write_text(
+        "#!/bin/sh\n"
+        'echo "args $*"\n'
+        'echo "kernel cache: cold -- every GPU test that prices a script compiles it again"\n'
+    )
+    tool.chmod(0o755)
+    out = io.StringIO()
+    ta.prune_kernel_cache(tmp_path, ta.Console(None, False, out))
+    assert out.getvalue().splitlines() == [
+        "GPU: args prune 7",
+        "GPU: kernel cache: cold -- every GPU test that prices a script compiles it again",
+    ]
+
+
+def test_without_the_cache_tool_nothing_is_pruned(tmp_path):
+    out = io.StringIO()
+    ta.prune_kernel_cache(tmp_path, ta.Console(None, False, out))
+    assert out.getvalue() == ""
+
+
+def test_prettier_names_the_unformatted_files():
+    lines = [
+        "Checking formatting...",
+        "[warn] src/features/pricing/scripting/CompileSummary.tsx",
+        "[warn] src/shared/ui/compute-breakdown.test.tsx",
+        "[warn] Code style issues found in 2 files. Run Prettier with --write to fix.",
+    ]
+    out = ta.parse_prettier(lines, 1)
+    assert out.counts.startswith("2 file(s) not formatted")
+    assert any("CompileSummary.tsx" in l for f in out.failures for l in f.output)
+    assert (
+        ta.parse_prettier(["All matched files use Prettier code style!"], 0).counts
+        == "ok"
+    )

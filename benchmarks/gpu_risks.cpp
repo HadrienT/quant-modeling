@@ -97,6 +97,17 @@ namespace
         return t;
     }
 
+    /// QM_BENCH_SCHEME=before: the local-vol models step Milstein before the
+    /// dates (#371), to time the risk kernels through its step (#725).
+    template <class T>
+    std::unique_ptr<qm::ISimulationModel<T>> milstein_if_asked(std::unique_ptr<qm::LocalVolSimModel<T>> m)
+    {
+        const char *scheme = std::getenv("QM_BENCH_SCHEME");
+        if (scheme && std::string(scheme) == "before")
+            m->set_milstein_before_dates(true);
+        return m;
+    }
+
     template <class T>
     std::unique_ptr<qm::ISimulationModel<T>> make(const std::string &model)
     {
@@ -108,14 +119,14 @@ namespace
                     g.push_back(model == "slv_page" ? T(1.0 + 0.6 * (100.0 - k) / 100.0 + 0.02 * t)
                                                     : T(0.2 + 0.25 * (100.0 - k) / 100.0 + 0.01 * t));
             if (model == "lv_page")
-                return std::make_unique<qm::LocalVolSimModel<T>>(T(100.0), T(0.03), T(0.01), page_strikes(),
-                                                                 page_maturities(), g, 1.0 / 252.0);
+                return milstein_if_asked(std::make_unique<qm::LocalVolSimModel<T>>(
+                    T(100.0), T(0.03), T(0.01), page_strikes(), page_maturities(), g, 1.0 / 252.0));
             return std::make_unique<qm::SLVSimModel<T>>(T(100.0), T(0.03), T(0.01), T(0.04), T(1.5), T(0.05), T(0.6),
                                                         T(-0.7), page_strikes(), page_maturities(), g, 1.0 / 252.0);
         }
         if (model == "local_vol")
-            return std::make_unique<qm::LocalVolSimModel<T>>(T(100.0), T(0.03), T(0.01), strikes(), maturities(),
-                                                             sigma_loc<T>(), 1.0 / 252.0);
+            return milstein_if_asked(std::make_unique<qm::LocalVolSimModel<T>>(T(100.0), T(0.03), T(0.01), strikes(),
+                                                                               maturities(), sigma_loc<T>(), 1.0 / 252.0));
         if (model == "slv")
         {
             // A leverage around 1 on the same 30 x 12 grid, skewed like the

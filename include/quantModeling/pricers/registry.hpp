@@ -19,25 +19,22 @@ namespace quantModeling
         EquityAsianOption,
         EquityBarrierOption,
         EquityDigitalOption,
-        EquityLookbackOption,
-        EquityBasketOption,
         EquityFuture,
         ZeroCouponBond,
         FixedRateBond,
         BondOption,
         CapFloor,
-        Autocall,
-        Mountain,
         Caplet,
         VarianceSwap,
-        VolatilitySwap,
-        DispersionSwap,
         FXForward,
         FXOption,
         CommodityForward,
         CommodityOption,
-        WorstOfOption,
-        BestOfOption
+        CommodityFuture,
+        CommodityFutureOption,
+        VolatilitySwap,
+        /// A European option on a forward (swap rate, futures price).
+        ForwardOption
     };
 
     enum class ModelKind
@@ -50,7 +47,13 @@ namespace quantModeling
         HullWhite,
         GarmanKohlhagen,
         CommodityBlack,
-        QuantoBlackScholes
+        QuantoBlackScholes,
+        SchwartzSmith,
+        Heston,
+        Bates,
+        MertonJumpDiffusion,
+        /// Shifted SABR on a forward (Hagan et al. 2002).
+        SABR
     };
 
     enum class EngineKind
@@ -69,30 +72,25 @@ namespace quantModeling
         AsianBSInput,
         BarrierBSInput,
         DigitalBSInput,
-        LookbackBSInput,
-        BasketBSInput,
         EquityFutureInput,
         ZeroCouponBondInput,
         FixedRateBondInput,
-        LocalVolInput,
-        BarrierLocalVolInput,
-        LookbackLocalVolInput,
-        AsianLocalVolInput,
         ShortRateZCBInput,
         ShortRateBondInput,
         ShortRateBondOptionInput,
         ShortRateCapFloorInput,
-        AutocallBSInput,
-        MountainBSInput,
         ShortRateCapletInput,
         VarianceSwapBSInput,
-        VolatilitySwapBSInput,
-        DispersionBSInput,
         FXForwardInput,
         FXOptionInput,
         CommodityForwardInput,
         CommodityOptionInput,
-        RainbowBSInput>;
+        SchwartzSmithFutureInput,
+        SchwartzSmithFutureOptionInput,
+        VolatilitySwapBSInput,
+        RealisedVarianceHestonInput,
+        RealisedVarianceMertonInput,
+        ForwardOptionSABRInput>;
 
     struct PricingRequest
     {

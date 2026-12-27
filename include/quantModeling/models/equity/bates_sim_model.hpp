@@ -161,8 +161,85 @@ namespace quantModeling
             return true;
         }
 
+        /// Heston (no jumps): W_spot = rho W_v + sqrt(1 - rho^2) W_perp, and
+        /// the variance does not see W_perp, so ln S is affine in it. The
+        /// jumps are independent of W_perp too: Bates is a later lot of #747.
+        bool prepare_affine_log_spot() override
+        {
+            using std::exp;
+            using std::sqrt;
+            direction_.clear();
+            if (!(to_double(lambda_) == 0.0) || !(std::fabs(to_double(rho_)) < 1.0) || sim_timeline_.empty())
+                return false;
+            Time t_prev = 0.0;
+            for (const Time t : sim_timeline_)
+            {
+                direction_.push_back(std::sqrt((t - t_prev) / sim_timeline_.back()));
+                t_prev = t;
+            }
+            rho_perp_ = sqrt(1.0 - rho_ * rho_);
+            jump_k_ = exp(jump_mean_ + 0.5 * jump_vol_ * jump_vol_) - 1.0;
+            return true;
+        }
+
+        /// A step's gaussians: Euler reads W_perp's from the first and W_v's
+        /// from the second; QE, as generate_path(), the variance's from the
+        /// first and the spot's own from the second.
+        void affine_log_spot(std::span<const double> gaussians, std::span<T> log_spot, std::span<T> slope,
+                             double &y) const override
+        {
+            using std::log;
+            using std::max;
+            using std::sqrt;
+            const std::size_t n = sim_timeline_.size();
+            const bool qe = std::is_same_v<T, Real> && scheme_ == mc::VarianceScheme::QE;
+            const std::size_t own = qe ? 1 : 0;
+            y = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                y += direction_[i] * gaussians[4 * i + own];
+            const mc::HestonParamsT<T> hp{v0_, kappa_, theta_, xi_, rho_};
+            T a = log(s0_), c(0.0), v = v0_;
+            Time t_prev = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const Time dt = sim_timeline_[i] - t_prev;
+                t_prev = sim_timeline_[i];
+                const double sqdt = std::sqrt(dt);
+                const double z_perp = gaussians[4 * i + own] - y * direction_[i];
+                const double z_v = gaussians[4 * i + 1 - own];
+                const T rk = carry_ ? carry_->step_rate(i, r_) : r_;
+                bool stepped = false;
+                if constexpr (std::is_same_v<T, Real>)
+                    if (qe)
+                    {
+                        double mean, sd;
+                        mc::qe_variance_step(hp, 1.0, rk - lambda_ * jump_k_, q_, v, dt, z_v, mean, sd);
+                        a += mean + sd * z_perp;
+                        c += sd * direction_[i];
+                        stepped = true;
+                    }
+                if (!stepped)
+                {
+                    const T v_plus = max(v, kVarianceFloor);
+                    const T sqrt_v_plus = sqrt(v_plus);
+                    const T z = rho_ * z_v + rho_perp_ * z_perp;
+                    a = a + mc::heston_log_return(rk, q_, lambda_, jump_k_, v_plus, sqrt_v_plus, sqdt, dt, z);
+                    c = c + sqrt_v_plus * rho_perp_ * (sqdt * direction_[i]);
+                    // heston_variance_step on W_v itself: rho z + sqrt(1 - rho^2) z' = z_v
+                    v = v + kappa_ * (theta_ - v_plus) * dt + xi_ * sqrt_v_plus * (sqdt * z_v);
+                }
+                if (const std::ptrdiff_t event = event_index_of_step_[i]; event >= 0)
+                {
+                    log_spot[static_cast<std::size_t>(event)] = a;
+                    slope[static_cast<std::size_t>(event)] = c;
+                }
+            }
+        }
+
         const TimeLine &sim_timeline() const override { return sim_timeline_; }
         std::size_t sim_dim() const override { return sim_dim_; }
+
+        bool stochastic_vol() const override { return true; }
 
         /// Every fine-grid step draws: spot and the variance shock's independent part; then the jump count and size.
         BrownianLayout brownian_layout() const override
@@ -190,6 +267,8 @@ namespace quantModeling
                 mc::fill_last_step(defline_[0], path[0], S, T(0.0));
             Time t_prev = 0.0;
             std::size_t g = 0;
+            path_jumps_ = 0.0;
+            path_time_ = 0.0;
             for (std::size_t i = 0; i < sim_timeline_.size(); ++i)
             {
                 const Time t = sim_timeline_[i];
@@ -208,6 +287,8 @@ namespace quantModeling
                 const T sqrt_v_plus = sqrt(v_plus);
 
                 const int n_jumps = sample_poisson(u_poisson, to_double(lambda_) * dt);
+                path_jumps_ += n_jumps;
+                path_time_ += dt;
                 const std::ptrdiff_t reached = event_index_of_step_[i];
                 const mc::KnockOutCorridor ko = has_knock_out_ && reached >= 0
                                                     ? mc::knock_out_corridor(defline_[static_cast<std::size_t>(reached)])
@@ -359,6 +440,20 @@ namespace quantModeling
             return true;
         }
 
+        /// The Poisson count's score (#495): given the jump sizes, a path
+        /// with N_i jumps on steps of length dt_i has dlog p/dlambda =
+        /// sum_i (N_i / lambda - dt_i), which the tape cannot see (the count
+        /// comes from a plain double). None at lambda = 0: no path has a
+        /// jump, so the N / lambda term's expectation (T E[f | one jump]) is
+        /// never sampled and the score would leave a bias of -T E[f]; the
+        /// risk there is the pathwise one (exact for Heston as a Bates
+        /// without jumps, whose jumps have zero size).
+        bool has_path_score() const override { return to_double(lambda_) > 0.0; }
+        void add_path_score(std::span<Real> score) const override
+        {
+            score[8] += path_jumps_ / to_double(lambda_) - path_time_;
+        }
+
         const std::vector<T *> &parameters() const override { return params_; }
         const std::vector<std::string> &parameter_labels() const override
         {
@@ -396,6 +491,10 @@ namespace quantModeling
                 carry_->append_parameters(params_, labels_);
         }
 
+        // The last generate_path()'s jump count and simulated time, for
+        // add_path_score() (per path, not part of the model's state).
+        mutable double path_jumps_ = 0.0;
+        mutable double path_time_ = 0.0;
         T s0_{}, r_{}, q_{}, v0_{}, kappa_{}, theta_{}, xi_{}, rho_{}, lambda_{},
             jump_mean_{}, jump_vol_{};
         Time max_dt_;
@@ -410,6 +509,10 @@ namespace quantModeling
         std::size_t sim_dim_ = 0;
         bool has_last_step_ = false; ///< the defline asks for a lastStep*() expectation
         bool has_knock_out_ = false; ///< the defline has a knock-out (#369)
+        // prepare_affine_log_spot()'s, for the init() before it (#747): not
+        // copied, a clone prepares its own.
+        std::vector<double> direction_; ///< dy per unit draw, sqrt(dt / T)
+        T rho_perp_{}, jump_k_{};
         std::vector<T *> params_;
         std::vector<std::string> labels_;
     };

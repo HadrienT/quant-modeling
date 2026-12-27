@@ -198,7 +198,9 @@ namespace quantModeling
         for (const SampleDef &d : ok.defline())
             for (const StepMonitor &m : d.monitors)
                 if (m.kind == StepQuantity::KnockOut)
+                {
                     EXPECT_DOUBLE_EQ(m.level, 120.0);
+                }
         // A term set on the date itself, after the statement as written.
         EXPECT_FALSE(ScriptedProduct<Real>("2025-06-03\n    knockOutAbove(b)\n    b = 120\n    pays 1\n", ctx())
                          .analysis()
@@ -234,10 +236,18 @@ namespace quantModeling
         BlackScholesSimModel<Real> m1(S0, r, q, vol), m2(S0, r, q, vol);
         EXPECT_EQ(simulate<Real>(forward, m1, settings(20000)).npv(), simulate<Real>(hard, m2, settings(20000)).npv());
 
-        // A knock-out on a past date is an error.
-        EXPECT_THROW(ScriptedProduct<Real>("2024-06-03\n    knockOutAbove(120)\n2025-06-03\n    pays 1\n", ctx(), {},
-                                           kFixing),
-                     InvalidInput);
+        // A knock-out on a past date is read off its fixing (WP 36): at or
+        // beyond the level the path is dead, short of it the payment stands.
+        const auto past = [&](double level)
+        {
+            ScriptedProduct<Real> p("2024-06-03\n    knockOutAbove(" + std::to_string(level) +
+                                        ")\n2025-06-03\n    pays 1\n",
+                                    ctx(), {}, {{Date::from_iso("2024-06-03"), {S0}}});
+            BlackScholesSimModel<Real> m(S0, r, q, vol);
+            return simulate<Real>(p, m, settings(1000)).npv();
+        };
+        EXPECT_EQ(past(S0), 0.0);
+        EXPECT_GT(past(S0 + 1.0), 0.9);
     }
 
     // One date: E[(S - K)+ 1{S < H}] = C(K) - C(H) - (H - K) D(H).

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScriptQuoteRequest, ScriptSpec } from "@/shared/api";
 import { useScriptQuote } from "@/shared/api";
+import { formatNumber } from "@/shared/format";
 import {
 	BOOKABLE_SCRIPTS as BOOKABLE,
 	type ScriptedProduct,
@@ -166,7 +167,7 @@ export function ScriptFields({
 			) : (
 				quote.data && (
 					<p className="text-2xs text-ink-muted">
-						{quote.data.label}: worth {quote.data.value.toFixed(4)}{" "}
+						{quote.data.label}: worth {formatNumber(quote.data.value, "price")}{" "}
 						{quote.data.currency} on {tradeDate}, the default price.
 					</p>
 				)

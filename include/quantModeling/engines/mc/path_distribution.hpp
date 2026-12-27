@@ -3,9 +3,11 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/simulation_model.hpp"
+#include "quantModeling/utils/rng.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace quantModeling
@@ -53,6 +55,13 @@ namespace quantModeling
         std::size_t date = 0; ///< index into the time grid (the start date for a forward smile)
         Real ttm = 0.0;       ///< the options' maturity (T - t1 for a forward smile)
         Real forward = 0.0;   ///< F(0, t), or the forward ratio e^{(r - q)(T - t1)}
+        /// Forward smile only: the share of paths absorbed at 0 by the start
+        /// date t1 (SABR with beta < 1). S_T / S_t1 is undefined there, so
+        /// the forward smile is the one of the paths alive at t1: every price
+        /// is E[payoff | S_t1 > 0], whose ratio still has the forward
+        /// e^{(r - q)(T - t1)} (S is a martingale from t1 on), so put-call
+        /// parity and Black-76 hold on it. 0 for the spot smiles.
+        Real absorbed = 0.0;
         std::vector<Real> moneyness;
         std::vector<Real> strikes;
         std::vector<Real> prices;       ///< out of the money (put below the forward), discounted to today
@@ -95,6 +104,48 @@ namespace quantModeling
         bool has_barrier = false;
         Real barrier_price = 0.0, barrier_stderr = 0.0;
         Real vanilla_price = 0.0, vanilla_stderr = 0.0; ///< the same call without the barrier, same paths
+
+        /// Where the paths were simulated: "cpu", or "gpu" (with the card's
+        /// name) for the routes that have a GPU path generator
+        /// (engines/mc/sabr_path_distribution.hpp); `device_note` says why
+        /// the CPU ran when the GPU was asked for and could not.
+        std::string device = "cpu";
+        std::string device_note;
+    };
+
+    /**
+     * The paths simulate_path_distribution measures, asked for one after the
+     * other from path 0: a model on the CPU, or a device that simulated them
+     * beforehand (engines/mc/sabr_path_distribution.hpp).
+     */
+    class PathSource
+    {
+      public:
+        virtual ~PathSource() = default;
+        virtual std::size_t n_underlyings() const = 0;
+        /// Once, with the measured dates (each asking for inst_vol), and the
+        /// number of paths that will be asked for.
+        virtual void init(const TimeLine &timeline, const std::vector<SampleDef> &defline, std::size_t n_paths) = 0;
+        /// The next path's samples (inst_vol is NaN on entry: a model that
+        /// has none leaves it so).
+        virtual void next_path(Scenario<Real> &scenario) = 0;
+    };
+
+    /// `model` fed the gaussians simulate_model_paths draws for `seed`: the
+    /// PCG32 stream 0 of RngFactory(seed), Box-Muller, path after path.
+    class ModelPathSource final : public PathSource
+    {
+      public:
+        ModelPathSource(ISimulationModel<Real> &model, std::uint64_t seed);
+        std::size_t n_underlyings() const override { return model_.n_underlyings(); }
+        void init(const TimeLine &timeline, const std::vector<SampleDef> &defline, std::size_t n_paths) override;
+        void next_path(Scenario<Real> &scenario) override;
+
+      private:
+        ISimulationModel<Real> &model_;
+        Pcg32 rng_;
+        NormalBoxMuller bm_;
+        std::vector<double> gaussians_;
     };
 
     /**
@@ -110,6 +161,11 @@ namespace quantModeling
     PathDistribution simulate_path_distribution(
         ISimulationModel<Real> &model, Real spot, Real r, Real q, Real ttm,
         const DistributionSettings &settings = {});
+
+    /// The same measures on the paths of `source` (ignores settings.seed:
+    /// the source draws its own).
+    PathDistribution simulate_path_distribution(PathSource &source, Real spot, Real r, Real q, Real ttm,
+                                                const DistributionSettings &settings = {});
 
 } // namespace quantModeling
 
