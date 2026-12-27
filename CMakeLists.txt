@@ -445,6 +445,10 @@ if(QM_BUILD_CLI)
   # Heston and SLV on a frozen market, CPU.
   add_executable(qm_smoothing_width_sv_bench benchmarks/smoothing_width_sv.cpp)
   target_link_libraries(qm_smoothing_width_sv_bench PRIVATE quantModeling)
+  # Issue #908: SLV's risks to the variance parameters, bumped by Euler and by
+  # QE, against a finite-difference reference, CPU.
+  add_executable(qm_slv_variance_risks_bench benchmarks/slv_variance_risks.cpp)
+  target_link_libraries(qm_slv_variance_risks_bench PRIVATE quantModeling)
   # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
   # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
@@ -779,6 +783,7 @@ if(QM_BUILD_TESTS)
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
       QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
+      QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     )
     target_compile_options(quantModeling_gpu_tests PRIVATE
       $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>

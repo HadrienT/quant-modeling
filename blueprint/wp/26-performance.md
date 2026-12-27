@@ -3019,10 +3019,56 @@ What the steps change, same cliquet (2 or 3 seeds):
 | 252 | 159.9 | | 128 | 4.26 | −29.0 |
 | 504 | 161.6 | | 252 | 4.15 | −25.5 |
 
-SLV is unchanged: its Euler runs already take 504 steps a year. At 504 the same
-Euler bumps under Heston gave θ = −18.4 for −25.9 exact, so SLV's variance
-risks probably carry a bias of that kind; no exact value was available to
-measure it.
+**SLV's variance risks (issue #908, 2026-12-27).** #888 left SLV's bumps to
+Euler, at 504 steps a year, for want of a reference. `qm_slv_variance_risks_bench`
+gives one: a finite-difference solver in (S, v) written apart from the
+library's, the leverage held as the paths hold it. With a leverage of 1 it gives
+Heston's exact risks back (θ −25.6 for −25.9, ξ 4.07 for 4.08, ρ −31.46 for
+−31.44). SPY's market of 2026-12-04, per 1,000 of notional, 65,536 paths; the
+library bumps by 10 % (0.1 for ρ), so the reference is given at that bump, then
+at 2 % (1 % for ρ). Mean of the seeds, its error in brackets, then one run's
+reported error.
+
+Capped cliquet, 32 seeds:
+
+| Risk | Reference, 10 % | 2 % | Euler bumps | one run | QE bumps | one run |
+|---|---:|---:|---:|---:|---:|---:|
+| v0 | −2.16 | −2.18 | −1.58 (0.56) | 3.2 | −1.91 (0.21) | 1.1 |
+| κ | −0.526 | −0.537 | −0.502 (0.008) | 0.050 | −0.522 (0.006) | 0.027 |
+| θ | −25.2 | −26.2 | −24.2 (0.7) | 4.5 | −24.8 (0.5) | 2.5 |
+| ξ | 4.135 | 4.114 | 4.048 (0.024) | 0.17 | 4.122 (0.024) | 0.13 |
+| ρ | −31.47 | −31.13 | −31.31 (0.06) | 0.31 | −31.46 (0.03) | 0.21 |
+
+Athena autocall, 3 years, smoothed as the greeks run is, 15 seeds (here the mean's
+error is one run's reported error over √15):
+
+| Risk | Reference, 10 % | 2 % | Euler bumps | one run | QE bumps | one run |
+|---|---:|---:|---:|---:|---:|---:|
+| v0 | −147.9 | −147.9 | −146.9 (4.7) | 18 | −149.9 (2.0) | 7.8 |
+| κ | −3.29 | −3.27 | −3.33 (0.07) | 0.28 | −3.32 (0.04) | 0.17 |
+| θ | −803.8 | −803.7 | −800.7 (6.2) | 24 | −810.8 (4.1) | 16 |
+| ξ | 10.46 | 10.46 | 10.05 (0.24) | 0.93 | 10.61 (0.19) | 0.72 |
+| ρ | −10.39 | −10.37 | −11.23 (0.52) | 2.0 | −10.64 (0.34) | 1.3 |
+
+On the cliquet Euler's bias is real (3 to 4 errors on κ and ξ) and small: 2 to
+5 % of the risk, at most two thirds of the error one run shows. On the autocall
+it is within the noise. So the bias feared from the Heston figures of #888 is
+not there. QE's is not resolved on either product, and its errors are lower by
+a quarter to two thirds for the same ten pricings: the bumps take QE
+(`_risk_run_steps`). On the card a page request (price and greeks) takes 13 to
+16 % longer, the price and the delta being the same (V100s, median of 5,
+`benchmarks/slv_bump_scheme.py`, shared server):
+
+| Page request | Euler bumps | QE bumps |
+|---|---:|---:|
+| Capped cliquet | 0.94 s | 1.07 s |
+| Athena autocall | 1.17 s | 1.36 s |
+| One-touch | 0.99 s | 1.14 s |
+| Phoenix autocall | 1.04 s | 1.17 s |
+
+The delta and the leverage's risks still come from the
+Euler adjoint. What remains is the bump's width: on the cliquet 10 % moves θ by
+4 % and ρ by 1 %, under half of one run's error for θ and 1.6 of them for ρ.
 
 **The bias shown, with its error.** The `discretisation_bias` from halving
 the steps is |fine − coarse| from one seed: across 8 seeds its standard
