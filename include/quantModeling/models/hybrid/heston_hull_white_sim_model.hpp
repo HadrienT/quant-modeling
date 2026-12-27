@@ -148,7 +148,18 @@ namespace quantModeling
                 trapezoid_out = trapezoid[i] + f * (trapezoid[i + 1] - trapezoid[i]);
             }
 
-            static HhwCouplingTable build(const mc::HestonParamsT<double> &h, double dt)
+            /// The law QE draws V' from: Auto its own choice at V, or the
+            /// branch asked for (the limits at the switch, a slope's bumps).
+            enum class Branch
+            {
+                Auto,
+                Quadratic,
+                Exponential
+            };
+
+            /// 20-point Gauss-Legendre.
+            template <class F>
+            static double gl(F f, double lo, double hi)
             {
                 static constexpr std::array<double, 10> gx{
                     0.0765265211334973, 0.2277858511416451, 0.3737060887154195, 0.5108670019508271,
@@ -158,111 +169,116 @@ namespace quantModeling
                     0.1527533871307258, 0.1491729864726037, 0.1420961093183820, 0.1316886384491766,
                     0.1181945319615184, 0.1019301198172404, 0.0832767415767048, 0.0626720483341091,
                     0.0406014298003869, 0.0176140071391521};
-                const auto gl = [&](auto f, double lo, double hi)
-                {
-                    const double m = 0.5 * (lo + hi), r = 0.5 * (hi - lo);
-                    double acc = 0.0;
-                    for (std::size_t i = 0; i < gx.size(); ++i)
-                        acc += gw[i] * (f(m - r * gx[i]) + f(m + r * gx[i]));
-                    return r * acc;
-                };
+                const double m = 0.5 * (lo + hi), r = 0.5 * (hi - lo);
+                double acc = 0.0;
+                for (std::size_t i = 0; i < gx.size(); ++i)
+                    acc += gw[i] * (f(m - r * gx[i]) + f(m + r * gx[i]));
+                return r * acc;
+            }
+
+            /// s at QE's switch of branch, -1 when every V is on the
+            /// quadratic one. psi(V) = s2 / m^2 falls in V (its derivative is
+            /// -xi^2 ekt^2 (1 - ekt) V / (kappa m^3)), from xi^2 / (2 kappa
+            /// theta) at V = 0, so it crosses psi_c once at most; found by
+            /// bisection.
+            static double switch_s(const mc::HestonParamsT<double> &h, double dt)
+            {
                 const double k = h.kappa, th = h.theta, xi = h.xi;
-                const double scale = xi * std::sqrt(dt);
-                HhwCouplingTable tab;
-                tab.inv_scale = 1.0 / scale;
                 const double ekt = std::exp(-k * dt), one_m = 1.0 - ekt;
-                tab.kappa = k;
-                tab.theta = th;
-                tab.dt = dt;
-                tab.ekt = ekt;
-                // QE's switch of branch: psi(V) = s2 / m^2 falls in V (its
-                // derivative is -xi^2 ekt^2 (1 - ekt) V / (kappa m^3)), from
-                // xi^2 / (2 kappa theta) at V = 0, so it crosses psi_c once at
-                // most; found by bisection.
                 const auto psi_of = [&](double V)
                 {
                     const double m = th + (V - th) * ekt;
                     return (V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k)) / (m * m);
                 };
-                if (psi_of(0.0) > mc::qe_psi_c())
+                if (!(psi_of(0.0) > mc::qe_psi_c()))
+                    return -1.0;
+                double lo = 0.0, hi = th;
+                while (psi_of(hi) > mc::qe_psi_c())
+                    hi *= 2.0;
+                for (int it = 0; it < 200 && hi - lo > 1e-15 * hi; ++it)
                 {
-                    double lo = 0.0, hi = th;
-                    while (psi_of(hi) > mc::qe_psi_c())
-                        hi *= 2.0;
-                    for (int it = 0; it < 200 && hi - lo > 1e-15 * hi; ++it)
-                    {
-                        const double mid = 0.5 * (lo + hi);
-                        (psi_of(mid) > mc::qe_psi_c() ? lo : hi) = mid;
-                    }
-                    const double s_c = std::sqrt(hi) / scale;
-                    if (s_c < kSMax)
-                    {
-                        tab.jump_s = s_c;
-                        tab.jump_pos = grid_pos(s_c);
-                        tab.jump_cell = std::min(static_cast<std::size_t>(tab.jump_pos), kPoints - 1);
-                    }
+                    const double mid = 0.5 * (lo + hi);
+                    (psi_of(mid) > mc::qe_psi_c() ? lo : hi) = mid;
                 }
+                return std::sqrt(hi) / (xi * std::sqrt(dt));
+            }
+
+            /// The two factors at sqrt(V) = sv.
+            static void factors(const mc::HestonParamsT<double> &h, double dt, double sv, Branch branch,
+                                double &copula_out, double &trapezoid_out)
+            {
                 constexpr double inv_sqrt2pi = 0.39894228040143267794;
-                // The two factors at sqrt(V) = sv, on QE's branch at V, or on
-                // the one asked for (the limits at the switch).
-                enum class Branch
+                const double k = h.kappa, th = h.theta, xi = h.xi;
+                const double ekt = std::exp(-k * dt), one_m = 1.0 - ekt;
+                const double V = sv * sv;
+                // M dt = int_0^dt E sqrt(v_u) du, u = dt w^2.
+                const double M = gl([&](double w)
+                                    { return 2.0 * w * heston_expected_sqrt_variance(V, k, th, xi, dt * w * w); },
+                                    0.0, 1.0);
+                // QE's moments (path_steps.hpp's qe_variance_step).
+                const double m = th + (V - th) * ekt;
+                const double s2 = V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
+                const double psi = s2 / (m * m);
+                double cov_z = 0.0, mean_sqrt = 0.0;
+                if (branch == Branch::Quadratic || (branch == Branch::Auto && psi <= mc::qe_psi_c()))
                 {
-                    Auto,
-                    Quadratic,
-                    Exponential
-                };
-                const auto factors = [&](double sv, Branch branch, double &copula_out, double &trapezoid_out)
-                {
-                    const double V = sv * sv;
-                    // M dt = int_0^dt E sqrt(v_u) du, u = dt w^2.
-                    const double M = gl([&](double w)
-                                        { return 2.0 * w * heston_expected_sqrt_variance(V, k, th, xi, dt * w * w); },
-                                        0.0, 1.0);
-                    // QE's moments (path_steps.hpp's qe_variance_step).
-                    const double m = th + (V - th) * ekt;
-                    const double s2 = V * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
-                    const double psi = s2 / (m * m);
-                    double cov_z = 0.0, mean_sqrt = 0.0;
-                    if (branch == Branch::Quadratic || (branch == Branch::Auto && psi <= mc::qe_psi_c()))
-                    {
-                        const double inv = 1.0 / psi;
-                        const double b2 = 2.0 * inv - 1.0 + std::sqrt(2.0 * inv) * std::sqrt(2.0 * inv - 1.0);
-                        const double a = m / (1.0 + b2), b = std::sqrt(b2);
-                        cov_z = 2.0 * a * b;
-                        mean_sqrt = std::sqrt(a) * (b * std::erf(b / std::sqrt(2.0)) +
-                                                    2.0 * inv_sqrt2pi * std::exp(-0.5 * b2));
-                    }
-                    else
-                    {
-                        const double p = (psi - 1.0) / (psi + 1.0);
-                        const double beta = (1.0 - p) / m;
-                        const double zp = inverse_normal_cdf(p);
-                        // int_{zp}^inf phi(z)^2 / Phi(-z) dz, on panels of width 1.
-                        const auto g = [&](double z)
-                        { return std::exp(-z * z - std::log(0.5 * std::erfc(z / std::sqrt(2.0)))) *
-                                 inv_sqrt2pi * inv_sqrt2pi; };
-                        double hp = 0.0;
-                        for (int q = 0; q < 12; ++q)
-                            hp += gl(g, zp + q, zp + q + 1.0);
-                        cov_z = hp / beta;
-                        mean_sqrt = (1.0 - p) * 0.5 * std::sqrt(3.14159265358979323846 / beta);
-                    }
-                    copula_out = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
-                    const double trap = 0.5 * (sv + mean_sqrt);
-                    trapezoid_out = trap > 0.0 ? M / trap : 1.0;
-                };
-                for (std::size_t j = 0; j <= kPoints; ++j)
-                {
-                    const double sv = // sqrt(V), log(1 + s / s0) on a uniform grid
-                        scale * kS0 *
-                        std::expm1(std::log1p(kSMax / kS0) * static_cast<double>(j) / static_cast<double>(kPoints));
-                    factors(sv, Branch::Auto, tab.copula[j], tab.trapezoid[j]);
+                    const double inv = 1.0 / psi;
+                    const double b2 = 2.0 * inv - 1.0 + std::sqrt(2.0 * inv) * std::sqrt(2.0 * inv - 1.0);
+                    const double a = m / (1.0 + b2), b = std::sqrt(b2);
+                    cov_z = 2.0 * a * b;
+                    mean_sqrt = std::sqrt(a) * (b * std::erf(b / std::sqrt(2.0)) +
+                                                2.0 * inv_sqrt2pi * std::exp(-0.5 * b2));
                 }
+                else
+                {
+                    const double p = (psi - 1.0) / (psi + 1.0);
+                    const double beta = (1.0 - p) / m;
+                    const double zp = inverse_normal_cdf(p);
+                    // int_{zp}^inf phi(z)^2 / Phi(-z) dz, on panels of width 1.
+                    const auto g = [&](double z)
+                    { return std::exp(-z * z - std::log(0.5 * std::erfc(z / std::sqrt(2.0)))) *
+                             inv_sqrt2pi * inv_sqrt2pi; };
+                    double hp = 0.0;
+                    for (int q = 0; q < 12; ++q)
+                        hp += gl(g, zp + q, zp + q + 1.0);
+                    cov_z = hp / beta;
+                    mean_sqrt = (1.0 - p) * 0.5 * std::sqrt(3.14159265358979323846 / beta);
+                }
+                copula_out = cov_z > 0.0 ? xi * M * std::sqrt(dt) / ((1.0 + 0.5 * k * dt) * cov_z) : 1.0;
+                const double trap = 0.5 * (sv + mean_sqrt);
+                trapezoid_out = trap > 0.0 ? M / trap : 1.0;
+            }
+
+            /// sqrt(V) at node j: log(1 + s / s0) on a uniform grid.
+            static double node_sv(double scale, std::size_t j)
+            {
+                return scale * kS0 *
+                       std::expm1(std::log1p(kSMax / kS0) * static_cast<double>(j) / static_cast<double>(kPoints));
+            }
+
+            static HhwCouplingTable build(const mc::HestonParamsT<double> &h, double dt)
+            {
+                const double scale = h.xi * std::sqrt(dt);
+                HhwCouplingTable tab;
+                tab.inv_scale = 1.0 / scale;
+                tab.kappa = h.kappa;
+                tab.theta = h.theta;
+                tab.dt = dt;
+                tab.ekt = std::exp(-h.kappa * dt);
+                const double s_c = switch_s(h, dt);
+                if (s_c >= 0.0 && s_c < kSMax)
+                {
+                    tab.jump_s = s_c;
+                    tab.jump_pos = grid_pos(s_c);
+                    tab.jump_cell = std::min(static_cast<std::size_t>(tab.jump_pos), kPoints - 1);
+                }
+                for (std::size_t j = 0; j <= kPoints; ++j)
+                    factors(h, dt, node_sv(scale, j), Branch::Auto, tab.copula[j], tab.trapezoid[j]);
                 if (tab.jump_cell != kNoJump)
                 {
                     const double sv = tab.jump_s * scale; // below it psi > psi_c: the exponential branch
-                    factors(sv, Branch::Exponential, tab.jump_below[0], tab.jump_below[1]);
-                    factors(sv, Branch::Quadratic, tab.jump_above[0], tab.jump_above[1]);
+                    factors(h, dt, sv, Branch::Exponential, tab.jump_below[0], tab.jump_below[1]);
+                    factors(h, dt, sv, Branch::Quadratic, tab.jump_above[0], tab.jump_above[1]);
                 }
                 return tab;
             }
@@ -297,6 +313,59 @@ namespace quantModeling
             if (cache.size() >= kMaxTables)
                 cache.clear();
             return cache.try_emplace(key, std::move(table)).first->second;
+        }
+
+        /**
+         * The rates' part of a Heston-Hull-White step s -> t at sigma_r = 1:
+         * x(t) = decay x(s) + sigma^2 mean_x + sigma (x_w z_w + x_x z_x) and
+         * int_s^t x = G x(s) + sigma^2 mean_I + sigma (i_w z_w + i_x z_x +
+         * i_i z_I), z_w the rate's Brownian increment over sqrt(t - s). S:
+         * double, or a dual number to differentiate the moments in a.
+         */
+        template <class S>
+        struct HhwRateMoments
+        {
+            S decay{1.0}, G{0.0}, mean_x{0.0}, mean_I{0.0};
+            S x_w{0.0}, x_x{0.0}, i_w{0.0}, i_x{0.0}, i_i{0.0};
+        };
+
+        template <class S>
+        HhwRateMoments<S> hhw_rate_moments(const S &a, Time s, Time t)
+        {
+            using std::exp;
+            using std::expm1;
+            using std::sqrt;
+            const auto y_unit = [&](double v) -> S
+            { return -expm1(-2.0 * a * v) / (2.0 * a); };
+            const auto G = [&](double v) -> S
+            { return -expm1(-a * (t - v)) / a; };
+            const auto E = [&](double v) -> S
+            { return exp(-a * (t - v)); };
+            const auto root = [](const S &x) -> S
+            { return x > 0.0 ? S(sqrt(x)) : S(0.0); };
+            HhwRateMoments<S> m;
+            m.decay = E(s);
+            m.G = G(s);
+            m.mean_x = gauss_legendre([&](double v) -> S
+                                      { return E(v) * y_unit(v); }, s, t);
+            m.mean_I = gauss_legendre([&](double v) -> S
+                                      { return y_unit(v) * G(v); }, s, t);
+            // Covariance of (dW_r, x(t) - E, int x - E), factored with dW_r
+            // first: x and int x given the Brownian increment.
+            const S Cwi = gauss_legendre(G, s, t);
+            const S Cxx = gauss_legendre([&](double v) -> S
+                                         { return E(v) * E(v); }, s, t);
+            const S Cxi = gauss_legendre([&](double v) -> S
+                                         { return E(v) * G(v); }, s, t);
+            const S Cii = gauss_legendre([&](double v) -> S
+                                         { return G(v) * G(v); }, s, t);
+            const double l00 = std::sqrt(t - s);
+            m.x_w = m.G / l00;
+            m.i_w = Cwi / l00;
+            m.x_x = root(Cxx - m.x_w * m.x_w);
+            m.i_x = m.x_x > 0.0 ? S((Cxi - m.i_w * m.x_w) / m.x_x) : S(0.0);
+            m.i_i = root(Cii - m.i_w * m.i_w - m.i_x * m.i_x);
+            return m;
         }
     } // namespace detail
 
@@ -405,9 +474,9 @@ namespace quantModeling
      * C(t) / P(t, m | x). Without a curve the model is the flat-q one, bit
      * for bit.
      *
-     * Prices only (T = Real): QE has no adjoint form (its branch switch and
-     * the atom at 0 make the pathwise derivatives discontinuous), so this
-     * model has no parameters to differentiate. On the GPU (#751) the step
+     * Prices only (T = Real): the adjoint risks are
+     * HestonHullWhiteAadModel's (heston_hull_white_aad_model.hpp, #749),
+     * the same path on the tape. On the GPU (#751) the step
      * is the IR's (scripting/ir_path.cpp), on the coefficients and coupling
      * tables this model computed (describe_device).
      */
@@ -463,8 +532,6 @@ namespace quantModeling
             today_event_ = !timeline_.empty() && timeline_.front() <= TIMELINE_EPS;
 
             const Real a = rates_.mean_reversion(), sr = rates_.sigma();
-            const auto y_unit = [a](double v)
-            { return -std::expm1(-2.0 * a * v) / (2.0 * a); };
             steps_.clear();
             steps_.reserve(sim_timeline_.size());
             tables_.clear();
@@ -477,36 +544,17 @@ namespace quantModeling
                 st.sqdt = std::sqrt(st.dt);
                 st.log_p = std::log(rates_.discount().discount(t));
                 st.log_c = log_carry(t);
-                st.y = sr * sr * y_unit(t);
-                const auto G = [&](double v)
-                { return rates_.G(v, t); };
-                const auto E = [&](double v)
-                { return std::exp(-a * (t - v)); };
-                st.decay = E(s);
-                st.G_step = rates_.G(s, t);
-                st.mean_x = sr * sr * detail::gauss_legendre([&](double v)
-                                                             { return E(v) * y_unit(v); }, s, t);
-                st.mean_I = sr * sr * detail::gauss_legendre([&](double v)
-                                                             { return y_unit(v) * G(v); }, s, t);
-                // Covariance of (ΔW_r, x(t) − E, ∫x − E) at σ_r = 1, factored
-                // with ΔW_r first: x and ∫x given the Brownian increment.
-                const double Cww = st.dt, Cwx = st.G_step, Cwi = detail::gauss_legendre(G, s, t);
-                const double Cxx = detail::gauss_legendre([&](double v)
-                                                          { return E(v) * E(v); }, s, t);
-                const double Cxi = detail::gauss_legendre([&](double v)
-                                                          { return E(v) * G(v); }, s, t);
-                const double Cii = detail::gauss_legendre([&](double v)
-                                                          { return G(v) * G(v); }, s, t);
-                const double l00 = std::sqrt(Cww);
-                const double l10 = Cwx / l00, l20 = Cwi / l00;
-                const double l11 = std::sqrt(std::max(0.0, Cxx - l10 * l10));
-                const double l21 = l11 > 0.0 ? (Cxi - l20 * l10) / l11 : 0.0;
-                const double l22 = std::sqrt(std::max(0.0, Cii - l20 * l20 - l21 * l21));
-                st.x_w = sr * l10;
-                st.x_x = sr * l11;
-                st.i_w = sr * l20;
-                st.i_x = sr * l21;
-                st.i_i = sr * l22;
+                st.y = sr * sr * (-std::expm1(-2.0 * a * t) / (2.0 * a));
+                const detail::HhwRateMoments<double> m = detail::hhw_rate_moments(a, s, t);
+                st.decay = m.decay;
+                st.G_step = m.G;
+                st.mean_x = sr * sr * m.mean_x;
+                st.mean_I = sr * sr * m.mean_I;
+                st.x_w = sr * m.x_w;
+                st.x_x = sr * m.x_x;
+                st.i_w = sr * m.i_w;
+                st.i_x = sr * m.i_x;
+                st.i_i = sr * m.i_i;
                 // The cross terms' corrections (detail::HhwCouplingTable), one
                 // table per distinct step length, when a cross term exists.
                 // Equal steps computed as t - s differ in their last bits;

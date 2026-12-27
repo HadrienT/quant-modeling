@@ -5,6 +5,7 @@ export type GreeksChoice = "none" | "first" | "second";
 
 /** The adjoint's greeks: first order, then second on top. */
 function GreeksSwitches(props: {
+	secondOrder?: boolean;
 	greeks: GreeksChoice;
 	onGreeks: (v: GreeksChoice) => void;
 }) {
@@ -21,20 +22,22 @@ function GreeksSwitches(props: {
 				/>
 				Greeks (adjoint)
 			</label>
-			<label
-				className="flex items-center gap-2 text-sm"
-				title="Gamma, vanna and volga with their errors: the first-order risks bumped (spot 1 %, vol 25 bp) on the same points. On the GPU, about four adjoint runs more; a digital that jumps at its final date takes Vibrato, on the CPU too. The CPU button refuses the other payoffs and says why."
-			>
-				<input
-					type="checkbox"
-					disabled={props.greeks === "none"}
-					checked={props.greeks === "second"}
-					onChange={(e) =>
-						props.onGreeks(e.target.checked ? "second" : "first")
-					}
-				/>
-				+ second order (gamma, vanna, volga)
-			</label>
+			{props.secondOrder !== false && (
+				<label
+					className="flex items-center gap-2 text-sm"
+					title="Gamma, vanna and volga with their errors: the first-order risks bumped (spot 1 %, vol 25 bp) on the same points. On the GPU, about four adjoint runs more; a digital that jumps at its final date takes Vibrato, on the CPU too. The CPU button refuses the other payoffs and says why."
+				>
+					<input
+						type="checkbox"
+						disabled={props.greeks === "none"}
+						checked={props.greeks === "second"}
+						onChange={(e) =>
+							props.onGreeks(e.target.checked ? "second" : "first")
+						}
+					/>
+					+ second order (gamma, vanna, volga)
+				</label>
+			)}
 		</>
 	);
 }
@@ -46,8 +49,8 @@ function GreeksSwitches(props: {
  * digital or a barrier greeks at all.
  */
 export function FuzzyFields(props: {
-	/** The model has an adjoint; without one the greeks switches are absent. */
-	adjoint?: boolean;
+	/** The model has second-order greeks; without them that switch is absent. */
+	secondOrder?: boolean;
 	greeks: GreeksChoice;
 	onGreeks: (v: GreeksChoice) => void;
 	fuzzy: boolean;
@@ -57,7 +60,7 @@ export function FuzzyFields(props: {
 }) {
 	return (
 		<div className="flex flex-wrap items-center gap-4">
-			{props.adjoint !== false && <GreeksSwitches {...props} />}
+			<GreeksSwitches {...props} />
 			<label className="flex items-center gap-2 text-sm">
 				<input
 					type="checkbox"

@@ -976,8 +976,6 @@ namespace quantModeling
         auto bad = hybrid(0.9, 0.9);
         bad.heston.rho = -0.9;
         EXPECT_THROW(make_script_model<Real>(bad), InvalidInput);
-        // Prices only: QE has no adjoint form.
-        EXPECT_THROW(make_script_model<aad::Number>(hybrid(0.2, 0.1)), std::invalid_argument);
         // A forward curve is the equity models' carry, not this one's.
         auto curved = hybrid(0.2, 0.1);
         curved.forward_curve = ForwardCurve::flat(100.0, 0.03, 0.0);

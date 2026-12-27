@@ -392,6 +392,9 @@ if(QM_BUILD_CLI)
   # Rao-Blackwellised given the variance's draws.
   add_executable(qm_heston_hull_white_order benchmarks/heston_hull_white_order.cpp)
   target_link_libraries(qm_heston_hull_white_order PRIVATE quantModeling)
+  # Issue #749: its adjoint risks against bumps on the same draws, and their time.
+  add_executable(qm_heston_hull_white_risks benchmarks/heston_hull_white_risks.cpp)
+  target_link_libraries(qm_heston_hull_white_risks PRIVATE quantModeling)
   # Issue #494: the scripted Monte Carlo's RQMC standard error over many
   # seeds, against Lewis's exact Heston prices (benchmarks/rqmc_se_study.py).
   add_executable(qm_rqmc_se_study benchmarks/rqmc_se_study.cpp)
@@ -651,6 +654,7 @@ if(QM_BUILD_TESTS)
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
+    tests/testHestonHullWhiteAad.cpp
     tests/testHestonHullWhiteIr.cpp
     tests/testHestonHullWhiteRefusal.cpp
     tests/testHybridCurveAdjoints.cpp

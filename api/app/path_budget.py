@@ -37,6 +37,9 @@ ENGINE_SHARE = 0.75
 MIN_PATHS = 1_000
 #: The multilevel engine's line in a run's diagnostics (mlqmc.hpp describe()).
 _MULTILEVEL = "multilevel QMC ("
+#: What Heston-Hull-White's greeks add to a run's diagnostics
+#: (pricing_service._price_then_adjoint).
+ADJOINT_RUN = " | greeks from an adjoint run of the same scheme"
 #: Requests remembered, least recently used dropped first.
 MAX_KEYS = 512
 
@@ -92,7 +95,7 @@ def paths_that_fit(
         return None
     per_path, reps = seen
     asked = int(req.n_paths)
-    predicted = per_path * _rounded(asked, reps)
+    predicted = per_path * rounded(asked, reps)
     budget = ENGINE_SHARE * timeout_s
     if predicted <= budget:
         return None
@@ -104,7 +107,7 @@ def paths_that_fit(
     return (fit, predicted) if fit < asked else None
 
 
-def _rounded(n: int, reps: Optional[int]) -> int:
+def rounded(n: int, reps: Optional[int]) -> int:
     """The paths a Sobol run of n simulates (utils/sobol.hpp: each replicate
     at the power of two nearest n / reps, geometrically)."""
     if not reps:
@@ -119,11 +122,15 @@ def _rounded(n: int, reps: Optional[int]) -> int:
 def record(product_id: str, req: BaseModel, priced) -> None:
     """Learn from a finished run (valuation.Priced): its engine seconds over
     its paths. A multilevel run is skipped: its levels, not n_paths, set its
-    cost (the engine chooses it at run time, mlmc='auto')."""
+    cost (the engine chooses it at run time, mlmc='auto'). So is a price with a
+    separate adjoint run of capped paths: most of its time does not grow with
+    n_paths. Such a request, when its price run alone is too long, still ends
+    in a 408."""
     engine_s = priced.phases.get("engine")
     if engine_s is None or engine_s < MIN_OBSERVED_S:
         return
-    if _MULTILEVEL in (priced.response.diagnostics or ""):
+    diagnostics = priced.response.diagnostics or ""
+    if _MULTILEVEL in diagnostics or ADJOINT_RUN in diagnostics:
         return
     key = _key(product_id, req)
     if key is None:

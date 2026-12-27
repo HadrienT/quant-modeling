@@ -286,6 +286,11 @@ namespace quantModeling
         /// such a model.
         virtual bool has_path_score() const { return false; }
         virtual void add_path_score(std::span<Real> /*score*/) const {}
+        /// Whether those engines weigh the score by f less its mean over the
+        /// batch's earlier paths, rather than by f: the score's mean is 0, so
+        /// the risk is the same, without the noise of the payoff's level (a
+        /// note repaying 100 has its put's errors).
+        virtual bool centres_path_score() const { return false; }
 
         /// Non-owning pointers to the model's own differentiable parameters.
         /// A book trap to reproduce exactly: these pointers are invalidated

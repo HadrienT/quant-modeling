@@ -56,8 +56,9 @@ export function useScriptingForm() {
 	const underlyings = useUnderlyings();
 	const n = useMemo(() => countUnderlyings(script), [script]);
 	const market = model !== "black_scholes" && model !== "hull_white";
-	// Heston-Hull-White prices only: its QE variance step has no adjoint.
-	const adjoint = model !== "heston_hull_white";
+	// Gamma, vanna and volga are bumps of the GPU's adjoint, which
+	// Heston-Hull-White does not have: its greeks are first order.
+	const secondOrder = model !== "heston_hull_white";
 
 	const price = usePricing({
 		endpoint: request ? "/price/scripted" : null,
@@ -89,8 +90,8 @@ export function useScriptingForm() {
 		day_count: dayCount,
 		fuzzy,
 		default_eps: Number(defaultEps),
-		greeks_method: greeks === "none" || !adjoint ? "none" : "aad",
-		...(greeks === "second" && adjoint ? { second_order: true } : {}),
+		greeks_method: greeks === "none" ? "none" : "aad",
+		...(greeks === "second" && secondOrder ? { second_order: true } : {}),
 		...varianceReductionRequest(vr),
 		n_paths: Number(nPaths),
 		seed: Number(seed),
@@ -108,7 +109,7 @@ export function useScriptingForm() {
 		...{ dayCount, setDayCount, fuzzy, setFuzzy, greeks, setGreeks },
 		...{ defaultEps, setDefaultEps, vr, setVr, nPaths, setNPaths },
 		...{ seed, setSeed, device, setDevice, model, setModel },
-		...{ ticker, setTicker, hw, setHw, underlyings, n, market, adjoint },
+		...{ ticker, setTicker, hw, setHw, underlyings, n, market, secondOrder },
 		...{ price, validate, compile, r, error, diagnostic, submit },
 		compileScript: () => {
 			const b = body();

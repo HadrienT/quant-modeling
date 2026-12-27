@@ -862,7 +862,7 @@ namespace quantModeling
         }
         if (dm.kind == DeviceModel::Kind::HestonHullWhite)
         {
-            why = "Heston-Hull-White prices only: its QE variance step has no adjoint";
+            why = "Heston-Hull-White's adjoint runs on the CPU's tape only";
             return std::nullopt;
         }
         const auto mats = discount_lists(product);
@@ -1138,7 +1138,7 @@ namespace quantModeling
         else if (dm.kind == DeviceModel::Kind::Heston && dm.jump_k != 0.0)
             why = "jump parameters are set: the IR's Heston step has no jumps";
         else if (dm.kind == DeviceModel::Kind::HestonHullWhite)
-            why = "Heston-Hull-White prices only: its QE variance step has no adjoint";
+            why = "Heston-Hull-White's adjoint runs on the CPU's tape only";
         else
             why = ir::path_program_unsupported(product.ir(), dm.kind, dm.n_assets);
         if (!why.empty())
