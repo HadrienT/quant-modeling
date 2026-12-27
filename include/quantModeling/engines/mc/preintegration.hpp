@@ -67,9 +67,11 @@
  *
  * Second order. With every level on one date the roots keep their order
  * whatever the parameters, the integral is smooth in them and its pathwise
- * second derivative is exact (T = Tangent<Number>). With levels on several
- * dates, the first date to knock out changes with the parameters: the
- * integral is continuous, its derivative jumps there, and a pathwise second
+ * second derivative is exact (T = Tangent<Number>) in the parameters A and c
+ * are smooth in: the spot, the rates, a constant vol. Heston's variance
+ * parameters go through Euler's max(v, 0), a kink of the model that this does
+ * not remove. With levels on several dates, the first date to knock out changes with the parameters: the
+ * integral is continuous, its derivative may jump there, and a pathwise second
  * derivative misses that jump. twice_differentiable() tells the two apart;
  * the second takes simulate_aad_bumped_second_order.
  */
@@ -390,7 +392,8 @@ namespace quantModeling
     };
 
     /// Whether the preintegrated payoff has a second derivative along every
-    /// path: all of the plan's levels are on one date.
+    /// path, in the parameters the log-spot is smooth in: all of the plan's
+    /// levels are on one date (sufficient, not necessary).
     inline bool twice_differentiable(const SmoothingPlan &plan)
     {
         std::vector<SpotThreshold> levels = plan.thresholds;

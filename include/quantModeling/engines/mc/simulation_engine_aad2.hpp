@@ -65,8 +65,9 @@ namespace quantModeling
      * A product with a preintegration_plan() under a model whose log-spot is
      * affine is integrated along the spot's own Brownian motion
      * (preintegration.hpp, issue #747): with its levels on one date (a
-     * digital, a vanilla) the integral is smooth and the row exact, with no
-     * width and no bump. With levels on several dates (a daily knock-out) it
+     * digital, a vanilla) the row is exact for the spot and the rates, with no
+     * width and no bump; not for Heston's variance parameters, whose second
+     * derivative explodes at Euler's max(v, 0) (bump those on the price). With levels on several dates (a daily knock-out) it
      * is not: refused, for simulate_aad_bumped_second_order.
      */
     inline AADSecondOrderResults simulate_aad_second_order(const ISimulatableProduct<SecondOrderNumber> &product,
@@ -102,7 +103,7 @@ namespace quantModeling
             model.init(product.timeline(), product.defline());
         else if (!twice_differentiable(*product.preintegration_plan()))
             throw InvalidInput("simulate_aad_second_order: the preintegrated payoff has levels on several dates, "
-                               "and its derivative jumps where the first one crossed changes; use "
+                               "and its derivative may jump where the first one crossed changes; use "
                                "simulate_aad_bumped_second_order");
 
         const std::size_t dim = model.sim_dim();

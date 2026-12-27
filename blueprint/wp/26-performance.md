@@ -4879,7 +4879,7 @@ Two changes of the planner reach § #748's plans too: a condition on `vol()` is 
 | SPY, no-touch | 25,640 ± 24,674, 6e13, 9e4 | 0.403 ± 0.029, 85, 208 | **0.467 ± 0.008, 5.8, 17** |
 | Black-Scholes, up-and-out | 0.0610 ± 0.0032, 1.04, 16 | 0.0488 ± 0.0050, 2.5, 49 | **0.0597 ± 0.0004, 0.016, 11** |
 
-The website's route for the Heston digital is the third column: the preintegrated delta has 6 to 8 times less variance there, 22 to 24 times less on the up-and-out, and none of its width bias (0.514 against 0.566, 7 SE). That width is 3 % of the spot. The site's barriers use 1 % and less, whose bias is far smaller: the second lot, below, measures it on 16 paired seeds.
+The website's route for the Heston digital is the third column: the preintegrated delta has 6 to 8 times less variance there, 22 to 24 times less on the up-and-out, and none of its width bias (0.514 against 0.566, 7 SE). That width is 3 % of the spot. The site's barriers use 1 % and less: the second lot, below, measures their bias on 16 paired seeds (far smaller on the up-and-out, large on the double no-touch).
 
 *Prices, Sobol* (32 × 1,024 points, time × variance, today / preintegrated): digital 4.0 (study), 2.2 (SPY), 3.6 (SPY, QE); up-and-out 4.9, 6.9, 3.1; double 5.9, 8.4, 2.9; no-touch 4.3, 5.6, 2.3; Black-Scholes' barriers 47 to 98. As § #374 found, under Heston the price gains a constant factor; the greeks are the reason to use it.
 
@@ -4909,7 +4909,7 @@ Still opt-in and read by nothing on the site.
 - *Site*: the page's Heston route. The price run is the script as written under QE. The greeks run is Euler, the thresholds smoothed at the product's `# eps:`; gamma is the bump of that adjoint at ±1 %; the variance parameters are bumped on common draws (#311).
 - *Preintegrated*: the same runs, seeds and bumps on the preintegrated script, no width.
 
-Products the page prices as signed parts under Heston are measured on their knock-out part. This is Heston only: `auto` picks SLV for the barriers on SPY, which this method does not cover.
+Products the page prices as signed parts under Heston are measured on their knock-out part. This is Heston only, which the page runs when the user selects it: `auto` never does (`scripting/model_advice.hpp`: SLV for path-dependent scripts, local vol for terminal ones), and this method covers neither.
 
 **Variance and cost.** Variance: the site's over the preintegrated one (reported errors squared, averaged over the 16 seeds, about ±13 %). Time: preintegrated over site, one thread, for the price run, the first-order adjoint and the two bumped adjoints of gamma. Measured on a cloud container, Intel Xeon (family 6, model 167), 4 cores, no GPU.
 
@@ -4933,15 +4933,15 @@ These times are the CPU's. The page runs Heston on the GPU, where the preintegra
 
 | Product (width) | delta | gamma |
 |---|---|---|
-| double no-touch (1 %) | **−0.246 ± 0.017 on −0.692 (−3.2)** | −0.061 ± 0.014 on −0.621 (−1.2) |
+| double no-touch (1 %) | **−0.246 ± 0.017 on −0.692 (−3.1)** | −0.061 ± 0.014 on −0.621 (−1.2) |
 | digital call (3 %) | +0.019 ± 0.006 on 2.003 (+0.9) | 0.000 ± 0.002 on −0.199 (0.0) |
 | up-and-out call (1 %) | −0.0069 ± 0.0017 on 0.563 (−0.6) | −0.001 ± 0.002 on −0.009 (−0.1) |
 | double knock-out call (1 %) | −0.0061 ± 0.0019 on 0.568 (−0.5) | 0.000 ± 0.002 on −0.009 (0.0) |
 | athena (5 %) | −0.023 ± 0.016 on 2.508 (−0.6) | +0.011 ± 0.003 on −0.200 (+0.9) |
 | the four others | within 1.6 of its error, below 0.5 of a run's | within 1.6 of its error, below 0.4 of a run's |
 
-- **The double no-touch is the one to look at**: under Heston its displayed delta is 36 % too large in absolute value, three times the error shown with it. Its rate risk is off too (−98.5 against −90.4, 2.4 run errors), and so are κ, θ and ξ (1.6 to 2.1).
-- Elsewhere the measured widths do their job: the bias of delta stays below one run's error. Athena's rate risk is the exception (−870 against −854, 2.5 run errors).
+- **The double no-touch is the one to look at**: under Heston its displayed delta is 36 % too large in absolute value, three times the error shown with it. Its rate risk is off too (−98.5 against −90.4, 2.4 run errors), and so are v0, κ, θ and ξ (1.3 to 2.1).
+- Elsewhere the measured widths do their job: the bias of delta stays below one run's error. Other risks exceed it here and there: athena's rate risk (−870 against −854, 2.5 run errors) and its d²/dS dr (1.3), ρ on the two knock-out calls (1.4), the digitals' rate risk (1.05).
 - The first lot's 7-SE bias on the up-and-out was at a width of 3 %, not the site's 1 %.
 - The prices of the price runs agree within 2.1 of the paired error on every product.
 
@@ -4949,10 +4949,10 @@ These times are the CPU's. The page runs Heston on the GPU, where the preintegra
 
 **The second order.**
 - *Bump of the adjoint* (`simulate_aad_bumped_second_order`): takes the preintegrated route with no change, since its runs are `simulate_aad`'s. The delta is continuous, digitals and daily barriers included, so nothing is missed. The bump of ±1 % against ±0.25 % moves gamma by 1.6 % at most, below one run's error on every product.
-- *Adjoint over tangent* (`simulate_aad_second_order`): new. It is exact, with no width and no bump, **when all the levels are on one date** (digitals, vanillas, one barrier date). It gives the closed form under Black-Scholes and the bump's limit in O(h²) under Heston.
-- *Levels on several dates are refused there*, with an error naming the other method. When a parameter moves, the first date to knock out changes; the integral's derivative jumps at that change and a pathwise second derivative does not see it. On a weekly double no-touch it misses 9 % of gamma (0.0150 ± 0.0021 of 0.159, `Preintegration.LevelsOnSeveralDates…`).
+- *Adjoint over tangent* (`simulate_aad_second_order`): new. It is exact, with no width and no bump, for the spot, rate and dividend rows **when all the levels are on one date** (digitals, vanillas, one barrier date). Differentiated twice in v0, κ, θ, ξ or ρ it is not usable under Heston: Euler's max(v, 0) is a kink of the model, not of the payoff, and the estimate explodes (v0 on SPY's digital: 2e8 ± 2e9). It gives the closed form under Black-Scholes and the bump's limit in O(h²) under Heston.
+- *Levels on several dates are refused there*, with an error naming the other method. For a knock-out, when a parameter moves the first date to knock out changes; the integral's derivative jumps at that change and a pathwise second derivative does not see it. On a weekly double no-touch it misses 9 % of gamma (0.0150 ± 0.0021 of 0.159, `Preintegration.LevelsOnSeveralDates…`). The rule reads the dates only, so it also refuses a sum of independent digitals, which has no such jump.
 - The tangent brings little over the bump: the same variance, and 138 µs a path against 169 for the row under Heston, 252 steps, one thread, price and delta included in both.
 
-**What it says for the site.** The case for switching is the greeks of the daily barriers, gamma first, and the double no-touch's delta. It is weak for the athena and the reverse convertible. The page runs on the GPU, so a GPU route comes first.
+**What it says for the site.** The case for switching is the greeks of the daily barriers, gamma first, and the double no-touch's delta. It is weak for the athena, and for the reverse convertible outside gamma. It concerns only a user who selects Heston, and the page runs on the GPU: a GPU route, then SLV (what `auto` picks for these barriers), come first.
 
 Outputs: `benchmarks/results/2026-12-27-747-preintegration-site.txt`. Run again: `qm_preintegration_bench site api/app/product_library 50000 16 4` (37 minutes on 4 cores), `site-time api/app/product_library 4096 3`, `tangent 4096`.
