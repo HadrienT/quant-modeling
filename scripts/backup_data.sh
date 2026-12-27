@@ -7,9 +7,9 @@
 # Installed as a systemd timer (deploy/RUNBOOK.md §5). Safe beside the live site:
 # scripts/backup_volume.py says how the databases are copied. The archive appears
 # under its name only once whole and readable, so a failed run never replaces nor
-# prunes a good one: when every run fails, the old archives stay. It holds password hashes: only its owner can read it.
-# Restore with scripts/restore_data.sh, and test it: a backup never restored is
-# not a backup.
+# prunes a good one: when every run fails, the old archives stay. It holds
+# password hashes: only its owner can read it. Restore with
+# scripts/restore_data.sh, and test it: a backup never restored is not a backup.
 set -euo pipefail
 
 DEST="${1:?usage: backup_data.sh <destination-dir>}"
