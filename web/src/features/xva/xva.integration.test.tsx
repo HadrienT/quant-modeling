@@ -201,14 +201,12 @@ describe("margin and capital", () => {
 		const im = book.initial_margin!;
 		// The book is long an option: the bank receives more than it posts.
 		expect(im.posted_today).toBeLessThan(im.today);
-		const { unmount } = wrap(<MarginCapitalPanel data={book} />);
+		const { container, unmount } = wrap(<MarginCapitalPanel data={book} />);
 		for (const [label, value] of [
 			["Margin received today", im.today],
 			["Margin posted today", im.posted_today],
 		] as const) {
-			expect(screen.getByText(label).parentElement).toHaveTextContent(
-				amount(value),
-			);
+			expect(container).toHaveTextContent(`${label}${amount(value)}`);
 		}
 		expect(screen.queryByText("Margin today")).not.toBeInTheDocument();
 		unmount();
