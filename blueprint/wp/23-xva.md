@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.17, §14.19). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.17, §14.19). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, end of §14). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -751,7 +751,7 @@ défaut de la contrepartie augmente. **Right-way risk** : l'inverse.
 | **Hazard fonction de l'exposition** | $\lambda(t) = \exp\big(a(t) + b\,V(t)\big)$, $a(t)$ calé pour retrouver la courbe de survie de marché ; $b$ règle le WWR ($b>0$) ou le right-way ($b<0$) | Hull & White 2012 |
 | **Hazard stochastique corrélé** | intensité CIR++ corrélée aux facteurs de marché | Brigo & Pallavicini 2007 |
 | **Copule / défaut corrélé** | temps de défaut gaussien corrélé au facteur de marché | Gregory (modèle « simple » à corrélation) |
-| **Saut au défaut** | la devise ou l'actif saute d'un facteur fixé au moment du défaut | pour les souverains et le FX |
+| **Saut au défaut** | la devise ou l'actif saute d'un facteur fixé au moment du défaut (done, § « A jump of the exchange rate or a share » of §14) | pour les souverains et le FX |
 
 **Choix pour le lot X6 : Hull & White 2012.** C'est le plus simple à brancher
 sur un moteur existant (le hazard est une fonction de $V$ déjà simulée), il a
@@ -1272,7 +1272,7 @@ suit les dépendances ; X0 ne demande aucune simulation.
 | **X4 — AMC** (fait : §14.6 et §14.8) | exposition par régression sur toute la grille, bermudans avec état d'exercice, scripts quelconques | sur swaps et swaptions européennes, régression = forme fermée à l'erreur MC près (EE et PFE 99 %) ; bermudan : exposition cohérente avec le prix du réseau (WP 21) à $t=0$ |
 | **X5 — FVA, ColVA, MVA, KVA** (fait : §14.7) | FCA / FBA (symétrique et asymétrique), ColVA, DIM par régression (Anfuso et al.) calée sur une SIMM d'aujourd'hui, MVA ; capital projeté SA-CCR + BA-CVA → KVA | FVA symétrique = $-FS\sum EFV^*\Delta t$ ; DIM backtestée sur un historique simulé ; KVA d'un netting set vide = 0 |
 | **X5b — SIMM par chemin** (fait : §14.10 ; sensibilités en forme fermée, CPU) | sensibilités CRIF par AAD sur chemins et dates, SIMM par chemin, sur GPU | SIMM à $t = 0$ = SIMM calculée directement ; DIM par chemin vs régression |
-| **X6 — Wrong-way risk** (fait : §14.9 ; sans le saut FX au défaut) | hazard de Hull & White 2012, $\lambda = e^{a(t) + bV}$ ; saut FX au défaut (si le multi-devise existe) | $b = 0$ redonne X3 au bit près ; survie de marché retrouvée pour tout $b$ ; CVA croissant en $b$ sur un portefeuille payeur |
+| **X6 — Wrong-way risk** (fait : §14.9 ; FX jump at default done 2026-12-27, end of §14) | hazard de Hull & White 2012, $\lambda = e^{a(t) + bV}$ ; saut FX au défaut (si le multi-devise existe) | $b = 0$ redonne X3 au bit près ; survie de marché retrouvée pour tout $b$ ; CVA croissant en $b$ sur un portefeuille payeur |
 | **X7 — GPU** (fait : §14.11 ; transactions en forme fermée, bit à bit entre cartes, à 10⁻¹³ près contre le CPU) | moteur d'exposition et collatéral sur les deux V100 | égalité bit à bit CPU / 1 GPU / 2 GPU ; tableau temps pour une erreur donnée |
 | **X8 — CVA par AAD** *(le capstone)* (fait : §14.13 ; transactions en forme fermée, CPU ; pas à travers la régression ni sur GPU) | sensibilités du CVA à tous les piliers (courbes, vols HW, hazards, financement), à travers la régression et la calibration ; sur GPU ensuite ; SA-CVA à partir de ces sensibilités | AAD = différences finies (CRN) à l'erreur MC ; coût AAD / pricing publié ; SA-CVA reproduit à la main sur un cas jouet |
 | **X9 — Page `/xva`** (fait : §14.14) | WP 15 §4 : profils EE / PFE avec enveloppe, surface chemin × temps × exposition en 3D, décomposition par ajustement et par transaction, effet des mitigants superposé, sensibilités | chaque chiffre affiché avec son erreur MC ; convention de signe cash-flow |
@@ -1728,7 +1728,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   −3 500 sans dépendance). L'exposition collatéralisée est le mouvement de la
   valeur sur dix jours, pas son niveau, et il n'est pas plus grand là où la
   valeur est haute. C'est une limite du modèle, pas une bonne nouvelle : le
-  wrong-way risk d'une position collatéralisée est un **saut au défaut**.
+  wrong-way risk d'une position collatéralisée est un **saut au défaut**
+  (done since, 2026-12-27, for a currency or a share: end of §14).
 - **Ce que $b$ ne touche pas** : FCA, FBA, MVA, KVA gardent la courbe de
   survie de marché ; pas d'allocation d'Euler sous wrong-way risk (done since,
   2026-12-19, § « #154 C4 » at the end).
@@ -2851,6 +2852,97 @@ no smile between its options; constant correlations, historical, with their
 intervals; the SA-CVA is still not reported (its equity class is computed by
 `sa_cva::capital`, not yet fed); no initial margin in the sensitivities.
 
+### 14.x A jump of the exchange rate or a share at the counterparty's default (#154 C1 and M5, 2026-12-27)
+
+Under a CSA the hazard of Hull & White (§14.9) gives almost no wrong-way risk:
+the exposure is the move of the value over the margin period, and it is no larger
+where the value is high. What a collateralised position fears is a price that
+moves *because* the counterparty defaults. The scenario: at the default time
+$\tau$ each spot goes from $S_k$ to $S_k(1 + J_k)$, after the last margin call,
+$J_k > -1$ given for the exchange rate or for each share.
+
+**The law.** Under the domestic pricing measure $S$ still has to earn $r - q$, so
+its drift before the default carries $-J\lambda$, $\lambda$ the counterparty's hazard:
+
+$$\frac{dS}{S} = \big(r - q - J\lambda(t)\,1_{t<\tau}\big)\,dt + \sigma\,dW + J\,dN,
+\qquad N_t = 1_{\tau \le t}.$$
+
+This is the drift of Brigo, Pede & Petrelli (arXiv:1512.07256, §1.4), who follow
+Ehlers & Schönbucher (2006). Here $\lambda$ is a known function of time, so the
+compensator is **exact and free**: the paths before the default are those without
+the jump times $e^{-J\int_0^t\lambda} = S_C(t)^J$. No transition and no draw
+changes. The same paper gives the hazard under the foreign measure,
+$(1+J)\lambda$: quanto CDS spreads would imply $J$. No source of them is stored,
+so $J$ is a scenario, and is shown as one.
+
+**What is computed.** Asked for the jump, the two-factor engine values the trades
+twice more on each path: at $S\,S_C(t)^J$, the counterparty alive, and at
+$S\,S_C(t)^J(1+J)$, given default at $t$. The closed forms take the spot, so nothing
+is approximated. Then, with $C$ the balance called on the *first* values:
+
+- CVA, and the trades' stand-alone, incremental and marginal shares:
+  $\max(V_{\text{default}}(t) - C(t - \text{MPoR}), 0)$, the flows of the margin period that
+  were not exchanged being read after the jump as well;
+- DVA: the first values throughout. The bank's own default moves no price, but
+  the drift does change it;
+- initial margin, by regression: fitted on the first values;
+- everything else, `cva_independent` included: without the jump, to the bit.
+
+**Where.** `JumpAtDefault` in `ExposureSimulationSettings`, `ExposurePaths::jump`,
+the `closeout` argument of `collateralise()`, `XvaReport::exposure_at_default`;
+`jump_at_default` ({name: J}) in `qm.xva_netting_set`, `POST /api/xva/netting-set`
+and `/api/xva/portfolio`, none by default. The response has `adjustments.cva`
+(with), `adjustments.cva_independent` (without) and `jump_at_default` (the
+scenario in words, the exposure given default). A netting set in dollars alone
+refuses it, as do the sensitivities. With `wrong_way_risk` it is refused too: a hazard that
+follows the value would make the compensator a function of the path.
+
+**Measured** (20 000 paths; a 5-year EUR/USD forward on 10 M EUR struck at the
+forward, $\sigma_S = 9$ %, rates 4 % and 2.5 %, hazards 3 % and 1 %, LGD 60 %; CSA
+without threshold, ten days; in dollars). "H&W" is §14.9 at $b = 10$ / 11 M$:
+
+| CVA of who sold the euros | none | H&W | $J=-10$ % | $J=-20$ % | $J=-30$ % | $J=+20$ % |
+|---|---|---|---|---|---|---|
+| no CSA | −41 451 | −110 050 | −88 455 ± 430 | −152 596 ± 469 | −225 516 ± 450 | −7 981 ± 138 |
+| CSA | −5 717 | −5 757 | −79 802 ± 58 | −160 745 ± 123 | −242 871 ± 190 | −13 |
+
+- Under the CSA a 20 % devaluation multiplies the CVA by 28, where the hazard
+  model adds 0.7 %. It even costs more than without one: where the
+  value was negative the jump first has to fill it, while a margined netting set
+  starts from zero, its posted collateral being part of what is lost.
+- *The compensator.* Left out, the CVA of $J=-20$ % is −160 862 without a CSA
+  (5.4 % too large) and −158 629 with one (1.3 % too small); for the buyer of the
+  euros, whose jump is right-way, −3 210 instead of −4 241. The DVA moves by it
+  too: 16 358 against 14 188 without a CSA.
+- Time: 0.51 s without the jump, 0.80 s with it, under the CSA.
+
+**Approximation, stated in the response: the volatility.** $\sigma_S$ (or the
+share's) is calibrated as if there were no jump, though the jump explains part of
+the variance the options price: about $\lambda T \ln^2(1+J)$. A volatility reduced
+by that much ($\sigma^2 - \lambda\ln^2(1+J)$) moves the CVA of the forward above by
+0.8 % without a CSA and less than 0.1 % with one ($J=-20$ %, 9 % → 8.13 %); that
+of a bought 2-year put on a share at 25 % with $J=-40$ % by 0.8 % and 2.3 %. The
+right-way figures, small ones, move more: −4 241 becomes −2 993. For the same
+reason an option is marked before the default with Black's formula at $\sigma_S$,
+not with the mixture of the two states. Forwards and swaps have no such error.
+
+**Checked** (`testJumpAtDefault.cpp`, `test_xva.py`, `test_portfolio_xva.py`):
+$J = 0$ is no jump to the bit, on every figure, with and without collateral,
+flows withheld and initial margin; an FX forward is Black's formula without a
+CSA, stochastic rates included (each date, CVA and DVA), and a one-dimensional
+quadrature with one; the forwards given default and the one delivered without a
+default average to today's price, and do not without the compensator; the sign
+turns with the side and with $J$; the shares add up; each share has its own jump;
+the error is the dispersion between 40 seeds. Calling the margin after the jump,
+or leaving the compensator out, fails four tests each.
+
+**Left out.** The jump in FCA, FBA, MVA, KVA and in the unilateral CVA (as
+$b$, C5); a jump of the rates; a random $J$, or one spread over the margin period;
+an implied $J$; the volatility calibrated with the jump; the sensitivities; the
+control on the `/xva` page (the request field is there). Pykhtin & Sokol,
+"Exposure under systemic impact", *Risk*, 2013, calibrate the shock to past
+defaults: only the abstract was read.
+
 ---
 
 ## 15. Tests de propriété
@@ -2974,6 +3066,7 @@ erreur explicite.
 | Andersen, Pykhtin & Sokol, « Rethinking the margin period of risk », *Journal of Credit Risk*, 2017 | X2 |
 | Hull & White, « CVA and wrong-way risk », *Financial Analysts Journal*, 2012 | X6 |
 | Brigo & Pallavicini, « Counterparty risk under correlation between default and interest rates », 2007 | X6 |
+| Brigo, Pede & Petrelli, "Multi currency credit default swaps", arXiv:1512.07256, 2015 | jump at default: compensated drift, hazard under the foreign measure |
 | Piterbarg, « Funding beyond discounting », *Risk*, 2010 | X5 |
 | Burgard & Kjaer, « Partial differential equation representations of derivatives with bilateral counterparty risk and funding costs », *Journal of Credit Risk*, 2011 | X5 |
 | Hull & White, « The FVA debate », *Risk*, 2012 | X5 |
@@ -3120,7 +3213,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau |
+| C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau. **Done (2026-12-27)**, for the exchange rate and for each share, with the compensated drift: § « A jump of the exchange rate or a share at the counterparty's default » of §14. Left: an implied or random jump, the volatility calibrated with it, the sensitivities, the page's control |
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
 | C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre. **Done otherwise (2026-12-27, #896)**: solved on the CDS of each period; the gap was up to 12 % of the CVA, § « #896 » below |
 | C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
@@ -3135,7 +3228,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | M2 | Mesure historique à trois facteurs (deux taux et le change, estimés ensemble) | les portefeuilles à deux devises n'ont que les profils de la mesure de pricing |
 | M3 | Sensibilités par AAD à deux devises ; SIMM avec le delta de change et une seconde courbe | refusées aujourd'hui, avec la raison |
 | M4 | Swap de devises flottant contre flottant, avec base et remise à niveau du notionnel | c'est le standard de marché ; le fixe contre fixe est l'exemple de manuel |
-| M5 | Saut du change au défaut de la contrepartie (wrong-way risk, C1) | le multi-devise existe maintenant |
+| M5 | Saut du change au défaut de la contrepartie (wrong-way risk, C1) | le multi-devise existe maintenant. **Done (2026-12-27)** with C1 |
 | M6 | Deux courbes en EUR (€STR pour actualiser, Euribor pour projeter) | la courbe €STR est en base depuis `data-ingest` #12 |
 | M7 | Corrélations implicites | aucune source libre connue (options quanto, swaptions en devise croisée non publiées) |
 | M8 | Scripts actions et quanto dans le moteur d'exposition (issue #86) | le modèle joint taux-change existe ; il reste le facteur actions |
