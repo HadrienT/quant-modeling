@@ -4,7 +4,8 @@ import { signed } from "./format";
 
 /**
  * The sensitivities to the second factor of a netting set — an exchange rate
- * or a share: its price, its market volatility, its curve, the correlations.
+ * or a share: its price, its market volatility, a share's dividend yield, the
+ * correlations (a second currency's own quotes have their bars).
  * They are not all rates, so each row says the move it is for: 1 % of a
  * price, a volatility point, 0.01 of a correlation, a basis point.
  */

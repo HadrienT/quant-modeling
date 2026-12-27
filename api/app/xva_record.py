@@ -39,6 +39,10 @@ from .xva_schemas import XvaRequest, XvaResponse
 
 EVENT_TYPE = "xva.valuation"
 
+#: The version of ISDA SIMM the runs recorded before a request named one were
+#: computed under. A fact about the past: it does not follow the default.
+FIRST_RECORDED_SIMM_VERSION = "2.8+2512"
+
 
 def _market_inputs(response: XvaResponse) -> list[MarketInput]:
     return [
@@ -138,6 +142,7 @@ def replay(event: dict[str, Any]) -> XvaReplayResponse:
             "the terms of its trades, not the ledger they came from, so it cannot "
             "be run again"
         )
+    request.setdefault("simm_version", FIRST_RECORDED_SIMM_VERSION)
     try:
         req = XvaRequest.model_validate(request)
     except ValidationError as exc:
