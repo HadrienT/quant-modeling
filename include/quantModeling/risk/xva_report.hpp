@@ -189,13 +189,26 @@ namespace quantModeling
         /// Exposure of the netting set (after collateral when there is a CSA).
         ExposureStatistics exposure;
 
+        /**
+         * @brief With a jump at default (ExposurePaths::jump): the exposure
+         *        given that the counterparty defaults at each date, after
+         *        collateral when there is a CSA -- the trades at the spots
+         *        that have jumped, the collateral called before.
+         *
+         * `cva` and the trades' shares are then read on it and `dva` on the
+         * paths where the counterparty is alive: the bank's own default moves
+         * nothing. `cva_independent`, `dva_independent` and every other
+         * figure stay on the paths without the jump.
+         */
+        std::optional<ExposureStatistics> exposure_at_default;
+
         /// First-to-default CVA and DVA (each weighted by the survival of
         /// the other party), with their Monte-Carlo errors.
         Estimate cva;
         Estimate dva;
         /// The same two with the counterparty's default independent of the
         /// exposure: equal to `cva` and `dva` unless XvaInputs::wrong_way_b
-        /// is set. cva / cva_independent is the cost of the wrong-way risk.
+        /// is set or the cube has a jump at default. cva / cva_independent is the cost of the wrong-way risk.
         Estimate cva_independent;
         Estimate dva_independent;
         /// CVA ignoring the bank's own default (and any wrong-way risk),
@@ -324,7 +337,9 @@ namespace quantModeling
      * @throws InvalidInput on a cube simulated under the historical measure
      *         (xVA is a price), on a loss given default outside [0, 1], on
      *         initial margin without a CSA, on capital inputs that do not
-     *         describe the netted trades, or on whatever exposure_statistics
+     *         describe the netted trades, on a jump at default whose
+     *         survival is not `counterparty`'s or that comes with a wrong-way
+     *         hazard, or on whatever exposure_statistics
      *         / collateralise reject.
      *
      * @param pool worker threads for the parts that are independent of each

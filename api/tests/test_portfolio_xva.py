@@ -513,6 +513,21 @@ def test_options_on_several_shares_are_simulated_together():
     assert max(peak[1:]) < peak[0] < peak[1] + peak[2]
 
 
+def test_each_share_has_its_own_jump_at_default():
+    pf = _pf(_option(), _option(underlying="BBB"))
+    plain = ledger(pf)
+    body = ledger(pf, jump_at_default={"BBB": -0.4})
+    first, second = (
+        (t["standalone_cva"], u["standalone_cva"])
+        for t, u in zip(body["trades"], plain["trades"], strict=True)
+    )
+    assert first[0] == first[1]
+    # A bought call loses with its share: right-way.
+    assert 0 > second[0] > 0.5 * second[1]
+    r = post(pf, jump_at_default={"CCC": -0.4})
+    assert r.status_code == 422 and "names CCC" in r.json()["message"]
+
+
 def test_the_first_share_does_not_see_the_others():
     """The paths of a share do not depend on the shares added after it: its
     trades keep their value and stand-alone CVA to the last bit, when its

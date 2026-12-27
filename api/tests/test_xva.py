@@ -1822,6 +1822,65 @@ def test_two_currencies_refuse_what_the_lot_does_not_cover(store):
     assert r.status_code == 503 and "Euribor" in r.json()["message"]
 
 
+def test_a_jump_at_default_moves_the_cva_and_leaves_the_rest_alone(store):
+    plain = run(portfolio="fx_forward", csa={})
+    body = run(portfolio="fx_forward", csa={}, jump_at_default={"EUR": 0.2})
+    a, before = body["adjustments"], plain["adjustments"]
+    # Who buys euros forward gains when the euro jumps: the collateral called
+    # before the jump covers none of it.
+    assert a["cva"]["value"] < 10.0 * before["cva"]["value"] < 0
+    assert a["cva_independent"] == before["cva"] == before["cva_independent"]
+    for name in ("cva_unilateral", "fca", "fba", "colva", "mva", "kva"):
+        assert a[name] == before[name]
+    assert body["exposure"] == plain["exposure"]
+    # Where the counterparty is alive the euro only drifts.
+    assert a["dva"]["value"] == pytest.approx(before["dva"]["value"], rel=0.1)
+    jump = body["jump_at_default"]
+    assert jump["jumps"] == {"EUR": 0.2} and "EUR gains 20 %" in jump["explanation"]
+    # From the first day; at delivery both exposures are the collateral to return.
+    assert jump["exposure"]["ee"][0] > 20 * body["exposure"]["ee"][0]
+    # Without the agreement the jump costs what it adds to the value.
+    open_set = body["adjustments_uncollateralised"]
+    assert open_set["cva"]["value"] < open_set["cva_independent"]["value"] < 0
+    assert max(jump["exposure_uncollateralised"]["ee"]) > max(
+        body["exposure_uncollateralised"]["ee"]
+    )
+    assert any("jump at the counterparty" in s["title"] for s in body["methodology"])
+    # A devaluation is right-way for the same trade.
+    down = run(portfolio="fx_forward", csa={}, jump_at_default={"EUR": -0.2})
+    assert 0 >= down["adjustments"]["cva"]["value"] > 0.1 * before["cva"]["value"]
+    # Not asked for: nothing about it, and the figures of a jump of zero.
+    assert plain["jump_at_default"] is None
+    assert not any("jump at the" in s["title"] for s in plain["methodology"])
+    zero = run(portfolio="fx_forward", csa={}, jump_at_default={"EUR": 0.0})
+    assert zero["adjustments"] == before and zero["trades"] == plain["trades"]
+
+
+def test_a_jump_at_default_is_refused_where_nothing_can_jump(store):
+    def refused(**body) -> str:
+        r = client.post("/api/xva/netting-set", json={"paths": PATHS, **body})
+        assert r.status_code == 422, r.text
+        return r.json()["message"]
+
+    jump = {"jump_at_default": {"EUR": -0.2}}
+    assert "in dollars alone" in refused(portfolio="single_swap", **jump)
+    assert "one at a time" in refused(
+        portfolio="fx_forward", wrong_way_risk=10.0, **jump
+    )
+    assert "names GBP" in refused(portfolio="fx_forward", jump_at_default={"GBP": -0.2})
+    r = client.post(
+        "/api/xva/netting-set",
+        json={"portfolio": "fx_forward", "jump_at_default": {"EUR": -1.0}},
+    )
+    assert r.status_code == 422
+
+
+def test_a_jump_at_default_is_replayed(store):
+    event = _recorded(store, portfolio="fx_forward", jump_at_default={"EUR": 0.2})
+    assert event["payload"]["request"]["jump_at_default"] == {"EUR": 0.2}
+    assert xva_record.replay(event).differences == []
+
+
 def test_two_currencies_have_their_sensitivities_too():
     body = sensitivities(portfolio="two_currencies", borrowing_spread=0.004)
     adj = body["adjustments"]

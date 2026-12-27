@@ -634,8 +634,7 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
-    tests/testEarlyExerciseExposure.cpp
-    tests/testExposureRegression.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testJumpAtDefault.cpp    tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp

@@ -1640,7 +1640,7 @@ export interface components {
             /** Colva Error */
             colva_error: number;
             cva: components["schemas"]["Estimate"];
-            /** @description CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk is set */
+            /** @description CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk or jump_at_default is set */
             cva_independent: components["schemas"]["Estimate"];
             /**
              * Cva Rule Of Thumb
@@ -4307,6 +4307,31 @@ export interface components {
             spec: components["schemas"]["EquitySpec"] | components["schemas"]["DerivativeSpec"] | components["schemas"]["RateFxSpec"] | components["schemas"]["ScriptSpec"];
         };
         /**
+         * JumpAtDefaultOut
+         * @description The scenario of the request's `jump_at_default`. `adjustments.cva`, the
+         *     trades' CVA and the exposure here are with the jump; `adjustments.dva` is on
+         *     the scenarios where the counterparty is alive; `adjustments.cva_independent`
+         *     and every other figure of the response are without it.
+         */
+        JumpAtDefaultOut: {
+            /**
+             * Explanation
+             * @description What the scenario assumes, in plain terms
+             */
+            explanation: string;
+            /** @description The exposure given that the counterparty defaults at each date: the trades after the jump, the collateral called before it */
+            exposure: components["schemas"]["PricingExposure"];
+            /** @description The same without the CSA (CSA only) */
+            exposure_uncollateralised: components["schemas"]["PricingExposure"] | null;
+            /**
+             * Jumps
+             * @description Relative move at default, by name
+             */
+            jumps: {
+                [key: string]: number;
+            };
+        };
+        /**
          * KernelEntry
          * @description One GPU kernel a script's pricing runs.
          */
@@ -5178,6 +5203,13 @@ export interface components {
              * @enum {string}
              */
             device: "auto" | "cpu" | "gpu";
+            /**
+             * Jump At Default
+             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
+             */
+            jump_at_default?: {
+                [key: string]: number;
+            };
             /**
              * Lending Spread
              * @default 0
@@ -9362,6 +9394,13 @@ export interface components {
             device: "auto" | "cpu" | "gpu";
             historical?: components["schemas"]["HistoricalInput"];
             /**
+             * Jump At Default
+             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
+             */
+            jump_at_default?: {
+                [key: string]: number;
+            };
+            /**
              * Lending Spread
              * @default 0
              */
@@ -9454,6 +9493,8 @@ export interface components {
              */
             gpus: number;
             initial_margin: components["schemas"]["InitialMarginOut"] | null;
+            /** @description None unless the request asks for the scenario */
+            jump_at_default?: components["schemas"]["JumpAtDefaultOut"] | null;
             /** Lesson */
             lesson: string;
             market: components["schemas"]["XvaMarket"];

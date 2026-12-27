@@ -81,20 +81,23 @@ namespace quantModeling
         /// The cube of one netting set: collateralised when there is a CSA
         /// (with the initial margins when they are given: our exposure is
         /// what the margin `received` leaves, the counterparty's what the
-        /// margin `posted` does), the given trades otherwise.
+        /// margin `posted` does), the given trades otherwise. `closeout`:
+        /// the cube of the close-out values when they are not those the
+        /// margin was called on (a jump at default).
         ExposurePaths netting_set_cube(const ExposurePaths &paths, const XvaInputs &in,
                                        const std::vector<std::size_t> &trades,
                                        const InitialMargin *received = nullptr,
-                                       const InitialMargin *posted = nullptr)
+                                       const InitialMargin *posted = nullptr,
+                                       const ExposurePaths *closeout = nullptr)
         {
             if (in.csa)
             {
                 if (received == nullptr)
-                    return collateralise(paths, *in.csa, trades, in.collateral);
+                    return collateralise(paths, *in.csa, trades, in.collateral, closeout);
                 CollateralSettings settings = in.collateral;
                 settings.initial_margin_received_paths = received->margin;
                 settings.initial_margin_posted_paths = (posted != nullptr ? posted : received)->margin;
-                return collateralise(paths, *in.csa, trades, settings);
+                return collateralise(paths, *in.csa, trades, settings, closeout);
             }
             ExposurePaths out;
             out.measure = paths.measure;
@@ -107,7 +110,7 @@ namespace quantModeling
             for (const std::size_t k : trades)
             {
                 today += paths.trade_values_today[k];
-                const std::vector<Real> &values = paths.trade_values[k];
+                const std::vector<Real> &values = (closeout != nullptr ? *closeout : paths).trade_values[k];
                 for (std::size_t j = 0; j < values.size(); ++j)
                     out.trade_values[0][j] += values[j];
             }
@@ -497,8 +500,10 @@ namespace quantModeling
         /// when there is one, its own initial margin; under wrong-way risk,
         /// with the hazard driven by the subset's own value. With the CVA of
         /// each path, for the Monte-Carlo errors of the trades' shares.
+        /// `closeout` as in netting_set_cube().
         SubsetCva bilateral_cva(const ExposurePaths &paths, const XvaInputs &in,
-                                const std::vector<std::size_t> &trades, Real margin_scaling)
+                                const std::vector<std::size_t> &trades, Real margin_scaling,
+                                const ExposurePaths *closeout)
         {
             ExposurePaths cube;
             if (in.initial_margin)
@@ -506,10 +511,10 @@ namespace quantModeling
                 // Its CVA reads the positive exposure alone: the margin
                 // received (`margin_scaling` is that side's).
                 const InitialMargin margin = initial_margin(paths, in, trades, margin_scaling);
-                cube = netting_set_cube(paths, in, trades, &margin);
+                cube = netting_set_cube(paths, in, trades, &margin, nullptr, closeout);
             }
             else
-                cube = netting_set_cube(paths, in, trades);
+                cube = netting_set_cube(paths, in, trades, nullptr, nullptr, closeout);
             SubsetCva out;
             if (in.wrong_way_b != 0.0)
             {
@@ -777,6 +782,19 @@ namespace quantModeling
                 throw InvalidInput("xVA report: the stressed simulation must have the trades, the dates and the "
                                    "number of paths of the current one");
         }
+        if (paths.jump)
+        {
+            // The compensator of the jump is a function of time because the
+            // hazard is; a hazard that follows the value would make it one of
+            // the path.
+            if (in.wrong_way_b != 0.0)
+                throw InvalidInput("xVA report: a jump at default and a hazard that depends on the exposure are "
+                                   "two scenarios of wrong-way risk; ask for one at a time");
+            for (std::size_t i = 0; i < paths.dates(); ++i)
+                if (std::abs(paths.jump->survival[i] - in.counterparty.survival(paths.times[i])) > 1e-12)
+                    throw InvalidInput("xVA report: the jump at default was simulated with another survival "
+                                       "curve than the counterparty's");
+        }
 
         XvaReport report;
         // Without initial margin: what variation margin alone leaves, the
@@ -840,6 +858,31 @@ namespace quantModeling
             report.cva = report.cva_independent;
             report.dva = report.dva_independent;
         }
+        // With a jump at default the CVA and the trades' shares are read on
+        // the close-out values of the paths that have jumped, against the
+        // collateral called before.
+        const ExposurePaths *closeout = nullptr, *called_on = &paths;
+        ExposurePaths jumped;
+        if (paths.jump)
+        {
+            closeout = &paths.jump->at_default;
+            called_on = &paths.jump->alive;
+            std::optional<TwoWayMargin> alive_margin;
+            if (margin)
+            {
+                const DynamicInitialMargin model = netting_set_margin_model(*called_on, in, trades, pool);
+                margin_scaling = model.scaling();
+                alive_margin = two_way_margin(model, *called_on, MarginPaths::Fitted);
+            }
+            const InitialMargin *received = alive_margin ? &alive_margin->received : nullptr;
+            const InitialMargin *posted = alive_margin ? &alive_margin->posted() : nullptr;
+            jumped = netting_set_cube(*called_on, in, trades, received, posted, closeout);
+            Estimate unused;
+            pathwise_adjustments(jumped, in, report.cva, unused);
+            pathwise_adjustments(netting_set_cube(*called_on, in, trades, received, posted), in, unused, report.dva);
+            report.exposure_at_default = exposure_statistics(jumped, {}, in.pfe_confidence, in.quantile_levels);
+        }
+        const ExposurePaths &on_default_cube = paths.jump ? jumped : cube;
         report.cva_unilateral = cva_unilateral(profile, in.counterparty, in.lgd_counterparty);
         {
             // Per path: -LGD Σ_i w_i D max(V, 0), w the default weights of a
@@ -962,7 +1005,8 @@ namespace quantModeling
         std::vector<Real> marginal_error(trades.size(), std::numeric_limits<Real>::quiet_NaN());
         if (!in.csa && in.wrong_way_b == 0.0)
         {
-            const ExposureStatistics by_trade = exposure_statistics(paths, trades, in.pfe_confidence);
+            const ExposurePaths &valued = closeout != nullptr ? *closeout : paths;
+            const ExposureStatistics by_trade = exposure_statistics(valued, trades, in.pfe_confidence);
             const std::vector<Real> weights = first_to_default_weights(by_trade.times, in.counterparty, in.own);
             for (std::size_t j = 0; j < trades.size(); ++j)
             {
@@ -974,11 +1018,11 @@ namespace quantModeling
             // Its error from the share of each path, -LGD Σ_i w_i D v_j
             // 1{V > 0}: the cube without a CSA is the trades summed.
             const std::size_t n = cube.dates();
-            const std::vector<Real> &netted = cube.trade_values[0];
+            const std::vector<Real> &netted = on_default_cube.trade_values[0];
             std::vector<Real> share(N);
             for (std::size_t j = 0; j < trades.size(); ++j)
             {
-                const std::vector<Real> &values = paths.trade_values[trades[j]];
+                const std::vector<Real> &values = valued.trade_values[trades[j]];
                 for (std::size_t p = 0; p < N; ++p)
                 {
                     Real sum = 0.0;
@@ -1032,7 +1076,7 @@ namespace quantModeling
         // 2j fills both slots and task 2j + 1 has nothing left to do (#154 B4).
         // The incremental CVA's error is that of the paired difference,
         // path by path, against the netting set's own CVA of each path.
-        const std::vector<Real> all = cva_of_each_path(cube, in, wrong_way ? &*wrong_way : nullptr, calibration);
+        const std::vector<Real> all = cva_of_each_path(on_default_cube, in, wrong_way ? &*wrong_way : nullptr, calibration);
         const std::size_t K = trades.size();
         const auto increment_error = [&all, N](std::vector<Real> rest)
         {
@@ -1050,7 +1094,7 @@ namespace quantModeling
                               const std::size_t j = task / 2;
                               if (task % 2 == 0)
                               {
-                                  const SubsetCva alone = bilateral_cva(paths, in, {trades[j]}, margin_scaling);
+                                  const SubsetCva alone = bilateral_cva(*called_on, in, {trades[j]}, margin_scaling, closeout);
                                   standalone[j] = alone.value;
                                   standalone_error[j] = mean_of(alone.paths).error;
                                   if (K == 2)
@@ -1069,7 +1113,7 @@ namespace quantModeling
                                   incremental_error[j] = mean_of(all).error;
                                   continue;
                               }
-                              SubsetCva rest = bilateral_cva(paths, in, others, margin_scaling);
+                              SubsetCva rest = bilateral_cva(*called_on, in, others, margin_scaling, closeout);
                               without[j] = rest.value;
                               incremental_error[j] = increment_error(std::move(rest.paths));
                           }

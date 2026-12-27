@@ -147,9 +147,13 @@ namespace
     {
         py::dict out;
         out["exposure"] = exposure_dict(r.exposure);
+        // Given the counterparty's default, when it makes a spot jump.
+        out["exposure_at_default"] = r.exposure_at_default ? py::object(exposure_dict(*r.exposure_at_default))
+                                                           : py::object(py::none());
         out["cva"] = estimate_dict(r.cva);
         out["dva"] = estimate_dict(r.dva);
-        // Equal to cva / dva unless a wrong-way hazard was asked for.
+        // Equal to cva / dva unless a wrong-way hazard or a jump at default
+        // was asked for.
         out["cva_independent"] = estimate_dict(r.cva_independent);
         out["dva_independent"] = estimate_dict(r.dva_independent);
         out["cva_unilateral"] = r.cva_unilateral;
@@ -688,6 +692,22 @@ static py::dict cross_currency_fx_volatility_impl(std::pair<qm_::Real, qm_::Real
     return out;
 }
 
+/// `jump_at_default` as the engine reads it: {name: J}, a name that of a share
+/// or of the foreign currency; the ones left out do not jump.
+static std::vector<qm_::Real> jump_sizes(const py::dict &jumps, const std::vector<std::string> &names)
+{
+    std::vector<qm_::Real> sizes(names.size(), 0.0);
+    for (const auto &[key, size] : jumps)
+    {
+        const auto name = key.cast<std::string>();
+        const auto at = std::find(names.begin(), names.end(), name);
+        if (at == names.end())
+            throw qm_::InvalidInput("xva: a jump at default of '" + name + "', which this netting set does not hold");
+        sizes[static_cast<std::size_t>(at - names.begin())] = size.cast<qm_::Real>();
+    }
+    return sizes;
+}
+
 static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
                                      std::pair<qm_::Real, qm_::Real> hull_white, const py::list &trades,
                                      const std::pair<std::vector<qm_::Time>, std::vector<qm_::Real>> &counterparty_hazard,
@@ -699,7 +719,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                      std::size_t threads, const py::object &initial_margin,
                                      qm_::Real collateral_spread, const py::object &capital,
                                      qm_::Real wrong_way_b, const std::string &device,
-                                     const py::object &foreign)
+                                     const py::object &foreign, const py::dict &jump_at_default,
+                                     bool compensate_jump)
 {
     const qm_::DiscountCurve curve = rate_curve(std::move(dt), std::move(dd));
     const qm_::HullWhiteCurveModel model(hull_white.first, hull_white.second, curve);
@@ -726,6 +747,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     std::optional<qm_::CrossCurrencyHullWhiteModel> two_currencies;
     std::optional<qm_::MultiAssetHullWhiteModel> asset_model;
     std::optional<qm_::CrossCurrencyExposureEngine> two_currency_engine;
+    std::vector<qm_::Real> jumps;
+    if (foreign.is_none() && !jump_at_default.empty())
+        throw qm_::InvalidInput("xva: a jump at default moves an exchange rate or a share, and this netting set "
+                                "holds neither");
     if (foreign.is_none())
         add_xva_trades(engine, trades, model, curve, capital.is_none() || internal_model, regulatory_trades,
                        &regulatory_index);
@@ -760,6 +785,15 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         add_two_currency_trades(*two_currency_engine, trades, asset_model ? asset_model->asset(0) : *two_currencies,
                                 currency + "/" + item_or<std::string>(f, "domestic_currency", "USD"),
                                 currency, regulatory_trades, assets, &regulatory_index);
+        if (!jump_at_default.empty())
+        {
+            std::vector<std::string> names;
+            for (const NettingSetAsset &a : assets)
+                names.push_back(a.name);
+            if (!asset_model)
+                names.push_back(currency);
+            jumps = jump_sizes(jump_at_default, names);
+        }
     }
 
     // The exposure model under its stressed calibration (CRE53.7, #154 K1):
@@ -802,6 +836,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     if (foreign)
         settings.memory_limit_bytes = std::size_t{1} << 30;
     settings.seed = seed;
+    if (!jumps.empty())
+        settings.jump_at_default = qm_::JumpAtDefault{jumps, inputs.counterparty, compensate_jump};
     // blueprint/wp/23-xva.md §14.11: CPU, GPU, or GPU when the trades allow it.
     if (device == "gpu")
         settings.device = qm_::ComputeDevice::Gpu;
@@ -1446,7 +1482,7 @@ void register_xva(py::module_ &m)
           py::arg("pfe_confidence") = 0.95, py::arg("threads") = 0,
           py::arg("initial_margin") = py::none(), py::arg("collateral_spread") = 0.0,
           py::arg("capital") = py::none(), py::arg("wrong_way_b") = 0.0, py::arg("device") = "cpu",
-          py::arg("foreign") = py::none(),
+          py::arg("foreign") = py::none(), py::arg("jump_at_default") = py::dict(), py::arg("compensate_jump") = true,
           "Exposure and CVA / DVA of a netting set of swaps, European and Bermudan swaptions under "
           "Hull-White (a, sigma): trades are dicts (kind 'swap' | 'swaption' | 'bermudan', tenor, "
           "fixed_rate, notional, payer, "
@@ -1482,6 +1518,11 @@ void register_xva(py::module_ &m)
           "'european' | 'american' (on the dates of the exposure grid) | 'bermudan' (on exercise_times, "
           "the last one the expiry); the last two valued by regression), cash-settled, next to domestic "
           "rate trades. "
+          "jump_at_default ({currency or share name: J > -1}) multiplies that spot by 1 + J when the counterparty "
+          "defaults, after the last margin call: cva, the trades' shares and exposure_at_default are then with it, "
+          "cva_independent and every other figure without; dva is read where the counterparty is alive. The drift "
+          "before the default is compensated by -J times the hazard; compensate_jump = False leaves it as it is, "
+          "to measure what that is worth. It needs foreign, and wrong_way_b = 0. "
           "A cost is negative.");
     m.def("xva_sensitivities", &xva_sensitivities_impl, py::arg("swap_rates"), py::arg("swaption_vols"),
           py::arg("trades"), py::arg("counterparty_spreads"), py::arg("own_hazard"), py::arg("recovery") = 0.4,
