@@ -6,7 +6,8 @@
  * month expires in autumn 2027: past that, without the timer, the page is false.
  *
  *
- * - the user store and portfolios until deletion;
+ * - the user store and portfolios until deletion, then in the nightly archives
+ *   of the data volume, kept 14 days (`scripts/backup_data.sh`);
  * - the API log file 30 days (`logging_utils.py`), Loki 720 h, Tempo 72 h;
  *   nginx writes its access log inside the container, which a release replaces;
  * - the audit database is to drop whole months 12 months after their end
@@ -25,13 +26,13 @@ const ROWS: { what: string; why: string; basis: string; kept: string }[] = [
 		what: "Account: your username and a bcrypt hash of your password, or, with Google, your Google account identifier and email address; the creation date",
 		why: "Sign you in",
 		basis: "Contract (the service you ask for)",
-		kept: "Until you delete the account",
+		kept: "Until you delete the account, then up to 14 days in the nightly backups",
 	},
 	{
 		what: "Portfolios saved to your account",
 		why: "Keep them across devices",
 		basis: "Contract",
-		kept: "Until you delete them or the account",
+		kept: "Until you delete them or the account, then up to 14 days in the nightly backups",
 	},
 	{
 		what: "Messages to the scripting and strategy assistants, with the script you are editing and its last error",

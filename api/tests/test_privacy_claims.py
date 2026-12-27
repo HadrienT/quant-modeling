@@ -110,3 +110,15 @@ def test_the_assistants_provider_is_named():
     assert "sent to Anthropic" in row["kept"]
     assert "same server" not in row["kept"]
     assert "Anthropic" in (LEGAL / "PrivacyPage.tsx").read_text()
+
+
+def test_the_backups_last_what_the_page_says():
+    """What a user deletes stays in the archives of `scripts/backup_data.sh`."""
+    script = (LEGAL.parents[3] / "scripts" / "backup_data.sh").read_text()
+    days = re.search(r"QM_BACKUP_KEEP_DAYS:-(\d+)", script)[1]
+    said = f"up to {days} days in the nightly backups"
+    rows = _rows()
+    assert said in rows["Account"]["kept"]
+    assert said in rows["Portfolios saved to your account"]["kept"]
+    page = " ".join((LEGAL / "PrivacyPage.tsx").read_text().split())
+    assert f"in the nightly backups for up to {days} days" in page

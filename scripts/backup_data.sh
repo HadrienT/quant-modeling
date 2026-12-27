@@ -1,27 +1,51 @@
 #!/usr/bin/env bash
-# Blueprint WP 14 §5 — dump the self-hosted data (accounts + portfolios) that
-# replaced GCS. Once out of the cloud nobody backs this up for you.
+# Dump the self-hosted data (accounts, portfolios, trial ledger): the volume
+# `qm_data`, less the GPU kernel cache. Nobody else backs it up.
 #
 #   scripts/backup_data.sh /mnt/offsite/quant
 #
-# Installed as a systemd timer by deploy/RUNBOOK.md §4. Restore with
-# scripts/restore_data.sh (and test it — a backup never restored is not a backup).
+# Installed as a systemd timer (deploy/RUNBOOK.md §5). Safe beside the live site:
+# scripts/backup_volume.py says how the databases are copied. The archive appears
+# under its name only once whole and readable, so a failed run never replaces nor
+# prunes a good one. It holds password hashes: only its owner can read it.
+# Restore with scripts/restore_data.sh, and test it: a backup never restored is
+# not a backup.
 set -euo pipefail
 
 DEST="${1:?usage: backup_data.sh <destination-dir>}"
 VOLUME="${QM_DATA_VOLUME:-quant-modeling-prod_qm_data}"
-STAMP="$(date +%F)"
+CONTAINER="${QM_CONTAINER:-quant-modeling}"
+# The privacy page states this duration (ProcessingTable.tsx).
 KEEP_DAYS="${QM_BACKUP_KEEP_DAYS:-14}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
+umask 077
 mkdir -p "$DEST"
 
 if ! docker volume inspect "$VOLUME" >/dev/null 2>&1; then
-  echo "✗ volume '$VOLUME' not found — is the prod stack up?" >&2
+  echo "✗ volume '$VOLUME' not found: is the prod stack up?" >&2
+  exit 1
+fi
+# The image the site runs: already on the machine, with the Python and the user
+# that own the data.
+if ! image="$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null)"; then
+  echo "✗ container '$CONTAINER' not found: is the prod stack up?" >&2
   exit 1
 fi
 
-docker run --rm -v "$VOLUME:/data:ro" -v "$DEST:/backup" alpine \
-  tar czf "/backup/qm_data-${STAMP}.tgz" -C /data .
+file="$DEST/qm_data-$(date +%F).tgz"
+partial="$file.partial"
+trap 'rm -f "$partial"' EXIT
 
-find "$DEST" -name 'qm_data-*.tgz' -mtime "+${KEEP_DAYS}" -delete
-echo "backed up $VOLUME → $DEST/qm_data-${STAMP}.tgz ($(du -h "$DEST/qm_data-${STAMP}.tgz" | cut -f1))"
+# Not read-only: SQLite needs its side files to read a database in WAL mode.
+docker run --rm --network none --entrypoint python \
+  -v "$VOLUME:/data" -v "$HERE/backup_volume.py:/backup_volume.py:ro" \
+  "$image" /backup_volume.py /data >"$partial"
+
+tar tzf "$partial" >/dev/null
+mv "$partial" "$file"
+
+# An hour of slack: the timer does not start at the same second every night.
+find "$DEST" -maxdepth 1 -name 'qm_data-*.tgz' \
+  -mmin "+$((KEEP_DAYS * 1440 - 60))" -delete
+echo "✓ $VOLUME → $file ($(du -h "$file" | cut -f1))"
