@@ -23,6 +23,27 @@ namespace quantModeling
     /// Most regressors one fit can have.
     inline constexpr std::size_t kMaxRegressors = 8;
 
+    /**
+     * @brief What the value of a trade at a date is regressed from
+     *        (blueprint/wp/23-xva.md §20, A1). Every choice estimates the
+     *        same conditional expectation; they differ in noise, bias and
+     *        cost.
+     */
+    enum class RegressionTarget
+    {
+        /// What the path goes on to pay: all the noise of its future, no bias
+        /// but the basis's (Longstaff & Schwartz 2001).
+        Realised,
+        /// The value fitted at the next date of the grid, and what is paid
+        /// there (Tsitsiklis & Van Roy 2001): one step of noise, but every
+        /// date's fitting error is handed down to the dates before it.
+        NextDate,
+        /// Realised, less a martingale known in closed form stopped where the
+        /// path exercises: for a Hull-White Bermudan, the European swaption
+        /// on its dearest right.
+        ControlVariate
+    };
+
     struct RegressionSettings
     {
         /// Total degree of the polynomial fitted in each bucket; 0 picks 2.
@@ -40,6 +61,9 @@ namespace quantModeling
          *        caller has the derivatives.
          */
         Real differential = 0.0;
+        /// Read by the trades of the exposure engine that build their targets
+        /// from a pilot path; one that has no such target refuses it.
+        RegressionTarget target = RegressionTarget::Realised;
     };
 
     /**

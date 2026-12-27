@@ -5,6 +5,7 @@
 #include "quantModeling/instruments/rates/swap.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
 
+#include <array>
 #include <utility>
 #include <vector>
 
@@ -100,6 +101,47 @@ namespace quantModeling
     {
         int grid_points = 401;    ///< at least; odd
         Real grid_std_devs = 8.0; ///< half-width, in sd of x at the last exercise (wider at high vol)
+        /// The grid also covers the states |x| <= cover, at the same spacing:
+        /// for HullWhiteBermudanLattice::value() under other scenarios than
+        /// the pricing measure's. 0: today's price needs no more.
+        Real cover = 0.0;
+    };
+
+    /**
+     * @brief The lattice of hull_white_bermudan_swaption(), kept: the value
+     *        of the Bermudan at any date and state, under the optimal
+     *        exercise rule. What the regressions of the exposure engine are
+     *        measured against (blueprint/wp/23-xva.md §20, A1, A2, A8).
+     *
+     * The model is held by reference and must outlive the lattice.
+     * @throws InvalidInput as hull_white_bermudan_swaption().
+     */
+    class HullWhiteBermudanLattice
+    {
+      public:
+        HullWhiteBermudanLattice(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
+                                 const HullWhiteLatticeSettings &settings = {});
+
+        /// hull_white_bermudan_swaption(): today's value.
+        Real today() const { return today_; }
+
+        /// What the rights strictly after `t` are worth at t given x(t): on
+        /// an exercise date, the value of not exercising; 0 past the last.
+        Real value(Time t, Real x) const;
+
+      private:
+        /// The value at an exercise date, deflated by P(., maturity), as a
+        /// piecewise cubic of the state.
+        struct Date
+        {
+            Time time = 0.0;
+            std::vector<Real> xs, us;
+            std::vector<std::array<Real, 4>> cells;
+        };
+        const HullWhiteCurveModel &model_;
+        Time maturity_ = 0.0;
+        Real today_ = 0.0;
+        std::vector<Date> dates_;
     };
 
     /**

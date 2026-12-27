@@ -2,6 +2,7 @@
 #define QM_ENGINES_XVA_EXPOSURE_ENGINE_HPP
 
 #include "quantModeling/engines/xva/exposure_program.hpp"
+#include "quantModeling/engines/xva/exercise_dual.hpp"
 #include "quantModeling/engines/xva/future_value.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/instruments/base.hpp"
@@ -55,6 +56,30 @@ namespace quantModeling
      */
     std::vector<Time> exposure_grid(Time horizon, const std::vector<Time> &event_times,
                                     const ExposureGridSettings &settings = {});
+
+    /// Where the pilot of the regressions starts under the historical
+    /// measure, whose scenarios may go where the pricing measure does not
+    /// (blueprint/wp/23-xva.md §20, A8). Nothing changes under the pricing
+    /// measure.
+    enum class PilotCoverage
+    {
+        /// Every path from N(0, s0²), s0 the smallest for which three
+        /// standard deviations of the pilot cover four of the scenarios at
+        /// every date. A starting state decays with the model's mean
+        /// reversion, so the last dates can ask for an s0 that scatters the
+        /// pilot far beyond the scenarios of all the others.
+        OneDispersion,
+        /**
+         * The paths are dealt to the dates in turn: a path starts from the
+         * law that covers the scenarios of its date (their mean and spread,
+         * less what the pricing measure brings by then), and each date is
+         * fitted on the paths, whichever date they were dealt to, that are
+         * where its scenarios are -- widened by where the pricing measure
+         * takes the scenarios of the dates before, which the rule fitted at
+         * this date decides for.
+         */
+        PerDate
+    };
 
     struct ExposureSimulationSettings
     {
@@ -129,6 +154,10 @@ namespace quantModeling
         /// unset is automatic: 0 under the pricing measure, what covers the
         /// scenarios under the historical one.
         std::optional<Real> pilot_dispersion;
+        /// How the automatic dispersion covers the historical scenarios; not
+        /// read when `pilot_dispersion` is given. PerDate is opt-in: it moves
+        /// the PFE and EEPE of a netting set with a Bermudan or a script.
+        PilotCoverage pilot_coverage = PilotCoverage::OneDispersion;
         /**
          * @brief Where the paths are valued (blueprint/wp/23-xva.md §14.11,
          *        lot X7). On the GPU every trade must be written in the terms of
@@ -498,9 +527,26 @@ namespace quantModeling
          */
         PilotPaths simulate_pilot(const ExposureSimulationSettings &settings = {});
 
+        /**
+         * @brief Lower and upper bounds of the price today of the
+         *        early-exercise trade `trade`, under the very rule
+         *        simulate(settings) fits (engines/xva/exercise_dual.hpp,
+         *        Andersen & Broadie 2004): how far from optimal the holder
+         *        of the simulated exposure is. For one unit; the paths are
+         *        drawn under the pricing measure whatever the settings'.
+         *
+         * Opt-in: a nested simulation, seconds to minutes; nothing else of
+         * the engine runs it.
+         *
+         * @throws InvalidInput for a trade without a fitted exercise rule.
+         */
+        ExerciseDualBound exercise_bounds(std::size_t trade, const ExposureSimulationSettings &settings = {},
+                                          const ExerciseDualSettings &dual = {}, ThreadPool *pool = nullptr);
+
         /// Standard deviation of the pilot's starting state in the last
         /// simulate(): 0 unless the main simulation ran under the historical
-        /// measure with a trade valued by regression.
+        /// measure with a trade valued by regression. With
+        /// PilotCoverage::PerDate, the largest of the dates'.
         Real pilot_dispersion() const { return pilot_dispersion_; }
 
       private:
@@ -563,6 +609,7 @@ namespace quantModeling
             std::size_t paths = 0;
             std::uint64_t seed = 0;
             std::optional<Real> dispersion;
+            PilotCoverage coverage = PilotCoverage::OneDispersion;
             std::optional<std::array<Real, 3>> historical;
             bool operator==(const PilotKey &) const = default;
         };

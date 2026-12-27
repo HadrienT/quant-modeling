@@ -131,6 +131,7 @@ target_sources(quantModeling
         src/engines/xva/script_future_value.cpp
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
+        src/engines/xva/exercise_dual.cpp
         src/engines/xva/exposure_engine.cpp
         src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
@@ -375,6 +376,11 @@ if(QM_BUILD_CLI)
   # period by a loop over the period against prefix sums.
   add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
   target_link_libraries(qm_mpor_flows_bench PRIVATE quantModeling)
+  # Items A1, A2 and A8 of blueprint/wp/23-xva.md §20 (#154): the Bermudan
+  # swaption's regression in the exposure engine against its lattice.
+  add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
+  target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
+  target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)

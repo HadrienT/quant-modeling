@@ -14,6 +14,7 @@ namespace quantModeling
     {
         struct ExposureProgram;
     }
+    class ExerciseRule; // engines/xva/exercise_dual.hpp
 
     /**
      * @brief Independent paths of the model state on which the trades valued
@@ -50,6 +51,20 @@ namespace quantModeling
         std::vector<Real> state_decay;
         /// ∂ ln deflator(t_i) / ∂state(t_i).
         std::vector<Real> deflator_slope;
+
+        /// Per date, the states a fit may take its paths from; empty: all of
+        /// them (PilotCoverage::PerDate). Leaving paths out by their state at
+        /// the date changes no expectation given that state.
+        std::vector<Real> fit_from, fit_to;
+
+        /// Whether path p is in the sample of date i's regressions.
+        bool fits(std::size_t p, std::size_t i) const
+        {
+            if (fit_from.empty())
+                return true;
+            const Real x = state_row(p)[i];
+            return x >= fit_from[i] && x <= fit_to[i];
+        }
 
         std::size_t dates() const { return times.size(); }
         bool has_sensitivities() const
@@ -278,6 +293,12 @@ namespace quantModeling
          * (ExposureSimulationSettings::memory_limit_bytes).
          */
         virtual std::size_t fit_memory(std::size_t /*paths*/) const { return 0; }
+
+        /// The rule by which the trade's holder exercises, once fit() has
+        /// run: what the bounds of its price are computed from
+        /// (HullWhiteExposureEngine::exercise_bounds). nullptr for a trade
+        /// without one, or not fitted.
+        virtual const ExerciseRule *exercise_rule() const { return nullptr; }
 
         /// Most regressors one date can have.
         static constexpr std::size_t kMaxRegressors = quantModeling::kMaxRegressors;

@@ -9,6 +9,7 @@
 #include "quantModeling/market/multi_curve_bootstrap.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/scripting/exercise.hpp"
+#include "support/hull_white_lattice_value.hpp"
 
 #include <random>
 
@@ -822,6 +823,196 @@ namespace quantModeling
         RecordProperty("differential_worst_gap_in_standard_errors", std::to_string(differential));
         EXPECT_LT(differential, plain + 0.5);
         EXPECT_LT(differential, 6.0);
+    }
+
+    // ── The lattice at every date, and the bounds of the rule (§20, A1, A2) ─
+
+    TEST(ExposureRegression, TheKeptLatticeIsTheEuropeanAndRepricesItselfAtLaterDates)
+    {
+        const HullWhiteCurveModel m = model();
+        // One right: the closed form at every date and state, cover or not.
+        const Swaption european{par_swap(m, 2.0, 8.0, true), 2.0};
+        const HullWhiteExerciseRegion region = hull_white_exercise_region(european, m);
+        for (const Real cover : {0.0, 0.15})
+        {
+            const HullWhiteBermudanLattice one({european.swap, {2.0}}, m, {401, 8.0, cover});
+            for (const Time t : {0.0, 0.5, 1.9})
+                for (const Real x : {-0.02, -0.005, 0.0, 0.01, 0.03})
+                    EXPECT_NEAR(one.value(t, x), hull_white_european_swaption(region, m, t, x), 2e-3) << t << " " << x;
+            EXPECT_EQ(one.value(2.0, 0.01), 0.0); // the last right given up
+        }
+        // Many: value(0, 0) is the price, the options shrink as rights pass,
+        // and far states need the cover.
+        const BermudanSwaption b = bermudan(m);
+        const HullWhiteBermudanLattice lattice(b, m), wide(b, m, {401, 8.0, 0.25});
+        EXPECT_EQ(lattice.today(), hull_white_bermudan_swaption(b, m));
+        EXPECT_NEAR(lattice.value(0.0, 0.0), lattice.today(), 1e-10);
+        EXPECT_NEAR(wide.today(), lattice.today(), 1e-4 * lattice.today());
+        EXPECT_GT(lattice.value(3.0 - 1e-6, 0.0), lattice.value(3.0, 0.0));
+        const Swaption next{b.swap.tail_from(4.0), 4.0};
+        EXPECT_GE(wide.value(3.5, 0.2), hull_white_european_swaption(hull_white_exercise_region(next, m), m, 3.5, 0.2) -
+                                            1e-3);
+        EXPECT_THROW(HullWhiteBermudanLattice(b, m, {401, 8.0, -1.0}), InvalidInput);
+    }
+
+    TEST(ExposureRegression, TheDualBoundBracketsTheLatticePriceOfABermudan)
+    {
+        const HullWhiteCurveModel m = model();
+        for (const bool payer : {true, false})
+        {
+            BermudanSwaption b = bermudan(m);
+            b.swap = par_swap(m, 1.0, 9.0, payer);
+            const Real lattice = hull_white_bermudan_swaption(b, m);
+            HullWhiteExposureEngine engine(m);
+            engine.add(b);
+            ExposureSimulationSettings s = settings(2000);
+            s.pilot_paths = 40000;
+            ExerciseDualSettings d;
+            d.outer_paths = 300;
+            d.inner_paths = 200;
+            d.primal_paths = 100000;
+            const ExerciseDualBound bound = engine.exercise_bounds(0, s, d);
+            EXPECT_LT(bound.lower, lattice + 3.0 * bound.lower_std_error);
+            EXPECT_GT(bound.upper, lattice - 3.0 * bound.upper_std_error);
+            EXPECT_DOUBLE_EQ(bound.upper, bound.lower + bound.gap);
+            // Tight: the rule is nearly optimal, and the gap says so.
+            EXPECT_GT(bound.gap, 0.0);
+            EXPECT_LT(bound.gap, 0.015 * lattice);
+            EXPECT_LT(bound.lower_std_error, 0.002 * lattice);
+
+            // A poor rule -- one straight line for the continuation value of
+            // the whole range -- is worth less, and its gap shows it: the
+            // bracket still holds.
+            AmcSettings line;
+            line.degree = 1;
+            line.buckets = 1;
+            HullWhiteExposureEngine poor(m);
+            poor.add(make_future_value(b, m, line));
+            const ExerciseDualBound loose = poor.exercise_bounds(0, s, d);
+            EXPECT_LT(loose.lower, bound.lower);
+            EXPECT_GT(loose.gap, 2.0 * bound.gap);
+            EXPECT_GT(loose.upper, lattice - 3.0 * loose.upper_std_error);
+        }
+    }
+
+    TEST(ExposureRegression, TheDualBoundOfOneRightIsTheEuropeanAndHasNoGap)
+    {
+        // With one right the rule is optimal and the martingale is the
+        // payoff's own: no gap at all, whatever the draws.
+        const HullWhiteCurveModel m = model();
+        const InterestRateSwap swap = par_swap(m, 2.0, 8.0, false);
+        HullWhiteExposureEngine engine(m);
+        engine.add(BermudanSwaption{swap, {2.0}});
+        engine.add(swap);
+        ExerciseDualSettings d;
+        d.outer_paths = 200;
+        d.inner_paths = 2;
+        const ExerciseDualBound bound = engine.exercise_bounds(0, settings(1000), d);
+        EXPECT_EQ(bound.gap, 0.0);
+        EXPECT_EQ(bound.sub_paths, 0u);
+        EXPECT_NEAR(bound.lower, hull_white_european_swaption(Swaption{swap, 2.0}, m), 4.0 * bound.lower_std_error);
+        EXPECT_THROW(engine.exercise_bounds(1, settings(1000), d), InvalidInput); // a swap
+        EXPECT_THROW(engine.exercise_bounds(2, settings(1000), d), InvalidInput); // no such trade
+        d.inner_paths = 0;
+        EXPECT_THROW(engine.exercise_bounds(0, settings(1000), d), InvalidInput);
+    }
+
+    TEST(ExposureRegression, TheDualBoundLeavesTheSimulationAloneAndHasItsBitsOnAnyThreads)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m), untouched(m);
+        engine.add(bermudan(m));
+        untouched.add(bermudan(m));
+        ExerciseDualSettings d;
+        d.outer_paths = 64;
+        d.inner_paths = 20;
+        d.primal_paths = 2000;
+        const ExposureSimulationSettings s = settings(1000);
+        const ExerciseDualBound serial = engine.exercise_bounds(0, s, d);
+        ThreadPool pool;
+        pool.start(3);
+        const ExerciseDualBound parallel = engine.exercise_bounds(0, s, d, &pool);
+        EXPECT_EQ(serial.lower, parallel.lower);
+        EXPECT_EQ(serial.gap, parallel.gap);
+        EXPECT_EQ(serial.gap_std_error, parallel.gap_std_error);
+        EXPECT_EQ(serial.sub_paths, parallel.sub_paths);
+        EXPECT_EQ(engine.simulate(s).trade_values, untouched.simulate(s).trade_values);
+    }
+
+    TEST(ExposureRegression, TheRuleReadsTheSwapEnteredAsTheSimulationDoes)
+    {
+        const HullWhiteCurveModel m = model();
+        const BermudanSwaption b = bermudan(m);
+        const std::unique_ptr<FutureValue> trade = make_future_value(b, m, AmcSettings{});
+        EXPECT_EQ(trade->exercise_rule(), nullptr); // not fitted
+        HullWhiteExposureEngine engine(m);
+        engine.add(b);
+        const PilotPaths pilot = engine.simulate_pilot(settings(1000));
+        trade->bind(pilot.times);
+        trade->fit(pilot);
+        const ExerciseRule *rule = trade->exercise_rule();
+        ASSERT_NE(rule, nullptr);
+        ASSERT_EQ(rule->rights(), b.exercise_times.size());
+        for (std::size_t k = 0; k < rule->rights(); ++k)
+        {
+            const std::size_t i = rule->right_date(k);
+            EXPECT_NEAR(pilot.times[i], b.exercise_times[k], 1e-9);
+            std::unique_ptr<FutureValue> tail = make_future_value(b.swap.tail_from(b.exercise_times[k]), m);
+            tail->bind(pilot.times);
+            for (std::size_t p = 0; p < 50; ++p)
+            {
+                const Real *state = pilot.state_row(p);
+                EXPECT_NEAR(rule->right_value(k, state[i]), tail->value(i, state), 1e-10);
+            }
+        }
+    }
+
+    TEST(ExposureRegression, TheOtherTargetsEstimateTheSameValueWithLessNoise)
+    {
+        // Against the lattice on the same paths, at a small pilot where the
+        // noise of the targets is the whole error.
+        const HullWhiteCurveModel m = model();
+        const BermudanSwaption b = bermudan(m);
+        HullWhiteExposureEngine engine(m);
+        engine.add(std::make_unique<testing_support::LatticeBermudanValue>(b, m));
+        const std::vector<RegressionTarget> targets{RegressionTarget::Realised, RegressionTarget::ControlVariate,
+                                                    RegressionTarget::NextDate};
+        for (const RegressionTarget target : targets)
+        {
+            AmcSettings amc;
+            amc.target = target;
+            engine.add(make_future_value(b, m, amc));
+        }
+        engine.add(b); // the default is the realised target, to the bit
+        ExposureSimulationSettings s = settings(600);
+        s.pilot_paths = 10000;
+        const ExposurePaths paths = engine.simulate(s);
+        EXPECT_EQ(paths.trade_values[4], paths.trade_values[1]);
+        const Real realised = relative_rms(paths.trade_values[1], paths.trade_values[0]);
+        const Real controlled = relative_rms(paths.trade_values[2], paths.trade_values[0]);
+        const Real next_date = relative_rms(paths.trade_values[3], paths.trade_values[0]);
+        RecordProperty("realised", std::to_string(realised));
+        RecordProperty("controlled", std::to_string(controlled));
+        RecordProperty("next_date", std::to_string(next_date));
+        EXPECT_LT(realised, 0.10);
+        EXPECT_LT(controlled, 0.8 * realised);
+        EXPECT_LT(next_date, realised);
+
+        // The regression twins: next date's value on a swap, and no control
+        // variate to offer.
+        const InterestRateSwap swap = par_swap(m, 0.0, 10.0, true);
+        ExposureSimulationSettings t = settings(2000);
+        t.pilot_paths = 20000;
+        AmcSettings next;
+        next.target = RegressionTarget::NextDate;
+        const Oracle plain = oracle(m, swap, t), stepped = oracle(m, swap, t, 0.99, next);
+        EXPECT_LT(relative_rms(stepped.paths.trade_values[1], stepped.paths.trade_values[0]),
+                  relative_rms(plain.paths.trade_values[1], plain.paths.trade_values[0]));
+        AmcSettings control;
+        control.target = RegressionTarget::ControlVariate;
+        EXPECT_THROW(make_regression_future_value(make_hull_white_future_value(swap, m), control), InvalidInput);
+        next.differential = 1.0;
+        EXPECT_THROW(make_regression_future_value(make_hull_white_future_value(swap, m), next), InvalidInput);
     }
 
 } // namespace quantModeling
