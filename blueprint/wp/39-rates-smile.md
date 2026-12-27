@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-27): lot 1 delivered, Cheyette with a constant volatility, which returns the library's Hull-White prices. Not on the API nor on the site: at a constant volatility it adds nothing there to Hull-White. The next lots wait for the maintainer's decision |
+| **Status** | *In progress* (2026-12-27): lot 1 delivered, Cheyette with a constant volatility, which returns the library's Hull-White prices; lot 2 delivered, a stochastic volatility with its smile and its calibration, which returns the parameters published in arXiv 2608.29423 (§6, with what does not come back). C++ only: not on the API nor on the site. What remains is in §7 |
 | **Depends on** | WP 21 (curves, swaptions, Hull-White on the curve), WP 16 (simulation timeline) |
 | **Unlocks** | Bermudan swaptions under a model that fits the swaption smile |
 
@@ -76,11 +76,97 @@ written. Curve from 3 % to 4.5 %, single curve and 25 bp of projection basis.
 The lattice is refined because its default grid is too coarse here: 0.03 % to
 0.13 % too high on these four, more on long maturities (issue #883).
 
-## 5. What is not done
+## 5. Lot 2: a stochastic volatility
 
-- A volatility that depends on the state (local, then stochastic) and the
-  published parameter sets that check it. A further regressor will then be
-  needed in the exercise rule: the swap's value no longer describes the state.
-- Calibration to swaptions, greeks, the GPU, the bindings, the API and the
-  site.
+`models/rates/cheyette_sv.hpp`, Brongers (2026), arXiv 2608.29423, eq. 2.16 to
+2.19 with L0 = 0 (risk-neutral measure):
+
+    dx = (y - a x) dt + alpha sigma dW        dy = (alpha^2 sigma^2 - 2 a y) dt
+    dsigma = (kappa1 + kappa2 sigma)(theta - sigma) dt + sigma (beta dW + eps dB)
+
+W and B independent; alpha, beta and eps constant by time bucket. beta sets the
+skew, eps the curvature. Bonds keep the formula of §2.
+
+- **Simulation** (`CheyetteSvSimModel`): a splitting step of weak order two,
+  three normals, 12 steps a year. At beta = eps = 0 and sigma at theta it is
+  lot 1's model.
+- **European swaptions** (`engines/analytic/cheyette_sv_swaption.hpp`): the
+  paper's transform under the annuity measure, with the swap rate's loading
+  frozen or expanded to first order (eq. 3.43 to 3.47). Two departures. The
+  volatility's equations are solved on a grid of ln sigma; the paper's
+  polynomials of degree six ("E1") are kept, to compare with its tables. The
+  inversion subtracts a Gaussian price and integrates along the imaginary axis,
+  where no moment can explode.
+- **Calibration** (`market/cheyette_sv_calibration.hpp`): Levenberg-Marquardt
+  on (ln alpha, beta, ln eps) per bucket, price errors over the vega
+  (eq. 4.16).
+- **Exercise rule**: the volatility is a second regressor in
+  `swaption_lsm.hpp` when the model has one. A higher price is a better lower
+  bound: on the test's Bermudan it goes from 0.076286 to 0.077637, for a
+  standard error of 0.00005.
+
+| Checked in `tests/testCheyetteSv.cpp` | Result |
+|---|---|
+| No volatility of volatility, against lot 1 | one step converges to lot 1's exact step at order two; the engine's price is lot 1's, 0.029040 against 0.029041, standard error 0.000032 |
+| No volatility of volatility, transform against Hull-White's closed form | at most 0.02 bp of volatility at first order, up to 1.2 bp with the frozen loading |
+| One step's moments against a refined one | orders 2.88 to 3.03 for one step, so weak order two |
+| Bonds and bank account on the paths | they reprice the curve |
+| Transform at first order against 2^22 paths, normal volatility | -0.06 to +0.02 bp in the ordinary regimes; up to -0.6 bp and -0.5 bp in the two stressed ones |
+| sigma, theta and alpha rescaled; two equal buckets against one | same prices |
+
+The transform is converged to 0.005 bp in the ordinary regimes and 0.02 bp in
+the stressed ones, and takes 14 ms (1 year into 5) to 72 ms (5 into 10) for a
+smile, one thread.
+
+## 6. Against the published figures
+
+Method of the paper: quotes simulated by the model itself (ours on 2^22 paths),
+curve at 2.5 %, then calibrated with its E1 polynomials. Published values in
+brackets; "fit" and "holdout" are root mean squared errors in bp.
+
+| Regime, loading | alpha | beta | eps | Fit | Holdout |
+|---|---|---|---|---|---|
+| Moderate, frozen | 0.012009 [0.012009] | -0.02004 [-0.01995] | 0.16359 [0.16267] | 0.386 [0.377] | 0.323 [0.317] |
+| Moderate, first order | | -0.04999 [-0.04994] | 0.17887 [0.17826] | 0.013 [0.015] | 0.011 [0.012] |
+| Negative skew, frozen | 0.011979 [0.011980] | -0.17207 [-0.17207] | 0.29327 [0.29400] | 0.328 [0.314] | 0.272 [0.262] |
+| Negative skew, first order | 0.012000 [0.012000] | -0.19664 [-0.19658] | 0.29481 [0.29495] | 0.042 [0.038] | 0.034 [0.032] |
+| Moderate, non-flat curve, frozen | | -0.02002 [-0.02016] | 0.16364 [0.16303] | 0.386 [0.378] | 0.323 [0.317] |
+| Moderate, non-flat curve, first order | | -0.04999 [-0.04987] | 0.17889 [0.17825] | 0.013 [0.014] | 0.011 [0.010] |
+
+True values: (beta, eps) = (-0.05, 0.18) and (-0.20, 0.30). The published
+parameters come back, within 0.6 % on eps. With our grid in place of the
+polynomials the first-order loading returns (-0.0501, 0.1798) and
+(-0.2003, 0.3002): the bias left in the paper's negative skew is its
+polynomials'.
+
+What does not come back, or only with a correction:
+
+- **Two buckets.** The paper prints a boundary at five years. No quote of its
+  panel expires later, so the second bucket would be free. At **three years**
+  its betas come back, frozen (-0.0823, -0.1566) [-0.0823, -0.1566] and first
+  order (-0.0995, -0.2140) [-0.0995, -0.2136], and so does its loading error
+  (0.0277 [0.02765]; five years gives 0.0226). We read "five" as a misprint;
+  the author has not confirmed it.
+- **Two buckets, errors of fit: not recovered**, even at three years. Fit and
+  holdout 0.101 and 0.082 [0.124 and 0.110] frozen, 0.011 and 0.009 [0.067 and
+  0.066] first order. Not explained.
+- **Errors of fit with one bucket and a frozen loading** are 2 % to 5 % above
+  the paper's. Not explained.
+- **Loading errors (Table 4).** They come back in the three ordinary regimes.
+  In the two stressed ones, on 1,600,000 paths of 64 steps a year, the frozen
+  errors are close, the linear ones 6 % and 9 % above the paper's: **not
+  recovered**. The linear error is the root of a fourth moment, heavy-tailed;
+  whether that explains the gap was not established, and the tests do not
+  assert these two figures.
+
+| Stressed regime | Frozen, ours | Paper | Linear, ours | Paper |
+|---|---|---|---|---|
+| State dependence | 0.0597 +- 0.0001 | 0.0592 +- 0.0001 | 0.00874 +- 0.00007 | 0.0082 +- 0.0002 |
+| Broad volatility | 0.0788 +- 0.0002 | 0.0787 +- 0.0004 | 0.0187 +- 0.0003 | 0.0171 +- 0.0003 |
+
+## 7. What is not done
+
+- Calibration to market quotes: lot 2 is checked on quotes simulated by the
+  model. A joint calibration with Bermudans.
+- Greeks, the GPU, the bindings, the API and the site.
 - The forward market model, and the Bermudan priced under both.
