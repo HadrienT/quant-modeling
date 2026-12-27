@@ -88,13 +88,13 @@ namespace quantModeling::analytic
     Real exchange_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Time T, Real df);
 
     /// Stulz: discounted E[(m - K)^+] (call) or E[(K - m)^+] (put), m the min
-    /// or the max of S_1(T), S_2(T). |rho| < 1, positive vols.
+    /// or the max of S_1(T), S_2(T). |rho| < 1, positive vols, a finite strike.
     Real min_max_option(Real F1, Real F2, Real sigma1, Real sigma2, Real rho, Real K, Time T, Real df, bool call,
                         bool on_max);
 
     /// Johnson 1987: discounted E[(m - K)^+] (call) or E[(K - m)^+] (put), m
     /// the min or the max of the n <= 3 assets at their maturity. Vols >= 0,
-    /// a positive definite correlation. K <= 0: the call is E[m] - K.
+    /// a positive definite correlation, a finite strike. K <= 0: the call is E[m] - K.
     ///
     /// Rounding: when ln S_i, alone or given another asset, or ln(S_i / S_j)
     /// has a small standard deviation sd at the maturity (a low vol, a short
@@ -110,7 +110,8 @@ namespace quantModeling::analytic
     /// evaluations: at most 4 x 2,985, none when an asset does not move.
     QuadraturePrice min_max_option_quadrature(const LognormalAssets &assets, Real K, bool call, bool on_max);
 
-    /// P(X < a, Y < b) for standard normals of correlation rho in [-1, 1].
+    /// P(X < a, Y < b) for standard normals of correlation rho in [-1, 1];
+    /// a and b of any size, infinite included.
     Real bivariate_normal_cdf(Real a, Real b, Real rho);
 
     /// A trivariate CDF whose quadrature stops at its cap with an error

@@ -61,7 +61,8 @@ class CsaInput(BaseModel):
         default=None,
         gt=0,
         description="The initial margin actually computed today (a SIMM amount): "
-        "the projected profile is scaled to start from it",
+        "the projected profile is scaled to start from it, the margin received and "
+        "the margin posted alike",
     )
     collateral_rate_spread: float = Field(
         default=0.0,
@@ -332,21 +333,34 @@ class Adjustments(BaseModel):
 
 
 class SimmToday(BaseModel):
-    """Today's ISDA SIMM of the netting set, by margin type."""
+    """Today's ISDA SIMM of the netting set, by margin type: the margin
+    received, and the margin posted, which is the SIMM of the opposite
+    sensitivities (the counterparty's own calculation). Delta and vega are the
+    same both ways, curvature is not."""
 
     delta: float
     vega: float
-    curvature: float
-    total: float
+    curvature: float = Field(description="Of the margin received")
+    total: float = Field(description="Margin received")
+    curvature_posted: float = Field(description="Of the margin posted")
+    total_posted: float = Field(description="Margin posted")
     version: str = Field(description="Version of the ISDA SIMM methodology")
 
 
 class InitialMarginOut(BaseModel):
-    """The initial margin each party posts, on the dates of the exposure."""
+    """The initial margins on the dates of the exposure: the one received from
+    the counterparty (CVA and KVA are under it) and the one posted to it (DVA is
+    under it, the MVA is its cost). They differ when the margin is SIMM and the
+    netting set holds options."""
 
-    today: float
+    today: float = Field(description="Margin received today")
+    posted_today: float = Field(description="Margin posted today")
     times: List[float]
-    expected: List[float]
+    expected: List[float] = Field(description="E[IM(t)], margin received")
+    expected_posted: List[float] = Field(description="E[IM(t)], margin posted")
+    expected_posted_error: List[float] = Field(
+        description="Monte-Carlo standard error of expected_posted, as expected_error"
+    )
     expected_error: List[float] = Field(
         description="Monte-Carlo standard error of E[IM(t)] at each date. Under "
         "the regression model it holds the regression's own noise (the delta "

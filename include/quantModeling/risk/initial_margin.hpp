@@ -46,10 +46,26 @@ namespace quantModeling
      * profile so that it starts from the amount actually computed today.
      *
      * Like collateral, it is a post-processing of the cube (ADR-X2): it
-     * depends on neither product nor model. The same amount is taken for
-     * both parties, as the margin rules for non-cleared derivatives require
-     * each to post to the other.
+     * depends on neither product nor model. The regression's own amount is
+     * one figure for both parties: it bounds the move on either side. A
+     * margin rule need not be: SIMM's curvature depends on the sign of the
+     * sensitivities (simm::TwoSidedMargin), so the profile takes one anchor
+     * for the margin **received** and one for the margin **posted** (#824).
+     *
+     * Who needs which (Gregory, The xVA Challenge; the margin received
+     * covers our exposure, the margin posted the counterparty's):
+     *   received  EE and PFE, hence CVA (wrong-way risk included) and the
+     *             trades' shares of it; the EAD (NICA), hence KVA;
+     *   posted    ENE, hence DVA; MVA, the cost of funding what is posted.
+     * FCA, FBA and ColVA read neither: the margin is segregated.
      */
+
+    /// Whose margin an amount is.
+    enum class MarginSide
+    {
+        Received, ///< posted by the counterparty: covers our exposure
+        Posted    ///< posted by us: covers the counterparty's exposure to us
+    };
 
     struct DimSettings
     {
@@ -64,9 +80,13 @@ namespace quantModeling
         /// instance): the profile is scaled to start from it. Unset: the
         /// model's own figure.
         std::optional<Real> im_today;
+        /// The same for the margin posted, when it is not the one received.
+        /// Unset: `im_today` for both. Needs a positive `im_today`.
+        std::optional<Real> im_today_posted;
     };
 
-    /// The initial margin of one netting set on the paths of a cube.
+    /// The initial margin of one netting set on the paths of a cube, one way:
+    /// received or posted.
     struct InitialMargin
     {
         /// The dates of the collateralised cube: those whose lagged date
@@ -198,11 +218,18 @@ namespace quantModeling
         /// fit_variance() of each reporting date alone.
         std::vector<Real> fit_variance_by_date() const;
 
+        /// Those of the margin received; posted() has the other side's.
         Real today() const { return scaling_ * today_; }
         Real scaling() const { return scaling_; }
 
-        /// The same model with another scaling: the netting set's factor
-        /// applied to one of its subsets.
+        /// Whether the margin posted is another amount than the one received
+        /// (DimSettings::im_today_posted).
+        bool two_sided() const { return posted_scaling_ != scaling_; }
+        /// The model of the margin posted: this one, on its own anchor.
+        DynamicInitialMargin posted() const;
+
+        /// The same model with another scaling, both ways: the netting set's
+        /// factor applied to one of its subsets.
         DynamicInitialMargin scaled(Real scaling) const;
 
         /// The grid it was fitted on, and the netted trades.
@@ -211,7 +238,7 @@ namespace quantModeling
 
         /**
          * @brief The fitted model as plain arrays, for an evaluation on the
-         *        device (risk/initial_margin_path.hpp): initial_margin_at()
+         *        device (risk/initial_margin_path.hpp): initial_margins_at()
          *        on the value at the lagged date gives what margin() gives.
          */
         InitialMarginTable table() const;
@@ -245,6 +272,8 @@ namespace quantModeling
         /// Unscaled margin in place today.
         Real today_ = 0.0;
         Real scaling_ = 1.0;
+        /// The factor of the margin posted.
+        Real posted_scaling_ = 1.0;
         /// Whether scaling_ is DimSettings::im_today over today_, an estimate
         /// (scaled() sets a given factor instead).
         bool anchored_ = false;
@@ -280,10 +309,12 @@ namespace quantModeling
      * DynamicInitialMargin is a model of it. It is the SIMM of **all** the
      * trades of the cube.
      *
+     * @param side ExposurePaths::simm or simm_posted.
      * @throws InvalidInput on a cube simulated without SIMM, or a grid
      *         without the lagged dates.
      */
-    InitialMargin simm_initial_margin(const ExposurePaths &paths, Time margin_period_of_risk);
+    InitialMargin simm_initial_margin(const ExposurePaths &paths, Time margin_period_of_risk,
+                                      MarginSide side = MarginSide::Received);
 
     /// How often the margin was not enough, date by date.
     struct MarginBacktest
