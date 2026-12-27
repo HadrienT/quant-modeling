@@ -198,11 +198,13 @@ namespace quantModeling::gpu
          * @brief Wrong-way risk (#281, end of lot G8; risk/wrong_way_risk.hpp):
          *        the counterparty's hazard on each path is exp(a_i + b V_i),
          *        V the netted value before collateral, a_i solved on the
-         *        device date by date so that the survival averaged over all
-         *        the paths is `survival_target[i]`. Then two more sums per
+         *        device date by date so that, over all the paths, the
+         *        discounted survival of each period, Σ D_i q_i / Σ D_i q_{i-1},
+         *        is the market's, `survival_target[i]` over that of the date
+         *        before. Then two more sums per
          *        path, q_r the path's survival at reporting date r:
          *
-         *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}
+         *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1}
          *
          * (α, β: `wrong_way_positive_weights`, `wrong_way_negative_weights`,
          * per reporting date). With `contributions` each subset's hazard is
@@ -221,7 +223,7 @@ namespace quantModeling::gpu
         /**
          * @brief With `wrong_way` and `contributions`, no collateral and no
          *        initial margin: each trade's Euler share of the positive
-         *        wrong-way sum, Σ_r α_r D v_j 1{V > 0} (q_{r-1} - q_r) with
+         *        wrong-way sum, Σ_r α_r <D v_j 1{V > 0}>_r (q_{r-1} - q_r) with
          *        the netting set's survival q held (#781).
          */
         bool wrong_way_euler = false;

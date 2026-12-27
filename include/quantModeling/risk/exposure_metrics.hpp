@@ -73,7 +73,8 @@ namespace quantModeling
 
     // ── Functionals of a profile ─────────────────────────────────────────────
 
-    /// EPE = (1/t_n) Σ_i EE(t_i) (t_i - t_{i-1}).
+    /// EPE = (1/t_n) Σ_i <EE>_i (t_i - t_{i-1}), <EE>_i the mean of EE over the
+    /// period (period_mean(), risk/xva.hpp).
     /// @throws InvalidInput on an empty or mismatched profile, or on times
     ///         that are negative or not strictly increasing.
     Real expected_positive_exposure(const std::vector<Time> &times, const std::vector<Real> &ee);

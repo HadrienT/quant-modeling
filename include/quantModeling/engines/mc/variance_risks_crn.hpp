@@ -62,9 +62,11 @@ namespace quantModeling
      * the central difference, the replicates are i.i.d., and the error is
      * their spread. Under SLV the leverage is held, as the adjoint does.
      *
-     * The bumped runs step the variance by full-truncation Euler, as the
-     * adjoint run does (its price is the one these risks belong to), and
-     * take settings' paths, seed, replicates, device and GPUs; the
+     * The bumped runs step the variance by spec.variance_scheme at
+     * spec.max_dt. They are prices, so QE will do: at the steps chosen for
+     * QE, full-truncation Euler can give a long-run variance risk of the
+     * wrong sign (issue #888). They take
+     * settings' paths, seed, replicates, device and GPUs; the
      * sampler is Sobol RQMC whatever settings say (replicates are what
      * pairs the runs), with no multilevel, no bias estimate, no control
      * variate and no importance sampling. An early-exercise product keeps

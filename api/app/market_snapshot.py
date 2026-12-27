@@ -50,6 +50,9 @@ MAX_DIVIDEND_GAP_DAYS = 30
 
 #: The log-moneyness band requested for the Dupire grid (each maturity is
 #: then computed on its own quoted band within it, WP 26 §9.3) and its size.
+#: Under eSSVI the grid goes on below the lowest quoted strike, at the same
+#: spacing, down to about 30 % of the spot (the calibration's
+#: essvi_grid_k_min, #880): it then has more than N_STRIKES strikes.
 K_MIN, K_MAX = -0.6, 0.6
 N_STRIKES, N_MATURITIES = 100, 50
 
@@ -141,6 +144,9 @@ class LocalVolMarket:
     #: what the superbucket (market_vega.py) rebuilds it with.
     k_min: float = -0.6
     k_max: float = 0.6
+    #: Where the quoted strikes start, the low end of what a surface shown to a
+    #: reader spans: above k_min when eSSVI carried the grid further down.
+    quoted_k_min: float = -0.6
     n_strikes: int = 100
     n_maturities: int = 50
     #: The implied-vol surface the grid came from ("svi" or "essvi") and the
@@ -873,7 +879,8 @@ def _local_vol_market(
         rate=rate,
         k_min=float(result.get("k_min", K_MIN)),
         k_max=float(result.get("k_max", K_MAX)),
-        n_strikes=N_STRIKES,
+        quoted_k_min=float(result.get("quoted_k_min", K_MIN)),
+        n_strikes=len(result["K_grid"]),
         n_maturities=N_MATURITIES,
         surface_model=str(result.get("surface_model", "svi")),
         essvi_forward_smoothing=float(result.get("essvi_forward_smoothing", 0.1)),

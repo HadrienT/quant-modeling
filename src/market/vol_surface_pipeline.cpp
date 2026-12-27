@@ -83,7 +83,7 @@ namespace quantModeling
         const DupireFromSVIParams &dupire_params,
         const SurfaceSliceSelection &selection,
         SurfaceModel surface_model,
-        const ESSVICalibrationSettings &essvi, const ForwardCurve *forwards)
+        const ESSVICalibrationSettings &essvi, const ForwardCurve *forwards, Real essvi_grid_k_min)
     {
         RawVolSurface raw_surface(std::move(raw_quotes), spot, rate, dividend, cleaning_params);
 
@@ -197,6 +197,18 @@ namespace quantModeling
                 throw InvalidInput("calibrate_vol_surface: no maturity admits an arbitrage-free eSSVI slice");
             if (hi > lo)
                 k_min = lo, k_max = hi;
+            const Real quoted_k_min = k_min;
+            if (n_strikes >= 2 && essvi_grid_k_min < k_min)
+            {
+                // Whole steps below the lowest strike, so that the nodes above
+                // do not move; at most as many as there are above, so that a
+                // chain quoted on a narrow range is not extrapolated far past it.
+                const Real step = (k_max - k_min) / static_cast<Real>(n_strikes - 1);
+                const std::size_t extra = std::min(
+                    static_cast<std::size_t>(std::ceil((k_min - essvi_grid_k_min) / step)), n_strikes - 1);
+                k_min -= static_cast<Real>(extra) * step;
+                n_strikes += extra;
+            }
             const ESSVISurface surface(std::move(pillars));
             GridLocalVol grid =
                 build_local_vol_grid(surface, spot, rate, dividend, k_min, k_max, n_strikes, n_maturities, dupire_params,
@@ -210,6 +222,7 @@ namespace quantModeling
             result.sigma_loc = grid.sigma_loc();
             result.k_min = k_min;
             result.k_max = k_max;
+            result.quoted_k_min = quoted_k_min;
             return result;
         }
 
@@ -256,6 +269,7 @@ namespace quantModeling
         result.sigma_loc = grid.sigma_loc();
         result.k_min = k_min;
         result.k_max = k_max;
+        result.quoted_k_min = k_min;
         return result;
     }
 
