@@ -225,17 +225,19 @@ def close(
     # One draw per contract whatever the noise, so that levels are compared on
     # the same errors.
     vols = guess + np.array(errors) + noise_bp * 1e-4 * rng.standard_normal(len(every))
-    quoted = dict(zip(keys, vols[: len(keys)].tolist()))
-    for (e, k), v in zip(book, vols[len(keys) :].tolist()):
-        if not math.isfinite(v):
-            # Four standard deviations or more from the money, a price with no
-            # time value left above rounding has no implied vol: the contract is
-            # marked at the vol of the nearest strike quoted.
+    # Far enough from the money, a price has no time value left above rounding,
+    # hence no implied vol. Such a strike is not quoted; a contract of the book
+    # that has drifted there is marked at the vol of the nearest strike that is.
+    quoted = {k: v for k, v in zip(keys, vols.tolist()) if math.isfinite(v)}
+    keys = [k for k in keys if k in quoted]
+    for (e, k), v in zip(every, vols.tolist()):
+        if (e, k) in needed and not math.isfinite(v):
             v = quoted[
                 (e, min((x for y, x in keys if y == e), key=lambda x: abs(x - k)))
             ]
-        quoted[(e, k)] = v
-    if not all(math.isfinite(v) and v > 0.02 for v in quoted.values()):
+        if math.isfinite(v):
+            quoted[(e, k)] = v
+    if min(quoted.values()) < 0.02:
         raise RuntimeError(f"day {i}: a quote has no usable vol")
     slices = []
     for e in listed(d):
