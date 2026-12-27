@@ -44,8 +44,11 @@ namespace quantModeling
      *        thins out with time, plus every event date of the trades
      *        (fixings, payments, exercise) up to the horizon.
      *
-     * The value of a swap jumps at each payment; a grid that skips the
-     * payment dates misses those jumps.
+     * The value of a swap jumps at each payment: the grid has each event
+     * date, the day before it and, with a margin period of risk, the last
+     * day and the end of the period that follows it, during which the
+     * collateral does not reflect the payment. Each side of a jump then
+     * weighs what it lasts, not the step of the grid (#886).
      *
      * @return t_1 < ... < t_n = horizon, without today.
      * @throws InvalidInput unless horizon > 0.
@@ -163,9 +166,10 @@ namespace quantModeling
      * With q_r the path's survival at reporting date r (q_{-1} = 1), the two
      * per-path sums
      *
-     *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}
+     *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1}
      *
-     * over the reporting dates, V the exposure after collateral and initial
+     * over the reporting dates, <.>_r the mean over period r (period_mean(),
+     * risk/xva.hpp), V the exposure after collateral and initial
      * margin. With α_r = -LGD_C S_I(t_{r-1}) and β_r = -LGD_I (S_I(t_{r-1}) -
      * S_I(t_r)) they are xva_report()'s CVA and DVA under wrong-way risk
      * (XvaInputs::wrong_way_b), path by path: their means and errors.

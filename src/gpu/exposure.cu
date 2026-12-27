@@ -337,6 +337,14 @@ namespace quantModeling::gpu
             return q;
         }
 
+        /// The mean of max(v, 0) over period r, `last` the value at the date
+        /// before (period_mean(), risk/xva.hpp: the first period has its end
+        /// alone).
+        __device__ inline Real positive_over_period(int r, Real last, Real v)
+        {
+            return r == 0 ? fmax(v, 0.0) : 0.5 * (fmax(last, 0.0) + fmax(v, 0.0));
+        }
+
         /// Scratch: four date-major blocks of n dates x `rows` slots (state,
         /// netted value, netted flow, collateral balance), then, with lot G1,
         /// one of m reporting dates (the discount weight). Out: the
@@ -399,7 +407,9 @@ namespace quantModeling::gpu
             // before initial margin), collateral on C.
             Real borrowed = 0.0, lent = 0.0, collateral = 0.0, margin_cost = 0.0;
             // Wrong-way risk: the path's survival, stepped date by date.
-            Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0;
+            // Its exposures are means over the period (period_mean(),
+            // risk/xva.hpp): `last` is the value at the date before.
+            Real ww_positive = 0.0, ww_negative = 0.0, ww_before = 1.0, last = 0.0;
             int ww_next = 0;
             const Strided<Real> margin_out{ns.discounted_margin + local, rows};
             // SA-CCR: P of each option on its exercise date, read at every
@@ -482,10 +492,12 @@ namespace quantModeling::gpu
                 {
                     const Real now = wrong_way_survival_at(ns, n, 0, value, ww_next, i, ww_before);
                     ww_next = i + 1;
-                    if (ns.wrong_way_positive_weights != nullptr && v > 0.0)
-                        ww_positive += ns.wrong_way_positive_weights[r] * v * (ww_before - now);
-                    if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
-                        ww_negative += ns.wrong_way_negative_weights[r] * v * ww_before;
+                    const Real above = positive_over_period(r, last, v), below = -positive_over_period(r, -last, -v);
+                    last = v;
+                    if (ns.wrong_way_positive_weights != nullptr)
+                        ww_positive += ns.wrong_way_positive_weights[r] * above * (ww_before - now);
+                    if (ns.wrong_way_negative_weights != nullptr)
+                        ww_negative += ns.wrong_way_negative_weights[r] * below * ww_before;
                     if (ns.wrong_way_terms != nullptr)
                     {
                         // The terms the backward pass differentiates, as
@@ -493,9 +505,9 @@ namespace quantModeling::gpu
                         const Real alpha = ns.wrong_way_positive_weights != nullptr ? ns.wrong_way_positive_weights[r] : 0.0;
                         const Real beta = ns.wrong_way_negative_weights != nullptr ? ns.wrong_way_negative_weights[r] : 0.0;
                         ns.wrong_way_terms[static_cast<size_t>(r) * dist_rows + dist_first + local] =
-                            __dmul_rn(alpha, fmax(v, 0.0));
+                            __dmul_rn(alpha, above);
                         ns.wrong_way_terms[static_cast<size_t>(m + r) * dist_rows + dist_first + local] =
-                            __dmul_rn(beta, fmin(v, 0.0));
+                            __dmul_rn(beta, below);
                     }
                     if (ns.wrong_way_euler)
                         ns.wrong_way_survival[static_cast<size_t>(r) * rows + local] = now;
@@ -566,15 +578,16 @@ namespace quantModeling::gpu
                 {
                     const Strided<Real> v = trade_row(ns.trade_values, j);
                     const size_t k = static_cast<size_t>(2 + 2 * K + j);
-                    Real share = 0.0, before = 1.0;
+                    Real share = 0.0, before = 1.0, last_held = 0.0;
                     for (int r = 0; r < m; ++r)
                     {
                         const int i = ns.plan.reporting[r];
                         const Real now = ns.wrong_way_survival[static_cast<size_t>(r) * rows + local];
+                        const Real share_held = value[i] > 0.0 ? __dmul_rn(weight[r], v[i]) : 0.0;
+                        const Real mean = r == 0 ? share_held : 0.5 * (last_held + share_held);
+                        last_held = share_held;
                         const Real on_default =
-                            value[i] > 0.0 && ns.wrong_way_positive_weights != nullptr
-                                ? __dmul_rn(ns.wrong_way_positive_weights[r], __dmul_rn(weight[r], v[i]))
-                                : 0.0;
+                            ns.wrong_way_positive_weights != nullptr ? __dmul_rn(ns.wrong_way_positive_weights[r], mean) : 0.0;
                         share += on_default * (before - now);
                         if (ns.wrong_way_terms != nullptr)
                             ns.wrong_way_terms[(k * m + r) * dist_rows + dist_first + local] = on_default;
@@ -619,7 +632,7 @@ namespace quantModeling::gpu
                     const Real held_today = ns.collateralised ? ns.subset_held_today[s] : 0.0;
                     if (ns.collateralised)
                         collateral_balances(ns.plan, value, held, held_today);
-                    Real pos = 0.0, neg = 0.0, ww_pos = 0.0, ww_neg = 0.0, before = 1.0;
+                    Real pos = 0.0, neg = 0.0, ww_pos = 0.0, ww_neg = 0.0, before = 1.0, last_v = 0.0;
                     int next = 0;
                     for (int r = 0; r < m; ++r)
                     {
@@ -637,15 +650,18 @@ namespace quantModeling::gpu
                             // The subset's own hazard, on its own value.
                             const Real now = wrong_way_survival_at(ns, n, 1 + s, value, next, i, before);
                             next = i + 1;
-                            if (ns.wrong_way_positive_weights != nullptr && v > 0.0)
-                                ww_pos += ns.wrong_way_positive_weights[r] * v * (before - now);
-                            if (ns.wrong_way_negative_weights != nullptr && v < 0.0)
-                                ww_neg += ns.wrong_way_negative_weights[r] * v * before;
+                            const Real above = positive_over_period(r, last_v, v),
+                                       below = -positive_over_period(r, -last_v, -v);
+                            last_v = v;
+                            if (ns.wrong_way_positive_weights != nullptr)
+                                ww_pos += ns.wrong_way_positive_weights[r] * above * (before - now);
+                            if (ns.wrong_way_negative_weights != nullptr)
+                                ww_neg += ns.wrong_way_negative_weights[r] * below * before;
                             if (ns.wrong_way_terms != nullptr)
                                 ns.wrong_way_terms[(static_cast<size_t>(2 + s) * m + r) * dist_rows + dist_first + local] =
                                     __dmul_rn(ns.wrong_way_positive_weights != nullptr ? ns.wrong_way_positive_weights[r]
                                                                                        : 0.0,
-                                              fmax(v, 0.0));
+                                              above);
                             before = now;
                         }
                     }

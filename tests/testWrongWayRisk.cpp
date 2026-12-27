@@ -464,11 +464,16 @@ namespace quantModeling
             for (std::size_t p = 0; p < N; ++p)
                 for (std::size_t i = 0; i < n; ++i)
                 {
-                    const std::size_t c = p * n + i;
+                    const auto positive = [&](std::size_t k)
+                    {
+                        const std::size_t c = p * n + k;
+                        return paths.discount_weight[c] *
+                               std::max(size * paths.trade_values[0][c] + paths.trade_values[1][c], 0.0);
+                    };
+                    // The mean of the period's two ends (risk/xva.hpp).
+                    const Real mean = i == 0 ? positive(0) : 0.5 * (positive(i - 1) + positive(i));
                     const Real own = in.own.survival(i == 0 ? 0.0 : paths.times[i - 1]);
-                    sum += paths.discount_weight[c] *
-                           std::max(size * paths.trade_values[0][c] + paths.trade_values[1][c], 0.0) * own *
-                           (q.before(p, i) - q.survival[c]);
+                    sum += mean * own * (q.before(p, i) - q.survival[p * n + i]);
                 }
             return -in.lgd_counterparty * sum / static_cast<Real>(N);
         };

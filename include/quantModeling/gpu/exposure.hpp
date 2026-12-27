@@ -202,7 +202,7 @@ namespace quantModeling::gpu
          *        the paths is `survival_target[i]`. Then two more sums per
          *        path, q_r the path's survival at reporting date r:
          *
-         *   Σ_r α_r D max(V, 0) (q_{r-1} - q_r)   and   Σ_r β_r D min(V, 0) q_{r-1}
+         *   Σ_r α_r <D max(V, 0)>_r (q_{r-1} - q_r)   and   Σ_r β_r <D min(V, 0)>_r q_{r-1}
          *
          * (α, β: `wrong_way_positive_weights`, `wrong_way_negative_weights`,
          * per reporting date). With `contributions` each subset's hazard is
@@ -221,7 +221,7 @@ namespace quantModeling::gpu
         /**
          * @brief With `wrong_way` and `contributions`, no collateral and no
          *        initial margin: each trade's Euler share of the positive
-         *        wrong-way sum, Σ_r α_r D v_j 1{V > 0} (q_{r-1} - q_r) with
+         *        wrong-way sum, Σ_r α_r <D v_j 1{V > 0}>_r (q_{r-1} - q_r) with
          *        the netting set's survival q held (#781).
          */
         bool wrong_way_euler = false;
