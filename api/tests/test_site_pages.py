@@ -65,7 +65,13 @@ def test_a_page_delivered_after_the_last_change_is_hidden_until_shown(client):
     # Another page is shown again: this one, still in the list, stays hidden.
     client.put("/api/admin/pages", json={"hidden": ["/frtb"]}, headers=headers)
     assert client.get("/api/site/pages").json() == {"hidden": ["/frtb"]}
-    r = client.put("/api/admin/pages", json={"hidden": []}, headers=headers)
+    # A panel opened before the page was delivered does not know it.
+    site_pages.get_storage().write_json("site/pages", {"hidden": ["/xva"]})
+    old = {"hidden": ["/about"]}
+    r = client.put("/api/admin/pages", json=old, headers=headers)
+    assert r.json()["hidden"] == ["/frtb", "/about"]
+    shown = {"hidden": [], "known": list(site_pages.HIDEABLE_PAGES)}
+    r = client.put("/api/admin/pages", json=shown, headers=headers)
     assert set(r.json()) == {"hidden", "updated_at", "updated_by"}
     assert client.get("/api/site/pages").json() == {"hidden": []}
 
@@ -80,9 +86,10 @@ def test_only_an_administrator_changes_the_pages(client):
 
 
 def test_an_admin_hides_pages_and_every_visitor_sees_it(client, sink):
+    known = {"known": list(site_pages.HIDEABLE_PAGES)}
     r = client.put(
         "/api/admin/pages",
-        json={"hidden": ["/xva", "/price", "/xva"]},
+        json={**known, "hidden": ["/xva", "/price", "/xva"]},
         headers=_bearer("boss"),
     )
     assert r.status_code == 200
@@ -95,7 +102,9 @@ def test_an_admin_hides_pages_and_every_visitor_sees_it(client, sink):
     assert events[0].payload == {"hidden": ["/price", "/xva"]}
     assert events[0].username == "boss"
 
-    client.put("/api/admin/pages", json={"hidden": []}, headers=_bearer("boss"))
+    client.put(
+        "/api/admin/pages", json={**known, "hidden": []}, headers=_bearer("boss")
+    )
     assert client.get("/api/site/pages").json() == {"hidden": []}
 
 

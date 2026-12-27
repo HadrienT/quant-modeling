@@ -23,6 +23,7 @@ import quantmodeling as qm
 from . import (
     credit,
     db,
+    market_snapshot,
     portfolio_valuation,
     rates,
     rates_derivatives,
@@ -42,6 +43,11 @@ _MIN_TENORS = 5
 RATING_SERIES = {
     r.label: r.series_id for r in credit.RATINGS if r.label in ("BBB", "BB")
 }
+
+
+_IMPLIED_VOL = f"implied_vol:{SHARE}"
+_REALISED_VOL = f"realised_vol:{SHARE}"
+_USD_RATE = "usd_1y_rate"
 
 
 class FrtbUnavailable(RuntimeError):
@@ -203,7 +209,8 @@ class Market:
                 p.normal_vol,
                 "vol",
                 "db:rates.dtcc_swaptions",
-                observed,
+                # The curve pins the window; the trades may stop before it.
+                max(t.report_date for t in trades),
                 [p.expiry, p.tenor, p.normal_vol],
             )
             self._kept["swaption"] = (p.expiry, float(p.tenor), p.normal_vol)
@@ -319,48 +326,98 @@ class Market:
         return self._kept["share"]
 
     def share_vol(self, expiry: float) -> float:
-        """At the money: the smile of the stored option chain or, without one,
-        the realised volatility, a proxy the page names (the Portfolio page's
-        rule, portfolio_models.py)."""
-        name = f"vol:{SHARE}"
-        if name not in self._kept:
-            spot, _ = self.share()
-            limit = self._limit(name)
-            snapshot = vol_smile.snapshot_for(SHARE, limit)
-            smile = (
-                vol_smile.smile_for(SHARE, snapshot, self._one_year_rate)
-                if snapshot
-                else None
-            )
-            if smile is not None:
-                vol, observed = smile.implied_vol(spot, expiry), snapshot
-                source, status = "db:options.chain_snapshot", MarketInputStatus.OBSERVED
-                label = f"{SHARE}, implied volatility, {expiry:g} y at the money"
+        """At the money: the smile of the stored option chain or, where there is
+        no recent chain, the realised volatility, a proxy the page names (the
+        Portfolio page's rule, portfolio_models.py). The two are different
+        inputs, so that a replay takes the one that was recorded."""
+        if "share_vol" not in self._kept:
+            if self.dates:
+                implied = _IMPLIED_VOL in self.dates
             else:
-                last = self._data.closes(SHARE).at(limit)
-                got = (
-                    self._data.realised_vol(SHARE, _day(last[0])) if last else None
-                )  # the window ends on a close, so that a replay reads the same
-                if got is None:
-                    raise FrtbUnavailable(
-                        f"No option chain and too short a price history for {SHARE}"
-                    )
-                observed, vol = _day(got[0]), float(got[1])
-                source, status = "db:prices.sp500_daily", MarketInputStatus.PROXIED
-                label = f"{SHARE}, realised volatility, 63 days"
-                self.warnings.append(
-                    f"No option chain of {SHARE} is stored: its volatility is the "
-                    "realised one over 63 business days."
-                )
-            self._record(name, label, vol, "vol", source, observed, vol, status)
-            self._kept[name] = vol
-        return self._kept[name]
+                implied = self._chain_date(self.as_of) is not None
+            self._kept["share_vol"] = (
+                self._implied_vol(expiry) if implied else self._realised_vol()
+            )
+        return self._kept["share_vol"]
 
-    def _one_year_rate(self, day: date) -> float:
-        got = self._data.zero_rate("USD", day, 1.0)
+    @staticmethod
+    def _chain_date(day: date) -> Optional[date]:
+        """The date of the option chain valid on `day`. Not
+        vol_smile.snapshot_for, which takes a database that does not answer for
+        a missing chain."""
+        found = db.options_snapshot_date_on_or_before(SHARE, day)
+        gap = market_snapshot.MAX_SNAPSHOT_GAP_DAYS
+        return found if found is not None and (day - found).days <= gap else None
+
+    def _implied_vol(self, expiry: float) -> float:
+        rate: List[Tuple[date, float]] = []
+
+        def one_year_rate(day: date) -> float:
+            got = self._data.zero_rate("USD", self.dates.get(_USD_RATE, day), 1.0)
+            if got is None:
+                raise FrtbUnavailable("No USD government curve in the store")
+            rate.append((_day(got[0]), float(got[1])))
+            return got[1]
+
+        limit = self._limit(_IMPLIED_VOL)
+        smile = vol_smile.smile_for(SHARE, limit, one_year_rate)
+        if smile is None:
+            # A chain is there: the realised volatility would hide a failure.
+            raise FrtbUnavailable(
+                f"The option chain of {SHARE} on or before {limit.isoformat()} gives "
+                "no volatility surface"
+            )
+        observed_rate, level = rate[-1]
+        self._record(
+            _USD_RATE,
+            "US Treasury curve, 1-year zero rate",
+            level,
+            "rate",
+            "db:macro.fred_series_latest",
+            observed_rate,
+            level,
+        )
+        spot, _ = self.share()
+        vol = smile.implied_vol(spot, expiry)
+        stored = market_snapshot.option_data() == "chain_iv"
+        self._record(
+            _IMPLIED_VOL,
+            f"{SHARE}, implied volatility, {expiry:g} y at the money",
+            vol,
+            "vol",
+            "db:options.chain_iv" if stored else "db:options.chain_snapshot",
+            # The chain that was calibrated, which may be older than the last
+            # one stored: its implied volatilities are computed after it lands.
+            smile.snapshot,
+            vol,
+        )
+        return vol
+
+    def _realised_vol(self) -> float:
+        last = self._data.closes(SHARE).at(self._limit(_REALISED_VOL))
+        # The window ends on a close, so that a replay reads the same.
+        got = self._data.realised_vol(SHARE, _day(last[0])) if last else None
         if got is None:
-            raise FrtbUnavailable("No USD government curve in the store")
-        return got[1]
+            raise FrtbUnavailable(
+                f"No option chain and too short a price history for {SHARE}"
+            )
+        observed, vol = _day(got[0]), float(got[1])
+        self.warnings.append(
+            f"No option chain of {SHARE} is stored within "
+            f"{market_snapshot.MAX_SNAPSHOT_GAP_DAYS} days: its volatility is the "
+            "realised one over 63 business days."
+        )
+        self._record(
+            _REALISED_VOL,
+            f"{SHARE}, realised volatility, 63 days",
+            vol,
+            "vol",
+            "db:prices.sp500_daily",
+            observed,
+            vol,
+            MarketInputStatus.PROXIED,
+        )
+        return vol
 
 
 def _day(d: Any) -> date:

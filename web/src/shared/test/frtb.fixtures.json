@@ -78,7 +78,7 @@
 			{
 				"rules": "BASEL",
 				"label": "Basel",
-				"text": "Basel framework, MAR21 to MAR23",
+				"text": "Basel framework, MAR21 to MAR23, which each jurisdiction transposes",
 				"applies_from": null,
 				"applies_to": null,
 				"sensitivities": 9494954.611993594,
@@ -146,7 +146,7 @@
 			{
 				"rules": "EU",
 				"label": "EU",
-				"text": "Regulation (EU) No 575/2013, Art. 325c to 325ay",
+				"text": "Regulation (EU) No 575/2013, Art. 325c to 325ay, without the relief",
 				"applies_from": null,
 				"applies_to": null,
 				"sensitivities": 9494776.502317676,
@@ -466,6 +466,14 @@
 				"status": "observed"
 			},
 			{
+				"label": "US Treasury curve, 1-year zero rate",
+				"value": 0.03500000000000002,
+				"unit": "rate",
+				"source": "db:macro.fred_series_latest",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
 				"label": "MSFT, implied volatility, 1 y at the money",
 				"value": 0.26,
 				"unit": "vol",
@@ -504,7 +512,7 @@
 				"paragraphs": [
 					"Each trade is valued and differentiated by the library in every quote it reads. The derivatives are assigned to the tenors and buckets of the text, weighted, and aggregated with its correlations: delta, vega, and curvature for the options, the loss under a large shock beyond what the delta says.",
 					"The aggregation is done three times, with low, medium and high correlations, and the largest total is kept. The charges by risk class are those of that scenario.",
-					"The EU relief multiplies the result by 0.9 from 2027 to 2029."
+					"The EU relief multiplies the result by 0.9 from 2027 to 2029. Its options on the maturities of the default risk charge are not taken."
 				]
 			},
 			{
@@ -536,7 +544,7 @@
 				]
 			}
 		],
-		"compute_ms": 73.57071199999154
+		"compute_ms": 47.7062699999351
 	},
 	"rates": {
 		"portfolio": "rates",
@@ -563,7 +571,7 @@
 			{
 				"rules": "BASEL",
 				"label": "Basel",
-				"text": "Basel framework, MAR21 to MAR23",
+				"text": "Basel framework, MAR21 to MAR23, which each jurisdiction transposes",
 				"applies_from": null,
 				"applies_to": null,
 				"sensitivities": 730692.4275339628,
@@ -623,7 +631,7 @@
 			{
 				"rules": "EU",
 				"label": "EU",
-				"text": "Regulation (EU) No 575/2013, Art. 325c to 325ay",
+				"text": "Regulation (EU) No 575/2013, Art. 325c to 325ay, without the relief",
 				"applies_from": null,
 				"applies_to": null,
 				"sensitivities": 730671.2540249887,
@@ -893,7 +901,7 @@
 				"paragraphs": [
 					"Each trade is valued and differentiated by the library in every quote it reads. The derivatives are assigned to the tenors and buckets of the text, weighted, and aggregated with its correlations: delta, vega, and curvature for the options, the loss under a large shock beyond what the delta says.",
 					"The aggregation is done three times, with low, medium and high correlations, and the largest total is kept. The charges by risk class are those of that scenario.",
-					"The EU relief multiplies the result by 0.9 from 2027 to 2029."
+					"The EU relief multiplies the result by 0.9 from 2027 to 2029. Its options on the maturities of the default risk charge are not taken."
 				]
 			},
 			{
@@ -925,6 +933,6 @@
 				]
 			}
 		],
-		"compute_ms": 3.016096000010293
+		"compute_ms": 1.613614999996571
 	}
 }

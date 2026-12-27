@@ -30,7 +30,8 @@ METHODOLOGY = [
         "The aggregation is done three times, with low, medium and high "
         "correlations, and the largest total is kept. The charges by risk class are "
         "those of that scenario.",
-        "The EU relief multiplies the result by 0.9 from 2027 to 2029.",
+        "The EU relief multiplies the result by 0.9 from 2027 to 2029. Its options "
+        "on the maturities of the default risk charge are not taken.",
     ),
     _section(
         "Default risk charge",

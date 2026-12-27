@@ -56,15 +56,22 @@ class _Stored(SitePages):
 
 class SitePagesUpdate(BaseModel):
     hidden: list[str]
+    #: The pages the caller's panel lists. A panel opened before a page was
+    #: delivered sends a list without it, which must not show it.
+    known: list[str] | None = None
 
 
 class UnknownPage(ValueError):
     pass
 
 
-def load() -> SitePages:
+def _load() -> _Stored:
     raw = get_storage().read_json(_KEY)
-    stored = _Stored() if raw is None else _Stored.model_validate(raw)
+    return _Stored() if raw is None else _Stored.model_validate(raw)
+
+
+def load() -> SitePages:
+    stored = _load()
     hidden = set(stored.hidden) | (set(HIDDEN_AT_FIRST) - set(stored.decided))
     return SitePages(
         # A page removed from the site since it was hidden must not linger.
@@ -74,16 +81,20 @@ def load() -> SitePages:
     )
 
 
-def save(hidden: list[str], *, by: str) -> SitePages:
+def save(hidden: list[str], *, by: str, known: list[str] | None = None) -> SitePages:
+    """Replaces the hidden pages. A page of `HIDDEN_AT_FIRST` is shown only by
+    a caller that knows it."""
     unknown = sorted(set(hidden) - set(HIDEABLE_PAGES))
     if unknown:
         raise UnknownPage(f"cannot hide unknown page(s): {', '.join(unknown)}")
+    before = _load()
+    decided = set(before.decided) | set(known or ()) | set(hidden)
     pages = _Stored(
         # Navigation order, without duplicates.
         hidden=[p for p in HIDEABLE_PAGES if p in set(hidden)],
         updated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         updated_by=by,
-        decided=list(HIDDEN_AT_FIRST),
+        decided=[p for p in HIDDEN_AT_FIRST if p in decided],
     )
     get_storage().write_json(_KEY, pages.model_dump())
-    return SitePages(**pages.model_dump(exclude={"decided"}))
+    return load()

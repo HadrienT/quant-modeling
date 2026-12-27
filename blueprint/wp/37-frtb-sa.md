@@ -731,16 +731,18 @@ This proves that the figures are those of the texts, not that the readings are t
 1. **US dollars are the reporting currency under every text**, so that the figures can be compared. A European bank reports in euros and would also carry currency risk on the dollar trades.
 2. **The issuers are not companies.** "An industrial company rated BBB" has, at every maturity, the spread of the ICE BofA index of its rating, and a recovery of 40 %: the store has no curve per issuer.
 3. **Microsoft is rated AAA**, S&P's and Moody's rating read in the press on 27 December 2026. A constant of `frtb_book.py`, to be revised there.
-4. **Without an option chain**, the realised volatility stands for the implied one; it is a warning, and the input is marked as a proxy.
-5. **Age of the data**: an input older than 7 days is a warning, older than 10 days a refusal. No fallback to another source.
-6. **The EU relief is computed whatever the day**, and the page says when it applies.
+4. **Without an option chain within four days**, the realised volatility stands for the implied one; it is a warning, and the input is marked as a proxy. A chain that is there but cannot be read or calibrated is an error, not a reason to take the proxy.
+5. **Age of the data**: an input older than 7 days is a warning, older than 10 days a refusal. No fallback to another source, and a stored value the library refuses is an error too.
+6. **The EU relief is computed whatever the day**, and the page says when it applies. Its options on the maturities of the default risk charge (Art. 495q) are not taken.
 
 ### The event and its replay
 
 The event holds the request with its day, the date and the hash of each input, and the charges under each text; no market value, no trade. The replay reads each input **at its recorded date**, so new days in the store change nothing, and says what differs: a revised input (`drifted_inputs`), another build (`drifted_code`), or a different result (`not_reproduced`).
 
+The volatility of the share has three things to pin: the chain that was **calibrated**, which may be older than the last one stored; the Treasury rate its surface was built on, an input of its own; and whether it was the implied or the realised one, which are two inputs under two names. An independent review found that a first version pinned none of the three and could report a revision that had not happened.
+
 Its topic, `qm.audit.frtb.v1`, belongs to quant-platform's contract: HadrienT/quant-platform#36, **to be deployed there first**. Until then the events wait in the spool.
 
 ### Hidden from visitors
 
-`site_pages.py` hides `/frtb` as long as no administrator has saved the list of pages, or a list saved before the page existed says nothing of it. The admin panel shows it. The accounts of `QM_ADMIN_USERS` always see it.
+`site_pages.py` hides `/frtb` as long as no administrator has saved the list of pages, or a list saved before the page existed says nothing of it. The panel sends the pages it lists, so that one opened before a page was delivered cannot show it by omission. The admin panel shows it. The accounts of `QM_ADMIN_USERS` always see it.

@@ -94,7 +94,9 @@ async def put_pages(
 ) -> site_pages.SitePages:
     """Replaces the list of pages hidden from visitors."""
     try:
-        pages = await run_in_threadpool(site_pages.save, body.hidden, by=admin)
+        pages = await run_in_threadpool(
+            site_pages.save, body.hidden, by=admin, known=body.known
+        )
     except site_pages.UnknownPage as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     emit("admin.site_pages", SitePagesPayload(hidden=pages.hidden))

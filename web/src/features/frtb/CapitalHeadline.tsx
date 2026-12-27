@@ -34,7 +34,7 @@ export function CapitalHeadline({
 					<Charge name="Residual risk add-on" value={c.residual_risk} />
 				</dl>
 				<p className="text-xs leading-relaxed text-ink-muted">
-					{c.text}. {inForce(c)}.
+					{c.text}.{inForce(c)}
 				</p>
 			</div>
 		</Card>

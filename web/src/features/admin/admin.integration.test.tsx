@@ -49,6 +49,7 @@ function signInAs(isAdmin: boolean) {
 
 describe("admin panel", () => {
 	let saved: string[] | null = null;
+	let known: string[] = [];
 	beforeEach(() => {
 		saved = null;
 		server.use(
@@ -63,7 +64,12 @@ describe("admin panel", () => {
 				}),
 			),
 			http.put("*/api/admin/pages", async ({ request }) => {
-				saved = ((await request.json()) as { hidden: string[] }).hidden;
+				const body = (await request.json()) as {
+					hidden: string[];
+					known: string[];
+				};
+				saved = body.hidden;
+				known = body.known;
 				return HttpResponse.json({
 					hidden: saved,
 					updated_at: "2026-11-04T09:00:00+00:00",
@@ -95,6 +101,7 @@ describe("admin panel", () => {
 
 		await user.click(xva);
 		await waitFor(() => expect(saved).toEqual(["/backtest", "/xva"]));
+		expect(known).toContain("/frtb");
 		await waitFor(() => expect(xva).toHaveAttribute("aria-checked", "false"));
 	});
 });

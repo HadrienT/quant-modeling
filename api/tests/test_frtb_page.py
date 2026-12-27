@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import os
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
@@ -52,6 +53,12 @@ class Store:
         self.dividends = [(DAY, 0.0075)]
         self.eurusd = [(DAY, 1.17)]
         self.smile: float | None = 0.26
+        #: The chains stored, and those whose implied volatilities are computed.
+        self.chains = [DAY]
+        self.calibrated = [DAY]
+        self.usd_rates = [(DAY, 0.035)]
+        self.swaptions = [DAY]
+        self.chains_down = False
         self.down = False
 
     def next_day(self) -> date:
@@ -63,6 +70,10 @@ class Store:
         self.closes.append((day, 470.0))
         self.dividends.append((day, 0.0080))
         self.eurusd.append((day, 1.15))
+        self.chains.append(day)
+        self.calibrated.append(day)
+        self.usd_rates.append((day, 0.037))
+        self.swaptions.append(day)
         return day
 
 
@@ -89,7 +100,13 @@ def store(monkeypatch):
         return swaption_market.VolGrid(points, {}, 27)
 
     monkeypatch.setattr(db, "dtcc_swap_curves", swap_curves)
-    monkeypatch.setattr(db, "dtcc_swaption_trades", lambda product, since: [])
+    monkeypatch.setattr(
+        db,
+        "dtcc_swaption_trades",
+        lambda product, since: [
+            SimpleNamespace(report_date=d) for d in s.swaptions if d >= since
+        ],
+    )
     monkeypatch.setattr(swaption_market, "atm_normal_vols", vols)
     by_series = {frtb_market.RATING_SERIES[r]: r for r in SPREADS}
     monkeypatch.setattr(
@@ -115,23 +132,31 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "ecb_fx_history", ecb)
 
     def curve(self, ccy):
-        level = 0.02 if ccy == "EUR" else 0.035
         times = [0.25, 1.0, 10.0]
-        dfs = [math.exp(-level * t) for t in times]
-        return portfolio_valuation._OnOrBefore([(DAY, (times, dfs))])
+        levels = [(DAY, 0.02)] if ccy == "EUR" else s.usd_rates
+        return portfolio_valuation._OnOrBefore(
+            [(d, (times, [math.exp(-r * t) for t in times])) for d, r in levels]
+        )
 
     monkeypatch.setattr(portfolio_valuation.MarketData, "curve", curve)
-    monkeypatch.setattr(
-        vol_smile,
-        "snapshot_for",
-        lambda t, d: DAY if s.smile is not None and d >= DAY else None,
-    )
 
-    class Flat:
-        def implied_vol(self, strike, expiry):
-            return s.smile
+    def chain_on(ticker, day):
+        if s.chains_down:
+            raise db.StoreUnavailable("no database")
+        return max((d for d in s.chains if d <= day), default=None)
 
-    monkeypatch.setattr(vol_smile, "smile_for", lambda t, d, rate: Flat())
+    def smile_for(ticker, day, rate_at):
+        """As vol_smile.smile_for: the last chain calibrated up to the last
+        stored one, on the rate of that one."""
+        if s.smile is None:
+            return None
+        rate = rate_at(vol_smile.snapshot_for(ticker, day))
+        used = max(d for d in s.calibrated if d <= day)
+        level = s.smile + 0.01 * (used - DAY).days + 0.1 * (rate - 0.035)
+        return SimpleNamespace(snapshot=used, implied_vol=lambda k, t: level)
+
+    monkeypatch.setattr(db, "options_snapshot_date_on_or_before", chain_on)
+    monkeypatch.setattr(vol_smile, "smile_for", smile_for)
     return s
 
 
@@ -263,8 +288,8 @@ def test_the_cds_have_the_standard_maturity(day, maturity):
 
 def test_a_portfolio_reads_only_what_it_needs(client):
     labels = [m["label"] for m in run(client, portfolio="equity")["market"]]
-    assert len(labels) == 4 and not any("index" in x or "EUR" in x for x in labels)
-    assert len(run(client)["market"]) == 9
+    assert len(labels) == 5 and not any("index" in x or "EUR" in x for x in labels)
+    assert len(run(client)["market"]) == 10
 
 
 # ── What is missing or old ───────────────────────────────────────────────────
@@ -299,7 +324,7 @@ def test_data_too_old_is_refused(store):
 
 
 def test_without_an_option_chain_the_volatility_is_a_proxy_and_said(client, store):
-    store.smile = None
+    store.chains = []
     body = run(client, portfolio="equity")
     [vol] = [m for m in body["market"] if m["unit"] == "vol"]
     assert vol["status"] == "proxied" and "realised" in vol["label"]
@@ -317,6 +342,42 @@ def test_the_portfolios_are_listed(client):
     assert [p["id"] for p in listed] == ["desk", "rates", "credit", "equity"]
 
 
+@pytest.mark.parametrize("field, bad", [("smile", 0.0), ("spread", 0.0), ("swap", 9.0)])
+def test_a_stored_value_the_library_refuses_is_an_error(client, store, field, bad):
+    if field == "smile":
+        store.smile = bad
+    elif field == "spread":
+        store.spreads["BB"] = [(DAY, bad)]
+    else:
+        store.swaps[DAY][10] = -bad
+    r = client.post("/api/frtb/capital", json={"as_of": DAY.isoformat()})
+    assert r.status_code == 503 and "gives no capital" in r.text
+
+
+def test_a_day_before_any_data_is_an_error(client):
+    for day, status in (("0001-01-01", 422), ("2000-01-01", 503)):
+        r = client.post("/api/frtb/capital", json={"as_of": day})
+        assert r.status_code == status, r.text
+
+
+def test_a_failure_is_not_taken_for_a_missing_chain(client, store):
+    """The realised volatility stands for a chain that does not exist, never
+    for one that could not be read or calibrated."""
+    body = {"portfolio": "equity", "as_of": DAY.isoformat()}
+    store.chains_down = True
+    assert client.post("/api/frtb/capital", json=body).status_code == 503
+    store.chains_down, store.smile = False, None
+    r = client.post("/api/frtb/capital", json=body)
+    assert r.status_code == 503 and "no volatility surface" in r.text
+
+
+def test_old_swaptions_are_said_when_the_curve_is_recent(store):
+    store.swaptions = [DAY - timedelta(days=rates.STALE_AFTER_DAYS + 1)]
+    body, _ = frtb_capital.compute(FrtbRequest(portfolio="rates", as_of=DAY))
+    assert [m.status for m in body.market] == ["observed", "stale"]
+    assert len(body.warnings) == 1
+
+
 # ── The audit record and its replay ──────────────────────────────────────────
 
 
@@ -329,22 +390,30 @@ def test_a_run_leaves_a_record_with_its_day_and_no_market_value(client, sink):
         c["total"] for c in body["capital"]
     ]
     inputs = event.payload["market_inputs"]
-    assert len(inputs) == 9
+    assert len(inputs) == 10
     for i in inputs:
         assert set(i) == {"name", "source", "as_of", "status", "value_hash"}
         assert i["value_hash"].startswith("sha256:")
 
 
-def test_the_day_is_recorded_when_none_was_asked(store):
-    response, inputs = frtb_capital.compute(FrtbRequest(portfolio="rates", as_of=DAY))
-    assert frtb_record.payload(response, inputs).request["as_of"] == "2026-12-24"
+def test_the_day_is_recorded_when_none_was_asked(client, store, sink, monkeypatch):
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return date(2026, 12, 26)
+
+    monkeypatch.setattr(frtb_capital, "date", Today)
+    r = client.post("/api/frtb/capital", json={"portfolio": "rates"})
+    assert r.status_code == 200 and r.json()["as_of"] == "2026-12-26"
+    [event] = [e for e in sink.events if e.type == "frtb.capital"]
+    assert event.payload["request"]["as_of"] == "2026-12-26"
 
 
-@pytest.mark.parametrize("smile", [0.26, None])
-def test_a_recorded_capital_is_reproduced_after_new_data(client, store, sink, smile):
+@pytest.mark.parametrize("chains", [[DAY], []])
+def test_a_recorded_capital_is_reproduced_after_new_data(client, store, sink, chains):
     """The replay reads the recorded dates, not the last ones: a run of the
     next day gives another figure, the replay the same to the last bit."""
-    store.smile = smile
+    store.chains = list(chains)
     # A run on the 25th, before that day's data arrives.
     event = recorded(client, sink, as_of="2026-12-25")
     day = store.next_day()
@@ -355,6 +424,46 @@ def test_a_recorded_capital_is_reproduced_after_new_data(client, store, sink, sm
     assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
     assert result.replayed == result.recorded and result.differences == []
     assert result.drifted_inputs == [] and result.as_of == day
+
+
+def test_the_replay_takes_the_chain_that_was_calibrated(client, store, sink):
+    """The chain of the 25th is stored, its volatilities are not computed yet:
+    the run is on the 24th's, says so, and is replayed on it."""
+    day = store.next_day()
+    store.calibrated = [DAY]
+    event = recorded(client, sink, portfolio="equity", as_of=day.isoformat())
+    dates = {i["name"]: i["as_of"] for i in event["payload"]["market_inputs"]}
+    assert dates["implied_vol:MSFT"] == "2026-12-24"
+    assert dates["usd_1y_rate"] == "2026-12-25"
+    store.calibrated = [DAY, day]
+    result = frtb_record.replay(event)
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+
+
+def test_a_proxy_is_replayed_as_a_proxy(client, store, sink):
+    """No chain within four days of the run, but one within four days of the
+    last close: the replay does not take it."""
+    store.chains = [DAY - timedelta(days=2)]
+    store.calibrated = store.chains
+    asked = DAY + timedelta(days=3)
+    event = recorded(client, sink, portfolio="equity", as_of=asked.isoformat())
+    names = {i["name"] for i in event["payload"]["market_inputs"]}
+    assert "realised_vol:MSFT" in names and "implied_vol:MSFT" not in names
+    result = frtb_record.replay(event)
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+
+
+def test_the_rate_of_the_smile_is_an_input(client, store, sink):
+    """The curve of a chain's day may be stored after the run."""
+    day = store.next_day()
+    store.usd_rates = [(DAY, 0.035)]
+    event = recorded(client, sink, portfolio="equity", as_of=day.isoformat())
+    store.usd_rates.append((day, 0.05))
+    result = frtb_record.replay(event)
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+    store.usd_rates[0] = (DAY, 0.04)
+    names = [d.name for d in frtb_record.replay(event).drifted_inputs]
+    assert "usd_1y_rate" in names
 
 
 def test_the_replay_names_a_revised_input(client, store, sink):

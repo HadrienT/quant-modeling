@@ -21,6 +21,7 @@ class FrtbRequest(BaseModel):
     portfolio: FrtbPortfolioId = "desk"
     as_of: Optional[date] = Field(
         None,
+        ge=date(2000, 1, 1),
         description="The day the trades are dealt and valued on, on the last data "
         "stored up to it; today when absent.",
     )

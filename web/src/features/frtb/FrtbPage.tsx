@@ -1,7 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
-	type FrtbPortfolioId,
-	type FrtbPortfolios,
 	type FrtbResponse,
 	type FrtbRulesId,
 	useFrtbCapital,
@@ -32,6 +30,10 @@ export default function FrtbPage() {
 	const portfolio = search.portfolio ?? "desk";
 	const options = useFrtbPortfolios();
 	const result = useFrtbCapital({ portfolio });
+	const rules = search.rules ?? "BASEL";
+	const lesson = options.data?.portfolios.find(
+		(p) => p.id === portfolio,
+	)?.lesson;
 
 	return (
 		<div className="mx-auto flex w-full max-w-page flex-col gap-4">
@@ -44,85 +46,75 @@ export default function FrtbPage() {
 					the standardised approach of five texts.
 				</p>
 			</div>
+			<Card className="flex flex-col gap-3">
+				<div className="flex flex-wrap gap-x-6 gap-y-3">
+					{options.data && (
+						<div className="flex max-w-full flex-col gap-1.5">
+							<LabelText>Portfolio</LabelText>
+							<Segmented
+								label="Portfolio"
+								options={options.data.portfolios.map((p) => ({
+									value: p.id,
+									label: p.label,
+								}))}
+								value={portfolio}
+								onChange={(p) =>
+									navigate({ search: (prev) => ({ ...prev, portfolio: p }) })
+								}
+							/>
+						</div>
+					)}
+					{result.data && (
+						<div className="flex max-w-full flex-col gap-1.5">
+							<LabelText>Rule set</LabelText>
+							<Segmented
+								label="Rule set"
+								options={result.data.capital.map((c) => ({
+									value: c.rules,
+									label: c.label,
+									title: c.text,
+								}))}
+								value={rules}
+								onChange={(r) =>
+									navigate({ search: (prev) => ({ ...prev, rules: r }) })
+								}
+							/>
+						</div>
+					)}
+				</div>
+				{options.error && (
+					<ErrorState error={options.error} onRetry={() => options.refetch()} />
+				)}
+				{lesson && (
+					<p className="max-w-prose text-sm leading-relaxed text-ink-secondary">
+						{lesson}
+					</p>
+				)}
+			</Card>
 			{result.error ? (
 				<ErrorState error={result.error} onRetry={() => result.refetch()} />
-			) : result.data ? (
-				<FrtbResult
-					data={result.data}
-					options={options.data}
-					portfolio={portfolio}
-					rules={search.rules ?? "BASEL"}
-					onPortfolio={(p) =>
-						navigate({ search: (prev) => ({ ...prev, portfolio: p }) })
-					}
-					onRules={(rules) =>
-						navigate({ search: (prev) => ({ ...prev, rules }) })
-					}
-				/>
+			) : result.data?.portfolio === portfolio ? (
+				<FrtbResult data={result.data} rules={rules} />
 			) : (
+				// The last portfolio's figures, kept for the rule sets only, must
+				// not be read under this one's name.
 				<ChartSkeleton />
 			)}
 		</div>
 	);
 }
 
-export function FrtbResult({
+function FrtbResult({
 	data,
-	options,
-	portfolio,
 	rules,
-	onPortfolio,
-	onRules,
 }: {
 	data: FrtbResponse;
-	options: FrtbPortfolios | undefined;
-	portfolio: FrtbPortfolioId;
 	rules: FrtbRulesId;
-	onPortfolio: (p: FrtbPortfolioId) => void;
-	onRules: (r: FrtbRulesId) => void;
 }) {
-	const capital =
-		data.capital.find((c) => c.rules === rules) ?? data.capital[0];
-	const shown = options?.portfolios.find((p) => p.id === portfolio);
+	const capital = data.capital.find((c) => c.rules === rules);
 	if (!capital) return null;
 	return (
 		<>
-			<Card className="flex flex-col gap-3">
-				<div className="flex flex-wrap gap-x-6 gap-y-3">
-					{options && (
-						<div className="flex max-w-full flex-col gap-1.5">
-							<LabelText>Portfolio</LabelText>
-							<Segmented
-								label="Portfolio"
-								options={options.portfolios.map((p) => ({
-									value: p.id,
-									label: p.label,
-								}))}
-								value={portfolio}
-								onChange={onPortfolio}
-							/>
-						</div>
-					)}
-					<div className="flex max-w-full flex-col gap-1.5">
-						<LabelText>Rule set</LabelText>
-						<Segmented
-							label="Rule set"
-							options={data.capital.map((c) => ({
-								value: c.rules,
-								label: c.label,
-								title: c.text,
-							}))}
-							value={capital.rules}
-							onChange={onRules}
-						/>
-					</div>
-				</div>
-				{shown && (
-					<p className="max-w-prose text-sm leading-relaxed text-ink-secondary">
-						{shown.lesson}
-					</p>
-				)}
-			</Card>
 			<WarningList warnings={data.warnings} />
 			<div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
 				<CapitalHeadline capital={capital} data={data} />

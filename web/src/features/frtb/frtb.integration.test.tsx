@@ -6,7 +6,7 @@ import {
 	createRouter,
 } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -119,5 +119,37 @@ describe("the FRTB page", () => {
 		openAt("/frtb");
 		expect(await screen.findByRole("alert")).toBeInTheDocument();
 		expect(screen.queryByRole("table")).toBeNull();
+		// The others may work: the choice of portfolio stays.
+		expect(screen.getByRole("group", { name: "Portfolio" })).toBeVisible();
+	});
+
+	it("never shows a portfolio's figures under another's name", async () => {
+		const user = userEvent.setup();
+		let answer = () => {};
+		const pending = new Promise<void>((resolve) => (answer = resolve));
+		server.use(
+			http.post("*/api/frtb/capital", async ({ request }) => {
+				const body = (await request.json()) as { portfolio: string };
+				if (body.portfolio === "desk") return HttpResponse.json(desk);
+				await pending;
+				return HttpResponse.json(fixtures.rates);
+			}),
+		);
+		openAt("/frtb");
+		await screen.findByText("MSFT shares, bought");
+		await user.click(screen.getByRole("button", { name: "Rates" }));
+		await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
+		answer();
+		expect(await screen.findByText("No issuer")).toBeInTheDocument();
+	});
+
+	it("says it when the portfolios cannot be listed", async () => {
+		server.use(
+			http.get("*/api/frtb/portfolios", () =>
+				HttpResponse.json({ detail: "down" }, { status: 422 }),
+			),
+		);
+		openAt("/frtb");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
 	});
 });

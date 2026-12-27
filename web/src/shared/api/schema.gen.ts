@@ -8008,6 +8008,8 @@ export interface components {
         SitePagesUpdate: {
             /** Hidden */
             hidden: string[];
+            /** Known */
+            known?: string[] | null;
         };
         /** SmileOut */
         SmileOut: {

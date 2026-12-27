@@ -21,9 +21,11 @@ export const RISK_CLASS: Record<string, string> = {
 	FX: "Foreign exchange",
 };
 
-/** When the text applies: what a reader must know before comparing two. */
+/** When the text applies, or nothing where it states no date of its own. */
 export function inForce(c: FrtbCapital): string {
-	if (!c.applies_from) return "No date of its own";
+	if (!c.applies_from) return "";
 	const from = `From ${formatDate(c.applies_from)}`;
-	return c.applies_to ? `${from} to ${formatDate(c.applies_to)}` : from;
+	return c.applies_to
+		? ` ${from} to ${formatDate(c.applies_to)}.`
+		: ` ${from}.`;
 }

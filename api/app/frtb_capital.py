@@ -9,6 +9,7 @@ bucket and with which rating a trade goes, and adds the three charges up.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from datetime import date
@@ -18,6 +19,7 @@ import quantmodeling as qm
 
 from . import frtb_book, frtb_market
 from .frtb_book import Deal
+from .frtb_market import FrtbUnavailable
 from .frtb_schemas import (
     FrtbCapital,
     FrtbClassCharge,
@@ -29,6 +31,8 @@ from .frtb_schemas import (
     FrtbTrade,
 )
 from .frtb_text import METHODOLOGY
+
+logger = logging.getLogger("quantmodeling.api")
 
 CURRENCY = "USD"
 
@@ -53,9 +57,17 @@ _STEPS = {"AAA": "CQS1", "BBB": "CQS3", "BB": "CQS4"}
 _GRADES = {"AAA": "INVESTMENT_GRADE", "BBB": "INVESTMENT_GRADE", "BB": "SPECULATIVE"}
 
 RULES: Dict[str, RuleSet] = {
-    "BASEL": RuleSet("Basel", "Basel framework, MAR21 to MAR23", ("4", "12"), _AGENCY),
+    "BASEL": RuleSet(
+        "Basel",
+        "Basel framework, MAR21 to MAR23, which each jurisdiction transposes",
+        ("4", "12"),
+        _AGENCY,
+    ),
     "EU": RuleSet(
-        "EU", "Regulation (EU) No 575/2013, Art. 325c to 325ay", ("5", "14"), _STEPS
+        "EU",
+        "Regulation (EU) No 575/2013, Art. 325c to 325ay, without the relief",
+        ("5", "14"),
+        _STEPS,
     ),
     "EU_RELIEF": RuleSet(
         "EU, relief",
@@ -173,6 +185,12 @@ def _capital(
     return capital, list(positions["values"])
 
 
+def _unusable(exc: Exception) -> FrtbUnavailable:
+    """The request holds no figure: what the library refuses is a stored one."""
+    logger.warning("no market risk capital from the stored data: %s", exc)
+    return FrtbUnavailable(f"The stored market data gives no capital: {exc}")
+
+
 def compute(
     req: FrtbRequest, dates: Mapping[str, date] | None = None
 ) -> Tuple[FrtbResponse, List[frtb_market.Input]]:
@@ -180,9 +198,12 @@ def compute(
     input may come from, for a replay."""
     started = time.perf_counter()
     market = frtb_market.Market(req.as_of or date.today(), dates or {})
-    book = frtb_book.deals(req.portfolio, market)
-    argument = frtb_book.market_argument(book, market)
-    results = [_capital(name, book, argument) for name in RULES]
+    try:
+        book = frtb_book.deals(req.portfolio, market)
+        argument = frtb_book.market_argument(book, market)
+        results = [_capital(name, book, argument) for name in RULES]
+    except (qm.InvalidInput, ArithmeticError) as exc:
+        raise _unusable(exc) from exc
     values = results[0][1]
     inputs = list(market.inputs.values())
     response = FrtbResponse(
