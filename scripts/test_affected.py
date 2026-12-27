@@ -483,17 +483,25 @@ def trim(lines: list[str]) -> list[str]:
 
 
 # ctest --output-on-failure prints each failed test's output right under its
-# result line, up to the next line ctest prints itself.
+# result line, up to the next line ctest prints itself. A parametrized test's
+# name can hold spaces, even dots ('Suite.Test/"a ... b"'), so it ends at the
+# last run of dots, which ctest makes at least three long.
 CTEST_RESULT_RE = re.compile(
-    r"^\s*\d+/\d+ Test\s+#\d+: (\S+) \.*\s*(?:\*\*\*)?(.*?)\s+[\d.]+ sec\s*$"
+    r"^\s*\d+/\d+ Test\s+#\d+: (.+) \.{3,}\s*(?:\*\*\*)?(.*?)\s+[\d.]+ sec\s*$"
 )
 CTEST_OWN_RE = re.compile(
     r"^\s*Start\s+\d+: |^\s*\d+/\d+ Test\s+#|^\d+% tests passed|^Total Test time|"
     r"^The following tests|^Label Time Summary|^No tests were found|"
     r"^Errors while running CTest"
 )
-CTEST_LISTED_RE = re.compile(r"^\s*\d+ - (\S+) \((.+)\)\s*$")
+CTEST_LISTED_RE = re.compile(r"^\s*\d+ - (.+) \((.+?)\)\s*$")
 CTEST_TOTAL_RE = re.compile(r"^\d+% tests passed(?:, \d+ tests? failed)? out of (\d+)")
+
+
+def ctest_name(name: str) -> str:
+    # CMake 3.31 with gtest 1.18 leaves the comment of --gtest_list_tests in the
+    # name: "Suite.Test/Case  # GetParam() = 72-byte object <E0-78 ...>" (#834).
+    return name.split("  # GetParam() = ", 1)[0]
 
 
 def ctest_passed(status: str) -> bool:
@@ -520,7 +528,7 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
     no_tests = False
     for line in lines:
         if m := CTEST_RESULT_RE.match(line):
-            name, st = m.group(1), m.group(2)
+            name, st = ctest_name(m.group(1)), m.group(2)
             status[name] = st
             current = None if ctest_passed(st) or ctest_skipped(st) else name
             if current:
@@ -538,7 +546,7 @@ def parse_ctest(lines: list[str], rc: int) -> Outcome:
             output[current].append(line)
         elif in_list:
             if m := CTEST_LISTED_RE.match(line):
-                listed.append((m.group(1), m.group(2)))
+                listed.append((ctest_name(m.group(1)), m.group(2)))
             else:
                 in_list = False
     failed = list(listed)

@@ -1,3 +1,7 @@
+# The production pins, as a constraint (#841): the tests run on the versions
+# production installs. After a change of requirements.txt, compile this file
+# again; scripts/tests/test_requirements.py fails until it is done.
+-c requirements.txt
 -r requirements.in
 pip-tools
 # Same version as the black hook in .pre-commit-config.yaml (#680): two
