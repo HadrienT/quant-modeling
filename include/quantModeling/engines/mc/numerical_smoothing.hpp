@@ -75,16 +75,17 @@ namespace quantModeling
 
     /// The monitors of an event read off its spot: a knock-out 0 at or past
     /// its level and 1 otherwise, a lastStep*() the payoff itself.
-    inline void fill_hard_monitors(const SampleDef &def, Sample<Real> &smp)
+    template <class T>
+    void fill_hard_monitors(const SampleDef &def, Sample<T> &smp)
     {
-        smp.monitored.assign(def.monitors.size(), 1.0);
+        smp.monitored.assign(def.monitors.size(), T(1.0));
         if (def.monitors.empty())
             return;
-        const double S = smp.spots[0];
-        mc::fill_last_step(def, smp, S, 0.0);
+        const T S = smp.spots[0];
+        mc::fill_last_step(def, smp, S, T(0.0));
         for (std::size_t m = 0; m < def.monitors.size(); ++m)
             if (def.monitors[m].kind == StepQuantity::KnockOut)
-                smp.monitored[m] = (def.monitors[m].above ? S >= def.monitors[m].level : S <= def.monitors[m].level) ? 0.0 : 1.0;
+                smp.monitored[m] = (def.monitors[m].above ? S >= def.monitors[m].level : S <= def.monitors[m].level) ? T(0.0) : T(1.0);
     }
 
     /// What the smoothed samples of one path grid cost.

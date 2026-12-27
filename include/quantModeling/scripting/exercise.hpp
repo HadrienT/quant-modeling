@@ -79,6 +79,91 @@ namespace quantModeling::scripting
                                                const double *targets, int degree);
 
     /**
+     * @brief fit_exercise_regression() by blocks of rows, for the exercise
+     *        rule's pilot (issue #782): the regression of 25,000 to 100,000
+     *        rows at each of 250 dates is most of the fit's time.
+     *
+     * A TSQR (Demmel, Grigori, Hoemmen & Langou 2012, "Communication-optimal
+     * parallel and sequential QR and LU factorizations", SIAM J. Sci. Comput.
+     * 34(1)): each block of rows [Phi | y] is reduced to its triangle by
+     * Householder reflections, kLeafRows rows at a time so that they stay in
+     * the L1 cache, then the blocks' triangles are reduced to one, in block
+     * order. That triangle has Phi's R up to an orthogonal factor, hence its
+     * column norms and its singular values: the column-pivoted QR of
+     * fit_exercise_regression() runs on it, with the same rank threshold.
+     * Never the normal equations, which would square the condition number.
+     *
+     * The caller cuts the rows into blocks; the coefficients depend on that
+     * cut and not on who runs the blocks: their bits are the same on any
+     * number of threads as long as the cut is fixed. moments(), reduce() and
+     * gains() only read the object: blocks may run concurrently, each with
+     * its own Block.
+     *
+     * Control variates of the targets (`n_controls` columns a block): values
+     * whose expectation given the regressors is zero. Each one enters the
+     * least squares times every monomial up to `control_degree`, so its
+     * coefficient may move with the state, and is then forgotten: the
+     * basis's coefficients keep their expectation and lose the part of the
+     * noise the controls explain (Rasmussen 2005, see engines/mc/lsm.hpp).
+     */
+    class BlockedExerciseRegression
+    {
+      public:
+        static constexpr std::size_t kLeafRows = 256;
+
+        /// One block: its rows, column by column (`rows` of regressor i from
+        /// i * stride on), and what is computed from them.
+        struct Block
+        {
+            std::size_t rows = 0, stride = 0;
+            std::vector<double> regressors; ///< n columns of `stride`
+            std::vector<double> targets;    ///< `rows` of them
+            std::vector<double> controls;   ///< n_controls columns of `stride`
+            std::vector<double> gains;      ///< the fitted values (gains())
+            // Of each regressor: mean, sum of squares about it, range.
+            std::vector<double> mean, squares, lo, hi;
+            std::vector<double> triangle;     ///< [R | Q'y], square, by columns
+            std::vector<double> leaf_storage; ///< scratch
+
+            /// Room for `capacity` rows of n regressors, and no row.
+            void reset(std::size_t n, std::size_t capacity, std::size_t n_controls = 0);
+        };
+
+        /// `control_degree` at most `degree`.
+        BlockedExerciseRegression(std::size_t n, int degree, std::size_t n_controls = 0, int control_degree = 0);
+
+        /// The columns of the least squares: monomials, then controls.
+        std::size_t columns() const { return fit_.terms.size() + n_controls_ * control_terms_; }
+
+        /// The block's moments and range, from its rows.
+        void moments(Block &block) const;
+        /// The standardisation, from every block's moments in block order.
+        void standardise(const std::vector<Block> &blocks);
+        /// The block's triangle, from its rows and targets.
+        void reduce(Block &block) const;
+        /// The coefficients, from every block's triangle in block order.
+        void solve(const std::vector<Block> &blocks);
+        /// The fitted values on the block's own rows: gain()'s, to the bit
+        /// when the compiler does not contract into FMAs (the library's
+        /// builds do not).
+        void gains(Block &block) const;
+
+        /// What was fitted; `lo` and `hi` are left to the caller.
+        const ExerciseRegression &regression() const { return fit_; }
+
+      private:
+        /// Phi on rows [first, first + count) into `phi`, columns of kLeafRows,
+        /// the standardised regressors into `z`.
+        void leaf(const Block &block, std::size_t first, std::size_t count, double *phi, double *z) const;
+
+        ExerciseRegression fit_;
+        std::size_t n_controls_ = 0;
+        std::size_t control_terms_ = 0; ///< a control's monomials: the first ones of the basis
+        /// Monomial t = monomial parent_[t] times regressor factor_[t].
+        std::vector<std::size_t> parent_, factor_;
+    };
+
+    /**
      * @brief fit_exercise_regression() in two steps, for several targets on
      *        the same rows: the standardisation and the pivoted QR of the
      *        basis depend on the rows alone and are computed once, solve()

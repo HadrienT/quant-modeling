@@ -1624,6 +1624,11 @@ export interface components {
              * @description Tenor of the swap, the swaption or the spread
              */
             tenor: number;
+            /**
+             * Trades
+             * @description For a swaption volatility: the number of trades whose median it is
+             */
+            trades?: number | null;
         };
         /** Adjustments */
         Adjustments: {
@@ -7596,6 +7601,11 @@ export interface components {
             total: number;
             /** Vega */
             vega: number;
+            /**
+             * Version
+             * @description Version of the ISDA SIMM methodology
+             */
+            version: string;
         };
         /** SimulationCalibrateRequest */
         SimulationCalibrateRequest: {
@@ -9066,7 +9076,7 @@ export interface components {
             csa?: components["schemas"]["CsaInput"] | null;
             /**
              * Device
-             * @description Where the paths are valued. auto: the GPU when the server has one and every trade has a closed form, the CPU otherwise; the response says which and why. gpu refuses to fall back
+             * @description Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back
              * @default auto
              * @enum {string}
              */
@@ -9115,6 +9125,12 @@ export interface components {
              */
             seed: number;
             /**
+             * Simm Version
+             * @description Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it
+             * @enum {string}
+             */
+            simm_version?: "2.8+2512" | "2.9+2606";
+            /**
              * Wrong Way Risk
              * @description Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this × change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional
              * @default 0
@@ -9140,6 +9156,17 @@ export interface components {
              * @description Why this device, in plain terms
              */
             device_reason: string;
+            /**
+             * Evaluation
+             * @description How the figures were read off the paths. reduction: on the GPUs that drew them, the paths never coming back. cube: on the CPU, from the value of every trade at every date of every path. The same figures to 1e-9 on the same paths
+             * @enum {string}
+             */
+            evaluation: "reduction" | "cube";
+            /**
+             * Evaluation Reason
+             * @description Why this route, in plain terms
+             */
+            evaluation_reason: string;
             exposure: components["schemas"]["PricingExposure"];
             exposure_uncollateralised: components["schemas"]["PricingExposure"] | null;
             /**
@@ -9276,6 +9303,16 @@ export interface components {
             cost_ratio: number;
             /** Counterparty Spreads */
             counterparty_spreads: components["schemas"]["AdjustmentRisks"][];
+            /**
+             * Foreign Swap Rates
+             * @description With a second currency: its par swap rates (Euribor)
+             */
+            foreign_swap_rates?: components["schemas"]["AdjustmentRisks"][];
+            /**
+             * Foreign Swaption Vols
+             * @description With a second currency: the swaption volatilities its rate model is calibrated on
+             */
+            foreign_swaption_vols?: components["schemas"]["AdjustmentRisks"][];
             hull_white: components["schemas"]["HullWhiteInput"];
             /**
              * Inputs
@@ -9313,7 +9350,7 @@ export interface components {
             sa_cva_unavailable?: string | null;
             /**
              * Second Factor
-             * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, its curve (the dividend yield, or the foreign zero rates), the foreign rate model and the correlations
+             * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations
              */
             second_factor?: components["schemas"]["AdjustmentRisks"][];
             /**

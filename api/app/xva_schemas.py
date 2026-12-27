@@ -141,6 +141,11 @@ class CapitalInput(BaseModel):
     )
 
 
+#: The version of the ISDA SIMM methodology used when a request names none:
+#: the library's default (`qm.simm_versions()`, checked by a test).
+DEFAULT_SIMM_VERSION = "2.8+2512"
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -174,8 +179,16 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and every trade has a closed form, the CPU otherwise; the "
+        "has one and no trade is a script, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
+    )
+    simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
+        # A factory, so that the generated client may leave the field out: the
+        # site follows the server's default instead of holding its own.
+        default_factory=lambda: DEFAULT_SIMM_VERSION,
+        description="Version of the ISDA SIMM methodology, when the initial "
+        "margin is SIMM: its parameters, recalibrated by ISDA. The current "
+        "default when left out; the response names it",
     )
 
 
@@ -325,6 +338,7 @@ class SimmToday(BaseModel):
     vega: float
     curvature: float
     total: float
+    version: str = Field(description="Version of the ISDA SIMM methodology")
 
 
 class InitialMarginOut(BaseModel):
@@ -558,6 +572,13 @@ class XvaResponse(BaseModel):
         "the same bits for any count"
     )
     device_reason: str = Field(description="Why this device, in plain terms")
+    evaluation: Literal["reduction", "cube"] = Field(
+        description="How the figures were read off the paths. reduction: on the "
+        "GPUs that drew them, the paths never coming back. cube: on the CPU, from "
+        "the value of every trade at every date of every path. The same figures "
+        "to 1e-9 on the same paths"
+    )
+    evaluation_reason: str = Field(description="Why this route, in plain terms")
     compute_ms: float
     warnings: List[str]
     methodology: List[MethodologySection]
@@ -631,6 +652,10 @@ class AdjustmentRisks(BaseModel):
         "correlation). None: a basis point",
     )
     move_label: Optional[str] = None
+    trades: Optional[int] = Field(
+        default=None,
+        description="For a swaption volatility: the number of trades whose median it is",
+    )
 
 
 class SensitivityAdjustments(BaseModel):
@@ -676,11 +701,20 @@ class XvaSensitivitiesResponse(BaseModel):
     others: List[AdjustmentRisks] = Field(
         description="Losses given default and funding spreads"
     )
+    foreign_swap_rates: List[AdjustmentRisks] = Field(
+        default_factory=list,
+        description="With a second currency: its par swap rates (Euribor)",
+    )
+    foreign_swaption_vols: List[AdjustmentRisks] = Field(
+        default_factory=list,
+        description="With a second currency: the swaption volatilities its rate "
+        "model is calibrated on",
+    )
     second_factor: List[AdjustmentRisks] = Field(
         default_factory=list,
         description="With a second currency or a share: the exchange rate or the "
-        "share's price, its market volatility, its curve (the dividend yield, or "
-        "the foreign zero rates), the foreign rate model and the correlations",
+        "share's price, its market volatility, the share's dividend yield and the "
+        "correlations",
     )
     #: To what the model is written in.
     model_risks: List[AdjustmentRisks]

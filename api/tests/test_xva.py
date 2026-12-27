@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import replace
 from datetime import date, timedelta
 
 os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
 import pandas as pd
 import pytest
+import quantmodeling as qm
 from fastapi.testclient import TestClient
 
 from api.app import (
@@ -28,6 +30,7 @@ from api.app import (
     xva,
     xva_fx,
     xva_record,
+    xva_schemas,
 )
 from api.app import replay as valuation_replay
 from api.app.audit.store import set_store_for_testing
@@ -78,6 +81,18 @@ DEFAULT_RATES = {
     "B": [(46, 3.95), (124, 11.7), (30, 1.88)],
     "CCC": [(24, 27.59), (70, 45.64), (92, 28.52)],
 }
+#: The euro side's quotes: Euribor par rates (a flat 3.5 % curve, continuously
+#: compounded), and swaption vols two parameters do not fit exactly, each with
+#: the number of trades behind it.
+EUR_PAR = {t: math.exp(0.035) - 1.0 for t in (1, 2, 5, 10, 30)}
+EUR_VOLS = {
+    (0.5, 5): (0.0098, 14),
+    (1, 2): (0.0106, 7),
+    (1, 5): (0.0097, 31),
+    (2, 5): (0.0095, 9),
+    (2, 10): (0.0086, 5),
+    (5, 5): (0.0084, 3),
+}
 PATHS = 2000
 
 
@@ -109,6 +124,10 @@ def store(monkeypatch):
             "swaption_vols": [
                 {"expiry": e, "tenor": float(t), "normal_vol": v} for e, t, v in VOLS
             ],
+            "market_vols": [
+                {"expiry": e, "tenor": float(t), "normal_vol": v, "trades": 10 + k}
+                for k, (e, t, v) in enumerate(VOLS)
+            ],
             "trades_used": 180,
         }
 
@@ -135,19 +154,28 @@ def store(monkeypatch):
     def two_currency_market(as_of, usd_times, usd_dfs, usd_hull_white):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
-        times = [1.0, 2.0, 5.0, 10.0, 30.0]
         estimate = xva_fx.Estimate
+        # Built from the quotes, as xva_fx._foreign_rates does.
+        quotes = [(float(t), r) for t, r in EUR_PAR.items()]
+        vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
+        trades = [n for _, n in EUR_VOLS.values()]
+        curve = qm.bootstrap_ois_curve([], quotes)
+        times, dfs = list(curve["times"]), list(curve["discount_factors"])
+        hw = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
         return xva_fx.TwoCurrencyMarket(
             rates=xva_fx.ForeignRates(
                 as_of,
                 "EUR Euribor, from traded prices",
                 times,
-                [math.exp(-0.035 * t) for t in times],
-                0.04,
-                0.0107,
-                4.7,
-                9,
-                91,
+                dfs,
+                hw["mean_reversion"],
+                hw["sigma"],
+                hw["rmse_bp"],
+                len(vols),
+                sum(trades),
+                quotes,
+                vols,
+                trades,
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -991,6 +1019,53 @@ def test_the_margin_is_simm_when_every_trade_can_give_its_sensitivities():
     assert option["delta"] > 0 and option["vega"] > 0 and option["curvature"] > 0
 
 
+def test_the_simm_version_is_named_in_the_result_and_kept_for_the_replay(store):
+    """WP 38: the version is part of what a margin is. The default is the
+    library's and moves only when the maintainer moves it; an xVA recorded
+    under a version is replayed under it."""
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    older = run(csa=csa, borrowing_spread=0.005)
+    before = older["initial_margin"]
+    assert before["simm_today"]["version"] == "2.8+2512"
+    newer = run(csa=csa, borrowing_spread=0.005, simm_version="2.9+2606")
+    margin = newer["initial_margin"]
+    assert margin["simm_today"]["version"] == "2.9+2606"
+    # The text beside the figures names the version of the figures.
+    for body, version in ((older, "2.8+2512"), (newer, "2.9+2606")):
+        text = str(body["methodology"])
+        assert f"methodology version {version}," in text
+        assert text.count("methodology version") == 1
+    # Lower risk weights at the long end (49 bp at 10y against 60).
+    assert 0.75 < margin["today"] / before["today"] < 0.9
+    assert store["events"][-1][1].request["simm_version"] == "2.9+2606"
+
+    event = _recorded(
+        store,
+        portfolio="bought_swaption",
+        csa=csa,
+        borrowing_spread=0.005,
+        simm_version="2.9+2606",
+    )
+    result = xva_record.replay(event)
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+    # A run recorded before versions were named was computed under 2.8+2512,
+    # whatever the default is by then: here, another one.
+    event = _recorded(store, csa=csa, borrowing_spread=0.005)
+    del event["payload"]["request"]["simm_version"]
+    seen = []
+    with pytest.MonkeyPatch.context() as patch:
+        compute = xva.compute
+        patch.setattr(xva, "compute", lambda req: seen.append(req) or compute(req))
+        patch.setattr(xva_schemas, "DEFAULT_SIMM_VERSION", "2.9+2606")
+        assert xva_schemas.XvaRequest().simm_version == "2.9+2606"
+        result = xva_record.replay(event)
+    assert seen[0].simm_version == xva_record.FIRST_RECORDED_SIMM_VERSION == "2.8+2512"
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+
+    unknown = client.post("/api/xva/netting-set", json={"simm_version": "2.7"})
+    assert unknown.status_code == 422
+
+
 def test_a_trade_valued_by_regression_takes_the_regression_model_and_says_why():
     csa = {"cashflows": "withheld", "initial_margin": True}
     body = run(portfolio="bermudan", csa=csa)
@@ -1051,21 +1126,131 @@ def test_the_response_says_where_the_paths_ran_and_why(store):
         assert auto["adjustments"] == cpu["adjustments"]
     assert store["events"][-1][1].engine.device == auto["device"]
 
-    # A Bermudan is valued by regression: on the CPU, whatever the server.
+    # A Bermudan's regression is fitted on the CPU and evaluated on the card.
     bermudan = run(portfolio="bermudan")
-    assert bermudan["device"] == "cpu"
-    assert bermudan["device_reason"].startswith("On the CPU: ")
+    assert bermudan["device"] == auto["device"]
+    assert bermudan["pilot_paths"] >= 20_000
     if cards:
-        assert "regression" in bermudan["device_reason"]
+        assert "fitted" in bermudan["device_reason"]
+
+    # A script is replayed: on the CPU, whatever the server.
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["device"] == "cpu"
+    assert scripted["device_reason"].startswith("On the CPU: ")
+    if cards:
+        assert "regression" in scripted["device_reason"]
 
     # Asked for by name, the GPU is not replaced by the CPU.
     r = client.post(
         "/api/xva/netting-set",
-        json={"paths": PATHS, "portfolio": "bermudan", "device": "gpu"},
+        json={"paths": PATHS, "portfolio": "scripted_swap", "device": "gpu"},
     )
     assert r.status_code == 422 and "GPU requested" in r.text
     r = client.post("/api/xva/netting-set", json={"paths": PATHS, "device": "tpu"})
     assert r.status_code == 422
+
+
+#: What says where and how long, and not what was found.
+_ROUTE_FIELDS = {
+    "device",
+    "gpus",
+    "device_reason",
+    "evaluation",
+    "evaluation_reason",
+    "compute_ms",
+}
+
+
+def _expect_same_figures(got, want, path="response"):
+    """Every figure of two responses, to 1e-9 of its value (a millionth of a
+    currency unit for one that is zero to rounding), everything else equal."""
+    if isinstance(want, dict):
+        assert set(got) == set(want), path
+        for key in want:
+            if path != "response" or key not in _ROUTE_FIELDS:
+                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+    elif isinstance(want, list):
+        assert len(got) == len(want), path
+        for k, (a, b) in enumerate(zip(got, want)):
+            _expect_same_figures(a, b, f"{path}[{k}]")
+    elif isinstance(want, float) and got is not None:
+        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+    else:
+        assert got == want, path
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "portfolio": "single_swap",
+            "borrowing_spread": 0.012,
+            "lending_spread": 0.007,
+        },
+        {"portfolio": "sold_swaption"},
+        {"portfolio": "bought_swaption", "csa": {"cashflows": "withheld"}},
+        {"portfolio": "balanced", "csa": {"threshold_counterparty": 50_000}},
+        {"portfolio": "balanced", "wrong_way_risk": 10.0},
+        {
+            "portfolio": "balanced",
+            "wrong_way_risk": 10.0,
+            "csa": {"collateral_rate_spread": 0.002},
+        },
+        {"portfolio": "balanced", "capital": {"method": "internal_model"}},
+        {"portfolio": "bermudan"},
+        {"portfolio": "cancellable", "csa": {"threshold_counterparty": 50_000}},
+    ],
+)
+def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
+    """#281 step 7: which route read the figures off the paths, never what
+    they are."""
+    import quantmodeling as qm
+
+    cpu = run(device="cpu", **body)
+    assert cpu["evaluation"] == "cube"
+    assert "the CPU was requested" in cpu["evaluation_reason"]
+    auto = run(**body)
+    assert auto["evaluation"] == ("reduction" if qm.gpu_devices() else "cube"), auto[
+        "evaluation_reason"
+    ]
+    _expect_same_figures(auto, cpu)
+    # The same bits at every run.
+    again = run(**body)
+    assert {k: v for k, v in again.items() if k != "compute_ms"} == {
+        k: v for k, v in auto.items() if k != "compute_ms"
+    }
+
+
+def test_the_simm_of_every_path_on_the_card_is_the_cpus(store):
+    """#281 step 4: the card draws the cube and its SIMM, the CPU reads the
+    report off them."""
+    import quantmodeling as qm
+
+    body = {
+        "portfolio": "balanced",
+        "csa": {"initial_margin": True, "initial_margin_model": "simm"},
+        "borrowing_spread": 0.005,
+    }
+    cpu = run(device="cpu", **body)
+    auto = run(**body)
+    assert auto["device"] == ("gpu" if qm.gpu_devices() else "cpu")
+    assert auto["evaluation"] == "cube"
+    assert auto["initial_margin"]["model"] == "simm"
+    assert auto["initial_margin"]["today"] > 0
+    _expect_same_figures(auto, cpu)
+
+
+def test_a_request_the_card_does_not_reduce_says_why(store):
+    margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
+    assert margin["evaluation"] == "cube"
+    scripted = run(portfolio="scripted_swap")
+    assert scripted["evaluation"] == "cube"
+    import quantmodeling as qm
+
+    if qm.gpu_devices():
+        assert margin["device"] == "gpu"  # the cube itself is drawn there
+        assert "initial margin" in margin["evaluation_reason"]
+        assert "regression" in scripted["evaluation_reason"]
 
 
 # ── Decision D4: scripted trades in the portfolios, and their capital ────────
@@ -1350,7 +1535,9 @@ def test_two_currencies_say_what_they_rest_on_and_what_they_cannot_do():
         t["standalone_cva"] for t in body["trades"]
     )
     foreign = body["market"]["foreign"]
-    assert foreign["currency"] == "EUR" and foreign["hull_white"]["sigma"] == 0.0107
+    assert foreign["currency"] == "EUR"
+    # Fitted to the euro vols, which sit between 84 and 106 bp.
+    assert 0.0084 < foreign["hull_white"]["sigma"] < 0.0130
     assert foreign["calibration_expiry"] == 1.0
     assert foreign["correlation_rates"]["low"] < foreign["correlation_rates"]["value"]
     assert any("historical estimates" in w for w in body["warnings"])
@@ -1412,12 +1599,30 @@ def test_two_currencies_have_their_sensitivities_too():
     # The dollar side, to its quotes, as with one currency.
     assert [q["tenor"] for q in body["swap_rates"]] == [float(t) for t in PAR]
     assert len(body["swaption_vols"]) == len(VOLS)
-    # The second factor: the exchange rate, its market volatility, the euro
-    # curve pillar by pillar, the euro rate model and the three correlations.
-    labels = [q["label"] for q in body["second_factor"]]
-    assert "EUR/USD spot" in labels and "market volatility of EUR/USD" in labels
-    assert "euro zero rate 10Y" in labels and "euro Hull-White volatility" in labels
-    assert "correlation of dollar and euro rates" in labels
+    assert [q["trades"] for q in body["swaption_vols"]] == [
+        10 + k for k in range(len(VOLS))
+    ]
+    # The euro side, to its own quotes, each volatility with its trades.
+    assert [q["tenor"] for q in body["foreign_swap_rates"]] == [
+        float(t) for t in EUR_PAR
+    ]
+    assert body["foreign_swap_rates"][3]["label"] == "euro swap rate 10Y"
+    assert [
+        (q["expiry"], q["tenor"], q["level"], q["trades"])
+        for q in body["foreign_swaption_vols"]
+    ] == [(e, t, v, n) for (e, t), (v, n) in EUR_VOLS.items()]
+    assert body["foreign_swaption_vols"][0]["label"] == "euro swaption vol 6M into 5Y"
+    assert body["foreign_swap_rates"][0]["trades"] is None
+    assert any(q["cva"]["value"] != 0.0 for q in body["foreign_swaption_vols"])
+    # The second factor: the exchange rate, its market volatility and the three
+    # correlations. The euro zero rates and rate model gave way to the quotes.
+    assert [q["label"] for q in body["second_factor"]] == [
+        "EUR/USD spot",
+        "market volatility of EUR/USD",
+        "correlation of dollar and euro rates",
+        "correlation of the dollar rate and EUR/USD",
+        "correlation of the euro rate and EUR/USD",
+    ]
     by_label = {q["label"]: q for q in body["second_factor"]}
     assert by_label["market volatility of EUR/USD"]["level"] == 0.068
     spot = by_label["EUR/USD spot"]["cva"]
@@ -1429,6 +1634,22 @@ def test_two_currencies_have_their_sensitivities_too():
     ]
     one = sensitivities(portfolio="single_swap")
     assert one["sa_cva"] is not None and one["second_factor"] == []
+    assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
+
+
+def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
+    market = xva_fx.market
+
+    def other_quotes(*args):
+        m = market(*args)
+        moved = [(t, r + 1e-3) for t, r in m.rates.quotes]
+        return replace(m, rates=replace(m.rates, quotes=moved))
+
+    monkeypatch.setattr(xva_fx, "market", other_quotes)
+    r = client.post(
+        "/api/xva/sensitivities", json={"portfolio": "two_currencies", "paths": PATHS}
+    )
+    assert r.status_code == 422 and "not the bootstrap" in r.json()["message"]
 
 
 def test_the_audit_record_names_the_inputs_of_both_currencies(store):
