@@ -1,0 +1,72 @@
+=== SPY
+errors 0 378
+RMS daily unexplained: par | buckets ; RMS pnl ; sd daily delta change (|dDelta-gamma dS|)/ gamma std err
+put 95% Mar27         essvi      n=17 pnl   4.246 hedged   1.336 unexpl_par   3.116 unexpl_bk   0.577 medpar  1.794 medbk  0.154 delta  -0.539 dd  0.0298 npv   18.725 seG 3.3e-05
+put 95% Mar27         direct_02  n=17 pnl   4.290 hedged   1.172 unexpl_par   2.934 unexpl_bk   0.608 medpar  1.718 medbk  0.333 delta  -0.526 dd  0.0391 npv   18.394 seG 1.1e-04
+put 95% Mar27         direct_05  n=17 pnl   4.292 hedged   1.166 unexpl_par   2.927 unexpl_bk   0.618 medpar  1.700 medbk  0.336 delta  -0.524 dd  0.0392 npv   18.331 seG 9.0e-05
+call ATM Jun27        essvi      n=17 pnl   4.026 hedged   1.376 unexpl_par   3.185 unexpl_bk   0.472 medpar  1.874 medbk  0.285 delta   0.311 dd  0.0230 npv   32.310 seG 2.5e-05
+call ATM Jun27        direct_02  n=17 pnl   3.980 hedged   1.288 unexpl_par   3.043 unexpl_bk   0.468 medpar  1.800 medbk  0.168 delta   0.318 dd  0.0285 npv   32.289 seG 3.3e-05
+call ATM Jun27        direct_05  n=17 pnl   3.977 hedged   1.283 unexpl_par   3.032 unexpl_bk   0.450 medpar  1.834 medbk  0.180 delta   0.319 dd  0.0280 npv   32.233 seG 3.0e-05
+DO put 100/80 Jun27   essvi      n=17 pnl   1.065 hedged   1.082 unexpl_par   1.450 unexpl_bk   0.299 medpar  0.639 medbk  0.086 delta  -0.006 dd  0.0119 npv   10.373 seG 1.5e-04
+DO put 100/80 Jun27   direct_02  n=17 pnl   1.353 hedged   1.330 unexpl_par   1.752 unexpl_bk   0.345 medpar  0.974 medbk  0.077 delta  -0.024 dd  0.0237 npv   11.948 seG 1.5e-04
+DO put 100/80 Jun27   direct_05  n=17 pnl   1.304 hedged   1.272 unexpl_par   1.692 unexpl_bk   0.372 medpar  0.927 medbk  0.064 delta  -0.024 dd  0.0244 npv   11.928 seG 1.4e-04
+UO call 100/115 Jun27 essvi      n=17 pnl   2.337 hedged   1.152 unexpl_par   0.967 unexpl_bk   0.155 medpar  0.603 medbk  0.119 delta   0.124 dd  0.0095 npv   22.310 seG 7.1e-05
+UO call 100/115 Jun27 direct_02  n=17 pnl   2.151 hedged   0.881 unexpl_par   0.843 unexpl_bk   0.114 medpar  0.689 medbk  0.067 delta   0.135 dd  0.0064 npv   22.242 seG 7.3e-05
+UO call 100/115 Jun27 direct_05  n=17 pnl   2.099 hedged   0.803 unexpl_par   0.806 unexpl_bk   0.118 medpar  0.586 medbk  0.070 delta   0.136 dd  0.0075 npv   21.955 seG 7.2e-05
+autocall 18m          essvi      n=17 pnl   6.793 hedged   2.492 unexpl_par   4.157 unexpl_bk   0.758 medpar  2.742 medbk  0.373 delta   0.928 dd  0.0389 npv  962.768 seG 6.1e-04
+autocall 18m          direct_02  n=17 pnl   6.722 hedged   2.467 unexpl_par   4.199 unexpl_bk   0.835 medpar  2.708 medbk  0.273 delta   0.912 dd  0.0571 npv  963.949 seG 8.4e-04
+autocall 18m          direct_05  n=17 pnl   6.745 hedged   2.455 unexpl_par   4.203 unexpl_bk   0.828 medpar  2.706 medbk  0.290 delta   0.915 dd  0.0605 npv  963.656 seG 7.2e-04
+fwd start Mar27->Sep27essvi      n=17 pnl   0.459 hedged   1.205 unexpl_par   2.569 unexpl_bk   0.350 medpar  1.713 medbk  0.186 delta  -0.130 dd  0.0079 npv   46.274 seG 1.3e-05
+fwd start Mar27->Sep27direct_02  n=17 pnl   0.323 hedged   1.093 unexpl_par   2.492 unexpl_bk   0.309 medpar  1.345 medbk  0.097 delta  -0.130 dd  0.0098 npv   46.307 seG 7.8e-05
+fwd start Mar27->Sep27direct_05  n=17 pnl   0.313 hedged   1.090 unexpl_par   2.482 unexpl_bk   0.308 medpar  1.375 medbk  0.143 delta  -0.130 dd  0.0102 npv   46.271 seG 6.1e-05
+cliquet 4x3m          essvi      n=17 pnl   0.219 hedged   0.503 unexpl_par   0.425 unexpl_bk   0.131 medpar  0.263 medbk  0.064 delta  -0.043 dd  0.0108 npv   59.240 seG 2.5e-05
+cliquet 4x3m          direct_02  n=17 pnl   0.244 hedged   0.456 unexpl_par   0.388 unexpl_bk   0.110 medpar  0.183 medbk  0.043 delta  -0.038 dd  0.0132 npv   59.075 seG 6.5e-05
+cliquet 4x3m          direct_05  n=17 pnl   0.237 hedged   0.459 unexpl_par   0.411 unexpl_bk   0.118 medpar  0.204 medbk  0.041 delta  -0.037 dd  0.0111 npv   58.981 seG 6.0e-05
+=== TSLA
+errors 0 378
+RMS daily unexplained: par | buckets ; RMS pnl ; sd daily delta change (|dDelta-gamma dS|)/ gamma std err
+put 95% Mar27         essvi      n=17 pnl   6.908 hedged   1.227 unexpl_par   1.495 unexpl_bk   0.721 medpar  0.229 medbk  0.105 delta  -0.582 dd  0.0218 npv   46.521 seG 2.7e-05
+put 95% Mar27         direct_02  n=17 pnl   6.960 hedged   1.278 unexpl_par   1.546 unexpl_bk   1.134 medpar  0.419 medbk  0.321 delta  -0.578 dd  0.0285 npv   46.616 seG 1.2e-04
+put 95% Mar27         direct_05  n=17 pnl   6.963 hedged   1.239 unexpl_par   1.511 unexpl_bk   1.010 medpar  0.405 medbk  0.323 delta  -0.578 dd  0.0249 npv   46.624 seG 9.5e-05
+call ATM Jun27        essvi      n=17 pnl   6.029 hedged   1.079 unexpl_par   1.425 unexpl_bk   0.668 medpar  0.353 medbk  0.106 delta   0.397 dd  0.0196 npv   34.561 seG 2.9e-05
+call ATM Jun27        direct_02  n=17 pnl   5.981 hedged   1.133 unexpl_par   1.492 unexpl_bk   1.062 medpar  0.433 medbk  0.132 delta   0.401 dd  0.0265 npv   35.001 seG 6.0e-05
+call ATM Jun27        direct_05  n=17 pnl   5.977 hedged   1.096 unexpl_par   1.463 unexpl_bk   0.947 medpar  0.411 medbk  0.111 delta   0.401 dd  0.0236 npv   34.987 seG 4.9e-05
+DO put 100/80 Jun27   essvi      n=17 pnl   0.396 hedged   0.162 unexpl_par   0.153 unexpl_bk   0.020 medpar  0.071 medbk  0.012 delta   0.034 dd  0.0018 npv    2.885 seG 4.2e-05
+DO put 100/80 Jun27   direct_02  n=17 pnl   0.417 hedged   0.157 unexpl_par   0.136 unexpl_bk   0.030 medpar  0.078 medbk  0.014 delta   0.033 dd  0.0019 npv    2.818 seG 6.0e-05
+DO put 100/80 Jun27   direct_05  n=17 pnl   0.416 hedged   0.148 unexpl_par   0.119 unexpl_bk   0.024 medpar  0.054 medbk  0.009 delta   0.033 dd  0.0017 npv    2.810 seG 5.6e-05
+UO call 100/115 Jun27 essvi      n=17 pnl   0.105 hedged   0.073 unexpl_par   0.073 unexpl_bk   0.017 medpar  0.023 medbk  0.004 delta  -0.002 dd  0.0008 npv    1.578 seG 3.6e-05
+UO call 100/115 Jun27 direct_02  n=17 pnl   0.083 hedged   0.061 unexpl_par   0.071 unexpl_bk   0.017 medpar  0.039 medbk  0.003 delta  -0.002 dd  0.0010 npv    1.507 seG 4.9e-05
+UO call 100/115 Jun27 direct_05  n=17 pnl   0.086 hedged   0.059 unexpl_par   0.067 unexpl_bk   0.015 medpar  0.034 medbk  0.008 delta  -0.002 dd  0.0008 npv    1.500 seG 4.6e-05
+autocall 18m          essvi      n=17 pnl  17.814 hedged   2.672 unexpl_par   3.289 unexpl_bk   1.593 medpar  0.750 medbk  0.227 delta   1.476 dd  0.0469 npv  824.661 seG 4.5e-04
+autocall 18m          direct_02  n=17 pnl  17.577 hedged   3.041 unexpl_par   3.777 unexpl_bk   2.524 medpar  0.826 medbk  0.222 delta   1.474 dd  0.0608 npv  824.538 seG 8.2e-04
+autocall 18m          direct_05  n=17 pnl  17.529 hedged   3.062 unexpl_par   3.852 unexpl_bk   2.353 medpar  0.787 medbk  0.220 delta   1.475 dd  0.0598 npv  824.382 seG 8.4e-04
+fwd start Mar27->Sep27essvi      n=17 pnl   1.493 hedged   0.561 unexpl_par   0.973 unexpl_bk   0.170 medpar  0.540 medbk  0.074 delta   0.088 dd  0.0048 npv   53.940 seG 3.6e-06
+fwd start Mar27->Sep27direct_02  n=17 pnl   1.496 hedged   0.522 unexpl_par   0.971 unexpl_bk   0.204 medpar  0.464 medbk  0.091 delta   0.090 dd  0.0046 npv   53.824 seG 4.8e-05
+fwd start Mar27->Sep27direct_05  n=17 pnl   1.490 hedged   0.518 unexpl_par   0.964 unexpl_bk   0.195 medpar  0.463 medbk  0.080 delta   0.090 dd  0.0043 npv   53.818 seG 3.3e-05
+cliquet 4x3m          essvi      n=17 pnl   0.093 hedged   0.139 unexpl_par   0.094 unexpl_bk   0.099 medpar  0.067 medbk  0.019 delta  -0.010 dd  0.0031 npv   53.320 seG 1.5e-05
+cliquet 4x3m          direct_02  n=17 pnl   0.096 hedged   0.141 unexpl_par   0.099 unexpl_bk   0.075 medpar  0.070 medbk  0.011 delta  -0.009 dd  0.0023 npv   53.158 seG 8.0e-05
+cliquet 4x3m          direct_05  n=17 pnl   0.093 hedged   0.136 unexpl_par   0.096 unexpl_bk   0.063 medpar  0.080 medbk  0.017 delta  -0.008 dd  0.0022 npv   53.147 seG 7.2e-05
+=== NVDA
+errors 0 378
+RMS daily unexplained: par | buckets ; RMS pnl ; sd daily delta change (|dDelta-gamma dS|)/ gamma std err
+put 95% Mar27         essvi      n=17 pnl   3.850 hedged   0.472 unexpl_par   0.481 unexpl_bk   0.349 medpar  0.257 medbk  0.156 delta  -0.608 dd  0.0286 npv   22.667 seG 7.2e-05
+put 95% Mar27         direct_02  n=17 pnl   3.834 hedged   0.515 unexpl_par   0.558 unexpl_bk   0.352 medpar  0.284 medbk  0.169 delta  -0.606 dd  0.0286 npv   22.767 seG 1.6e-04
+put 95% Mar27         direct_05  n=17 pnl   3.836 hedged   0.521 unexpl_par   0.552 unexpl_bk   0.362 medpar  0.276 medbk  0.168 delta  -0.605 dd  0.0312 npv   22.755 seG 1.4e-04
+call ATM Jun27        essvi      n=17 pnl   2.298 hedged   0.455 unexpl_par   0.512 unexpl_bk   0.309 medpar  0.275 medbk  0.104 delta   0.383 dd  0.0275 npv   11.953 seG 8.0e-05
+call ATM Jun27        direct_02  n=17 pnl   2.291 hedged   0.432 unexpl_par   0.539 unexpl_bk   0.336 medpar  0.185 medbk  0.176 delta   0.384 dd  0.0285 npv   11.934 seG 1.9e-04
+call ATM Jun27        direct_05  n=17 pnl   2.290 hedged   0.438 unexpl_par   0.534 unexpl_bk   0.349 medpar  0.262 medbk  0.178 delta   0.385 dd  0.0312 npv   11.924 seG 1.7e-04
+DO put 100/80 Jun27   essvi      n=17 pnl   0.190 hedged   0.053 unexpl_par   0.039 unexpl_bk   0.021 medpar  0.023 medbk  0.005 delta   0.026 dd  0.0036 npv    0.752 seG 9.6e-05
+DO put 100/80 Jun27   direct_02  n=17 pnl   0.195 hedged   0.049 unexpl_par   0.039 unexpl_bk   0.021 medpar  0.032 medbk  0.012 delta   0.026 dd  0.0032 npv    0.744 seG 1.2e-04
+DO put 100/80 Jun27   direct_05  n=17 pnl   0.192 hedged   0.046 unexpl_par   0.038 unexpl_bk   0.019 medpar  0.020 medbk  0.010 delta   0.026 dd  0.0033 npv    0.748 seG 1.2e-04
+UO call 100/115 Jun27 essvi      n=17 pnl   0.028 hedged   0.028 unexpl_par   0.021 unexpl_bk   0.008 medpar  0.008 medbk  0.005 delta  -0.001 dd  0.0007 npv    0.488 seG 8.4e-05
+UO call 100/115 Jun27 direct_02  n=17 pnl   0.032 hedged   0.034 unexpl_par   0.032 unexpl_bk   0.010 medpar  0.015 medbk  0.003 delta  -0.001 dd  0.0009 npv    0.478 seG 1.2e-04
+UO call 100/115 Jun27 direct_05  n=17 pnl   0.028 hedged   0.030 unexpl_par   0.026 unexpl_bk   0.010 medpar  0.010 medbk  0.003 delta  -0.001 dd  0.0010 npv    0.480 seG 1.1e-04
+autocall 18m          essvi      n=17 pnl  25.895 hedged   2.983 unexpl_par   2.917 unexpl_bk   1.938 medpar  2.003 medbk  0.699 delta   4.047 dd  0.1775 npv  787.390 seG 3.4e-03
+autocall 18m          direct_02  n=17 pnl  25.775 hedged   3.136 unexpl_par   3.144 unexpl_bk   2.399 medpar  2.213 medbk  1.198 delta   4.042 dd  0.1965 npv  788.261 seG 4.3e-03
+autocall 18m          direct_05  n=17 pnl  25.736 hedged   3.084 unexpl_par   3.115 unexpl_bk   2.514 medpar  2.177 medbk  1.217 delta   4.043 dd  0.2176 npv  787.821 seG 4.4e-03
+fwd start Mar27->Sep27essvi      n=17 pnl   0.650 hedged   0.358 unexpl_par   0.544 unexpl_bk   0.092 medpar  0.352 medbk  0.042 delta   0.098 dd  0.0077 npv   19.651 seG 1.4e-05
+fwd start Mar27->Sep27direct_02  n=17 pnl   0.638 hedged   0.402 unexpl_par   0.520 unexpl_bk   0.180 medpar  0.292 medbk  0.144 delta   0.101 dd  0.0069 npv   19.627 seG 9.9e-05
+fwd start Mar27->Sep27direct_05  n=17 pnl   0.640 hedged   0.404 unexpl_par   0.519 unexpl_bk   0.180 medpar  0.305 medbk  0.139 delta   0.101 dd  0.0070 npv   19.614 seG 7.9e-05
+cliquet 4x3m          essvi      n=17 pnl   0.139 hedged   0.257 unexpl_par   0.166 unexpl_bk   0.091 medpar  0.157 medbk  0.037 delta  -0.031 dd  0.0119 npv   52.598 seG 1.2e-04
+cliquet 4x3m          direct_02  n=17 pnl   0.161 hedged   0.262 unexpl_par   0.164 unexpl_bk   0.108 medpar  0.150 medbk  0.028 delta  -0.025 dd  0.0080 npv   52.462 seG 3.5e-04
+cliquet 4x3m          direct_05  n=17 pnl   0.154 hedged   0.251 unexpl_par   0.157 unexpl_bk   0.109 medpar  0.149 medbk  0.038 delta  -0.024 dd  0.0080 npv   52.456 seG 2.8e-04
