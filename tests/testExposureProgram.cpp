@@ -299,11 +299,15 @@ namespace quantModeling
                     for (const VolExposure &v : vols)
                         s.add_vega(v.expiry - grid[i], quantity[k] * v.vega_times_vol);
                 }
-                want.push_back(simm::interest_rate_margin(s).total());
-                got.push_back(xva::program_simm(
+                const simm::TwoSidedMargin sides = simm::two_sided_interest_rate_margin(s, table);
+                want.push_back(sides.received.total());
+                want.push_back(sides.posted.total());
+                const xva::SimmTotals both = xva::program_simm(
                     view, maturities.view(), table, static_cast<int>(i), state.data(),
                     [&](int k)
-                    { return xva::program_exercised(view, view.trades[k], state.data()); }));
+                    { return xva::program_exercised(view, view.trades[k], state.data()); });
+                got.push_back(both.received);
+                got.push_back(both.posted);
             }
         }
         const Real largest = *std::max_element(want.begin(), want.end());
@@ -672,7 +676,9 @@ namespace quantModeling
         s.keep_cashflows = true;
         const ExposurePaths cube = engine.simulate(s);
         DimSettings dim;
+        // An amount for each side (#824).
         dim.im_today = 4e5;
+        dim.im_today_posted = 3e5;
         const DynamicInitialMargin fitted = DynamicInitialMargin::fit(cube, csa.margin_period_of_risk, trades, dim);
 
         XvaInputs in;
@@ -701,8 +707,13 @@ namespace quantModeling
             EXPECT_NEAR(direct.expected_initial_margin[r], report.expected_initial_margin[r],
                         1e-9 * report.expected_initial_margin[r])
                 << r;
+            EXPECT_NEAR(direct.expected_initial_margin_posted[r], report.expected_initial_margin_posted[r],
+                        1e-9 * report.expected_initial_margin_posted[r])
+                << r;
             EXPECT_GT(direct.discounted_expected_initial_margin_error[r], 0.0) << r;
         }
+        EXPECT_NEAR(direct.initial_margin_posted_today, 3e5, 1e-9 * 3e5);
+        EXPECT_NEAR(report.initial_margin_posted_today, 3e5, 1e-9 * 3e5);
         EXPECT_NEAR(direct.initial_margin_today, report.initial_margin_today, 1e-9 * report.initial_margin_today);
         EXPECT_NEAR(direct.weighted_margin.value, report.mva, 1e-9 * std::abs(report.mva));
 
@@ -713,7 +724,9 @@ namespace quantModeling
         // independent one, computed below from the model; the report knows
         // its model was fitted on its cube and links both noises path by
         // path.
-        const InitialMargin on_cube = fitted.margin(cube);
+        // The profile is that of the margin received, the MVA's sum that of
+        // the margin posted.
+        const InitialMargin on_cube = fitted.margin(cube), posted = fitted.posted().margin(cube);
         const std::size_t dates = on_cube.times.size(), grid_dates = cube.dates();
         const std::vector<Real> weights = running_cost_weights(on_cube.times, counterparty, own, margin_spread);
         const std::vector<Real> fit_by_date = fitted.fit_variance_by_date();
@@ -731,7 +744,7 @@ namespace quantModeling
                 const Real d = cube.discount_weight[p * grid_dates + grid[r]] * on_cube.margin[p * dates + r];
                 by_date[r] += d;
                 by_date2[r] += d * d;
-                x += weights[r] * d;
+                x += weights[r] * (cube.discount_weight[p * grid_dates + grid[r]] * posted.margin[p * dates + r]);
             }
             sum += x;
             sum2 += x * x;
@@ -744,7 +757,7 @@ namespace quantModeling
             const Real want_error = std::sqrt(variance_of_mean(by_date[r], by_date2[r]) + fit_by_date[r]);
             EXPECT_NEAR(direct.discounted_expected_initial_margin_error[r], want_error, 1e-6 * want_error) << r;
         }
-        const Real want_sum = std::sqrt(variance_of_mean(sum, sum2) + fitted.fit_variance(weights));
+        const Real want_sum = std::sqrt(variance_of_mean(sum, sum2) + fitted.posted().fit_variance(weights));
         EXPECT_NEAR(direct.weighted_margin.error, want_sum, 1e-6 * want_sum);
         // The fit's noise is no small part: the conditional error alone is
         // well below (the profile's dates move together with the fit).

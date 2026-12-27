@@ -2404,7 +2404,7 @@ export interface components {
             initial_margin_model: "auto" | "simm" | "regression";
             /**
              * Initial Margin Today
-             * @description The initial margin actually computed today (a SIMM amount): the projected profile is scaled to start from it
+             * @description The initial margin actually computed today (a SIMM amount): the projected profile is scaled to start from it, the margin received and the margin posted alike
              */
             initial_margin_today?: number | null;
             /**
@@ -4177,10 +4177,16 @@ export interface components {
         };
         /**
          * InitialMarginOut
-         * @description The initial margin each party posts, on the dates of the exposure.
+         * @description The initial margins on the dates of the exposure: the one received from
+         *     the counterparty (CVA and KVA are under it) and the one posted to it (DVA is
+         *     under it, the MVA is its cost). They differ when the margin is SIMM and the
+         *     netting set holds options.
          */
         InitialMarginOut: {
-            /** Expected */
+            /**
+             * Expected
+             * @description E[IM(t)], margin received
+             */
             expected: number[];
             /**
              * Expected Error
@@ -4188,11 +4194,26 @@ export interface components {
              */
             expected_error: number[];
             /**
+             * Expected Posted
+             * @description E[IM(t)], margin posted
+             */
+            expected_posted: number[];
+            /**
+             * Expected Posted Error
+             * @description Monte-Carlo standard error of expected_posted, as expected_error
+             */
+            expected_posted_error: number[];
+            /**
              * Model
              * @description What the margin of each scenario is computed with
              * @enum {string}
              */
             model: "simm" | "regression";
+            /**
+             * Posted Today
+             * @description Margin posted today
+             */
+            posted_today: number;
             /**
              * Reason
              * @description Why this model, in plain terms
@@ -4207,7 +4228,10 @@ export interface components {
             simm_today: components["schemas"]["SimmToday"] | null;
             /** Times */
             times: number[];
-            /** Today */
+            /**
+             * Today
+             * @description Margin received today
+             */
             today: number;
         };
         /** InputView */
@@ -7600,15 +7624,34 @@ export interface components {
         };
         /**
          * SimmToday
-         * @description Today's ISDA SIMM of the netting set, by margin type.
+         * @description Today's ISDA SIMM of the netting set, by margin type: the margin
+         *     received, and the margin posted, which is the SIMM of the opposite
+         *     sensitivities (the counterparty's own calculation). Delta and vega are the
+         *     same both ways, curvature is not.
          */
         SimmToday: {
-            /** Curvature */
+            /**
+             * Curvature
+             * @description Of the margin received
+             */
             curvature: number;
+            /**
+             * Curvature Posted
+             * @description Of the margin posted
+             */
+            curvature_posted: number;
             /** Delta */
             delta: number;
-            /** Total */
+            /**
+             * Total
+             * @description Margin received
+             */
             total: number;
+            /**
+             * Total Posted
+             * @description Margin posted
+             */
+            total_posted: number;
             /** Vega */
             vega: number;
             /**
@@ -9057,6 +9100,8 @@ export interface components {
             drifted_inputs: components["schemas"]["DriftedInput"][];
             /** Event Id */
             event_id: string;
+            /** Limits */
+            limits: string[];
             outcome: components["schemas"]["ReplayOutcome"];
             /** Portfolio */
             portfolio: string;
