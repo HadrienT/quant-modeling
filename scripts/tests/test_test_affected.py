@@ -161,6 +161,25 @@ Errors while running CTest
     assert out.failures[1].output == ["[ RUN      ] B.Two", "still running"]
 
 
+def test_the_parameter_in_a_parametrized_tests_name_is_not_its_status():
+    # #834: a real run of CMake 3.31.6's ctest on gtest 1.18.0, where every
+    # passing test with a "# GetParam()" comment was printed as FAILED.
+    out = ta.parse_ctest(sample("ctest_getparam.txt"), 8)
+    assert out.counts == "3 passed, 3 failed, 1 skipped, 1 disabled"
+    assert [f.title for f in out.failures] == [
+        "FAILED Every/P.Runs/Case1 (Failed)",
+        "FAILED Every/P.Runs/Case3 (Subprocess aborted)",
+        'FAILED Every/S.Reads/"b ... c   Passed 0.01 sec" (Failed)',
+    ]
+    assert "boom" in out.failures[0].output
+    assert "bad" in out.failures[2].output
+
+
+def test_the_watcher_reads_the_progress_of_parametrized_tests():
+    results = [l for l in sample("ctest_getparam.txt") if re.match(r"\s*\d+/8 ", l)]
+    assert len(results) == 8 and all(tw.CTEST.match(l) for l in results)
+
+
 def test_a_selection_that_matches_nothing_is_a_failure_that_says_so():
     text = """\
 Test project /repo/build-cuda
