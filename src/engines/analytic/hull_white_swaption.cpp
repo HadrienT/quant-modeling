@@ -81,23 +81,7 @@ namespace quantModeling
     std::vector<BondCashflow> swap_as_bonds(const InterestRateSwap &swap, Time exercise,
                                             const HullWhiteCurveModel &model)
     {
-        const InterestRateSwap tail = swap.tail_from(exercise);
-        const Real side = swap.payer ? 1.0 : -1.0;
-        const Real N = swap.notional;
-        const DiscountCurve &d = model.discount();
-        const DiscountCurve &p = model.projection();
-        std::vector<BondCashflow> cfs;
-        for (const CouponPeriod &c : tail.fixed_leg)
-            cfs.push_back({c.payment, -side * N * swap.fixed_rate * c.accrual});
-        for (const CouponPeriod &c : tail.floating_leg)
-        {
-            if (std::abs(c.payment - c.end) > kTimeEps)
-                throw InvalidInput("Hull-White swaption: floating coupons must pay on their period end");
-            const Real beta = (p.discount(c.start) / p.discount(c.end)) / (d.discount(c.start) / d.discount(c.end));
-            cfs.push_back({c.start, side * N * beta});
-            cfs.push_back({c.end, -side * N * (1.0 - swap.spread * c.accrual)});
-        }
-        return cfs;
+        return swap_as_bonds(swap, exercise, MultiCurve{model.discount(), model.projection()});
     }
 
     HullWhiteExerciseRegion hull_white_exercise_region(const Swaption &swaption,
