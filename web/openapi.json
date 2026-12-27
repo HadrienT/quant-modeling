@@ -18172,7 +18172,7 @@
             "type": "integer"
           },
           "pilot_paths": {
-            "description": "Independent paths the regression of a Bermudan was fitted on; 0 when every trade has a closed form",
+            "description": "Independent paths the regressions (of a Bermudan, a script, an American option) were fitted on; 0 when every trade has a closed form",
             "title": "Pilot Paths",
             "type": "integer"
           },
@@ -18652,6 +18652,21 @@
             "title": "Description",
             "type": "string"
           },
+          "exercise_times": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Years to each exercise date of an American option that has its own dates; none when it is exercisable on any day, taken on the dates of the simulation",
+            "title": "Exercise Times"
+          },
           "fixed_rate": {
             "anyOf": [
               {
@@ -18694,6 +18709,7 @@
               "fx_forward",
               "cross_currency_swap",
               "equity_option",
+              "american_option",
               "cashflow"
             ],
             "title": "Kind",
@@ -18824,7 +18840,7 @@
                 "type": "null"
               }
             ],
-            "description": "Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice",
+            "description": "Monte-Carlo standard error of the value today of a scripted trade or of an American option, which are simulated; none for a value in closed form or on a lattice",
             "title": "Value Today Error"
           }
         },

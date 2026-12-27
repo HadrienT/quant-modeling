@@ -8,8 +8,9 @@ the rates of their contracts — and runs the computation of the xVA page
 (xva.py) on it, with the counterparty's rating, sector and recovery and the
 netting set's collateral agreement.
 
-Equity options enter the netting set too (lot X14): European options on one or
-several shares, simulated with the interest rate (xva_equity.py).
+Equity options enter the netting set too (lot X14): European and American
+options on one or several shares, simulated with the interest rate
+(xva_equity.py).
 
 What the engine cannot hold is left out, and said so in the warnings of the
 response, never approximated in silence.
@@ -17,6 +18,7 @@ response, never approximated in silence.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -226,11 +228,11 @@ def _rate_fx_trade(
 def _equity_option(
     inst: Instrument, spec: DerivativeSpec, quantity: float, d: date
 ) -> Tuple[Optional[xva._Spec], Optional[str]]:
-    """A European option on a share as the engine takes it, or why not."""
+    """An option on a share as the engine takes a European, or why not."""
     name = inst.label or inst.id
     if spec.product != "vanilla":
         return None, (
-            f"{name}: the engine has a closed form for European options only. An "
+            f"{name}: the engine takes European and American options on a share. An "
             f"option that is {spec.product.replace('_', ' ')} is left out of this "
             "netting set."
         )
@@ -266,19 +268,32 @@ def _script_trade(
     d: date,
     history: Optional[portfolio_rates.RatesHistory] = None,
 ) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
-    """A script position as the engine takes it: a European of the library
-    is the equity option its first date struck (portfolio_scripts.
-    struck_option); a script on the SOFR curve is a scripted trade, valued
-    on every path by the engine's own regression (seen from `d`: its past
-    events taken out, their terms and the rates they fixed carried, each
-    read on the curve of its reset); anything else is left out, and
-    said."""
+    """A script position as the engine takes it: a European
+    or an American of the library is the equity option its first date struck
+    (portfolio_scripts.struck_option); a script on the SOFR curve is a
+    scripted trade, valued on every path by the engine's own regression (seen
+    from `d`: its past events taken out, their terms and the rates they fixed
+    carried, each read on the curve of its reset); anything else is left out,
+    and said."""
     name = inst.label or inst.id
     option = portfolio_scripts.struck_option(spec)
     if option is not None:
         made, note = _equity_option(inst, option, quantity, d)
-        return made, note, option if made is not None else None
-    if spec.product in ("european-call", "european-put"):
+        if made is None:
+            return None, note, None
+        if spec.product.startswith("american"):
+            dates = portfolio_scripts.exercise_dates(spec, d)
+            made = replace(
+                made,
+                kind="american_option",
+                exercise_times=(
+                    None
+                    if dates is None
+                    else tuple(portfolio_rates.years(d, e) for e in dates)
+                ),
+            )
+        return made, note, option
+    if spec.product in portfolio_scripts.XVA_OPTIONS:
         return (
             None,
             f"{name}: No close of {spec.underlying} on or before its start "
@@ -325,7 +340,7 @@ def _script_trade(
         )
     return (
         None,
-        f"{name}: the engine has a closed form for European options only. This "
+        f"{name}: the engine takes European and American options on a share. This "
         "script is left out of this netting set.",
         None,
     )
@@ -399,7 +414,9 @@ def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Sp
     rest of the netting set is still valued, as the equity options next to a
     second currency are left out rather than the whole netting set refused
     (#173)."""
-    second = xva._two_currencies(specs) or any(s.kind == "equity_option" for s in specs)
+    second = xva._two_currencies(specs) or any(
+        s.kind in xva._EQUITY_KINDS for s in specs
+    )
     if not second:
         return specs
     factor = "a second currency" if xva._two_currencies(specs) else "a share"
@@ -453,7 +470,7 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
             specs = [
                 s
                 for s in specs
-                if s.kind != "equity_option" or s.underlying in equity.tickers
+                if s.kind not in xva._EQUITY_KINDS or s.underlying in equity.tickers
             ]
         return (
             f"{party.name}: {netting_set.name}",

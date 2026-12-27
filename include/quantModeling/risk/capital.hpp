@@ -120,6 +120,10 @@ namespace quantModeling
         /// its underlying on every path, as for a Bermudan, which may have
         /// been exercised before its last date.
         bool exercise_by_moneyness = true;
+        /// One date per path for an option settled in cash that can be
+        /// exercised early (ExposurePaths::option_exercised_at): from that
+        /// date the trade is gone, and adds nothing. Empty: no such option.
+        std::vector<Time> exercised_at{};
     };
 
     /// The state of an option's underlying on one path, at one date.
@@ -132,6 +136,8 @@ namespace quantModeling
         Real underlying_at_exercise = 0.0;
         /// See OptionUnderlyingPaths::exercise_by_moneyness.
         bool exercise_by_moneyness = true;
+        /// Exercised early and settled in cash, at or before the date.
+        bool settled = false;
     };
 
     struct CapitalInputs

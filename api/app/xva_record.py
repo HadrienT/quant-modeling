@@ -114,6 +114,7 @@ def payload(
                 },
             )
             | ({"underlying": t.underlying} if t.underlying else {})
+            | ({"exercise_times": t.exercise_times} if t.exercise_times else {})
             for t in response.trades
         ]  # fmt: skip
     hw = response.market.hull_white

@@ -209,6 +209,13 @@ def compute(
     )
     if equity is not None and asset_argument is not None:
         warnings.extend(_equity_warnings(equity, specs))
+        if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
+            warnings.append(
+                "An option exercisable on any day is exercised here on the dates of "
+                "the simulation: every week for a month, every month to two years, "
+                "every quarter beyond. It is worth a little less than its price on "
+                "the Pricing page, and its exposure ends a little later."
+            )
 
     if foreign is not None:
         warnings.append(
@@ -257,6 +264,9 @@ def compute(
                 # (an equity option: `payer` says call or put)
                 quantity=spec.quantity,
                 underlying=spec.underlying,
+                exercise_times=(
+                    None if spec.exercise_times is None else list(spec.exercise_times)
+                ),
                 # A script of the request has only its text; the swap this
                 # module writes as a script keeps the terms it was written from.
                 payer=None if spec.script is not None else spec.payer,
@@ -556,6 +566,12 @@ _MAX_SHARES_DIFFERENTIATED = 20
 _SHARES_ADJOINT = threading.Lock()
 
 
+def _with_article(kind: str) -> str:
+    """A kind of trade as a sentence names it."""
+    name = "American option" if kind == "american_option" else kind.replace("_", " ")
+    return f"{'an' if name[0] in 'Aae' else 'a'} {name}"
+
+
 def compute_sensitivities(
     req: XvaSensitivitiesRequest,
     today: Optional[date] = None,
@@ -584,7 +600,8 @@ def compute_sensitivities(
             "formula that can be differentiated: swaps, European swaptions, FX "
             "forwards, cross-currency swaps and European equity options. "
             + (
-                f"This portfolio holds a {by_regression[0]}, valued by regression."
+                f"This portfolio holds {_with_article(by_regression[0])}, valued by "
+                "regression."
                 if by_regression
                 else (
                     "This netting set holds no such trade."

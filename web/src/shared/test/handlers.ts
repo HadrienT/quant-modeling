@@ -125,7 +125,7 @@ export const handlers = [
 			portfolio_label:
 				"Northgate Bank (dealer): ISDA with CSA: variation margin",
 			warnings: [
-				"Trade 2: an option that is american vanilla is left out of this netting set.",
+				"Trade 2: an option that is digital is left out of this netting set.",
 			],
 			market: {
 				...xva.single_swap.market,

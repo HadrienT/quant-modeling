@@ -233,9 +233,15 @@ namespace quantModeling
             CapitalInputs out = capital;
             for (std::optional<OptionUnderlyingPaths> &u : out.option_underlying)
                 if (u && u->values.size() >= (first + count) * dates)
+                {
                     u->values.assign(u->values.begin() + static_cast<std::ptrdiff_t>(first * dates),
                                      u->values.begin() +
                                          static_cast<std::ptrdiff_t>((first + count) * dates));
+                    if (u->exercised_at.size() >= first + count)
+                        u->exercised_at.assign(
+                            u->exercised_at.begin() + static_cast<std::ptrdiff_t>(first),
+                            u->exercised_at.begin() + static_cast<std::ptrdiff_t>(first + count));
+                }
             return out;
         }
 

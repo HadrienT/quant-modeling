@@ -19,7 +19,7 @@ import pytest
 from api.app import db
 
 from api.app import portfolio_counterparties as cp
-from api.app import portfolio_xva
+from api.app import portfolio_scripts, portfolio_xva
 from api.app.xva import calculation
 from api.app.portfolio_schemas import (
     DerivativeSpec,
@@ -289,12 +289,14 @@ def test_a_bermudan_of_the_ledger_is_valued_by_regression():
 
 
 def test_what_the_engine_cannot_hold_is_left_out_and_said():
-    american = _option(product="american_vanilla")
-    body = ledger(_pf(_swap(0.047), american))
+    digital = _option(
+        product="digital", params={"strike": 100.0, "cash_amount": 5.0, "is_call": True}
+    )
+    body = ledger(_pf(_swap(0.047), digital))
     assert len(body["trades"]) == 1
-    assert any("European options only" in w for w in body["warnings"])
+    assert any("European and American options" in w for w in body["warnings"])
     # Nothing left to simulate is an error, not an empty result.
-    r = post(_pf(american))
+    r = post(_pf(digital))
     assert r.status_code == 422 and "no trade the exposure engine" in r.text
     r = post(_pf(_swap(0.047)), "nowhere")
     assert r.status_code == 422 and "no netting set" in r.text
@@ -412,6 +414,56 @@ def test_equity_options_net_with_dollar_swaps():
         alone["trades"][0]["value_today"]
     )
     assert both["value_today"] > alone["value_today"]
+
+
+def test_an_american_put_is_worth_more_than_the_european_and_ends_when_exercised():
+    """#173: before, only European options were simulated."""
+    put = {"call": False, "years": 2}
+    european = ledger(_pf(_swap(0.047), _option(100.0, **put), quantity=1000.0))
+    american = ledger(
+        _pf(
+            _swap(0.047),
+            _option(100.0, product="american_vanilla", **put),
+            quantity=1000.0,
+        )
+    )
+    swap, trade = american["trades"]
+    assert (trade["kind"], trade["underlying"]) == ("american_option", "AAA")
+    # Exercisable on any day: on the dates of the simulation, and it says so.
+    assert trade["exercise_times"] is None and trade["payer"] is False
+    assert any("dates of the simulation" in w for w in american["warnings"])
+    assert not any("left out" in w for w in american["warnings"])
+    gain = trade["value_today"] - european["trades"][1]["value_today"]
+    assert gain > 10 * trade["value_today_error"] > 0
+    assert european["trades"][1]["value_today_error"] is None
+    assert american["pilot_paths"] > 0 and european["pilot_paths"] == 0
+    # The other trades are valued on the same paths, to the bit.
+    for figure in ("value_today", "standalone_cva", "standalone_cva_error"):
+        assert swap[figure] == european["trades"][0][figure]
+    # Exercised before its expiry on some paths, it is exposed for less long.
+    assert abs(trade["standalone_cva"]) < abs(european["trades"][1]["standalone_cva"])
+    assert american["capital"]["method"] == "sa_ccr"
+
+
+def test_an_american_with_few_dates_keeps_its_own():
+    booked = portfolio_scripts.book(
+        "american-put",
+        {"strike": 1.1},
+        AS_OF,
+        "AAA",
+        end=add_years(AS_OF, 2),
+        observation_frequency="6M",
+    )
+    pf = _pf(booked, _option(110.0, product="american_vanilla", call=False))
+    pf.transactions[0].trade_date = AS_OF
+    few, daily = ledger(pf)["trades"]
+    times = few["exercise_times"]
+    # The day after the start, then every six months, then the expiry.
+    assert len(times) == 6 and times == sorted(times)
+    assert times[-1] == pytest.approx(few["maturity"])
+    assert few["fixed_rate"] == pytest.approx(daily["fixed_rate"])
+    # Fewer dates to exercise on are worth less.
+    assert few["value_today"] < daily["value_today"]
 
 
 def test_options_on_several_shares_are_simulated_together():
@@ -828,8 +880,12 @@ def test_a_book_of_options_too_large_for_the_container_is_refused():
 def test_sensitivities_say_what_they_do_not_cover():
     r = risks(_pf(_swap(0.047), netting_set="example-dealer-im"), "example-dealer-im")
     assert r.status_code == 422 and "initial margin" in r.text
-    r = risks(_pf(_option(100.0, product="american_vanilla")))
+    digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
+    r = risks(_pf(digital))
     assert r.status_code == 422 and "no such trade" in r.text
+    # An American is in the valuation and has no formula to differentiate.
+    r = risks(_pf(_swap(0.047), _option(100.0, product="american_vanilla")))
+    assert r.status_code == 422 and "an American option, valued by" in r.text
     # A swap already running has its sensitivities: its coupon in progress
     # is a known amount, differentiated like any cash flow.
     body = risks(_pf(_swap(0.045, start=date(2025, 3, 31)))).json()
@@ -856,6 +912,25 @@ def test_the_audit_record_names_every_share_and_their_correlation(store):
     names = {i.name for i in payload.market_inputs}
     assert {"spot:AAA", "spot:BBB", "volatility:BBB", "correlation:AAA:BBB"} <= names
     assert {"correlation:DGS5:AAA", "correlation:DGS5:BBB"} <= names
+
+
+def test_the_audit_record_names_an_american_and_its_dates(store):
+    booked = portfolio_scripts.book(
+        "american-call",
+        {"strike": 1.0},
+        AS_OF,
+        "AAA",
+        end=add_years(AS_OF, 1),
+        observation_frequency="3M",
+    )
+    pf = _pf(booked, _option(100.0, product="american_vanilla"))
+    pf.transactions[0].trade_date = AS_OF
+    ledger(pf)
+    ((_, payload),) = store["events"]
+    few, daily = payload.request["trades"]
+    assert few["kind"] == daily["kind"] == "american_option"
+    assert few["exercise_times"] == sorted(few["exercise_times"])
+    assert "exercise_times" not in daily
 
 
 def test_the_ledger_netting_set_is_not_a_portfolio_of_the_xva_page():

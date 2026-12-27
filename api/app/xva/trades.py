@@ -18,7 +18,7 @@ from ..xva_schemas import (
     PricingExposure,
     XvaRequest,
 )
-from .base import XvaInputError, XvaUnavailable, _FX_KINDS
+from .base import XvaInputError, XvaUnavailable, _EQUITY_KINDS, _FX_KINDS
 from .demos import _Spec
 from .market import _Rates
 
@@ -215,7 +215,7 @@ def _two_currencies(specs: List[_Spec]) -> bool:
 
 
 def _has_asset(specs: List[_Spec]) -> bool:
-    return any(s.kind == "equity_option" for s in specs)
+    return any(s.kind in _EQUITY_KINDS for s in specs)
 
 
 def _calibrated_shares(
@@ -270,7 +270,16 @@ def _asset_trades(
     `volatilities` in the model (_calibrated_shares)."""
     out = []
     for s in specs:
-        if s.kind == "equity_option":
+        if s.kind in _EQUITY_KINDS:
+            if s.kind == "equity_option":
+                exercise = {"exercise": "european"}
+            elif s.exercise_times is None:
+                exercise = {"exercise": "american"}
+            else:
+                exercise = {
+                    "exercise": "bermudan",
+                    "exercise_times": list(s.exercise_times),
+                }
             out.append(
                 {
                     "kind": "asset_option",
@@ -280,6 +289,7 @@ def _asset_trades(
                     "is_call": s.payer,
                     "notional": s.notional,
                     "quantity": s.quantity,
+                    **exercise,
                 }
             )
         elif s.kind == "cashflow" and s.currency == "USD":

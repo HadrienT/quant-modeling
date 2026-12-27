@@ -612,6 +612,19 @@ _EQUITY_SECTIONS = [
             "today. A bought option is an asset until it expires, pays its "
             "intrinsic value then, and is nothing after; a sold one is a negative "
             "quantity. Options are settled in cash, each on one share.",
+            "An American option has no such formula. It is the European one plus the "
+            "right to exercise early, and only that right is estimated by "
+            "regression: on independent pilot paths, what exercising is worth above "
+            "the European is regressed at each date on the share's price and on the "
+            "interest rate, which together make the scenario (Longstaff & Schwartz, "
+            "Valuing American Options by Simulation, Review of Financial Studies, "
+            "2001). Each scenario then carries its exercise state: the holder "
+            "exercises when the payoff is worth more than waiting, the payoff is "
+            "paid, and the exposure is zero from then on. The exercise dates are "
+            "those of the simulation — every week for a month, every month to two "
+            "years, every quarter beyond — or the option's own when it has fewer. "
+            "The supervisory add-on of the capital takes its latest exercise date, "
+            "and stops on the scenarios that have exercised.",
             "A netting set may hold options on several shares. Each share has its "
             "own price, volatility and dividend yield under the one interest rate, "
             "and every pair of them is correlated: options on shares that move "
@@ -632,7 +645,7 @@ _EQUITY_SECTIONS = [
             "is taken on the weeks all the series have, so that together they are "
             "those of one sample. The dividend yield is the stored trailing yield, "
             "held constant.",
-            "The shares stand next to dollar swaps and European swaptions. American, "
+            "The shares stand next to dollar swaps and European swaptions. "
             "Asian, barrier, digital and lookback options, trades in euros and "
             "options on a share whose market is not stored are left out, and the "
             "warnings say so. As with two currencies: on the CPU, under the pricing "
