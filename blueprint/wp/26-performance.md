@@ -3039,7 +3039,8 @@ Capped cliquet, 32 seeds:
 | ξ | 4.135 | 4.114 | 4.048 (0.024) | 0.17 | 4.122 (0.024) | 0.13 |
 | ρ | −31.47 | −31.13 | −31.31 (0.06) | 0.31 | −31.46 (0.03) | 0.21 |
 
-Athena autocall, 3 years, smoothed as the greeks run is, 15 seeds:
+Athena autocall, 3 years, smoothed as the greeks run is, 15 seeds (here the mean's
+error is one run's reported error over √15):
 
 | Risk | Reference, 10 % | 2 % | Euler bumps | one run | QE bumps | one run |
 |---|---:|---:|---:|---:|---:|---:|
@@ -3054,7 +3055,18 @@ On the cliquet Euler's bias is real (3 to 4 errors on κ and ξ) and small: 2 to
 it is within the noise. So the bias feared from the Heston figures of #888 is
 not there. QE's is not resolved on either product, and its errors are lower by
 a quarter to two thirds for the same ten pricings: the bumps take QE
-(`_risk_run_steps`). The delta and the leverage's risks still come from the
+(`_risk_run_steps`). On the card a page request (price and greeks) takes 13 to
+16 % longer, the price and the delta being the same (V100s, median of 5,
+`benchmarks/slv_bump_scheme.py`, shared server):
+
+| Page request | Euler bumps | QE bumps |
+|---|---:|---:|
+| Capped cliquet | 0.94 s | 1.07 s |
+| Athena autocall | 1.17 s | 1.36 s |
+| One-touch | 0.99 s | 1.14 s |
+| Phoenix autocall | 1.04 s | 1.17 s |
+
+The delta and the leverage's risks still come from the
 Euler adjoint. What remains is the bump's width: on the cliquet 10 % moves θ by
 4 % and ρ by 1 %, under half of one run's error for θ and 1.6 of them for ρ.
 

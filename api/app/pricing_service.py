@@ -103,8 +103,9 @@ HESTON_BUMP_REFINEMENT = 2
 def _risk_run_steps(req, model: str, price_steps: int) -> Dict:
     """How a Heston or SLV risk run steps, against its price run (issue #888).
     Under both, the bumped prices behind the variance risks below Feller step
-    the variance by QE: Euler's bias on those risks is larger than their noise
-    (issue #908 for SLV). SLV's runs all share the step its leverage was
+    the variance by QE. Under Heston, Euler's bias on those risks is larger than
+    their noise; under SLV it is smaller than one run's error, and QE is taken
+    for its lower noise (issue #908). SLV's runs all share the step its leverage was
     calibrated on. A Heston request that sets steps_per_year keeps it on every
     run: the response then warns when the two runs part
     (_schemes_part_warning), or, when the greeks come from a run with no price

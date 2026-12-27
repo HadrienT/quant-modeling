@@ -193,3 +193,17 @@ pde 600 x 100, 240 steps a year, 36 levels: price 969.88230
   theta     -804.1371
   xi          10.4299
   rho        -10.3874
+
+# On the card, commit 662765c9, shared server
+# GpuRisksTest.SlvRisksOnSpysMarketMatchTheTape, SPY, Philox, 8192 paths
+price 973.59088285935627 (CPU 973.59143713149695)
+delta 0.3318510117, CPU 0.3315139512, GPU with theta one ulp up 0.3318384837, error 0.017
+# QM_SV_DEVICE=gpu python benchmarks/slv_bump_scheme.py 5 32 (deviation between seeds in brackets)
+cliquet euler 0.940 s npv 68.84696783 spot 0.21402 (0.0018) v0 -1.5771 (3.2) kappa -0.50175 (0.046) theta -24.152 (4) xi 4.0478 (0.13) rho -31.306 (0.33)
+cliquet qe 1.065 s npv 68.84696783 spot 0.21402 (0.0018) v0 -1.9097 (1.2) kappa -0.52155 (0.034) theta -24.782 (2.9) xi 4.1221 (0.14) rho -31.461 (0.19)
+athena-autocall euler 1.168 s npv 969.5848556 spot 0.33944 (0.0055) v0 -149.34 (22) kappa -3.3206 (0.3) theta -801.43 (19) xi 9.9703 (0.93) rho -10.688 (1.7)
+athena-autocall qe 1.358 s npv 969.5848556 spot 0.33944 (0.0055) v0 -149.59 (5.5) kappa -3.3013 (0.15) theta -806.56 (14) xi 10.534 (0.7) rho -10.682 (1.4)
+one-touch euler 0.988 s npv 24.57669659 spot -0.15777 (0.0039) v0 77.699 (5.3) kappa 1.6518 (0.077) theta 279.78 (7.5) xi -5.2756 (0.31) rho -4.9278 (0.53)
+one-touch qe 1.143 s npv 24.57669659 spot -0.15777 (0.0039) v0 79.281 (4.2) kappa 1.6794 (0.07) theta 281.83 (6.3) xi -5.2936 (0.22) rho -4.9137 (0.39)
+phoenix-autocall euler 1.041 s npv 1010.331071 spot 0.066393 (0.01) v0 -113.97 (19) kappa -0.18942 (0.23) theta -439.22 (19) xi 1.1274 (1) rho 9.8125 (1.4)
+phoenix-autocall qe 1.173 s npv 1010.331071 spot 0.066393 (0.01) v0 -115.43 (8.3) kappa -0.20229 (0.17) theta -435.63 (14) xi 1.4377 (0.63) rho 10.109 (0.93)

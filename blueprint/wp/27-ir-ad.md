@@ -1340,7 +1340,9 @@ risk, far less of the largest); the flat-rate bench cases unchanged.
   CPU and the GPU are compared to a tenth of the risk's error, and to 1e-8
   on the same leverage at Feller's limit
   (`OneUlpMovesSlvsDeltaBelowFellerOnly`, `SlvRisksOnSpysMarketMatchTheTape`).
-  Prices do not show it: the price shown is another run, by QE.
+  On the card (8,192 paths) the Athena's delta is 0.33185 for the CPU's
+  0.33151, with an error of 0.017; one ulp on θ moves the card's own by 4e-5
+  relative. Prices do not show it: the price shown is another run, by QE.
 
 ### 14.20 Second order on several underlyings (issue #696, 2026-12-17)
 
