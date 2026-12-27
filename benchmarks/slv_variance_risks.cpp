@@ -11,6 +11,8 @@
 //     v0 kappa theta xi rho       default: the market file's fit
 //   pde: nx [400] nv [100] steps [120] (a year, plus the leverage's breaks)
 //        refs [36] (levels of a quarter's first fixing) bump [0.02]
+//        bump: half of it, absolute, for rho; the mc run's own are 0.1 of each
+//        parameter and 0.1 for rho, so bump=0.1 and, for rho, 0.2 compare alike
 //   mc:  scheme [qe|euler, qe] steps [504] paths [65536] seeds [8] first [1]
 //        the library's own bumps (variance_parameter_risks_crn), 10 %
 //
