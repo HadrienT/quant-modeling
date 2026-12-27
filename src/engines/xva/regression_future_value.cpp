@@ -21,6 +21,12 @@ namespace quantModeling
                 if (!trade_)
                     throw InvalidInput("AMC: null trade");
                 resolved(settings_); // validates
+                if (settings_.target == RegressionTarget::ControlVariate)
+                    throw InvalidInput("AMC: the regression twin of a trade has no control variate; only a "
+                                       "Bermudan swaption has one");
+                if (settings_.target == RegressionTarget::NextDate && settings_.differential > 0.0)
+                    throw InvalidInput("AMC: the differentials are those of the realised cash flows, not of "
+                                       "the next date's value");
             }
 
             std::vector<Time> event_times() const override { return trade_->event_times(); }
@@ -67,7 +73,8 @@ namespace quantModeling
 
                 // future[p] = Σ_{j>i} flow_j deflator_j on path p, built
                 // backward: what the value at t_i is the expectation of, once
-                // divided by deflator_i.
+                // divided by deflator_i. With NextDate the flows after t_{i+1}
+                // are replaced by the value fitted there.
                 std::vector<Real> future(N, 0.0);
                 struct Sample
                 {
@@ -81,6 +88,8 @@ namespace quantModeling
                     std::map<std::size_t, Sample> by_regime;
                     for (std::size_t p = 0; p < N; ++p)
                     {
+                        if (!pilot.fits(p, i))
+                            continue;
                         const Real *state = pilot.state_row(p);
                         Sample &sample = by_regime[trade_->regime(i, state)];
                         const std::size_t count = trade_->regressors(i, state, z.data());
@@ -97,6 +106,9 @@ namespace quantModeling
                         fits_[i].emplace_back(regime,
                                               BucketedRegression::fit(sample.rows, sample.regressors,
                                                                       sample.targets, settings_));
+                    if (settings_.target == RegressionTarget::NextDate)
+                        for (std::size_t p = 0; p < N; ++p)
+                            future[p] = value(i, pilot.state_row(p)) * pilot.deflator_row(p)[i];
                     for (std::size_t p = 0; p < N; ++p)
                         future[p] += trade_->cashflow(i, pilot.state_row(p)) * pilot.deflator_row(p)[i];
                 }
@@ -165,6 +177,8 @@ namespace quantModeling
                     std::map<std::size_t, Sample> by_regime;
                     for (std::size_t p = 0; p < N; ++p)
                     {
+                        if (!pilot.fits(p, i))
+                            continue;
                         const Real *state = pilot.state_row(p);
                         Sample &sample = by_regime[trade_->regime(i, state)];
                         const std::size_t count = trade_->regressors(i, state, z.data());
