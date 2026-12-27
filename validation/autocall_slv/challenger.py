@@ -2,9 +2,9 @@
 
 Nothing here imports `quantmodeling`. Three routes, from published formulas:
 
-- `athena_black_scholes`, `phoenix_black_scholes`: flat vol, one Gaussian
+- `black_scholes`: flat vol, one Gaussian
   quadrature per call date (a chain of lognormal transitions);
-- `solve_pde`: the backward PDE of the note on its few discrete states, in
+- `local_vol_pde`, `heston_leverage_pde`: the backward PDE of the note on its few discrete states, in
   x = ln(S / F(t)), one factor (local vol) or two (Heston times a leverage),
   modified Craig-Sneyd (in 't Hout & Foulon, "ADI finite difference schemes
   for option pricing in the Heston model with correlation", Int. J. Numer.

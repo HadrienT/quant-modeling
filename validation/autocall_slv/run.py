@@ -587,6 +587,18 @@ def _calibration_own_dupire(base) -> Dict:
     return {name: pde(m, L, note(name)) - base[name] for name in NOTES}
 
 
+def _at_the_money_put(m: Market, L: Leverage, t: float) -> float:
+    """The error of the model on it, by the challenger's PDE, in bp of vol."""
+
+    def flows(i, s, y):
+        return 1000.0 * np.maximum(1.0 - y, 0.0), np.full(y.shape, -1)
+
+    put = surface_price("put", 1.0, t)
+    return (
+        (pde(m, L, ch.Note((t,), 1, (1.0,), flows)) - put["price"]) / put["vega"] * 1e4
+    )
+
+
 def _dynamics_job(job):
     label, over = job
     m = market()
@@ -595,11 +607,12 @@ def _dynamics_job(job):
     else:
         m = m.with_heston(**over)
     L = co.calibrate_leverage(m)
-    return {
-        "label": label,
-        "heston": m.heston,
-        **{n: pde(m, L, note(n)) for n in NOTES},
-    }
+    row = {"label": label, "heston": m.heston, "clamped_mass": L.clamped_mass}
+    row.update({n: pde(m, L, note(n)) for n in NOTES})
+    row["puts_bp"] = [
+        _at_the_money_put(m, L, t) for t in (ATHENA.times()[0], ATHENA.times()[-1])
+    ]
+    return row
 
 
 def _refits() -> List:
@@ -987,8 +1000,8 @@ STRESSES = [
 ]
 
 
-def _stress_case(over):
-    m, dates = market(), ATHENA.dates
+def _stress_case(name, over):
+    m, terms = market(), NOTES[name][0]
     if "vols" in over:
         m = with_vols_scaled(m, over["vols"])
     if "xi" in over or "rho" in over:
@@ -996,34 +1009,23 @@ def _stress_case(over):
     if "spot" in over:
         m = with_spot(m, over["spot"], "local_vol")
     if "near" in over:
-        shift = (dates[0] - co.VALUATION).days - over["near"]
-        dates = tuple(d - timedelta(days=shift) for d in dates)
-    return m, replace(ATHENA, dates=dates)
+        shift = timedelta(days=(terms.dates[0] - co.VALUATION).days - over["near"])
+        terms = replace(terms, dates=tuple(d - shift for d in terms.dates))
+    return m, terms
 
 
 def _stress_pde(job):
-    _, over = job
-    m, terms = _stress_case(over)
-    L = co.calibrate_leverage(m)
-    p = [
-        ch.heston_leverage_pde(
-            ch.athena(terms.times()),
-            curve(m),
-            m.heston,
-            L,
-            n_x=g[0],
-            n_v=g[1],
-            max_dt=1 / g[2],
-        )
-        for g in ((400, 80, 200), (800, 120, 300))
-    ]
-    return p, L.clamped_mass
+    name, over = job
+    m, terms = _stress_case(name, over)
+    L, n = co.calibrate_leverage(m), NOTES[name][1](terms.times())
+    return [pde(m, L, n, g) for g in (GRID, (800, 120, 300))], L.clamped_mass
 
 
 def section_stress() -> Dict:
-    pdes, rows = run_all(_stress_pde, STRESSES), []
-    for (label, over), (p, clamped) in zip(STRESSES, pdes):
-        m, terms = _stress_case(over)
+    jobs = [(name, label, over) for name in NOTES for label, over in STRESSES]
+    pdes, rows = run_all(_stress_pde, [(n, o) for n, _, o in jobs]), []
+    for (name, label, over), (p, clamped) in zip(jobs, pdes):
+        m, terms = _stress_case(name, over)
         L = co.calibrate_leverage(m)
         runs = [
             co.price(m, terms.script(), "slv", L, paths=2**18, seed=s) for s in (1, 2)
@@ -1032,13 +1034,13 @@ def section_stress() -> Dict:
         se = math.sqrt(sum(r["mc_std_error"] ** 2 for r in runs)) / 2
         rows.append(
             {
+                "note": name,
                 "label": label,
                 "pde": p[1],
                 "pde_grid_move": p[1] - p[0],
                 "price": price,
                 "se": se,
                 "gap": price - p[1],
-                "z": (price - p[1]) / se,
                 "clamped_mass": clamped,
             }
         )
@@ -1048,19 +1050,12 @@ def section_stress() -> Dict:
 def _limit_job(xi):
     m = market()
     m = m if xi is None else m.with_heston(xi=xi)
-    L, t = co.calibrate_leverage(m), ATHENA.times()[-1]
-
-    def flows(i, s, y):
-        return 1000.0 * np.maximum(1.0 - y, 0.0), np.full(y.shape, -1)
-
-    put = surface_price("put", 1.0, t)
-    price = pde(m, L, ch.Note((t,), 1, (1.0,), flows))
-    h = m.heston
+    L, h = co.calibrate_leverage(m), m.heston
     return {
         "xi": h["xi"],
         "feller": 2 * h["kappa"] * h["theta"] / h["xi"] ** 2,
         "clamped_mass": L.clamped_mass,
-        "put_bp": (price - put["price"]) / put["vega"] * 1e4,
+        "put_bp": _at_the_money_put(m, L, ATHENA.times()[-1]),
         "pde": pde(m, L, note("athena")),
     }
 
@@ -1074,7 +1069,15 @@ def section_limit() -> Dict:
         m = market().with_heston(xi=r["xi"])
         x = mc(m, "athena", "slv", co.calibrate_leverage(m), paths=2**17)
         r.update(price=x["price"], se=x["se"])
-    return {"rows": rows}
+    # which of the two methods is off at the far end: each one refined
+    m = market().with_heston(xi=3.0)
+    L = co.calibrate_leverage(m)
+    steps = [
+        {"steps": n, **mc(m, "athena", "slv", L, paths=2**17, steps=n)}
+        for n in (504, 1008, 2016)
+    ]
+    grids = [pde(m, L, note("athena"), g) for g in (GRID, (800, 120, 400))]
+    return {"rows": rows, "steps": steps, "grids": grids}
 
 
 def saved(name: str) -> Dict:
@@ -1084,9 +1087,9 @@ def saved(name: str) -> Dict:
 def section_reserve() -> Dict:
     """The model risk AVA (Regulation (EU) 2016/101, Article 11), from the
     sections above: the 90 % adverse point of the models that reprice the
-    same quoted vanillas, equal weights, for a holder and for an issuer, and half of
-    the distance to it (Method 1 of the Annex, alpha = 50 %)."""
-    dyn, conv = saved("dynamics"), saved("convergence")
+    same quoted vanillas, equal weights, for a holder and for an issuer. The
+    Annex counts half of it in a portfolio's total (Method 1, alpha = 50 %)."""
+    dyn = saved("dynamics")
     rows = [r for r in dyn["mixing"] if r["label"] != "1"] + dyn["others"]
     fair = next(r for r in dyn["mixing"] if r["label"] == "1")
     # and one other reading of the unquoted strikes, on the model's dynamics
@@ -1104,19 +1107,25 @@ def section_reserve() -> Dict:
             "far_strikes": far_strikes,
             "low": float(x[0]),
             "high": float(x[-1]),
-            "local_vol_limit": dyn["mixing"][0][name],
-            "holder_full": 0.5 * max(fair[name] - dyn["mixing"][0][name], 0.0),
+            # the vanillas' other extreme, both by PDE on the same grid
+            "to_local_vol": base[name]["slv"] - base[name]["local_vol"],
             "holder_point": holder,
             "issuer_point": issuer,
-            "holder_ava": 0.5 * max(fair[name] - holder, 0.0),
-            "issuer_ava": 0.5 * max(issuer - fair[name], 0.0),
-            "site_noise": max(
-                r[name]["sd_between_seeds"]
-                for r in conv["noise"]
-                if r["paths"] == 2**15
-            ),
+            "holder_reserve": max(fair[name] - holder, 0.0),
+            "issuer_reserve": max(issuer - fair[name], 0.0),
         }
     return out
+
+
+def pinned_price(name: str) -> float:
+    """One short run at production's settings, the same numbers every time:
+    api/tests/test_validation_files.py compares it with the recorded one."""
+    m, L = market(), production_leverage()
+    return co.price(m, NOTES[name][0].script(), "slv", L, paths=2**14)["npv"]
+
+
+def section_pinned() -> Dict:
+    return {name: pinned_price(name) for name in NOTES}
 
 
 SECTIONS = {

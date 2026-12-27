@@ -5,7 +5,6 @@ import math
 
 import pytest
 
-from validation import common as co
 from validation import render
 from validation.autocall_slv import challenger as ch
 from validation.autocall_slv import run, tables
@@ -51,15 +50,10 @@ def test_the_challenger_prices_a_certain_note_exactly():
 
 
 @pytest.mark.parametrize("name", run.NOTES)
-def test_the_library_still_gives_the_recorded_prices(name):
-    """A change that moves the price makes the file out of date: run
-    `python -m validation.autocall_slv.run` again, then render."""
-    m = run.market()
-    saved = run.saved("slv_pde")["rows"]
-    pde = next(r["pde"] for r in saved if r["note"] == name and not r["terms"])
-    script = run.NOTES[name][0].script()
-    r = co.price(m, script, "slv", run.production_leverage(), paths=2**14, steps=252)
-    assert abs(r["npv"] - pde) < 4 * r["mc_std_error"] + 0.5
-    flat = co.price(m, script, "black_scholes", vol=0.2, paths=2**16)
-    exact = ch.black_scholes(run.note(name), run.curve(m), 0.2)
-    assert flat["npv"] == pytest.approx(exact, abs=5 * flat["mc_std_error"] + 0.02)
+def test_the_library_still_gives_the_recorded_price(name):
+    """The same run at production's settings, seed included. A change that
+    moves it makes the file out of date: run `python -m
+    validation.autocall_slv.run` again, then render. The tolerance leaves room
+    for a few paths that another compiler sends across a barrier (one path is
+    worth 0.03), and sees the planted mistakes that move the price."""
+    assert run.pinned_price(name) == pytest.approx(run.saved("pinned")[name], abs=0.15)

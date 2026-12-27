@@ -8,9 +8,12 @@ a time by the environment variable QM_PLANTED. Nothing of it is ever merged:
 `build` applies it in a git worktree of its own and installs the module in
 BUILD, which only this file reads.
 
-The checks are the file's own, run blind: each compares the library with a
-number that does not come from it, under a tolerance fixed on the size of the
-noise and of the grids before the mistakes were run. A mistake is seen when at
+`resume` in place of `build` keeps the mistakes already in planted.json.
+
+The checks are the file's own. Each compares the library with a number that
+does not come from it, except "slv", whose challenger is given the module's own
+leverage: it tests the pricing and not the calibration. The tolerances were
+fixed on the size of the noise and of the grids before the mistakes were run. A mistake is seen when at
 least one check is outside.
 """
 
@@ -162,14 +165,14 @@ def check() -> List[Dict]:
     return rows
 
 
-def main() -> None:
+def main(resume: bool) -> None:
     from . import run
 
     path = run.OUT / "planted.json"
-    done = json.loads(path.read_text())["mistakes"] if path.exists() else []
+    done = json.loads(path.read_text())["mistakes"] if resume and path.exists() else []
     for n, label in MISTAKES.items():
         if any(m["mistake"] == n for m in done):
-            continue  # delete planted.json to run them all again
+            continue
         env = {
             **os.environ,
             "QM_PLANTED": str(n),
@@ -197,4 +200,4 @@ if __name__ == "__main__":
         ), "not the planted module"
         print(json.dumps(rows))
     else:
-        main()
+        main(resume=what == "resume")

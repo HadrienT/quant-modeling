@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from typing import Any, Dict, List, Sequence
 
 Data = Dict[str, Any]
@@ -55,7 +57,8 @@ def noise(d: Data) -> str:
 
 def _delta_noise(d: Data) -> float:
     g = d["greeks"]
-    return 100 * max(g[n]["site"]["sd_one_run"] / abs(g[n]["held"]) for n in NOTES)
+    worst = max(g[n]["site"]["sd_one_run"] / abs(g[n]["held"]) for n in NOTES)
+    return 100 * worst * (g["athena"]["site"]["paths"] / 50_000) ** 0.5
 
 
 def criteria(d: Data) -> List[Dict[str, Any]]:
@@ -317,10 +320,13 @@ def dynamics(d: Data) -> str:
         rows.append(
             [name]
             + [x for n in NOTES for x in (num(r[n]), num(r[n] - base[n], 2, True))]
+            + [
+                " / ".join(num(x, 0, True) for x in r["puts_bp"]),
+                mass(r["clamped_mass"]),
+            ]
         )
-    return table(
-        ["Dynamics, vanillas refitted", "Athena", "Move", "Phoenix", "Move"], rows
-    )
+    head = ["Dynamics, vanillas refitted", "Athena", "Move", "Phoenix", "Move"]
+    return table([*head, "Puts at 1 / 3 y, bp of vol", "Mass at the cap"], rows)
 
 
 def rivals(d: Data) -> str:
@@ -368,13 +374,23 @@ def forward_smile(d: Data) -> str:
 def stochastic_rates(d: Data) -> str:
     x = d["stochastic_rates"]
     return table(
-        ["Rates (Hull-White on Heston)", "Athena", "Phoenix", "Standard error"],
+        [
+            "Rates (Hull-White on Heston)",
+            "Athena",
+            "Phoenix",
+            "Standard error of the move",
+        ],
         [
             [
                 f"vol {a['sigma']:.1%}, correlation to equity {a['rho']:+.1f}",
                 num(a["move"], 2, True),
                 num(b["move"], 2, True),
-                num(max(a["se"], b["se"])),
+                num(
+                    max(
+                        math.hypot(x[n][0]["se"], r["se"])
+                        for n, r in zip(NOTES, (a, b))
+                    )
+                ),
             ]
             for a, b in list(zip(x["athena"], x["phoenix"]))[1:]
         ],
@@ -426,11 +442,11 @@ def bs_gap(d: Data) -> str:
 
 
 def athena_low(d: Data) -> str:
-    return num(d["reserve"]["athena"]["fair"] - d["reserve"]["athena"]["low"], 1)
+    return num(d["reserve"]["athena"]["to_local_vol"], 1)
 
 
 def phoenix_low(d: Data) -> str:
-    return num(d["reserve"]["phoenix"]["fair"] - d["reserve"]["phoenix"]["low"], 1)
+    return num(d["reserve"]["phoenix"]["to_local_vol"], 1)
 
 
 def stress_worst(d: Data) -> str:
@@ -443,9 +459,49 @@ def edge_slv(d: Data) -> str:
     return " to ".join(num(wide[n]["slv"] - base[n]["slv"], 1) for n in NOTES)
 
 
-def mixing_worst(d: Data) -> str:
-    r = d["reserve"]
-    return num(max(r[n]["fair"] - r[n]["low"] for n in NOTES), 0)
+def _edge(d: Data, note: str) -> str:
+    rows = {r["label"]: r for r in d["dupire_grid"]["rows"]}
+    wide = rows["strikes down to 30 % of the spot"][note]["slv"]
+    return num(wide - rows["as in production"][note]["slv"], 1, True)
+
+
+def edge_athena(d: Data) -> str:
+    return _edge(d, "athena")
+
+
+def edge_phoenix(d: Data) -> str:
+    return _edge(d, "phoenix")
+
+
+def listed(d: Data) -> str:
+    return str(d["inputs"]["n_slices"] - len(d["inputs"]["slices_past_curve"]))
+
+
+def slv_pde_phoenix(d: Data) -> str:
+    gaps = [r["gap"] for r in d["slv_pde"]["rows"] if r["note"] == "phoenix"]
+    return f"{num(min(gaps))} to {num(max(gaps))}"
+
+
+def _low_puts(d: Data) -> List[float]:
+    rows = d["repricing"]["rows"]
+    return [abs(r["slv_bp"]) for r in rows if r["kind"] == "put" and r["level"] == 0.6]
+
+
+def low_put_range(d: Data) -> str:
+    return f"{num(min(_low_puts(d)), 0)} to {num(max(_low_puts(d)), 0)}"
+
+
+def digital_worst(d: Data) -> str:
+    return num(_worst_digital(d), 1)
+
+
+def half_reserve(d: Data) -> str:
+    return " and ".join(num(d["reserve"][n]["to_local_vol"] / 2, 1) for n in NOTES)
+
+
+def rough_gap(d: Data) -> str:
+    price = next(r["price"] for r in d["slv_pde"]["rows"] if r["note"] == "athena")
+    return num(d["rivals"]["athena"]["rough_bergomi"]["price"] - price, 1)
 
 
 def greeks(d: Data) -> str:
@@ -455,7 +511,7 @@ def greeks(d: Data) -> str:
         ("Delta, leverage refitted, local vol fixed in strike", "local_vol"),
         ("Delta, leverage refitted, smile moves with the spot", "moneyness"),
         ("Gamma, leverage held", "gamma_held"),
-        ("Vega, every implied vol +1 point, refitted", "vega"),
+        ("Vega, vols scaled together, per point at the money", "vega"),
     ]
     rows = [[name] + [num(g[n][k], 2, True) for n in NOTES] for name, k in lines]
     s = [g[n]["site"] for n in NOTES]
@@ -472,25 +528,77 @@ def greeks(d: Data) -> str:
 def stress(d: Data) -> str:
     return table(
         [
-            "Market, Athena",
+            "Note and market",
             "PDE",
+            "PDE, finer less coarser",
             "Library",
             "Gap",
             "Standard error",
-            "Mass at the leverage cap",
+            "Mass at the cap",
         ],
         [
             [
-                r["label"],
+                f"{r['note']}, {r['label']}",
                 num(r["pde"]),
+                num(r["pde_grid_move"], 2, True),
                 num(r["price"]),
                 num(r["gap"], 2, True),
                 num(r["se"]),
-                f"{r['clamped_mass']:.1e}",
+                mass(r["clamped_mass"]),
             ]
             for r in d["stress"]["rows"]
         ],
     )
+
+
+def mass(x: float) -> str:
+    return "0 %" if x < 5e-5 else f"{100 * x:.2f} %"
+
+
+#: The mass at the leverage cap past which section 9 no longer trusts the price.
+CAP_MASS = 0.005
+
+
+def stress_past_cap(d: Data) -> str:
+    rows = [r for r in d["stress"]["rows"] if r["note"] == "athena"]
+    return "; ".join(
+        f"{r['label']} ({mass(r['clamped_mass'])})"
+        for r in rows
+        if r["clamped_mass"] > CAP_MASS
+    )
+
+
+def stress_worst_inside(d: Data) -> str:
+    """The largest gap over the markets that pass the rule on the mass."""
+    rows = [r for r in d["stress"]["rows"] if r["clamped_mass"] <= CAP_MASS]
+    return num(max(abs(r["gap"]) for r in rows))
+
+
+def limit_edge(d: Data) -> str:
+    """The last vol of vol under the threshold and the first one past it."""
+    rows = d["limit"]["rows"]
+    k = next(i for i, r in enumerate(rows) if r["clamped_mass"] > CAP_MASS)
+    a, b = rows[k - 1], rows[k]
+    fit = rows[0]["xi"]
+    return (
+        f"The model breaks between a vol of vol of {num(a['xi'], 1)} and {num(b['xi'], 1)}, "
+        f"{num(a['xi'] / fit, 1)} to {num(b['xi'] / fit, 1)} times the fit. At {mass(a['clamped_mass'])} "
+        f"of mass at the cap the put is right to {num(abs(a['put_bp']), 0)} basis points of vol; at "
+        f"{mass(b['clamped_mass'])} it is wrong by {num(abs(b['put_bp']), 0)}."
+    )
+
+
+def limit_steps(d: Data) -> str:
+    x = d["limit"]
+    rows = [
+        [f"library, {r['steps']} steps a year", num(r["price"]), num(r["se"])]
+        for r in x["steps"]
+    ]
+    rows += [
+        ["PDE, usual grid", num(x["grids"][0]), "0"],
+        ["PDE, finer grid", num(x["grids"][1]), "0"],
+    ]
+    return table(["Athena at a vol of vol of 3", "Price", "Standard error"], rows)
 
 
 def limit(d: Data) -> str:
@@ -506,7 +614,7 @@ def limit(d: Data) -> str:
             [
                 num(r["xi"]) + (" (the fit)" if i == 0 else ""),
                 num(r["feller"], 3),
-                f"{r['clamped_mass']:.1e}",
+                mass(r["clamped_mass"]),
                 num(r["put_bp"], 0, True),
                 num(r["pde"]),
                 num(r["price"]),
@@ -570,9 +678,13 @@ def reserve(d: Data) -> str:
         ("Highest of the alternatives", "high", False),
         ("90 % point, holder of the note", "holder_point", False),
         ("90 % point, issuer of the note", "issuer_point", False),
-        ("**Reserve, holder, 90 % rule**", "holder_ava", True),
-        ("**Reserve, issuer, 90 % rule**", "issuer_ava", True),
-        ("Reserve, holder, half the way to local vol", "holder_full", False),
+        ("Reserve, holder, 90 % of this set", "holder_reserve", False),
+        ("Reserve, issuer, 90 % of this set", "issuer_reserve", False),
+        (
+            "**Reserve, holder, all the way to local vol (recommended)**",
+            "to_local_vol",
+            True,
+        ),
     ]
     return table(
         ["Per 1,000", "Athena", "Phoenix"],
