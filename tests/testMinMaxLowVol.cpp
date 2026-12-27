@@ -599,4 +599,77 @@ namespace quantModeling
         RecordProperty("most_evaluations", std::to_string(most));
         RecordProperty("worst_error_e18", std::to_string(worst * 1e18));
     }
+
+    // Issue #847: products of the bounds overflowed from about 1e39 and gave
+    // NaN. A normal CDF does not move beyond 40: the value at any larger bound
+    // is the one at 1e3, and an infinite bound is a large one.
+    TEST(NormalCdfLargeBounds, AreTheValuesAtAThousand)
+    {
+        const double inf = std::numeric_limits<double>::infinity();
+        const double huge[] = {1e30, 1e38, 1e39, 1e77, 1e154, 1e160, 1e300, 1.7e308, inf};
+        const double factors[][2] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (const double b : huge)
+        {
+            for (const double rho : {-1.0, -0.99999, -0.95, -0.92, -0.5, 0.0, 0.5, 0.92, 0.95, 0.99999, 1.0})
+            {
+                for (const auto &s : factors)
+                    EXPECT_NEAR(analytic::bivariate_normal_cdf(s[0] * b, s[1] * b, rho),
+                                analytic::bivariate_normal_cdf(s[0] * 1e3, s[1] * 1e3, rho), 1e-15)
+                        << s[0] * b << " " << s[1] * b << " " << rho;
+                for (const double x : {-2.0, 0.0, 0.3})
+                    for (const double s : {-1.0, 1.0})
+                    {
+                        const double at = analytic::bivariate_normal_cdf(s * 1e3, x, rho);
+                        EXPECT_NEAR(at, s > 0.0 ? 0.5 * std::erfc(-x / std::sqrt(2.0)) : 0.0, 1e-15) << x << " " << rho;
+                        EXPECT_NEAR(analytic::bivariate_normal_cdf(s * b, x, rho), at, 1e-15) << s * b << " " << x << " " << rho;
+                        EXPECT_NEAR(analytic::bivariate_normal_cdf(x, s * b, rho), at, 1e-15) << s * b << " " << x << " " << rho;
+                    }
+            }
+            // An ordinary matrix, one near singular, both signs.
+            const double R[][3] = {{0.5, 0.3, 0.4}, {-0.5, 0.3, -0.4}, {0.99999, 0.3, 0.3}, {-0.99999, 0.3, -0.3}, {0.99, 0.98, 0.975}};
+            for (const auto &r : R)
+                for (int k = 0; k < 27; ++k)
+                {
+                    const auto bounds = [k](double size)
+                    {
+                        const std::array<double, 3> v = {-size, size, 0.3};
+                        return std::array<double, 3>{v[k % 3], v[k / 3 % 3], v[k / 9]};
+                    };
+                    const auto h = bounds(b), t = bounds(1e3);
+                    EXPECT_NEAR(analytic::trivariate_normal_cdf(h[0], h[1], h[2], r[0], r[1], r[2]),
+                                analytic::trivariate_normal_cdf(t[0], t[1], t[2], r[0], r[1], r[2]), 1e-14)
+                        << h[0] << " " << h[1] << " " << h[2] << " | " << r[0] << " " << r[1] << " " << r[2];
+                }
+        }
+        EXPECT_NEAR(analytic::trivariate_normal_cdf(1e160, 1e160, 0.3, 0.5, 0.3, 0.4), 0.6179114221889526, 1e-15);
+    }
+
+    // Issue #848: the message names the input, in both overloads.
+    TEST(MinMaxOption, RefusesAStrikeThatIsNotFinite)
+    {
+        const auto refused = [](const auto &price)
+        {
+            try
+            {
+                price();
+                ADD_FAILURE() << "priced";
+            }
+            catch (const InvalidInput &e)
+            {
+                EXPECT_NE(std::string(e.what()).find("a finite strike"), std::string::npos) << e.what();
+            }
+        };
+        const double inf = std::numeric_limits<double>::infinity();
+        for (const double K : {std::numeric_limits<double>::quiet_NaN(), inf, -inf})
+            for (const bool call : {true, false})
+                for (const bool on_max : {true, false})
+                {
+                    refused([&]
+                            { min_max_option(100.0, 95.0, 0.2, 0.25, 0.5, K, 1.0, 0.97, call, on_max); });
+                    refused([&]
+                            { min_max_option(issue(0.2), K, call, on_max); });
+                    refused([&]
+                            { min_max_option(issue(0.0), K, call, on_max); });
+                }
+    }
 } // namespace quantModeling
