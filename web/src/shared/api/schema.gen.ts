@@ -2849,8 +2849,19 @@ export interface components {
             version: string;
         };
         /**
+         * EquityCorrelation
+         * @description The correlation of two shares of the netting set, on weekly returns.
+         */
+        EquityCorrelation: {
+            estimate: components["schemas"]["CorrelationEstimate"];
+            /** First */
+            first: string;
+            /** Second */
+            second: string;
+        };
+        /**
          * EquityMarket
-         * @description The share of a netting set that holds equity options (lot X14): a
+         * @description A share of a netting set that holds equity options (lot X14): a
          *     lognormal price under the Hull-White rate, with a known dividend yield.
          */
         EquityMarket: {
@@ -9062,7 +9073,16 @@ export interface components {
             /** Curve Label */
             curve_label: string;
             default_rate?: components["schemas"]["HistoricalDefaultRate"] | null;
-            equity?: components["schemas"]["EquityMarket"] | null;
+            /**
+             * Equities
+             * @default []
+             */
+            equities: components["schemas"]["EquityMarket"][];
+            /**
+             * Equity Correlations
+             * @default []
+             */
+            equity_correlations: components["schemas"]["EquityCorrelation"][];
             foreign?: components["schemas"]["ForeignMarket"] | null;
             historical: components["schemas"]["HistoricalDynamics"] | null;
             hull_white: components["schemas"]["HullWhiteInput"];
@@ -9503,6 +9523,11 @@ export interface components {
             start: number | null;
             /** Tenor */
             tenor: number | null;
+            /**
+             * Underlying
+             * @description The share an equity option is on
+             */
+            underlying?: string | null;
             /** Value Today */
             value_today: number;
             /**

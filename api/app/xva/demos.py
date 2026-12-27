@@ -51,6 +51,8 @@ class _Spec:
     #: For an amount already fixed: (notional, end) of the swap it is the
     #: coupon in progress of — its supervisory description.
     swap: Optional[Tuple[float, float]] = None
+    #: The share an equity option is on.
+    underlying: Optional[str] = None
 
 
 def _swap(tenor: float, payer: bool, notional: float = NOTIONAL) -> _Spec:

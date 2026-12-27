@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, and the two-factor adjoint (§14.16–§14.17). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, and several shares in one netting set (§14.16–§14.18). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), and the Bermudans (step 5). The margin posted is computed apart from the margin received (#824, last section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot, initial margin in the API's route) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -1280,7 +1280,7 @@ suit les dépendances ; X0 ne demande aucune simulation.
 | **X11 — Contreparties et netting sets du portefeuille** (fait : §14.16) | un portefeuille porte ses contreparties (notation, secteur, recouvrement) et leurs netting sets (CSA ou non) ; un dérivé se traite sous un netting set ; sous-onglet *Counterparties* de la page Portfolio ; contreparties d'exemple | un instrument coté n'a pas de netting set ; un netting set utilisé ne se supprime pas ; le mark d'un dérivé ne dépend pas de qui il fait face |
 | **X12 — Transactions de taux et de change dans le registre** (fait : §14.16 ; sans script) | swap, swaption, bermudan, forward de change, swap de devises et script de taux comme instruments du portefeuille, à termes libres, marqués chaque jour sur la courbe du jour | P&L cumulé = valeur − flux ; un swap traité au pair vaut 0 le jour du trade ; une date sans courbe est une erreur dite, pas un mark ancien |
 | **X13 — xVA d'un netting set du portefeuille** (fait : §14.16 ; sans sensibilités, swap entamé simulé depuis son prochain coupon) | `POST` qui prend le registre et un netting set, en tire les transactions (vie résiduelle, taux fixe du contrat) et appelle le moteur existant ; mêmes panneaux que `/xva`, déplacés dans `shared/` | le portefeuille d'exemple `single_swap` recomposé dans un portefeuille donne les chiffres de `/xva` au bit près |
-| **X14 — Dérivés actions dans le moteur d'exposition** (fait : §14.16 ; options européennes, une action par netting set, CPU) | modèle joint taux + action (Hull-White et action lognormale corrélés), options actions du portefeuille dans le netting set ; amélioration A6 du §20 | option achetée : $EE^* = V_0$ ; corrélation nulle et taux déterministe redonnent le profil Black-Scholes fermé |
+| **X14 — Dérivés actions dans le moteur d'exposition** (fait : §14.16 ; options européennes, CPU ; plusieurs actions depuis #173, §14.18) | modèle joint taux + action (Hull-White et action lognormale corrélés), options actions du portefeuille dans le netting set ; amélioration A6 du §20 | option achetée : $EE^* = V_0$ ; corrélation nulle et taux déterministe redonnent le profil Black-Scholes fermé |
 
 ### 14.1 Lot X0 : ce qui est fait, et les choix d'implémentation
 
@@ -2573,9 +2573,9 @@ affiché par `shared/xva/EquityMarketPanel.tsx`.
 
 Limites, dites dans les avertissements de la réponse :
 
-- **une action par netting set**, et pas d'action avec une seconde devise :
-  le moteur n'a qu'un facteur en plus du taux dollar. Deux actions, ou une
-  action et l'euro, demandent un moteur à $n$ facteurs ;
+- **pas d'action avec une seconde devise** : une action et l'euro demandent un
+  moteur qui porte les deux. (Une seule action par netting set jusqu'au
+  2026-12-27 ; several shares since then: §14.18) ;
 - **options européennes seulement** : américaines, asiatiques, barrières,
   digitales et lookbacks sont écartées (pas de forme fermée par chemin ; il
   faudrait la régression du lot X4 dans ce moteur) ;
@@ -2618,8 +2618,8 @@ Limites, dites dans les avertissements de la réponse :
   donc sans sensibilités adjointes ni seconde devise.
 
 Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
-plusieurs sous-jacents par netting set, les options non européennes et le
-smile entre options ; les sensibilités du CVA au change et aux actions qui
+une action à côté d'une seconde devise, les options non européennes et le
+smile entre options (several shares per netting set are done: §14.18) ; les sensibilités du CVA au change et aux actions qui
 alimenteraient les classes change et action du SA-CVA (le calcul du capital
 est fait, #173) ; la marge
 initiale dans les sensibilités. (The euro side in euro quotes is done:
@@ -2744,6 +2744,82 @@ their fit, is refused.
 - pas de marge initiale, pas de transaction valorisée par régression, comme
   en X8 ; le coût adjoint / valorisation est renvoyé par l'API mais pas encore
   mesuré dans `qm_xva_aad_bench`.
+
+### 14.18 Several shares in one netting set (#173, 2026-12-27)
+
+A netting set nets all its trades, so an option on a second share cannot be
+valued apart: until this lot the page simulated the options on the first share
+and left the others out, with a warning. They are now all in the simulation.
+**The figures of a netting set with several shares therefore change; those of a
+netting set with one share do not, to the last bit.**
+
+**The model** (`models/rates/multi_asset_hull_white.hpp`). Each share keeps the
+law it had alone (§14.16: a foreign currency whose rate, the dividend yield, does
+not move), and every pair is correlated:
+
+$$\frac{dS_k}{S_k} = (r - q_k)\,dt + \sigma_k\,dW_k, \qquad
+d\langle W_j, W_k\rangle = \rho_{jk}\,dt, \quad d\langle W_d, W_k\rangle = \rho_{dk}\,dt.$$
+
+The log forward prices are jointly Gaussian with the rate, so a step stays exact.
+Over $[s, t]$ two of them have the covariance
+
+$$\int_s^t \big[\rho_{jk}\sigma_j\sigma_k + \sigma_d G_d(u,T)(\rho_{dj}\sigma_j + \rho_{dk}\sigma_k)
++ \sigma_d^2 G_d(u,T)^2\big]\,du ,$$
+
+in closed form: the bond of the numeraire is in both forwards, so two
+uncorrelated shares still have correlated forwards. What the rate's normal does
+not explain is a $K \times K$ covariance, whose Cholesky factor gives the step.
+The matrix of the rate and the shares together must be positive definite, or the
+model refuses it.
+
+**Adding a share changes no other share's path.** Share $k$ reads a random stream
+of its own and the normals of the shares before it. The first share's paths are
+those of the one-share engine, and each trade's stand-alone CVA is what it was.
+
+**The engine and its adjoint** are those of two currencies (§14.15, §14.17), with
+a list of shares in place of the second currency: the values of a trade are the
+same closed forms, on the share it is on. The adjoint pass carries the inputs of
+each share and the correlation of each pair, and the calibration of each share's
+volatility is differentiated apart. The sensitivities are thus the price, the
+market volatility, the dividend yield and the rate correlation of each share, and
+one correlation per pair.
+
+**The market** (`xva_equity.markets`). As for one share, plus the correlations of
+the pairs, on weekly log returns over three years. With several shares *every*
+correlation, those with the rate included, is estimated on the weeks all the
+series have: they are then the correlations of one sample, whose matrix cannot be
+contradictory. Below 52 common weeks the request is refused. A share the store
+has no market for, or whose volatility the rate alone exceeds, is left out and said,
+when another one remains.
+
+**Capital.** SA-CCR already aggregates equity trades by entity with the
+supervisory correlations (CRE52.66): each share is an entity. The simulated
+correlation plays no part in it.
+
+**Checked** (`testMultiAssetExposure.cpp`, `test_portfolio_xva.py`): one share is
+the two-factor engine to the bit, cube and sensitivities; a share added changes
+no other trade's values; the covariance is its integral and the simulated one;
+discounted prices are martingales; the CVA of bought options is the sum of the
+separate ones whatever $\rho$, while their PFE rises with it; a sold option
+offsets more of a bought one when $\rho$ rises; the order of the shares does not
+matter beyond the Monte-Carlo error; the adjoint is the finite difference of the
+same paths, with and without a CSA.
+
+**Cost**, measured on 2026-12-27 on a 4-thread cloud machine, one option of one to
+five years per share. A valuation of 10 000 paths without a CSA takes 0.04 s with
+one share, 0.31 s with 10 and 1.75 s with 50. The sensitivities under a CSA
+(5 000 paths) take 0.3 s with one share, 2.2 s with 10 and 4.7 s with 20, where
+the four tapes hold 0.8 GB (1.7 GB with options of six to ten years). The set-up
+of the adjoint grows with the number of shares, its covariance with the number of
+pairs, so the bond of the numeraire, which is the same for every pair, is
+integrated once. The API computes the sensitivities for 20 shares at most, the
+valuation for any number.
+
+**Limits, stated in the response:** European options in dollars, on the CPU, under
+the pricing measure; no second currency next to a share; one volatility per share,
+no smile between its options; constant correlations, historical, with their
+intervals; the SA-CVA is still not reported (its equity class is computed by
+`sa_cva::capital`, not yet fed); no initial margin in the sensitivities.
 
 ---
 

@@ -8,8 +8,8 @@ the rates of their contracts — and runs the computation of the xVA page
 (xva.py) on it, with the counterparty's rating, sector and recovery and the
 netting set's collateral agreement.
 
-Equity options enter the netting set too (lot X14): European options on one
-share, simulated with the interest rate (xva_equity.py).
+Equity options enter the netting set too (lot X14): European options on one or
+several shares, simulated with the interest rate (xva_equity.py).
 
 What the engine cannot hold is left out, and said so in the warnings of the
 response, never approximated in silence.
@@ -18,7 +18,7 @@ response, never approximated in silence.
 from __future__ import annotations
 
 from datetime import date
-from typing import List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 import quantmodeling as qm
 from pydantic import BaseModel, Field
@@ -251,6 +251,7 @@ def _equity_option(
             1.0,  # one option is on one share
             quantity=quantity,
             rate=float(spec.params["strike"]),
+            underlying=spec.underlying,
         ),
         None,
     )
@@ -333,10 +334,10 @@ def trades(
     netting_set_id: str,
     d: date,
     history: Optional[portfolio_rates.RatesHistory] = None,
-) -> Tuple[List[xva._Spec], List[str], Optional[DerivativeSpec]]:
+) -> Tuple[List[xva._Spec], List[str], List[DerivativeSpec]]:
     """The trades held on `d` under a netting set, as the engine takes them,
-    what had to be left out, and — when equity options are among them — the
-    option the share's volatility is calibrated on: the longest one."""
+    what had to be left out, and, for each share its equity options are on,
+    the option the share's volatility is calibrated on: the longest one."""
     held = portfolio_ledger.holdings(pf, d)
     # The fixing of a coupon in progress is read on the curve of its reset.
     history = history or portfolio_rates.RatesHistory()
@@ -366,26 +367,23 @@ def trades(
         if note:
             said.append(note)
     if not options:
-        return _without_regression(specs, said), said, None
-    # The engine has two factors beside the dollar rate's: a second currency
-    # with its exchange rate, or one share. Not both, and not two shares.
+        return _without_regression(specs, said), said, []
+    # Beside the dollar rate the engine has a second currency with its
+    # exchange rate, or shares: not both.
     if xva._two_currencies(specs):
         said.append(
             "This netting set holds trades in euros or on the exchange rate, which "
             "take the engine's second factor: its equity options are left out."
         )
-        return _without_regression(specs, said), said, None
-    share = options[0][1].underlying
-    kept = [(s, o) for s, o in options if o.underlying == share]
-    others = sorted({o.underlying for _, o in options} - {share})
-    if others:
-        said.append(
-            f"The engine simulates one share per netting set: the options on {share} "
-            f"are simulated, those on {', '.join(others)} are left out."
-        )
-    calibration = max((o for _, o in kept), key=lambda o: o.expiry)
-    specs = specs + [s for s, _ in kept]
-    return _without_regression(specs, said), said, calibration
+        return _without_regression(specs, said), said, []
+    # In the order the shares are first met in the portfolio.
+    calibration: Dict[str, DerivativeSpec] = {}
+    for _, option in options:
+        longest = calibration.get(option.underlying)
+        if longest is None or option.expiry > longest.expiry:
+            calibration[option.underlying] = option
+    specs = specs + [s for s, _ in options]
+    return _without_regression(specs, said), said, list(calibration.values())
 
 
 #: The trades the engine values by regression (lot X4): on the dollar rate
@@ -443,14 +441,18 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
 
     def book(as_of: date):
         specs, said, calibration = trades(pf, netting_set_id, as_of)
-        try:
-            asset = (
-                xva_equity.market(calibration, as_of)
-                if calibration is not None
-                else None
-            )
-        except xva_equity.EquityUnavailable as exc:
-            raise xva.XvaUnavailable(str(exc)) from exc
+        equity = None
+        if calibration:
+            try:
+                equity, missing = xva_equity.markets(calibration, as_of)
+            except xva_equity.EquityUnavailable as exc:
+                raise xva.XvaUnavailable(str(exc)) from exc
+            said.extend(missing)
+            specs = [
+                s
+                for s in specs
+                if s.kind != "equity_option" or s.underlying in equity.tickers
+            ]
         return (
             f"{party.name}: {netting_set.name}",
             "The trades of this portfolio under this netting set, with the life "
@@ -458,7 +460,7 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
             "contracts.",
             specs,
             said,
-            asset,
+            equity,
         )
 
     return book

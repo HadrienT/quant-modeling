@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import math
 from datetime import timedelta
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
 from .. import xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
-    from ..xva_equity import AssetMarket
+    from ..xva_equity import EquityMarkets
 from ..xva_schemas import (
     Adjustments,
     Estimate,
@@ -218,32 +218,63 @@ def _has_asset(specs: List[_Spec]) -> bool:
     return any(s.kind == "equity_option" for s in specs)
 
 
-def _asset_trades(
-    specs: List[_Spec], rates: _Rates, asset: "AssetMarket"
-) -> Tuple[List[dict], dict, float]:
-    """The trades of a netting set with equity options (lot X14), what
-    qm.xva_netting_set takes as `foreign` for the share, and the volatility
-    of the share in the model: the one that gives the option the model is
-    calibrated on its market Black volatility, once the interest rate's own
-    moves are counted in the forward's."""
-    try:
-        fit = qm.cross_currency_fx_volatility(
-            (rates.mean_reversion, rates.sigma),
-            # The dividend yield is known: a rate that does not move.
-            (rates.mean_reversion, 1e-10),
-            (0.0, asset.correlation.value, 0.0),
-            asset.calibration_expiry,
-            asset.market_volatility,
-            [],
+def _calibrated_shares(
+    specs: List[_Spec],
+    rates: _Rates,
+    equity: "EquityMarkets",
+    warnings: List[str],
+) -> Tuple[List[_Spec], "EquityMarkets", List[float]]:
+    """The volatility of each share in the model: the one that gives the
+    option it is calibrated on its market Black volatility, once the interest
+    rate's own moves are counted in the forward's. A share without such a
+    volatility leaves the netting set with its options, and is said in the
+    warnings; an error when no share remains."""
+    volatilities: Dict[str, float] = {}
+    failed: List[Tuple[str, RuntimeError]] = []
+    for share in equity.shares:
+        try:
+            volatilities[share.ticker] = qm.cross_currency_fx_volatility(
+                (rates.mean_reversion, rates.sigma),
+                # The dividend yield is known: a rate that does not move.
+                (rates.mean_reversion, 1e-10),
+                (0.0, share.correlation.value, 0.0),
+                share.calibration_expiry,
+                share.market_volatility,
+                [],
+            )["spot_volatility"]
+        except RuntimeError as exc:
+            failed.append((share.ticker, exc))
+    if not volatilities:
+        raise XvaUnavailable(str(failed[0][1])) from failed[0][1]
+    for ticker, exc in failed:
+        warnings.append(
+            f"The options on {ticker} are left out of this netting set: its "
+            f"volatility cannot be set in the model ({exc})."
         )
-    except RuntimeError as exc:
-        raise XvaUnavailable(str(exc)) from exc
+    out = {ticker for ticker, _ in failed}
+    return (
+        [s for s in specs if s.underlying not in out],
+        equity.only(list(volatilities)),
+        list(volatilities.values()),
+    )
+
+
+def _asset_trades(
+    specs: List[_Spec],
+    rates: _Rates,
+    equity: "EquityMarkets",
+    volatilities: List[float],
+) -> Tuple[List[dict], dict]:
+    """The trades of a netting set with equity options (lot X14), and what
+    qm.xva_netting_set takes as `foreign` for the shares, at their
+    `volatilities` in the model (_calibrated_shares)."""
     out = []
     for s in specs:
         if s.kind == "equity_option":
             out.append(
                 {
                     "kind": "asset_option",
+                    "asset": s.underlying,
                     "strike": s.rate,
                     "expiry": s.tenor,
                     "is_call": s.payer,
@@ -276,19 +307,25 @@ def _asset_trades(
         else:
             raise XvaInputError(
                 f"Next to equity options the engine takes dollar swaps and European "
-                f"swaptions, not a {s.kind.replace('_', ' ')}: its second factor is "
-                "the share."
+                f"swaptions, not a {s.kind.replace('_', ' ')}: its other factors "
+                "are the shares."
             )
     argument = {
-        "currency": asset.ticker,
         "domestic_currency": "USD",
-        "spot": asset.spot,
-        "dividend_yield": asset.dividend_yield,
-        "volatility": fit["spot_volatility"],
-        "rate_correlation": asset.correlation.value,
-        "index": asset.index,
+        "assets": [
+            {
+                "name": share.ticker,
+                "spot": share.spot,
+                "dividend_yield": share.dividend_yield,
+                "volatility": volatility,
+                "rate_correlation": share.correlation.value,
+                "index": share.index,
+            }
+            for share, volatility in zip(equity.shares, volatilities)
+        ],
+        "correlations": equity.correlation_matrix(),
     }
-    return out, argument, fit["spot_volatility"]
+    return out, argument
 
 
 def _two_currency_trades(

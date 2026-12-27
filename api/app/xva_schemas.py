@@ -213,6 +213,9 @@ class XvaTrade(BaseModel):
         "trade, the foreign one for an FX trade"
     )
     quantity: float = Field(description="-1 for a sold option")
+    underlying: Optional[str] = Field(
+        default=None, description="The share an equity option is on"
+    )
     #: The terms of a swap or a swaption; a script has only its text.
     payer: Optional[bool]
     notional: Optional[float]
@@ -499,7 +502,7 @@ class ForeignMarket(BaseModel):
 
 
 class EquityMarket(BaseModel):
-    """The share of a netting set that holds equity options (lot X14): a
+    """A share of a netting set that holds equity options (lot X14): a
     lognormal price under the Hull-White rate, with a known dividend yield."""
 
     ticker: str
@@ -530,6 +533,14 @@ class EquityMarket(BaseModel):
     correlation_end: date
 
 
+class EquityCorrelation(BaseModel):
+    """The correlation of two shares of the netting set, on weekly returns."""
+
+    first: str
+    second: str
+    estimate: CorrelationEstimate
+
+
 class XvaMarket(BaseModel):
     currency: str
     curve_as_of: date
@@ -541,7 +552,10 @@ class XvaMarket(BaseModel):
     #: None with two currencies: the historical measure covers one rate.
     historical: Optional[HistoricalDynamics]
     foreign: Optional[ForeignMarket] = None
-    equity: Optional[EquityMarket] = None
+    #: The shares of its equity options, and the correlation of each pair of
+    #: them, on the same weeks as their correlations with the interest rate.
+    equities: List[EquityMarket] = []
+    equity_correlations: List[EquityCorrelation] = []
     #: What the capital's PD rests on; None when the request gave its own.
     default_rate: Optional[HistoricalDefaultRate] = None
 

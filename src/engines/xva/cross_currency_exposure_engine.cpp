@@ -1,5 +1,7 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 
+#include "two_factor_streams.hpp"
+
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/instruments/fx/cross_currency_swap.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
@@ -20,10 +22,6 @@ namespace quantModeling
         constexpr Real kTimeEps = 1e-10;
         /// Paths per task, as in the one-currency engine.
         constexpr std::size_t kChunk = 256;
-        /// The streams of the foreign rate and of the exchange rate: the
-        /// domestic rate keeps the seed itself, the one-currency engine's.
-        constexpr std::uint64_t kForeignStream = 0x9E3779B97F4A7C15ULL;
-        constexpr std::uint64_t kFxStream = 0xC2B2AE3D27D4EB4FULL;
 
         /// A cash flow known today: > 0 received by the bank.
         struct Flow
@@ -449,6 +447,21 @@ namespace quantModeling
     {
     }
 
+    CrossCurrencyExposureEngine::CrossCurrencyExposureEngine(const MultiAssetHullWhiteModel &model)
+        : model_(model.asset(0)), assets_(&model)
+    {
+    }
+
+    std::size_t CrossCurrencyExposureEngine::add_on_asset(std::size_t k, const Instrument &instrument,
+                                                          Real quantity)
+    {
+        if (k >= assets())
+            throw InvalidInput("two-currency engine: there is no asset " + std::to_string(k));
+        const std::size_t trade = add(make_cross_currency_future_value(instrument, asset(k)), quantity);
+        trades_.back().asset = k;
+        return trade;
+    }
+
     std::size_t CrossCurrencyExposureEngine::add(const Instrument &instrument, Real quantity)
     {
         return add(make_cross_currency_future_value(instrument, model_), quantity);
@@ -474,7 +487,7 @@ namespace quantModeling
             throw InvalidInput("two-currency engine: null trade");
         if (!std::isfinite(quantity))
             throw InvalidInput("two-currency engine: the quantity must be finite");
-        trades_.push_back({std::move(trade), quantity});
+        trades_.push_back({std::move(trade), quantity, 0});
         return trades_.size() - 1;
     }
 
@@ -511,7 +524,7 @@ namespace quantModeling
         out.times = grid(settings.grid);
         if (settings.device == ComputeDevice::Auto)
             out.device_note = "the two-currency exposure engine runs on the CPU";
-        const std::size_t n = out.times.size(), N = settings.paths, K = trades_.size();
+        const std::size_t n = out.times.size(), N = settings.paths, K = trades_.size(), A = assets();
         const Time horizon = out.times.back();
 
         // The options whose underlying price is kept (#154 B5).
@@ -521,7 +534,7 @@ namespace quantModeling
                 if (trades_[k].value->has_underlying_price())
                     options.push_back(k);
         const std::size_t matrices =
-            K * (settings.keep_cashflows ? 2 : 1) + 1 + (scenarios ? 3 : 0) + options.size();
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (scenarios ? 2 + A : 0) + options.size();
         if (N > settings.memory_limit_bytes / sizeof(Real) / n / matrices)
             throw InvalidInput("two-currency engine: " + std::to_string(K) + " trades x " +
                                std::to_string(N) + " paths x " + std::to_string(n) +
@@ -538,25 +551,44 @@ namespace quantModeling
         }
 
         // The transitions, the discount weight P_d(0, T*) / P_d(t, T*) and
-        // the spot F(0, T*) e^z P_d(t, T*) / P_f(t, T*), date by date.
-        const HullWhiteCurveModel &domestic = model_.domestic(), &foreign = model_.foreign();
-        std::vector<CrossCurrencyHullWhiteModel::Transition> steps(n);
-        std::vector<Real> weight_scale(n), G_domestic(n), G_foreign(n), spot_scale(n);
-        const Real forward = model_.forward_fx(horizon);
+        // the spot F(0, T*) e^z P_d(t, T*) / P_f(t, T*), date by date; what
+        // belongs to asset k (the exchange rate is asset 0) is at i A + k.
+        const HullWhiteCurveModel &domestic = model_.domestic();
+        std::vector<CrossCurrencyHullWhiteModel::Transition> steps(n * A);
+        // What moves the spots together: at date i, A x A from i A A.
+        std::vector<Real> residual(n * A * A);
+        std::vector<Real> weight_scale(n), G_domestic(n), G_foreign(n * A), spot_scale(n * A);
         Time previous = 0.0;
         for (std::size_t i = 0; i < n; ++i)
         {
             const Time t = out.times[i];
-            steps[i] = model_.transition(previous, t, horizon);
+            if (assets_ != nullptr)
+            {
+                const MultiAssetHullWhiteModel::Transition step = assets_->transition(previous, t, horizon);
+                std::copy(step.assets.begin(), step.assets.end(), steps.begin() + static_cast<std::ptrdiff_t>(i * A));
+                std::copy(step.residual.begin(), step.residual.end(),
+                          residual.begin() + static_cast<std::ptrdiff_t>(i * A * A));
+            }
+            else
+            {
+                steps[i] = model_.transition(previous, t, horizon);
+                residual[i] = steps[i].cholesky[2][2];
+            }
             G_domestic[i] = domestic.G(t, horizon);
-            G_foreign[i] = foreign.G(t, horizon);
             const Real convexity_d = 0.5 * G_domestic[i] * G_domestic[i] * domestic.y(t);
-            const Real convexity_f = 0.5 * G_foreign[i] * G_foreign[i] * foreign.y(t);
-            const Real today_d = domestic.discount().discount(t), today_f = foreign.discount().discount(t);
+            const Real today_d = domestic.discount().discount(t);
             weight_scale[i] = today_d * std::exp(convexity_d);
-            spot_scale[i] = forward * (domestic.discount().discount(horizon) / today_d) /
-                            (foreign.discount().discount(horizon) / today_f) *
-                            std::exp(convexity_f - convexity_d);
+            for (std::size_t a = 0; a < A; ++a)
+            {
+                const HullWhiteCurveModel &foreign = asset(a).foreign();
+                const Real G = foreign.G(t, horizon), today_f = foreign.discount().discount(t);
+                const Real convexity_f = 0.5 * G * G * foreign.y(t);
+                G_foreign[i * A + a] = G;
+                spot_scale[i * A + a] = asset(a).forward_fx(horizon) *
+                                        (domestic.discount().discount(horizon) / today_d) /
+                                        (foreign.discount().discount(horizon) / today_f) *
+                                        std::exp(convexity_f - convexity_d);
+            }
             out.discount.push_back(today_d);
             previous = t;
         }
@@ -569,6 +601,8 @@ namespace quantModeling
         if (scenarios != nullptr)
             for (std::vector<Real> *matrix : {&scenarios->domestic, &scenarios->foreign, &scenarios->spot})
                 matrix->assign(N * n, 0.0);
+        if (scenarios != nullptr)
+            scenarios->other_spots.assign(A - 1, std::vector<Real>(N * n));
         if (settings.option_underlying)
         {
             out.option_underlying.assign(K, {});
@@ -578,28 +612,52 @@ namespace quantModeling
 
         const auto run_chunk = [&](std::size_t first, std::size_t last)
         {
-            std::vector<Real> x_d(n), x_f(n), spot(n), values(n), flows(n);
-            PhiloxGaussianSource draw_d(settings.seed), draw_f(settings.seed ^ kForeignStream),
-                draw_s(settings.seed ^ kFxStream);
+            // x_f and spot: the dates of asset 0, then those of asset 1, …
+            std::vector<Real> x_d(n), x_f(n * A), spot(n * A), values(n), flows(n);
+            PhiloxGaussianSource draw_d(settings.seed);
+            std::vector<PhiloxGaussianSource> draw_f, draw_s;
+            for (std::size_t a = 0; a < A; ++a)
+            {
+                draw_f.emplace_back(settings.seed ^ xva_streams::of_asset(xva_streams::kForeignStream, a));
+                draw_s.emplace_back(settings.seed ^ xva_streams::of_asset(xva_streams::kFxStream, a));
+            }
+            std::vector<Real> f(A), z(A), z2(A);
+            std::vector<CrossCurrencyPath> views;
+            for (std::size_t a = 0; a < A; ++a)
+                views.push_back({x_d.data(), x_f.data() + a * n, spot.data() + a * n});
             for (std::size_t p = first; p < last; ++p)
             {
                 draw_d.set_path(p);
-                draw_f.set_path(p);
-                draw_s.set_path(p);
-                Real d = 0.0, f = 0.0, z = 0.0;
+                for (std::size_t a = 0; a < A; ++a)
+                {
+                    draw_f[a].set_path(p);
+                    draw_s[a].set_path(p);
+                    f[a] = z[a] = 0.0;
+                }
+                Real d = 0.0;
                 const std::size_t row = p * n;
                 for (std::size_t i = 0; i < n; ++i)
                 {
-                    const CrossCurrencyHullWhiteModel::Transition &step = steps[i];
-                    const Real z0 = draw_d.next(), z1 = draw_f.next(), z2 = draw_s.next();
-                    d = step.decay[0] * d + step.drift[0] + step.cholesky[0][0] * z0;
-                    f = step.decay[1] * f + step.drift[1] + step.cholesky[1][0] * z0 +
-                        step.cholesky[1][1] * z1;
-                    z += step.drift[2] + step.cholesky[2][0] * z0 + step.cholesky[2][1] * z1 +
-                         step.cholesky[2][2] * z2;
+                    // The rate's own step is the same in every asset's model.
+                    const CrossCurrencyHullWhiteModel::Transition *step = steps.data() + i * A;
+                    const Real z0 = draw_d.next();
+                    d = step->decay[0] * d + step->drift[0] + step->cholesky[0][0] * z0;
                     x_d[i] = d;
-                    x_f[i] = f;
-                    spot[i] = spot_scale[i] * std::exp(z - G_domestic[i] * d + G_foreign[i] * f);
+                    for (std::size_t a = 0; a < A; ++a, ++step)
+                    {
+                        const Real z1 = draw_f[a].next();
+                        z2[a] = draw_s[a].next();
+                        f[a] = step->decay[1] * f[a] + step->drift[1] + step->cholesky[1][0] * z0 +
+                               step->cholesky[1][1] * z1;
+                        const Real *mix = residual.data() + (i * A + a) * A;
+                        Real move = step->drift[2] + step->cholesky[2][0] * z0 + step->cholesky[2][1] * z1;
+                        for (std::size_t b = 0; b <= a; ++b)
+                            move += mix[b] * z2[b];
+                        z[a] += move;
+                        x_f[a * n + i] = f[a];
+                        spot[a * n + i] = spot_scale[i * A + a] *
+                                          std::exp(z[a] - G_domestic[i] * d + G_foreign[i * A + a] * f[a]);
+                    }
                     out.discount_weight[row + i] = weight_scale[i] * std::exp(G_domestic[i] * d);
                 }
                 if (scenarios != nullptr)
@@ -608,18 +666,19 @@ namespace quantModeling
                         scenarios->domestic[row + i] = x_d[i];
                         scenarios->foreign[row + i] = x_f[i];
                         scenarios->spot[row + i] = spot[i];
+                        for (std::size_t a = 1; a < A; ++a)
+                            scenarios->other_spots[a - 1][row + i] = spot[a * n + i];
                     }
-                const CrossCurrencyPath path{x_d.data(), x_f.data(), spot.data()};
                 for (const std::size_t k : options)
                 {
                     std::vector<Real> &stored = out.option_underlying[k];
                     for (std::size_t i = 0; i < n; ++i)
-                        stored[row + i] = trades_[k].value->underlying_price(i, path);
+                        stored[row + i] = trades_[k].value->underlying_price(i, views[trades_[k].asset]);
                 }
                 for (std::size_t k = 0; k < K; ++k)
                 {
                     const Real quantity = trades_[k].quantity;
-                    trades_[k].value->evaluate_path(path, n, values.data(),
+                    trades_[k].value->evaluate_path(views[trades_[k].asset], n, values.data(),
                                                     settings.keep_cashflows ? flows.data() : nullptr);
                     std::vector<Real> &stored = out.trade_values[k];
                     for (std::size_t i = 0; i < n; ++i)

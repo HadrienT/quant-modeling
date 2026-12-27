@@ -2912,8 +2912,31 @@
         "title": "EngineBuild",
         "type": "object"
       },
+      "EquityCorrelation": {
+        "description": "The correlation of two shares of the netting set, on weekly returns.",
+        "properties": {
+          "estimate": {
+            "$ref": "#/components/schemas/CorrelationEstimate"
+          },
+          "first": {
+            "title": "First",
+            "type": "string"
+          },
+          "second": {
+            "title": "Second",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "second",
+          "estimate"
+        ],
+        "title": "EquityCorrelation",
+        "type": "object"
+      },
       "EquityMarket": {
-        "description": "The share of a netting set that holds equity options (lot X14): a\nlognormal price under the Hull-White rate, with a known dividend yield.",
+        "description": "A share of a netting set that holds equity options (lot X14): a\nlognormal price under the Hull-White rate, with a known dividend yield.",
         "properties": {
           "calibration_expiry": {
             "title": "Calibration Expiry",
@@ -17545,15 +17568,21 @@
               }
             ]
           },
-          "equity": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EquityMarket"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "equities": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EquityMarket"
+            },
+            "title": "Equities",
+            "type": "array"
+          },
+          "equity_correlations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EquityCorrelation"
+            },
+            "title": "Equity Correlations",
+            "type": "array"
           },
           "foreign": {
             "anyOf": [
@@ -18640,6 +18669,18 @@
               }
             ],
             "title": "Tenor"
+          },
+          "underlying": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The share an equity option is on",
+            "title": "Underlying"
           },
           "value_today": {
             "title": "Value Today",
