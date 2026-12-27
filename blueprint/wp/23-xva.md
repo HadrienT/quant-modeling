@@ -3233,6 +3233,12 @@ Swaps alone, and the books under the regression margin, do not move by a bit; no
 
 **What changes** (quotes of 30 September 2026, 5,000 paths, the setting of § #824's table; "before" is the engine with neither #824 nor #825):
 
-@@TABLE@@
+| Book | MVA, before | with #824 | with both | KVA, before | with both | Unilateral CVA, before | with both |
+|---|---|---|---|---|---|---|---|
+| bought swaption (1y into 10y, 10 million) | −5,858 | −5,511 | −5,511 | −1,664 | −1,654 | −1.99 | −1.97 |
+| sold swaption | −5,511 | −5,858 | −5,896 | −1,728 | −1,728 | −1.54 | −1.54 |
+| balanced book | −3,752 | −3,519 | −3,519 | −883 | −881 | −0.99 | −0.98 |
 
-**Tests.** `SimmPortfolio.AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`: random books of options at any expiry, given to the engine and as CRIF rows to `simm_portfolio`, agree on both sides and under both versions; at 45 days the curvature is the one worked out by hand. `Simm.TheFiguresOfABookUnderTheFirstVersion` holds the figure of a separate Python calculation. Both fail with the former order.
+The margin of today is the one of § #824's table: the option expires in one year, a standard expiry. The curvature moves on the later dates of the profile, as the expiry falls between two of them, and only for the side the curvature charges: received on a bought option (CVA, KVA), posted on a sold one (MVA). Swaps have no curvature and do not move.
+
+**Tests.** `SimmPortfolio.AnOptionBetweenTwoTenorsHasTheCurvatureOfItsRows`: random books of options at any expiry, given to the engine and as CRIF rows to `simm_portfolio`, agree on both sides and under both versions; at 45 days the curvature is the one worked out by hand. `Simm.TheFiguresOfABookUnderTheFirstVersion` holds the figure of a separate Python calculation. Both were seen to fail with the former order.
