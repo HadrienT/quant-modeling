@@ -145,11 +145,21 @@ namespace quantModeling
         // Its constructor checks the parameters.
         const CheyetteSvModel start(initial, discount, projection);
         if (quotes.size() < 3 * initial.alpha.size())
-            throw InvalidInput("calibrate_cheyette_sv: at least three quotes per bucket");
+            throw InvalidInput("calibrate_cheyette_sv: fewer quotes than parameters");
         for (const SwaptionSmileQuote &q : quotes)
             if (!(q.expiry > 0.0) || !(q.tenor > 0.0) || !(q.normal_vol > 0.0) || !(q.weight >= 0.0) ||
                 !std::isfinite(q.expiry + q.tenor + q.normal_vol + q.weight + q.strike))
                 throw InvalidInput("calibrate_cheyette_sv: expiry, tenor and vol must be > 0, all finite");
+
+        // A bucket is seen by the quotes that expire after its start.
+        for (std::size_t b = 0; b < initial.alpha.size(); ++b)
+        {
+            const Time from = b == 0 ? 0.0 : initial.bucket_ends[b - 1];
+            const auto seen = std::count_if(quotes.begin(), quotes.end(), [&](const SwaptionSmileQuote &q)
+                                            { return q.weight > 0.0 && q.expiry > from; });
+            if (seen < 3)
+                throw InvalidInput("calibrate_cheyette_sv: a bucket needs three quotes that expire after its start");
+        }
 
         const SmileObjective objective(discount, projection, initial, quotes, settings);
         std::vector<Real> x;

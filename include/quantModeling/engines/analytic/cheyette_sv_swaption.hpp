@@ -27,7 +27,7 @@ namespace quantModeling
         Volatility volatility = Volatility::Grid;
         int steps_per_year = 24; ///< of the expected state and of the equations in sigma; at least 48 in all
         int vol_points = 161;    ///< of the grid in ln sigma
-        int frequencies = 48;    ///< of the Fourier integral
+        int frequencies = 48;    ///< of the Fourier integral; more for a strike beyond 8 sd
     };
 
     /**
@@ -50,15 +50,17 @@ namespace quantModeling
      * (t, ln sigma) (eq. 3.43 to 3.47), by Crank-Nicolson and centred
      * differences. Volatility::Polynomial replaces them by the paper's
      * expansion in powers of sigma - theta (E1), which adds an error and
-     * fails at a broad volatility; the paper's calibrations use it.
+     * fails at a broad volatility; the paper calibrates its ordinary
+     * regimes with it.
      *
-     * The approximations' error is not zero: against the model's own prices
-     * the paper finds up to 0.02 bp of normal volatility left by FirstOrder
-     * in its ordinary regimes. simulate_swaption prices the model itself.
+     * The approximations' error is not zero: against the model's own prices,
+     * up to 0.06 bp of normal volatility for FirstOrder in the paper's
+     * ordinary regimes. simulate_swaption prices the model itself.
      *
      * `swap.fixed_rate` is not read; `swap.payer` gives the side.
      * @return today's value of the swaption struck at each of `strikes`.
-     * @throws InvalidInput when a price is not finite.
+     * @throws InvalidInput when a price is not finite, or a strike more than
+     *         64 standard deviations from the forward.
      */
     std::vector<Real> cheyette_sv_swaptions(const InterestRateSwap &swap, Time expiry, const std::vector<Real> &strikes,
                                             const CheyetteSvModel &model,

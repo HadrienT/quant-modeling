@@ -92,14 +92,16 @@ skew, eps the curvature. Bonds keep the formula of §2.
   lot 1's model.
 - **European swaptions** (`engines/analytic/cheyette_sv_swaption.hpp`): the
   paper's transform under the annuity measure, with the swap rate's loading
-  frozen or expanded to first order (eq. 3.43 to 3.47). Two departures. The
-  volatility's equations are solved on a grid of ln sigma; the paper's
-  polynomials of degree six ("E1") are kept, to compare with its tables. The
+  frozen or expanded to first order (eq. 3.43 to 3.47). The
+  volatility's equations are solved on a grid of ln sigma, the paper's
+  reference; the polynomials of degree six ("E1") with which it calibrates its
+  ordinary regimes are kept, to compare with its tables. One departure: the
   inversion subtracts a Gaussian price and integrates along the imaginary axis,
-  where no moment can explode.
+  where no moment can explode. A strike beyond 8 standard deviations takes a
+  finer rule; beyond 64 it is refused.
 - **Calibration** (`market/cheyette_sv_calibration.hpp`): Levenberg-Marquardt
   on (ln alpha, beta, ln eps) per bucket, price errors over the vega
-  (eq. 4.16).
+  (eq. 4.16). A bucket that fewer than three quotes see is refused.
 - **Exercise rule**: the volatility is a second regressor in
   `swaption_lsm.hpp` when the model has one. A higher price is a better lower
   bound: on the test's Bermudan it goes from 0.076286 to 0.077637, for a
@@ -111,7 +113,7 @@ skew, eps the curvature. Bonds keep the formula of §2.
 | No volatility of volatility, transform against Hull-White's closed form | at most 0.02 bp of volatility at first order, up to 1.2 bp with the frozen loading |
 | One step's moments against a refined one | orders 2.88 to 3.03 for one step, so weak order two |
 | Bonds and bank account on the paths | they reprice the curve |
-| Transform at first order against 2^22 paths, normal volatility | -0.06 to +0.02 bp in the ordinary regimes; up to -0.6 bp and -0.5 bp in the two stressed ones |
+| Transform at first order against the paths, normal volatility | on 2^22 paths, -0.06 to +0.02 bp in the ordinary regimes, up to -0.6 bp and -0.5 bp in the two stressed ones; the test repeats 5 years into 10 on 2^18 |
 | sigma, theta and alpha rescaled; two equal buckets against one | same prices |
 
 The transform is converged to 0.005 bp in the ordinary regimes and 0.02 bp in
@@ -127,11 +129,11 @@ brackets; "fit" and "holdout" are root mean squared errors in bp.
 | Regime, loading | alpha | beta | eps | Fit | Holdout |
 |---|---|---|---|---|---|
 | Moderate, frozen | 0.012009 [0.012009] | -0.02004 [-0.01995] | 0.16359 [0.16267] | 0.386 [0.377] | 0.323 [0.317] |
-| Moderate, first order | | -0.04999 [-0.04994] | 0.17887 [0.17826] | 0.013 [0.015] | 0.011 [0.012] |
+| Moderate, first order | 0.012002 [0.012002] | -0.04999 [-0.04994] | 0.17887 [0.17826] | 0.013 [0.015] | 0.011 [0.012] |
 | Negative skew, frozen | 0.011979 [0.011980] | -0.17207 [-0.17207] | 0.29327 [0.29400] | 0.328 [0.314] | 0.272 [0.262] |
 | Negative skew, first order | 0.012000 [0.012000] | -0.19664 [-0.19658] | 0.29481 [0.29495] | 0.042 [0.038] | 0.034 [0.032] |
-| Moderate, non-flat curve, frozen | | -0.02002 [-0.02016] | 0.16364 [0.16303] | 0.386 [0.378] | 0.323 [0.317] |
-| Moderate, non-flat curve, first order | | -0.04999 [-0.04987] | 0.17889 [0.17825] | 0.013 [0.014] | 0.011 [0.010] |
+| Moderate, non-flat curve, frozen | 0.012009 [not printed] | -0.02002 [-0.02016] | 0.16364 [0.16303] | 0.386 [0.378] | 0.323 [0.317] |
+| Moderate, non-flat curve, first order | 0.012002 [not printed] | -0.04999 [-0.04987] | 0.17889 [0.17825] | 0.013 [0.014] | 0.011 [0.010] |
 
 True values: (beta, eps) = (-0.05, 0.18) and (-0.20, 0.30). The published
 parameters come back, within 0.6 % on eps. With our grid in place of the
@@ -150,8 +152,9 @@ What does not come back, or only with a correction:
 - **Two buckets, errors of fit: not recovered**, even at three years. Fit and
   holdout 0.101 and 0.082 [0.124 and 0.110] frozen, 0.011 and 0.009 [0.067 and
   0.066] first order. Not explained.
-- **Errors of fit with one bucket and a frozen loading** are 2 % to 5 % above
-  the paper's. Not explained.
+- **Errors of fit with one bucket** are near the paper's, not equal: 2 % to 5 %
+  above with a frozen loading, and within 0.004 bp at first order, where the
+  error itself is 0.01 to 0.04 bp. Not explained.
 - **Loading errors (Table 4).** They come back in the three ordinary regimes.
   In the two stressed ones, on 1,600,000 paths of 64 steps a year, the frozen
   errors are close, the linear ones 6 % and 9 % above the paper's: **not

@@ -51,8 +51,9 @@ namespace quantModeling
      * fifth of the at-the-money vega. alpha within [1e-5, 0.2], |beta| <= 3,
      * epsilon within [1e-3, 3].
      *
-     * @throws InvalidInput without at least as many quotes as parameters, or
-     *         on a quote that is not positive or finite.
+     * @throws InvalidInput without at least as many quotes as parameters, on
+     *         a bucket with fewer than three quotes that expire after its
+     *         start (nothing would determine it), or on a quote that is not positive or finite.
      */
     CheyetteSvCalibration calibrate_cheyette_sv(const DiscountCurve &discount, const DiscountCurve &projection,
                                                 const CheyetteSvParams &initial,

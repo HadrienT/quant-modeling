@@ -468,11 +468,20 @@ namespace quantModeling
         // price is Bachelier's, the integrand has no pole left and the
         // contour goes to c = 0: there no term of the equations grows, however
         // broad the volatility. Midpoint rule: it converges exponentially.
-        const Real du = 0.25 / sd;
+        // Its error repeats the correction every 2 pi / du, 25 sd: a strike
+        // further than 8 sd needs a finer rule.
+        Real distance = 0.0;
+        for (const Real k : strikes)
+            distance = std::max(distance, std::abs(k - today.S));
+        const Real finer = std::max(1.0, std::ceil(distance / (8.0 * sd)));
+        if (!(finer <= 8.0))
+            throw InvalidInput("cheyette_sv_swaptions: a strike is more than 64 standard deviations away");
+        const Real du = 0.25 / (sd * finer);
+        const int frequencies = settings.frequencies * static_cast<int>(finer);
         std::vector<Real> prices;
         for (const Real k : strikes)
             prices.push_back(bachelier_swaption(true, today.S, k, 1.0, sd, 1.0));
-        for (int j = 0; j < settings.frequencies; ++j)
+        for (int j = 0; j < frequencies; ++j)
         {
             const Real u = (j + 0.5) * du;
             const Transform m = on_grid ? on_the_grid({0.0, u}) : by_polynomials({0.0, u});

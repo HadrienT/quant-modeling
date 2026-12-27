@@ -463,6 +463,7 @@ namespace quantModeling
         // but removes.
         const CheyetteSvModel sv(regime(0.03, 0.3, 0.2, 0.010, 0.0, 0.0), sloped_curve(), sloped_curve(0.0025));
         const HullWhiteCurveModel hw(0.03, 0.010, sloped_curve(), sloped_curve(0.0025));
+        Real worst = 0.0;
         for (const bool payer : {true, false})
             for (const Time expiry : {1.0, 5.0})
             {
@@ -479,8 +480,12 @@ namespace quantModeling
                     const Real exact = hull_white_european_swaption({swap, expiry}, hw);
                     const Real vega = 100.0 * bachelier_vega(f.forward, strikes[k], expiry, 0.009, f.annuity) * 1e-4;
                     EXPECT_NEAR((one[k] - exact) / vega, 0.0, 0.05) << "bp of vol, expiry " << expiry << " K " << strikes[k];
+                    worst = std::max(worst, std::abs(zero[k] - exact) / vega);
                 }
             }
+        // Frozen: 1.2 bp, a smile of the approximation, not of the model.
+        EXPECT_GT(worst, 1.0);
+        EXPECT_LT(worst, 1.5);
     }
 
     TEST(CheyetteSv, WithoutVolOfVolTheEngineIsLot1s)
@@ -665,16 +670,17 @@ namespace quantModeling
     TEST(CheyetteSv, TheTransformIsTheSimulation)
     {
         // 5Yx10Y at the money and +-1 sd, in bp of normal vol: the first order
-        // within the paper's own error of the model, the frozen loading off
-        // by its skew.
+        // against the model itself. Tolerance: its error (WP 39 §5) and four
+        // standard errors.
         ThreadPool pool;
         pool.start(3);
         struct Case
         {
             CheyetteSvParams p;
             Real first;
+            bool stressed = false;
         };
-        for (const Case &c : {Case{kModerate, 0.15}, Case{kNegativeSkew, 0.2}, Case{kBroadStress, 1.0}})
+        for (const Case &c : {Case{kModerate, 0.05}, Case{kNegativeSkew, 0.06}, Case{two_buckets(3.0), 0.06}, Case{kStateStress, 0.6, true}, Case{kBroadStress, 0.5, true}})
         {
             const CheyetteSvModel model(c.p, flat_curve());
             Smile s = smile(model, 5.0, 10);
@@ -682,7 +688,8 @@ namespace quantModeling
             for (const Real m : {-1.0, 0.0, 1.0})
             {
                 s.strikes.push_back(s.forward + m * sd);
-                s.deltas.push_back(0.5 * std::erfc(m / std::sqrt(2.0)));
+                // Stressed, the left tail is heavy: a payer alone leaves it out.
+                s.deltas.push_back(c.stressed ? 0.0 : 0.5 * std::erfc(m / std::sqrt(2.0)));
                 s.values.push_back(bachelier_swaption(true, s.forward, s.strikes.back(), 1.0, sd, s.annuity));
             }
             const SimulationMCResult mc = simulate_smiles(model, {s}, 1 << 18, &pool);
@@ -690,7 +697,7 @@ namespace quantModeling
             for (std::size_t k = 0; k < 3; ++k)
             {
                 const Real bp = bachelier_vega(s.forward, s.strikes[k], 5.0, sd / std::sqrt(5.0), s.annuity) * 1e-4;
-                EXPECT_NEAR((first[k] - mc.values[k]) / bp, 0.0, c.first) << "strike " << k;
+                EXPECT_NEAR((first[k] - mc.values[k]) / bp, 0.0, c.first + 4.0 * mc.std_errors[k] / bp) << "strike " << k;
             }
         }
     }
@@ -738,6 +745,27 @@ namespace quantModeling
         EXPECT_GT(with.npv(), best + 4.0 * with.std_error());
     }
 
+    TEST(CheyetteSv, FarStrikesHaveAPrice)
+    {
+        // Up to 33 %, 27 standard deviations: a midpoint rule left at its
+        // first step returns -1e-4 there. What is left is rounding.
+        const CheyetteSvModel model(kBroadStress, flat_curve());
+        const InterestRateSwap swap = make_swap(1.0, 5.0, 0.0, 1, 1);
+        std::vector<Real> strikes;
+        for (int i = 0; i <= 10; ++i)
+            strikes.push_back(0.03 + 0.03 * i);
+        const auto far = cheyette_sv_swaptions(swap, 1.0, strikes, model);
+        for (std::size_t k = 1; k + 1 < far.size(); ++k)
+        {
+            EXPECT_GT(far[k], -1e-10) << strikes[k];
+            EXPECT_LT(far[k], far[k - 1] + 1e-10) << strikes[k];
+            EXPECT_GT(far[k - 1] + far[k + 1], 2.0 * far[k] - 1e-10) << strikes[k];
+        }
+        // The strikes priced together do not change a price.
+        EXPECT_NEAR(cheyette_sv_swaptions(swap, 1.0, {0.03}, model)[0], far[0], 1e-6 * far[0]);
+        EXPECT_THROW(cheyette_sv_swaptions(swap, 1.0, {5.0}, model), InvalidInput);
+    }
+
     TEST(CheyetteSv, InputsAreChecked)
     {
         const auto refused = [](const std::function<void(CheyetteSvParams &)> &change)
@@ -770,6 +798,12 @@ namespace quantModeling
         EXPECT_THROW(calibrate_cheyette_sv(flat_curve(), flat_curve(), kModerate,
                                            {{1.0, 5.0, 0.02, 0.01}, {1.0, 5.0, 0.03, -0.01}, {1.0, 5.0, 0.04, 0.01}}),
                      InvalidInput);
+        // No quote after the second bucket's start: nothing determines it.
+        std::vector<SwaptionSmileQuote> quotes;
+        for (const Time expiry : {1.0, 3.0, 5.0})
+            for (const Real strike : {0.02, 0.025, 0.03})
+                quotes.push_back({expiry, 5.0, strike, 0.01});
+        EXPECT_THROW(calibrate_cheyette_sv(flat_curve(), flat_curve(), two_buckets(5.0), quotes), InvalidInput);
     }
 
 } // namespace quantModeling
