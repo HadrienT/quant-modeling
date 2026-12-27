@@ -314,15 +314,17 @@ namespace quantModeling
             exercise_bonds.push_back(swap_as_bonds(swap, t, model));
 
         // Grid around the terminal-measure mean of x at the last exercise,
-        // further right where a date needs it: deflated by P(., T_N) the value
+        // wider where another date needs it. To the right: deflated by P(., T_N) the value
         // grows like e^{G x}, so its weight sits G var above x's mean (the
         // date's own forward measure).
         const auto last = model.transition(0.0, ex.back(), TN);
-        const Real lo = last.drift - settings.grid_std_devs * std::sqrt(last.variance);
+        Real lo = last.drift - settings.grid_std_devs * std::sqrt(last.variance);
         Real hi = last.drift + settings.grid_std_devs * std::sqrt(last.variance);
         for (const Time t : ex)
         {
             const auto law = model.transition(0.0, t, TN);
+            // The mean -G y is lowest at a middle date, not at the last.
+            lo = std::min(lo, law.drift - settings.grid_std_devs * std::sqrt(law.variance));
             hi = std::max(hi, law.drift + model.G(t, TN) * law.variance +
                                   settings.grid_std_devs * std::sqrt(law.variance));
         }

@@ -360,6 +360,21 @@ namespace quantModeling
         EXPECT_NEAR(bermudan / hull_white_bermudan_swaption({swap, dates}, m, {1201, 8.0}), 1.0, 2e-4);
     }
 
+    TEST(HullWhiteCurve, TheBermudanGridIsWideEnoughAtEveryDate)
+    {
+        // The terminal-measure mean of x is lowest at the middle dates: a grid
+        // whose left end came from the last one lost 1.4 % here. Only a wider
+        // grid shows it, more points give the same wrong price.
+        const HullWhiteCurveModel m(1e-4, 0.10, ois_curve());
+        const InterestRateSwap swap = make_swap(1.0, 49.0, 0.045, 1, 4);
+        std::vector<Time> dates;
+        for (int i = 1; i < 50; ++i)
+            dates.push_back(i);
+        EXPECT_NEAR(hull_white_bermudan_swaption({swap, dates}, m) /
+                        hull_white_bermudan_swaption({swap, dates}, m, {401, 10.0}),
+                    1.0, 1e-3);
+    }
+
     TEST(HullWhiteCurve, ABermudanTheGridCannotHoldIsRefused)
     {
         const HullWhiteCurveModel m(-0.1, 0.03, ois_curve());
