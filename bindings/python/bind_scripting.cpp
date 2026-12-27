@@ -268,7 +268,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              bool second_order_jumps_measured,
                              const std::shared_ptr<FittedExerciseRule> &exercise_rule,
                              bool return_exercise_rule, const std::string &exercise_variance_scheme,
-                             bool exercise_rule_error)
+                             bool exercise_rule_error, const std::string &variance_bump_scheme,
+                             int variance_bump_steps_per_year, int exercise_steps_per_year)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -344,6 +345,12 @@ static py::dict price_script(const std::string &script, double spot, double rate
     spec.variance_scheme = variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
     if (!exercise_variance_scheme.empty() && exercise_variance_scheme != "euler" && exercise_variance_scheme != "qe")
         throw InvalidInput("exercise_variance_scheme must be 'euler', 'qe' or '' (the run's own)");
+    if (variance_bump_scheme != "euler" && variance_bump_scheme != "qe")
+        throw InvalidInput("variance_bump_scheme must be 'euler' or 'qe'");
+    if (variance_bump_steps_per_year < 0)
+        throw InvalidInput("variance_bump_steps_per_year must be >= 0 (0: the run's own)");
+    if (exercise_steps_per_year < 0)
+        throw InvalidInput("exercise_steps_per_year must be >= 0 (0: the run's own)");
     if (model == "rough_bergomi")
     {
         const auto get = [&](const char *k, double fallback)
@@ -503,12 +510,14 @@ static py::dict price_script(const std::string &script, double spot, double rate
                 ScriptedProduct<Real> probe(script, ctx, script_settings, fixings);
                 if (probe.has_exercise())
                 {
-                    // The scheme the rule is fitted under, when it is not
+                    // The scheme and step the rule is fitted under, when not
                     // the run's: the greeks then hold the price's rule.
                     scripting::ScriptModelSpec rule_spec = spec;
                     if (!exercise_variance_scheme.empty())
                         rule_spec.variance_scheme =
                             exercise_variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
+                    if (exercise_steps_per_year > 0)
+                        rule_spec.max_dt = 1.0 / static_cast<double>(exercise_steps_per_year);
                     auto m = scripting::make_script_model<Real>(rule_spec);
                     check_underlyings(probe.n_underlyings(), m->n_underlyings());
                     // the pilot on the request's threads (§17)
@@ -674,6 +683,12 @@ static py::dict price_script(const std::string &script, double spot, double rate
                 std::optional<CrnBumpRisks> crn;
                 std::string why;
                 const VarianceBumpSizes bumps;
+                // Prices, not adjoints: their own scheme and step (#888).
+                scripting::ScriptModelSpec bump_spec = spec;
+                bump_spec.variance_scheme =
+                    variance_bump_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
+                if (variance_bump_steps_per_year > 0)
+                    bump_spec.max_dt = 1.0 / static_cast<double>(variance_bump_steps_per_year);
                 {
                     py::gil_scoped_release release;
                     ScriptedProduct<Real> product(script, ctx, script_settings, fixings);
@@ -692,7 +707,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
                         threads > 0 ? threads - 1 : std::min<std::size_t>(available_cpus(), 16) - 1;
                     if (bump_workers > 0)
                         bump_pool.start_on_demand(bump_workers);
-                    crn = variance_parameter_risks_crn(product, spec, bump_settings,
+                    crn = variance_parameter_risks_crn(product, bump_spec, bump_settings,
                                                        bump_workers > 0 ? &bump_pool : nullptr, why, bumps);
                 }
                 if (crn)
@@ -700,7 +715,11 @@ static py::dict price_script(const std::string &script, double spot, double rate
                     aad_advice.push_back(scripting::replace_variance_parameter_risks(
                         *res.risks, spec.heston, crn->labels, crn->values, crn->std_errors, bumps.v0, crn->bumps.back()));
                     bump_note = " | variance-parameter risks by bumping: " + std::to_string(crn->pricings) +
-                                " pricings on the " + crn->device;
+                                " pricings on the " + crn->device +
+                                (variance_bump_scheme == "qe" ? ", variance by QE at " : ", variance by Euler at ") +
+                                std::to_string(variance_bump_steps_per_year > 0 ? variance_bump_steps_per_year
+                                                                                : steps_per_year) +
+                                " steps/yr";
                 }
                 else
                 {
@@ -1057,13 +1076,18 @@ void register_scripting(py::module_ &m)
           py::arg("milstein_before_dates") = false, py::arg("second_order_jumps_measured") = false,
           py::arg("exercise_rule") = std::shared_ptr<FittedExerciseRule>{}, py::arg("return_exercise_rule") = false,
           py::arg("exercise_variance_scheme") = "", py::arg("exercise_rule_error") = false,
+          py::arg("variance_bump_scheme") = "euler", py::arg("variance_bump_steps_per_year") = 0,
+          py::arg("exercise_steps_per_year") = 0,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. return_exercise_rule: a price run returns the early-exercise "
           "rule it fitted as 'exercise_rule', which an adjoint run of the same request takes as "
           "exercise_rule instead of fitting its own; exercise_variance_scheme: the scheme an adjoint "
-          "run fits its rule under when it has to ('' : its own); exercise_rule_error: an adjoint run "
+          "run fits its rule under when it has to ('' : its own), at exercise_steps_per_year (0: its own); "
+          "exercise_rule_error: an adjoint run "
           "adds to each risk's error what the noise of the fitted rule does to it (one more run's worth of "
-          "paths; WP 16 § 16), and the price run that returns the rule must ask for it too. second_order_jumps_measured: a hard payoff "
+          "paths; WP 16 § 16), and the price run that returns the rule must ask for it too. variance_bump_scheme, "
+          "variance_bump_steps_per_year: how an adjoint run under Heston or SLV steps the bumped prices that "
+          "replace its risks to the variance parameters below Feller (0: the run's steps). second_order_jumps_measured: a hard payoff "
           "comparing the spot takes the bump on the GPU's hard adjoint for its "
           "second order (a library product whose jumps were measured to cost that "
           "adjoint less than its error, # greeks: unsmoothed; WP 26 § #744). "

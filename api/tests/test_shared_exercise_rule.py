@@ -54,8 +54,8 @@ def test_price_and_greeks_hold_the_same_rule(store, monkeypatch, model):  # noqa
     monkeypatch.setattr(
         ps,
         "_qe_price_euler_risks",
-        lambda run, greeks, second, greeks_only=False: two_runs(
-            run, greeks, second, greeks_only=True
+        lambda run, greeks, second, greeks_only=False, risk_steps=None: two_runs(
+            run, greeks, second, greeks_only=True, risk_steps=risk_steps
         ),
     )
     calls.clear()

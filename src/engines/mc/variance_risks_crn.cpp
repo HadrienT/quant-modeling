@@ -30,11 +30,6 @@ namespace quantModeling
         s.mc_spot_control = false;
         s.mc_importance_drift = false;
 
-        // The adjoint run's variance step (its price is the one these risks
-        // belong to): full-truncation Euler.
-        scripting::ScriptModelSpec base = spec;
-        base.variance_scheme = mc::VarianceScheme::Euler;
-
         const HestonParams &h0 = spec.heston;
         struct Param
         {
@@ -54,7 +49,7 @@ namespace quantModeling
         CrnBumpRisks out;
         auto price = [&](double HestonParams::*field, double value) -> SimulationMCResult
         {
-            scripting::ScriptModelSpec bumped = base;
+            scripting::ScriptModelSpec bumped = spec;
             bumped.heston.*field = value;
             auto model = scripting::make_script_model<Real>(bumped);
             SimulationMCResult r = simulate_script(product, *model, s, pool);
