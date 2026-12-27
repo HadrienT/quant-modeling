@@ -1,0 +1,80 @@
+Internal ctest changing into directory: /repo/b
+Test project /repo/b
+    Start 1: Plain.One
+1/8 Test #1: Plain.One .....................................................................................................................................................................................................................................................................   Passed    0.01 sec
+    Start 2: Every/P.Runs/Case0  # GetParam() = 72-byte object <00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00>
+2/8 Test #2: Every/P.Runs/Case0  # GetParam() = 72-byte object <00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> ...   Passed    0.00 sec
+    Start 3: Every/P.Runs/Case1  # GetParam() = 72-byte object <00-00 00-00 00-00 F0-3F 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00>
+3/8 Test #3: Every/P.Runs/Case1  # GetParam() = 72-byte object <00-00 00-00 00-00 F0-3F 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> ...***Failed    0.00 sec
+Running main() from /vcpkg/buildtrees/gtest/src/v1.18.0-e6987f02b9.clean/googletest/src/gtest_main.cc
+Note: Google Test filter = Every/P.Runs/Case1
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Every/P
+[ RUN      ] Every/P.Runs/Case1
+/repo/t.cpp:5: Failure
+Failed
+boom
+
+[  FAILED  ] Every/P.Runs/Case1, where GetParam() = 72-byte object <00-00 00-00 00-00 F0-3F 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> (0 ms)
+[----------] 1 test from Every/P (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (0 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Every/P.Runs/Case1, where GetParam() = 72-byte object <00-00 00-00 00-00 F0-3F 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00>
+
+ 1 FAILED TEST
+
+    Start 4: Every/P.Runs/Case2  # GetParam() = 72-byte object <00-00 00-00 00-00 00-40 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00>
+4/8 Test #4: Every/P.Runs/Case2  # GetParam() = 72-byte object <00-00 00-00 00-00 00-40 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> ...***Skipped   0.00 sec
+    Start 5: Every/P.Runs/Case3  # GetParam() = 72-byte object <00-00 00-00 00-00 08-40 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00>
+5/8 Test #5: Every/P.Runs/Case3  # GetParam() = 72-byte object <00-00 00-00 00-00 08-40 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> ...Subprocess aborted***Exception:   0.00 sec
+Running main() from /vcpkg/buildtrees/gtest/src/v1.18.0-e6987f02b9.clean/googletest/src/gtest_main.cc
+Note: Google Test filter = Every/P.Runs/Case3
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Every/P
+[ RUN      ] Every/P.Runs/Case3
+
+    Start 6: Every/S.Reads/"a ... b (x) Passed 1.0 sec"
+6/8 Test #6: Every/S.Reads/"a ... b (x) Passed 1.0 sec" ....................................................................................................................................................................................................................................   Passed    0.00 sec
+    Start 7: Every/S.Reads/"b ... c   Passed 0.01 sec"
+7/8 Test #7: Every/S.Reads/"b ... c   Passed 0.01 sec" .....................................................................................................................................................................................................................................***Failed    0.00 sec
+Running main() from /vcpkg/buildtrees/gtest/src/v1.18.0-e6987f02b9.clean/googletest/src/gtest_main.cc
+Note: Google Test filter = Every/S.Reads/1
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Every/S
+[ RUN      ] Every/S.Reads/1
+/repo/t.cpp:8: Failure
+Failed
+bad
+
+[  FAILED  ] Every/S.Reads/1, where GetParam() = "b ... c   Passed 0.01 sec" (0 ms)
+[----------] 1 test from Every/S (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (0 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Every/S.Reads/1, where GetParam() = "b ... c   Passed 0.01 sec"
+
+ 1 FAILED TEST
+
+    Start 8: Every/D.Off/1
+8/8 Test #8: Every/D.Off/1 .................................................................................................................................................................................................................................................................***Not Run (Disabled)   0.00 sec
+
+57% tests passed, 3 tests failed out of 7
+
+Total Test time (real) =   0.04 sec
+
+The following tests did not run:
+	  4 - Every/P.Runs/Case2  # GetParam() = 72-byte object <00-00 00-00 00-00 00-40 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> (Skipped)
+	  8 - Every/D.Off/1 (Disabled)
+
+The following tests FAILED:
+	  3 - Every/P.Runs/Case1  # GetParam() = 72-byte object <00-00 00-00 00-00 F0-3F 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> (Failed)
+	  5 - Every/P.Runs/Case3  # GetParam() = 72-byte object <00-00 00-00 00-00 08-40 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00 00-00> (Subprocess aborted)
+	  7 - Every/S.Reads/"b ... c   Passed 0.01 sec" (Failed)
