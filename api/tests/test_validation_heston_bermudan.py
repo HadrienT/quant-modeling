@@ -1,7 +1,7 @@
 """The validation files of Heston and of the Bermudan swaption under
-Hull-White (docs/validation/): the documents say what their results say, the
-challengers are right where the answer is known, and the results are still what
-the library gives."""
+Hull-White (docs/validation/): a missed limit shows, the challengers are right
+where the answer is known, and the results are still what the library gives.
+test_validation_files.py compares the documents with their results."""
 
 import importlib
 import math
@@ -14,14 +14,6 @@ from validation.bermudan_hull_white import challenger as hw
 from validation.bermudan_hull_white import run as hw_run
 from validation.heston import challenger as he
 from validation.heston import run as he_run
-
-FILES = {"heston": "heston.md", "bermudan_hull_white": "bermudan-hull-white.md"}
-
-
-@pytest.mark.parametrize("name", FILES)
-def test_the_document_is_what_its_results_give(name):
-    written = (render.DOCS / FILES[name]).read_text()
-    assert written == render.render(name), "run python -m validation.render"
 
 
 @pytest.mark.parametrize(

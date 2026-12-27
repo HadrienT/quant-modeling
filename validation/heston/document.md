@@ -261,8 +261,8 @@ python -m validation.heston.planted                 # and the checks on it, two 
 python -m validation.render                         # writes the numbers into this document
 ```
 
-The market is `benchmarks/data/slv_spy_2026-12-04.txt`: smoothed vols and forwards, no quote. `api/tests/test_validation_heston_bermudan.py` runs in the continuous
-integration: it fails if this document no longer matches its results, or if the library no longer gives the fit and the prices recorded with them. It does not
+The market is `benchmarks/data/slv_spy_2026-12-04.txt`: smoothed vols and forwards, no quote. `api/tests/test_validation_files.py` and `api/tests/test_validation_heston_bermudan.py` run in the continuous
+integration: they fail if this document no longer matches its results, or if the library no longer gives the fit and the prices recorded with them. They do not
 cover the sensitivities.
 
 ## Sources

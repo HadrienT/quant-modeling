@@ -285,8 +285,8 @@ python -m validation.render                                     # writes the num
 ```
 
 Section `history` downloads DTCC's public files and reads them with the code of the `data-ingest` repository, expected next to this one
-(`QM_DATA_INGEST`). DTCC keeps the files for a limited time: later runs will find other days. `api/tests/test_validation_heston_bermudan.py` runs in
-the continuous integration: it fails if this document no longer matches its results, or if the library no longer gives the prices recorded with
+(`QM_DATA_INGEST`). DTCC keeps the files for a limited time: later runs will find other days. `api/tests/test_validation_files.py` and `api/tests/test_validation_heston_bermudan.py` run in
+the continuous integration: they fail if this document no longer matches its results, or if the library no longer gives the prices recorded with
 them.
 
 ## Sources
