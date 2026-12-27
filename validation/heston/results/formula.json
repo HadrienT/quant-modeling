@@ -1,0 +1,23 @@
+{
+ "riccati_gap": 8.261971068434327e-11,
+ "published": {
+  "1": {
+   "published": 5.785155435,
+   "own_gap": 6.238458638563316e-10,
+   "library_gap": 6.321689838273414e-10,
+   "library_against_own": 8.323119971009874e-12
+  },
+  "10": {
+   "published": 22.31894579147459,
+   "own_gap": 3.2009239703256753e-10,
+   "library_gap": 3.200426590410643e-10,
+   "library_against_own": 4.973799150320701e-14
+  }
+ },
+ "spy_gap": 3.734891587286297e-09,
+ "spy_options": 84,
+ "run": {
+  "commit": "8e491e512c",
+  "seconds": 1
+ }
+}

@@ -1,0 +1,29 @@
+{
+ "swap_quotes": 15,
+ "vol_quotes": 11,
+ "vol_expiry_max": 2.0,
+ "a": 0.04630274315588061,
+ "sigma_bp": 122.26790953921703,
+ "sigma": 0.012226790953921703,
+ "half_life": 14.969894509844245,
+ "trades": {
+  "payer": {
+   "strike": 0.048537913516624925,
+   "bermudan": 270.67058556290146,
+   "european": 186.32473824967096,
+   "best_european": 202.24213908096056,
+   "right_to_choose": 68.42844648194091
+  },
+  "receiver": {
+   "strike": 0.04902331134898661,
+   "bermudan": 492.96643109165933,
+   "european": 283.21793235755905,
+   "best_european": 359.1171036427172,
+   "right_to_choose": 133.84932744894212
+  }
+ },
+ "run": {
+  "commit": "8e491e512c",
+  "seconds": 0
+ }
+}

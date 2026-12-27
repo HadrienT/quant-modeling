@@ -1,0 +1,20 @@
+{
+ "payer": {
+  "base": 270.59102717117196,
+  "notice_week": -1.487236315223356,
+  "day_count_at_the_money": -0.6126643698950147,
+  "day_count_same_strike": -0.5911696529857977,
+  "forward_move_bp": 0.011219036963674989
+ },
+ "receiver": {
+  "base": 492.7533347977922,
+  "notice_week": -1.8949897628293115,
+  "day_count_at_the_money": -1.8586334889739078,
+  "day_count_same_strike": -1.9010166169214813,
+  "forward_move_bp": 0.013795818693956852
+ },
+ "run": {
+  "commit": "8e491e512c",
+  "seconds": 1
+ }
+}
