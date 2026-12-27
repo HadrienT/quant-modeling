@@ -19,7 +19,9 @@ namespace quantModeling::test_support::xva_book
     /// the report read off the reduction.
     inline XvaReport report_on_cube(HullWhiteExposureEngine &engine, ExposureSimulationSettings s, XvaInputs in)
     {
-        s.keep_cashflows = in.csa && in.collateral.cashflows != MarginPeriodCashflows::Paid;
+        s.keep_cashflows =
+            in.csa && (in.initial_margin || in.collateral.cashflows != MarginPeriodCashflows::Paid);
+        s.simm = in.initial_margin && in.margin_model != XvaInputs::MarginModel::Regression;
         s.option_underlying = in.capital && in.capital->method == ExposureMethod::SaCcr;
         const ExposurePaths cube = engine.simulate(s);
         if (s.option_underlying)
@@ -101,6 +103,9 @@ namespace quantModeling::test_support::xva_book
         scalar(got.initial_margin_posted_today, want.initial_margin_posted_today, "margin posted today");
         profile(got.expected_initial_margin, want.expected_initial_margin, "margin received");
         profile(got.expected_initial_margin_posted, want.expected_initial_margin_posted, "margin posted");
+        profile(got.expected_initial_margin_error, want.expected_initial_margin_error, "error of the margin received");
+        profile(got.expected_initial_margin_posted_error, want.expected_initial_margin_posted_error,
+                "error of the margin posted");
 
         ASSERT_EQ(got.capital.has_value(), want.capital.has_value());
         if (want.capital)
@@ -189,5 +194,38 @@ namespace quantModeling::test_support::xva_book
                 {"no CSA, right-way risk", open_wrong_way},
                 {"one swaption", one},
                 {"two trades, CSA", two}};
+    }
+
+    /// The same under initial margin (#281): the regression alone, anchored
+    /// on an amount given for today or on today's SIMM, and SIMM on every
+    /// path; with wrong-way risk; with the internal models method; on a
+    /// subset of two trades.
+    inline std::vector<ReportCase> margin_report_cases(const std::vector<sa_ccr::Trade> &trades)
+    {
+        const std::vector<ReportCase> base = report_cases(trades);
+        const auto margined = [](XvaInputs in, XvaInputs::MarginModel model)
+        {
+            in.initial_margin = DimSettings{};
+            in.margin_model = model;
+            in.initial_margin_spread = 0.003;
+            return in;
+        };
+        using Model = XvaInputs::MarginModel;
+        XvaInputs given = margined(base[1].inputs, Model::Regression);
+        given.initial_margin->im_today = 4e5;
+        given.initial_margin->im_today_posted = 3e5;
+        XvaInputs finer = margined(base[1].inputs, Model::Regression);
+        finer.initial_margin->regression = {3, 6};
+        // The last swaption is worth less than 1e-6 on a thousand paths, days
+        // before its expiry: not ranked against each other (#899).
+        return {{"regression", margined(base[1].inputs, Model::Regression)},
+                {"regression, amounts given", given},
+                {"regression, six cubics", finer},
+                {"regression, flows paid, internal model", margined(base[2].inputs, Model::Regression)},
+                {"regression, wrong-way risk", margined(base[3].inputs, Model::Regression)},
+                {"regression, two trades", margined(base[6].inputs, Model::Regression)},
+                {"regression on SIMM", margined(base[1].inputs, Model::RegressionOnSimm)},
+                {"SIMM", margined(base[1].inputs, Model::SimmPerPath)},
+                {"SIMM, wrong-way risk", margined(base[3].inputs, Model::SimmPerPath)}};
     }
 } // namespace quantModeling::test_support::xva_book

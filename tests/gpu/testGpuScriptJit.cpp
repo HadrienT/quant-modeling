@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <locale.h>
 #include <string>
 #include <unistd.h>
 
@@ -379,6 +380,41 @@ namespace quantModeling
         unsetenv("QM_KERNEL_CACHE_DIR");
         gpu::forget_compiled_scripts();
         fs::remove_all(dir);
+    }
+
+    // Issue #875: NVRTC leaves the thread it runs on set to the "C" locale;
+    // compiling a script gives back the process's locale, or the thread's own
+    // when it had one.
+    TEST_F(GpuScriptJitTest, CompilingAScriptLeavesTheThreadsLocaleAlone)
+    {
+        setenv("QM_KERNEL_CACHE", "0", 1); // memory only: each price below compiles
+        gpu::forget_compiled_scripts();
+        const auto compile = [](const std::string &strike)
+        {
+            const ScriptedProduct<Real> product("2027-06-01\n    pays max(spot() - " + strike + ", 0) * 1.0371\n",
+                                                kCtx);
+            auto m = model(Dyn::BlackScholes, 1);
+            const SimulationMCResult r = simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+            EXPECT_NE(r.diagnostics.find("compiled in"), std::string::npos) << r.diagnostics;
+        };
+        const auto current = []
+        { return uselocale(static_cast<locale_t>(nullptr)); };
+
+        const locale_t before = current();
+        compile("101.7");
+        EXPECT_EQ(current(), before);
+
+        // Not "C": glibc returns one shared object for it, the one NVRTC sets.
+        const locale_t own = newlocale(LC_ALL_MASK, "C.UTF-8", static_cast<locale_t>(nullptr));
+        ASSERT_NE(own, static_cast<locale_t>(nullptr));
+        uselocale(own);
+        compile("101.9");
+        EXPECT_EQ(current(), own);
+        uselocale(before);
+        freelocale(own);
+
+        unsetenv("QM_KERNEL_CACHE");
+        gpu::forget_compiled_scripts();
     }
 
     // Issue #626: a kernel log says what each run did with its kernel -- one

@@ -74,7 +74,8 @@ written. Curve from 3 % to 4.5 %, single curve and 25 bp of projection basis.
 | Receiver 5 % | 0.039313 | 0.039303 | 0.000025 | 0.039330 |
 
 The lattice is refined because its default grid is too coarse here: 0.03 % to
-0.13 % too high on these four, more on long maturities (issue #883).
+0.13 % too high on these four, more on long maturities. That was the lattice of the day: issue #883 has
+since corrected it (#897).
 
 ## 5. Lot 2: a stochastic volatility
 
