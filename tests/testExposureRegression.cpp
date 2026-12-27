@@ -988,9 +988,23 @@ namespace quantModeling
         s.pilot_paths = 10000;
         const ExposurePaths paths = engine.simulate(s);
         EXPECT_EQ(paths.trade_values[4], paths.trade_values[1]);
-        const Real realised = relative_rms(paths.trade_values[1], paths.trade_values[0]);
-        const Real controlled = relative_rms(paths.trade_values[2], paths.trade_values[0]);
-        const Real next_date = relative_rms(paths.trade_values[3], paths.trade_values[0]);
+        // Up to the first right, where every path still holds the option:
+        // later a rule that exercises an indifferent date differently from the
+        // lattice holds another thing, which is not an error of the value.
+        const auto error = [&](std::size_t k)
+        {
+            Real gap = 0.0, scale = 0.0;
+            for (std::size_t p = 0; p < paths.paths; ++p)
+                for (std::size_t i = 0; paths.times[i] < 1.0 - 1e-9; ++i)
+                {
+                    const std::size_t c = p * paths.dates() + i;
+                    const Real exact = paths.trade_values[0][c];
+                    gap += (paths.trade_values[k][c] - exact) * (paths.trade_values[k][c] - exact);
+                    scale += exact * exact;
+                }
+            return std::sqrt(gap / scale);
+        };
+        const Real realised = error(1), controlled = error(2), next_date = error(3);
         RecordProperty("realised", std::to_string(realised));
         RecordProperty("controlled", std::to_string(controlled));
         RecordProperty("next_date", std::to_string(next_date));
@@ -1013,6 +1027,64 @@ namespace quantModeling
         EXPECT_THROW(make_regression_future_value(make_hull_white_future_value(swap, m), control), InvalidInput);
         next.differential = 1.0;
         EXPECT_THROW(make_regression_future_value(make_hull_white_future_value(swap, m), next), InvalidInput);
+    }
+
+    TEST(ExposureRegression, APilotDealtToTheDatesCoversWhatOneDispersionScatters)
+    {
+        // Ordinary historical dynamics, but a model that reverts at 15 % over
+        // 20 years: one starting dispersion that reaches the last dates'
+        // scenarios is half a unit of rate wide at the first ones.
+        const HullWhiteCurveModel m(0.15, 0.01, DiscountCurve(0.04));
+        std::vector<Time> dates;
+        for (int y = 1; y < 20; ++y)
+            dates.push_back(y);
+        const BermudanSwaption b{par_swap(m, 1.0, 19.0, true), dates};
+        ExposureSimulationSettings s = settings(300);
+        s.pilot_paths = 40000;
+        s.historical = HistoricalRateDynamics{0.10, 0.03, 0.01};
+        HullWhiteExposureEngine reference(m);
+        reference.add(std::make_unique<testing_support::LatticeBermudanValue>(b, m, 0.15));
+        const ExposurePaths exact = reference.simulate(s);
+        const std::vector<Real> exact_ee = exposure_statistics(exact, {0}, 0.95).ee;
+        const auto error = [&](PilotCoverage coverage)
+        {
+            HullWhiteExposureEngine engine(m);
+            engine.add(b);
+            ExposureSimulationSettings with = s;
+            with.pilot_coverage = coverage;
+            return rms_gap(exposure_statistics(engine.simulate(with), {0}, 0.95).ee, exact_ee) / maximum(exact_ee);
+        };
+        const Real one = error(PilotCoverage::OneDispersion), dealt = error(PilotCoverage::PerDate);
+        RecordProperty("one_dispersion", std::to_string(one));
+        RecordProperty("per_date", std::to_string(dealt));
+        EXPECT_LT(dealt, 0.015);
+        EXPECT_GT(one, 2.0 * dealt);
+
+        // The regression twin of a swap too, against its closed form; and
+        // switching the coverage on one engine refits.
+        const HullWhiteCurveModel slow(0.03, 0.01, DiscountCurve(0.04));
+        const InterestRateSwap swap = par_swap(slow, 0.0, 10.0, true);
+        HullWhiteExposureEngine twins(slow);
+        twins.add(swap);
+        twins.add(make_regression_future_value(make_hull_white_future_value(swap, slow)));
+        s.paths = 2000;
+        s.historical = HistoricalRateDynamics{0.05, 0.04, 0.04};
+        const ExposurePaths before = twins.simulate(s);
+        s.pilot_coverage = PilotCoverage::PerDate;
+        const ExposurePaths after = twins.simulate(s);
+        EXPECT_EQ(before.trade_values[0], after.trade_values[0]);
+        EXPECT_NE(before.trade_values[1], after.trade_values[1]);
+        const Real scattered = relative_rms(before.trade_values[1], before.trade_values[0]);
+        const Real covered = relative_rms(after.trade_values[1], after.trade_values[0]);
+        RecordProperty("swap_one_dispersion", std::to_string(scattered));
+        RecordProperty("swap_per_date", std::to_string(covered));
+        EXPECT_LT(covered, 0.06);
+
+        // Nothing under the pricing measure.
+        ExposureSimulationSettings pricing = settings(500);
+        const ExposurePaths plain = twins.simulate(pricing);
+        pricing.pilot_coverage = PilotCoverage::PerDate;
+        EXPECT_EQ(plain.trade_values[1], twins.simulate(pricing).trade_values[1]);
     }
 
 } // namespace quantModeling

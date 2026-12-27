@@ -3,14 +3,15 @@
 // against its lattice.
 //
 //   build/qm_bermudan_regression_bench dual [threads=2] [outer=2000] [inner=500] [pilot=80000]
-//   build/qm_bermudan_regression_bench coverage [threads=2] [paths=4000] [pilot=80000] [seeds=4]
+//   build/qm_bermudan_regression_bench coverage [threads=2] [paths=4000] [pilot=80000] [seeds=4] [market=0]
 //   build/qm_bermudan_regression_bench targets [threads=2] [paths=4000] [seeds=4]
 //
 // dual      the two bounds of the price under the fitted exercise rule, and
 //           the lattice price between them;
 // coverage  the error of the exposure under extreme historical dynamics,
 //           with a pilot started from one state, from the default dispersion
-//           and with PilotCoverage::PerDate;
+//           and with PilotCoverage::PerDate; market 1, 2 or 3 runs one of
+//           the three (maturity, mean reversion) pairs, 0 all of them;
 // targets   the error of the exposure against the pilot's size and the
 //           regression target, with the CPU time of the pilot and the fit.
 //
@@ -201,6 +202,7 @@ namespace
         const std::size_t paths = static_cast<std::size_t>(argument(argc, argv, 3, 4000));
         const std::size_t pilot = static_cast<std::size_t>(argument(argc, argv, 4, 80000));
         const int seeds = argument(argc, argv, 5, 4);
+        const int market = argument(argc, argv, 6, 0);
         struct Dynamics
         {
             const char *name;
@@ -223,7 +225,10 @@ namespace
         std::printf("annual rights from year 1, notional 100, flat 4 %%, sigma = 1 %%, at the money; %zu paths, pilot %zu, "
                     "%d seeds\n",
                     paths, pilot, seeds);
-        for (const auto &[a, maturity] : std::vector<std::pair<Real, int>>{{0.03, 10}, {0.15, 20}, {-0.02, 10}})
+        std::vector<std::pair<Real, int>> markets{{0.03, 10}, {0.15, 20}, {-0.02, 10}};
+        if (market >= 1 && market <= 3)
+            markets = {markets[static_cast<std::size_t>(market - 1)]};
+        for (const auto &[a, maturity] : markets)
             for (const bool payer : {true, false})
             {
                 const qm::HullWhiteCurveModel m(a, 0.01, qm::DiscountCurve(0.04));
