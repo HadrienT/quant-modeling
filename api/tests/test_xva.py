@@ -647,7 +647,7 @@ def test_a_record_from_before_the_two_sided_margin_says_what_it_cannot_give(stor
     assert result.outcome == valuation_replay.ReplayOutcome.DRIFTED_CODE
     assert [d.name for d in result.differences] == ["dva"]
     (limit,) = result.limits
-    assert "margin posted" in limit and "cannot be reproduced" in limit
+    assert "margin posted" in limit and "may differ" in limit
 
     # Swaps alone, or no initial margin: nothing changed, nothing to say.
     for body in (

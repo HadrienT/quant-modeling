@@ -209,6 +209,23 @@ describe("margin and capital", () => {
 			expect(container).toHaveTextContent(`${label}${amount(value)}`);
 		}
 		expect(screen.queryByText("Margin today")).not.toBeInTheDocument();
+		// Each curve carries its own amounts: read in the table of the
+		// first chart, the initial margin's.
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Toggle data table" })[0]!,
+		);
+		const [head, ...rows] = screen.getAllByRole("row");
+		const cells = (row: HTMLElement) =>
+			within(row)
+				.getAllByRole(row === head ? "columnheader" : "cell")
+				.map((c) => c.textContent?.replace(/[^\w]/g, ""));
+		expect(cells(head!)).toEqual(["Date", "Received", "Posted"]);
+		expect(rows.map((row) => cells(row).slice(1))).toEqual(
+			im.expected.map((received, i) => [
+				String(Math.round(received)),
+				String(Math.round(im.expected_posted[i]!)),
+			]),
+		);
 		unmount();
 
 		// Swaps alone: one amount both ways, and one figure.

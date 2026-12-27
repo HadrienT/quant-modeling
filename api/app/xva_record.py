@@ -15,9 +15,11 @@ Three limits, stated in the response or as an explicit refusal:
 - A run under initial margin recorded before 2026-12-27 took the margin received
   for the margin posted as well (#824), and scaled an option's curvature at its
   own expiry instead of the standard ones (#825). On a netting set with options
-  its margins, and every figure read under them, are not reproducible by this
-  engine, and there is no switch to bring the defects back: the replay reports
-  `drifted_code`, gives both figures and says so in `limits`.
+  any figure read under its margins may differ: the DVA of a book that sells
+  options, all of them for one that buys. There is no switch to bring the
+  defects back: `differences` gives both figures of those that moved, and
+  `limits` says why. The outcome is `drifted_code` if the market inputs are
+  unchanged, `drifted_inputs` otherwise, which is read first.
 - A netting set of a portfolio is recorded with the terms of its trades, not
   with the ledger they came from: it cannot be run again, and is refused.
 """
@@ -164,8 +166,8 @@ def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
         "This run was recorded by an engine that took the margin received for the "
         "margin posted as well, and that gave too low a curvature margin to an "
         "option expiring between two of ISDA SIMM's standard expiries. The netting "
-        "set holds options: the recorded figures under initial margin (CVA, DVA, "
-        "EPE and PFE) were computed under those margins and cannot be reproduced."
+        "set holds options: a figure computed under those margins may differ from "
+        "the recorded one for that reason, and this engine cannot give it back."
     ]
 
 
