@@ -35,9 +35,10 @@ Three choices:
   integral of x) is Gaussian given (x, y) and is drawn exactly
   (`CheyetteModel::Step`). At a constant volatility there is no time-step bias
   at any step length, so an error found later comes from the volatility alone.
-- **Any mean reversion**, zero and negative included: the functions of a dt go
+- **A zero or negative mean reversion** is accepted: the functions of a dt go
   through their series where the closed form cancels (`vasicek_series.hpp`).
-  `HullWhiteCurveModel` refuses |a| < 1e-6.
+  `HullWhiteCurveModel` refuses |a| < 1e-6. One so negative that the bonds
+  overflow is an error at pricing.
 
 ## 3. The engine
 
@@ -60,16 +61,20 @@ written. Curve from 3 % to 4.5 %, single curve and 25 bp of projection basis.
 |---|---|
 | The Hull-White hybrid's paths (WP 21 §6), same normals, a from -2 % to 40 %, dates to 12 years | the bank account and every bond equal to 1e-12, path by path |
 | Hull-White's closed-form Europeans, 24 cases (1 and 5 years into 7, strikes 3 %, 4.5 %, 6 %, payer and receiver, both curves) | largest gap 0.071 bp of the notional, at most 0.6 standard error, on 65,536 paths |
-| Hull-White's Bermudan lattice, 1 year into 9, 9 dates, a = 3 %, sigma = 1 %, 131,072 paths | 0.04 % to 0.08 % below (table) |
+| Hull-White's Bermudan lattice, 1 year into 9, 9 dates, a = 3 %, sigma = 1 %, 131,072 paths | within 0.5 standard error (table) |
+| The same lattice, receiver with a 20 bp spread, exercised between coupon dates | 0.019769 against 0.019761, standard error 0.000019 |
 | Ho-Lee (a = 0), by hand | the step's moments to rounding |
 | One 5-year step against 1.7 + 3.3 years | same mean and covariance |
 
-| Bermudan | Lattice | Cheyette | Std. error | Ratio |
+| Bermudan | Lattice, 3,201 points | Cheyette | Std. error | Lattice, 401 points (its default) |
 |---|---|---|---|---|
-| Payer 4 % | 0.092052 | 0.092018 | 0.000030 | 0.99964 |
-| Payer 5 % | 0.055239 | 0.055194 | 0.000021 | 0.99919 |
-| Receiver 4 % | 0.015733 | 0.015721 | 0.000027 | 0.99926 |
-| Receiver 5 % | 0.039330 | 0.039303 | 0.000025 | 0.99931 |
+| Payer 4 % | 0.092023 | 0.092018 | 0.000030 | 0.092052 |
+| Payer 5 % | 0.055204 | 0.055194 | 0.000021 | 0.055239 |
+| Receiver 4 % | 0.015713 | 0.015721 | 0.000027 | 0.015733 |
+| Receiver 5 % | 0.039313 | 0.039303 | 0.000025 | 0.039330 |
+
+The lattice is refined because its default grid is too coarse here: 0.03 % to
+0.13 % too high on these four, more on long maturities (issue #883).
 
 ## 5. What is not done
 

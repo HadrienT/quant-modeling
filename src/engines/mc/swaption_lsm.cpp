@@ -78,6 +78,8 @@ namespace quantModeling
                 Real v = 0.0;
                 for (std::size_t k = 0; k < amounts_[e].size(); ++k)
                     v += amounts_[e][k] * path[e].discounts[k];
+                if (!std::isfinite(v) || !std::isfinite(path[e].numeraire))
+                    throw InvalidInput("simulate_swaption: the model's bonds or numeraire are not finite on a path");
                 return v;
             }
 
@@ -107,8 +109,10 @@ namespace quantModeling
             std::vector<std::string> labels_{"value"};
         };
 
-        void fit_rules(SimulatedSwaption &product, ISimulationModel<Real> &model, std::uint64_t seed,
-                       const SwaptionLsmSettings &lsm, ThreadPool *pool)
+        /// Fits the rule of every date but the last; returns how many dates were
+        /// too rarely in the money to learn one, and never exercise.
+        int fit_rules(SimulatedSwaption &product, ISimulationModel<Real> &model, std::uint64_t seed,
+                      const SwaptionLsmSettings &lsm, ThreadPool *pool)
         {
             const std::size_t dates = product.timeline().size();
             const auto P = static_cast<std::size_t>(lsm.pilot_paths);
@@ -146,6 +150,7 @@ namespace quantModeling
 
             const auto columns = static_cast<std::size_t>(lsm.degree) + 1;
             std::vector<double> rows, gains;
+            int without_rule = 0;
             for (std::size_t e = dates - 1; e-- > 0;)
             {
                 const double *v = value.data() + e * P, *n = numeraire.data() + e * P;
@@ -161,7 +166,10 @@ namespace quantModeling
                     }
                 ExerciseRule rule;
                 if (rows.size() < 20 * columns)
-                    rule.kind = ExerciseRule::Kind::Never; // too rarely in the money to learn a rule
+                {
+                    rule.kind = ExerciseRule::Kind::Never;
+                    ++without_rule;
+                }
                 else
                 {
                     rule.kind = ExerciseRule::Kind::Fitted;
@@ -175,6 +183,7 @@ namespace quantModeling
                         later[p] = v[p] / n[p];
                 product.set_rule(e, std::move(rule));
             }
+            return without_rule;
         }
     } // namespace
 
@@ -183,14 +192,14 @@ namespace quantModeling
                                          const PricingSettings &settings, const SwaptionLsmSettings &lsm,
                                          ThreadPool *pool)
     {
-        if (lsm.pilot_paths < 1 || lsm.degree < 1)
-            throw InvalidInput("simulate_swaption: pilot_paths and degree must be >= 1");
+        if (lsm.degree < 1 || lsm.pilot_paths < 1000 * (lsm.degree + 1))
+            throw InvalidInput("simulate_swaption: the rule needs a degree >= 1 and 1000 pilot paths per coefficient");
         std::vector<Time> dates;
         Time previous = 0.0;
         for (const Time t : exercise_times)
         {
             if (!(t - previous > TIMELINE_EPS))
-                throw InvalidInput("simulate_swaption: exercise times must be > 0 and strictly increasing");
+                throw InvalidInput("simulate_swaption: exercise times must be increasing, more than an hour apart and from today");
             previous = t;
             if (!swap.tail_from(t).fixed_leg.empty())
                 dates.push_back(t);
@@ -204,12 +213,16 @@ namespace quantModeling
             return nothing;
         }
         SimulatedSwaption product(swap, dates, curves);
+        int without_rule = 0;
         if (dates.size() > 1)
-            fit_rules(product, model, static_cast<std::uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1), lsm, pool);
+            without_rule = fit_rules(product, model, static_cast<std::uint64_t>(settings.mc_seed > 0 ? settings.mc_seed : 1), lsm, pool);
         SimulationMCResult res = simulate<Real>(product, model, settings, pool);
         if (dates.size() > 1)
             res.diagnostics += "; Longstaff-Schwartz rule on " + std::to_string(dates.size()) + " dates, " +
                                std::to_string(lsm.pilot_paths) + " pilot paths (a lower bound)";
+        if (without_rule > 0)
+            res.diagnostics += "; no exercise on " + std::to_string(without_rule) +
+                               " dates, too rarely in the money on the pilot to learn a rule";
         return res;
     }
 
@@ -226,6 +239,15 @@ namespace quantModeling
     {
         if (swaption.swap.start() < swaption.expiry - 1e-10)
             throw InvalidInput("Cheyette swaption: the swap must start on or after the expiry");
+        if (swaption.swap.fixed_leg.empty())
+            throw InvalidInput("Cheyette swaption: the swap has no fixed leg");
+        if (!(swaption.expiry > TIMELINE_EPS))
+        {
+            // Expiring now: the swap or nothing.
+            visit(swaption.swap);
+            res_.npv = std::max(res_.npv, 0.0);
+            return;
+        }
         visit(BermudanSwaption{swaption.swap, {swaption.expiry}});
     }
 
@@ -233,8 +255,14 @@ namespace quantModeling
     {
         const auto &m = require_model<CheyetteModel>("CheyetteSwaptionEngine");
         CheyetteSimModel sim(m);
+        const int threads =
+            ctx_.settings.mc_threads > 0 ? ctx_.settings.mc_threads : static_cast<int>(std::min<std::size_t>(available_cpus(), 16));
+        ThreadPool pool;
+        if (threads > 1)
+            pool.start(static_cast<std::size_t>(threads - 1));
         const SimulationMCResult mc = simulate_swaption(bermudan.swap, bermudan.exercise_times,
-                                                        MultiCurve{m.discount(), m.projection()}, sim, ctx_.settings);
+                                                        MultiCurve{m.discount(), m.projection()}, sim, ctx_.settings, {},
+                                                        threads > 1 ? &pool : nullptr);
         res_ = PricingResult{};
         res_.npv = mc.npv();
         res_.mc_std_error = mc.std_error();

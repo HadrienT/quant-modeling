@@ -216,13 +216,38 @@ namespace quantModeling
                 for (int i = 1; i < 10; ++i)
                     dates.push_back(i);
                 const BermudanSwaption b{make_swap(1.0, 9.0, strike, 1, 4, 1.0, payer), dates};
-                const Real lattice = hull_white_bermudan_swaption(b, hw);
+                // Refined: the default 401 points are up to 0.13 % too high here.
+                const Real lattice = hull_white_bermudan_swaption(b, hw, {3201, 8.0});
                 const PricingResult mc = price(b, cheyette, 131072);
                 EXPECT_LT(mc.npv, lattice + 4.0 * mc.mc_std_error) << "K=" << strike << " payer=" << payer;
-                // A lower bound: 0.04 to 0.08 % below the lattice when written.
-                EXPECT_GT(mc.npv, lattice * 0.998 - 4.0 * mc.mc_std_error) << "K=" << strike << " payer=" << payer;
+                EXPECT_GT(mc.npv, lattice * 0.9995 - 4.0 * mc.mc_std_error) << "K=" << strike << " payer=" << payer;
                 EXPECT_LT(mc.mc_std_error, 0.0025 * lattice);
             }
+    }
+
+    TEST(Cheyette, BermudansWithASpreadAndExerciseBetweenCouponsAreTheLattices)
+    {
+        const Real a = 0.03, sigma = 0.01;
+        const BermudanSwaption b{make_swap(1.5, 8.0, 0.045, 1, 4, 1.0, false, 0.002), {0.7, 1.9, 3.5, 6.2}};
+        const Real lattice = hull_white_bermudan_swaption(b, HullWhiteCurveModel(a, sigma, curve()), {3201, 8.0});
+        const PricingResult mc = price(b, CheyetteModel(a, sigma, curve()), 131072);
+        EXPECT_LT(mc.npv, lattice + 4.0 * mc.mc_std_error);
+        EXPECT_GT(mc.npv, lattice * 0.9995 - 4.0 * mc.mc_std_error);
+        EXPECT_LT(mc.mc_std_error, 0.0025 * lattice);
+    }
+
+    TEST(Cheyette, TheShortRateTodayIsFiniteOnACurveThatJumpsAtZero)
+    {
+        // Discount factors held flat before the first pillar (the default):
+        // no forward there, then the first segment's.
+        const DiscountCurve jump({0.5, 1.0, 5.0}, {0.985, 0.97, 0.85});
+        CheyetteSimModel sim(CheyetteModel(0.03, 0.01, jump));
+        sim.init({0.0, 0.5}, std::vector<SampleDef>(2));
+        Scenario<Real> path;
+        allocate_scenario(path, std::vector<SampleDef>(2), 1);
+        sim.generate_path(std::vector<double>{0.0, 0.0}, path);
+        EXPECT_NEAR(path[0].spots[0], 0.0, 1e-9);
+        EXPECT_NEAR(path[1].spots[0], std::log(0.985 / 0.97) / 0.5, 1e-4);
     }
 
     TEST(Cheyette, ThePriceDoesNotDependOnTheThreads)
@@ -248,6 +273,18 @@ namespace quantModeling
         EXPECT_THROW(m.step(0.0), InvalidInput);
         EXPECT_THROW(price(Swaption{make_swap(1.0, 5.0, 0.04), 2.0}, m, 1024), InvalidInput);
         EXPECT_THROW(price(BermudanSwaption{make_swap(1.0, 5.0, 0.04), {2.0, 1.0}}, m, 1024), InvalidInput);
+        // Expiring now: the swap or nothing, as Hull-White's closed form.
+        const Swaption today{make_swap(0.0, 5.0, 0.02), 0.0};
+        EXPECT_NEAR(price(today, m, 1024).npv, hull_white_european_swaption(today, HullWhiteCurveModel(0.03, 0.01, curve())),
+                    1e-14);
+        // A pilot too small to learn a rule is refused, not priced.
+        const MultiCurve curves{m.discount(), m.projection()};
+        CheyetteSimModel small(m);
+        EXPECT_THROW(simulate_swaption(make_swap(1.0, 5.0, 0.04), {1.0, 2.0}, curves, small, settings(1024), {500, 4}),
+                     InvalidInput);
+        // A mean reversion whose bonds overflow.
+        EXPECT_THROW(price(Swaption{make_swap(1.0, 9.0, 0.04), 1.0}, CheyetteModel(-100.0, 0.01, curve()), 1024),
+                     InvalidInput);
         // No coupon left to enter: worth nothing.
         EXPECT_EQ(price(BermudanSwaption{make_swap(1.0, 5.0, 0.04), {7.0}}, m, 1024).npv, 0.0);
         CheyetteSimModel sim(m);

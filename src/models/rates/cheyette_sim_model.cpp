@@ -1,5 +1,6 @@
 #include "quantModeling/models/rates/cheyette_sim_model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -34,9 +35,12 @@ namespace quantModeling
                 s = t;
             }
             e.discount = model_.discount().discount(t);
-            // The curve's forwards are constant between pillars.
+            // Just after t, the curve's forwards being constant between
+            // pillars; never across 0, where a curve whose discount factor is
+            // held flat before its first pillar jumps.
             constexpr Time h = 1e-5;
-            e.forward = std::log(e.discount / model_.discount().discount(t + h)) / h;
+            const Time after = std::max(t, h);
+            e.forward = std::log(model_.discount().discount(after) / model_.discount().discount(after + h)) / h;
             for (const Time T : def.discount_mats)
                 e.bonds.push_back({model_.discount().discount(T) / e.discount, model_.G(t, T)});
             events_.push_back(std::move(e));
