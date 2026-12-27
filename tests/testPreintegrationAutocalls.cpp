@@ -453,13 +453,13 @@ namespace quantModeling
     }
 
     // The delta's kurtosis is under the issue's 50 under Black-Scholes (3.3)
-    // and above Feller (28), NOT below it: 168 under the study's parameters
-    // and 257 under SPY's, over 400,000 paths. A redemption moves the payoff
-    // by hundreds at the first date, where the volatility since today, 1 / the
-    // root's slope, varies most. The variance is finite (the integrated
-    // variance has all its negative moments, v0 > 0) and settles: 20,000
-    // paths give the 400,000 paths' within the sampling error of a variance,
-    // v sqrt(kurtosis / n). The seeds differ.
+    // and above Feller (27), NOT below it: over 400,000 paths, 168 and 199
+    // under the study's parameters, 257 and 459 under SPY's (two seeds). A
+    // redemption moves the payoff by hundreds at the first date, where the
+    // volatility since today, 1 / the root's slope, varies most. The variance
+    // is finite (that volatility is at least the first step's, v0 > 0) and
+    // settles: 20,000 paths of another seed give the 400,000 paths' within four
+    // sampling errors of a variance, v sqrt(kurtosis / n).
     TEST(PreintegrationAutocalls, ThePhoenixDeltasVarianceIsFinite)
     {
         const struct

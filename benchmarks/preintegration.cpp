@@ -356,10 +356,24 @@ namespace
         std::string name, script;
         double eps = 0.0; ///< its `# eps:`, a fraction of the initial level
     };
-    std::string replaced(std::string text, const std::string &from, const std::string &to)
+    /// product_templates.smoothed_last_step on one underlying: every
+    /// lastStepDigital(K) and lastStepPut(K), whatever K (the phoenix, taken
+    /// since its rebates are, reads both at two levels).
+    std::string smoothed_last_step(std::string text, double eps)
     {
-        for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
-            text.replace(at, from.size(), to);
+        for (const std::string name : {"lastStepDigital(", "lastStepPut("})
+            for (std::size_t at = 0; (at = text.find(name, at)) != std::string::npos;)
+            {
+                std::size_t end = at + name.size();
+                for (int depth = 1; depth > 0 && end < text.size(); ++end)
+                    depth += (text[end] == '(') - (text[end] == ')');
+                const std::string k = "(" + text.substr(at + name.size(), end - 1 - at - name.size()) + ")",
+                                  e = ", " + std::to_string(eps) + ")";
+                const std::string smoothed = name == "lastStepPut(" ? "(" + k + " - spot()) * smooth(" + k + " - spot()" + e
+                                                                    : "smooth(spot() - " + k + e;
+                text.replace(at, end - at, smoothed);
+                at += smoothed.size();
+            }
         return text;
     }
     /// The products on one underlying with a measured width, the signed
@@ -409,11 +423,7 @@ namespace
         set.fuzzy = true;
         set.knock_outs_as_thresholds = true;
         set.default_eps = s.eps * kSiteSpot;
-        // product_templates.smoothed_last_step, on the digitals' one form
-        const std::string k = "strike * s0";
-        return qm::ScriptedProduct<T>(replaced(s.script, "lastStepDigital(" + k + ")",
-                                               "smooth(spot() - (" + k + "), " + std::to_string(set.default_eps) + ")"),
-                                      ctx, set, today);
+        return qm::ScriptedProduct<T>(smoothed_last_step(s.script, set.default_eps), ctx, set, today);
     }
     template <class T>
     qm::BatesSimModel<T> site_model(const Law &l, double spot = kSiteSpot)

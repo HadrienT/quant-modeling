@@ -444,6 +444,9 @@ if(QM_BUILD_CLI)
   # smoothed thresholds at the site's widths.
   add_executable(qm_preintegration_rough_bench benchmarks/preintegration_rough.cpp)
   target_link_libraries(qm_preintegration_rough_bench PRIVATE quantModeling)
+  # Issue #747: the library's autocalls against the page's greeks route.
+  add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
+  target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
