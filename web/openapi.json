@@ -6613,19 +6613,9 @@
             "type": "number"
           },
           "normal_vol": {
-            "description": "Median over the window, every trade, rate units",
+            "description": "Median over the window, rate units, of the trades whose premium convention is known (issue 887)",
             "title": "Normal Vol",
             "type": "number"
-          },
-          "quartile_trades": {
-            "description": "The trades the quartiles rest on: those whose premium convention is known (not bilateral), or every trade when fewer than three are (issue 193)",
-            "title": "Quartile Trades",
-            "type": "integer"
-          },
-          "quartiles_known": {
-            "description": "False when the quartiles fall back on every trade",
-            "title": "Quartiles Known",
-            "type": "boolean"
           },
           "tenor": {
             "title": "Tenor",
@@ -6642,9 +6632,7 @@
           "normal_vol",
           "low",
           "high",
-          "trades",
-          "quartile_trades",
-          "quartiles_known"
+          "trades"
         ],
         "title": "MarketSwaptionVol",
         "type": "object"
