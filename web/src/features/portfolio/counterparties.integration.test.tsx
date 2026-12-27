@@ -186,7 +186,7 @@ describe("counterparties of a portfolio", () => {
 		// SA-CVA counts the share, whose sector is not known.
 		expect(screen.getByRole("cell", { name: "Equity delta" })).toBeVisible();
 		expect(
-			screen.getByText("^FCHI bucket 11 (sector not known) 70 %"),
+			screen.getByText("^FCHI bucket 11 (sector not known), 70 %"),
 		).toBeVisible();
 	});
 

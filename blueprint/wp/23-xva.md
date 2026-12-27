@@ -2906,7 +2906,22 @@ applied to the market and revalued on the same scenarios, then the capital by ha
 three shares in one, two and three buckets. `test_sa_cva.py`: the same through the
 binding, every class at once, the tables written out from the text rather than read
 from the library.
-@@FIG
+Measured: the capital is within $2.3 \cdot 10^{-5}$ of the hand calculation, class by
+class, for two currencies and for three shares.
+
+**Figures** (the invented market of `test_sa_cva.py`, 1 024 paths, a financial
+investment-grade counterparty, three options of which two offset the first in delta).
+The same sensitivities, by the buckets given:
+
+| Buckets of the three shares | Equity delta | Equity vega | Capital, every class |
+|---|---|---|---|
+| 11, 11, 11 (none given) | 703 | 2 663 | 15 487 |
+| 5, 5, 8 | 1 063 | 2 228 | 15 411 |
+| 5, 11, 12 | 1 836 | 1 861 | 15 818 |
+| 11, 11, 12 | 1 882 | 2 885 | 16 888 |
+
+The default is here the lowest delta of the four: the offset within bucket 11.
+
 **Left out.** Eligible hedges (the library takes them for the FX and equity classes),
 several counterparties, inflation, the reference-spread and commodity classes (no
 such trade); the bucket of a share from data. For a member of the S&P 500 the store

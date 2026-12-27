@@ -245,7 +245,7 @@ def test_the_capital_of_two_currencies_is_that_of_shifted_markets():
     here = lambda m: [m["foreign"]]  # noqa: E731
     hand["capital_fx_delta"] = 0.11 * abs(shifted(market, scale(here, "spot")))
     hand["capital_fx_vega"] = abs(shifted(market, scale(here, "market_volatility")))
-    check(sa, hand, rel=1e-3)
+    check(sa, hand, rel=2e-4)
     assert sa["capital_equity_delta"] == 0 == sa["capital_equity_vega"]
     assert sa["equities"] == []
     (euro,) = sa["currencies"]
@@ -277,7 +277,7 @@ def test_the_capital_of_shares_is_that_of_shifted_markets():
     def checked(buckets, hand):
         sa = run(with_shares(buckets))["sa_cva"]
         assert sa["capital_fx_delta"] == 0 == sa["capital_fx_vega"]
-        check(sa, {k: v for k, v in hand.items() if "fx" not in k}, rel=1e-3)
+        check(sa, {k: v for k, v in hand.items() if "fx" not in k}, rel=2e-4)
         return sa
 
     # Nothing said: all three are in the other sector, one factor at 70 %.

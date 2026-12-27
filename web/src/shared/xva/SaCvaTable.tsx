@@ -27,7 +27,7 @@ export function SaCvaTable({
 		},
 		{
 			name: "Interest-rate vega",
-			detail: `All volatilities moved by the same share · 100 %${alsoAbroad}`,
+			detail: `All volatilities moved by the same percentage · 100 %${alsoAbroad}`,
 			capital: sa.capital_interest_rate_vega,
 		},
 		{
@@ -67,7 +67,7 @@ export function SaCvaTable({
 						(e) =>
 							`${e.name} bucket ${e.bucket}${
 								e.bucket_source === "unassigned" ? " (sector not known)" : ""
-							} ${pct(e.delta_risk_weight, 0)}`,
+							}, ${pct(e.delta_risk_weight, 0)}`,
 					)
 					.join(" · "),
 				capital: sa.capital_equity_delta,
