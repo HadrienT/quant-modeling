@@ -117,6 +117,7 @@ target_sources(quantModeling
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
         src/risk/initial_margin.cpp
+        src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
@@ -843,6 +844,13 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # WP 26 lot P0: the same reference paths on one GPU.
   add_executable(qm_gpu_reference_bench benchmarks/reference/reference_gpu.cu)
   target_link_libraries(qm_gpu_reference_bench PRIVATE quantModeling)
+  # Numerical smoothing as a multilevel level's estimator on the card, against
+  # the conditioned writing (issue #748): a prototype, not adopted.
+  add_executable(qm_gpu_numerical_smoothing_bench benchmarks/gpu_numerical_smoothing.cu)
+  target_link_libraries(qm_gpu_numerical_smoothing_bench PRIVATE quantModeling)
+  # Without the first flag its kernels compile and return nothing but zeros.
+  target_compile_options(qm_gpu_numerical_smoothing_bench PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr -Xcudafe=--diag_suppress=611>)
   # Lot P1b of blueprint/wp/26-performance.md: compiled scripts against the
   # interpreter, on the reference products.
   add_executable(qm_script_jit_bench benchmarks/script_jit_bench.cpp)

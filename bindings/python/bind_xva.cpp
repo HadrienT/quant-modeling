@@ -873,6 +873,9 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                 scenarios.pfe_confidence = inputs.pfe_confidence;
                 scenarios.quantile_levels = inputs.quantile_levels;
                 scenarios.device_only = true;
+                // The margin fitted on the pricing paths, read on these.
+                if (inputs.initial_margin)
+                    scenarios.margin_table = netted.margin_table;
                 try
                 {
                     risk = engine.simulate_netting_set(real_world_settings(), scenarios).statistics;
@@ -888,6 +891,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             values_today_error = std::move(netted.trade_values_today_error);
             ran_on = "gpu";
             pilot_paths = netted.pilot_paths;
+            simm_today = netted.simm_today;
+            simm_version = netted.simm_version;
             gpus = netted.gpus;
             evaluation = "reduction";
             return true;

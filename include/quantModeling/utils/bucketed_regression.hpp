@@ -146,6 +146,18 @@ namespace quantModeling
     /// a degree of at most 6.
     void append_buckets(BucketTable &table, const BucketedRegression &regression);
 
+    /// How a fit cuts its rows: the bucket b holds the rows [b count /
+    /// buckets, (b + 1) count / buckets) by increasing first regressor, and
+    /// carries a polynomial of degree `degree[b]`.
+    struct BucketPlan
+    {
+        std::size_t buckets = 0;
+        std::vector<int> degree;
+    };
+    /// The plan of BucketedRegression::fit() on `count` rows of `n`
+    /// regressors.
+    BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings);
+
     /// What RegressionSettings' zeros stand for.
     /// @throws InvalidInput on a negative or oversized setting.
     RegressionSettings resolved(const RegressionSettings &settings);

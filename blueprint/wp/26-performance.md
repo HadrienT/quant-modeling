@@ -4839,7 +4839,7 @@ Local vol (each asset on the Dupire surface of its stored chain, the vol directi
 
 ## § #748. Numerical smoothing as the level estimator of digitals and daily knock-outs, CPU side (2026-12-19)
 
-**Status: CPU side done (design items 1 to 4), opt-in, read by nothing on the site. GPU side not started: the adoption depends on it, and #748 holds it.** A script that does not opt in keeps its bits (checked: `qm_mlmc_conditional_bench 4000 3 before` prints the same output before and after).
+**Status: CPU side done (design items 1 to 4), opt-in, read by nothing on the site. GPU side measured on a prototype on 2026-12-27 and not adopted: see the end of this section.** A script that does not opt in keeps its bits (checked: `qm_mlmc_conditional_bench 4000 3 before` prints the same output before and after).
 
 **What exists.** `ScriptSettings::numerical_smoothing` makes `ScriptedProduct` carry a `SmoothingPlan` (`core/smoothing_plan.hpp`): the levels where its payoff jumps or has a corner, read off the script by `scripting/visitors/smoothing_planner.hpp`, with `knockOutAbove/Below` and `lastStep*()` as the thresholds they replace. The planner refuses, with the reason, a script whose levels are not few and known today (running extrema, averages, levels on a fixing to come, flags tested on many dates, rebates, several assets). Only the multilevel level samplers read the plan (`mlmc_detail::LevelSampler`, hence MLMC and MLQMC); a plain run ignores it. The model provides `log_spot_tangent()` (local vol: log-Euler and Milstein); the others are refused. The engine knows levels, not products.
 
@@ -4904,7 +4904,7 @@ In seconds, with plain Monte Carlo (cost of the levels 0 to 4 at a fixed varianc
 
 **Edge cases tested** (`NumericalSmoothing.*`, 20 tests): no root in the range, a barrier breached whatever y, a strike root beyond the barrier's, corridors whose roots cross, vol 1e-4, a spot on the barrier, several payment dates, models and scripts that must be refused, an explicit GPU refused and Auto priced on the CPU.
 
-**Not done: the GPU side** (item 5), and what it needs precisely:
+**The GPU side** (item 5), what it would need precisely (not adopted, see below):
 1. `log_spot_tangent`'s step in the device's local-vol kernel (σ, ∂σ/∂S and, on a Milstein step, ∂²σ/∂S²).
 2. The projection z → (y, z_B) after the Brownian bridge, and 7 to 21 replays of the path with the increments regenerated from the Sobol index (storing them is the alternative to measure).
 3. The Newton loop: its length varies by path, so lanes wait for the slowest. Measure the divergence, and a fixed iteration count: the correction keeps any such count unbiased.
@@ -4916,6 +4916,31 @@ In seconds, with plain Monte Carlo (cost of the levels 0 to 4 at a fixed varianc
 Also not done: the greeks (item 6): the level samplers carry `Real` only, so differentiating the sample needs the AAD route to run multilevel levels first. The opt-in is not exposed in the Python binding or the API, since nothing should use it before the GPU's measurement.
 
 Output of the runs: `benchmarks/results/2026-12-19-748-numerical-smoothing.txt`.
+
+### § #748, GPU side: measured, not adopted (2026-12-27)
+
+**Not adopted.** At the page's target (0.2 % of the price) smoothing on the card takes 3.8 to 5.8 times *longer* than the conditioned writing the site runs. The criterion was at least 3 times less.
+
+**What was measured.** `benchmarks/gpu_numerical_smoothing.cu`: one hand-written kernel for four payoffs under local vol, SPY's eSSVI grid of 2026-12-04 scaled to a spot of 100, daily dates, Milstein steps before the dates. The baseline is the library's own multilevel run (compiled script kernels), on the same card, levels and stopping rule. The prototype favours smoothing on purpose: no script runs, a node's path tests no barrier, a constant piece costs no path, and the points a replicate may start below the library's 1,024. So a "no" here holds for the script kernel.
+
+Times of one run on one V100, server otherwise quiet. The smoothed figure is the best of four starts (16, 64, 256 or 1,024 points a replicate). At 0.2 %: mean over 8 seeds of the median of 3 runs. Finer targets: 2 seeds, 1 run.
+
+| Product | 0.2 %: conditioned / smoothed | 0.05 % | 0.02 % |
+|---|---:|---:|---:|
+| digital 100, 1 year | 29.8 / 143 ms = 0.21 | 41 / 176 ms = 0.23 | 87 / 376 ms = 0.23 |
+| up-and-out call 100/120, 1 year | 112 / 506 ms = 0.22 | 1.50 / 2.06 s = 0.73 | 9.81 / 4.41 s = 2.23 |
+| double knock-out call 80/120, 1 year | 153 / 892 ms = 0.17 | 2.06 / 3.22 s = 0.64 | 12.2 / 8.83 s = 1.38 |
+| double no-touch 85/115, 6 months | 26.9 / 103 ms = 0.26 | 0.36 / 0.61 s = 0.59 | 2.14 / 1.07 s = 2.01 |
+
+The two estimators agree at every level (|z| ≤ 1.45 at 16,384 points a replicate).
+
+**Why the CPU's gain does not carry over.** The smoothing does what it promised: its variance is 6 to 118 times lower at level 0 and 11 to 389 times lower at levels 1 to 3. But a sample costs a chain of paths, one after the other on the same thread (the draw's own path, the first guess, Newton's, one a node): 5 to 28 paths a fine sample. The conditioned run is close to the card's floor at this target: at most 8,192 points a replicate and three levels, 27 to 153 ms. For the digital and the double no-touch, a lower variance has nothing left to save. For the two knock-outs, the total number of path steps is about the same on both sides, as the CPU's step count said it might be.
+
+**Tighter targets.** The gap closes as the target tightens, because the variance then decides and not the launch. At 0.05 % smoothing is still 1.4 to 4.3 times slower. At 0.02 %, which a request reaches only with 5 million paths, the most the API takes, it is 1.4 to 2.2 times faster on the barriers and still 4.3 times slower on the digital. That is under the factor of 3, with a kernel that favours it, so points 1 to 5 above are not to be written. If a use at 0.02 % appears, the up-and-out is where to start again.
+
+The CPU side stays as it is: opt-in, tested, used by nothing on the site.
+
+Output of the runs: `benchmarks/results/2026-12-27-748-numerical-smoothing-gpu.txt`.
 
 ## § #754. A long path's Sobol bridge run forward, not stored (2026-12-19)
 

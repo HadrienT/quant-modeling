@@ -60,6 +60,17 @@ namespace quantModeling
                 settings.differential};
     }
 
+    BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings)
+    {
+        const RegressionSettings s = resolved(settings);
+        BucketPlan plan;
+        plan.buckets = bucket_count(count, n, s);
+        for (std::size_t b = 0; b < plan.buckets; ++b)
+            plan.degree.push_back(
+                trusted_degree((b + 1) * count / plan.buckets - b * count / plan.buckets, n, s.degree));
+        return plan;
+    }
+
     std::size_t regression_memory(std::size_t count, std::size_t n, const RegressionSettings &settings)
     {
         if (count == 0)
