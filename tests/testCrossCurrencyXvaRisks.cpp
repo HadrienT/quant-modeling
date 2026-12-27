@@ -606,7 +606,7 @@ namespace quantModeling
     TEST(CrossCurrencyXvaRisks, WithTheEuroMeanReversionAtItsBoundAQuoteRiskIsStillTheBump)
     {
         // Vols that rise with the tenor ask for no mean reversion, as the
-        // traded euro ones did on 2026-12-18: the fit stops at its lower
+        // euro ones of 2026-12-18 seemed to (premiums misread, #815): the fit stops at its lower
         // bound, only σ follows the quotes, and every vol weighs about the
         // same. Four quotes of the 13 are run. Measured: 9.4e-8 at worst.
         EuroQuotes q;

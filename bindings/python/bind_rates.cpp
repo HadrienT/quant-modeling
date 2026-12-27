@@ -411,6 +411,7 @@ static py::dict calibrate_hull_white_impl(std::vector<qm_::Time> dt, std::vector
     py::dict out;
     out["mean_reversion"] = c.mean_reversion;
     out["sigma"] = c.sigma;
+    out["mean_reversion_free"] = c.mean_reversion_free;
     out["rmse_bp"] = c.report.rmse;
     out["worst_bp"] = c.report.worst_residual;
     out["iterations"] = c.report.iterations;
