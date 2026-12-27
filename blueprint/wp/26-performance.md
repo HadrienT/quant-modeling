@@ -824,7 +824,7 @@ P0, since a displayed figure must be defensible.
       variance swap, ladder call 0.3 % joint; athena autocall (5 % since § #743), one-touch,
       twin-win 1 % separate (twin-win's 0.3 % would be joint, but its vega
       bias is 6.8 % there); digital call and put 3 % last-step; double
-      no-touch 1 % knock-out (its delta is near zero, -5.1 +- 0.2 per 100
+      no-touch 1 % knock-out (0.5 % since #892, below; its delta is near zero, -5.1 +- 0.2 per 100
       of spot, so its relative delta error says nothing: chosen on the
       vega, 2.1 % biased at 1 %, 10.9 % at 3 %); phoenix 1 %
       knock-out-separate (3 % gives 1.3 % against 1.4 %: within the
@@ -1006,6 +1006,34 @@ P0, since a displayed figure must be defensible.
     (scheme -0.007), the adjoint -0.102 +- 0.003. The Euler adjoint's
     scheme, which the diagnostics already name ("its price ..."), not the
     width.
+  - **The double no-touch's width halved (#892, 2026-12-27).** The sweep
+    above left it out under Heston, and the first table chose its 1 % on the
+    vega, its relative delta error saying nothing where the delta is near
+    zero. Counted in the error the page shows, the width moved its delta by
+    more than three of them. `qm_smoothing_width_sv_bench` (CPU) measures the
+    page's greeks run (Euler, the page's steps, 50,000 paths, one run's error)
+    against the central difference (+- 1 % of the spot, common draws) of the
+    price with no width under the same scheme, on SPY's frozen market of
+    2026-12-04 (Feller 0.18). Greeks per 1 % of the spot; 16 paired seeds
+    under Heston, 8 under SLV; each cell: bias / one run's error / rmse.
+
+| double no-touch | reference | 0.1 % | 0.2 % | 0.3 % | **0.5 % (now)** | 1 % (before) |
+|---|---|---|---|---|---|---|
+| Heston, delta | -1.389 +- 0.005 | -0.03 / 0.19 / 0.19 | -0.01 / 0.15 / 0.15 | -0.07 / 0.12 / 0.13 | **-0.09 / 0.10 / 0.13** | -0.26 / 0.08 / 0.27 |
+| Heston, gamma | -0.780 +- 0.012 | -0.01 / 0.13 / 0.13 | -0.00 / 0.10 / 0.10 | -0.01 / 0.09 / 0.09 | **-0.03 / 0.07 / 0.08** | -0.05 / 0.06 / 0.08 |
+| SLV, delta | -1.474 +- 0.007 | +0.08 / 0.19 / 0.20 | +0.05 / 0.14 / 0.14 | +0.08 / 0.11 / 0.14 | **-0.02 / 0.10 / 0.10** | -0.18 / 0.07 / 0.20 |
+| SLV, gamma | -0.899 +- 0.021 | -0.04 / 0.14 / 0.14 | -0.05 / 0.11 / 0.12 | -0.06 / 0.09 / 0.11 | **-0.06 / 0.08 / 0.09** | -0.10 / 0.06 / 0.11 |
+
+    In the page's errors: the delta's bias goes from 3.4 to 0.9 under Heston
+    and from 2.5 to 0.2 under SLV (`auto`'s model for it); the rate risk's
+    under Heston from 2.8 to 0.9 (against the preintegrated adjoint of § #747,
+    8 seeds). The error shown grows by a third (0.076 to 0.10): it now covers
+    the bias. 0.3 % ties on the delta and loses on the gamma. Other ranges
+    under Heston, 8 seeds, delta's rmse at 0.3 / 0.5 / 1 %: 90-110 %
+    0.16 / 0.14 / 0.30; 80-120 % 0.084 / 0.071 / 0.081.
+    The conditioned greeks (Black-Scholes, local vol) and every price are
+    untouched; rough Bergomi, which takes the width too, was not measured at
+    0.5 %, nor were the parameter risks under SLV.
   - **Not done here:** the live site's before / after on SPY and a
     low-priced ticker for the greeks (the price side is the table above,
     on SPY). The relative width is scale-invariant (the follow-up above),
