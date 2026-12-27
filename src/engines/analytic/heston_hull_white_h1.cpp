@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -61,8 +62,10 @@ namespace quantModeling
          *   cos_grid that went too far: it doubles the number of terms, and
          *   can step over the turn);
          * - otherwise the approximation defines no price to tol: refused.
-         * A put outside [intrinsic value, strike x discount factor] by more
-         * than tol is refused too, where the floor would hide it.
+         * Refused too: a series cut by the cap on its terms where the rest
+         * may be worth more than tol (cos_truncation_error, issue 851), and a
+         * put outside [intrinsic value, strike x discount factor] by more
+         * than tol, where the floor would hide it.
          */
         std::vector<Real> affine_cos_prices(const char *name, const LogReturnCharacteristicFunction &phi_of,
                                             Real forward, const std::vector<Real> &strikes, Real ttm,
@@ -117,6 +120,16 @@ namespace quantModeling
                 phi.resize(grid.n_terms);
             }
 
+            // Read at the turn: the terms after it are worth less than tol.
+            const std::vector<C> decaying(phi.begin(), turn > 0 ? phi.begin() + static_cast<std::ptrdiff_t>(turn) + 1 : phi.end());
+            if (const Real left = cos_truncation_error(grid, decaying); !(left <= tol))
+            {
+                std::ostringstream m;
+                m << name << ": no price, the series has not converged after " << grid.n_terms
+                  << " terms: the rest is worth up to " << left / tol << " bp of implied vol at the money (T = " << ttm
+                  << ", v0 = " << h.v0 << ", kappa = " << h.kappa << ", theta = " << h.theta << ", xi = " << h.xi << ")";
+                throw HestonHullWhiteApproximationRefused(m.str());
+            }
             const std::vector<Real> puts = cos_unfloored_puts(grid, phi, forward, strikes, discount_factor);
             if (const std::size_t j = first_put_outside_its_bounds(puts, forward, strikes, ttm, discount_factor); j < puts.size())
             {
@@ -340,6 +353,59 @@ namespace quantModeling
             A += (p.kappa * p.theta + (iu - 1.0) * rvr * p.xi * s * m.a[k]) * int_c;
         }
         return A + Cv * std::max(p.v0, Real(0.0));
+    }
+
+    Real H1LinearHWCharacteristicFunction::vol_error_estimate() const
+    {
+        const HestonParams &h = heston_;
+        const Real T = ttm_, k = h.kappa, v0 = std::max(h.v0, Real(0.0));
+        const Real rsr = rates_.rho_spot, rvr = std::abs(rates_.rho_variance);
+        const auto mean_v = [&](Real t)
+        { return h.theta + (v0 - h.theta) * std::exp(-k * t); };
+
+        // Gauss-Legendre panels graded towards both ends: s turns next to
+        // tau = 0, the moments of v next to t = 0, within 1 / kappa.
+        constexpr std::array<Real, 13> edges{0.0, 1.0 / 1024, 1.0 / 256, 1.0 / 64, 1.0 / 16, 1.0 / 4, 1.0 / 2,
+                                             3.0 / 4, 15.0 / 16, 63.0 / 64, 255.0 / 256, 1023.0 / 1024, 1.0};
+        Real variance = 0.0, dropped = 0.0, dropped_drift = 0.0;
+        for (std::size_t p = 0; p + 1 < edges.size(); ++p)
+            for (std::size_t i = 0; i < kGlX.size(); ++i)
+                for (const Real side : {-1.0, 1.0})
+                {
+                    const Real half = 0.5 * T * (edges[p + 1] - edges[p]);
+                    const Real t = 0.5 * T * (edges[p] + edges[p + 1]) + side * half * kGlX[i], w = half * kGlW[i];
+                    const Real s = -rates_.sigma * std::expm1(-rates_.mean_reversion * (T - t)) / rates_.mean_reversion;
+                    const Real one_m = -std::expm1(-k * t), m = mean_v(t);
+                    const Real var_v = h.xi * h.xi / k * (v0 * std::exp(-k * t) * one_m + 0.5 * h.theta * one_m * one_m);
+                    const HestonSqrtVarianceMoments q = heston_sqrt_variance_moments(v0, k, h.theta, h.xi, t);
+                    const Real b = capped_regression(h, t, rsr, s).second;
+                    const Real residual_variance = (m - q.sqrt_mean * q.sqrt_mean) -
+                                                   2.0 * b * (q.three_halves - q.sqrt_mean * m) + b * b * var_v;
+                    const Real e = std::sqrt(std::max(residual_variance, Real(0.0)));
+                    variance += w * (m + 2.0 * rsr * s * q.sqrt_mean + s * s);
+                    dropped += w * 2.0 * std::abs(rsr) * s * e;
+                    dropped_drift += w * rvr * h.xi * s * e * -std::expm1(-k * (T - t)) / k;
+                }
+        if (!(variance > 0.0))
+            return std::numeric_limits<Real>::infinity();
+
+        // The same variance as the meshes integrate it.
+        const auto on_the_mesh = [&](const Mesh &mesh)
+        {
+            Real sum = 0.0, tau = 0.0;
+            for (std::size_t j = 0; j < mesh.h.size(); ++j)
+            {
+                tau += mesh.h[j];
+                const Real int_v = h.theta * mesh.h[j] -
+                                   (v0 - h.theta) * std::exp(-k * (T - tau)) * std::expm1(-k * mesh.h[j]) / k;
+                sum += (1.0 + 2.0 * rsr * mesh.s[j] * mesh.b[j]) * int_v;
+            }
+            return sum;
+        };
+        const Real coarse = on_the_mesh(coarse_), fine = fine_.h.empty() ? coarse : on_the_mesh(fine_);
+        const Real mesh_error = std::abs(int_smooth_ + fine + (fine - coarse) / 3.0 - variance);
+        const Real root = std::sqrt(variance);
+        return (dropped + dropped_drift * (1.0 + 1.0 / root) + mesh_error) / (2.0 * root * std::sqrt(T));
     }
 
     std::complex<Real> H1LinearHWCharacteristicFunction::operator()(Real u) const

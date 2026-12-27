@@ -9,14 +9,16 @@
 /**
  * @file frtb_rrao.hpp
  * @brief The residual risk add-on of the FRTB standardised approach (Basel
- *        MAR23; CRR Art. 325u with Delegated Regulation (EU) 2022/2328):
+ *        MAR23; CRR Art. 325u with Delegated Regulation (EU) 2022/2328; UK
+ *        Art. 325u; US § .211):
  *        1 % of the gross notional of an instrument on an exotic underlying,
  *        0.1 % of that of an instrument with another residual risk
  *        (blueprint/wp/37-frtb-sa.md, lot 3).
  *
  * The caller says which residual risks an instrument bears; the rule set says
- * what each costs and what exempts it. The hedges of Art. 325u(4a) need a
- * supervisor's permission and are the caller's to leave out.
+ * what each costs and what exempts it. The hedges of the CRR's Art. 325u(4a)
+ * need a supervisor's permission and are the caller's to leave out, as are the
+ * further exclusions of US § .211(b)(2)(ii) to (vi).
  */
 
 namespace quantModeling::frtb
@@ -40,6 +42,9 @@ namespace quantModeling::frtb
         bool clearable = false; ///< Eligible for central clearing.
         /// Exactly matched by another transaction (MAR23.7, Art. 325u(4)(c)).
         bool back_to_back = false;
+        /// An option without path-dependent pay-off, or with two underlyings or
+        /// fewer (US § .211(b)(1)(iii)); refused where the text has no such case.
+        bool simple_option = false;
     };
 
     /// @throws InvalidInput on an unknown risk or a notional that is not

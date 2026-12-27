@@ -30,8 +30,17 @@ namespace quantModeling
         /// / omega_N^2 (a put's U_k decays as 1 / omega^2), exceeds this, up
         /// to max_terms (#471): 160 terms on ordinary parameters, 1024 where
         /// the characteristic function decays slowly (Feller violated tenfold).
+        /// A price is refused where the cap leaves too much out (#851,
+        /// cos_truncation_error).
         Real tail_tolerance = 1e-12;
         std::size_t max_terms = 8192;
+    };
+
+    /// The series stopped at HestonCOSSettings::max_terms too far from its sum
+    /// (issue 851). A calibration takes it for a point without a value.
+    struct COSSeriesNotConverged : InvalidInput
+    {
+        using InvalidInput::InvalidInput;
     };
 
     /**
@@ -76,6 +85,11 @@ namespace quantModeling
      * payoff is integrated over the part of the range below the strike
      * only, and the price is floored at the intrinsic value, so the result
      * there is the intrinsic value rather than a meaningless sum.
+     *
+     * Throws COSSeriesNotConverged where the terms past the last one could
+     * still be worth more than 1 bp of implied vol at the money
+     * (cos_truncation_error): a vol of vol of 2 to 4 with Feller violated a
+     * hundredfold, where max_terms are not enough (issue 851).
      */
     Real heston_cos_price(
         Real forward, Real strike, Real ttm, Real discount_factor,
@@ -105,6 +119,8 @@ namespace quantModeling
      * characteristic function (the H1-HW approximation of
      * heston_hull_white_h1.hpp, Heston itself): the same range, number of
      * terms, put pricing and floor, read from `phi` instead of Heston's.
+     * Without the refusal: the maturity, which gives a price error its size
+     * in vol, is not known here. cos_truncation_error says what was left out.
      */
     std::vector<Real> cos_prices(const LogReturnCharacteristicFunction &phi, Real forward,
                                  const std::vector<Real> &strikes, Real discount_factor, bool is_call,
@@ -122,6 +138,25 @@ namespace quantModeling
 
     /// The grid cos_prices builds from phi.
     COSGrid cos_grid(const LogReturnCharacteristicFunction &phi, const HestonCOSSettings &settings = {});
+
+    /**
+     * What the terms after the last one of `phi` (phi[k] at grid.omega(k))
+     * could still add to a put, in units of strike x discount factor: an
+     * estimate from above, infinite where phi is not finite (issue 851).
+     *
+     * A put's cosine coefficients behave as 2 / ((b - a) u^2) from the kink
+     * of the payoff. Rotated by phi's phase, half of each term oscillates away
+     * in the sum over k; the other half, at worst, does not. With U the last
+     * u and m = |phi(U)|, |phi| falling no slower than exponentially from
+     * there, at the rate l read between U / 2 and U, the rest is at most
+     *
+     *   1 / pi int_U^inf m e^{-l (u - U)} / u^2 du <= m / (pi U) min(1, 1 / (l U)).
+     *
+     * Heston's |phi| does decay so. A transform that grows again past U is not
+     * seen. Derived here; measured on 40,000 random sets, it was never below
+     * the error at 0.3 bp and above (WP 34 "§ #851").
+     */
+    Real cos_truncation_error(const COSGrid &grid, const std::vector<std::complex<Real>> &phi);
 
     /// cos_prices with phi already evaluated, phi[k] at grid.omega(k): for a
     /// characteristic function that solves many u at once (issue 769).

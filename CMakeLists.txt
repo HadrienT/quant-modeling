@@ -106,6 +106,9 @@ target_sources(quantModeling
         src/market/multi_curve_bootstrap.cpp
         src/engines/analytic/swap.cpp
         src/models/rates/hull_white_curve.cpp
+        src/models/rates/cheyette.cpp
+        src/models/rates/cheyette_sim_model.cpp
+        src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
@@ -648,6 +651,7 @@ if(QM_BUILD_TESTS)
     tests/testLsm.cpp
     tests/testBlockedRegression.cpp
     tests/testHybrid.cpp
+    tests/testCheyette.cpp
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
