@@ -1,0 +1,214 @@
+# qm_gpu_numerical_smoothing_bench benchmarks/data/slv_spy_2026-12-04.txt 3 16384 (one V100, 2026-12-27, server load about 8)
+
+== digital 100, 1y
+  library, conditioned                  29.84 ms   value 64.83832 +- 0.01496  (stated error 0.04622)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 0.956377, gamma 1
+  smoothed, from 16 points             143.00 ms   value 64.82968 +- 0.02591  (stated error 0.06831)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 32 16 16; alpha 1, beta 0.998794, gamma 0.994247; paths a sample 6.723877
+      time ratio, library over smoothed: 0.21
+  smoothed, from 64 points             218.52 ms   value 64.84596 +- 0.01782  (stated error 0.04064)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 64 64 64; alpha 1, beta 1.01083, gamma 0.997027; paths a sample 7.159505
+      time ratio, library over smoothed: 0.14
+  smoothed, from 256 points            331.68 ms   value 64.85761 +- 0.00420  (stated error 0.01217)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 256 256 256; alpha 1, beta 2.51677, gamma 1.00246; paths a sample 7.158468
+      time ratio, library over smoothed: 0.09
+  smoothed, from 1024 points           410.58 ms   value 64.85547 +- 0.00213  (stated error 0.00448)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 1.13606, gamma 1.0008; paths a sample 7.162954
+      time ratio, library over smoothed: 0.07
+  level 0, 16384 points: V conditioned 1.209e+00 smoothed 1.028e-02 (/117.6)   z 0.20   smoothed 236.78 ms, 5.4 paths a fine sample
+  level 1, 16384 points: V conditioned 4.865e-02 smoothed 5.573e-04 (/87.3)   z 1.24   smoothed 663.69 ms, 8.1 paths a fine sample
+  level 2, 16384 points: V conditioned 1.357e-02 smoothed 2.542e-04 (/53.4)   z 0.87   smoothed 1442.86 ms, 8.1 paths a fine sample
+  level 3, 16384 points: V conditioned 5.419e-03 smoothed 6.621e-05 (/81.9)   z -0.07   smoothed 2902.98 ms, 8.1 paths a fine sample
+
+== up-and-out call 100/120, 1y
+  library, conditioned                 111.70 ms   value 3.58219 +- 0.00108  (stated error 0.00425)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 8192 2048 1024; alpha 1, beta 0.748631, gamma 1
+  smoothed, from 16 points             620.16 ms   value 3.58186 +- 0.00157  (stated error 0.00435)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 512 32 16; alpha 1, beta 1.65417, gamma 1.0013; paths a sample 16.548605
+      time ratio, library over smoothed: 0.18
+  smoothed, from 64 points             506.36 ms   value 3.58173 +- 0.00113  (stated error 0.00407)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 512 64 64; alpha 1, beta 2.15074, gamma 1.00189; paths a sample 17.454053
+      time ratio, library over smoothed: 0.22
+  smoothed, from 256 points            584.02 ms   value 3.58244 +- 0.00115  (stated error 0.00377)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 512 256 256; alpha 1, beta 2.4098, gamma 1.0005; paths a sample 19.839905
+      time ratio, library over smoothed: 0.19
+  smoothed, from 1024 points           682.35 ms   value 3.58266 +- 0.00080  (stated error 0.00227)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 1.31041, gamma 1.00085; paths a sample 21.168513
+      time ratio, library over smoothed: 0.16
+  level 0, 16384 points: V conditioned 5.455e-02 smoothed 4.291e-03 (/12.7)   z -1.22   smoothed 552.60 ms, 15.9 paths a fine sample
+  level 1, 16384 points: V conditioned 8.638e-03 smoothed 1.439e-04 (/60.0)   z -0.44   smoothed 1848.38 ms, 23.8 paths a fine sample
+  level 2, 16384 points: V conditioned 1.958e-03 smoothed 3.063e-05 (/63.9)   z -0.51   smoothed 3955.13 ms, 23.8 paths a fine sample
+  level 3, 16384 points: V conditioned 1.830e-03 smoothed 4.700e-06 (/389.4)   z 0.67   smoothed 8494.53 ms, 23.8 paths a fine sample
+
+== double knock-out call 100, 80/120, 1y
+  library, conditioned                 152.75 ms   value 3.28977 +- 0.00170  (stated error 0.00406)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 8192 4096 1024; alpha 1, beta 1.63405, gamma 1
+  smoothed, from 16 points            1704.14 ms   value 3.28949 +- 0.00139  (stated error 0.00422)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..3, points per replicate 1024 256 128 16; alpha 1, beta 1.95998, gamma 1.003; paths a sample 21.506935
+      time ratio, library over smoothed: 0.09
+  smoothed, from 64 points            1180.36 ms   value 3.28812 +- 0.00160  (stated error 0.00382)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..3, points per replicate 1024 256 128 64; alpha 1, beta 2.133, gamma 1.00117; paths a sample 21.728622
+      time ratio, library over smoothed: 0.13
+  smoothed, from 256 points            891.94 ms   value 3.28858 +- 0.00067  (stated error 0.00403)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..3, points per replicate 1024 256 256 256; alpha 1, beta 2.29462, gamma 1.0014; paths a sample 22.911761
+      time ratio, library over smoothed: 0.17
+  smoothed, from 1024 points          1505.04 ms   value 3.28803 +- 0.00129  (stated error 0.00320)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..3, points per replicate 1024 1024 1024 1024; alpha 1, beta 1.65943, gamma 1.00094; paths a sample 25.967140
+      time ratio, library over smoothed: 0.10
+  level 0, 16384 points: V conditioned 4.349e-02 smoothed 7.344e-03 (/5.9)   z -1.09   smoothed 675.41 ms, 18.9 paths a fine sample
+  level 1, 16384 points: V conditioned 9.466e-03 smoothed 4.203e-04 (/22.5)   z -0.89   smoothed 2272.46 ms, 28.3 paths a fine sample
+  level 2, 16384 points: V conditioned 2.892e-03 smoothed 9.984e-05 (/29.0)   z 1.08   smoothed 4648.72 ms, 28.3 paths a fine sample
+  level 3, 16384 points: V conditioned 1.927e-03 smoothed 3.463e-05 (/55.7)   z 0.11   smoothed 10252.53 ms, 28.3 paths a fine sample
+
+== double no-touch 85/115, 6m
+  library, conditioned                  26.94 ms   value 60.40487 +- 0.01844  (stated error 0.07533)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 2048 2048 1024; alpha 1, beta 2.25827, gamma 1
+  smoothed, from 16 points             298.79 ms   value 60.40760 +- 0.02628  (stated error 0.07906)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 512 128 16; alpha 1, beta 2.20515, gamma 1.00182; paths a sample 9.675900
+      time ratio, library over smoothed: 0.09
+  smoothed, from 64 points             206.78 ms   value 60.41534 +- 0.02734  (stated error 0.07533)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 256 128 64; alpha 1, beta 2.10624, gamma 1.00114; paths a sample 10.591239
+      time ratio, library over smoothed: 0.13
+  smoothed, from 256 points            103.34 ms   value 60.40284 +- 0.02068  (stated error 0.06613)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 256 256 256; alpha 1, beta 1.5586, gamma 1.00063; paths a sample 11.622375
+      time ratio, library over smoothed: 0.26
+  smoothed, from 1024 points           162.20 ms   value 60.38190 +- 0.00412  (stated error 0.03023)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 1.81819, gamma 1.00128; paths a sample 11.623535
+      time ratio, library over smoothed: 0.17
+  level 0, 16384 points: V conditioned 4.445e+00 smoothed 4.345e-01 (/10.2)   z -1.45   smoothed 171.56 ms, 8.7 paths a fine sample
+  level 1, 16384 points: V conditioned 7.369e-01 smoothed 6.919e-02 (/10.6)   z -0.88   smoothed 562.55 ms, 13.1 paths a fine sample
+  level 2, 16384 points: V conditioned 6.254e-01 smoothed 5.425e-02 (/11.5)   z -1.26   smoothed 1185.82 ms, 13.1 paths a fine sample
+  level 3, 16384 points: V conditioned 1.999e-01 smoothed 3.689e-03 (/54.2)   z -0.35   smoothed 2505.88 ms, 13.1 paths a fine sample
+
+# QM_BENCH_SEEDS=2 QM_BENCH_REL_EPS=0.0005, 1 repeat
+
+== digital 100, 1y
+  library, conditioned                  41.07 ms   value 64.82933 +- 0.00253  (stated error 0.02030)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 8192 1024 1024; alpha 1, beta 0.956377, gamma 1
+  smoothed, from 16 points             254.61 ms   value 64.85120 +- 0.01255  (stated error 0.01707)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 256 16 32; alpha 1, beta 0.89937, gamma 0.988646; paths a sample 5.795025
+      time ratio, library over smoothed: 0.16
+  smoothed, from 64 points             175.58 ms   value 64.85309 +- 0.00505  (stated error 0.01806)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 256 64 64; alpha 1, beta 1.01083, gamma 0.997027; paths a sample 6.266113
+      time ratio, library over smoothed: 0.23
+  smoothed, from 256 points            306.65 ms   value 64.85918 +- 0.00230  (stated error 0.01319)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 256 256 256; alpha 1, beta 2.51677, gamma 1.00246; paths a sample 7.158468
+      time ratio, library over smoothed: 0.13
+  smoothed, from 1024 points           444.96 ms   value 64.85914 +- 0.00512  (stated error 0.00473)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 1.13606, gamma 1.0008; paths a sample 7.162954
+      time ratio, library over smoothed: 0.09
+
+== up-and-out call 100/120, 1y
+  library, conditioned                1498.32 ms   value 3.58169 +- 0.00045  (stated error 0.00124)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 131072 32768 16384 4096 2048; alpha 1, beta 1.37492, gamma 1
+  smoothed, from 16 points            4449.76 ms   value 3.58278 +- 0.00015  (stated error 0.00115)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 512 256 128 32; alpha 1, beta 1.83046, gamma 0.998768; paths a sample 17.332538
+      time ratio, library over smoothed: 0.34
+  smoothed, from 64 points            2770.60 ms   value 3.58300 +- 0.00018  (stated error 0.00115)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 512 256 64 64; alpha 1, beta 1.92822, gamma 0.999457; paths a sample 17.291125
+      time ratio, library over smoothed: 0.54
+  smoothed, from 256 points           2059.25 ms   value 3.58343 +- 0.00033  (stated error 0.00120)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 512 256 256 256; alpha 1, beta 1.91602, gamma 0.999904; paths a sample 17.757409
+      time ratio, library over smoothed: 0.73
+  smoothed, from 1024 points          2866.07 ms   value 3.58286 +- 0.00075  (stated error 0.00108)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 1024 1024 1024 1024; alpha 1, beta 1.89936, gamma 0.999678; paths a sample 19.839073
+      time ratio, library over smoothed: 0.52
+
+== double knock-out call 100, 80/120, 1y
+  library, conditioned                2063.97 ms   value 3.28647 +- 0.00029  (stated error 0.00112)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 131072 32768 16384 8192 8192; alpha 1, beta 1.37646, gamma 1
+  smoothed, from 16 points            8448.75 ms   value 3.28616 +- 0.00043  (stated error 0.00114)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 1024 512 128 128; alpha 1, beta 1.57331, gamma 1.0006; paths a sample 19.793839
+      time ratio, library over smoothed: 0.24
+  smoothed, from 64 points            5072.20 ms   value 3.28616 +- 0.00043  (stated error 0.00114)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 1024 512 128 128; alpha 1, beta 1.57331, gamma 1.0006; paths a sample 19.793839
+      time ratio, library over smoothed: 0.41
+  smoothed, from 256 points           3224.11 ms   value 3.28619 +- 0.00045  (stated error 0.00109)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 1024 512 256 256; alpha 1, beta 1.60622, gamma 1.00052; paths a sample 19.912572
+      time ratio, library over smoothed: 0.64
+  smoothed, from 1024 points          3486.98 ms   value 3.28612 +- 0.00061  (stated error 0.00103)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 1024 1024 1024 1024; alpha 1, beta 1.81514, gamma 0.99998; paths a sample 20.754879
+      time ratio, library over smoothed: 0.59
+
+== double no-touch 85/115, 6m
+  library, conditioned                 364.09 ms   value 60.36980 +- 0.00476  (stated error 0.02029)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 32768 16384 8192 2048 1024; alpha 1, beta 1.49351, gamma 1
+  smoothed, from 16 points            1910.11 ms   value 60.37528 +- 0.00268  (stated error 0.02057)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 1024 256 128 64; alpha 1, beta 1.71867, gamma 0.999257; paths a sample 9.863862
+      time ratio, library over smoothed: 0.19
+  smoothed, from 64 points             954.10 ms   value 60.37528 +- 0.00268  (stated error 0.02057)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 1024 256 128 64; alpha 1, beta 1.71867, gamma 0.999257; paths a sample 9.863862
+      time ratio, library over smoothed: 0.38
+  smoothed, from 256 points            613.18 ms   value 60.37481 +- 0.00469  (stated error 0.02026)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 512 256 256 256; alpha 1, beta 1.67179, gamma 1.00065; paths a sample 9.750218
+      time ratio, library over smoothed: 0.59
+  smoothed, from 1024 points           760.27 ms   value 60.37363 +- 0.00874  (stated error 0.01578)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 4096 1024 1024 1024 1024; alpha 1, beta 1.7127, gamma 1.00041; paths a sample 10.895823
+      time ratio, library over smoothed: 0.48
+
+# QM_BENCH_SEEDS=2 QM_BENCH_REL_EPS=0.0002, 1 repeat
+
+== digital 100, 1y
+  library, conditioned                  86.68 ms   value 64.85080 +- 0.00683  (stated error 0.00806)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 32768 2048 1024; alpha 1, beta 1.13453, gamma 1
+  smoothed, from 16 points             661.14 ms   value 64.85310 +- 0.00444  (stated error 0.00783)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 128 64; alpha 1, beta 1.34661, gamma 0.999606; paths a sample 5.793984
+      time ratio, library over smoothed: 0.13
+  smoothed, from 64 points             479.23 ms   value 64.85276 +- 0.00479  (stated error 0.00777)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 128 64; alpha 1, beta 1.34661, gamma 0.999606; paths a sample 5.793984
+      time ratio, library over smoothed: 0.18
+  smoothed, from 256 points            376.09 ms   value 64.86363 +- 0.00090  (stated error 0.00744)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 512 256 256; alpha 1, beta 2.51677, gamma 1.00246; paths a sample 6.711288
+      time ratio, library over smoothed: 0.23
+  smoothed, from 1024 points           444.17 ms   value 64.85914 +- 0.00512  (stated error 0.00473)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 1.13606, gamma 1.0008; paths a sample 7.162954
+      time ratio, library over smoothed: 0.20
+
+
+== up-and-out call 100/120, 1y
+  library, conditioned                9811.30 ms   value 3.58186 +- 0.00009  (stated error 0.00047)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 1048576 131072 65536 32768 16384; alpha 1, beta 1.10668, gamma 1
+  smoothed, from 16 points           10547.13 ms   value 3.58213 +- 0.00001  (stated error 0.00043)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 4096 2048 512 256; alpha 1, beta 1.60613, gamma 1.00002; paths a sample 16.624080
+      time ratio, library over smoothed: 0.93
+  smoothed, from 64 points            8002.10 ms   value 3.58213 +- 0.00001  (stated error 0.00043)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 4096 2048 512 256; alpha 1, beta 1.60613, gamma 1.00002; paths a sample 16.624080
+      time ratio, library over smoothed: 1.23
+  smoothed, from 256 points           5435.65 ms   value 3.58223 +- 0.00011  (stated error 0.00044)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 4096 2048 512 256; alpha 1, beta 1.60613, gamma 1.00002; paths a sample 16.624080
+      time ratio, library over smoothed: 1.80
+  smoothed, from 1024 points          4407.21 ms   value 3.58206 +- 0.00009  (stated error 0.00049)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 32768 4096 2048 1024 1024; alpha 1, beta 1.61544, gamma 0.999765; paths a sample 17.454365
+      time ratio, library over smoothed: 2.23
+
+== double knock-out call 100, 80/120, 1y
+  library, conditioned               12177.37 ms   value 3.28713 +- 0.00012  (stated error 0.00044)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 524288 262144 65536 65536 16384; alpha 1, beta 1.08003, gamma 1
+  smoothed, from 16 points           18760.81 ms   value 3.28726 +- 0.00025  (stated error 0.00045)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 16384 4096 2048 1024; alpha 1, beta 1.92137, gamma 1.00008; paths a sample 21.361886
+      time ratio, library over smoothed: 0.65
+  smoothed, from 64 points           15379.27 ms   value 3.28726 +- 0.00025  (stated error 0.00045)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 16384 4096 2048 1024; alpha 1, beta 1.92137, gamma 1.00008; paths a sample 21.361886
+      time ratio, library over smoothed: 0.79
+  smoothed, from 256 points          11867.56 ms   value 3.28726 +- 0.00025  (stated error 0.00045)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 16384 4096 2048 1024; alpha 1, beta 1.92137, gamma 1.00008; paths a sample 21.361886
+      time ratio, library over smoothed: 1.03
+  smoothed, from 1024 points          8825.64 ms   value 3.28726 +- 0.00025  (stated error 0.00045)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 65536 16384 4096 2048 1024; alpha 1, beta 1.92137, gamma 1.00008; paths a sample 21.361886
+      time ratio, library over smoothed: 1.38
+
+== double no-touch 85/115, 6m
+  library, conditioned                2141.44 ms   value 60.36658 +- 0.00606  (stated error 0.00803)
+      seed 1: SimulationMCEngine, multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 262144 65536 32768 16384 32768; alpha 1, beta 1.32238, gamma 1
+  smoothed, from 16 points            3344.21 ms   value 60.37098 +- 0.01118  (stated error 0.00793)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 4096 2048 512 256; alpha 1, beta 1.37421, gamma 1.00051; paths a sample 10.004851
+      time ratio, library over smoothed: 0.64
+  smoothed, from 64 points            2384.90 ms   value 60.37098 +- 0.01118  (stated error 0.00793)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 4096 2048 512 256; alpha 1, beta 1.37421, gamma 1.00051; paths a sample 10.004851
+      time ratio, library over smoothed: 0.90
+  smoothed, from 256 points           1385.49 ms   value 60.37098 +- 0.01118  (stated error 0.00793)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 4096 2048 512 256; alpha 1, beta 1.37421, gamma 1.00051; paths a sample 10.004851
+      time ratio, library over smoothed: 1.55
+  smoothed, from 1024 points          1066.66 ms   value 60.37302 +- 0.01049  (stated error 0.00761)
+      seed 1: multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..4, points per replicate 16384 4096 1024 1024 1024; alpha 1, beta 1.52257, gamma 1.00043; paths a sample 10.038304
+      time ratio, library over smoothed: 2.01
