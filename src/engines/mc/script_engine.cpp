@@ -604,7 +604,7 @@ namespace quantModeling
                 return product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
             if (!model.describe_device(dm))
                 return "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
-                       "local vol, Heston and SLV)";
+                       "local vol, Heston, SLV and Heston-Hull-White)";
             // No limit on the draws per path: past the Joe-Kuo table's 21 201
             // dimensions the Sobol points are padded with Philox, on the
             // device as on the CPU (issue #707).
@@ -858,6 +858,11 @@ namespace quantModeling
         {
             why = "this model's risks run on the CPU only (the GPU differentiates Black-Scholes, Heston, local "
                   "vol and SLV)";
+            return std::nullopt;
+        }
+        if (dm.kind == DeviceModel::Kind::HestonHullWhite)
+        {
+            why = "Heston-Hull-White prices only: its QE variance step has no adjoint";
             return std::nullopt;
         }
         const auto mats = discount_lists(product);
@@ -1132,6 +1137,8 @@ namespace quantModeling
             why = "this model's step is not in the IR";
         else if (dm.kind == DeviceModel::Kind::Heston && dm.jump_k != 0.0)
             why = "jump parameters are set: the IR's Heston step has no jumps";
+        else if (dm.kind == DeviceModel::Kind::HestonHullWhite)
+            why = "Heston-Hull-White prices only: its QE variance step has no adjoint";
         else
             why = ir::path_program_unsupported(product.ir(), dm.kind, dm.n_assets);
         if (!why.empty())

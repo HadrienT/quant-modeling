@@ -3,6 +3,7 @@
 
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/device_model.hpp"
 #include "quantModeling/models/equity/heston.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
@@ -406,8 +407,9 @@ namespace quantModeling
      *
      * Prices only (T = Real): QE has no adjoint form (its branch switch and
      * the atom at 0 make the pathwise derivatives discontinuous), so this
-     * model has no parameters to differentiate. CPU only: describe_device
-     * declines and the GPU route says so.
+     * model has no parameters to differentiate. On the GPU (#751) the step
+     * is the IR's (scripting/ir_path.cpp), on the coefficients and coupling
+     * tables this model computed (describe_device).
      */
     class HestonHullWhiteSimModel final : public ISimulationModel<Real>
     {
@@ -668,6 +670,90 @@ namespace quantModeling
             const auto N = [](double z)
             { return 0.5 * std::erfc(-z * 0.70710678118654752440); };
             return phi * (std::exp(fs) * N(phi * d1) - std::exp(fk) * N(phi * d2));
+        }
+
+        /// The step's coefficients, the coupling tables and the dates' bond
+        /// exponents, for the kernels generated from the IR (#751).
+        bool describe_device(DeviceModel &d) const override
+        {
+            if (today_event_)
+                return false;
+            using Table = detail::HhwCouplingTable;
+            using C = DeviceModel::HhwStep;
+            d = DeviceModel{};
+            d.kind = DeviceModel::Kind::HestonHullWhite;
+            d.q = q_;
+            d.s0 = {s0_};
+            d.heston = heston_;
+            d.variance_scheme = mc::VarianceScheme::QE;
+            d.factors = d.stride = static_cast<int>(kDraws);
+            d.t = sim_timeline_;
+            d.draws.assign(sim_timeline_.size(), 1);
+            for (const std::ptrdiff_t e : event_index_of_step_)
+                d.event.push_back(static_cast<int>(e));
+
+            DeviceModel::HestonHullWhiteTables &h = d.hhw;
+            h.rho_vr = rho_vr_;
+            h.beta_svr = beta_ * s_vr_;
+            constexpr std::size_t kRow = Table::kPoints + 1;
+            for (const auto &table : tables_)
+            {
+                h.tables.insert(h.tables.end(), table->copula.begin(), table->copula.end());
+                h.tables.insert(h.tables.end(), table->trapezoid.begin(), table->trapezoid.end());
+            }
+            if (tables_.empty()) // no cross term: both factors 1, and unused
+                h.tables.assign(2 * kRow, 1.0);
+            h.steps.assign(steps_.size() * C::kCols, 0.0);
+            double log_p_prev = 0.0, log_c_prev = 0.0;
+            for (std::size_t k = 0; k < steps_.size(); ++k)
+            {
+                const Step &st = steps_[k];
+                Real *row = h.steps.data() + k * C::kCols;
+                row[C::Dt] = st.dt, row[C::SqrtDt] = st.sqdt;
+                row[C::Ekt] = std::exp(-heston_.kappa * st.dt);
+                row[C::Drift] = (log_p_prev - st.log_p) + (st.log_c - log_c_prev);
+                log_p_prev = st.log_p, log_c_prev = st.log_c;
+                row[C::Decay] = st.decay, row[C::G] = st.G_step;
+                row[C::MeanX] = st.mean_x, row[C::MeanI] = st.mean_I;
+                row[C::Xw] = st.x_w, row[C::Xx] = st.x_x;
+                row[C::Iw] = st.i_w, row[C::Ix] = st.i_x, row[C::Ii] = st.i_i;
+                row[C::JumpCell] = -1.0;
+                if (st.table == kNoTable)
+                    continue;
+                const Table &table = *tables_[st.table];
+                row[C::InvScale] = table.inv_scale;
+                row[C::Table] = static_cast<Real>(2 * kRow * st.table);
+                if (table.jump_cell != Table::kNoJump)
+                {
+                    row[C::JumpCell] = static_cast<Real>(table.jump_cell);
+                    row[C::JumpPos] = table.jump_pos;
+                    row[C::BelowC] = table.jump_below[0], row[C::AboveC] = table.jump_above[0];
+                    row[C::BelowT] = table.jump_below[1], row[C::AboveT] = table.jump_above[1];
+                }
+            }
+            h.inv_discount.assign(timeline_.size(), 1.0);
+            h.discounts.assign(timeline_.size(), {});
+            h.forwards.assign(timeline_.size(), {});
+            for (std::size_t k = 0; k < steps_.size(); ++k)
+            {
+                if (event_index_of_step_[k] < 0)
+                    continue;
+                const auto e = static_cast<std::size_t>(event_index_of_step_[k]);
+                const Step &st = steps_[k];
+                h.inv_discount[e] = std::exp(-st.log_p);
+                const auto exponent = [&](const Maturity &m) // ln P(t, m | x) at x = 0
+                { return m.log_p - st.log_p - 0.5 * m.G * m.G * st.y; };
+                for (const Maturity &m : events_[e].discounts)
+                    h.discounts[e].insert(h.discounts[e].end(), {exponent(m), m.G});
+                for (std::size_t i = 0; i < events_[e].forwards.size(); ++i)
+                {
+                    const Maturity &m = events_[e].forwards[i];
+                    h.forwards[e].insert(
+                        h.forwards[e].end(),
+                        {m.log_c - q_ * (defline_[e].forward_mats[i] - sim_timeline_[k]) - exponent(m), m.G});
+                }
+            }
+            return true;
         }
 
         std::unique_ptr<ISimulationModel<Real>> clone() const override

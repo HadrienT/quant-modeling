@@ -7,7 +7,6 @@
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/valuation_context.hpp"
-#include "quantModeling/models/device_model.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
@@ -979,24 +978,6 @@ namespace quantModeling
         EXPECT_THROW(make_script_model<Real>(bad), InvalidInput);
         // Prices only: QE has no adjoint form.
         EXPECT_THROW(make_script_model<aad::Number>(hybrid(0.2, 0.1)), std::invalid_argument);
-        // CPU only: no device description, so the GPU route refuses it by name.
-        auto model = make_script_model<Real>(hybrid(0.2, 0.1));
-        ScriptedProduct<Real> product(call(kToday + 365, 100.0), ValuationContext{kToday});
-        model->init(product.timeline(), product.defline());
-        DeviceModel dm;
-        EXPECT_FALSE(model->describe_device(dm));
-        PricingSettings gpu;
-        gpu.mc_paths = 1024;
-        gpu.mc_device = ComputeDevice::Gpu;
-        try
-        {
-            simulate_script(product, *model, gpu);
-            ADD_FAILURE() << "a GPU run was accepted";
-        }
-        catch (const InvalidInput &e)
-        {
-            EXPECT_NE(std::string(e.what()).find("runs on the CPU only"), std::string::npos) << e.what();
-        }
         // A forward curve is the equity models' carry, not this one's.
         auto curved = hybrid(0.2, 0.1);
         curved.forward_curve = ForwardCurve::flat(100.0, 0.03, 0.0);

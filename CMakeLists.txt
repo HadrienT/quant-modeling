@@ -651,6 +651,7 @@ if(QM_BUILD_TESTS)
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
+    tests/testHestonHullWhiteIr.cpp
     tests/testHestonHullWhiteRefusal.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testHybridCarryCurve.cpp
@@ -751,6 +752,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuScripts.cpp
       tests/gpu/testGpuForward.cpp
       tests/gpu/testGpuVol.cpp
+      tests/gpu/testGpuHestonHullWhite.cpp
       tests/gpu/testGpuForwardCurve.cpp
       tests/gpu/testGpuScriptJit.cpp
       tests/gpu/testGpuParallelUnits.cpp
@@ -807,6 +809,9 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # WP 33 lot G: a strip of strikes by the 2D ADI PDE, CPU against GPU.
   add_executable(qm_gpu_pde_adi_bench benchmarks/gpu_pde_adi.cpp)
   target_link_libraries(qm_gpu_pde_adi_bench PRIVATE quantModeling)
+  # Issue #751: Heston-Hull-White, CPU against GPU.
+  add_executable(qm_heston_hull_white_gpu_bench benchmarks/heston_hull_white_gpu.cpp)
+  target_link_libraries(qm_heston_hull_white_gpu_bench PRIVATE quantModeling)
   # Issue #600: the /simulation page's SABR distribution, CPU against GPU.
   add_executable(qm_sabr_distribution_bench benchmarks/sabr_distribution.cpp)
   target_link_libraries(qm_sabr_distribution_bench PRIVATE quantModeling)

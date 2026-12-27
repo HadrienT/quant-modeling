@@ -1,6 +1,7 @@
 #include "quantModeling/scripting/ir_path.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/knock_out.hpp"
+#include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +22,8 @@ namespace quantModeling::scripting::ir
                 return n_assets >= 1 && n_assets <= mc::ScriptLimits::kAssets ? "" : "too many underlyings";
             case DeviceModel::Kind::Heston:
             case DeviceModel::Kind::SLV:
-                return n_assets == 1 ? "" : "Heston and SLV have one underlying";
+            case DeviceModel::Kind::HestonHullWhite:
+                return n_assets == 1 ? "" : "Heston, SLV and Heston-Hull-White have one underlying";
         }
         return "unknown model";
     }
@@ -33,6 +35,8 @@ namespace quantModeling::scripting::ir
             return why;
         if (script.has_knock_out && n_assets != 1)
             return "knockOutAbove() / knockOutBelow() cover one underlying";
+        if (script.has_knock_out && kind == DeviceModel::Kind::HestonHullWhite)
+            return "knockOutAbove() / knockOutBelow(): Heston-Hull-White does not condition its steps on a knock-out";
         if (script.has_knock_out)
         {
             std::ptrdiff_t ref_var = -1;
@@ -152,6 +156,19 @@ namespace quantModeling::scripting::ir
                 if (kind == DeviceModel::Kind::SLV)
                     l.th_grid = 8; // the leverage
                 break;
+            case DeviceModel::Kind::HestonHullWhite:
+                if (risk)
+                    throw InvalidInput("script IR: Heston-Hull-White prices only");
+                l.n_model = 4;
+                l.factors = 5;
+                l.last_step = false; // the simulated payoff (HestonHullWhiteSimModel::write_event)
+                l.th_spot = 0, l.th_rate = 1, l.th_div = 2;
+                l.th_heston = 3;
+                l.th_rates = 8; // rho_{v,r}, then the spot's loading on the rate's own noise
+                l.n_theta = 10;
+                l.th_table = 10; // the coupling tables follow the scalars
+                l.step_cols = DeviceModel::HhwStep::kCols;
+                break;
         }
         int max_df = -1, max_fwd = -1;
         for (const Block &b : script.blocks)
@@ -162,6 +179,11 @@ namespace quantModeling::scripting::ir
         }
         l.fwd_col0 = 2 + max_df;
         l.event_cols = 2 + max_df + (max_fwd + 1);
+        if (kind == DeviceModel::Kind::HestonHullWhite) // a pair (a, G) a slot
+        {
+            l.fwd_col0 = 1 + 2 * (max_df + 1);
+            l.event_cols = l.fwd_col0 + 2 * (max_fwd + 1);
+        }
         l.surv_col0 = l.step_cols;
         l.step_cols += 2 * l.n_surv;
         if (script.has_knock_out)
@@ -281,6 +303,8 @@ namespace quantModeling::scripting::ir
                     return b.value(Op::GridVol, b.input(Op::State, 0), b.input(Op::Data, l.vol_col));
                 case DeviceModel::Kind::Heston:
                     return sqrt_variance(mc::variance_floor());
+                case DeviceModel::Kind::HestonHullWhite:
+                    return sqrt_variance(0.0);
                 case DeviceModel::Kind::SLV:
                     return b.mul(b.value(Op::GridLev, b.input(Op::State, 0), b.input(Op::Data, l.vol_col)),
                                  sqrt_variance(mc::variance_floor()));
@@ -289,10 +313,50 @@ namespace quantModeling::scripting::ir
         }
     } // namespace
 
+    namespace
+    {
+        /// A monitored quantity of a model without a closed form over its
+        /// last step: the payoff of the simulated spot S, last_step_expectation
+        /// at zero variance.
+        std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S)
+        {
+            const std::int32_t zero = b.constant(0.0), K = b.constant(q.level);
+            switch (q.kind)
+            {
+                case StepQuantity::LastStepForward:
+                    return S;
+                case StepQuantity::LastStepVariance:
+                    return zero;
+                case StepQuantity::LastStepCall:
+                    return b.value(Op::Max, b.sub(S, K), zero);
+                case StepQuantity::LastStepPut:
+                    return b.value(Op::Max, b.sub(K, S), zero);
+                case StepQuantity::LastStepDigital:
+                    return b.value(Op::Gt, S, K);
+                default:
+                    throw InvalidInput("script IR: a bridge survival or a knock-out under a model without them");
+            }
+        }
+    } // namespace
+
     Block bind_event(const Block &event, const PathLayout &l)
     {
         Rebuilder r(event);
         Builder &b = r.b;
+        // Heston-Hull-White (#751): the state holds D = S e^{-I}, x and I
+        // = int x; the date's row 1 / P(0, t) and the bonds' exponents.
+        const bool hhw = l.kind == DeviceModel::Kind::HestonHullWhite;
+        const auto growth = [&]
+        { return b.value(Op::Exp, b.input(Op::State, 3)); };
+        const auto hhw_spot = [&]
+        { return b.mul(b.input(Op::State, 0), growth()); };
+        // exp(a + sign G x) from the pair at data column `col`
+        const auto hhw_bond = [&](int col, bool plus)
+        {
+            const std::int32_t a = b.input(Op::Data, col);
+            const std::int32_t g = b.mul(b.input(Op::Data, col + 1), b.input(Op::State, 2));
+            return b.value(Op::Exp, plus ? b.add(a, g) : b.sub(a, g));
+        };
         const auto n = static_cast<std::int32_t>(event.code.size());
         for (std::int32_t k = 0; k < n; ++k)
         {
@@ -307,9 +371,14 @@ namespace quantModeling::scripting::ir
                     id = b.input(Op::State, l.pay());
                     break;
                 case Op::Spot:
-                    id = b.input(Op::State, in.a);
+                    id = hhw ? hhw_spot() : b.input(Op::State, in.a);
                     break;
                 case Op::Num: // exp(r t), as script_path computes it
+                    if (hhw)
+                    {
+                        id = b.mul(b.input(Op::Data, 0), growth());
+                        break;
+                    }
                     id = l.risk ? b.value(Op::Exp, with_pillars(b, l, pillar_col(l, 0),
                                                                 b.mul(b.input(Op::Theta, l.th_rate),
                                                                       b.input(Op::Data, 0))))
@@ -318,6 +387,11 @@ namespace quantModeling::scripting::ir
                         id = b.mul(b.input(Op::Data, l.factor_col0), id);
                     break;
                 case Op::Df: // exp(-r (T - t))
+                    if (hhw)
+                    {
+                        id = hhw_bond(1 + 2 * in.a, false);
+                        break;
+                    }
                     id = l.risk ? b.value(Op::Exp, with_pillars(b, l, pillar_col(l, 1 + in.a),
                                                                 b.mul(b.neg(b.input(Op::Theta, l.th_rate)),
                                                                       b.input(Op::Data, 1 + in.a))))
@@ -327,6 +401,11 @@ namespace quantModeling::scripting::ir
                     break;
                 case Op::Fwd: // spot(0) exp((r - q) (T - t)), as the CPU models fill it
                 {
+                    if (hhw)
+                    {
+                        id = b.mul(hhw_spot(), hhw_bond(l.fwd_col0 + 2 * in.a, true));
+                        break;
+                    }
                     const std::int32_t S = b.input(Op::State, 0);
                     const std::int32_t col = b.input(Op::Data, l.fwd_col0 + in.a);
                     // on a curve, S F(T)/F(t) e^{(r - q)(T - t)} (ModelCurve::write_rates)
@@ -349,6 +428,13 @@ namespace quantModeling::scripting::ir
                     if (slot >= event.quantities.size())
                         throw InvalidInput("script IR: a monitored quantity out of the date's slots");
                     const StepMonitor &q = event.quantities[slot];
+                    if (hhw)
+                    {
+                        // No closed form over the last step: the simulated
+                        // spot's payoff, as mc::fill_last_step at no variance.
+                        id = simulated_quantity(b, q, hhw_spot());
+                        break;
+                    }
                     if (q.kind == StepQuantity::LastStepForward || q.kind == StepQuantity::LastStepVariance)
                     {
                         // A strike the script computes (issue #363): the
@@ -425,6 +511,8 @@ namespace quantModeling::scripting::ir
                 out.outs.push_back({Op::State, k, kPrimal, b.input(Op::Theta, l.th_spot + k), false});
             if (l.th_heston >= 0)
                 out.outs.push_back({Op::State, l.n_assets, kPrimal, b.input(Op::Theta, l.th_heston), false});
+            for (int k = l.n_assets + 1; l.th_heston >= 0 && k < l.n_model; ++k) // Hull-White's x and int x
+                out.outs.push_back({Op::State, k, kPrimal, b.constant(0.0), false});
             for (int i = 0; i < l.n_vars; ++i)
                 out.outs.push_back({Op::State, l.var0() + i, kPrimal, b.input(Op::Data, i), false});
             out.outs.push_back({Op::State, l.pay(), kPrimal, b.constant(0.0), false});
@@ -607,6 +695,72 @@ namespace quantModeling::scripting::ir
                 out(l.ko(), v[1]);
                 return v[0];
             };
+            // The variance's QE draw and the log-spot's mean and variance given
+            // it: mc::qe_variance_step, operation for operation. Both branches
+            // are computed and the step's selected, as the price kernels have
+            // no derivative to keep (risk layouts never take QE). `leverage`,
+            // `decay` (e^{-kappa dt}, from kappa) and `carry` (the log-spot's
+            // drift over the step) are the model's.
+            struct QeDraw
+            {
+                std::int32_t v_next, mean, var;
+            };
+            const auto qe_draw = [&](std::int32_t V, std::int32_t dt, const auto &leverage, const auto &decay,
+                                     const auto &carry)
+            {
+                const int h = l.th_heston;
+                const std::int32_t L = leverage();
+                const std::int32_t k = theta(h + 1), th = theta(h + 2), xi = theta(h + 3), rho = theta(h + 4);
+                const std::int32_t one = b.constant(1.0), two = b.constant(2.0), half = b.constant(0.5);
+                const std::int32_t zero = b.constant(0.0);
+                const std::int32_t ekt = decay(k);
+                const std::int32_t one_m = b.sub(one, ekt);
+                const std::int32_t m = b.add(th, b.mul(b.sub(V, th), ekt));
+                const std::int32_t s2 =
+                    b.add(b.div(b.mul(b.mul(b.mul(b.mul(V, xi), xi), ekt), one_m), k),
+                          b.div(b.mul(b.mul(b.mul(b.mul(th, xi), xi), one_m), one_m), b.mul(two, k)));
+                const std::int32_t psi = b.div(s2, b.mul(m, m));
+                const std::int32_t Lr = b.mul(L, rho);
+                const std::int32_t K0 = b.div(b.mul(b.mul(b.mul(b.neg(Lr), k), th), dt), xi);
+                const std::int32_t c = b.mul(b.mul(half, dt), b.sub(b.div(b.mul(k, Lr), xi), b.mul(b.mul(half, L), L)));
+                const std::int32_t K1 = b.sub(c, b.div(Lr, xi));
+                const std::int32_t K2 = b.add(c, b.div(Lr, xi));
+                const std::int32_t K3 = b.mul(b.mul(b.mul(b.mul(half, dt), L), L), b.sub(one, b.mul(rho, rho)));
+                const std::int32_t K4 = K3;
+                const std::int32_t A = b.add(K2, b.mul(half, K4));
+                const std::int32_t zv = draw(0);
+                // quadratic branch
+                const std::int32_t inv = b.div(one, psi);
+                const std::int32_t two_inv = b.mul(two, inv);
+                const std::int32_t b2 = b.add(b.sub(two_inv, one), b.mul(b.value(Op::Sqrt, two_inv),
+                                                                         b.value(Op::Sqrt, b.sub(two_inv, one))));
+                const std::int32_t a = b.div(m, b.add(one, b2));
+                const std::int32_t bb = b.value(Op::Sqrt, b2);
+                const std::int32_t vq = b.mul(b.mul(a, b.add(bb, zv)), b.add(bb, zv));
+                const std::int32_t cq = b.value(Op::Lt, A, b.div(one, b.mul(two, a)));
+                const std::int32_t om = b.sub(one, b.mul(b.mul(two, A), a));
+                const std::int32_t lq = b.sub(b.div(b.mul(b.mul(A, b2), a), om), b.mul(half, b.value(Op::Log, om)));
+                // exponential branch
+                const std::int32_t p = b.div(b.sub(psi, one), b.add(psi, one));
+                const std::int32_t beta = b.div(b.sub(one, p), m);
+                const std::int32_t tail = b.value(Op::Ncdf, b.neg(zv)); // 0.5 erfc(zv / sqrt 2)
+                const std::int32_t ve = b.select(b.value(Op::Le, b.sub(one, tail), p), zero,
+                                                 b.div(b.value(Op::Log, b.div(b.sub(one, p), tail)), beta));
+                const std::int32_t ce = b.value(Op::Lt, A, beta);
+                const std::int32_t le =
+                    b.value(Op::Log, b.add(p, b.div(b.mul(beta, b.sub(one, p)), b.sub(beta, A))));
+                const std::int32_t quad = b.value(Op::Le, psi, b.constant(mc::qe_psi_c()));
+                const std::int32_t v_next = b.select(quad, vq, ve);
+                const std::int32_t corrected = b.select(quad, cq, ce);
+                const std::int32_t log_mgf = b.select(quad, lq, le);
+                const std::int32_t K0s =
+                    b.select(corrected, b.sub(b.neg(log_mgf), b.mul(b.add(K1, b.mul(half, K3)), V)), K0);
+                const std::int32_t var = b.add(b.mul(K3, V), b.mul(K4, v_next));
+                const std::int32_t mean =
+                    b.add(b.add(b.add(carry(), K0s), b.mul(K1, V)),
+                          b.mul(K2, v_next));
+                return QeDraw{v_next, mean, var};
+            };
             const int n = l.n_assets;
             // The step's rate: r, or on a forward curve the curve's carry
             // over the step plus r (WP 32 F4), as the CPU model's T(c_k) + r.
@@ -758,6 +912,114 @@ namespace quantModeling::scripting::ir
                         }
                         break;
                     }
+                case DeviceModel::Kind::HestonHullWhite:
+                {
+                    // HestonHullWhiteSimModel::generate_path, on the state
+                    // (D, V, x, I): D = S e^{-I} grows by the step's log-return
+                    // without int x, so that D over the date's 1 / P(0, t) is
+                    // the deflated spot, the control the kernels read, and
+                    // the dates alone take the exponential of I.
+                    using C = DeviceModel::HhwStep;
+                    const std::int32_t D = state(0), V = state(1), xr = state(2), I = state(3);
+                    const std::int32_t dt = data(C::Dt), zero = b.constant(0.0), one = b.constant(1.0);
+                    const std::int32_t half = b.constant(0.5);
+                    // HhwCouplingTable::lookup: the cell of s on log(1 + s / s0),
+                    // interpolated between its nodes, or to the limit on s's
+                    // side in the cell of QE's switch of branch.
+                    using Table = quantModeling::detail::HhwCouplingTable;
+                    constexpr auto kCells = static_cast<double>(Table::kPoints);
+                    const std::int32_t sv = b.value(Op::Sqrt, b.value(Op::Max, V, zero));
+                    const std::int32_t s = b.mul(sv, data(C::InvScale));
+                    const std::int32_t pos =
+                        b.mul(b.div(b.value(Op::Log, b.add(one, b.div(s, b.constant(Table::kS0)))),
+                                    b.constant(std::log1p(Table::kSMax / Table::kS0))),
+                              b.constant(kCells));
+                    const std::int32_t cell = b.value(Op::Min, b.constant(kCells - 1.0), b.value(Op::Floor, pos));
+                    const std::int32_t at_jump = b.value(Op::Eq, cell, data(C::JumpCell));
+                    const std::int32_t below = b.value(Op::Lt, pos, data(C::JumpPos));
+                    const std::int32_t from_jump = b.value(Op::And, at_jump, b.value(Op::Not, below));
+                    const std::int32_t to_jump = b.value(Op::And, at_jump, below);
+                    const std::int32_t x0 = b.select(from_jump, data(C::JumpPos), cell);
+                    const std::int32_t x1 = b.select(to_jump, data(C::JumpPos), b.add(cell, one));
+                    const std::int32_t w = b.select(b.value(Op::Gt, x1, x0), b.div(b.sub(pos, x0), b.sub(x1, x0)), zero);
+                    const std::int32_t node = b.add(data(C::Table), cell);
+                    const auto factor = [&](int row, int below_col, int above_col)
+                    {
+                        const double at = static_cast<double>(l.th_table + row * static_cast<int>(Table::kPoints + 1));
+                        const std::int32_t y0 = b.select(from_jump, data(above_col), b.value(Op::ThetaAt, node, -1, at));
+                        const std::int32_t y1 =
+                            b.select(to_jump, data(below_col), b.value(Op::ThetaAt, node, -1, at + 1.0));
+                        return b.add(y0, b.mul(w, b.sub(y1, y0)));
+                    };
+                    const std::int32_t copula_in = factor(0, C::BelowC, C::AboveC);
+                    const std::int32_t trapezoid_in = factor(1, C::BelowT, C::AboveT);
+                    // Past the table (rare: a region), the mean path's closed
+                    // form, HhwCouplingTable::drift_factors.
+                    const int hp = l.th_heston;
+                    const std::int32_t kappa = theta(hp + 1), th = theta(hp + 2);
+                    const std::int32_t head = b.raw(Op::If, b.value(Op::Gt, s, b.constant(Table::kSMax)));
+                    b.open_scope();
+                    const std::int32_t st = b.value(Op::Sqrt, th), ekt = data(C::Ekt), one_m = b.sub(one, ekt);
+                    const std::int32_t w1 = b.value(Op::Sqrt, b.add(th, b.mul(b.sub(V, th), ekt)));
+                    const std::int32_t log_ratio = b.value(Op::Log, b.div(b.add(w1, st), b.add(sv, st)));
+                    const std::int32_t integral =
+                        b.add(b.mul(st, dt), b.mul(b.div(b.constant(2.0), kappa),
+                                                   b.add(b.sub(sv, w1), b.mul(st, log_ratio))));
+                    const std::int32_t trapezoid_far = b.div(integral, b.mul(b.mul(half, dt), b.add(sv, w1)));
+                    const std::int32_t s2_xi2 =
+                        b.add(b.div(b.mul(b.mul(V, ekt), one_m), kappa),
+                              b.div(b.mul(b.mul(th, one_m), one_m), b.mul(b.constant(2.0), kappa)));
+                    const std::int32_t copula_far =
+                        b.div(integral, b.mul(b.add(one, b.mul(b.mul(half, kappa), dt)),
+                                              b.value(Op::Sqrt, b.mul(s2_xi2, dt))));
+                    b.close_scope();
+                    const std::int32_t mid = b.raw(Op::Else, head);
+                    const std::int32_t end = b.raw(Op::EndIf, head);
+                    b.at(mid).c = end;
+                    b.at(head).b = mid;
+                    b.at(head).c = end;
+                    const std::int32_t copula = b.raw(Op::Phi, copula_far, copula_in, head);
+                    const std::int32_t trapezoid = b.raw(Op::Phi, trapezoid_far, trapezoid_in, head);
+
+                    // HestonHullWhiteSimModel::variance_step
+                    const std::int32_t c = b.value(Op::Max, b.constant(-1.0),
+                                                   b.value(Op::Min, one, b.mul(theta(l.th_rates), copula)));
+                    const std::int32_t s_r = b.value(Op::Sqrt, b.value(Op::Max, zero, b.sub(one, b.mul(c, c))));
+                    const QeDraw qe = qe_draw(
+                        V, dt, [&]
+                        { return one; },
+                        [&](std::int32_t)
+                        { return data(C::Ekt); },
+                        [&]
+                        { return b.mul(b.neg(theta(l.th_div)), dt); });
+                    const std::int32_t rho = theta(hp + 4);
+                    const std::int32_t m2 = b.mul(half, b.add(V, qe.v_next));
+                    const std::int32_t m1 = b.mul(b.mul(trapezoid, half), b.add(sv, b.value(Op::Sqrt, qe.v_next)));
+                    const std::int32_t total = b.mul(b.sub(one, b.mul(rho, rho)), m2);
+                    const std::int32_t raw_load =
+                        b.select(b.value(Op::Gt, s_r, zero), b.div(b.mul(theta(l.th_rates + 1), m1), s_r), zero);
+                    const std::int32_t cap = b.value(Op::Sqrt, total);
+                    const std::int32_t load =
+                        b.select(b.value(Op::Gt, b.mul(raw_load, raw_load), total),
+                                 b.select(b.value(Op::Lt, raw_load, zero), b.neg(cap), cap), raw_load);
+                    const std::int32_t own =
+                        b.value(Op::Sqrt, b.value(Op::Max, zero, b.sub(total, b.mul(load, load))));
+
+                    // the draws: z_v, the rate's own, the spot's own, x's and I's
+                    const std::int32_t z_rp = draw(1);
+                    const std::int32_t z_w = b.add(b.mul(c, draw(0)), b.mul(s_r, z_rp));
+                    const std::int32_t I_step =
+                        b.add(b.add(b.add(b.add(b.mul(xr, data(C::G)), data(C::MeanI)), b.mul(data(C::Iw), z_w)),
+                                    b.mul(data(C::Ix), draw(3))),
+                              b.mul(data(C::Ii), draw(4)));
+                    const std::int32_t noise = b.mul(data(C::SqrtDt), b.add(b.mul(load, z_rp), b.mul(own, draw(2))));
+                    out(0, b.mul(D, exp(b.add(b.add(data(C::Drift), qe.mean), noise))));
+                    out(1, qe.v_next);
+                    out(2, b.add(b.add(b.add(b.mul(xr, data(C::Decay)), data(C::MeanX)), b.mul(data(C::Xw), z_w)),
+                                 b.mul(data(C::Xx), draw(3))));
+                    out(3, b.add(I, I_step));
+                    break;
+                }
                 case DeviceModel::Kind::Heston:
                 case DeviceModel::Kind::SLV:
                 {
@@ -795,61 +1057,20 @@ namespace quantModeling::scripting::ir
                         // independent part. Both branches are computed and
                         // the step's selected, as the price kernels have no
                         // derivative to keep (risk layouts never take QE).
-                        const int h = l.th_heston;
+                        const QeDraw qe = qe_draw(
+                            V, dt, [&]
+                            { return slv ? lev : b.constant(1.0); },
+                            // SLV: from the step's row, the host's value (the
+                            // same expression as the leverage's above, so one
+                            // value), not an exp per path (#695). Heston's row
+                            // has no such column.
+                            [&](std::int32_t k)
+                            { return slv ? invariant(4, k) : exp(b.mul(b.neg(k), dt)); },
+                            [&]
+                            { return b.mul(b.sub(rate(), theta(l.th_div)), dt); });
+                        const std::int32_t qe_mean = qe.mean, var = qe.var, v_next = qe.v_next;
                         const std::int32_t L = slv ? lev : b.constant(1.0);
-                        const std::int32_t k = theta(h + 1), th = theta(h + 2), xi = theta(h + 3), rho = theta(h + 4);
-                        const std::int32_t one = b.constant(1.0), two = b.constant(2.0), half = b.constant(0.5);
-                        const std::int32_t zero = b.constant(0.0);
-                        // SLV: e^{-kappa dt} from the step's row, the host's
-                        // value (the same expression as the leverage's above,
-                        // so one value), not an exp per path (#695). Heston's
-                        // row has no such column.
-                        const std::int32_t ekt = slv ? invariant(4, k) : exp(b.mul(b.neg(k), dt));
-                        const std::int32_t one_m = b.sub(one, ekt);
-                        const std::int32_t m = b.add(th, b.mul(b.sub(V, th), ekt));
-                        const std::int32_t s2 =
-                            b.add(b.div(b.mul(b.mul(b.mul(b.mul(V, xi), xi), ekt), one_m), k),
-                                  b.div(b.mul(b.mul(b.mul(b.mul(th, xi), xi), one_m), one_m), b.mul(two, k)));
-                        const std::int32_t psi = b.div(s2, b.mul(m, m));
-                        const std::int32_t Lr = b.mul(L, rho);
-                        const std::int32_t K0 = b.div(b.mul(b.mul(b.mul(b.neg(Lr), k), th), dt), xi);
-                        const std::int32_t c = b.mul(b.mul(half, dt), b.sub(b.div(b.mul(k, Lr), xi), b.mul(b.mul(half, L), L)));
-                        const std::int32_t K1 = b.sub(c, b.div(Lr, xi));
-                        const std::int32_t K2 = b.add(c, b.div(Lr, xi));
-                        const std::int32_t K3 = b.mul(b.mul(b.mul(b.mul(half, dt), L), L), b.sub(one, b.mul(rho, rho)));
-                        const std::int32_t K4 = K3;
-                        const std::int32_t A = b.add(K2, b.mul(half, K4));
-                        const std::int32_t zv = draw(0), zs = draw(1);
-                        // quadratic branch
-                        const std::int32_t inv = b.div(one, psi);
-                        const std::int32_t two_inv = b.mul(two, inv);
-                        const std::int32_t b2 = b.add(b.sub(two_inv, one), b.mul(b.value(Op::Sqrt, two_inv),
-                                                                                 b.value(Op::Sqrt, b.sub(two_inv, one))));
-                        const std::int32_t a = b.div(m, b.add(one, b2));
-                        const std::int32_t bb = b.value(Op::Sqrt, b2);
-                        const std::int32_t vq = b.mul(b.mul(a, b.add(bb, zv)), b.add(bb, zv));
-                        const std::int32_t cq = b.value(Op::Lt, A, b.div(one, b.mul(two, a)));
-                        const std::int32_t om = b.sub(one, b.mul(b.mul(two, A), a));
-                        const std::int32_t lq = b.sub(b.div(b.mul(b.mul(A, b2), a), om), b.mul(half, b.value(Op::Log, om)));
-                        // exponential branch
-                        const std::int32_t p = b.div(b.sub(psi, one), b.add(psi, one));
-                        const std::int32_t beta = b.div(b.sub(one, p), m);
-                        const std::int32_t tail = b.value(Op::Ncdf, b.neg(zv)); // 0.5 erfc(zv / sqrt 2)
-                        const std::int32_t ve = b.select(b.value(Op::Le, b.sub(one, tail), p), zero,
-                                                         b.div(b.value(Op::Log, b.div(b.sub(one, p), tail)), beta));
-                        const std::int32_t ce = b.value(Op::Lt, A, beta);
-                        const std::int32_t le =
-                            b.value(Op::Log, b.add(p, b.div(b.mul(beta, b.sub(one, p)), b.sub(beta, A))));
-                        const std::int32_t quad = b.value(Op::Le, psi, b.constant(mc::qe_psi_c()));
-                        const std::int32_t v_next = b.select(quad, vq, ve);
-                        const std::int32_t corrected = b.select(quad, cq, ce);
-                        const std::int32_t log_mgf = b.select(quad, lq, le);
-                        const std::int32_t K0s =
-                            b.select(corrected, b.sub(b.neg(log_mgf), b.mul(b.add(K1, b.mul(half, K3)), V)), K0);
-                        const std::int32_t var = b.add(b.mul(K3, V), b.mul(K4, v_next));
-                        const std::int32_t qe_mean =
-                            b.add(b.add(b.add(b.mul(b.sub(rate(), theta(l.th_div)), dt), K0s), b.mul(K1, V)),
-                                  b.mul(K2, v_next));
+                        const std::int32_t zero = b.constant(0.0), half = b.constant(0.5), zs = draw(1);
                         const std::int32_t qe_sd = b.value(Op::Sqrt, b.value(Op::Max, var, zero));
                         // a knock-out conditions the spot's draw given V' (mc::qe_variance_step)
                         const std::int32_t zs_eff = l.knock_out ? knock_out(zs, [&]
@@ -927,7 +1148,8 @@ namespace quantModeling::scripting::ir
             throw InvalidInput("script IR: " + why);
         PathProgram p;
         p.layout = path_layout(kind, n_assets, script, risk, last_step, half, milstein, curve, pillars);
-        p.layout.qe = qe && !risk && (kind == DeviceModel::Kind::Heston || kind == DeviceModel::Kind::SLV);
+        p.layout.qe = (qe && !risk && (kind == DeviceModel::Kind::Heston || kind == DeviceModel::Kind::SLV)) ||
+                      kind == DeviceModel::Kind::HestonHullWhite;
         p.init = init_block(p.layout);
         p.step = step_block(p.layout);
         for (const Block &b : script.blocks)
@@ -1022,6 +1244,12 @@ namespace quantModeling::scripting::ir
         }
         if (l.th_grid >= 0)
             d.theta.insert(d.theta.end(), m.grid.begin(), m.grid.end());
+        if (l.th_table >= 0) // Heston-Hull-White (#751)
+        {
+            d.theta[static_cast<std::size_t>(l.th_rates)] = m.hhw.rho_vr;
+            d.theta[static_cast<std::size_t>(l.th_rates + 1)] = m.hhw.beta_svr;
+            d.theta.insert(d.theta.end(), m.hhw.tables.begin(), m.hhw.tables.end());
+        }
         if (l.chol_col0 >= 0)
         {
             // One grid per asset (#644): where each starts, as the frames read it.
@@ -1076,6 +1304,13 @@ namespace quantModeling::scripting::ir
                 }
                 if (l.chol_col0 >= 0)
                     std::copy(m.chol.begin(), m.chol.end(), row + l.chol_col0);
+            }
+            else if (l.kind == DeviceModel::Kind::HestonHullWhite)
+            {
+                const auto kCols = static_cast<std::size_t>(DeviceModel::HhwStep::kCols);
+                if (m.hhw.steps.size() != n_steps * kCols)
+                    throw InvalidInput("script IR: Heston-Hull-White needs each step's coefficients");
+                std::copy_n(m.hhw.steps.data() + s * kCols, kCols, row);
             }
             else
                 row[0] = dt, row[1] = std::sqrt(dt);
@@ -1161,6 +1396,17 @@ namespace quantModeling::scripting::ir
         for (std::size_t e = 0; e < script.n_events(); ++e)
         {
             double *row = d.event_rows.data() + e * ecols;
+            if (l.kind == DeviceModel::Kind::HestonHullWhite) // the CPU model's own (describe_device)
+            {
+                const std::vector<Real> &df = m.hhw.discounts.at(e), &fwd = m.hhw.forwards.at(e);
+                if (df.size() > static_cast<std::size_t>(l.fwd_col0 - 1) ||
+                    fwd.size() > ecols - static_cast<std::size_t>(l.fwd_col0))
+                    throw InvalidInput("script IR: a date reads more bonds than the script's blocks");
+                row[0] = m.hhw.inv_discount.at(e);
+                std::copy(df.begin(), df.end(), row + 1);
+                std::copy(fwd.begin(), fwd.end(), row + l.fwd_col0);
+                continue;
+            }
             const Time ts = event_time[e];
             // On a forward curve (WP 32 F4), its factors times the shifts',
             // as the CPU model's ModelCurve::write_rates; a risk program's
