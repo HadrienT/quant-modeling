@@ -2,7 +2,10 @@
 what src/risk/simm_parameters/*.json holds, every table names its paragraph,
 and the default version is the same everywhere."""
 
+import copy
+import importlib.util
 import json
+import math
 import re
 import subprocess
 import sys
@@ -66,3 +69,97 @@ def test_the_api_and_the_library_agree_on_the_versions_and_the_default():
     (default,) = [v["version"] for v in versions if v["default"]]
     assert default == XvaRequest().simm_version == DEFAULT_SIMM_VERSION
     assert default == _default_version()
+
+
+# ── Every figure is one a margin can be computed with (#871) ────────────────
+
+
+def _figures(node, path=()):
+    """(path, "positive" | "correlation") of one figure per table: the first
+    cell off the diagonal of a matrix."""
+    tables = {
+        "risk_weight": "positive",
+        "concentration_threshold": "positive",
+        "historical_volatility_ratio": "positive",
+        "correlation": "correlation",
+    }
+    for key, child in node.items():
+        here = (*path, key)
+        if isinstance(child, dict):
+            yield from _figures(child, here)
+            continue
+        if key in ("value", "values", "matrix"):
+            name = path[-1] if path[-1] != "risk_class_correlation" else "correlation"
+        else:
+            name = key
+        kind = next((k for part, k in tables.items() if part in name), None)
+        if kind and key == "matrix":
+            yield (*here, 0, 1), kind
+        elif kind and isinstance(child, list):
+            yield (*here, 0), kind
+        elif kind:
+            yield here, kind
+
+
+def _name(path) -> str:
+    return "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in path)[1:]
+
+
+FULL = json.loads(
+    (ROOT / "src/risk/simm_parameters/isda-simm-2.9+2606.json").read_text("utf-8")
+)
+BAD = {
+    "positive": (0.0, -1.0, math.nan, math.inf, None),
+    "correlation": (1.01, -1.01, math.nan, math.inf, None),
+}
+CASES = [
+    pytest.param(path, x, id=f"{_name(path)}={x}")
+    for path, kind in _figures(FULL)
+    for x in BAD[kind]
+]
+
+
+def _damaged(path, x) -> dict:
+    given = copy.deepcopy(FULL)
+    node = given
+    for step in path[:-1]:
+        node = node[step]
+    node[path[-1]] = x
+    return given
+
+
+def _generator():
+    spec = importlib.util.spec_from_file_location(
+        "gen_simm_parameters", ROOT / "scripts/gen_simm_parameters.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_cases_cover_every_table_of_the_file():
+    text = json.dumps(FULL)
+    tables = sum(text.count(f'"{k}":') for k in ("value", "values", "matrix"))
+    # And, per currency group, the weights and the two thresholds.
+    assert len({path for path, _ in _figures(FULL)}) == tables + 4 * 3
+
+
+@pytest.mark.parametrize("path, x", CASES)
+def test_a_figure_no_margin_can_use_is_refused_by_name_by_the_generator(path, x):
+    with pytest.raises(ValueError) as error:
+        _generator().check_figures(_damaged(path, x))
+    assert str(error.value).startswith(f"{_name(path)}: ")
+
+
+@pytest.mark.parametrize("path, x", CASES)
+def test_a_figure_no_margin_can_use_is_refused_by_name_by_the_library(path, x):
+    qm = pytest.importorskip("quantmodeling")
+    with pytest.raises(RuntimeError) as error:
+        qm.simm_margin([], "USD", FULL["version"], "collect", _damaged(path, x))
+    assert f"SIMM parameters: '{_name(path)}' " in str(error.value)
+
+
+def test_the_generator_refuses_a_vertex_that_is_not_a_time():
+    given = _damaged(("interest_rate", "vertices", "years", 0), "0/365")
+    with pytest.raises(ValueError, match=r"^interest_rate\.vertices\.years\[0\]: "):
+        _generator().check_figures(given)

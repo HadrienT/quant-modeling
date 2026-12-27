@@ -17,6 +17,7 @@ one the data files give (api/tests/test_simm_parameters.py runs it).
 """
 
 import json
+import math
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -67,6 +68,44 @@ def text(s: str) -> str:
 
 def names(values) -> str:
     return "{" + ", ".join(text(v) for v in values) + "}"
+
+
+def figure_of(key: str) -> str | None:
+    """What a key of the data file holds, by its name."""
+    positive = ("risk_weight", "concentration_threshold", "historical_volatility_ratio")
+    if any(part in key for part in positive) or key == "years":
+        return "positive"
+    return "correlation" if "correlation" in key else None
+
+
+def check_figure(x, name: str, figure: str) -> None:
+    if isinstance(x, list):
+        for i, child in enumerate(x):
+            check_figure(child, f"{name}[{i}]", figure)
+        return
+    try:
+        v = float(Fraction(x)) if isinstance(x, str) else float(x)
+    except (TypeError, ValueError, ZeroDivisionError):
+        raise ValueError(f"{name}: not a number: {x!r}") from None
+    if figure == "positive" and not (math.isfinite(v) and v > 0.0):
+        raise ValueError(f"{name}: must be finite and > 0, not {x}")
+    if figure == "correlation" and not -1.0 <= v <= 1.0:
+        raise ValueError(f"{name}: must be a correlation, in [-1, 1], not {x}")
+
+
+def check_figures(node: dict, path: str = "", inherited: str | None = None) -> None:
+    """Every figure can be computed with: a threshold or a ratio of 0 divides,
+    a NaN (which json reads) goes through to the margin (#871). A figure's kind
+    is that of the nearest key above it that says one. The checks of
+    bindings/python/bind_simm.cpp, for the parameters a caller gives."""
+    for key, child in node.items():
+        name = f"{path}.{key}" if path else key
+        own = figure_of(key)
+        figure = own or inherited
+        if isinstance(child, dict):
+            check_figures(child, name, figure)
+        elif own or (figure and key in ("value", "values", "matrix")):
+            check_figure(child, name, figure)
 
 
 def square(node: dict, n: int, unit_diagonal: bool = True) -> list:
@@ -275,6 +314,7 @@ def main() -> int:
     for f, data in zip(files, sets):
         if f.name != f"isda-simm-{data['version']}.json":
             raise ValueError(f"{f.name} holds version {data['version']}")
+        check_figures(data)
     generated = render(sorted(sets, key=version_key))
     if "--check" in sys.argv:
         if not SOURCE.exists() or SOURCE.read_text(encoding="utf-8") != generated:
