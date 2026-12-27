@@ -5,7 +5,7 @@
 | **Model** | Heston: a spot whose variance is random, reverts to a mean, and is correlated with the spot. Five parameters fitted to the implied vols |
 | **Products** | European options; down-and-in put, forward-start call and locally capped cliquet, one year, as the site's library writes them |
 | **Tested on** | SPY, market of 2026-12-04, products struck that day at a spot of {{ inputs.spot | .2f }} |
-| **Code** | `quant-modeling`, library last changed in commit `{{ inputs.run.commit }}`, before pull request #877 (§12) |
+| **Code** | `quant-modeling`, library last changed in commit `{{ inputs.run.commit }}` |
 | **Unit** | Every price is per 1,000 of the spot, or of the notional for the cliquet: 1.00 is 0.1 % |
 
 ## 1. Decision
@@ -14,8 +14,7 @@
 |---|---|---|
 | Value of the **three exotics**, one year | **accept under conditions** | the simulation agrees with exact prices to {{ exotics.cliquet.gap | .2f }} at worst; what is left is model risk, held in reserve |
 | Value of a **European option** | **refuse: read the implied vol surface** | the formula is right, the fit is not perfect: up to {{ vanillas.worst | .1f }} away from the surface at two years |
-| **Hedging the cliquet** | **refuse** | the site's delta is {{ table cliquet_delta_gap }} % off and one of its risks has the wrong sign |
-| **Hedging** the other two | **refuse** | the figures are right for a delta whose variance stays put; with the variance following the spot the put's delta is {{ table put_delta_ratio }} times as large, and no hedge was tested to choose |
+| **Hedging** the three | **refuse** | the site's figures are right for a delta whose variance stays put; with the variance following the spot the put's delta is {{ table put_delta_ratio }} times as large, and no hedge was tested to choose |
 
 | Per 1,000 | Down-and-in put | Forward-start call | Capped cliquet |
 |---|---:|---:|---:|
@@ -30,7 +29,7 @@
 2. Read the fit before the price. Refuse the price when the vols are missed by more than 0.5 point (root mean square) or when the
    expiries the product depends on are missed by more than 1 point.
 3. Refuse a cliquet when the vol of vol $\xi$ is over 2 (§9), and any price when the Feller ratio $2\kappa\theta/\xi^2$ is under 0.01 (§6.2).
-4. Do not use the site's sensitivities of a cliquet until issue #888 is closed.
+4. Average several runs, with different seeds, before using the put's delta: one run is {{ table put_delta_noise }} % off (one deviation).
 5. Run this file again on another underlying or another day. One market and three products on their first day were tested.
 
 {{ table criteria_count }} criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
@@ -72,7 +71,8 @@ A Feller ratio below 1 means that the variance reaches zero. Here it is far belo
 **Pricing.** A European is a sum of cosines of the characteristic function (Fang and Oosterlee), the number of terms doubled from 160
 until the last one is negligible, up to 8,192. The exotics are simulated: {{ inputs.steps_per_year }} steps a year, Andersen's
 quadratic-exponential scheme for the variance, Sobol numbers, 50,000 paths asked. The put is the European's formula less a simulated put
-that dies at the barrier. The sensitivities come from a second run whose variance is stepped by Euler's scheme.
+that dies at the barrier. The sensitivities come from a second run whose variance is
+stepped by Euler's scheme, 504 times a year; below a Feller ratio of 1, those to the five parameters are differences of bumped prices at 128 steps.
 
 ## 4. Inputs
 
@@ -123,13 +123,14 @@ On SPY's parameters, {{ formula.spy_options }} options from one week to four yea
 {{ formula.spy_gap | .0e }} at most, per 1,000. The same comparison on
 random parameters, in basis points of vol:
 
-| | Sets | Over 1 bp | Worst |
-|---|---:|---:|---:|
-| A market's range | {{ random.market.sets }} | {{ random.market.over_1bp }} | {{ random.market.worst.error_bp | .2f }} |
-| The whole box the calibration may search | {{ random.box.sets }} | {{ random.box.over_1bp }} | {{ random.box.worst.error_bp | .0f }} |
+| | Sets | Refused | Over 1 bp | Worst |
+|---|---:|---:|---:|---:|
+| A market's range | {{ random.market.sets }} | {{ random.market.refused }} | {{ random.market.over_1bp }} | {{ random.market.worst.error_bp | .2f }} |
+| The whole box the calibration may search | {{ random.box.sets }} | {{ random.box.refused }} | {{ random.box.over_1bp }} | {{ random.box.worst.error_bp | .2f }} |
 
-**The failures are known**: with a very high vol of vol and a Feller ratio under 0.01, 8,192 terms are not enough, and the library says nothing (issue #851). Pull
-request #877, open when this was written, refuses those prices instead. The fit of SPY is far from that region.
+With a very high vol of vol and a Feller ratio under 0.01, the 8,192 terms are not enough, and the library refuses the price. **The first campaign
+of this file**, on commit `8e491e512c`, got 29 wrong prices there instead, the worst by 272 bp of vol, and no warning (issue #851, repaired since). The fit of SPY is
+far from that region.
 
 ### 6.3 The calibration
 
@@ -182,12 +183,12 @@ prices. A level already struck, the first quarter's or the barrier, stays where 
 
 {{ table greeks }}
 
-**The put and the forward start are right within their noise. The cliquet is not.** Its delta is {{ table cliquet_delta_gap }} % too low, its long-run
-variance has the wrong sign, and no noise explains it. The cause is the second run: Euler's scheme, at the 64 steps a year chosen for the
-other scheme, is biased when the variance often touches zero. With 504 steps most of the error goes
-(the mean of two runs):
+**The site's figures are right within their noise**, with two remarks. The noise of one run is large on the put: {{ table put_delta_noise }} % of its delta. And the cliquet's
+sensitivity to the vol of vol keeps a bias of {{ table cliquet_xi_gap }} %, more than noise explains.
 
-{{ table cliquet_steps }}
+**The first campaign failed here.** On commit `8e491e512c` the second run took 64 steps a year, too few for Euler's scheme when the variance often
+touches zero: the cliquet's delta was 5.7 % too low and its sensitivity to the long-run variance had the wrong sign (issue #888). That run now
+takes 504 steps.
 
 **The delta has two answers.** With $\rho$ = {{ inputs.heston.rho | .2f }}, a fall in the spot comes with a rise of the variance. The site gives the first line and says that the smile
 moves with the spot. A trader who hedges with the spot alone needs the second:
@@ -238,16 +239,14 @@ the issuer's credit.
 
 ## 12. Worst errors found
 
-Per 1,000, largest first.
+Per 1,000, largest first. The second and the fourth were found by the first campaign, on commit `8e491e512c`, and have been repaired since.
 
-| Error | Size | What to do |
+| Error | Size | Now |
 |---|---:|---|
-| Plain options at two years priced off the surface | {{ vanillas.worst | .1f }} | use the surface; the site prints the fit error |
-| Cliquet's sensitivities from an Euler run with too long a step | {{ table cliquet_delta_gap }} % of the delta, wrong sign on the long-run variance | issue #888 |
-| Cliquet's price when the vol of vol doubles | {{ table stress_worst }} | refuse over a vol of vol of 2 |
-| Formula cut at 8,192 terms without a word | {{ random.box.worst.error_bp | .0f }} bp of vol, far from any market | issue #851, pull request #877 |
-
-Pull request #877 also changes the calibration. These measures were made without it. Once it is merged, run the file again.
+| Plain options at two years priced off the surface | {{ vanillas.worst | .1f }} | remains: use the surface; the site prints the fit error |
+| Cliquet's sensitivities from an Euler run with too long a step | 5.7 % of the delta, wrong sign on the long-run variance | repaired (issue #888); {{ table cliquet_delta_gap }} % of the delta |
+| Cliquet's price when the vol of vol doubles | {{ table stress_worst }} | remains: refuse over a vol of vol of 2 |
+| Formula cut at 8,192 terms without a word | 272 bp of vol, far from any market | repaired (issue #851): the price is refused |
 
 ## 13. Run it again
 

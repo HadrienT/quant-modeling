@@ -9,21 +9,21 @@
  "trades": {
   "payer": {
    "strike": 0.048537913516624925,
-   "bermudan": 270.67058556290146,
+   "bermudan": 270.59191834978964,
    "european": 186.32473824967096,
    "best_european": 202.24213908096056,
-   "right_to_choose": 68.42844648194091
+   "right_to_choose": 68.34977926882908
   },
   "receiver": {
    "strike": 0.04902331134898661,
-   "bermudan": 492.96643109165933,
+   "bermudan": 492.754128796481,
    "european": 283.21793235755905,
    "best_european": 359.1171036427172,
-   "right_to_choose": 133.84932744894212
+   "right_to_choose": 133.63702515376377
   }
  },
  "run": {
-  "commit": "8e491e512c",
+  "commit": "340b6dc8aa",
   "seconds": 0
  }
 }

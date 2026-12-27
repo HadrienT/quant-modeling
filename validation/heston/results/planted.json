@@ -673,70 +673,73 @@
    "mistake": 4,
    "label": "formula: number of terms never increased",
    "seen_by": [
+    "exotics",
+    "fit",
     "formula",
-    "random"
+    "random",
+    "recovery"
    ],
    "rows": [
     {
      "check": "formula",
      "what": "call 70% at 0.083 y",
-     "gap": -9.507253821539052e-05,
+     "gap": NaN,
      "limit": 0.001,
-     "seen": false
+     "seen": true
     },
     {
      "check": "formula",
      "what": "call 100% at 0.083 y",
-     "gap": -0.00026370545359100106,
+     "gap": NaN,
      "limit": 0.001,
-     "seen": false
+     "seen": true
     },
     {
      "check": "formula",
      "what": "call 120% at 0.083 y",
-     "gap": 0.002366058600304995,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
     {
      "check": "formula",
      "what": "call 70% at 0.25 y",
-     "gap": 0.001971525065357582,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
     {
      "check": "formula",
      "what": "call 100% at 0.25 y",
-     "gap": -0.020935797952922997,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
     {
      "check": "formula",
      "what": "call 120% at 0.25 y",
-     "gap": -0.018863928612664282,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
     {
      "check": "formula",
      "what": "call 70% at 1 y",
-     "gap": -0.0011241070943128761,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
     {
      "check": "formula",
      "what": "call 100% at 1 y",
-     "gap": 0.02675801927335897,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
     {
      "check": "formula",
      "what": "call 120% at 1 y",
-     "gap": 0.0157272604026506,
+     "gap": NaN,
      "limit": 0.001,
      "seen": true
     },
@@ -764,23 +767,23 @@
     {
      "check": "random",
      "what": "200 random sets, worst",
-     "gap": 292.4210341240965,
+     "gap": Infinity,
      "limit": 1.0,
      "seen": true
     },
     {
      "check": "recovery",
      "what": "known parameters",
-     "gap": 0.0002912126458316511,
+     "gap": 0.007278894054807417,
      "limit": 0.001,
-     "seen": false
+     "seen": true
     },
     {
      "check": "fit",
      "what": "error on the market, vol points",
-     "gap": 0.0015923151401368574,
+     "gap": 0.7414459582829107,
      "limit": 0.01,
-     "seen": false
+     "seen": true
     },
     {
      "check": "forward",
@@ -813,9 +816,9 @@
     {
      "check": "exotics",
      "what": "put",
-     "gap": 0.15631572423534834,
-     "limit": 0.5617571991864548,
-     "seen": false
+     "gap": NaN,
+     "limit": 0.3,
+     "seen": true
     },
     {
      "check": "exotics",
@@ -1817,7 +1820,7 @@
   }
  ],
  "run": {
-  "commit": "8e491e512c",
+  "commit": "74016fcb7e",
   "seconds": 0
  }
 }

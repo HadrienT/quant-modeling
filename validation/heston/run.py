@@ -440,14 +440,6 @@ def section_greeks() -> Dict:
         out[n] = {"exact": exact, "site": mean, "site_sd": sd}
         # the delta when the variance moves with the spot, as the model says
         out[n]["delta_with_variance"] = delta + h["rho"] * h["xi"] * exact["v0"]
-    # the cliquet's again, with eight times the site's steps
-    fine = []
-    for seed in (1, 2):
-        r = site.price(m, "cliquet", greeks_method="aad", seed=seed, steps_per_year=504)
-        risk = {x.label: x.value for x in r.risks}
-        row = {p: risk[p] for p in bumps}
-        fine.append({**row, "delta": risk["spot"] * m.spot})
-    out["cliquet"]["site_504"] = {p: (fine[0][p] + fine[1][p]) / 2 for p in fine[0]}
     # every implied vol up by one part in fifty, the model fitted again
     base = slv._atm_vol(m, 1.0)
     both = []

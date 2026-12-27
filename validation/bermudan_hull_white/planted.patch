@@ -1,8 +1,8 @@
 diff --git a/src/engines/analytic/hull_white_swaption.cpp b/src/engines/analytic/hull_white_swaption.cpp
-index 5460e08..2bc0cbf 100644
+index e1aea9a..56c7622 100644
 --- a/src/engines/analytic/hull_white_swaption.cpp
 +++ b/src/engines/analytic/hull_white_swaption.cpp
-@@ -8,6 +8,22 @@
+@@ -9,6 +9,22 @@
  #include <limits>
  #include <string>
  
@@ -25,54 +25,57 @@ index 5460e08..2bc0cbf 100644
  namespace quantModeling
  {
      namespace
-@@ -72,7 +88,7 @@ namespace quantModeling
-                 const std::size_t j = std::max<std::size_t>(last, 1) - 1;
-                 const Real beta = (us[j + 1] - us[j]) / (xs[j + 1] - xs[j]);
-                 const Real alpha = us[j] - beta * xs[j];
--                total += piece(alpha, beta, Pl, 1.0, pl, 0.0);
-+                total += planted() == 6 ? us[last] * (1.0 - Pl) : piece(alpha, beta, Pl, 1.0, pl, 0.0);
-             }
-             return total;
-         }
-@@ -81,7 +97,7 @@ namespace quantModeling
-     std::vector<BondCashflow> swap_as_bonds(const InterestRateSwap &swap, Time exercise,
-                                             const HullWhiteCurveModel &model)
+@@ -290,8 +306,13 @@ namespace quantModeling
+     }
+ 
+     Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
+-                                      const HullWhiteLatticeSettings &settings)
++                                      const HullWhiteLatticeSettings &asked)
      {
--        const InterestRateSwap tail = swap.tail_from(exercise);
-+        const InterestRateSwap tail = swap.tail_from(planted() == 4 ? exercise + 0.5 : exercise);
-         const Real side = swap.payer ? 1.0 : -1.0;
-         const Real N = swap.notional;
-         const DiscountCurve &d = model.discount();
-@@ -257,6 +273,9 @@ namespace quantModeling
++        HullWhiteLatticeSettings settings = asked;
++        if (const char *points = std::getenv("QM_LATTICE_POINTS"))
++            settings.grid_points = std::atoi(points);
++        if (planted() == 5)
++            settings.grid_std_devs = 3.0;
+         const InterestRateSwap &swap = bermudan.swap;
+         const Time TN = swap.maturity();
+         std::vector<Time> ex;
+@@ -304,6 +325,8 @@ namespace quantModeling
              if (!swap.tail_from(t).fixed_leg.empty())
                  ex.push_back(t);
          }
 +        if (planted() == 9 && ex.size() > 1)
 +            ex.erase(ex.begin());
-+        const char *points = std::getenv("QM_LATTICE_POINTS");
          if (ex.empty())
              return 0.0;
          if (settings.grid_points < 3 || settings.grid_points % 2 == 0)
-@@ -268,8 +287,8 @@ namespace quantModeling
+@@ -311,7 +334,7 @@ namespace quantModeling
  
-         // Grid around the terminal-measure mean of x at the last exercise.
-         const auto last = model.transition(0.0, ex.back(), TN);
--        const Real centre = last.drift, half = settings.grid_std_devs * std::sqrt(last.variance);
--        const auto n = static_cast<std::size_t>(settings.grid_points);
-+        const Real centre = planted() == 5 ? 0.0 : last.drift, half = settings.grid_std_devs * std::sqrt(last.variance);
-+        const auto n = static_cast<std::size_t>(points ? std::atoi(points) : settings.grid_points);
-         std::vector<Real> xs(n);
-         for (std::size_t j = 0; j < n; ++j)
-             xs[j] = centre - half + 2.0 * half * static_cast<Real>(j) / static_cast<Real>(n - 1);
-@@ -303,7 +322,7 @@ namespace quantModeling
-             {
-                 lx.push_back(xs[j]);
-                 lu.push_back(u[j]);
+         std::vector<std::vector<BondCashflow>> exercise_bonds;
+         for (const Time t : ex)
+-            exercise_bonds.push_back(swap_as_bonds(swap, t, model));
++            exercise_bonds.push_back(swap_as_bonds(swap, planted() == 4 ? t + 0.5 : t, model));
+ 
+         // Grid around the terminal-measure mean of x at the last exercise,
+         // wider where another date needs it. To the right: deflated by P(., T_N) the value
+@@ -377,7 +400,7 @@ namespace quantModeling
+                     lu.push_back(u[j]);
+                 }
+                 replaced = false;
 -                if (j + 1 == n || (diff[j] > 0.0) == (diff[j + 1] > 0.0))
 +                if (planted() == 7 || j + 1 == n || (diff[j] > 0.0) == (diff[j + 1] > 0.0))
                      continue;
                  Real a = xs[j], b = xs[j + 1];
                  const bool rising = diff[j + 1] > 0.0;
+@@ -400,7 +423,7 @@ namespace quantModeling
+                 replaced = xs[j + 1] - root < 1e-3 * h;
+                 lx.push_back(root);
+                 lu.push_back(std::max(deflated_exercise(i, root), continuation(root)));
+-                if (lx.size() - 1 > next.kinks.back())
++                if (planted() != 6 && lx.size() - 1 > next.kinks.back())
+                     next.kinks.push_back(lx.size() - 1);
+             }
+             if (lx.size() - 1 > next.kinks.back())
 diff --git a/src/market/hull_white_calibration.cpp b/src/market/hull_white_calibration.cpp
 index ba970f6..4a6c930 100644
 --- a/src/market/hull_white_calibration.cpp

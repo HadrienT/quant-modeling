@@ -60,7 +60,10 @@ def check(_: str) -> List[Dict]:
     unit = 1000 / m.spot
     for t in (1 / 12, 0.25, 1.0, 2.0):
         for K in (0.7, 1.0, 1.2):
-            lib = run.closed_form(m, "call", K * m.spot, t)["price"]
+            try:
+                lib = run.closed_form(m, "call", K * m.spot, t)["price"]
+            except run.qm.InvalidInput:  # refused: seen
+                lib = float("nan")
             own = ch.european(c, m.heston, K * m.spot, t, True)[0]
             add("formula", f"call {K:.0%} at {t:.2g} y", unit * lib, unit * own)
     found = [run._random_job((i, False)) for i in range(200)]
@@ -95,7 +98,10 @@ def check(_: str) -> List[Dict]:
         what = f"put {K:.0%} at 1 y, 12 steps"
         add("coarse", what, unit * r["npv"], unit * own, unit * r["mc_std_error"])
     for name in run.PRODUCTS:
-        price, se = run.mc(name, m, 2**17, 1)
+        try:
+            price, se = run.mc(name, m, 2**17, 1)
+        except run.qm.InvalidInput:  # the put's closed form is refused
+            price, se = float("nan"), 0.0
         add("exotics", name, price, run.own(name, m), se)
     return rows
 

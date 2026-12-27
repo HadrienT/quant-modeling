@@ -7,7 +7,7 @@
 | **Model** | Heston: a spot whose variance is random, reverts to a mean, and is correlated with the spot. Five parameters fitted to the implied vols |
 | **Products** | European options; down-and-in put, forward-start call and locally capped cliquet, one year, as the site's library writes them |
 | **Tested on** | SPY, market of 2026-12-04, products struck that day at a spot of 728.08 |
-| **Code** | `quant-modeling`, library last changed in commit `8e491e512c`, before pull request #877 (§12) |
+| **Code** | `quant-modeling`, library last changed in commit `74016fcb7e` |
 | **Unit** | Every price is per 1,000 of the spot, or of the notional for the cliquet: 1.00 is 0.1 % |
 
 ## 1. Decision
@@ -16,8 +16,7 @@
 |---|---|---|
 | Value of the **three exotics**, one year | **accept under conditions** | the simulation agrees with exact prices to 0.11 at worst; what is left is model risk, held in reserve |
 | Value of a **European option** | **refuse: read the implied vol surface** | the formula is right, the fit is not perfect: up to 5.3 away from the surface at two years |
-| **Hedging the cliquet** | **refuse** | the site's delta is 5.7 % off and one of its risks has the wrong sign |
-| **Hedging** the other two | **refuse** | the figures are right for a delta whose variance stays put; with the variance following the spot the put's delta is 2.3 times as large, and no hedge was tested to choose |
+| **Hedging** the three | **refuse** | the site's figures are right for a delta whose variance stays put; with the variance following the spot the put's delta is 2.3 times as large, and no hedge was tested to choose |
 
 | Per 1,000 | Down-and-in put | Forward-start call | Capped cliquet |
 |---|---:|---:|---:|
@@ -32,10 +31,10 @@
 2. Read the fit before the price. Refuse the price when the vols are missed by more than 0.5 point (root mean square) or when the
    expiries the product depends on are missed by more than 1 point.
 3. Refuse a cliquet when the vol of vol $\xi$ is over 2 (§9), and any price when the Feller ratio $2\kappa\theta/\xi^2$ is under 0.01 (§6.2).
-4. Do not use the site's sensitivities of a cliquet until issue #888 is closed.
+4. Average several runs, with different seeds, before using the put's delta: one run is 4 % off (one deviation).
 5. Run this file again on another underlying or another day. One market and three products on their first day were tested.
 
-11 of 17 criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
+13 of 17 criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
 above; the last one is about the tests themselves (§10).
 
 ## 2. Scope
@@ -74,7 +73,8 @@ A Feller ratio below 1 means that the variance reaches zero. Here it is far belo
 **Pricing.** A European is a sum of cosines of the characteristic function (Fang and Oosterlee), the number of terms doubled from 160
 until the last one is negligible, up to 8,192. The exotics are simulated: 64 steps a year, Andersen's
 quadratic-exponential scheme for the variance, Sobol numbers, 50,000 paths asked. The put is the European's formula less a simulated put
-that dies at the barrier. The sensitivities come from a second run whose variance is stepped by Euler's scheme.
+that dies at the barrier. The sensitivities come from a second run whose variance is
+stepped by Euler's scheme, 504 times a year; below a Feller ratio of 1, those to the five parameters are differences of bumped prices at 128 steps.
 
 ## 4. Inputs
 
@@ -103,14 +103,14 @@ $\xi$ = 1.57). The site no longer uses the expiries beyond SPY's last forward, a
 ## 6. Tests
 
 A second set of pricers was written from published formulas, with no code in common with the library (`challenger.py`).
-11 of 17 criteria pass.
+13 of 17 criteria pass.
 
 | Criterion | Limit | Measured | Result |
 |---|---:|---:|---:|
 | Formula: published prices | 1e-08 | 0.0000000006 | pass |
 | Formula: library against the challenger, SPY's parameters | 1e-06 | 0.000000004 | pass |
 | Formula: 2,000 random sets in a market's range, worst | 1 bp of vol | 0.01 bp of vol | pass |
-| **Formula: 2,000 random sets in the whole box of the search**, worst | 1 bp of vol | 272 bp of vol | **fail** |
+| Formula: 2,000 random sets in the whole box of the search, worst of those priced | 1 bp of vol | 0.53 bp of vol | pass |
 | Calibration: fit error above another optimiser's | 0.01 vol point | 0.0005 vol point | pass |
 | Calibration: known parameters found again | 0.001 | 0.000000 | pass |
 | Calibration: exotics' move for a noise of 0.2 vol point on every quote | 0.5 | 0.16 | pass |
@@ -122,7 +122,7 @@ A second set of pricers was written from published formulas, with no code in com
 | Exotics: one deviation of one run | 0.5 | 0.15 | pass |
 | **Exotics in stressed markets**: simulation, many paths, against the exact price | 0.5 | 1.0 | **fail** |
 | Delta of the site: put and forward start | 1 % | 0.9 % | pass |
-| **Delta of the site: cliquet** | 1 % | 5.7 % | **fail** |
+| Delta of the site: cliquet | 1 % | 0.1 % | pass |
 | **Planted mistakes no test sees** | 0 | 1 | **fail** |
 
 These limits were written after a first run of the formula, of the exotics and of the fit. Only those of §10 were fixed before anything
@@ -143,13 +143,14 @@ On SPY's parameters, 84 options from one week to four years and from 60 % to 140
 4e−09 at most, per 1,000. The same comparison on
 random parameters, in basis points of vol:
 
-| | Sets | Over 1 bp | Worst |
-|---|---:|---:|---:|
-| A market's range | 2000 | 0 | 0.01 |
-| The whole box the calibration may search | 2000 | 29 | 272 |
+| | Sets | Refused | Over 1 bp | Worst |
+|---|---:|---:|---:|---:|
+| A market's range | 2000 | 0 | 0 | 0.01 |
+| The whole box the calibration may search | 2000 | 41 | 0 | 0.53 |
 
-**The failures are known**: with a very high vol of vol and a Feller ratio under 0.01, 8,192 terms are not enough, and the library says nothing (issue #851). Pull
-request #877, open when this was written, refuses those prices instead. The fit of SPY is far from that region.
+With a very high vol of vol and a Feller ratio under 0.01, the 8,192 terms are not enough, and the library refuses the price. **The first campaign
+of this file**, on commit `8e491e512c`, got 29 wrong prices there instead, the worst by 272 bp of vol, and no warning (issue #851, repaired since). The fit of SPY is
+far from that region.
 
 ### 6.3 The calibration
 
@@ -249,26 +250,19 @@ prices. A level already struck, the first quarter's or the barrier, stays where 
 
 | Move of the price | Down-and-in put, exact | site | Forward-start call, exact | site | Capped cliquet, exact | site |
 |---|---:|---:|---:|---:|---:|---:|
-| Spot + 1 % | −1.61 | −1.63 (0.03) | +0.77 | +0.77 (0.00) | +1.61 | +1.52 (0.01) |
-| Today's variance + 0.01 | +1.71 | +1.76 (0.11) | +0.36 | +0.29 (0.09) | −0.03 | −0.05 (0.04) |
-| Long-run variance + 0.01 | +5.92 | +5.93 (0.09) | +6.32 | +6.30 (0.15) | −0.26 | +0.20 (0.05) |
-| Mean reversion + 1 | +1.65 | +1.63 (0.19) | +3.43 | +3.37 (0.14) | −0.55 | +0.02 (0.06) |
-| Vol of vol + 0.1 | −0.40 | −0.35 (0.03) | −1.05 | −1.03 (0.02) | +0.41 | +0.12 (0.01) |
-| Correlation + 0.1 | −1.48 | −1.43 (0.07) | +0.74 | +0.71 (0.08) | −3.14 | −2.96 (0.03) |
+| Spot + 1 % | −1.61 | −1.60 (0.06) | +0.77 | +0.77 (0.00) | +1.61 | +1.61 (0.01) |
+| Today's variance + 0.01 | +1.71 | +1.66 (0.08) | +0.36 | +0.37 (0.01) | −0.03 | −0.03 (0.02) |
+| Long-run variance + 0.01 | +5.92 | +5.94 (0.08) | +6.32 | +6.31 (0.04) | −0.26 | −0.28 (0.02) |
+| Mean reversion + 1 | +1.65 | +1.66 (0.07) | +3.43 | +3.43 (0.04) | −0.55 | −0.58 (0.04) |
+| Vol of vol + 0.1 | −0.40 | −0.36 (0.04) | −1.05 | −1.05 (0.01) | +0.41 | +0.42 (0.01) |
+| Correlation + 0.1 | −1.48 | −1.47 (0.04) | +0.74 | +0.76 (0.02) | −3.14 | −3.17 (0.01) |
 
-**The put and the forward start are right within their noise. The cliquet is not.** Its delta is 5.7 % too low, its long-run
-variance has the wrong sign, and no noise explains it. The cause is the second run: Euler's scheme, at the 64 steps a year chosen for the
-other scheme, is biased when the variance often touches zero. With 504 steps most of the error goes
-(the mean of two runs):
+**The site's figures are right within their noise**, with two remarks. The noise of one run is large on the put: 4 % of its delta. And the cliquet's
+sensitivity to the vol of vol keeps a bias of 4 %, more than noise explains.
 
-| Capped cliquet | Exact | Site, 64 steps a year | Site, 504 steps |
-|---|---:|---:|---:|
-| Spot + 1 % | +1.61 | +1.52 | +1.61 |
-| Today's variance + 0.01 | −0.03 | −0.05 | +0.01 |
-| Long-run variance + 0.01 | −0.26 | +0.20 | −0.18 |
-| Mean reversion + 1 | −0.55 | +0.02 | −0.53 |
-| Vol of vol + 0.1 | +0.41 | +0.12 | +0.40 |
-| Correlation + 0.1 | −3.14 | −2.96 | −3.16 |
+**The first campaign failed here.** On commit `8e491e512c` the second run took 64 steps a year, too few for Euler's scheme when the variance often
+touches zero: the cliquet's delta was 5.7 % too low and its sensitivity to the long-run variance had the wrong sign (issue #888). That run now
+takes 504 steps.
 
 **The delta has two answers.** With $\rho$ = −0.75, a fall in the spot comes with a rise of the variance. The site gives the first line and says that the smile
 moves with the spot. A trader who hedges with the spot alone needs the second:
@@ -322,7 +316,7 @@ were fixed before. On the library as it is, 0 of 22 comparisons give an alarm.
 | Formula: today's variance used as the long-run one | formula on SPY, random parameters, known parameters found again, fit error, the three exotics |
 | Formula: first term of the series not halved | formula on SPY, random parameters, known parameters found again, fit error, the three exotics |
 | Formula: series cut too close to the centre | formula on SPY, random parameters, known parameters found again |
-| Formula: number of terms never increased | formula on SPY, random parameters |
+| Formula: number of terms never increased | formula on SPY, random parameters, known parameters found again, fit error, the three exotics |
 | Calibration: every error divided by the first quote's vega | fit error |
 | Calibration: first screening of the starting points cut to two iterations | **nobody** |
 | Simulation: variance's atom at zero forgotten in the martingale correction | forward, 12 steps a year, the three exotics |
@@ -355,16 +349,14 @@ the issuer's credit.
 
 ## 12. Worst errors found
 
-Per 1,000, largest first.
+Per 1,000, largest first. The second and the fourth were found by the first campaign, on commit `8e491e512c`, and have been repaired since.
 
-| Error | Size | What to do |
+| Error | Size | Now |
 |---|---:|---|
-| Plain options at two years priced off the surface | 5.3 | use the surface; the site prints the fit error |
-| Cliquet's sensitivities from an Euler run with too long a step | 5.7 % of the delta, wrong sign on the long-run variance | issue #888 |
-| Cliquet's price when the vol of vol doubles | 1.0 | refuse over a vol of vol of 2 |
-| Formula cut at 8,192 terms without a word | 272 bp of vol, far from any market | issue #851, pull request #877 |
-
-Pull request #877 also changes the calibration. These measures were made without it. Once it is merged, run the file again.
+| Plain options at two years priced off the surface | 5.3 | remains: use the surface; the site prints the fit error |
+| Cliquet's sensitivities from an Euler run with too long a step | 5.7 % of the delta, wrong sign on the long-run variance | repaired (issue #888); 0.1 % of the delta |
+| Cliquet's price when the vol of vol doubles | 1.0 | remains: refuse over a vol of vol of 2 |
+| Formula cut at 8,192 terms without a word | 272 bp of vol, far from any market | repaired (issue #851): the price is refused |
 
 ## 13. Run it again
 

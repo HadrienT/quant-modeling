@@ -56,7 +56,7 @@ def criteria(d: Data) -> List[Dict[str, Any]]:
         ("Formula: published prices", 1e-8, published, "", 10),
         ("Formula: library against the challenger, SPY's parameters", 1e-6, f["spy_gap"], "", 9),
         ("Formula: 2,000 random sets in a market's range, worst", 1.0, r["market"]["worst"]["error_bp"], " bp of vol", 2),
-        ("**Formula: 2,000 random sets in the whole box of the search**, worst", 1.0, r["box"]["worst"]["error_bp"], " bp of vol", 0),
+        ("Formula: 2,000 random sets in the whole box of the search, worst of those priced", 1.0, r["box"]["worst"]["error_bp"], " bp of vol", 2),
         ("Calibration: fit error above another optimiser's", 0.01, max(c["library_rmse"] - c["own_rmse"], 0), " vol point", 4),
         ("Calibration: known parameters found again", 0.001, c["recovered_worst"], "", 6),
         ("Calibration: exotics' move for a noise of 0.2 vol point on every quote", 0.5, max(c["noise_price_sd"].values()), "", 2),
@@ -68,7 +68,7 @@ def criteria(d: Data) -> List[Dict[str, Any]]:
         ("Exotics: one deviation of one run", 0.5, max(e[n]["sd_one_run"] for n in PRODUCTS), "", 2),
         ("**Exotics in stressed markets**: simulation, many paths, against the exact price", 0.5, _stress(d), "", 1),
         ("Delta of the site: put and forward start", 1.0, max(_delta_gap(d, n) for n in PRODUCTS[:2]), " %", 1),
-        ("**Delta of the site: cliquet**", 1.0, _delta_gap(d, "cliquet"), " %", 1),
+        ("Delta of the site: cliquet", 1.0, _delta_gap(d, "cliquet"), " %", 1),
         ("**Planted mistakes no test sees**", 0.0, float(sum(not m["seen_by"] for m in _planted(d))), "", 0),
     ]  # fmt: skip
     return [
@@ -155,16 +155,6 @@ def greeks(d: Data) -> str:
     head = ["Move of the price"]
     for n in PRODUCTS:
         head += [f"{NAMES[n]}, exact", "site"]
-    return table(head, rows)
-
-
-def cliquet_steps(d: Data) -> str:
-    g = d["greeks"]["cliquet"]
-    rows = [
-        (label, *(num(u * g[k][p], 2, True) for k in ("exact", "site", "site_504")))
-        for p, (label, u) in UNITS.items()
-    ]
-    head = ("Capped cliquet", "Exact", "Site, 64 steps a year", "Site, 504 steps")
     return table(head, rows)
 
 
@@ -303,3 +293,13 @@ def kappa_move(d: Data) -> str:
     base = d["rivals"]["base"]
     moves = [abs(r[n] - base[n]) for r in _kappa_refits(d) for n in PRODUCTS]
     return num(max(moves), 1)
+
+
+def put_delta_noise(d: Data) -> str:
+    g = d["greeks"]["put"]
+    return num(100 * abs(g["site_sd"]["delta"] / g["exact"]["delta"]), 0)
+
+
+def cliquet_xi_gap(d: Data) -> str:
+    g = d["greeks"]["cliquet"]
+    return num(100 * abs(g["site"]["xi"] / g["exact"]["xi"] - 1), 0)

@@ -2,38 +2,38 @@
  "rows": [
   {
    "what": "payer, one date: the European",
-   "price": 180.27117567271222,
+   "price": 180.26942982784084,
    "exact": 180.26942982940585
   },
   {
    "what": "payer, strike 1,000 bp in the money: the swap",
-   "price": 4156.503000248742,
+   "price": 4156.486996107807,
    "exact": 4156.486996162569
   },
   {
    "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
-   "price": 415.64869961635327,
+   "price": 415.64869961625465,
    "exact": 415.64869961626033
   },
   {
    "what": "receiver, one date: the European",
-   "price": 359.11005060881917,
+   "price": 359.1171036734693,
    "exact": 359.1171036427172
   },
   {
    "what": "receiver, strike 1,000 bp in the money: the swap",
-   "price": 6836.238157465465,
+   "price": 6836.282674064524,
    "exact": 6836.282673282852
   },
   {
    "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
-   "price": 683.6282673279137,
+   "price": 683.6282673282864,
    "exact": 683.6282673282872
   }
  ],
- "max_gap": 0.044515817387036805,
+ "max_gap": 7.816724973963574e-07,
  "run": {
-  "commit": "8e491e512c",
+  "commit": "340b6dc8aa",
   "seconds": 0
  }
 }

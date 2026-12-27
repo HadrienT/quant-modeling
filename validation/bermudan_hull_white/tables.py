@@ -47,15 +47,15 @@ def criteria(d: Data) -> List[Dict[str, Any]]:
     rows = [
         ("Discount curve gives the swap quotes back", 0.001, d["curve"]["max_par_gap_bp"], " bp of rate", 3),
         ("Europeans: library against the formula rewritten", 0.01, d["european"]["max_gap"], "", 3),
-        ("Bermudans up to 10 years: library against finite differences", 0.25, d["lattice"]["max_gap"], "", 2),
-        ("Limit cases with a known value", 0.05, d["limit_cases"]["max_gap"], "", 3),
-        ("**Bermudans up to 30 years**: the same", 1.0, d["long"]["max_gap"], "", 1),
-        ("Far markets and strikes, 6-year payer and 10-year receiver", 1.0, d["stress"]["max_gap"], "", 2),
+        ("Bermudans up to 10 years: library against finite differences", 0.01, d["lattice"]["max_gap"], "", 4),
+        ("Limit cases with a known value", 0.01, d["limit_cases"]["max_gap"], "", 6),
+        ("**Bermudans up to 30 years**: the same", 0.01, d["long"]["max_gap"], "", 4),
+        ("Far markets and strikes, 6-year payer and 10-year receiver", 0.01, d["stress"]["max_gap"], "", 4),
         ("Calibration: library against another optimiser", 0.1, cal["max_vol_gap_bp"], " bp of vol", 3),
         ("Calibration: known parameters found again", 0.1, recovered, " bp", 3),
         ("Fit to the 11 vols of the test market, worst error", 10.0, cal["worst"], " bp of vol", 1),
         ("**Fit on past days**: share of days with a worst error above 10 bp of vol", 10.0, 100 * (1 - h["days_within_10"] / h["days"]), " %", 0),
-        ("**One bad quote**: move of either trade on past days", 2.0, effect, "", 0),
+        ("**One quote**: move of either trade on past days when the worst one is removed", 2.0, effect, "", 0),
         ("**Strikes 100 bp away**: other models with the same at-the-money vols", 5.0, _smile(d), "", 0),
         ("**Conventions left out**: notice period, day count", 1.0, _conventions(d), "", 1),
         ("The site's other route (simulated script): bias", 1.0, max(abs(sc[t]["bias"]) for t in TRADES), "", 2),
@@ -92,7 +92,7 @@ def lattice(d: Data) -> str:
             num(r["strike"], 0, True),
             num(r["library"]),
             num(r["pde"]),
-            num(r["gap"], 2, True),
+            num(r["gap"], 4, True),
         )
         for r in d["lattice"]["rows"]
         if abs(r["strike"]) != 50
@@ -105,7 +105,7 @@ def long(d: Data) -> str:
     rows = []
     for r in d["long"]["rows"]:
         side = "payer" if r["side"] > 0 else "receiver"
-        values = (num(r["library"], 1), num(r["pde"], 1), num(r["gap"], 2, True))
+        values = (num(r["library"], 1), num(r["pde"], 1), num(r["gap"], 4, True))
         rows.append((f"{r['years']}-year {side}", *values))
     return table(("Swaption", "Library", "Challenger", "Gap"), rows)
 
@@ -114,7 +114,7 @@ def lattice_points(d: Data) -> str:
     exact = {str(r["years"]): r["pde"] for r in d["long"]["rows"] if r["side"] > 0}
     years = list(d["lattice_points"]["rows"][0]["prices"])
     rows = [
-        (str(r["points"]), *(num(r["prices"][y] - exact[y], 2, True) for y in years))
+        (str(r["points"]), *(num(r["prices"][y] - exact[y], 3, True) for y in years))
         for r in d["lattice_points"]["rows"]
     ]
     return table(("Lattice points", *(f"{y}-year payer" for y in years)), rows)
@@ -164,8 +164,10 @@ def bad_quote_range(d: Data) -> str:
     return f"{num(min(x), 0, True)} to {num(max(x), 0, True)}"
 
 
-def bad_share(d: Data) -> str:
-    return f"{d['history']['bad_days']} of {d['history']['days']}"
+def quote_effect(d: Data) -> str:
+    h = d["history"]
+    x = [abs(h[t]["effect_of_worst"][k]) for t in TRADES for k in ("min", "max")]
+    return num(max(x), 0)
 
 
 def good_share(d: Data) -> str:
@@ -264,7 +266,7 @@ def stress(d: Data) -> str:
             r["case"][0].upper() + r["case"][1:],
             num(r["library"], 1),
             num(r["pde"], 1),
-            num(r["gap"], 2, True),
+            num(r["gap"], 4, True),
         )
         for r in d["stress"]["rows"]
     ]
@@ -276,7 +278,7 @@ def planted(d: Data) -> str:
     for m in _planted(d):
         seen = ", ".join(CHECKS[c] for c in CHECKS if c in m["seen_by"])
         worst = max(abs(r["gap"]) for r in m["rows"] if r["check"] == "lattice")
-        size = num(worst, 2) if math.isfinite(worst) else "no price"
+        size = num(worst, 3) if math.isfinite(worst) else "no price"
         rows.append((m["label"].capitalize(), size, seen or "**nobody**"))
     head = ("Mistake", "Largest gap to the challenger", "Seen by")
     lines = table(head, rows).splitlines()

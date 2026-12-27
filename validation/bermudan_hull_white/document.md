@@ -12,10 +12,10 @@
 
 | Use | Proposed | Why |
 |---|---|---|
-| Value **at the money**, swaps up to 10 years, on a day when every quoted vol is fitted within 10 bp | **accept under conditions** | two independent methods agree to {{ lattice.max_gap | .2f }}; what is left is model risk, held in reserve |
-| The same on **another day** | **refuse** | one wrong quote has moved the two prices by up to {{ history.payer.effect_of_worst.max | .0f }} and {{ history.receiver.effect_of_worst.max | .0f }}; {{ table good_share }} past days meet the condition |
+| Value **at the money**, swaps up to 10 years, on a day when every quoted vol is fitted within 10 bp | **accept under conditions** | two independent methods agree to {{ lattice.max_gap | .4f }}; what is left is model risk, held in reserve |
+| The same on **another day** | **refuse** | the quotes disagree with the model, and one of them moves the prices by up to {{ table quote_effect }}; {{ table good_share }} past days meet the condition |
 | Strikes **away from the money** | **refuse** | the quotes hold no smile: at 100 bp from the forward, an equally valid model is {{ table smile_at_100 }} away |
-| Swaps **over 10 years** | **indicative only** | the lattice is too coarse: up to {{ long.max_gap | .1f }} too high at 30 years |
+| Swaps **over 10 years** | **indicative only** | the arithmetic is right up to 30 years, but the quotes stop at swaps of ten years and no reserve was measured beyond |
 | **Hedging** | **refuse** | the rate sensitivity depends by {{ table dv01_spread }} on whether vols follow the rates, which no hedge was tested to settle, and the site gives no vega by quote |
 
 | bp of notional | 6-year payer | 10-year receiver |
@@ -35,7 +35,7 @@ which European swaptions barely determine and on which the choice of the date de
    prints that error as information and refuses nothing.
 2. Hold the reserve of §11.
 3. Stay at the money: no strike more than a few basis points from the forward.
-4. Correct for the contract's notice period and day count (§5): up to {{ table conventions_worst }} together.
+4. Correct for the contract's notice period and day count, which the site names but does not price (§5): up to {{ table conventions_worst }} together.
 5. Run this file again for another currency. Only dollars were tested, on one curve.
 
 {{ table criteria_count }} criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
@@ -82,13 +82,13 @@ $a$ can give the same Europeans, with a $\sigma$ that changes in time, and disag
 | Input | Source | Observed? |
 |---|---|---|
 | Swap curve, {{ inputs.swap_quotes }} maturities | median rate of the swaps traded in the day and published by DTCC | yes |
-| Vols of European swaptions | median, over ten days, of the vols implied by the premiums DTCC publishes. A median may rest on three trades | **trades, not quotes**: a premium may be that of two options (§6.5) |
+| Vols of European swaptions | median, over ten days, of the vols implied by the premiums DTCC publishes. A median may rest on three trades | **trades, not quotes**: those whose premium may be that of two options are left out |
 | Mean reversion $a$ | read off how the vol changes with the length of the swap | **indirectly**: no traded price isolates it |
 | Vols away from the money | none | **no** |
 
 The test market was built by the site on 2026-09-30, with the rules of that time. It holds {{ inputs.vol_quotes }} vols, none for an expiry
 over {{ inputs.vol_expiry_max | .0f }} years, so the Bermudans' later dates rest on the model alone. The past days of §6.5 use today's
-rules, which find {{ table vols_a_day }} vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
+stricter rules (issue #887), which find {{ table vols_a_day }} vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
 
 ## 5. What the model leaves out
 
@@ -106,14 +106,15 @@ model's own at-the-money Europeans back. The two agree at the money and nowhere 
 
 {{ table smile }}
 
-Neither is the truth. The quotes do not say which is closer, so a strike away from the money has no price here.
+Neither is the truth. The quotes do not say which is closer, so a strike away from the money has no price here. The site warns
+of it (issue #889).
 
 **The conventions.** The pricing page takes every year as exactly 1 and lets the holder decide on the very date of the swap. A contract
 asks for a notice, often of several days. Moves of the price:
 
 {{ table conventions }}
 
-The strike is the forward rate each time. SOFR swaps pay on actual days over 360, and the curve is built again on the same reading.
+The site shows a note with these two omissions (issue #890). The strike is the forward rate each time. SOFR swaps pay on actual days over 360, and the curve is built again on the same reading.
 
 ## 6. Tests
 
@@ -123,9 +124,10 @@ calibration by another optimiser, and the rivals of §7. {{ table criteria_count
 
 {{ table criteria_table }}
 
-The limits on the Europeans, the lattice up to 30 years, the curve, the fit, the bad quote and the conventions were written before the
-campaign, but after a first look at the lattice, at the fit of the test market and at the history of the fits. The limits on the
-smile and on the far markets were set with the results in view: read those two rows as measures, not as tests.
+The limits on the Europeans, the curve, the fit, the quotes and the conventions were written before the campaign, but after a first look at
+the fit of the test market and at the history of the fits. The limit on the smile was set with the results in view: read that row as a
+measure, not as a test. The limits on the Bermudans, on the limit cases and on the far markets were 0.25, 1, 0.05 and 1 in the first campaign. They
+were tightened to 0.01 after the lattice was repaired (§6.3), with its new results known.
 
 ### 6.1 Curve and Europeans
 
@@ -136,22 +138,19 @@ The two discount curves agree to the last digits of the machine. So do the close
 
 {{ table lattice }}
 
-The challenger's own grid is not the limit: a grid twice as fine moves it by {{ lattice.pde_grid_move | .4f }}. **The library is
-too high on every line**, by a little at these maturities.
+The challenger's own grid counts as much as the library's here: a grid twice as fine moves it by {{ lattice.pde_grid_move | .4f }}.
 
 ### 6.3 Longer swaps
 
 {{ table long }}
 
-The gap grows with the length of the swap. The cause is the lattice's 401 points. A copy of the library that reads their number
-from outside gives, against the same challenger:
+**The first campaign failed here.** It measured a price up to 2.3 too high at 30 years, on commit `8e491e512c`: the lattice joined its points
+by straight lines, above a convex function. The same defect had been reported in issue #883. The library now draws cubics between the exercise
+boundaries, and the gap is gone. A copy of the library that reads the number of points from outside shows what is left, against the same challenger:
 
 {{ table lattice_points }}
 
-Doubling the points divides the gap by about four, as expected of a function taken linear between points: the value of waiting is
-convex, so a straight line lies above it. The finer lattices converge to the challenger's price, which confirms by an independent method
-the defect first reported in issue #883. That issue finds up to 2.7 % at 30 years with a doubled vol and a negative mean reversion. A repair is being
-prepared: the figures of this file are those of the lattice before it.
+The site uses 401 points or more.
 
 ### 6.4 Limit cases
 
@@ -168,24 +167,22 @@ the model misses on the test market:
 
 The errors have a shape: the model is too high at short expiries and too low at two years. Two constants cannot bend.
 
-**The past days are the weak point of this file.** The site's calibration was run again on each day from {{ history.rows.0.date }}
-to 2026-12-24, on DTCC's public files, with the site's own code:
+**Past days.** The site's calibration was run again on each day from {{ history.rows.0.date }} to 2026-12-24, on DTCC's public files, with
+the site's own code:
 
 {{ table history }}
 
-On {{ table bad_share }} days one vol is missed by more than 40 bp, on a market where vols are near 110. That quote stands at
-{{ history.ratio_of_bad | .1f }} times the model's vol and rests on {{ history.trades_of_bad | .0f }} trades (medians). A premium published for two options and read as one
-gives exactly twice the vol; the site's rules catch the cases they can recognise. Its effect was measured by removing the worst quote and
-fitting again: on those days it moves the 6-year payer by {{ history.payer.effect_of_worst.min | +.0f }} to
-{{ history.payer.effect_of_worst.max | +.0f }} ({{ history.payer.effect_of_worst.median | +.0f }} in the middle), and the 10-year receiver by
-{{ history.receiver.effect_of_worst.min | +.0f }} to {{ history.receiver.effect_of_worst.max | +.0f }}. The price has changed by
-{{ history.payer.day_move.max | .0f }} and {{ history.receiver.day_move.max | .0f }} from one day to the next, against {{ history.payer.day_move.median | .1f }} and {{ history.receiver.day_move.median | .1f }} on an ordinary day.
+On {{ table good_share }} days every quote is fitted within 10 bp. On the others the worst quote is typically
+{{ history.ratio_of_bad | .2f }} times the model's vol and rests on {{ history.trades_of_bad | .0f }} trades (medians). Removing the worst quote of each day
+and fitting again measures how much one quote weighs: the 6-year payer moves by {{ history.payer.effect_of_worst.min | +.1f }} to
+{{ history.payer.effect_of_worst.max | +.1f }}, and the 10-year receiver by {{ history.receiver.effect_of_worst.min | +.1f }} to
+{{ history.receiver.effect_of_worst.max | +.1f }}. {{ table good_share_without }} days then pass the limit.
 
-Removing one quote is not enough of a repair: {{ table good_share_without }} days then pass the limit of 10 bp, against {{ table good_share }} with every
-quote.
+**The first campaign was much worse**: 11 days of 61 passed, and one quote moved the prices by up to 26 and 32. The premium of two options was often read as
+one, which doubles a vol. The site now leaves out the trades whose premium is ambiguous, and any vol far from the level of the others (issue #887).
 
-The same thing done on purpose on the test market, one vol doubled at a time, moves the two trades by {{ table bad_quote_range }}. The
-solver reports a success each time, and the site prices.
+The calibration itself has no such guard. One vol doubled at a time in the test market moves the two trades by {{ table bad_quote_range }}, and the
+solver reports a success each time. The site shows the fit error and refuses nothing.
 
 ### 6.6 The simulated script
 
@@ -212,8 +209,7 @@ model:
 
 {{ table greeks }}
 
-**The site's figures are right for the question they answer**: the curve moves, $a$ and $\sigma$ do not. Its gamma is
-{{ table gamma_gap }} % away from the challenger's, which misses the limit and has no practical weight: it is
+**The site's figures are right for the question they answer**: the curve moves, $a$ and $\sigma$ do not. Its gamma agrees too: it is
 {{ greeks.payer.own.gamma | .3f }} on a price of {{ greeks.payer.npv | .0f }}.
 
 **The question has another answer.** When rates rise, do normal vols stay or rise with them? If they follow the rates, the
@@ -241,8 +237,9 @@ limits. On the library as it is, {{ table planted_alarms }} comparisons give an 
 
 {{ table planted }}
 
-{{ table planted_count }} are seen. The two that are not move no price here by more than a thousandth: the lattice reaches eight standard deviations on each side, so its centre and
-its last points carry almost no weight. They would count on a narrower lattice, and nothing in this file would notice. The mistakes and the checks have the same author, which is the weak point of this section.
+{{ table planted_count }} are seen. The one that is not moves no price here by more than a hundredth: outside three standard deviations the lattice
+extends its last line, which is close to the true value. Mistakes 5 and 6 replace two of the first campaign that moved no price at all; the lattice
+has been rewritten since. The mistakes and the checks have the same author, which is the weak point of this section.
 
 ## 11. Reserve
 
@@ -256,19 +253,21 @@ the 90 % point is the second worst.
 were chosen by the author; no traded Bermudan was available to say which one the market uses. One known price of a Bermudan would be worth more
 than this whole section.
 
-**What the reserve does not cover:** the error on the vols (multiply the last line of §1's table by it), a bad quote (§6.5), the smile,
+**What the reserve does not cover:** the error on the vols (multiply the last line of §1's table by it), a quote that is wrong (§6.5), the smile,
 the conventions, the cost of hedging, default.
 
 ## 12. Worst errors found
 
-In basis points of notional, largest first.
+In basis points of notional, largest first. The first four were found by the first campaign, on commit `8e491e512c`, and were repaired or
+flagged on the site before this one.
 
-| Error | Size | What to do |
+| Error | Size | Now |
 |---|---:|---|
-| A strike away from the money priced without a smile, and no warning | {{ table smile_at_100 }} at 100 bp | refuse, or warn: issue #889 |
-| One wrong vol among the quotes, and the site prices all the same | up to {{ history.payer.effect_of_worst.max | .0f }} and {{ history.receiver.effect_of_worst.max | .0f }} on the two trades | clean the quotes and refuse a bad fit: issue #887 |
-| Notice period and day count left out | {{ table conventions_worst }} | issue #890 |
-| Lattice too coarse for long swaps | {{ long.max_gap | .1f }} at 30 years | more points: issue #883 |
+| A strike away from the money priced without a smile | {{ table smile_at_100 }} at 100 bp | the site warns (issue #889); the error remains |
+| One wrong vol among the quotes, priced all the same | 26 and 32 on the two trades | ambiguous trades left out (issue #887); up to {{ table quote_effect }} |
+| Notice period and day count left out | {{ table conventions_worst }} | the site says so (issue #890); the error remains |
+| Lattice too coarse for long swaps | 2.3 at 30 years | repaired (issue #883); {{ long.max_gap | .4f }} |
+| A bad fit priced without a refusal | up to {{ table quote_effect }} on past days | condition 1 of §1 |
 
 The model risk itself, up to {{ table rivals_low }} on the 10-year receiver, is not an error: it is what no quote settles.
 

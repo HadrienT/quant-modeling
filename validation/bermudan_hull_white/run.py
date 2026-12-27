@@ -248,10 +248,9 @@ def section_history() -> Dict:
     for key in ("a", "sigma_bp", "rmse", "worst", "payer", "receiver"):
         x = np.array([r[key] for r in rows])
         out[key] = {"min": x.min(), "median": float(np.median(x)), "max": x.max()}
-    bad = [r for r in rows if r["worst"] > 40]
-    out["bad_days"] = len(bad)
+    bad = [r for r in rows if r["worst"] > 10]
     for key in ("payer", "receiver"):
-        cut = [r[key] - r["without_worst"][key] for r in bad]
+        cut = [r[key] - r["without_worst"][key] for r in rows]
         out[key]["effect_of_worst"] = {
             "median": float(np.median(cut)),
             "min": min(cut),

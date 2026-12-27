@@ -5,8 +5,8 @@
 
 The checks are the file's own, each against a number that does not come from
 the library, at the limits of the document's §6. The copy also reads the
-lattice's number of points from QM_LATTICE_POINTS, which the library fixes at
-401: `points` prices the same swaptions on finer lattices.
+lattice's number of points from QM_LATTICE_POINTS, at least 401 in the library:
+`points` prices the same swaptions on coarser and finer lattices.
 """
 
 from __future__ import annotations
@@ -26,14 +26,14 @@ MISTAKES = {
     2: "variance of the rate with a decay of a in place of 2a",
     3: "convexity term of a bond forgotten",
     4: "exercising enters the swap half a year late",
-    5: "lattice centred at zero, not at the rate's mean",
-    6: "value held flat beyond the lattice's last point",
+    5: "lattice cut at three standard deviations, not eight",
+    6: "cubic drawn across the exercise boundary",
     7: "exercise boundary not located between two points",
     8: "calibration stopped too early",
     9: "first exercise date dropped",
     10: "variance between two dates with a decay of a in place of 2a",
 }
-LIMITS = {"european": 0.01, "lattice": 0.25, "limit_cases": 0.05, "calibration": 0.1}
+LIMITS = {"european": 0.01, "lattice": 0.01, "limit_cases": 0.01, "calibration": 0.1}
 
 
 def check(what: str):
@@ -78,7 +78,7 @@ def everything() -> None:
     found = plant.campaign(MODULE, BUILD, MISTAKES)
     run.write("planted", {"limits": LIMITS, "mistakes": found})
     rows = []
-    for n in (401, 801, 1601, 3201):
+    for n in (51, 101, 201, 401, 801):
         prices = plant.run(MODULE, BUILD, "points", QM_LATTICE_POINTS=str(n))
         rows.append({"points": n, "prices": {r["years"]: r["library"] for r in prices}})
     run.write("lattice_points", {"rows": rows})

@@ -20,7 +20,7 @@ index a94c00a..28e55ef 100644
  
          /// The events' numeraires, discounts and forward growths.
 diff --git a/include/quantModeling/models/equity/path_steps.hpp b/include/quantModeling/models/equity/path_steps.hpp
-index 138dc42..2533784 100644
+index 138dc42..d255dc1 100644
 --- a/include/quantModeling/models/equity/path_steps.hpp
 +++ b/include/quantModeling/models/equity/path_steps.hpp
 @@ -3,6 +3,7 @@
@@ -80,11 +80,11 @@ index 138dc42..2533784 100644
          const double K0s = corrected ? -log_mgf - (K1 + 0.5 * K3) * v : K0;
          const double var = K3 * v + K4 * v_next;
 diff --git a/src/engines/analytic/heston_cos.cpp b/src/engines/analytic/heston_cos.cpp
-index 293e4a7..66c4d32 100644
+index 1ca24d3..b848cc2 100644
 --- a/src/engines/analytic/heston_cos.cpp
 +++ b/src/engines/analytic/heston_cos.cpp
-@@ -6,6 +6,22 @@
- #include <numbers>
+@@ -8,6 +8,22 @@
+ #include <sstream>
  #include <vector>
  
 +#include <cstdlib>
@@ -106,7 +106,7 @@ index 293e4a7..66c4d32 100644
  namespace quantModeling
  {
  
-@@ -113,11 +129,11 @@ namespace quantModeling
+@@ -139,11 +155,11 @@ namespace quantModeling
          COSGrid grid;
          grid.c1 = c1;
          grid.half_width =
@@ -120,7 +120,7 @@ index 293e4a7..66c4d32 100644
          {
              const Real omega = grid.omega(grid.n_terms);
              if (std::abs(phi_of(omega)) / (omega * omega) <=
-@@ -168,7 +184,7 @@ namespace quantModeling
+@@ -206,7 +222,7 @@ namespace quantModeling
              for (std::size_t k = 0; k < n_terms; ++k)
              {
                  const Real term = phi_rotated[k] * put_u_k(k, a, b);
@@ -130,7 +130,7 @@ index 293e4a7..66c4d32 100644
              puts.push_back(discount_factor * strike * sum);
          }
 diff --git a/src/market/heston_calibration.cpp b/src/market/heston_calibration.cpp
-index c6991e6..aa6958a 100644
+index c6c3052..6ccce6e 100644
 --- a/src/market/heston_calibration.cpp
 +++ b/src/market/heston_calibration.cpp
 @@ -13,6 +13,22 @@
@@ -156,7 +156,7 @@ index c6991e6..aa6958a 100644
  namespace quantModeling
  {
  
-@@ -150,7 +166,7 @@ namespace quantModeling
+@@ -171,7 +187,7 @@ namespace quantModeling
          {
              if (!std::isfinite(model[i]))
                  return no_value;
@@ -165,7 +165,7 @@ index c6991e6..aa6958a 100644
          }
          return r;
      }
-@@ -495,6 +511,8 @@ namespace quantModeling
+@@ -516,6 +532,8 @@ namespace quantModeling
              calibration::MultiStartSettings multi;
              multi.scout_iterations = kScoutIterations;
              multi.finalists = kFinalists;
