@@ -1,0 +1,33 @@
+{
+ "single_swap": -27164.028703076547,
+ "single_swap_dva": 18267.40455264177,
+ "single_swap_error": 536.053013859419,
+ "single_swap_csa": -3112.6881646912534,
+ "single_swap_csa_dva": 2037.7747767205453,
+ "single_swap_csa_error": 9.03897502084469,
+ "single_swap_one_way": -1584.165791857525,
+ "single_swap_one_way_dva": 7476.918462328474,
+ "single_swap_one_way_error": 17.971807449933227,
+ "single_swap_wrong_way": -59877.30597190303,
+ "single_swap_wrong_way_dva": 19107.061851619143,
+ "single_swap_wrong_way_error": 1245.7921476315275,
+ "balanced": -18451.71952275294,
+ "balanced_dva": 2675.211804670187,
+ "balanced_error": 385.01575641825536,
+ "balanced_csa": -1002.3446579969167,
+ "balanced_csa_dva": 683.0025841413598,
+ "balanced_csa_error": 12.584280463237404,
+ "balanced_one_way": -787.3363023048882,
+ "balanced_one_way_dva": 2293.2384745558857,
+ "balanced_one_way_error": 11.86893256014854,
+ "balanced_wrong_way": -28906.965432463556,
+ "balanced_wrong_way_dva": 2757.7539936205485,
+ "balanced_wrong_way_error": 684.5284729866513,
+ "bermudan": -36678.02495934102,
+ "bermudan_dva": 903.0965647628815,
+ "bermudan_error": 501.8228659388417,
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 4
+ }
+}

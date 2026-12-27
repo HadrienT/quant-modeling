@@ -1,0 +1,91 @@
+{
+ "single_swap": {
+  "dates": 70,
+  "former_dates": 60,
+  "site": -28203.469515333618,
+  "former": -27330.963262167275,
+  "limit": -28170.806137594645,
+  "cva_percent": 0.11594761463138425,
+  "dva_percent": 0.18456775495683253,
+  "former_cva_percent": -2.98125254678665,
+  "former_dva_percent": -3.219660723370077
+ },
+ "bought_swaption": {
+  "dates": 75,
+  "former_dates": 64,
+  "site": -26744.000133690985,
+  "former": -25890.001543420512,
+  "limit": -26714.16834420995,
+  "cva_percent": 0.11167029082341795,
+  "dva_percent": 0.21018356784188175,
+  "former_cva_percent": -3.085129921209273,
+  "former_dva_percent": -2.9077775982753074
+ },
+ "sold_swaption": {
+  "dates": 75,
+  "former_dates": 64,
+  "site": -6908.447707916282,
+  "former": -6693.487587059009,
+  "limit": -6899.604273837181,
+  "cva_percent": 0.12817306222379088,
+  "dva_percent": 0.18089373835059597,
+  "former_cva_percent": -2.9873696895886037,
+  "former_dva_percent": -3.0182316620848804
+ },
+ "directional": {
+  "dates": 120,
+  "former_dates": 100,
+  "site": -123662.48594050153,
+  "former": -121059.66799440235,
+  "limit": -123502.42173566311,
+  "cva_percent": 0.1296041021616734,
+  "dva_percent": 0.19859887782895935,
+  "former_cva_percent": -1.977899467015376,
+  "former_dva_percent": -2.3539789121646892
+ },
+ "balanced": {
+  "dates": 80,
+  "former_dates": 68,
+  "site": -18999.414782005264,
+  "former": -18438.71801543973,
+  "limit": -18976.984475604364,
+  "cva_percent": 0.11819742188088345,
+  "dva_percent": 0.21851468608216074,
+  "former_cva_percent": -2.836417244565903,
+  "former_dva_percent": -2.721392986437432
+ },
+ "single_swap_csa": {
+  "seeds": 8,
+  "dates": 90,
+  "former_dates": 60,
+  "site": -3136.631019510779,
+  "former": -4035.1679896106216,
+  "by50": -3135.3701465042986,
+  "by100": -3131.8395678675015,
+  "limit": -3128.3089892307044,
+  "error_percent": 0.011700773614589976,
+  "cva_percent": 0.2660232831450893,
+  "dva_percent": 0.3264270305272099,
+  "former_cva_percent": 28.98879245949828,
+  "former_dva_percent": 28.93100688612098
+ },
+ "balanced_csa": {
+  "seeds": 8,
+  "dates": 104,
+  "former_dates": 68,
+  "site": -1029.6640537143376,
+  "former": -1264.8585362350298,
+  "by50": -1029.0508496811262,
+  "by100": -1027.3026635360757,
+  "limit": -1025.554477391025,
+  "error_percent": 0.2713648478283647,
+  "cva_percent": 0.4007175058868828,
+  "dva_percent": 0.5598539151340676,
+  "former_cva_percent": 23.334114775919645,
+  "former_dva_percent": 60.02866051753535
+ },
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 241
+ }
+}

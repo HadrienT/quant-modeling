@@ -1,0 +1,297 @@
+{
+ "rows": [
+  {
+   "number": 0,
+   "label": "none",
+   "seen": [],
+   "gaps": {
+    "single_swap CVA": 0.4995972665208551,
+    "single_swap DVA": 0.24479590160684603,
+    "bought_swaption CVA": 0.5045209327754647,
+    "bought_swaption DVA": 1.4565694804972682,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 0.34945394430967364,
+    "balanced DVA": 2.04837197842549,
+    "collateral CVA": 0.12976826974788244,
+    "one-way threshold CVA": 0.41816081339934247,
+    "one-way threshold DVA": 0.3630725749757875,
+    "wrong-way CVA": 0.08457866664382536,
+    "noise": -7.686450288504965
+   }
+  },
+  {
+   "number": 1,
+   "label": "the other party's survival forgotten in the CVA and the DVA",
+   "seen": [
+    "single_swap CVA",
+    "single_swap DVA",
+    "bought_swaption CVA",
+    "bought_swaption DVA",
+    "balanced CVA",
+    "balanced DVA",
+    "collateral CVA",
+    "one-way threshold CVA",
+    "one-way threshold DVA"
+   ],
+   "gaps": {
+    "single_swap CVA": -5.218792192964877,
+    "single_swap DVA": 8.743440678733068,
+    "bought_swaption CVA": -5.008458201809921,
+    "bought_swaption DVA": 13.121223050801332,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": -5.7509190262277485,
+    "balanced DVA": 16.181410056480928,
+    "collateral CVA": -4.101320415583435,
+    "one-way threshold CVA": -3.543178955593334,
+    "one-way threshold DVA": 8.884001898041685,
+    "wrong-way CVA": 0.08457866664382536,
+    "noise": -7.837659941249486
+   }
+  },
+  {
+   "number": 2,
+   "label": "the path's discount factor replaced by today's",
+   "seen": [
+    "single_swap CVA",
+    "single_swap DVA",
+    "bought_swaption CVA",
+    "bought_swaption DVA",
+    "option before expiry",
+    "balanced CVA",
+    "balanced DVA",
+    "one-way threshold CVA",
+    "one-way threshold DVA",
+    "wrong-way CVA"
+   ],
+   "gaps": {
+    "single_swap CVA": 11.10069562141098,
+    "single_swap DVA": 13.024115534201039,
+    "bought_swaption CVA": 12.558496113024567,
+    "bought_swaption DVA": 13.497620456696318,
+    "option before expiry": -10.985329916780206,
+    "balanced CVA": 12.146023610030747,
+    "balanced DVA": 14.695572837036105,
+    "collateral CVA": 0.41323666253258573,
+    "one-way threshold CVA": 7.601153507124625,
+    "one-way threshold DVA": 7.114540682016035,
+    "wrong-way CVA": 6.434385413703804,
+    "noise": -8.179911085891977
+   }
+  },
+  {
+   "number": 3,
+   "label": "convexity term forgotten in the bonds of a swap",
+   "seen": [
+    "single_swap CVA",
+    "single_swap DVA",
+    "bought_swaption CVA",
+    "bought_swaption DVA",
+    "balanced CVA",
+    "balanced DVA",
+    "one-way threshold CVA",
+    "one-way threshold DVA",
+    "wrong-way CVA"
+   ],
+   "gaps": {
+    "single_swap CVA": 5.191248130909678,
+    "single_swap DVA": 5.7559708320286145,
+    "bought_swaption CVA": 6.48582522640124,
+    "bought_swaption DVA": 3.4453441627622685,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 6.173291264018019,
+    "balanced DVA": 4.529411236836547,
+    "collateral CVA": -0.11384952491064416,
+    "one-way threshold CVA": 3.231578543641932,
+    "one-way threshold DVA": 3.162912004388722,
+    "wrong-way CVA": 2.4892147920799967,
+    "noise": -7.641250589907445
+   }
+  },
+  {
+   "number": 4,
+   "label": "drift of the simulation's measure forgotten",
+   "seen": [
+    "single_swap CVA",
+    "single_swap DVA",
+    "bought_swaption CVA",
+    "bought_swaption DVA",
+    "option before expiry",
+    "balanced CVA",
+    "balanced DVA",
+    "one-way threshold CVA",
+    "one-way threshold DVA",
+    "wrong-way CVA"
+   ],
+   "gaps": {
+    "single_swap CVA": -12.293420739281402,
+    "single_swap DVA": -10.945667276489417,
+    "bought_swaption CVA": -16.2468720765143,
+    "bought_swaption DVA": -4.415574856106694,
+    "option before expiry": 12.31768223232148,
+    "balanced CVA": -16.274374010852643,
+    "balanced DVA": -3.859270549741293,
+    "collateral CVA": -0.25308758681179166,
+    "one-way threshold CVA": -7.139444746066368,
+    "one-way threshold DVA": -5.349725494245184,
+    "wrong-way CVA": -6.806900322614452,
+    "noise": -7.829847073804985
+   }
+  },
+  {
+   "number": 5,
+   "label": "coupon in progress valued as if rates had followed today's curve",
+   "seen": [
+    "single_swap CVA",
+    "single_swap DVA",
+    "bought_swaption CVA",
+    "bought_swaption DVA",
+    "balanced CVA",
+    "balanced DVA",
+    "collateral CVA",
+    "one-way threshold DVA",
+    "wrong-way CVA"
+   ],
+   "gaps": {
+    "single_swap CVA": 17.39323171121982,
+    "single_swap DVA": -18.397608653100143,
+    "bought_swaption CVA": 15.21714416029185,
+    "bought_swaption DVA": -19.090203759683494,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 12.553973394911088,
+    "balanced DVA": -17.44486888324147,
+    "collateral CVA": 2.422795688552023,
+    "one-way threshold CVA": -0.2055054497267816,
+    "one-way threshold DVA": -9.040508820259134,
+    "wrong-way CVA": 25.80026281136807,
+    "noise": -7.633559890230501
+   }
+  },
+  {
+   "number": 6,
+   "label": "swaption worth nothing after its expiry",
+   "seen": [
+    "bought_swaption CVA",
+    "bought_swaption DVA",
+    "balanced CVA",
+    "balanced DVA"
+   ],
+   "gaps": {
+    "single_swap CVA": 0.4995972665208551,
+    "single_swap DVA": 0.24479590160684603,
+    "bought_swaption CVA": 86.46320367276545,
+    "bought_swaption DVA": -100.0,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 65.68495274732759,
+    "balanced DVA": -60.562437853068374,
+    "collateral CVA": 0.12976826974788244,
+    "one-way threshold CVA": 0.41816081339934247,
+    "one-way threshold DVA": 0.3630725749757875,
+    "wrong-way CVA": 0.08457866664382536,
+    "noise": -7.686450288504965
+   }
+  },
+  {
+   "number": 7,
+   "label": "the two thresholds of the collateral agreement exchanged",
+   "seen": [
+    "one-way threshold CVA",
+    "one-way threshold DVA"
+   ],
+   "gaps": {
+    "single_swap CVA": 0.4995972665208551,
+    "single_swap DVA": 0.24479590160684603,
+    "bought_swaption CVA": 0.5045209327754647,
+    "bought_swaption DVA": 1.4565694804972682,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 0.34945394430967364,
+    "balanced DVA": 2.04837197842549,
+    "collateral CVA": 0.12976826974788244,
+    "one-way threshold CVA": -682.6396499045145,
+    "one-way threshold DVA": -85.10547618888003,
+    "wrong-way CVA": 0.08457866664382536,
+    "noise": -7.686450288504965
+   }
+  },
+  {
+   "number": 8,
+   "label": "wrong-way risk: hazard level solved without each path's past survival",
+   "seen": [
+    "wrong-way CVA"
+   ],
+   "gaps": {
+    "single_swap CVA": 0.4995972665208551,
+    "single_swap DVA": 0.24479590160684603,
+    "bought_swaption CVA": 0.5045209327754647,
+    "bought_swaption DVA": 1.4565694804972682,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 0.34945394430967364,
+    "balanced DVA": 2.04837197842549,
+    "collateral CVA": 0.12976826974788244,
+    "one-way threshold CVA": 0.41816081339934247,
+    "one-way threshold DVA": 0.3630725749757875,
+    "wrong-way CVA": 17.178211315624917,
+    "noise": -7.686450288504965
+   }
+  },
+  {
+   "number": 9,
+   "label": "swaption revalued with the time left as of today",
+   "seen": [
+    "option before expiry"
+   ],
+   "gaps": {
+    "single_swap CVA": 0.4995972665208551,
+    "single_swap DVA": 0.24479590160684603,
+    "bought_swaption CVA": -1.410933183230693,
+    "bought_swaption DVA": 1.4565694804972682,
+    "option before expiry": 26.51198608489611,
+    "balanced CVA": -1.724354106354435,
+    "balanced DVA": 1.3248395720631017,
+    "collateral CVA": 0.12976826974788244,
+    "one-way threshold CVA": 0.41816081339934247,
+    "one-way threshold DVA": 0.3630725749757875,
+    "wrong-way CVA": 0.08457866664382536,
+    "noise": -7.686450288504965
+   }
+  },
+  {
+   "number": 10,
+   "label": "standard error computed as if dates were independent",
+   "seen": [
+    "noise"
+   ],
+   "gaps": {
+    "single_swap CVA": 0.4995972665208551,
+    "single_swap DVA": 0.24479590160684603,
+    "bought_swaption CVA": 0.5045209327754647,
+    "bought_swaption DVA": 1.4565694804972682,
+    "option before expiry": 0.14523104359134287,
+    "balanced CVA": 0.34945394430967364,
+    "balanced DVA": 2.04837197842549,
+    "collateral CVA": 0.12976826974788244,
+    "one-way threshold CVA": 0.41816081339934247,
+    "one-way threshold DVA": 0.3630725749757875,
+    "wrong-way CVA": 0.08457866664382536,
+    "noise": -79.20265944813583
+   }
+  }
+ ],
+ "checks": [
+  "single_swap CVA",
+  "single_swap DVA",
+  "bought_swaption CVA",
+  "bought_swaption DVA",
+  "option before expiry",
+  "balanced CVA",
+  "balanced DVA",
+  "collateral CVA",
+  "one-way threshold CVA",
+  "one-way threshold DVA",
+  "wrong-way CVA",
+  "noise"
+ ],
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 0
+ }
+}

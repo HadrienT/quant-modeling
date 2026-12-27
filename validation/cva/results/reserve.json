@@ -1,0 +1,46 @@
+{
+ "sets": {
+  "single_swap": {
+   "cva": -28203.469515333618,
+   "dependence_percent": 20.17644210865317,
+   "reserve": 5690.456699392932
+  },
+  "bought_swaption": {
+   "cva": -26744.000133690985,
+   "dependence_percent": 18.72242691764756,
+   "reserve": 5007.125879885861
+  },
+  "sold_swaption": {
+   "cva": -6908.447707916282,
+   "dependence_percent": 23.750804908164213,
+   "reserve": 1640.8119372897384
+  },
+  "directional": {
+   "cva": -123662.48594050153,
+   "dependence_percent": 18.970386549849238,
+   "reserve": 23459.25160006611
+  },
+  "balanced": {
+   "cva": -18999.414782005264,
+   "dependence_percent": 17.24900420675084,
+   "reserve": 3277.2098550061287
+  },
+  "collateralised": {
+   "cva": -3136.631019510779,
+   "dependence_percent": 0.9171999173209988,
+   "reserve": 28.769177117617666
+  }
+ },
+ "rate_models": {
+  "count": 8,
+  "dropped": 3,
+  "largest": 0.17562216725934832,
+  "smallest": -5.113138130785155,
+  "cost": 49.531544405159366,
+  "benefit": 1442.0823539928897
+ },
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 0
+ }
+}
