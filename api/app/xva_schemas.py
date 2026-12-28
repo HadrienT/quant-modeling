@@ -1040,8 +1040,8 @@ class XvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: None,
         description="Also differentiate the KVA, on this capital. Neither with a "
         "stressed calibration nor with an exposure at default path by path; "
-        "sa_ccr takes neither a Bermudan nor an option beside a second factor. "
-        "None: no KVA",
+        "sa_ccr takes neither a Bermudan nor an option beside a second factor: "
+        "`auto` then leaves the KVA out and says so. None: no KVA",
     )
     wrong_way_risk: float = Field(
         default_factory=lambda: 0.0,

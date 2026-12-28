@@ -27,6 +27,21 @@ const FLOWS: { value: XvaView["flows"]; label: string; title: string }[] = [
 	},
 ];
 
+const MARGIN: { value: XvaView["margin"]; label: string; title: string }[] = [
+	{
+		value: "auto",
+		label: "Automatic",
+		title:
+			"ISDA SIMM on every path where the trades allow it, the regression otherwise. The sensitivities do not cover SIMM.",
+	},
+	{
+		value: "regression",
+		label: "Regression",
+		title:
+			"The 99 % quantile of the move of the value over ten days, fitted on the simulated paths. Its sensitivities are computed.",
+	},
+];
+
 /**
  * The terms of the collateral agreement (WP 23, P3 and B8): the threshold
  * (the same on both sides), the minimum transfer amount, the margin period of
@@ -86,6 +101,16 @@ export function CsaTerms({
 						onChange={(flows) => onChange({ flows })}
 					/>,
 				)}
+				{view.csa === "im" &&
+					row(
+						"Margin model",
+						<Segmented
+							label="Initial margin model"
+							options={MARGIN}
+							value={view.margin}
+							onChange={(margin) => onChange({ margin })}
+						/>,
+					)}
 			</div>
 			{view.flows !== "withheld" && (
 				<p className="text-2xs text-warning">

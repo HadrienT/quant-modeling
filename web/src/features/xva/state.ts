@@ -12,6 +12,9 @@ export type XvaView = {
 	own: XvaRating;
 	/** No collateral, variation margin, or variation and initial margin. */
 	csa: "none" | "vm" | "im";
+	/** The initial margin: the model the server chooses, or the regression by
+	 * name, whose sensitivities are computed (SIMM's are not). */
+	margin: "auto" | "regression";
 	/** The agreement's terms: the same threshold on both sides, the minimum
 	 * transfer amount (currency units), the margin period of risk (business
 	 * days), and what happens to the trades' flows during it. */
@@ -33,6 +36,7 @@ export const DEFAULT_VIEW: XvaView = {
 	counterparty: "BBB",
 	own: "A",
 	csa: "none",
+	margin: "auto",
 	threshold: 0,
 	mta: 0,
 	mpor: 10,
@@ -83,7 +87,7 @@ function csa(v: XvaView): XvaRequest["csa"] {
 		margin_period_of_risk_days: v.mpor,
 		cashflows: v.flows,
 		initial_margin: v.csa === "im",
-		initial_margin_model: "auto",
+		initial_margin_model: v.margin,
 		collateral_rate_spread: 0,
 	};
 }
@@ -117,6 +121,8 @@ export function sensitivitiesRequest(v: XvaView): XvaSensitivitiesRequest {
 		borrowing_spread: v.funding * 1e-4,
 		lending_spread: v.funding * 1e-4,
 		sector: "financial",
+		// The capital of the page's valuation: the server's defaults.
+		capital: {} as XvaSensitivitiesRequest["capital"],
 		paths: Math.min(v.paths, 20000),
 		seed: SEED,
 	};

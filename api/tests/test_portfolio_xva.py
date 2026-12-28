@@ -1249,6 +1249,14 @@ def test_the_margin_of_the_sensitivities_is_chosen_on_the_whole_netting_set():
     assert any("Left out of these" in w for w in r.json()["warnings"])
 
 
+def test_a_portfolio_has_the_sensitivities_of_the_kva_it_shows():
+    pf = _pf(_swap(0.047))
+    shown = ledger(pf, cost_of_capital=0.08)["adjustments"]["kva"]
+    body = risks(pf, cost_of_capital=0.08).json()
+    assert body["adjustments"]["kva"]["value"] == pytest.approx(shown, rel=0.02)
+    assert risks(pf).json()["adjustments"]["kva"] is None
+
+
 def test_an_american_option_has_its_sensitivities():
     """X8-A1 of WP 23 §20: before, it was left out of them."""
     put = _option(100.0, product="american_vanilla", call=False, years=2)

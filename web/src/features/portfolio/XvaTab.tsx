@@ -57,6 +57,8 @@ export function XvaTab({ pf }: { pf: Portfolio }) {
 				own_rating: request.own_rating,
 				borrowing_spread: request.borrowing_spread,
 				lending_spread: request.lending_spread,
+				// The return on capital of the valuation, the server's default.
+				cost_of_capital: 0.1,
 			} as PortfolioXvaSensitivitiesRequest),
 		risksOf === request && request != null,
 	);

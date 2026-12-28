@@ -1167,12 +1167,22 @@ def _margin_differentiated(
 
 
 def _capital_differentiated(
-    req: XvaSensitivitiesRequest, whole: List[_Spec], specs: List[_Spec]
+    req: XvaSensitivitiesRequest,
+    whole: List[_Spec],
+    specs: List[_Spec],
+    warnings: List[str],
 ) -> Optional[str]:
     """How the exposure at default of the KVA is measured, or None when no
-    capital is asked for; refuses what the library does not differentiate. The
-    method is the valuation's, chosen on the `whole` netting set; `specs` are
-    the trades differentiated."""
+    capital is asked for. The method is the valuation's, chosen on the `whole`
+    netting set; `specs` are the trades differentiated. Where the library does
+    not differentiate it, a method asked for by name is refused, and `auto`
+    leaves the KVA out and says so in `warnings`."""
+
+    def not_covered(why: str, instead: str) -> None:
+        if req.capital.method != "auto":
+            raise XvaInputError(f"{why} {instead}")
+        warnings.append(f"The KVA is left out of these sensitivities. {why}")
+
     if req.capital is None:
         return None
     method, _ = _capital_method(req, whole)
@@ -1182,22 +1192,25 @@ def _capital_differentiated(
             "calibration nor with an exposure at default path by path."
         )
     if method == "internal_model" and _scenario_everywhere(req):
-        raise XvaInputError(
+        not_covered(
             "The KVA of the internal models method is not differentiated with every "
-            "adjustment under wrong-way risk: leave wrong_way_everywhere out, or use "
-            "sa_ccr if the netting set holds no script."
+            "adjustment under wrong-way risk.",
+            "Leave wrong_way_everywhere out, or use sa_ccr if the netting set holds "
+            "no script.",
         )
+        return None
     beside = _has_asset(specs) or _two_currencies(specs)
     options = {"bermudan"} | (
         {"swaption", "equity_option", "american_option"} if beside else set()
     )
     if method == "sa_ccr" and any(s.kind in options for s in specs):
-        raise XvaInputError(
+        not_covered(
             "The standardised approach (SA-CCR) moves with the price under each "
             "option, which is differentiated for European swaptions in a netting set "
-            "in dollars alone. For the KVA of this one, ask for the method "
-            "`internal_model`."
+            "in dollars alone.",
+            "For the KVA of this one, ask for the method `internal_model`.",
         )
+        return None
     return method
 
 
@@ -1300,7 +1313,7 @@ def compute_sensitivities(
             "euro_two_curves out. They are then those of the adjustments without it."
         )
     margin = _margin_differentiated(req, whole)
-    method = _capital_differentiated(req, whole, specs)
+    method = _capital_differentiated(req, whole, specs, warnings)
     if req.own_wrong_way_risk != 0.0 and not req.wrong_way_everywhere:
         raise XvaInputError(_OWN_ALONE)
     counterparty, own = _parties(req, rates, warnings, today)

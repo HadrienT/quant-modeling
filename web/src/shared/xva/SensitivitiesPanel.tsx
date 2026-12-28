@@ -3,16 +3,18 @@ import type { ApiError, XvaQuoteRisk, XvaSensitivities } from "@/shared/api";
 import { Button, Methodology, Segmented, WarningList } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { Figure } from "./Explained";
-import { signed, tenorLabel } from "./format";
+import { type RiskKey, riskOf, signed, tenorLabel } from "./format";
 import { SaCvaTable } from "./SaCvaTable";
 import { SecondFactorTable } from "./SecondFactorTable";
-import { type RiskKey, SensitivityBars } from "./SensitivityBars";
+import { SensitivityBars } from "./SensitivityBars";
 
 const ADJUSTMENTS: { value: RiskKey; label: string }[] = [
 	{ value: "cva", label: "CVA" },
 	{ value: "dva", label: "DVA" },
 	{ value: "fca", label: "FCA" },
 	{ value: "fba", label: "FBA" },
+	{ value: "mva", label: "MVA" },
+	{ value: "kva", label: "KVA" },
 ];
 
 /** The dollar rate model's own inputs: "domestic" beside a second factor. */
@@ -45,7 +47,7 @@ export function SensitivitiesPanel({
 	/** of the methodology panel: unique on the page */
 	id?: string;
 }) {
-	const [adjustment, setAdjustment] = useState<RiskKey>("cva");
+	const [chosen, setAdjustment] = useState<RiskKey>("cva");
 	const data = query.data;
 
 	if (!asked)
@@ -62,6 +64,12 @@ export function SensitivitiesPanel({
 	if (query.error)
 		return <ErrorState error={query.error} onRetry={() => query.refetch()} />;
 	if (!data) return <ChartSkeleton />;
+	// The MVA with an initial margin, the KVA where it is covered.
+	const offered = ADJUSTMENTS.filter((a) => data.adjustments[a.value] != null);
+	const shown = offered.find((a) => a.value === chosen) ?? offered[0]!;
+	const adjustment = shown.value;
+	const total = data.adjustments[adjustment]!;
+	const others = data.others.filter((r) => riskOf(r, adjustment).value !== 0);
 	const euroRates = data.foreign_swap_rates ?? [];
 	const euroVols = data.foreign_swaption_vols ?? [];
 	const twoCurrencies = euroRates.length > 0;
@@ -71,9 +79,9 @@ export function SensitivitiesPanel({
 			<WarningList warnings={data.warnings} />
 			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 				<Figure
-					label="CVA"
-					value={signed(data.adjustments.cva.value)}
-					note={`± ${Math.round(data.adjustments.cva.error)}`}
+					label={shown.label}
+					value={signed(total.value)}
+					note={`± ${Math.round(total.error)}`}
 				/>
 				<Figure
 					label="Cost of every sensitivity"
@@ -95,7 +103,7 @@ export function SensitivitiesPanel({
 				<span>Sensitivity of</span>
 				<Segmented
 					label="Adjustment"
-					options={ADJUSTMENTS}
+					options={offered}
 					value={adjustment}
 					onChange={setAdjustment}
 				/>
@@ -156,6 +164,11 @@ export function SensitivitiesPanel({
 			</div>
 			<SecondFactorTable
 				risks={data.second_factor ?? []}
+				adjustment={adjustment}
+			/>
+			<SecondFactorTable
+				title="Losses given default, spreads and capital"
+				risks={others}
 				adjustment={adjustment}
 			/>
 			<SaCvaTable sa={data.sa_cva} />

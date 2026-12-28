@@ -134,6 +134,7 @@ const xvaRoute = createRoute({
 		cpty: XVA_RATING.optional(),
 		own: XVA_RATING.optional(),
 		csa: z.enum(["none", "vm", "im"]).optional(),
+		margin: z.enum(["auto", "regression"]).optional(),
 		wwr: z.number().min(-30).max(30).optional(),
 		funding: z.number().min(0).max(1000).optional(),
 		paths: z.number().int().min(1000).max(50000).optional(),
