@@ -7,8 +7,10 @@
 #include "quantModeling/engines/xva/regression_future_value.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/instruments/base.hpp"
+#include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/models/rates/cross_currency_hull_white.hpp"
 #include "quantModeling/models/rates/multi_asset_hull_white.hpp"
+#include "quantModeling/models/rates/smile_map.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/bucketed_regression.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -43,6 +45,9 @@ namespace quantModeling
                 Time expiry;
                 bool call;
                 Real notional; ///< in units of the foreign currency (or of the asset)
+                /// The share it is written on, as a function of the simulated
+                /// one; nullptr when it is the simulated one.
+                std::shared_ptr<const SmileMap> smile = nullptr;
             };
             /// An option on the spot that can be exercised early, fitted: the
             /// European of `terms` and what the regressions add to it
@@ -125,6 +130,9 @@ namespace quantModeling
 
         /// Dates the grid has to contain: fixings, payments, exercise.
         virtual std::vector<Time> event_times() const = 0;
+        /// Dates between two events where the exposure bends more than the
+        /// grid's own dates show (exposure_grid()).
+        virtual std::vector<Time> shape_times() const { return {}; }
         /// Last date at which the trade can still pay.
         virtual Time maturity() const = 0;
         /// Value today, in domestic currency, in closed form.
@@ -177,8 +185,12 @@ namespace quantModeling
                 out[i] = underlying_price(i, path);
         }
 
-        /// Whether that price is the path's spot, and moves with it.
+        /// Whether that price is the path's spot, or the share a smile makes
+        /// of it (follows_smile()), and moves with it.
         virtual bool underlying_is_the_spot() const { return false; }
+        /// Whether it is written on a function of the spot that gives it the
+        /// market's smile (make_smile_option).
+        virtual bool follows_smile() const { return false; }
 
         // ── Valuation by regression (lot X4) ────────────────────────────
 
@@ -231,11 +243,45 @@ namespace quantModeling
      * An American or Bermudan `VanillaOption` is the same with an early
      * exercise, valued by regression (make_early_exercise_option).
      *
+     * A `CrossCurrencyBasisSwap` pays a floating rate in each currency
+     * (make_cross_currency_basis_swap).
+     *
      * @throws UnsupportedInstrument for anything else.
      */
     std::unique_ptr<CrossCurrencyFutureValue>
     make_cross_currency_future_value(const Instrument &instrument,
                                      const CrossCurrencyHullWhiteModel &model);
+
+    /**
+     * @brief A float-for-float cross-currency swap (#154 M4), in closed form
+     *        given the path.
+     *
+     * A leg whose notional is constant is the floating leg of a swap of its
+     * own currency and its notional at maturity: the one-currency engine's
+     * future values, the foreign one converted at the spot.
+     *
+     * With a resetting notional the domestic leg is a chain of loans, each of
+     * N_f S(s) from s to e. One not begun yet is worth at t, per unit of N_f,
+     *
+     *   S(t) P_f(t, s) [ β − 1 + m τ (P_d(t, e) / P_d(t, s)) exp(C(t)) ],
+     *
+     * β the deterministic basis between the curve its index projects on and
+     * the one it is discounted on (1 when they are the same), m the spread
+     * and C the convexity of a spot paid late (CrossCurrencyHullWhiteModel::
+     * late_payment_convexity). On one curve and without a spread the loans to
+     * come are therefore worth nothing: only the running one is left, and
+     * the leg is worth about its notional at every date.
+     *
+     * @throws InvalidInput on terms that are not a swap, or a running first
+     *         period without its fixings.
+     */
+    std::unique_ptr<CrossCurrencyFutureValue>
+    make_cross_currency_basis_swap(const CrossCurrencyBasisSwap &swap,
+                                   const CrossCurrencyHullWhiteModel &model);
+
+    /// The spread on the foreign leg at which the swap is worth nothing
+    /// today, the rest of its terms being as given: its par basis.
+    Real par_cross_currency_basis(CrossCurrencyBasisSwap swap, const CrossCurrencyHullWhiteModel &model);
 
     /**
      * @brief An option on the spot (an asset's price, or the exchange rate)
@@ -276,11 +322,47 @@ namespace quantModeling
      * (value_today_error()); an American worth more exercised at once is
      * worth its payoff.
      *
+     * @param smile the share it is written on (make_smile_option), or none.
      * @throws InvalidInput on terms that are not an option.
      */
     std::unique_ptr<CrossCurrencyFutureValue>
     make_early_exercise_option(const VanillaOption &option, const CrossCurrencyHullWhiteModel &model,
-                               const AmcSettings &settings = {});
+                               const AmcSettings &settings = {}, std::shared_ptr<const SmileMap> smile = nullptr);
+
+    /**
+     * @brief An option on the spot valued on the smile, whatever the volatility
+     *        the spot is simulated with: a `VanillaOption`, European
+     *        or exercised early, or a cash-or-nothing `DigitalOption`, written
+     *        on the share `smile` makes of the simulated one (SmileMap).
+     *
+     * A European is worth its own implied volatility, a strip of closed forms on
+     * every path. An option exercised
+     * early pays, at a date t, on the share seen from its last date,
+     * SmileMap::expected_forward() P_d(t, T) / P_f(t, T): its premium is
+     * regressed as in make_early_exercise_option(). It is worth the American of
+     * that share, which has the whole smile, not that of a share with the one
+     * volatility of its strike. A digital is struck where
+     * the share crosses its strike, so its value has the slope of the smile.
+     * Their underlying price (CRE52.40) is that share.
+     *
+     * The options of one expiry must share one map, or a spread of them could
+     * leave the bounds of its payoff. A trade on the simulated spot itself (a
+     * forward, a script) is on another share than they are: it does not offset
+     * them exactly.
+     *
+     * A jump at default is refused by the engine: the map is that of a share
+     * without a jump.
+     *
+     * @throws InvalidInput unless `smile` is given, with the expiry of the option.
+     * @throws UnsupportedInstrument for anything else than an option.
+     */
+    std::unique_ptr<CrossCurrencyFutureValue>
+    make_smile_option(const Instrument &instrument, const CrossCurrencyHullWhiteModel &model,
+                      std::shared_ptr<const SmileMap> smile, const AmcSettings &settings = {});
+
+    /// The map of the smile `quotes` at `expiry` for the options of `model`.
+    std::shared_ptr<const SmileMap> make_smile_map(const std::vector<SmileQuote> &quotes, Time expiry,
+                                                   const CrossCurrencyHullWhiteModel &model);
 
     /// A trade of one currency, valued on that currency's rate by the
     /// one-currency engine's own future value. A foreign one is converted at
@@ -410,7 +492,10 @@ namespace quantModeling
          * width per grid date up to the expiry of each such option, after
          * those), whose regressions are differentiated (xva_risks.hpp).
          *
-         * @throws InvalidInput when simulate() would throw.
+         * @throws InvalidInput when simulate() would throw, when a currency
+         *         has a projection curve of its own (its basis would have to
+         *         be differentiated too), or on a trade without a
+         *         description, such as a swap whose notional is reset.
          */
         XvaRisks xva_risks(ExposureSimulationSettings settings, const XvaRiskInputs &inputs,
                            ThreadPool *pool = nullptr);

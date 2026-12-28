@@ -45,6 +45,9 @@ namespace quantModeling::scripting
 
         bool empty() const { return parts_.empty(); }
         const std::vector<Interval> &parts() const { return parts_; }
+        /// The interval from the smallest element to the largest: every
+        /// element, and what lies between them.
+        Domain hull() const;
 
         bool is_discrete() const; ///< non-empty, every part a singleton
         bool contains(double v) const;
@@ -68,7 +71,7 @@ namespace quantModeling::scripting
         friend Domain domain_sqrt(const Domain &a);
 
       private:
-        void add_interval(Interval iv); ///< insert then re-normalise
+        void add_interval(Interval iv); ///< append; the caller normalises once, after the last
         void normalise();               ///< sort by lo, merge touching/overlapping
 
         std::vector<Interval> parts_;

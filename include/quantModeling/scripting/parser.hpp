@@ -34,6 +34,20 @@ namespace quantModeling::scripting
     class Parser
     {
       public:
+        // What a script may hold (issue #967). Every pass over the tree is
+        // recursive, down to its destructor, so an unbounded depth overflows
+        // the call stack, which ends the process, not the request; and one
+        // line, `schedule(..., 9999-12-31, 1D, ...)`, repeats a block two
+        // million times. The bounds are far above any product: the
+        // library's longest script has 2,700 characters.
+        static constexpr std::size_t kMaxSourceLength = 100'000;
+        static constexpr std::size_t kMaxNesting = 200;
+        /// `a + b + c + ...` is a tree as deep as it has operators.
+        static constexpr std::size_t kMaxOperators = 2'000;
+        /// Nodes over all the dates. Thirty years of daily observations
+        /// leave 120 per date.
+        static constexpr std::size_t kMaxNodes = 1'000'000;
+
         Parser(std::vector<Token> tokens, std::string_view source);
 
         std::vector<Event> parse();
@@ -75,9 +89,28 @@ namespace quantModeling::scripting
         ExprTree parse_atom();
         ExprTree parse_call(TokenKind function);
 
+        /// One more level of parentheses, calls, `^`, `not` or `if` for as
+        /// long as it lives.
+        class Nested
+        {
+          public:
+            explicit Nested(Parser &parser);
+            ~Nested() { --parser_.nesting_; }
+            Nested(const Nested &) = delete;
+            Nested &operator=(const Nested &) = delete;
+
+          private:
+            Parser &parser_;
+        };
+        /// One more binary operator in the statement being read.
+        void count_operator(const Token &at);
+
         std::vector<Token> toks_;
         std::string source_;
         std::size_t i_ = 0;
+        std::size_t nesting_ = 0;
+        std::size_t operators_ = 0; ///< of the current statement
+        std::size_t nodes_ = 0;     ///< of the events parsed so far
     };
 
     /// Convenience: lex then parse `source` in one call.

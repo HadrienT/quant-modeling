@@ -829,10 +829,7 @@ namespace quantModeling
         if (!(inputs.exercise_smoothing >= 0.0))
             throw InvalidInput("xVA risks: the exercise smoothing must be >= 0");
         const DiscountCurve &curve = model_.discount();
-        const DiscountCurve &projection = model_.projection();
-        if (curve.pillar_times() != projection.pillar_times() ||
-            curve.pillar_discount_factors() != projection.pillar_discount_factors() ||
-            curve.discount(1.0) != projection.discount(1.0))
+        if (!model_.single_curve())
             throw InvalidInput("xVA risks: the sensitivities are computed under one curve; this "
                                "model has a projection curve of its own");
         if (inputs.csa)

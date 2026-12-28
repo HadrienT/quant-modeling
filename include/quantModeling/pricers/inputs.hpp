@@ -7,7 +7,7 @@
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/models/equity/heston.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/models/equity/sabr_pde_2d.hpp"
+#include "quantModeling/engines/pde/sabr_pde_2d.hpp"
 #include "quantModeling/pricers/context.hpp"
 #include <string>
 #include <vector>

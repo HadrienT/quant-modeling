@@ -904,6 +904,25 @@ namespace quantModeling
         }
     }
 
+    // #154 C2: the level of rates is a reading of the state on the CPU, from
+    // the draws the card has: the same bits, with or without an option.
+    TEST_F(GpuExposureTest, TheLevelOfRatesComesWithTheDevicesCube)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        engine.add(book::swap(m, 0.0, 10.0, true));
+        ExposureSimulationSettings s = settings(2048 + 333, ComputeDevice::Cpu);
+        s.rate_level_tenor = 5.0;
+        const ExposurePaths cpu = engine.simulate(s);
+        s.device = ComputeDevice::Gpu;
+        const ExposurePaths card = engine.simulate(s);
+        ASSERT_EQ(card.device, "gpu");
+        ASSERT_EQ(cpu.rate_level.size(), cpu.paths * cpu.dates());
+        EXPECT_EQ(card.rate_level, cpu.rate_level);
+        EXPECT_EQ(card.rate_level_tenor, 5.0);
+    }
+
     // #281 step 4, lots S7 and G5: ISDA SIMM of the netting set on every path
     // at every date, from the sensitivities the kernel reads off the program.
     // Held to the CPU's, which takes them from FutureValue::sensitivities():

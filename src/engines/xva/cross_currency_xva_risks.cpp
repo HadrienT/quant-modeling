@@ -247,6 +247,9 @@ namespace quantModeling
                 Real notional;
                 std::size_t expiry_index;
                 std::size_t asset;
+                /// The share it is written on (SmileMap); nullptr when it is
+                /// the simulated one.
+                std::shared_ptr<const SmileMap> smile = nullptr;
             };
             std::vector<Option> options;
 
@@ -493,6 +496,36 @@ namespace quantModeling
             return value_of(price) < 0.0 ? T(0.0) : price;
         }
 
+        /// What an option on a SmileMap reads beside the path: F(0, T) and the
+        /// scale of the map. Neither is read without one.
+        template <class T>
+        struct SmileInputs
+        {
+            T forward_today{}, scale{};
+        };
+
+        /// A function of the smile as one of T: its value, and its derivatives
+        /// times what each input adds to its value.
+        template <class T>
+        T on_the_smile(const SmileMap::Value &v, const T &forward, const T &deviation, const SmileInputs<T> &in)
+        {
+            return T(v.value + v.forward * (forward - value_of(forward)) +
+                     v.deviation * (deviation - value_of(deviation)) +
+                     v.forward_today * (in.forward_today - value_of(in.forward_today)) +
+                     v.scale * (in.scale - value_of(in.scale)));
+        }
+
+        /// The option's undiscounted price given the simulated forward.
+        template <class T>
+        T undiscounted(const Fixed::Option &o, const SmileInputs<T> &in, const T &forward, const T &deviation)
+        {
+            if (!o.smile)
+                return black(forward, o.strike, deviation, o.call);
+            return on_the_smile(o.smile->option(value_of(forward), value_of(deviation), value_of(in.forward_today),
+                                                value_of(in.scale), o.strike, o.call),
+                                forward, deviation, in);
+        }
+
         /// amount × exp(-G x): a cash flow seen from a date, given the state.
         template <class T>
         struct Bond
@@ -662,6 +695,7 @@ namespace quantModeling
             };
             std::vector<OptionDate> option_dates;
             std::vector<std::size_t> option_offset;
+            std::vector<SmileInputs<T>> smiles; ///< one per option
             /// Per Fixed::early: its regressions' coefficients.
             std::vector<std::vector<T>> fitted;
 
@@ -694,16 +728,49 @@ namespace quantModeling
                     T(sqrt(own.forward_variance(t, expiry)))};
         }
 
+        /// `m` holds the domestic curve, `own` the asset's, `spot` its price today.
+        template <class T>
+        SmileInputs<T> smile_inputs(Model<T> &m, Model<T> &own, const T &spot, const Fixed::Option &o)
+        {
+            using std::exp;
+            using std::sqrt;
+            if (!o.smile)
+                return {};
+            const T deviation = sqrt(own.forward_variance(0.0, o.expiry));
+            const SmileMap::Scale scale = o.smile->scale(value_of(deviation));
+            return {T(spot * exp(own.foreign.log_discount(o.expiry) - m.domestic.log_discount(o.expiry))),
+                    T(scale.value + scale.slope * (deviation - value_of(deviation)))};
+        }
+
+        /// The spot an option is written on, at a date before its expiry (or
+        /// at it, without `date`), when the simulated one is `spot`.
+        template <class T>
+        T payoff_spot(const typename Setup<T>::OptionDate *date, const Fixed::Option &o, const SmileInputs<T> &in,
+                      const T &x_d, const T &x_f, const T &spot)
+        {
+            using std::exp;
+            if (!o.smile)
+                return spot;
+            const T carry = date == nullptr ? T(1.0)
+                                            : T(date->foreign.amount * exp(-date->foreign.G * x_f) /
+                                                (date->domestic.amount * exp(-date->domestic.G * x_d)));
+            const T deviation = date == nullptr ? T(0.0) : date->deviation, forward = spot * carry;
+            return T(on_the_smile(o.smile->expected_forward(value_of(forward), value_of(deviation),
+                                                            value_of(in.forward_today), value_of(in.scale)),
+                                  forward, deviation, in) /
+                     carry);
+        }
+
         /// The European at that date, for one unit.
         template <class T>
-        T european(const typename Setup<T>::OptionDate &date, const Fixed::Option &o, const T &x_d, const T &x_f,
-                   const T &spot)
+        T european(const typename Setup<T>::OptionDate &date, const Fixed::Option &o, const SmileInputs<T> &in,
+                   const T &x_d, const T &x_f, const T &spot)
         {
             using std::exp;
             const T domestic = date.domestic.amount * exp(-date.domestic.G * x_d);
             const T foreign = date.foreign.amount * exp(-date.foreign.G * x_f);
             const T forward = spot * foreign / domestic;
-            return T(domestic * black(forward, o.strike, date.deviation, o.call));
+            return T(domestic * undiscounted(o, in, forward, date.deviation));
         }
 
         template <class T>
@@ -768,6 +835,7 @@ namespace quantModeling
             {
                 Model<T> &own = *models[o.asset];
                 s.option_offset.push_back(s.option_dates.size());
+                s.smiles.push_back(smile_inputs(m, own, p.assets[o.asset].spot, o));
                 for (std::size_t i = 0; i < o.expiry_index; ++i)
                     s.option_dates.push_back(option_date(m, own, f.times[i], o.expiry));
             }
@@ -809,7 +877,7 @@ namespace quantModeling
                     const T bond_d = exp(m.domestic.log_discount(o.expiry));
                     const T forward = p.assets[o.asset].spot * exp(own.foreign.log_discount(o.expiry)) / bond_d;
                     value += o.notional * bond_d *
-                             black(forward, o.strike, T(sqrt(own.forward_variance(0.0, o.expiry))), o.call);
+                             undiscounted(o, s.smiles[k], forward, T(sqrt(own.forward_variance(0.0, o.expiry))));
                 }
                 value += program_value_today(f.program_d, s.program_d, side_d);
                 foreign += program_value_today(f.program_f, s.program_f, side_f);
@@ -927,17 +995,20 @@ namespace quantModeling
          */
         template <class T>
         void add_early(const Fixed::Option &o, const Fixed::Early &e, const std::vector<T> &fitted,
-                       const typename Setup<T>::OptionDate *dates, const T *x_f, const T *spot, bool flows,
-                       Workspace<T> &ws)
+                       const typename Setup<T>::OptionDate *dates, const SmileInputs<T> &in, const T *x_f,
+                       const T *spot, bool flows, Workspace<T> &ws)
         {
             using std::log;
             const auto intrinsic = [&](std::size_t i)
-            { return o.call ? T(spot[i] - o.strike) : T(o.strike - spot[i]); };
+            {
+                const T s = payoff_spot<T>(i < o.expiry_index ? dates + i : nullptr, o, in, ws.x_d[i], x_f[i], spot[i]);
+                return o.call ? T(s - o.strike) : T(o.strike - s);
+            };
             T alive(1.0); // the part of the option still held
             std::array<T, kStates> z;
             for (std::size_t i = 0; i < o.expiry_index; ++i)
             {
-                T waiting = european<T>(dates[i], o, ws.x_d[i], x_f[i], spot[i]);
+                T waiting = european<T>(dates[i], o, in, ws.x_d[i], x_f[i], spot[i]);
                 if (e.fit.fitted(i))
                 {
                     early_regressors<T>(log(spot[i]), o.strike, ws.x_d[i], x_f[i], z);
@@ -975,6 +1046,7 @@ namespace quantModeling
             std::vector<typename Model<T>::Transition> steps;
             std::vector<T> log_spot_scale, weight_scale, G_d, G_f;
             std::vector<typename Setup<T>::OptionDate> dates;
+            SmileInputs<T> smile;
         };
 
         /// `o`: an option on asset k, whose pilot it is.
@@ -986,6 +1058,7 @@ namespace quantModeling
             Model<T> m(f, p, o.asset);
             const Time horizon = f.times.back();
             PilotSetup<T> s;
+            s.smile = smile_inputs(m, m, p.assets[o.asset].spot, o);
             Time previous = 0.0;
             for (std::size_t i = 0; i < o.expiry_index; ++i)
             {
@@ -1069,10 +1142,11 @@ namespace quantModeling
                     if (!e.exercisable[i] || (!decide && (memo[i] & kExercised) == 0))
                         continue;
                     const T spot = exp(ws.log_spot[i]);
-                    const T payoff = o.call ? T(spot - o.strike) : T(o.strike - spot);
+                    const T own = payoff_spot<T>(&s.dates[i], o, s.smile, ws.x_d[i], ws.x_f[i], spot);
+                    const T payoff = o.call ? T(own - o.strike) : T(o.strike - own);
                     if (decide && !(value_of(payoff) > 0.0))
                         continue;
-                    const T waiting = european<T>(s.dates[i], o, ws.x_d[i], ws.x_f[i], spot);
+                    const T waiting = european<T>(s.dates[i], o, s.smile, ws.x_d[i], ws.x_f[i], spot);
                     if (decide)
                     {
                         std::array<Real, kStates> levels;
@@ -1169,7 +1243,7 @@ namespace quantModeling
                 if (f.early_of[k] >= 0)
                 {
                     const std::size_t e = static_cast<std::size_t>(f.early_of[k]);
-                    add_early(o, f.early[e], s.fitted[e], dates, x_f, spot, flows, ws);
+                    add_early(o, f.early[e], s.fitted[e], dates, s.smiles[k], x_f, spot, flows, ws);
                     continue;
                 }
                 for (std::size_t i = 0; i < o.expiry_index; ++i)
@@ -1177,7 +1251,7 @@ namespace quantModeling
                     const T domestic = dates[i].domestic.amount * exp(-dates[i].domestic.G * ws.x_d[i]);
                     const T foreign = dates[i].foreign.amount * exp(-dates[i].foreign.G * x_f[i]);
                     const T forward = spot[i] * foreign / domestic;
-                    ws.value[i] = ws.value[i] + o.notional * domestic * black(forward, o.strike, dates[i].deviation, o.call);
+                    ws.value[i] = ws.value[i] + o.notional * domestic * undiscounted(o, s.smiles[k], forward, dates[i].deviation);
                 }
             }
 
@@ -1188,7 +1262,9 @@ namespace quantModeling
                         continue;
                     const Fixed::Option &o = f.options[k];
                     // Settled in cash at the expiry.
-                    const T &spot = ws.spot[o.asset * n + o.expiry_index];
+                    const std::size_t at = o.asset * n + o.expiry_index;
+                    const T spot = payoff_spot<T>(nullptr, o, s.smiles[k], ws.x_d[o.expiry_index], ws.x_f[at],
+                                                  ws.spot[at]);
                     const T payoff = o.call ? T(spot - o.strike) : T(o.strike - spot);
                     if (value_of(payoff) > 0.0)
                         ws.flow[o.expiry_index] += o.notional * payoff;
@@ -1356,6 +1432,9 @@ namespace quantModeling
             throw InvalidInput("xVA risks: the funding spreads must be finite");
         if (!(inputs.exercise_smoothing >= 0.0))
             throw InvalidInput("xVA risks: the exercise smoothing must be >= 0");
+        if (!model_.domestic().single_curve() || !model_.foreign().single_curve())
+            throw InvalidInput("two-currency xVA risks: the sensitivities are computed under one curve per "
+                               "currency; one of them has a projection curve of its own");
         if (inputs.csa)
         {
             inputs.csa->validate();
@@ -1406,7 +1485,7 @@ namespace quantModeling
             {
                 const auto &o = terms.options[j];
                 f.options.push_back({o.strike, o.expiry, o.call, q * o.notional, grid_index(f.times, o.expiry),
-                                     trades_[k].asset});
+                                     trades_[k].asset, o.smile});
                 f.early_of.push_back(-1);
             }
             for (std::size_t j = early; j < terms.early.size(); ++j)
@@ -1416,7 +1495,7 @@ namespace quantModeling
                 Fixed::Early &to = f.early.emplace_back();
                 to.option = f.options.size();
                 f.options.push_back({e.terms.strike, e.terms.expiry, e.terms.call, q * e.terms.notional,
-                                     grid_index(f.times, e.terms.expiry), trades_[k].asset});
+                                     grid_index(f.times, e.terms.expiry), trades_[k].asset, e.terms.smile});
                 to.exercisable = e.exercisable;
                 to.exercised_today = e.exercised_today;
                 to.fit.regressors = e.foreign_moves ? 3 : 2;
@@ -1705,10 +1784,11 @@ namespace quantModeling
                 const auto gain = [&](Real log_spot)
                 {
                     const Real spot = std::exp(log_spot);
+                    const Real own = payoff_spot<Real>(dates + i, o, setup.smiles[e.option], mean[0], mean[1], spot);
                     std::array<Real, kStates> z;
                     early_regressors<Real>(log_spot, o.strike, mean[0], mean[1], z);
-                    return (o.call ? spot - o.strike : o.strike - spot) -
-                           european<Real>(dates[i], o, mean[0], mean[1], spot) -
+                    return (o.call ? own - o.strike : o.strike - own) -
+                           european<Real>(dates[i], o, setup.smiles[e.option], mean[0], mean[1], spot) -
                            std::max(e.fit.value(i, z.data(), e.slopes.beta.data()), 0.0);
                 };
                 e.widths[i] = ramp_width(gain, centre, std::sqrt(variance), inputs.exercise_smoothing);

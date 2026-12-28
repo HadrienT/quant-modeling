@@ -1,0 +1,938 @@
+{
+	"portfolios": {
+		"portfolios": [
+			{
+				"id": "desk",
+				"label": "Whole desk",
+				"lesson": "Every trade of the three other books, and euros sold forward. The charges of the risk classes add up: the texts recognise no diversification between them."
+			},
+			{
+				"id": "rates",
+				"label": "Rates",
+				"lesson": "Two swaps in opposite directions, and a swaption sold: the swaps offset only as far as the correlation between tenors allows, and the option adds vega and curvature."
+			},
+			{
+				"id": "credit",
+				"label": "Credit",
+				"lesson": "A bond hedged by a CDS on the same issuer, and protection sold on a weaker one. The hedge removes the default risk of the first almost entirely; the second carries the charge."
+			},
+			{
+				"id": "equity",
+				"label": "Equity",
+				"lesson": "Shares held against calls sold. The calls lower the delta, and add a curvature charge: a large rise costs more than the delta says."
+			}
+		]
+	},
+	"desk": {
+		"portfolio": "desk",
+		"as_of": "2026-12-24",
+		"currency": "USD",
+		"trades": [
+			{
+				"label": "10-year swap, fixed rate paid",
+				"terms": "USD 10m against SOFR at 3.780 %",
+				"value": 1.6653345369377348e-9
+			},
+			{
+				"label": "2-year swap, fixed rate received",
+				"terms": "USD 40m against SOFR at 3.450 %",
+				"value": 1.6653345369377348e-9
+			},
+			{
+				"label": "Payer swaption sold",
+				"terms": "USD 10m, 1 y into 5 y, struck at the forward rate, 3.556 %",
+				"value": -168820.825556792
+			},
+			{
+				"label": "5-year bond, bought",
+				"terms": "USD 10m of senior debt of an industrial company rated BBB at par, annual coupon 4.560 %",
+				"value": 9999999.999999998
+			},
+			{
+				"label": "5-year CDS, protection bought",
+				"terms": "USD 10m on an industrial company rated BBB, to 2031-12-20, coupon 1 %",
+				"value": 7829.563376856863
+			},
+			{
+				"label": "5-year CDS, protection sold",
+				"terms": "USD 10m on an industrial company rated BB, to 2031-12-20, coupon 5 %",
+				"value": 1360017.3797329478
+			},
+			{
+				"label": "MSFT shares, bought",
+				"terms": "20,000 shares",
+				"value": 9700000.0
+			},
+			{
+				"label": "MSFT calls, sold",
+				"terms": "20,000 American calls, 1 y, struck at the close",
+				"value": -1120022.9943540504
+			},
+			{
+				"label": "Euros sold forward",
+				"terms": "EUR 5m in 6 months at 1.1790",
+				"value": 0.0
+			}
+		],
+		"capital": [
+			{
+				"rules": "BASEL",
+				"label": "Basel",
+				"text": "Basel framework, MAR21 to MAR23, which each jurisdiction transposes",
+				"applies_from": null,
+				"applies_to": null,
+				"sensitivities": 9494954.611993594,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 9494954.611993594
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 9479999.747480424
+					},
+					{
+						"scenario": "HIGH",
+						"total": 9459943.091372455
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 786984.6260584665,
+						"vega": 168820.82555679124,
+						"curvature": 116113.21632090534
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 3292151.0358388238,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 2020393.1428099712,
+						"vega": 755179.6250741313,
+						"curvature": 1740999.8806945437
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 614312.2596399608,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 1372372.265790783,
+				"default_buckets": [
+					{
+						"bucket": "CORPORATE",
+						"net_long": 17447823.948755752,
+						"net_short": 0.0,
+						"hedge_benefit_ratio": 1.0,
+						"requirement": 1372372.265790783
+					}
+				],
+				"residual_risk": 0.0,
+				"total": 10867326.877784377
+			},
+			{
+				"rules": "EU",
+				"label": "EU",
+				"text": "Regulation (EU) No 575/2013, Art. 325c to 325ay, without the relief",
+				"applies_from": null,
+				"applies_to": null,
+				"sensitivities": 9494776.502317676,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 9494776.502317676
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 9479895.140259113
+					},
+					{
+						"scenario": "HIGH",
+						"total": 9459923.971584376
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 786806.5163825485,
+						"vega": 168820.82555679124,
+						"curvature": 116113.21632090534
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 3292151.0358388238,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 2020393.1428099712,
+						"vega": 755179.6250741313,
+						"curvature": 1740999.8806945437
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 614312.2596399608,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 1372372.265790783,
+				"default_buckets": [
+					{
+						"bucket": "CORPORATE",
+						"net_long": 17447823.948755752,
+						"net_short": 0.0,
+						"hedge_benefit_ratio": 1.0,
+						"requirement": 1372372.265790783
+					}
+				],
+				"residual_risk": 0.0,
+				"total": 10867148.76810846
+			},
+			{
+				"rules": "EU_RELIEF",
+				"label": "EU, relief",
+				"text": "Regulation (EU) No 575/2013 with the relief of Delegated Regulation (EU) 2026/1221",
+				"applies_from": "2027-01-01",
+				"applies_to": "2029-12-31",
+				"sensitivities": 8545298.852085909,
+				"binding_scenario": "LOW",
+				"multiplier": 0.9,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 9494776.502317676
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 9479895.140259113
+					},
+					{
+						"scenario": "HIGH",
+						"total": 9459923.971584376
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 786806.5163825485,
+						"vega": 168820.82555679124,
+						"curvature": 116113.21632090534
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 3292151.0358388238,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 2020393.1428099712,
+						"vega": 755179.6250741313,
+						"curvature": 1740999.8806945437
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 614312.2596399608,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 1372372.265790783,
+				"default_buckets": [
+					{
+						"bucket": "CORPORATE",
+						"net_long": 17447823.948755752,
+						"net_short": 0.0,
+						"hedge_benefit_ratio": 1.0,
+						"requirement": 1372372.265790783
+					}
+				],
+				"residual_risk": 0.0,
+				"total": 9917671.117876692
+			},
+			{
+				"rules": "UK",
+				"label": "UK",
+				"text": "PRA Rulebook, PRA2026/1, Market Risk: Advanced Standardised Approach (CRR)",
+				"applies_from": "2027-01-01",
+				"applies_to": null,
+				"sensitivities": 9494776.502317676,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 9494776.502317676
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 9479895.140259113
+					},
+					{
+						"scenario": "HIGH",
+						"total": 9459923.971584376
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 786806.5163825485,
+						"vega": 168820.82555679124,
+						"curvature": 116113.21632090534
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 3292151.0358388238,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 2020393.1428099712,
+						"vega": 755179.6250741313,
+						"curvature": 1740999.8806945437
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 614312.2596399608,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 1372372.265790783,
+				"default_buckets": [
+					{
+						"bucket": "CORPORATE",
+						"net_long": 17447823.948755752,
+						"net_short": 0.0,
+						"hedge_benefit_ratio": 1.0,
+						"requirement": 1372372.265790783
+					}
+				],
+				"residual_risk": 0.0,
+				"total": 10867148.76810846
+			},
+			{
+				"rules": "US",
+				"label": "US",
+				"text": "Final rule of the OCC, the Federal Reserve and the FDIC of 10 December 2026",
+				"applies_from": "2028-01-01",
+				"applies_to": null,
+				"sensitivities": 9494954.611993594,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 9494954.611993594
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 9479999.747480424
+					},
+					{
+						"scenario": "HIGH",
+						"total": 9459943.091372455
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 786984.6260584665,
+						"vega": 168820.82555679124,
+						"curvature": 116113.21632090534
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 3292151.0358388238,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 2020393.1428099712,
+						"vega": 755179.6250741313,
+						"curvature": 1740999.8806945437
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 614312.2596399608,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 2301303.8928711833,
+				"default_buckets": [
+					{
+						"bucket": "CORPORATE",
+						"net_long": 17447823.948755752,
+						"net_short": 0.0,
+						"hedge_benefit_ratio": 1.0,
+						"requirement": 2301303.8928711833
+					}
+				],
+				"residual_risk": 0.0,
+				"total": 11796258.504864778
+			}
+		],
+		"market": [
+			{
+				"label": "SOFR swap curve, 10-year rate",
+				"value": 0.0378,
+				"unit": "rate",
+				"source": "db:rates.dtcc_swap_rates",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "USD swaption, normal volatility, 1 y into 5 y",
+				"value": 0.0097,
+				"unit": "vol",
+				"source": "db:rates.dtcc_swaptions",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "Spread of the ICE BofA US BBB index",
+				"value": 0.0102,
+				"unit": "rate",
+				"source": "db:macro.fred_series_latest",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "Spread of the ICE BofA US BB index",
+				"value": 0.018500000000000003,
+				"unit": "rate",
+				"source": "db:macro.fred_series_latest",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "MSFT, close",
+				"value": 485.0,
+				"unit": "price",
+				"source": "db:prices.sp500_daily",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "MSFT, dividend yield",
+				"value": 0.0075,
+				"unit": "rate",
+				"source": "db:prices.dividend_yields",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "US Treasury curve, 1-year zero rate",
+				"value": 0.03500000000000002,
+				"unit": "rate",
+				"source": "db:macro.fred_series_latest",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "MSFT, implied volatility, 1 y at the money",
+				"value": 0.26,
+				"unit": "vol",
+				"source": "db:options.chain_snapshot",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "EUR/USD, ECB reference rate",
+				"value": 1.17,
+				"unit": "price",
+				"source": "db:fx.ecb_reference_rates",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "EUR AAA government curve, 1-year zero rate",
+				"value": 0.02000000000000005,
+				"unit": "rate",
+				"source": "db:macro.intl_rates",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			}
+		],
+		"warnings": [],
+		"methodology": [
+			{
+				"title": "What is computed",
+				"paragraphs": [
+					"The own funds a bank would hold for the market risk of the portfolio under the standardised approach of the Fundamental Review of the Trading Book. It is the sum of three charges: the sensitivities-based method, the default risk charge and the residual risk add-on.",
+					"The same trades go through five texts: the Basel standard, the EU regulation, the EU regulation with its temporary relief, the UK rule and the US rule. The figure is in US dollars, taken as the reporting currency under every text, so that the texts can be compared."
+				]
+			},
+			{
+				"title": "Sensitivities-based method",
+				"paragraphs": [
+					"Each trade is valued and differentiated by the library in every quote it reads. The derivatives are assigned to the tenors and buckets of the text, weighted, and aggregated with its correlations: delta, vega, and curvature for the options, the loss under a large shock beyond what the delta says.",
+					"The aggregation is done three times, with low, medium and high correlations, and the largest total is kept. The charges by risk class are those of that scenario.",
+					"The EU relief multiplies the result by 0.9 from 2027 to 2029. Its options on the maturities of the default risk charge are not taken."
+				]
+			},
+			{
+				"title": "Default risk charge",
+				"paragraphs": [
+					"The loss if each issuer defaulted at once, beyond what the spread already pays for. A short position offsets a long one on the same issuer in full, and those on others only in part, by the hedge benefit ratio.",
+					"The weights depend on the rating. The US rule replaces the ratings by three grades."
+				]
+			},
+			{
+				"title": "Residual risk add-on",
+				"paragraphs": [
+					"A share of the notional of exotic trades. Every trade here is a plain one, so it is zero."
+				]
+			},
+			{
+				"title": "Trades and market",
+				"paragraphs": [
+					"The trades are dealt on the day shown, at the market: swaps at par, options at the money. The bond and the CDS are not those of real companies: each has, at every maturity, the spread of the ICE BofA index of its rating, and a recovery of 40 %.",
+					"Dollar rates are SOFR swaps and swaptions traded and published by DTCC; the euro curve is the AAA government curve of the ECB, which stands for the risk-free one. Options are valued at one volatility each, moved in parallel: the smile does not move with the spot."
+				]
+			},
+			{
+				"title": "Limits",
+				"paragraphs": [
+					"Securitisations, and indices or funds looked through, are not covered. The US rule has other components of market risk, which are not here.",
+					"No bank publishes its capital under the UK and US texts: their figures were checked against a second, independent implementation, not against a supervisor. The aggregation under the EU text was compared with the results of the 2025 benchmarking exercise of the EBA. Where a text is unclear, the reading taken is written in the project's work package 37.",
+					"A teaching tool, not a regulatory calculation."
+				]
+			}
+		],
+		"compute_ms": 47.7062699999351
+	},
+	"rates": {
+		"portfolio": "rates",
+		"as_of": "2026-12-24",
+		"currency": "USD",
+		"trades": [
+			{
+				"label": "10-year swap, fixed rate paid",
+				"terms": "USD 10m against SOFR at 3.780 %",
+				"value": 1.6653345369377348e-9
+			},
+			{
+				"label": "2-year swap, fixed rate received",
+				"terms": "USD 40m against SOFR at 3.450 %",
+				"value": 1.6653345369377348e-9
+			},
+			{
+				"label": "Payer swaption sold",
+				"terms": "USD 10m, 1 y into 5 y, struck at the forward rate, 3.556 %",
+				"value": -168820.825556792
+			}
+		],
+		"capital": [
+			{
+				"rules": "BASEL",
+				"label": "Basel",
+				"text": "Basel framework, MAR21 to MAR23, which each jurisdiction transposes",
+				"applies_from": null,
+				"applies_to": null,
+				"sensitivities": 730692.4275339628,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 730692.4275339628
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 633143.4835923554
+					},
+					{
+						"scenario": "HIGH",
+						"total": 494356.63539653446
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 446470.47883401904,
+						"vega": 168820.82555679124,
+						"curvature": 115401.12314315251
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 0.0,
+				"default_buckets": [],
+				"residual_risk": 0.0,
+				"total": 730692.4275339628
+			},
+			{
+				"rules": "EU",
+				"label": "EU",
+				"text": "Regulation (EU) No 575/2013, Art. 325c to 325ay, without the relief",
+				"applies_from": null,
+				"applies_to": null,
+				"sensitivities": 730671.2540249887,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 730671.2540249887
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 633146.1733517968
+					},
+					{
+						"scenario": "HIGH",
+						"total": 494410.54704100144
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 446449.3053250449,
+						"vega": 168820.82555679124,
+						"curvature": 115401.12314315251
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 0.0,
+				"default_buckets": [],
+				"residual_risk": 0.0,
+				"total": 730671.2540249887
+			},
+			{
+				"rules": "EU_RELIEF",
+				"label": "EU, relief",
+				"text": "Regulation (EU) No 575/2013 with the relief of Delegated Regulation (EU) 2026/1221",
+				"applies_from": "2027-01-01",
+				"applies_to": "2029-12-31",
+				"sensitivities": 657604.1286224899,
+				"binding_scenario": "LOW",
+				"multiplier": 0.9,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 730671.2540249887
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 633146.1733517968
+					},
+					{
+						"scenario": "HIGH",
+						"total": 494410.54704100144
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 446449.3053250449,
+						"vega": 168820.82555679124,
+						"curvature": 115401.12314315251
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 0.0,
+				"default_buckets": [],
+				"residual_risk": 0.0,
+				"total": 657604.1286224899
+			},
+			{
+				"rules": "UK",
+				"label": "UK",
+				"text": "PRA Rulebook, PRA2026/1, Market Risk: Advanced Standardised Approach (CRR)",
+				"applies_from": "2027-01-01",
+				"applies_to": null,
+				"sensitivities": 730671.2540249887,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 730671.2540249887
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 633146.1733517968
+					},
+					{
+						"scenario": "HIGH",
+						"total": 494410.54704100144
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 446449.3053250449,
+						"vega": 168820.82555679124,
+						"curvature": 115401.12314315251
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 0.0,
+				"default_buckets": [],
+				"residual_risk": 0.0,
+				"total": 730671.2540249887
+			},
+			{
+				"rules": "US",
+				"label": "US",
+				"text": "Final rule of the OCC, the Federal Reserve and the FDIC of 10 December 2026",
+				"applies_from": "2028-01-01",
+				"applies_to": null,
+				"sensitivities": 730692.4275339628,
+				"binding_scenario": "LOW",
+				"multiplier": 1.0,
+				"scenarios": [
+					{
+						"scenario": "LOW",
+						"total": 730692.4275339628
+					},
+					{
+						"scenario": "MEDIUM",
+						"total": 633143.4835923554
+					},
+					{
+						"scenario": "HIGH",
+						"total": 494356.63539653446
+					}
+				],
+				"classes": [
+					{
+						"risk_class": "GIRR",
+						"delta": 446470.47883401904,
+						"vega": 168820.82555679124,
+						"curvature": 115401.12314315251
+					},
+					{
+						"risk_class": "CSR_NON_SEC",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "EQUITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "COMMODITY",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					},
+					{
+						"risk_class": "FX",
+						"delta": 0.0,
+						"vega": 0.0,
+						"curvature": 0.0
+					}
+				],
+				"default_risk": 0.0,
+				"default_buckets": [],
+				"residual_risk": 0.0,
+				"total": 730692.4275339628
+			}
+		],
+		"market": [
+			{
+				"label": "SOFR swap curve, 10-year rate",
+				"value": 0.0378,
+				"unit": "rate",
+				"source": "db:rates.dtcc_swap_rates",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			},
+			{
+				"label": "USD swaption, normal volatility, 1 y into 5 y",
+				"value": 0.0097,
+				"unit": "vol",
+				"source": "db:rates.dtcc_swaptions",
+				"as_of": "2026-12-24",
+				"status": "observed"
+			}
+		],
+		"warnings": [],
+		"methodology": [
+			{
+				"title": "What is computed",
+				"paragraphs": [
+					"The own funds a bank would hold for the market risk of the portfolio under the standardised approach of the Fundamental Review of the Trading Book. It is the sum of three charges: the sensitivities-based method, the default risk charge and the residual risk add-on.",
+					"The same trades go through five texts: the Basel standard, the EU regulation, the EU regulation with its temporary relief, the UK rule and the US rule. The figure is in US dollars, taken as the reporting currency under every text, so that the texts can be compared."
+				]
+			},
+			{
+				"title": "Sensitivities-based method",
+				"paragraphs": [
+					"Each trade is valued and differentiated by the library in every quote it reads. The derivatives are assigned to the tenors and buckets of the text, weighted, and aggregated with its correlations: delta, vega, and curvature for the options, the loss under a large shock beyond what the delta says.",
+					"The aggregation is done three times, with low, medium and high correlations, and the largest total is kept. The charges by risk class are those of that scenario.",
+					"The EU relief multiplies the result by 0.9 from 2027 to 2029. Its options on the maturities of the default risk charge are not taken."
+				]
+			},
+			{
+				"title": "Default risk charge",
+				"paragraphs": [
+					"The loss if each issuer defaulted at once, beyond what the spread already pays for. A short position offsets a long one on the same issuer in full, and those on others only in part, by the hedge benefit ratio.",
+					"The weights depend on the rating. The US rule replaces the ratings by three grades."
+				]
+			},
+			{
+				"title": "Residual risk add-on",
+				"paragraphs": [
+					"A share of the notional of exotic trades. Every trade here is a plain one, so it is zero."
+				]
+			},
+			{
+				"title": "Trades and market",
+				"paragraphs": [
+					"The trades are dealt on the day shown, at the market: swaps at par, options at the money. The bond and the CDS are not those of real companies: each has, at every maturity, the spread of the ICE BofA index of its rating, and a recovery of 40 %.",
+					"Dollar rates are SOFR swaps and swaptions traded and published by DTCC; the euro curve is the AAA government curve of the ECB, which stands for the risk-free one. Options are valued at one volatility each, moved in parallel: the smile does not move with the spot."
+				]
+			},
+			{
+				"title": "Limits",
+				"paragraphs": [
+					"Securitisations, and indices or funds looked through, are not covered. The US rule has other components of market risk, which are not here.",
+					"No bank publishes its capital under the UK and US texts: their figures were checked against a second, independent implementation, not against a supervisor. The aggregation under the EU text was compared with the results of the 2025 benchmarking exercise of the EBA. Where a text is unclear, the reading taken is written in the project's work package 37.",
+					"A teaching tool, not a regulatory calculation."
+				]
+			}
+		],
+		"compute_ms": 1.613614999996571
+	}
+}

@@ -109,11 +109,16 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "(Longstaff & Schwartz, 2001): on a separate, independent set of pilot "
             "paths, the cash flows still to come are regressed on the level of "
             "rates and on the script's own variables. The number of pilot paths is "
-            "shown with the result. A swap written this way has the exposure and "
-            "the CVA of the native swap, within the accuracy of the regression: on "
-            "swaps and European swaptions, where the exact value is known, 1 to 2 % "
-            "of the peak of the expected exposure and 2 to 4 % of the 99 % "
-            "quantile, the more pilot paths the closer.",
+            "shown with the result. Zero-coupon bonds paying on the script's dates, "
+            "whose value is known, serve as control variates: they take most of the "
+            "noise off those cash flows. An annual swap written this way has the "
+            "exposure and the CVA of the native swap within 0.2 %. An option is not a "
+            "combination of bonds, so part of the noise stays: expect a few percent "
+            "on the exposure measures of a margined netting set, the more pilot "
+            "paths the closer. A script that pays only on the last date of the "
+            "netting set, such as a cash-settled swaption on its own, gets no "
+            "help from these bonds: under a CSA its effective EPE came out 3 to 41 % "
+            "too high in our tests at the money.",
             "This is the idea of Andreasen and Savine: the cash flows are the one "
             "description of a trade, and every calculation — value, exposure, "
             "capital — is run on them. So the capital of a scripted trade is the "
@@ -468,8 +473,10 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
         "Trades with early exercise",
         [
-            "A Bermudan swaption or an American option is worth, on a scenario, "
-            "what a regression fitted on independent pilot paths says. The fitted "
+            "A Bermudan swaption or an American option is worth here, on a scenario, "
+            "what a regression fitted on independent pilot paths says. For a "
+            "Bermudan the valuation reads a lattice instead, so its adjustments "
+            "differ slightly from those of this run. The fitted "
             "coefficients depend on the market too: holding them fixed would miss "
             "most of the sensitivity to the volatility. They solve a least-squares "
             "problem, whose solution is differentiated: the pilot paths are run "
@@ -599,14 +606,42 @@ _TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
 
 
 def sensitivities_methodology(
-    two_factors: bool = False, term_structure: bool = False
+    two_factors: bool = False, term_structure: bool = False, issuers: bool = False
 ) -> List[MethodologySection]:
     sections = (
         _SENSITIVITY_SECTIONS
         + (_TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
+        + (_ISSUER_SECTIONS if issuers else [])
     )
     return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
+
+
+_ISSUER_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Named issuers",
+        [
+            "CDS quotes by name are not free, but the trades are published by DTCC "
+            "under the SEC's dissemination rule. For a named issuer the hazard rate "
+            "is a step function of time that reprices, at each maturity traded at "
+            "least twice in the last two weeks, the standard contract at the median "
+            "quoted spread of those trades. After the last maturity, five years for "
+            "most, it is held at its mean up to there, which keeps the spread flat: "
+            "nothing traded says more. Spreads mostly rise with maturity, so the CVA "
+            "of a longer netting set is rather too small.",
+            "A party that is not named, or whose trades give no such curve that day, "
+            "has the spread of its rating: the option-adjusted spread of the ICE BofA "
+            "US corporate index (FRED), as the hazard rate that reprices a five-year "
+            "CDS at it. The notes under the result say which each has. European banks are "
+            "all in that case: their trades are published as an amount that two "
+            "spreads explain, one on each side of the coupon, and no source says "
+            "which. A rating's spread comes from bonds and holds a liquidity premium, "
+            "so a CVA on it does not compare with one on CDS.",
+            "The rating still sets what the regulation reads from it: the "
+            "probability of default and the risk weight of the capital.",
+        ],
+    ),
+]
 
 
 _TWO_CURRENCY_SECTIONS: List[Tuple[str, List[str]]] = [
@@ -828,6 +863,7 @@ def methodology(
     equity: bool = False,
     jump: bool = False,
     term_structure: bool = False,
+    issuers: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
@@ -837,6 +873,7 @@ def methodology(
         + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
+        + (_ISSUER_SECTIONS if issuers else [])
     )
     return [
         MethodologySection(
@@ -844,6 +881,8 @@ def methodology(
             paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
         )
         for t, p in sections
+        # "Named issuers" says what holds then, the rating's curve included.
+        if not (issuers and t == "Credit curves")
     ]
 
 

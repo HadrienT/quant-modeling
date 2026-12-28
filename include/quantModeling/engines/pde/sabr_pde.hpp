@@ -1,5 +1,5 @@
-#ifndef EQUITY_SABR_PDE_HPP
-#define EQUITY_SABR_PDE_HPP
+#ifndef ENGINE_PDE_SABR_PDE_HPP
+#define ENGINE_PDE_SABR_PDE_HPP
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
