@@ -52,7 +52,7 @@ logger = get_logger()
 
 async def _run_with_timeout(func: Callable[..., _T], *args, slot: bool = True) -> _T:
     """`func(*args)` in one of the computing slots shared with the other
-    heavy routes (compute_slots.py; `slot=False`: a parse, no slot), within
+    heavy routes (compute_slots.py; `slot=False`: a parse, beside them), within
     the pricing timeout: 429 when every slot stays taken, 408 past the
     timeout, the pricing then stopping at its next cancellation check."""
     return await compute_slots.run(

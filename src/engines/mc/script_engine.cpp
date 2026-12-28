@@ -1747,6 +1747,7 @@ namespace quantModeling
         };
         for (std::size_t p = 0; p < n_paths; ++p)
         {
+            product.check_stop();
             run(spot_up, p, up);
             run(spot_down, p, down);
             for (std::size_t k = 0; k < nk; ++k)

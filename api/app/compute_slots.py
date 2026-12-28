@@ -51,6 +51,15 @@ SLOT_WAIT_S = float(os.environ.get("QM_PRICING_SLOT_WAIT_S") or 10)
 #: an abandoned computation still counts until it has stopped.
 slots = threading.BoundedSemaphore(SLOTS)
 
+#: The scripts only parsed and analysed (the editor's "Validate"), one at a
+#: time and beside the computing slots: a click waits for no pricing, but the
+#: longest script the parser takes holds about 0.5 GB for seconds, and
+#: several at once would fill the container (#981).
+parses = threading.BoundedSemaphore(1)
+#: Checks running or waiting their turn; the next is refused at once. Each
+#: holds a thread of the pool every route shares while it waits.
+parse_queue = threading.BoundedSemaphore(4)
+
 #: The computations (`what`) whose request names a model the user can change.
 #: A portfolio's valuation or stress test does not: its marks choose theirs.
 MODEL_CHOICE = ("pricing", "simulation")
@@ -87,9 +96,9 @@ async def run(
     what: str = "computation",
 ) -> _T:
     """`func(*args)` in a worker thread, once it has one of the slots
-    (`slot=False`: a parse, no slot), within `timeout_s` of computing
-    (LONG_TIMEOUT_S when None). No
-    slot within SLOT_WAIT_S: 429. Past the timeout: 408, and the
+    (`slot=False`: a parse, which takes its turn in `parses`), within
+    `timeout_s` of computing (LONG_TIMEOUT_S when None). No slot within
+    SLOT_WAIT_S, or too many parses waiting: 429. Past the timeout: 408, and the
     computation's cancellation flag is set, so it stops at its next check;
     it keeps its slot until it has stopped. `what` names the computation in
     the error messages ("pricing", "xVA"...)."""
@@ -106,11 +115,23 @@ async def run(
 
     # released on the semaphore it was taken from, even if the pool is
     # replaced meanwhile (the tests do)
-    pool = slots
+    pool = slots if slot else parses
+    queue = parse_queue
+    checking = "Other scripts are being checked. Retry in a few seconds."
 
     def job() -> _T:
-        if slot and not pool.acquire(timeout=SLOT_WAIT_S):
-            raise Busy()
+        if slot:
+            return compute()
+        if not queue.acquire(blocking=False):
+            raise Busy(checking)
+        try:
+            return compute()
+        finally:
+            queue.release()
+
+    def compute() -> _T:
+        if not pool.acquire(timeout=SLOT_WAIT_S):
+            raise Busy() if slot else Busy(checking)
         try:
             if flag.is_set():  # abandoned while it waited
                 raise cancellation.Cancelled("abandoned before it started")
@@ -121,8 +142,7 @@ async def run(
                     flag, func, *args, deadline=time.perf_counter() + timeout_s
                 )
         finally:
-            if slot:
-                pool.release()
+            pool.release()
 
     try:
         # first the wait for a slot (the job gives up on its own at
@@ -130,7 +150,12 @@ async def run(
         async with asyncio.timeout(SLOT_WAIT_S + 5.0) as timeout:
             return await run_in_threadpool(job)
     except Busy as exc:
-        logger.warning("%s refused: every slot busy", what, extra={"slots": SLOTS})
+        logger.warning(
+            "%s refused: %s",
+            what if slot else "script check",
+            str(exc) or "every slot busy",
+            extra={"slots": SLOTS},
+        )
         server = "pricing server" if what == "pricing" else "server"
         raise HTTPException(
             status_code=429,
