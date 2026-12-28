@@ -686,6 +686,10 @@ namespace quantModeling
         std::vector<CrossCurrencyHullWhiteModel::Transition> steps(n * A);
         // What moves the spots together: at date i, A x A from i A A.
         std::vector<Real> residual(n * A * A);
+        // Next to a second currency, what the foreign rate's normal does to each
+        // share: at date i, asset a, at i A + a.
+        const bool currency = assets_ != nullptr && assets_->has_currency();
+        std::vector<Real> foreign_loading(currency ? n * A : 0);
         std::vector<Real> weight_scale(n), G_domestic(n), G_foreign(n * A), spot_scale(n * A);
         Time previous = 0.0;
         for (std::size_t i = 0; i < n; ++i)
@@ -697,6 +701,8 @@ namespace quantModeling
                 std::copy(step.assets.begin(), step.assets.end(), steps.begin() + static_cast<std::ptrdiff_t>(i * A));
                 std::copy(step.residual.begin(), step.residual.end(),
                           residual.begin() + static_cast<std::ptrdiff_t>(i * A * A));
+                std::copy(step.foreign_loading.begin(), step.foreign_loading.end(),
+                          foreign_loading.begin() + static_cast<std::ptrdiff_t>(i * A));
             }
             else
             {
@@ -842,9 +848,12 @@ namespace quantModeling
                     const Real z0 = draw_d.next();
                     d = step->decay[0] * d + step->drift[0] + step->cholesky[0][0] * z0;
                     x_d[i] = d;
+                    Real foreign_normal = 0.0;
                     for (std::size_t a = 0; a < A; ++a, ++step)
                     {
                         const Real z1 = draw_f[a].next();
+                        if (a == 0)
+                            foreign_normal = z1;
                         z2[a] = draw_s[a].next();
                         f[a] = step->decay[1] * f[a] + step->drift[1] + step->cholesky[1][0] * z0 +
                                step->cholesky[1][1] * z1;
@@ -852,6 +861,8 @@ namespace quantModeling
                         Real move = step->drift[2] + step->cholesky[2][0] * z0 + step->cholesky[2][1] * z1;
                         for (std::size_t b = 0; b <= a; ++b)
                             move += mix[b] * z2[b];
+                        if (currency)
+                            move += foreign_loading[i * A + a] * foreign_normal;
                         z[a] += move;
                         x_f[a * n + i] = f[a];
                         spot[a * n + i] = spot_scale[i * A + a] *

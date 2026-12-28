@@ -75,6 +75,9 @@ namespace quantModeling
             /// Of the assets with one another, the pairs j < k in the order
             /// of pair_index().
             std::vector<T> rho_assets;
+            /// Next to a second currency (asset 0): of its rate with each share,
+            /// asset k at k - 1. Empty otherwise.
+            std::vector<T> rho_foreign;
             std::vector<T> hazard_c, hazard_i;
             T lgd_c, lgd_i, spread_b, spread_l;
 
@@ -97,6 +100,8 @@ namespace quantModeling
                                        &assets[k].rho_ds})
                         out.push_back(x);
                 for (const T &rho : rho_assets)
+                    out.push_back(&rho);
+                for (const T &rho : rho_foreign)
                     out.push_back(&rho);
                 for (const T &h : hazard_c)
                     out.push_back(&h);
@@ -367,13 +372,16 @@ namespace quantModeling
 
         /// What moves the spots of several assets together over one step
         /// (MultiAssetHullWhiteModel::transition), in T: A x A, lower
-        /// triangular, row by row.
+        /// triangular, row by row. With a second currency `foreign_loading`
+        /// receives what the foreign rate's normal does to each asset's price.
         template <class T>
         std::vector<T> residual_factor(const Params<T> &p, const Model<T> &m,
                                        const std::vector<typename Model<T>::Transition> &own, Time s, Time t,
-                                       Time horizon)
+                                       Time horizon, std::vector<T> &foreign_loading)
         {
+            using std::exp;
             using std::sqrt;
+            const bool currency = !p.rho_foreign.empty();
             const std::size_t A = own.size();
             std::vector<T> L(A * A, T(0.0));
             L[0] = own[0].cholesky[5];
@@ -390,16 +398,51 @@ namespace quantModeling
                                                       const T d = volatility(u);
                                                       return T(d * d);
                                                   });
+            // Those of the foreign rate and of the two bonds, for the same reason.
+            const AssetParams<T> &fx = p.assets.front();
+            const auto decayed = [&](Time u)
+            { return T(exp(-fx.a_f * (t - u)) * fx.sigma_f); };
+            const auto foreign_bond = [&](Time u)
+            { return T(fx.sigma_f * m.G_f(u, horizon)); };
+            T rate_level(0.0), rate_bond(0.0), foreign_level(0.0), foreign_product(0.0);
+            if (currency)
+            {
+                rate_level = gauss_legendre(s, t, decayed);
+                rate_bond = gauss_legendre(s, t, [&](Time u)
+                                           { return T(decayed(u) * volatility(u)); });
+                foreign_level = gauss_legendre(s, t, foreign_bond);
+                foreign_product = gauss_legendre(s, t, [&](Time u)
+                                                 { return T(foreign_bond(u) * volatility(u)); });
+            }
+            const std::size_t first_loading = foreign_loading.size();
+            if (currency)
+                foreign_loading.push_back(T(0.0)); // the exchange rate's is its own
             for (std::size_t k = 1; k < A; ++k)
             {
                 const AssetParams<T> &b = p.assets[k];
                 T variance = own[k].cholesky[5] * own[k].cholesky[5];
+                T loading(0.0);
+                if (currency)
+                {
+                    const T covariance = p.rho_foreign[k - 1] * b.sigma_s * rate_level + fx.rho_df * rate_bond;
+                    loading = (covariance - own[0].cholesky[1] * own[k].cholesky[3]) / own[0].cholesky[2];
+                    variance = variance - loading * loading;
+                    foreign_loading.push_back(loading);
+                }
                 for (std::size_t j = 0; j < k; ++j)
                 {
                     const AssetParams<T> &a = p.assets[j];
                     T c = p.rho_assets[pair_index(j, k)] * a.sigma_s * b.sigma_s * (t - s) +
                           (a.rho_ds * a.sigma_s + b.rho_ds * b.sigma_s) * bond + bond_squared -
                           own[j].cholesky[3] * own[k].cholesky[3];
+                    if (currency)
+                    {
+                        if (j == 0)
+                            c = c - p.rho_foreign[k - 1] * b.sigma_s * foreign_level - fx.rho_df * foreign_product -
+                                own[0].cholesky[4] * loading;
+                        else
+                            c = c - foreign_loading[first_loading + j] * loading;
+                    }
                     for (std::size_t i = 0; i < j; ++i)
                         c = c - L[j * A + i] * L[k * A + i];
                     L[k * A + j] = c / L[j * A + j];
@@ -425,6 +468,8 @@ namespace quantModeling
             std::vector<T> spot_scale, G_f;
             /// Per date, A x A (residual_factor).
             std::vector<T> residual;
+            /// Per date and asset, next to a second currency; empty otherwise.
+            std::vector<T> foreign_loading;
             /// The flows after each date, as bonds seen from it:
             /// bonds_d[offset_d[i] + j] is flow first_d[i] + j.
             std::vector<Bond<T>> bonds_d, bonds_f;
@@ -478,7 +523,7 @@ namespace quantModeling
                 std::vector<typename Model<T>::Transition> own;
                 for (const auto &model : models)
                     own.push_back(model->transition(previous, t, horizon));
-                for (const T &x : residual_factor(p, m, own, previous, t, horizon))
+                for (const T &x : residual_factor(p, m, own, previous, t, horizon, s.foreign_loading))
                     s.residual.push_back(x);
                 s.steps.insert(s.steps.end(), own.begin(), own.end());
                 const T y_d = m.y_d(t);
@@ -670,9 +715,12 @@ namespace quantModeling
                 const Real z0 = draw_d.next();
                 d = step->decay[0] * d + step->drift[0] + step->cholesky[0] * z0;
                 ws.x_d[i] = d;
+                Real foreign_normal = 0.0;
                 for (std::size_t k = 0; k < A; ++k, ++step)
                 {
                     const Real z1 = ws.draw_f[k].next();
+                    if (k == 0)
+                        foreign_normal = z1;
                     ws.normal[k] = ws.draw_s[k].next();
                     T &x = ws.x[k], &z = ws.z[k];
                     x = step->decay[1] * x + step->drift[1] + step->cholesky[1] * z0 + step->cholesky[2] * z1;
@@ -680,6 +728,8 @@ namespace quantModeling
                     z = z + step->drift[2] + step->cholesky[3] * z0 + step->cholesky[4] * z1 + mix[0] * ws.normal[0];
                     for (std::size_t j = 1; j <= k; ++j)
                         z = z + mix[j] * ws.normal[j];
+                    if (k > 0 && !s.foreign_loading.empty())
+                        z = z + s.foreign_loading[i * A + k] * foreign_normal;
                     ws.x_f[k * n + i] = x;
                     ws.spot[k * n + i] = s.spot_scale[i * A + k] * exp(z - s.G_d[i] * d + s.G_f[i * A + k] * x);
                 }
@@ -960,6 +1010,13 @@ namespace quantModeling
                 p.rho_assets.push_back(assets_->correlation(j, k));
                 add(XvaRiskFactor::CorrelationOfAssets, 0.0, "correlation of two assets");
             }
+        if (assets_ != nullptr && assets_->has_currency())
+            for (std::size_t k = 1; k < assets(); ++k)
+            {
+                owner = {k, k};
+                p.rho_foreign.push_back(assets_->foreign_rate_correlation(k));
+                add(XvaRiskFactor::CorrelationForeignSpot, 0.0, "correlation of the foreign rate and the spot");
+            }
         owner = {0, 0};
         add_credit_and_funding(add, inputs, f, p);
 
@@ -1075,6 +1132,8 @@ namespace quantModeling
                 }
                 for (const Real rho : p.rho_assets)
                     q.rho_assets.emplace_back(rho);
+                for (const Real rho : p.rho_foreign)
+                    q.rho_foreign.emplace_back(rho);
                 for (const Real h : p.hazard_c)
                     q.hazard_c.emplace_back(h);
                 for (const Real h : p.hazard_i)
@@ -1095,6 +1154,7 @@ namespace quantModeling
         result.tenors = run.tenors;
         result.labels = run.labels;
         result.assets = run.assets;
+        result.currency_and_shares = assets_ != nullptr && assets_->has_currency();
         return result;
     }
 

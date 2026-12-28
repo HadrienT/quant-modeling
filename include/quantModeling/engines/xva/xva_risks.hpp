@@ -146,6 +146,9 @@ namespace quantModeling
         /// twice, or the two assets of a correlation; {0, 0} for what
         /// belongs to none, or to the second currency. Empty otherwise.
         std::vector<std::array<std::size_t, 2>> assets;
+        /// Whether asset 0 is the exchange rate of a second currency, the
+        /// shares coming after it (a MultiAssetHullWhiteModel with one).
+        bool currency_and_shares = false;
         /// The value of each factor.
         std::vector<Real> levels;
         /// d output / d factor and its Monte-Carlo error, at

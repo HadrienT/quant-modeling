@@ -151,10 +151,19 @@ def store(monkeypatch):
     state["default_rates"] = True
     monkeypatch.setattr(db, "rating_default_rates", default_rates)
 
-    def two_currency_market(as_of, usd_times, usd_dfs, usd_hull_white):
+    def two_currency_market(
+        as_of, usd_times, usd_dfs, usd_hull_white, correlations=None
+    ):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
         estimate = xva_fx.Estimate
+        rho = correlations or xva_fx.Correlations(
+            estimate(0.72, 0.64, 0.79, 156),
+            estimate(-0.14, -0.29, 0.02, 156),
+            estimate(0.01, -0.15, 0.16, 156),
+            as_of - timedelta(days=1095),
+            as_of,
+        )
         # Built from the quotes, as xva_fx._foreign_rates does.
         quotes = [(float(t), r) for t, r in EUR_PAR.items()]
         vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
@@ -186,11 +195,11 @@ def store(monkeypatch):
                 xva_fx.FxVolatility(1.0, 0.068, 0.067, 0.069, 73, 0.068),
             ],
             fx_window_start=as_of - timedelta(days=10),
-            domestic_foreign=estimate(0.72, 0.64, 0.79, 156),
-            domestic_fx=estimate(-0.14, -0.29, 0.02, 156),
-            foreign_fx=estimate(0.01, -0.15, 0.16, 156),
-            correlation_start=as_of - timedelta(days=1095),
-            correlation_end=as_of,
+            domestic_foreign=rho.domestic_foreign,
+            domestic_fx=rho.domestic_fx,
+            foreign_fx=rho.foreign_fx,
+            correlation_start=rho.start,
+            correlation_end=rho.end,
         )
 
     state["euro"] = True
@@ -1953,7 +1962,7 @@ def test_two_currencies_have_their_sensitivities_too():
 def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
     market = xva_fx.market
 
-    def other_quotes(*args):
+    def other_quotes(*args, **kwargs):
         m = market(*args)
         moved = [(t, r + 1e-3) for t, r in m.rates.quotes]
         return replace(m, rates=replace(m.rates, quotes=moved))

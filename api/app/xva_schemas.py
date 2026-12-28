@@ -641,6 +641,15 @@ class EquityMarket(BaseModel):
     correlation_series: List[str]
     correlation_start: date
     correlation_end: date
+    correlation_foreign_rate: Optional[CorrelationEstimate] = Field(
+        default=None,
+        description="Next to a second currency: of its interest rate and the share",
+    )
+    correlation_fx: Optional[CorrelationEstimate] = Field(
+        default=None,
+        description="Next to a second currency: of the exchange rate (dollars per "
+        "euro) and the share",
+    )
 
 
 class EquityCorrelation(BaseModel):
