@@ -269,6 +269,44 @@ namespace quantModeling
             return false;
         }
 
+        /// Called by the engine before fit(): whether the sensitivities will
+        /// be asked for. A trade that regresses them needs the pilot for it.
+        virtual void request_sensitivities(bool /*wanted*/) {}
+
+        /**
+         * @brief Called by the engine once the trade can be valued (after
+         *        bind(), tabulate() and fit()) and before sensitivities() on
+         *        any path: a trade that reads them off tables builds them
+         *        here. Called again, it keeps those that still hold.
+         */
+        virtual void prepare_sensitivities() {}
+
+        /// What the path's sensitivities depend on beyond the date and the
+        /// state, worked out once per path for sensitivities_in(): the right
+        /// a Bermudan exercised.
+        virtual std::size_t path_regime(const Real * /*state*/, std::size_t /*dates*/) const { return 0; }
+
+        /// sensitivities(), given path_regime() of the whole path.
+        virtual bool sensitivities_in(std::size_t /*path_regime*/, std::size_t i, const Real *state,
+                                      std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols) const
+        {
+            return sensitivities(i, state, bonds, vols);
+        }
+
+        /// What the engine calls, on the path evaluate_path() has just run
+        /// with this workspace: a trade that replays a path keeps there what
+        /// it has decided.
+        virtual bool sensitivities_on_path(const Workspace * /*workspace*/, std::size_t path_regime, std::size_t i,
+                                           const Real *state, std::vector<BondExposure> &bonds,
+                                           std::vector<VolExposure> &vols) const
+        {
+            return sensitivities_in(path_regime, i, state, bonds, vols);
+        }
+
+        /// Whether a kernel can compute the sensitivities from compile()'s
+        /// program (engines/xva/simm_program.hpp).
+        virtual bool has_sensitivity_program() const { return has_program(); }
+
         // ── Supervisory delta (#154 B5) ─────────────────────────────────
 
         /// True when the trade is an option whose SA-CCR supervisory delta

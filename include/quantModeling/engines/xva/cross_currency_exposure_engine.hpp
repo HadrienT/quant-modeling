@@ -7,6 +7,7 @@
 #include "quantModeling/engines/xva/regression_future_value.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/instruments/base.hpp"
+#include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/models/rates/cross_currency_hull_white.hpp"
 #include "quantModeling/models/rates/multi_asset_hull_white.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
@@ -125,6 +126,9 @@ namespace quantModeling
 
         /// Dates the grid has to contain: fixings, payments, exercise.
         virtual std::vector<Time> event_times() const = 0;
+        /// Dates between two events where the exposure bends more than the
+        /// grid's own dates show (exposure_grid()).
+        virtual std::vector<Time> shape_times() const { return {}; }
         /// Last date at which the trade can still pay.
         virtual Time maturity() const = 0;
         /// Value today, in domestic currency, in closed form.
@@ -231,11 +235,45 @@ namespace quantModeling
      * An American or Bermudan `VanillaOption` is the same with an early
      * exercise, valued by regression (make_early_exercise_option).
      *
+     * A `CrossCurrencyBasisSwap` pays a floating rate in each currency
+     * (make_cross_currency_basis_swap).
+     *
      * @throws UnsupportedInstrument for anything else.
      */
     std::unique_ptr<CrossCurrencyFutureValue>
     make_cross_currency_future_value(const Instrument &instrument,
                                      const CrossCurrencyHullWhiteModel &model);
+
+    /**
+     * @brief A float-for-float cross-currency swap (#154 M4), in closed form
+     *        given the path.
+     *
+     * A leg whose notional is constant is the floating leg of a swap of its
+     * own currency and its notional at maturity: the one-currency engine's
+     * future values, the foreign one converted at the spot.
+     *
+     * With a resetting notional the domestic leg is a chain of loans, each of
+     * N_f S(s) from s to e. One not begun yet is worth at t, per unit of N_f,
+     *
+     *   S(t) P_f(t, s) [ β − 1 + m τ (P_d(t, e) / P_d(t, s)) exp(C(t)) ],
+     *
+     * β the deterministic basis between the curve its index projects on and
+     * the one it is discounted on (1 when they are the same), m the spread
+     * and C the convexity of a spot paid late (CrossCurrencyHullWhiteModel::
+     * late_payment_convexity). On one curve and without a spread the loans to
+     * come are therefore worth nothing: only the running one is left, and
+     * the leg is worth about its notional at every date.
+     *
+     * @throws InvalidInput on terms that are not a swap, or a running first
+     *         period without its fixings.
+     */
+    std::unique_ptr<CrossCurrencyFutureValue>
+    make_cross_currency_basis_swap(const CrossCurrencyBasisSwap &swap,
+                                   const CrossCurrencyHullWhiteModel &model);
+
+    /// The spread on the foreign leg at which the swap is worth nothing
+    /// today, the rest of its terms being as given: its par basis.
+    Real par_cross_currency_basis(CrossCurrencyBasisSwap swap, const CrossCurrencyHullWhiteModel &model);
 
     /**
      * @brief An option on the spot (an asset's price, or the exchange rate)
@@ -410,7 +448,10 @@ namespace quantModeling
          * width per grid date up to the expiry of each such option, after
          * those), whose regressions are differentiated (xva_risks.hpp).
          *
-         * @throws InvalidInput when simulate() would throw.
+         * @throws InvalidInput when simulate() would throw, when a currency
+         *         has a projection curve of its own (its basis would have to
+         *         be differentiated too), or on a trade without a
+         *         description, such as a swap whose notional is reset.
          */
         XvaRisks xva_risks(ExposureSimulationSettings settings, const XvaRiskInputs &inputs,
                            ThreadPool *pool = nullptr);

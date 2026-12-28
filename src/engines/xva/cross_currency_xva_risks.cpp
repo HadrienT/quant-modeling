@@ -1257,6 +1257,9 @@ namespace quantModeling
             throw InvalidInput("xVA risks: the funding spreads must be finite");
         if (!(inputs.exercise_smoothing >= 0.0))
             throw InvalidInput("xVA risks: the exercise smoothing must be >= 0");
+        if (!model_.domestic().single_curve() || !model_.foreign().single_curve())
+            throw InvalidInput("two-currency xVA risks: the sensitivities are computed under one curve per "
+                               "currency; one of them has a projection curve of its own");
         if (inputs.csa)
         {
             inputs.csa->validate();
