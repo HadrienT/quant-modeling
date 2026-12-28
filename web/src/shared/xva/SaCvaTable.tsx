@@ -6,11 +6,7 @@ import { amount, pct, tenorLabel } from "./format";
  * framework, MAR50) — each sensitivity, its supervisory risk weight, and the
  * capital of each risk class, FX and equity ones when the netting set has them.
  */
-export function SaCvaTable({
-	sa,
-}: {
-	sa: XvaSensitivities["sa_cva"];
-}) {
+export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 	const abroad = sa.currencies.map((c) => c.currency).join(", ");
 	const alsoAbroad = abroad ? ` · USD and ${abroad}` : "";
 	const rows: { name: string; detail: string; capital: number }[] = [
