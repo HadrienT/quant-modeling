@@ -726,10 +726,14 @@ namespace quantModeling::gpu
             u.grid_table = data.grid_table.empty() ? nullptr : mem.put(data.grid_table);
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's
-            // factors, as the CPU model computes them.
+            // factors, as the CPU model computes them. Under rough Bergomi
+            // too (#949): its rows hold the forward variance vol() reads,
+            // which event_rows_kernel does not know, and no interpreter
+            // runs the model whose bits the device's exp would match.
             // Under Heston-Hull-White, the bonds' exponents (#751).
             if (risk || data.event_rows.empty() || v.n_steps == 0 || req.model->curve ||
-                req.model->kind == DeviceModel::Kind::HestonHullWhite)
+                req.model->kind == DeviceModel::Kind::HestonHullWhite ||
+                req.model->kind == DeviceModel::Kind::RoughBergomi)
                 u.event_rows = mem.put(data.event_rows); // times and maturities: the blocks take their exp
             else
             {
