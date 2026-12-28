@@ -311,7 +311,7 @@ namespace quantModeling
         }
 
         /// inst_vol is L(S, t) sqrt(v).
-        Real variance_at(Time t, Real spot, Real inst_vol) const override
+        Real variance_state_at(Time t, Real spot, Real inst_vol) const override
         {
             const Real root = inst_vol / to_double(mc::leverage_staircase(leverage_grid(), T(spot), t));
             return root * root;

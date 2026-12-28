@@ -284,7 +284,7 @@ namespace quantModeling
         virtual bool variance_reversion(Real & /*kappa*/, Real & /*theta*/) const { return false; }
 
         /// That variance, from a sample's spot and inst_vol at t.
-        virtual Real variance_at(Time /*t*/, Real /*spot*/, Real inst_vol) const { return inst_vol * inst_vol; }
+        virtual Real variance_state_at(Time /*t*/, Real /*spot*/, Real inst_vol) const { return inst_vol * inst_vol; }
 
         /// The likelihood-ratio part of the risks (#495). A parameter that
         /// moves a draw the tape cannot follow -- a jump intensity, which

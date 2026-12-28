@@ -551,7 +551,7 @@ namespace quantModeling
                     x = source.next();
                 model->generate_path(z, path);
                 const auto v = [&](std::size_t e)
-                { return model->variance_at(dates[e], path[e].spots[0], path[e].inst_vol); };
+                { return model->variance_state_at(dates[e], path[e].spots[0], path[e].inst_vol); };
                 for (std::size_t e = 0; e < 2; ++e)
                 {
                     const double move = (v(e + 1) - theta) - (v(e) - theta) * std::exp(-kappa * (dates[e + 1] - dates[e]));

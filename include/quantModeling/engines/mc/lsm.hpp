@@ -258,7 +258,7 @@ namespace quantModeling
                                       moved[e * kTogether + b] = at.spots[0] / (at.numeraire * spot_mean[e]);
                                       vols[e * kTogether + b] =
                                           variance_control
-                                              ? std::sqrt(m->variance_at(product.timeline()[e], at.spots[0], at.inst_vol))
+                                              ? std::sqrt(m->variance_state_at(product.timeline()[e], at.spots[0], at.inst_vol))
                                               : at.inst_vol;
                                   }
                                   if (out[b].opportunities.empty())
