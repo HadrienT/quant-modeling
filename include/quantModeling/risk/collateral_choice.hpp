@@ -59,6 +59,8 @@ namespace quantModeling
 
         /// f_k at t; at a date where it jumps, the value before.
         Real forward_spread(Time t) const;
+        /// Its mean over (from, to], from < to.
+        Real average_forward(Time from, Time to) const;
     };
 
     /// The forward spreads between `dates` that two discount curves imply:
@@ -98,8 +100,10 @@ namespace quantModeling
         /// trades by.
         std::vector<Estimate> discount;
         /// exp(-∫_0^t max_k f_k): the same with known spreads, what a desk
-        /// that ignores the volatility discounts at. Never below `discount`
-        /// but for noise.
+        /// that ignores the volatility discounts at. Above `discount` for one
+        /// collateral against cash; not a bound in general: when the best
+        /// forward changes from one collateral to another far apart, each
+        /// one's drift fits its own curve and not that of the switch.
         std::vector<Real> intrinsic_discount;
     };
 
@@ -118,9 +122,8 @@ namespace quantModeling
     struct CollateralChoiceCost
     {
         Estimate colva;
-        /// The same when each party delivers what is expected to earn the
-        /// most at each date, max_k E[s_k(t)]: the choice without its
-        /// volatility.
+        /// The same with known spreads, max_k f_k(t): the counterpart of
+        /// CollateralChoiceCurve::intrinsic_discount.
         Estimate intrinsic;
         /// colva - intrinsic, on the same paths: < 0 where the bank holds the
         /// collateral (the counterparty has the option), > 0 where it posts.
@@ -128,17 +131,25 @@ namespace quantModeling
     };
 
     /**
-     * @brief ColVA = -Σ_i w_i E[D (C^+ max_{k in from_counterparty} s_k
-     *                          + C^- max_{k in from_bank} s_k)](t_i),
+     * @brief ColVA = -∫ E[D S (C^+ m_C + C^- m_I) exp(-∫_0^t m)] dt,
+     *        m_C = max_{k in from_counterparty} s_k,
+     *        m_I = max_{k in from_bank} s_k,
      *
      * C the collateral colva() charges a constant spread on -- called on the
-     * value at t - MPoR, > 0 held by the bank --, w the joint survival times
-     * the length of each date (running_cost_weights()). Each path of the cube
-     * draws one path of the spreads, whatever the lists, so that two choices
-     * on the same assets are compared on the same scenarios.
+     * value at t - MPoR, > 0 held by the bank --, S the joint survival, m the
+     * one of the two that the sign of C calls for,
+     * zero without collateral. The last factor makes it
+     * the change of rate from r to r + m: with collateral in full and one
+     * list, the value of the trades at one rate less at the other. A
+     * collateral whose curve is that of the trades then costs nothing,
+     * however volatile; without it, as in colva(), it would cost its drift
+     * φ - f. With two lists, a threshold or a margin period of risk it is an
+     * approximation, of the second order in the spreads.
      *
-     * First order: C is called on the value before this adjustment, where the
-     * discount curve above compounds.
+     * By periods of the cube's dates, trapezoid, each period on the mean of
+     * its forwards. Each path of the cube draws one path of the spreads,
+     * whatever the lists, so that two choices on the same assets are compared
+     * on the same scenarios.
      *
      * @throws InvalidInput as CollateralChoice::validate(), and on a cube
      *         that is not under the pricing measure.

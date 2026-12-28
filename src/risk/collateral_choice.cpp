@@ -1,7 +1,6 @@
 #include "quantModeling/risk/collateral_choice.hpp"
 
 #include "quantModeling/risk/collateral.hpp"
-#include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/gaussian_source.hpp"
 
 #include <algorithm>
@@ -38,16 +37,18 @@ namespace quantModeling
                 Real pivot = scale;
                 for (std::size_t m = 0; m < j; ++m)
                     pivot -= a[j * K + m] * a[j * K + m];
-                if (pivot < -1e-10 * scale)
+                // Rounding, divided by the root of the smallest pivot kept,
+                // stays far below what is refused.
+                if (pivot < -1e-6 * scale)
                     return false;
-                const bool known = pivot <= 1e-10 * scale;
+                const bool known = pivot <= 1e-8 * scale;
                 const Real root = known ? 0.0 : std::sqrt(pivot);
                 for (std::size_t i = j + 1; i < K; ++i)
                 {
                     Real rest = a[i * K + j];
                     for (std::size_t m = 0; m < j; ++m)
                         rest -= a[i * K + m] * a[j * K + m];
-                    if (known && std::abs(rest) > 1e-5 * std::sqrt(scale * a[i * K + i]))
+                    if (known && std::abs(rest) > 1e-3 * std::sqrt(scale * a[i * K + i]))
                         return false;
                     a[i * K + j] = known ? 0.0 : rest / root;
                 }
@@ -153,6 +154,19 @@ namespace quantModeling
         return forward_spreads[std::min(i, forward_spreads.size() - 1)];
     }
 
+    Real CollateralAsset::average_forward(Time from, Time to) const
+    {
+        Real sum = 0.0;
+        Time start = from;
+        for (const Time knot : until)
+            if (knot > start && knot < to)
+            {
+                sum += (knot - start) * forward_spread(knot);
+                start = knot;
+            }
+        return (sum + (to - start) * forward_spread(to)) / (to - from);
+    }
+
     CollateralAsset collateral_from_curves(const DiscountCurve &collateral, const DiscountCurve &reference,
                                            const std::vector<Time> &dates, Real mean_reversion, Real volatility)
     {
@@ -191,11 +205,12 @@ namespace quantModeling
                 if (!(a.until[i] > (i == 0 ? 0.0 : a.until[i - 1])) || !std::isfinite(a.until[i]))
                     throw InvalidInput("collateral choice: the dates must increase from above zero");
             for (const Real f : a.forward_spreads)
-                if (!std::isfinite(f))
-                    throw InvalidInput("collateral choice: the forward spreads must be finite");
-            if (!(a.mean_reversion >= 0.0) || !(a.volatility >= 0.0) || !std::isfinite(a.mean_reversion) ||
-                !std::isfinite(a.volatility))
-                throw InvalidInput("collateral choice: mean reversion and volatility must be finite and >= 0");
+                if (!(std::abs(f) <= 1.0))
+                    throw InvalidInput("collateral choice: a forward spread is a decimal within 100 % a year");
+            if (!(a.mean_reversion >= 0.0) || !std::isfinite(a.mean_reversion) || !(a.volatility >= 0.0) ||
+                !(a.volatility <= 1.0))
+                throw InvalidInput("collateral choice: the mean reversion must be finite and >= 0, the volatility "
+                                   "within [0, 1]");
         }
         validate_list(from_counterparty, K);
         validate_list(from_bank, K);
@@ -343,40 +358,75 @@ namespace quantModeling
         const std::size_t K = choice.assets.size(), n = times.size(), N = paths.paths;
         const std::vector<std::size_t> held = all_or(choice.from_counterparty, K);
         const std::vector<std::size_t> posted = all_or(choice.from_bank, K);
-        const std::vector<Real> weight = running_cost_weights(times, counterparty, own, 1.0);
-
-        std::vector<Step> steps;
-        std::vector<Real> mean(n * K), expected_held(n), expected_posted(n);
-        const std::vector<Real> nothing(K, 0.0);
+        // One period between two dates: the spreads at both ends on the forward
+        // of the period, so that a jump of a forward stays where it is.
+        struct Period
+        {
+            Time length;
+            Real survival; // both parties', at its end
+            Step step;
+            std::vector<Real> forward, start, end;
+        };
+        std::vector<Period> periods;
         for (std::size_t i = 0; i < n; ++i)
         {
-            steps.push_back(transition(choice, times[i] - (i == 0 ? 0.0 : times[i - 1])));
+            const Time from = i == 0 ? 0.0 : times[i - 1], to = times[i];
+            Period p{to - from, counterparty.survival(to) * own.survival(to), transition(choice, to - from),
+                     std::vector<Real>(K), std::vector<Real>(K), std::vector<Real>(K)};
             for (std::size_t k = 0; k < K; ++k)
-                mean[i * K + k] = expected_spread(choice.assets[k], choice.assets[k].forward_spread(times[i]), times[i]);
-            expected_held[i] = best(held, &mean[i * K], nothing);
-            expected_posted[i] = best(posted, &mean[i * K], nothing);
+            {
+                p.forward[k] = choice.assets[k].average_forward(from, to);
+                p.start[k] = expected_spread(choice.assets[k], p.forward[k], from);
+                p.end[k] = expected_spread(choice.assets[k], p.forward[k], to);
+            }
+            periods.push_back(std::move(p));
         }
+
+        // What the spreads cost a path, period after period, each discounted
+        // at the spreads paid before it.
+        struct Charge
+        {
+            Real cost = 0.0, discount = 1.0;
+            void add(Time length, Real c_start, Real c_end, Real s_start, Real s_end)
+            {
+                const Real paid = 0.5 * length * (s_start + s_end);
+                // (1 - e^{-paid}) / paid: a constant collateral costs
+                // 1 - e^{-∫ s} of itself, to rounding.
+                const Real within = std::abs(paid) < 1e-12 ? 1.0 : -std::expm1(-paid) / paid;
+                cost -= 0.5 * length * (c_start * s_start + c_end * s_end) * discount * within;
+                discount *= std::exp(-paid);
+            }
+        };
 
         Moments colva, intrinsic, time_value;
         InverseNormalSource normal(Pcg32(choice.seed, 2));
         std::vector<Real> x(K), z(K);
+        const std::vector<Real> nothing(K, 0.0);
+        // What the collateral c of a date earns whoever posted it; without
+        // any, the trades are discounted at their own rate.
+        const auto rate = [&held, &posted](Real c, const std::vector<Real> &mean, const std::vector<Real> &x)
+        { return c == 0.0 ? 0.0 : best(c > 0.0 ? held : posted, mean.data(), x); };
         for (std::size_t p = 0; p < N; ++p)
         {
             std::fill(x.begin(), x.end(), 0.0);
-            Real cost = 0.0, known = 0.0;
+            Charge cost, known;
             for (std::size_t i = 0; i < n; ++i)
             {
+                const Period &period = periods[i];
+                // The first period counts for its end alone (risk/xva.hpp).
+                const Real c_end = period.survival * collateral[p * n + i];
+                const Real c_start = i == 0 ? c_end : periods[i - 1].survival * collateral[p * n + i - 1];
+                const Real s_start = rate(c_start, period.start, x);
                 for (Real &value : z)
                     value = normal.next();
-                advance(steps[i], z, x);
-                const bool bank_holds = collateral[p * n + i] >= 0.0;
-                const Real c = weight[i] * collateral[p * n + i];
-                cost += c * best(bank_holds ? held : posted, &mean[i * K], x);
-                known += c * (bank_holds ? expected_held : expected_posted)[i];
+                advance(period.step, z, x);
+                cost.add(period.length, c_start, c_end, s_start, rate(c_end, period.end, x));
+                known.add(period.length, c_start, c_end, rate(c_start, period.forward, nothing),
+                          rate(c_end, period.forward, nothing));
             }
-            colva.add(cost);
-            intrinsic.add(known);
-            time_value.add(cost - known);
+            colva.add(cost.cost);
+            intrinsic.add(known.cost);
+            time_value.add(cost.cost - known.cost);
         }
         return {colva.estimate(N), intrinsic.estimate(N), time_value.estimate(N)};
     }

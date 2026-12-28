@@ -159,9 +159,11 @@ namespace quantModeling
         const Time mpor = 10.0 / 250.0;
         const ExposurePaths cube = forward_cube(1.12, 3.0, 1.0, 1000, mpor);
         CollateralChoice one;
-        one.assets = {flat(0.0025)};
+        // Small enough for the discounting at the spread, which colva() leaves
+        // out, to be nothing.
+        one.assets = {flat(1e-8)};
         XvaInputs on = inputs(one, mpor);
-        on.collateral_spread = 0.0025;
+        on.collateral_spread = 1e-8;
         on.borrowing_spread = 0.01;
         XvaInputs off = on;
         off.collateral_choice.reset();
@@ -170,9 +172,8 @@ namespace quantModeling
         EXPECT_EQ(a.cva.value, b.cva.value);
         EXPECT_EQ(a.fca, b.fca);
         EXPECT_EQ(a.colva, b.colva);
-        EXPECT_GT(std::abs(a.colva), 1e-3);
-        EXPECT_NEAR(b.collateral_choice->colva.value, a.colva, 1e-11);
-        EXPECT_NEAR(b.collateral_choice->colva.error, a.colva_error, 1e-11);
+        EXPECT_NEAR(b.collateral_choice->colva.value / a.colva, 1.0, 1e-7);
+        EXPECT_NEAR(b.collateral_choice->colva.error / a.colva_error, 1.0, 1e-7);
         EXPECT_EQ(b.collateral_choice->time_value.value, 0.0);
         EXPECT_NE(reduction_obstacle(on).find("cheapest"), std::string::npos);
     }
@@ -221,29 +222,116 @@ namespace quantModeling
         EXPECT_LT(choice.discount[1].value, 0.95);
     }
 
-    /// Each side's collateral is charged the best of its own list.
+    /// A collateral of 1 on given dates, no rate and no default.
+    static CollateralChoiceCost constant_cost(const CollateralChoice &c, const std::vector<Time> &times, std::size_t paths)
+    {
+        ExposurePaths cube;
+        cube.times = times;
+        cube.discount.assign(times.size(), 1.0);
+        cube.paths = paths;
+        cube.discount_weight.assign(paths * times.size(), 1.0);
+        cube.trade_values = {std::vector<Real>(paths * times.size(), 1.0)};
+        cube.trade_values_today = {1.0};
+        Csa csa;
+        csa.margin_period_of_risk = 0.0;
+        return cheapest_to_deliver_colva(cube, csa, {}, CreditCurve(0.0), CreditCurve(0.0), c);
+    }
+
+    /// The jump of a forward stays at its date, on the grid or off it.
+    TEST(CollateralChoice, AKnownSpreadCostsItsIntegralWhereverItJumps)
+    {
+        for (const Time jump : {1.0, 1.1})
+            for (const Time step : {1.0, 0.25})
+            {
+                std::vector<Time> times;
+                for (Time t = step; t < 4.0 + 1e-9; t += step)
+                    times.push_back(t);
+                CollateralChoice c;
+                c.assets = {flat(0.0)};
+                c.assets[0].until = {jump};
+                c.assets[0].forward_spreads = {0.0100, 0.0};
+                const CollateralChoiceCost cost = constant_cost(c, times, 2);
+                EXPECT_NEAR(cost.colva.value, std::expm1(-0.0100 * jump), 1e-15) << jump << " " << step;
+                EXPECT_EQ(cost.time_value.value, 0.0);
+            }
+    }
+
+    /// The change of rate, by the ColVA and by the discount factor.
+    TEST(CollateralChoice, AFullCollateralCostsTheDiscountFactorOfTheChoice)
+    {
+        std::vector<Time> times;
+        for (int i = 1; i <= 60; ++i)
+            times.push_back(i / 6.0);
+        // A collateral whose curve is the trades' costs nothing.
+        CollateralChoice c;
+        c.assets = {flat(0.0, 0.05, 0.0100)};
+        const CollateralChoiceCost alone = constant_cost(c, times, 40000);
+        EXPECT_NEAR(alone.colva.value, 0.0, 3.5 * alone.colva.error);
+        EXPECT_LT(alone.colva.error, 1e-3);
+        EXPECT_EQ(alone.intrinsic.value, 0.0);
+        // Cash next to it.
+        c.assets.push_back(flat(0.0));
+        const CollateralChoiceCost option = constant_cost(c, times, 40000);
+        const Real exact = discount_by_quadrature(c.assets[0], 10.0) - 1.0;
+        EXPECT_NEAR(option.colva.value, exact, 3.5 * option.colva.error);
+        EXPECT_LT(option.colva.error, 0.01 * std::abs(exact));
+        EXPECT_EQ(option.intrinsic.value, 0.0);
+
+        // A forward far in the money: its discounted value keeps its mean, so
+        // the adjustment is its value today at one rate less at the other.
+        const ExposurePaths cube = forward_cube(0.30, 10.0, 1.0, 20000);
+        XvaInputs in = inputs(c);
+        in.counterparty = in.own = CreditCurve(0.0);
+        const CollateralChoiceCost deep = *xva_report(cube, in).collateral_choice;
+        EXPECT_NEAR(deep.colva.value, exact * cube.trade_values_today[0], 3.5 * deep.colva.error);
+        EXPECT_LT(deep.colva.error, 0.02 * std::abs(deep.colva.value));
+    }
+
+    /// Each side's collateral is charged the best of its own list. At spreads
+    /// a thousandth as large, where the maximum scales and neither the
+    /// convexity nor the discounting counts.
     TEST(CollateralChoice, TheColvaIsTheCollateralTimesTheExpectedMaximum)
     {
         const Time T = 4.0;
-        const Real K = 1.15;
+        const Real K = 1.15, scale = 1e-3;
         const CrossCurrencyHullWhiteModel m = model();
         CollateralChoice c = three();
+        for (CollateralAsset &a : c.assets)
+        {
+            a.volatility *= scale;
+            for (Real &f : a.forward_spreads)
+                f *= scale;
+        }
         c.from_counterparty = {0, 1};
         c.from_bank = {1, 2};
         const ExposurePaths cube = forward_cube(K, T, 1.0, 40000);
         const XvaInputs in = inputs(c);
         const CollateralChoiceCost cost = *xva_report(cube, in).collateral_choice;
-        const std::vector<Real> weight = running_cost_weights(cube.times, in.counterparty, in.own, 1.0);
-        Real exact = 0.0;
+        // Per date: the length before it and the length after, each with the
+        // forwards of its own side of a jump.
+        Real exact = 0.0, charged_on_held = 0.0;
         for (std::size_t i = 0; i < cube.times.size() && cube.times[i] < T - 1e-9; ++i)
         {
-            const Time t = cube.times[i];
+            const Time t = cube.times[i], before = i == 0 ? 0.0 : cube.times[i - 1];
             const Real unit = 100.0 * m.domestic().discount().discount(T), sd = kVolatility * std::sqrt(t);
-            exact += weight[i] * unit * (black(m.forward_fx(T), K, sd, true) * best_of_cash_and_one(c, t) - black(m.forward_fx(T), K, sd, false) * best_of_the_two(c, t));
+            const Real held = black(m.forward_fx(T), K, sd, true), posted = black(m.forward_fx(T), K, sd, false);
+            const Real survival = in.counterparty.survival(t) * in.own.survival(t);
+            CollateralChoice after = c;
+            for (CollateralAsset &a : after.assets)
+            {
+                a.forward_spreads = {a.forward_spread(t + 1e-9)};
+                a.until.clear();
+            }
+            const auto rate = [&](const CollateralChoice &side)
+            { return held * best_of_cash_and_one(side, t) - posted * best_of_the_two(side, t); };
+            charged_on_held += unit * survival * (t - before) * held * best_of_cash_and_one(c, t);
+            exact -= unit * survival *
+                     ((i == 0 ? 1.0 : 0.5) * (t - before) * rate(c) + 0.5 * (cube.times[i + 1] - t) * rate(after));
         }
         EXPECT_NEAR(cost.colva.value, exact, 3.5 * cost.colva.error);
-        EXPECT_LT(cost.colva.error, 0.03 * std::abs(cost.intrinsic.value) + 1e-3);
-        EXPECT_NEAR(cost.time_value.value, cost.colva.value - cost.intrinsic.value, 1e-12);
+        // The two sides offset each other: the precision is that of one.
+        EXPECT_LT(cost.colva.error, 0.03 * charged_on_held);
+        EXPECT_NEAR(cost.time_value.value, cost.colva.value - cost.intrinsic.value, 1e-15);
     }
 
     TEST(CollateralChoice, TheOptionCostsWhoHoldsAndPaysWhoPosts)
@@ -276,7 +364,7 @@ namespace quantModeling
 
     TEST(CollateralChoice, TheErrorIsTheDispersionBetweenSeeds)
     {
-        constexpr int kSeeds = 40;
+        constexpr int kSeeds = 120;
         CollateralChoice c = three();
         Real sum = 0.0, sum2 = 0.0, variance = 0.0;
         Real curve_sum = 0.0, curve_sum2 = 0.0, curve_variance = 0.0;
@@ -296,8 +384,8 @@ namespace quantModeling
         }
         const auto dispersion = [](Real s, Real s2)
         { return std::sqrt((s2 / kSeeds - s * s / (kSeeds * kSeeds)) * kSeeds / (kSeeds - 1.0)); };
-        EXPECT_NEAR(dispersion(sum, sum2) / std::sqrt(variance), 1.0, 0.4);
-        EXPECT_NEAR(dispersion(curve_sum, curve_sum2) / std::sqrt(curve_variance), 1.0, 0.4);
+        EXPECT_NEAR(dispersion(sum, sum2) / std::sqrt(variance), 1.0, 0.25);
+        EXPECT_NEAR(dispersion(curve_sum, curve_sum2) / std::sqrt(curve_variance), 1.0, 0.25);
     }
 
     TEST(CollateralChoice, ReadsTheForwardSpreadsOffTwoCurves)
@@ -329,6 +417,10 @@ namespace quantModeling
         refused([](CollateralChoice &c)
                 { c.assets[1].until = {2.5, 1.0}; });
         refused([](CollateralChoice &c)
+                { c.assets[1].forward_spreads[0] = -100.0; });
+        refused([](CollateralChoice &c)
+                { c.assets[1].volatility = 50.0; });
+        refused([](CollateralChoice &c)
                 { c.assets[1].volatility = -0.01; });
         refused([](CollateralChoice &c)
                 { c.assets[1].mean_reversion = -0.01; });
@@ -347,6 +439,13 @@ namespace quantModeling
         same.correlation = {1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0};
         same.assets[2].mean_reversion = same.assets[1].mean_reversion;
         EXPECT_NO_THROW(collateral_choice_curve(same, {1.0}, {}, 10));
+        // Four that one factor drives: rounding must not refuse them.
+        CollateralChoice one_factor;
+        one_factor.assets = {flat(0.0, 0.889, 0.0022), flat(0.0, 0.891, 0.0012), flat(0.0, 0.787, 0.0012),
+                             flat(0.0, 0.243, 0.0063)};
+        one_factor.correlation.assign(16, 1.0);
+        for (const Time t : {0.04, 0.25, 1.0, 5.0})
+            EXPECT_NO_THROW(constant_cost(one_factor, {t}, 2)) << t;
 
         EXPECT_THROW(collateral_choice_curve(three(), {}), InvalidInput);
         EXPECT_THROW(collateral_choice_curve(three(), {2.0, 1.0}), InvalidInput);

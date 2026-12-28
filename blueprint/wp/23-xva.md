@@ -3847,13 +3847,18 @@ and 1.8; both read). Two uses:
 
 $$
 \frac{P^{ctd}(0,T)}{P(0,T)} = E\Big[e^{-\int_0^T \max_k s_k}\Big], \qquad
-ColVA = -\sum_i w_i\, E\Big[D\,\big(C^+ \max_{k \in \mathcal{C}} s_k + C^- \max_{k \in \mathcal{I}} s_k\big)\Big](t_i),
+ColVA = -\int_0^T E\Big[D\, S_C S_I\,\big(C^+ m_\mathcal{C} + C^- m_\mathcal{I}\big)\, e^{-\int_0^t m}\Big]\,dt, \quad m_\mathcal{C} = \max_{k \in \mathcal{C}} s_k,
 $$
 
 $\mathcal{C}$ what the counterparty may deliver, $\mathcal{I}$ what the bank may: a party
-that does not exercise its choice has a list of one. The spreads are Hull-White processes,
+that does not exercise its choice has a list of one; $m$ is the one of the two that the
+sign of $C$ calls for. The last factor, which `colva` does not have, makes the adjustment
+the change of rate from $r$ to $r + m$: without it a collateral whose curve is that of the
+trades costs its convexity, and the option is worth 2 % too much in the example below (5 % for a
+collateral constant over ten years at the same volatility).
+The spreads are Hull-White processes,
 correlated, each fitted to its forward curve ($E[e^{-\int s_k}]$ is the curve's), drawn by
-their exact transition. The ColVA draws one path of spreads per path of the cube.
+their exact transition; a period between two dates reads the mean of its forwards. The ColVA draws one path of spreads per path of the cube.
 
 **Where.** `risk/collateral_choice.hpp`: `CollateralChoice`, `collateral_from_curves()`,
 `collateral_choice_curve()`, `cheapest_to_deliver_colva()`; `XvaInputs::collateral_choice`
@@ -3870,22 +3875,24 @@ at most 0.00012):
 | 0 | 1.0000 | 0.9818 | 0.9636 |
 | +20 bp | 0.9802 | 0.9701 | 0.9531 |
 
-A ten-year receiver swap of 10 million (curve flat at 4 %, Hull-White 3 % and 1 %, CSA
+A ten-year receiver swap of 10 million (annual against quarterly, curve flat at 4 %, Hull-White 3 % and 1 %, CSA
 without a threshold, hazards 2 % and 1 %, 20 000 paths), cash against a currency at −10 bp,
 $\kappa$ = 5 %, $\xi$ = 40 bp. The intrinsic part is zero, all of it is time value:
 
 | Fixed rate, value today | the counterparty chooses | the bank chooses | both |
 |---|---|---|---|
-| 4.04 %, −33 183 | −6 123 ± 88 | +3 707 ± 70 | −2 416 ± 118 |
-| 3.00 %, −873 322 | −2 686 ± 52 | +8 065 ± 113 | +5 378 ± 129 |
+| 4.04 %, −33 183 | −5 986 ± 85 | +3 635 ± 68 | −2 344 ± 114 |
+| 3.00 %, −873 322 | −2 629 ± 50 | +7 909 ± 109 | +5 293 ± 125 |
 
 The report takes 1.3 s instead of 1.0 s. **These volatilities are inputs chosen for the
 example, not calibrated**: `data-ingest` has no cross-currency basis curve to fit them to.
 
 **Checked** (`testCollateralChoice.cpp`): one collateral of known spread gives `colva`; the
 expected spread is the maximum of two Gaussians (closed form); the discount factor is a
-backward quadrature; the ColVA of an FX forward is Black's formula times the closed-form
-maxima; one more collateral costs who holds and pays who posts; the two sides mirror each
+backward quadrature; the ColVA of a constant collateral, and of an FX forward far in the
+money, is that quadrature; a collateral whose curve is the trades' costs nothing; a jump of
+a forward costs what it lasts, on the grid or off it; at small spreads the ColVA of an FX
+forward is Black's formula times the closed-form maxima; one more collateral costs who holds and pays who posts; the two sides mirror each
 other; the errors against the dispersion of seeds. Mutations: without the convexity, the
 decay, the correlation, or with the two lists exchanged, tests fail.
 
@@ -3893,7 +3900,7 @@ decay, the correlation, or with the two lists exchanged, tests fail.
 (Wolf et al. call the independence "a strong assumption" for a rates product: for a swap at
 par, whose expected collateral is small, a correlation could weigh more than the option);
 sticky collateral, where only new calls may be paid in another currency; haircuts other than
-through the spread; the compounding of the adjustment in the collateral called; the
+through the spread; the collateral called on the value once adjusted; the
 collateral of the day (it is read at $t - \text{MPoR}$, as in `colva`); the adjustment under
 wrong-way risk; the binding, the API and the page.
 
