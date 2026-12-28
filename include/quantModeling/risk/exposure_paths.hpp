@@ -122,6 +122,18 @@ namespace quantModeling
         /// when no SIMM was asked for.
         std::string simm_version;
 
+        /**
+         * @brief The level of rates at (path, date): the zero-coupon rate of
+         *        the domestic curve in that scenario over the next
+         *        `rate_level_tenor` years, continuously compounded. Empty
+         *        unless the simulation was asked for it
+         *        (ExposureSimulationSettings::rate_level_tenor, #154 C2): what
+         *        a hazard that follows rates is read on.
+         */
+        std::vector<Real> rate_level;
+        /// Its tenor; 0 when it was not kept.
+        Time rate_level_tenor = 0.0;
+
         /// Where the paths were valued: "cpu" or "gpu" (lot X7).
         std::string device = "cpu";
         /// How many cards shared them; 0 on the CPU.

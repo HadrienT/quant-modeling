@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace quantModeling::scripting
@@ -43,6 +44,10 @@ namespace quantModeling::scripting
 
         void process(std::vector<Event> &events)
         {
+            work_ = 0;
+            held_ = 0;
+            for (const Domain &d : var_domain_)
+                held_ += d.parts().size();
             for (Event &event : events)
                 for (ExprTree &statement : event.statements)
                     collect(*statement);
@@ -80,8 +85,14 @@ namespace quantModeling::scripting
             {
                 const auto &var =
                     static_cast<const NodeVar &>(*assign->arguments[0]);
-                var_domain_[var.index] = domain_union(
-                    var_domain_[var.index], domain_of(*assign->arguments[1]));
+                Domain &domain = var_domain_[var.index];
+                const Domain assigned = domain_of(*assign->arguments[1]);
+                held_ -= domain.parts().size();
+                work_ += domain.parts().size() + assigned.parts().size();
+                domain = domain_union(spent() ? domain.hull() : domain, assigned);
+                if (domain.parts().size() > kMaxValues || held_ + domain.parts().size() > kMaxHeld)
+                    domain = domain.hull();
+                held_ += domain.parts().size();
                 return;
             }
             if (const auto *control = dynamic_cast<const NodeControlPays *>(&node))
@@ -96,7 +107,51 @@ namespace quantModeling::scripting
                     collect(*child);
         }
 
-        Domain domain_of(const Node &n) const
+        // A variable's isolated values can multiply from a line to the next
+        // (`y = x * 3 + x`: the square of x's), so a dozen lines would never
+        // finish (issue #967). Past one of these bounds a set of values is
+        // replaced by the interval it spans, the fallback of domain.hpp: the
+        // hard price does not read it, a smoothed run smooths the test
+        // instead of interpolating between the values. The library's scripts
+        // are far below them, and so is a daily counter over 30 years; the
+        // sum of two daily counters over a year is not.
+
+        /// Values combined over the whole script.
+        static constexpr std::size_t kMaxWork = 500'000'000;
+        /// ... in one operation, which holds them all in memory.
+        static constexpr std::size_t kMaxPairs = 1'000'000;
+        /// ... in one set: an expression holds one per level of nesting
+        /// while it is read, 16 bytes a value.
+        static constexpr std::size_t kMaxValues = 20'000;
+        /// ... and held by the variables' domains together.
+        static constexpr std::size_t kMaxHeld = 5'000'000;
+
+        bool spent() const { return work_ > kMaxWork; }
+
+        /// Both sides of a binary operation, as intervals when their values
+        /// are too many to combine.
+        std::pair<Domain, Domain> pair_of(const Node &n)
+        {
+            std::pair<Domain, Domain> p{domain_of(*n.arguments[0]), domain_of(*n.arguments[1])};
+            const std::size_t a = p.first.parts().size(), b = p.second.parts().size();
+            if (a * b > kMaxPairs) // no overflow: each at most kMaxValues
+                return {p.first.hull(), p.second.hull()};
+            // Two sets of several values combine unsorted, and sorting them
+            // is most of the work.
+            work_ += a > 1 && b > 1 ? 32 * a * b : a * b;
+            return p;
+        }
+
+        Domain domain_of(const Node &n)
+        {
+            if (const auto *v = dynamic_cast<const NodeVar *>(&n); v && spent())
+                return var_domain_[v->index].hull(); // without copying its values
+            Domain out = combine(n);
+            work_ += out.parts().size();
+            return spent() || out.parts().size() > kMaxValues ? out.hull() : out;
+        }
+
+        Domain combine(const Node &n)
         {
             auto d = [&](std::size_t k)
             { return domain_of(*n.arguments[k]); };
@@ -124,11 +179,20 @@ namespace quantModeling::scripting
                 }
 
             if (dynamic_cast<const NodeAdd *>(&n))
-                return d(0) + d(1);
+            {
+                const auto [a, b] = pair_of(n);
+                return a + b;
+            }
             if (dynamic_cast<const NodeSub *>(&n))
-                return d(0) - d(1);
+            {
+                const auto [a, b] = pair_of(n);
+                return a - b;
+            }
             if (dynamic_cast<const NodeMult *>(&n))
-                return d(0) * d(1);
+            {
+                const auto [a, b] = pair_of(n);
+                return a * b;
+            }
             if (dynamic_cast<const NodeDiv *>(&n))
                 return d(0) / d(1);
             if (dynamic_cast<const NodeUminus *>(&n))
@@ -136,9 +200,15 @@ namespace quantModeling::scripting
             if (dynamic_cast<const NodeUplus *>(&n))
                 return d(0);
             if (dynamic_cast<const NodeMin *>(&n))
-                return domain_min(d(0), d(1));
+            {
+                const auto [a, b] = pair_of(n);
+                return domain_min(a, b);
+            }
             if (dynamic_cast<const NodeMax *>(&n))
-                return domain_max(d(0), d(1));
+            {
+                const auto [a, b] = pair_of(n);
+                return domain_max(a, b);
+            }
             if (dynamic_cast<const NodeAbs *>(&n))
                 return domain_abs(d(0));
             if (dynamic_cast<const NodeExp *>(&n))
@@ -157,8 +227,8 @@ namespace quantModeling::scripting
 
         void mark(NodeComparison &n, Op op)
         {
-            const Domain diff =
-                domain_of(*n.arguments[0]) - domain_of(*n.arguments[1]);
+            const auto [lhs, rhs] = pair_of(n);
+            const Domain diff = lhs - rhs;
 
             // region of `diff` on which the comparison is true
             bool always_true = false;
@@ -266,6 +336,8 @@ namespace quantModeling::scripting
 
         std::vector<Domain> var_domain_;
         double default_eps_;
+        std::size_t work_ = 0;
+        std::size_t held_ = 0; ///< set from var_domain_ by process()
     };
 
 } // namespace quantModeling::scripting

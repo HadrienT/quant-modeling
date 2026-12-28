@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
 
 import pandas as pd
 import quantmodeling as qm
 
-from .. import cancellation, credit, db, rates_derivatives
+from .. import cancellation, credit, db, issuer_credit, rates_derivatives
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     pass
@@ -26,6 +26,7 @@ from .base import (
     XvaUnavailable,
     _BUSINESS_DAYS,
 )
+from . import issuers
 from .demos import _RATING_SERIES
 
 
@@ -98,6 +99,81 @@ def _credit(
     return CreditInput(
         rating=rating, spread=spread, hazard=boot["hazards"][0], as_of=as_of
     )
+
+
+def _party(
+    rating: str,
+    key: Optional[str],
+    recovery: float,
+    rates: _Rates,
+    warnings: List[str],
+    today: Optional[date],
+) -> CreditInput:
+    """The credit curve of one party: its rating's or, when the request names an
+    issuer, the one of its CDS. An issuer without a usable one is given its
+    rating's, and the answer says why."""
+    if key is None:
+        return _credit(rating, recovery, rates, warnings)
+    issuer = issuers.find(key)
+    try:
+        return issuers.cds_curve(issuer, rating, recovery, today)
+    except issuer_credit.IssuerCurveUnavailable as exc:
+        proxy = _credit(rating, recovery, rates, warnings)
+        return proxy.model_copy(update={"issuer": issuer.name, "not_cds": str(exc)})
+
+
+def _hazard_curve(
+    party: CreditInput, horizon: List[float]
+) -> Tuple[List[float], List[float]]:
+    if party.source == "cds":
+        return party.times, party.hazards
+    return horizon, [party.hazard]
+
+
+def _spreads(
+    party: CreditInput, tenors: Sequence[float], rates: _Rates, recovery: float
+) -> List[Tuple[float, float]]:
+    """The spread quoted at each tenor: the same at all of them for a rating, the
+    par spreads of the curve for CDS."""
+    if party.source == "rating":
+        return [(t, party.spread) for t in tenors]
+    discount = (rates.times, rates.dfs)
+    return [
+        (t, issuers.par_spread(party.times, party.hazards, t, discount, recovery))
+        for t in tenors
+    ]
+
+
+def _credit_warning(counterparty: CreditInput, own: CreditInput) -> str:
+    """What the two credit curves are, and that two methods do not compare."""
+    if counterparty.issuer is None and own.issuer is None:
+        return (
+            "Counterparty and own credit curves are rating proxies built from bond "
+            "spreads (ICE BofA indices), not CDS quotes of a name"
+        )
+
+    def said(who: str, c: CreditInput) -> str:
+        if c.source == "cds":
+            return (
+                f"The credit curve of {who}, {c.issuer}, is built from "
+                f"{sum(q.trades for q in c.quotes)} CDS trades published by DTCC up "
+                f"to {c.as_of.isoformat()}: medians of trades, not dealer quotes, "
+                f"with the spread held flat after {c.quotes[-1].maturity.year}"
+            )
+        named = f", {c.issuer}," if c.issuer else ""
+        why = f" ({c.not_cds})" if c.not_cds else ""
+        return (
+            f"The credit curve of {who}{named} is the proxy of the rating "
+            f"{c.rating}, from bond spreads{why}"
+        )
+
+    text = f"{said('the counterparty', counterparty)}. {said('the bank', own)}"
+    if counterparty.source != own.source:
+        text += (
+            ". One party is on CDS and the other on bond spreads, which hold a "
+            "liquidity premium as well: the CVA and the DVA are not on one scale"
+        )
+    return text
 
 
 def _historical(req: XvaRequest) -> HistoricalDynamics:

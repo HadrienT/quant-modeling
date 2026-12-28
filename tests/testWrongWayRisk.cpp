@@ -478,7 +478,7 @@ namespace quantModeling
             PathwiseSurvival q;
             q.times = {1.0, 2.0};
             q.paths = 3;
-            q.b = 1.0;
+            q.drivers.value = 1.0;
             q.a = {0.0, 0.0};
             q.survival = {0.95, 0.9, 0.97, nearly_dead, 0.9, 0.85};
             const std::vector<Real> discount = {0.98, 0.95, 0.97, 0.96, 0.99, 0.94};

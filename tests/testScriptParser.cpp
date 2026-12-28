@@ -463,4 +463,69 @@ namespace quantModeling::scripting
                   std::string::npos);
     }
 
+    // ── what a script may hold (issue #967) ─────────────────────────────────
+
+    namespace
+    {
+        std::string repeated(const std::string &s, std::size_t n)
+        {
+            std::string out;
+            for (std::size_t i = 0; i < n; ++i)
+                out += s;
+            return out;
+        }
+        std::string on_a_date(const std::string &statement)
+        {
+            return "2025-06-03\n    " + statement + "\n";
+        }
+    } // namespace
+
+    TEST(ScriptParser, DeepNestingIsAnErrorNotAStackOverflow)
+    {
+        // Each of these ended the process: the parser or the tree's
+        // destructor ran out of call stack.
+        const auto nested = [](const std::string &open, const std::string &core, const std::string &close,
+                               std::size_t n)
+        { return on_a_date("x = " + repeated(open, n) + core + repeated(close, n)); };
+        EXPECT_NO_THROW(parse_script(nested("(", "1", ")", 100)));
+        EXPECT_THROW(parse_script(nested("(", "1", ")", 40'000)), ScriptError);
+        EXPECT_THROW(parse_script(nested("abs(", "1", ")", 15'000)), ScriptError);
+        EXPECT_THROW(parse_script(nested("1^", "1", "", 40'000)), ScriptError);
+
+        const auto conditions = [](const std::string &before, std::size_t n)
+        { return on_a_date("if " + repeated(before, n) + "1 = 1 then x = 1 endIf"); };
+        EXPECT_NO_THROW(parse_script(conditions("not ", 100)));
+        EXPECT_THROW(parse_script(conditions("not ", 20'000)), ScriptError);
+
+        const auto ifs = [](std::size_t n)
+        { return on_a_date(repeated("if spot() > 1 then ", n) + "x = 1" + repeated(" endIf", n)); };
+        EXPECT_NO_THROW(parse_script(ifs(100)));
+        EXPECT_THROW(parse_script(ifs(3'000)), ScriptError);
+    }
+
+    TEST(ScriptParser, ALongStatementIsAnErrorNotAStackOverflow)
+    {
+        // a + b + c + ... leans left: as deep as it has operators, with no
+        // nesting in the text.
+        for (const std::string op : {"+", "*"})
+        {
+            EXPECT_NO_THROW(parse_script(on_a_date("x = " + repeated("1" + op, 1'000) + "1")));
+            EXPECT_THROW(parse_script(on_a_date("x = " + repeated("1" + op, 45'000) + "1")), ScriptError);
+        }
+        EXPECT_THROW(parse_script(on_a_date("if " + repeated("1=1 or ", 12'000) + "1=1 then x = 1 endIf")),
+                     ScriptError);
+        // The count is per statement.
+        EXPECT_NO_THROW(parse_script("2025-06-03\n" + repeated("    x = " + repeated("1+", 1'500) + "1\n", 10)));
+    }
+
+    TEST(ScriptParser, TheSizeIsBoundedOnceTheDatesAreExpanded)
+    {
+        // Thirty years of daily observations are a product; two million
+        // dates are not.
+        const std::string block = "    if spot() > 100 then x = x + 1 endIf\n";
+        EXPECT_GT(parse_script("schedule(2025-06-03, 2055-06-03, 1D, TARGET, F)\n" + block).size(), 7'000u);
+        EXPECT_THROW(parse_script("schedule(2025-06-03, 9999-06-03, 1D, NONE, F)\n" + block), ScriptError);
+        EXPECT_THROW(parse_script(on_a_date("x = 1") + std::string(Parser::kMaxSourceLength, '\n')), InvalidInput);
+    }
+
 } // namespace quantModeling::scripting

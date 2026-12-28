@@ -4,8 +4,10 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/credit_curve.hpp"
 #include "quantModeling/market/csa.hpp"
+#include "quantModeling/risk/capital.hpp"
 #include "quantModeling/risk/collateral_path.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
+#include "quantModeling/risk/initial_margin.hpp"
 
 #include <array>
 #include <cstddef>
@@ -16,8 +18,8 @@
 
 /**
  * @file xva_risks.hpp
- * @brief The sensitivities of CVA, DVA and FVA of a netting set to every
- *        input of the model, by adjoint differentiation
+ * @brief The sensitivities of CVA, DVA, FVA, MVA and KVA of a netting set to
+ *        every input of the model, by adjoint differentiation
  *        (blueprint/wp/23-xva.md §13.5 and §14.13, lot X8).
  *
  * The algorithm is the check-pointed adjoint Monte-Carlo of Savine (WP 17
@@ -72,9 +74,14 @@
  * run, make_future_value(bermudan, model, AmcSettings{}).
  *
  * Covered: trades with a closed form (swaps, European swaptions) and
- * Bermudan swaptions by regression, under one curve, with or without variation margin. Not
+ * Bermudan swaptions by regression, under one curve, with or without variation margin,
+ * and on top of it initial margin by regression, the capital (SA-CCR, or the
+ * internal model on its expected profile) and a hazard that follows the value.
+ * These hold numbers solved on all the paths (a regression, a(t), an expected
+ * exposure): a path carries its share of their equations, so that it is still
+ * differentiated alone (src/engines/xva/path_adjustments.hpp). Not
  * covered: the other trades valued by regression (scripts, the regression
- * twins), initial margin, wrong-way risk, capital.
+ * twins), a margin that is SIMM.
  */
 
 namespace quantModeling
@@ -91,9 +98,11 @@ namespace quantModeling
         Dva,
         Fca,
         Fba,
-        CvaUnilateral ///< the bank assumed default-free: the regulatory CVA
+        CvaUnilateral, ///< the bank assumed default-free: the regulatory CVA
+        Mva,           ///< zero without XvaRiskInputs::initial_margin
+        Kva            ///< zero without XvaRiskInputs::capital
     };
-    inline constexpr std::size_t kXvaOutputs = 5;
+    inline constexpr std::size_t kXvaOutputs = 7;
 
     enum class XvaRiskFactor
     {
@@ -118,7 +127,13 @@ namespace quantModeling
         CorrelationDomesticForeign,
         CorrelationDomesticSpot,
         CorrelationForeignSpot,
-        CorrelationOfAssets ///< of two assets of the netting set (§14.19)
+        CorrelationOfAssets, ///< of two assets of the netting set (§14.19)
+        // Inputs of a run that asks for what reads them, after all the
+        // others.
+        InitialMarginSpread,
+        CostOfCapital,
+        WrongWayB,
+        OwnWrongWayB
     };
 
     struct XvaRiskInputs
@@ -132,6 +147,34 @@ namespace quantModeling
         /// The CSA (variation margin), or none.
         std::optional<Csa> csa;
         MarginPeriodCashflows cashflows = MarginPeriodCashflows::Paid;
+
+        // ── Margin, capital and wrong-way risk: as in XvaInputs ─────────
+
+        /// Initial margin by regression, both ways; needs a CSA. The amounts
+        /// of today it is scaled to, when given, are held.
+        std::optional<DimSettings> initial_margin;
+        Real initial_margin_spread = 0.0;
+        /**
+         * @brief Where the margin's fitted variance is not positive, the
+         *        average variance of the date stands in for it, and the margin
+         *        jumps: it becomes a ramp, for a fitted variance between 0 and
+         *        this share of the average (MarginFit, path_adjustments.hpp).
+         *        0 keeps the jump: the pricing report's margin, and
+         *        sensitivities that miss it.
+         */
+        Real margin_smoothing = 0.05;
+        /// Its trades in the order of the engine's for SA-CCR. The options'
+        /// paths (`option_underlying`) are the run's own: it is not read.
+        /// Not covered: FutureExposure::PathByPath; SA-CCR of an option with
+        /// several exercise dates, or of an option of the two-factor engine.
+        std::optional<CapitalInputs> capital;
+        Real cost_of_capital = 0.10;
+        /// The hazards that follow the value of the netting set: the CVA and
+        /// the DVA alone, or `wrong_way_everywhere` every adjustment.
+        Real wrong_way_b = 0.0;
+        bool wrong_way_everywhere = false;
+        Real own_wrong_way_b = 0.0; ///< needs `wrong_way_everywhere`
+
         /**
          * @brief Half-width of the ramp that replaces the exercise indicator
          *        of an option, in standard deviations of the underlying's
@@ -206,6 +249,11 @@ namespace quantModeling
         /// market quotes, say) is applied to, batch by batch, to carry the
         /// Monte-Carlo error through it.
         std::vector<Real> batch_risks;
+        /// The paths of each batch: 64, but for the last; or, in a run that
+        /// solves something on all its paths (initial margin, wrong-way risk,
+        /// the internal model), a few groups of them, each holding
+        /// what the sensitivities would be had it been solved on that group.
+        std::vector<std::size_t> batch_paths;
 
         std::size_t index(XvaOutput o, std::size_t factor) const
         {

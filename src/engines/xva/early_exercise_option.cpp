@@ -25,12 +25,13 @@ namespace quantModeling
         {
           public:
             EarlyExerciseOption(const VanillaOption &option, const CrossCurrencyHullWhiteModel &model,
-                                const AmcSettings &settings)
+                                const AmcSettings &settings, std::shared_ptr<const SmileMap> smile)
                 : model_(model), strike_(option.payoff->strike()), notional_(option.notional), call_(option.payoff->type() == OptionType::Call), american_(option.exercise->type() == ExerciseType::American),
                   // A rate that stands for a known yield is not a variable of
                   // the state: a regressor that does not move.
                   foreign_moves_(model.foreign().sigma() > kDeterministicRateVolatility),
                   settings_(plain(settings)),
+                  smile_(std::move(smile)),
                   dates_(option.exercise->dates())
             {
                 if (!std::isfinite(notional_))
@@ -46,8 +47,9 @@ namespace quantModeling
                     previous = t;
                 }
                 // One unit of it; it checks the strike.
-                european_ = make_cross_currency_future_value(
-                    VanillaOption(option.payoff, std::make_shared<EuropeanExercise>(dates_.back()), 1.0), model);
+                const VanillaOption at_the_end(option.payoff, std::make_shared<EuropeanExercise>(dates_.back()), 1.0);
+                european_ = smile_ ? make_smile_option(at_the_end, model, smile_)
+                                   : make_cross_currency_future_value(at_the_end, model);
             }
 
             std::vector<Time> event_times() const override { return dates_; }
@@ -128,7 +130,7 @@ namespace quantModeling
                     for (std::size_t p = 0; p < N; ++p)
                     {
                         const CrossCurrencyPath path = pilot.path(p);
-                        const Real payoff = payoff_at(path.spot[i]), waiting = european[p * m + i];
+                        const Real payoff = payoff_at(european_->underlying_price(i, path)), waiting = european[p * m + i];
                         if (exercises(payoff, waiting + premium(i, path)))
                         {
                             held[p] = (payoff - waiting) * pilot.deflator[p * n + i];
@@ -167,7 +169,7 @@ namespace quantModeling
                 for (std::size_t i = 0; i < std::min(dates, expiry_index_ + 1); ++i)
                 {
                     const Real waiting = values[i] + premium(i, path);
-                    const Real payoff = exercisable_[i] ? payoff_at(path.spot[i]) : 0.0;
+                    const Real payoff = exercisable_[i] ? payoff_at(european_->underlying_price(i, path)) : 0.0;
                     if (exercises(payoff, waiting))
                     {
                         // Paid at once; nothing is left from this date on.
@@ -184,7 +186,7 @@ namespace quantModeling
             bool describe(xva::TwoFactorTerms &terms) const override
             {
                 fitted();
-                terms.early.push_back({{strike_, dates_.back(), call_, notional_},
+                terms.early.push_back({{strike_, dates_.back(), call_, notional_, smile_},
                                        exercisable_,
                                        premium_,
                                        foreign_moves_,
@@ -197,10 +199,11 @@ namespace quantModeling
             bool has_underlying_price() const override { return true; }
             Real underlying_price(std::size_t i, const CrossCurrencyPath &path) const override
             {
-                return path.spot[i];
+                return european_->underlying_price(i, path);
             }
             Real underlying_price_today() const override { return model_.spot(); }
             bool underlying_is_the_spot() const override { return true; }
+            bool follows_smile() const override { return smile_ != nullptr; }
 
           private:
             static constexpr std::size_t kRegressors = 3;
@@ -241,7 +244,8 @@ namespace quantModeling
             Real strike_, notional_;
             bool call_, american_, foreign_moves_;
             AmcSettings settings_;
-            std::vector<Time> dates_; ///< exercise dates, the last one the expiry
+            std::shared_ptr<const SmileMap> smile_; ///< of the share it is written on, or none
+            std::vector<Time> dates_;               ///< exercise dates, the last one the expiry
             std::unique_ptr<CrossCurrencyFutureValue> european_;
             std::size_t expiry_index_ = 0;
             std::vector<bool> exercisable_;           ///< per grid date up to the expiry
@@ -254,11 +258,11 @@ namespace quantModeling
 
     std::unique_ptr<CrossCurrencyFutureValue>
     make_early_exercise_option(const VanillaOption &option, const CrossCurrencyHullWhiteModel &model,
-                               const AmcSettings &settings)
+                               const AmcSettings &settings, std::shared_ptr<const SmileMap> smile)
     {
         if (!option.payoff || !option.exercise || option.exercise->dates().empty())
             throw InvalidInput("early-exercise option: a payoff and exercise dates are needed");
-        return std::make_unique<EarlyExerciseOption>(option, model, settings);
+        return std::make_unique<EarlyExerciseOption>(option, model, settings, std::move(smile));
     }
 
 } // namespace quantModeling

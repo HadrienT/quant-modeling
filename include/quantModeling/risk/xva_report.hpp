@@ -76,11 +76,26 @@ namespace quantModeling
          */
         Real wrong_way_b = 0.0;
         /**
+         * @brief Wrong-way risk through the level of rates (#154 C2,
+         *        HazardDrivers::rates): the counterparty's hazard is
+         *        exp(a(t) + b V(t) + c R(t)), R the zero-coupon rate the
+         *        simulation kept (ExposureSimulationSettings::rate_level_tenor).
+         *        Per unit of rate: 100 bp more multiply the hazard by
+         *        exp(0.01 c).
+         *
+         * It reaches the figures `wrong_way_b` does, in the same way, and
+         * adds to it. A payer swap is wrong-way with c > 0, a receiver
+         * right-way. Alone, it gives each trade of the netting set and the
+         * set itself the same survival. Not with a jump at default.
+         */
+        Real wrong_way_rates = 0.0;
+        /**
          * @brief Also compute every adjustment under the scenario of wrong-way
-         *        risk -- `wrong_way_b`, or the jump at default of the cube --
-         *        into XvaReport::wrong_way (#154 C5). No other figure of the
-         *        report moves. Not with a stressed simulation, whose paths
-         *        are not those the hazard is solved on.
+         *        risk -- `wrong_way_b`, `wrong_way_rates`, or the jump at
+         *        default of the cube -- into XvaReport::wrong_way (#154 C5).
+         *        No other figure of the report moves. Not with a stressed
+         *        simulation, whose paths are not those the hazard is solved
+         *        on.
          */
         bool wrong_way_everywhere = false;
         /**
@@ -302,7 +317,8 @@ namespace quantModeling
         Estimate dva;
         /// The same two with the counterparty's default independent of the
         /// exposure: equal to `cva` and `dva` unless XvaInputs::wrong_way_b
-        /// is set or the cube has a jump at default. cva / cva_independent is the cost of the wrong-way risk.
+        /// or wrong_way_rates is set or the cube has a jump at default.
+        /// cva / cva_independent is the cost of the wrong-way risk.
         Estimate cva_independent;
         Estimate dva_independent;
         /// With XvaInputs::wrong_way_everywhere: every adjustment under the

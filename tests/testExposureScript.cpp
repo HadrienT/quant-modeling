@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/engines/analytic/hull_white_swaption.hpp"
 #include "quantModeling/engines/analytic/swap.hpp"
@@ -80,6 +81,23 @@ namespace quantModeling
             s.keep_cashflows = true;
             return s;
         }
+
+        /// A trade whose "value" is the state: how a test reads the paths.
+        class StateOfThePath final : public FutureValue
+        {
+          public:
+            explicit StateOfThePath(Time maturity)
+                : maturity_(maturity) {}
+            std::vector<Time> event_times() const override { return {maturity_}; }
+            Time maturity() const override { return maturity_; }
+            Real value_today() const override { return 0.0; }
+            void bind(const std::vector<Time> &) override {}
+            Real value(std::size_t i, const Real *state) const override { return state[i]; }
+            Real cashflow(std::size_t, const Real *) const override { return 0.0; }
+
+          private:
+            Time maturity_;
+        };
 
         Real maximum(const std::vector<Real> &v)
         {
@@ -422,5 +440,138 @@ namespace quantModeling
         EXPECT_EQ(expected.trade_values[0], again.trade_values[0]);
         // And back.
         EXPECT_EQ(first.trade_values[0], reused.simulate(pricing).trade_values[0]);
+    }
+
+    // ── Bonds take the noise off the flows (#956) ────────────────────────────
+
+    TEST(ExposureScript, UnderACsaTheEepeOfASwapIsItsClosedForms)
+    {
+        // What a CSA leaves is the move of the value over ten days; EEPE keeps
+        // the running maximum, so one noisy date of the regression shows in
+        // it. Without the controls it is up to 33 % too high on these
+        // dynamics (`script_regression_bias margined`).
+        const HullWhiteCurveModel m = model();
+        const Real rate = 0.0408;
+        const auto margined = [&](std::unique_ptr<FutureValue> trade, std::uint64_t seed)
+        {
+            ExposureSimulationSettings s = settings(5000);
+            s.seed = seed;
+            s.grid.margin_period_of_risk = Csa{}.margin_period_of_risk;
+            s.historical = HistoricalRateDynamics{0.3, 0.025, 0.008};
+            HullWhiteExposureEngine engine(m);
+            engine.add(std::move(trade));
+            CollateralSettings withheld;
+            withheld.cashflows = MarginPeriodCashflows::Withheld;
+            return exposure_statistics(collateralise(engine.simulate(s), Csa{}, {}, withheld));
+        };
+        Real without = 0.0;
+        for (const std::uint64_t seed : {1u, 3u, 6u})
+        {
+            SCOPED_TRACE(seed);
+            const std::string script = swap_script(m, 0, 10, rate);
+            ScriptExposureSettings plain;
+            plain.bond_controls = false;
+            const ExposureStatistics exact = margined(make_future_value(make_swap(0.0, 10.0, rate, 1, 1, 100.0), m), seed),
+                                     with = margined(make_script_future_value(script, ctx(), m), seed),
+                                     noisy = margined(make_script_future_value(script, ctx(), m, plain), seed);
+            EXPECT_NEAR(with.eepe, exact.eepe, 0.01 * exact.eepe);
+            EXPECT_NEAR(maximum(with.pfe), maximum(exact.pfe), 0.01 * maximum(exact.pfe));
+            without = std::max(without, std::abs(noisy.eepe / exact.eepe - 1.0));
+        }
+        EXPECT_GT(without, 0.02);
+    }
+
+    TEST(ExposureScript, TheBondControlsLeaveWhatIsEstimated)
+    {
+        // Neither a cap nor an option on a bond is a combination of bonds: with
+        // and without the controls the regression estimates the same thing,
+        // here against a pilot ten times larger without them. Their mean gap
+        // over the paths, at the worst date, is what a control whose mean is
+        // not zero would show. The option's only event is the last date of
+        // the grid, where the discount factor is known: there is nothing to
+        // control with, and the two fits are the same bits.
+        const HullWhiteCurveModel m = model();
+        std::string cap;
+        for (int k = 1; k <= 6; ++k)
+            cap += year(k) + "\n" + (k > 1 ? "    pays 100 * max(libor - 0.04, 0)\n" : "    strike = 0.04\n") +
+                   (k < 6 ? "    libor = 1 / df(" + year(k + 1) + ") - 1\n" : "");
+        const std::string option = year(5) + "\n    pays 100 * max(df(" + year(10) + ") - 0.8, 0)\n";
+        const auto run = [&](const std::string &script, bool controls, std::size_t pilot, bool historical)
+        {
+            ScriptExposureSettings t;
+            t.bond_controls = controls;
+            ExposureSimulationSettings s = settings(2000);
+            s.pilot_paths = pilot;
+            if (historical)
+                s.historical = HistoricalRateDynamics{0.3, 0.025, 0.008};
+            HullWhiteExposureEngine engine(m);
+            engine.add(make_script_future_value(script, ctx(), m, t));
+            return engine.simulate(s);
+        };
+        const auto worst_mean_gap = [](const ExposurePaths &a, const ExposurePaths &b)
+        {
+            const std::size_t n = a.times.size(), N = a.trade_values[0].size() / n;
+            Real worst = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                Real gap = 0.0;
+                for (std::size_t p = 0; p < N; ++p)
+                    gap += (a.trade_values[0][p * n + i] - b.trade_values[0][p * n + i]) / static_cast<Real>(N);
+                worst = std::max(worst, std::abs(gap));
+            }
+            return worst;
+        };
+        for (const bool historical : {false, true})
+        {
+            SCOPED_TRACE(historical ? "historical" : "pricing");
+            const ExposurePaths large = run(cap, false, 400000, historical);
+            EXPECT_LT(worst_mean_gap(run(cap, true, 40000, historical), large), 0.01 * large.trade_values_today[0]);
+            EXPECT_EQ(run(option, true, 20000, historical).trade_values[0],
+                      run(option, false, 20000, historical).trade_values[0]);
+        }
+    }
+
+    TEST(ExposureScript, TheBondControlsHoldOnALongScript)
+    {
+        // Forty quarterly events, more than the controls have columns for.
+        const HullWhiteCurveModel m = model();
+        std::string script;
+        for (int k = 1; k <= 40; ++k)
+        {
+            const auto date = [](int q)
+            { return (kToday + 91 * q).to_iso(); };
+            script += date(k) + "\n" + (k > 1 ? "    pays 100 * (libor - 0.0100)\n" : "    strike = 0.01\n") +
+                      (k < 40 ? "    libor = 1 / df(" + date(k + 1) + ") - 1\n" : "");
+        }
+        const auto worst = [&](bool controls)
+        {
+            // What each fixing pays at the next date is worth, at the fixing,
+            // 1 - 1.01 P: the value at the first event is a sum of bonds.
+            ScriptExposureSettings t;
+            t.bond_controls = controls;
+            ExposureSimulationSettings s = settings(2000);
+            s.pilot_paths = 20000;
+            HullWhiteExposureEngine engine(m);
+            engine.add(make_script_future_value(script, ctx(), m, t));
+            engine.add(std::make_unique<StateOfThePath>(40 * 91 / 365.0));
+            const ExposurePaths x = engine.simulate(s);
+            const std::size_t n = x.times.size();
+            const Time first = 91 / 365.0;
+            const std::size_t i = static_cast<std::size_t>(
+                std::lower_bound(x.times.begin(), x.times.end(), first - 1e-9) - x.times.begin());
+            Real squares = 0.0;
+            for (std::size_t p = 0; p < 2000; ++p)
+            {
+                const Real state = x.trade_values[1][p * n + i];
+                Real exact = 100.0 * (1.0 - m.zcb(first, 40 * 91 / 365.0, state));
+                for (int k = 2; k <= 40; ++k)
+                    exact -= 1.0 * m.zcb(first, k * 91 / 365.0, state);
+                squares += std::pow(x.trade_values[0][p * n + i] - exact, 2) / 2000.0;
+            }
+            return std::sqrt(squares);
+        };
+        const Real with = worst(true), without = worst(false);
+        EXPECT_LT(with, 0.03);
+        EXPECT_LT(with, 0.25 * without);
     }
 } // namespace quantModeling

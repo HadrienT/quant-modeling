@@ -17,6 +17,9 @@ namespace quantModeling
         if (in.leverage)
             return "the leverage exposure is computed on the values of every path less the collateral called on "
                    "the day";
+        if (in.wrong_way_rates != 0.0)
+            return "a hazard that follows the level of rates is solved on the rates of every path, which the "
+                   "reduction does not keep";
         if (in.wrong_way_everywhere || in.own_wrong_way_b != 0.0)
             return "wrong-way risk in every adjustment weighs each path by its own survival, which the reduction "
                    "does for the CVA and the DVA alone";

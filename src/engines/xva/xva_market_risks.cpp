@@ -279,7 +279,6 @@ namespace quantModeling
         {
             const std::size_t P = risks.factors.size();
             const std::size_t batches = risks.batches;
-            constexpr std::size_t kBatch = 64;
             for (const Row &row : rows)
                 for (std::size_t o = 0; o < kXvaOutputs; ++o)
                 {
@@ -293,7 +292,7 @@ namespace quantModeling
                             if (row.weights[j] != 0.0)
                                 x += row.weights[j] * batch[j];
                         acc.add(x);
-                        sum += x * static_cast<Real>(std::min(kBatch, risks.paths - b * kBatch));
+                        sum += x * static_cast<Real>(risks.batch_paths[b]);
                     }
                     row.target->risk[o] = {sum / static_cast<Real>(risks.paths), acc.std_error()};
                 }
@@ -366,14 +365,30 @@ namespace quantModeling
         credit_rows(own, quotes.own_spread_tenors, hazard_i_at, out.own_spreads, "own");
         out.counterparty_in_spreads = !quotes.counterparty_spread_tenors.empty();
 
+        // Inputs the desk quotes as they are.
+        const auto is_direct = [](XvaRiskFactor factor)
+        {
+            switch (factor)
+            {
+                case XvaRiskFactor::CounterpartyLgd:
+                case XvaRiskFactor::OwnLgd:
+                case XvaRiskFactor::BorrowingSpread:
+                case XvaRiskFactor::LendingSpread:
+                case XvaRiskFactor::InitialMarginSpread:
+                case XvaRiskFactor::CostOfCapital:
+                case XvaRiskFactor::WrongWayB:
+                case XvaRiskFactor::OwnWrongWayB:
+                    return true;
+                default:
+                    return false;
+            }
+        };
         for (std::size_t j = 0; j < P; ++j)
-            if (risks.factors[j] == XvaRiskFactor::CounterpartyLgd || risks.factors[j] == XvaRiskFactor::OwnLgd ||
-                risks.factors[j] == XvaRiskFactor::BorrowingSpread || risks.factors[j] == XvaRiskFactor::LendingSpread)
+            if (is_direct(risks.factors[j]))
                 out.others.emplace_back();
         std::size_t other = 0;
         for (std::size_t j = 0; j < P; ++j)
-            if (risks.factors[j] == XvaRiskFactor::CounterpartyLgd || risks.factors[j] == XvaRiskFactor::OwnLgd ||
-                risks.factors[j] == XvaRiskFactor::BorrowingSpread || risks.factors[j] == XvaRiskFactor::LendingSpread)
+            if (is_direct(risks.factors[j]))
             {
                 XvaQuoteRisk &q = out.others[other++];
                 q.label = risks.labels[j];
@@ -510,7 +525,6 @@ namespace quantModeling
                                       { return x.vols[m].volatility; },
                                       relative *quotes[m].volatility));
 
-        constexpr std::size_t kBatch = 64;
         std::vector<Real> to_spot_vol(M);
         for (std::size_t b = 0; b < risks.batches; ++b)
             for (std::size_t o = 0; o < kXvaOutputs; ++o)
@@ -537,7 +551,7 @@ namespace quantModeling
                 {
                     const Real x = risks.batch_risks[(b * kXvaOutputs + o) * P + j];
                     acc.add(x);
-                    sum += x * static_cast<Real>(std::min(kBatch, risks.paths - b * kBatch));
+                    sum += x * static_cast<Real>(risks.batch_paths[b]);
                 }
                 risks.risks[o * P + j] = sum / static_cast<Real>(risks.paths);
                 risks.errors[o * P + j] = acc.std_error();
