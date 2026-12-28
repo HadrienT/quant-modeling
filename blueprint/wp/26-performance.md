@@ -5027,7 +5027,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 - *The others* (a power, payments on several dates' spots) take 8 Gauss-Legendre nodes with the rule's polynomial as control variate of one draw in every piece, as § #748: unbiased whatever the nodes, in the price and in the pathwise derivative.
 - *The adjoint* tapes A, c, the roots and the closed forms. The nodes are held fixed, which is exact because the rule is exact for every parameter value.
 - *Where it plugs in.* `SmoothingPlanner` (shared with § #748) says what the script allows; the model answers `prepare_affine_log_spot()`. `simulate` and `simulate_aad` use the route when both agree. No engine looks at a product type.
-- *Outside the rules* the flag changes no bit: running maxima, levels fixed later, averages, `vol()`; local vol, |ρ| = 1. The GPU and multilevel refuse a preintegrated run. `simulate_aad_multi` ignores the flag and prices as without it (it differentiates several payoffs at once, a script has one, and nothing in production calls it); the adjoint on several threads takes it, bit for bit the serial run (`Preintegration.TheBitsDoNotDependOnTheThreads`); the generated adjoint has no notion of it; the second order takes it since the second lot.
+- *Outside the rules* the flag changes no bit: running maxima, levels fixed later, averages, `vol()`; local vol, |ρ| = 1. Multilevel refuses a preintegrated run; so did the GPU, until its kernels (last subsection). `simulate_aad_multi` ignores the flag and prices as without it (it differentiates several payoffs at once, a script has one, and nothing in production calls it); the adjoint on several threads takes it, bit for bit the serial run (`Preintegration.TheBitsDoNotDependOnTheThreads`); the generated adjoint takes it since the last lot, the second order since the second.
 
 Two changes of the planner reach § #748's plans too: a condition on `vol()` is now refused (it was accepted and would have read a stale value), and `df()` counts as constant between roots.
 
@@ -5080,7 +5080,7 @@ Outputs: `benchmarks/results/2026-12-21-747-preintegration.txt`. Run again: `qm_
 - *Autocalls.* A hand-written one on flags already works (memory coupon included, tested). The library's athena works when it starts today, as the Pricing page starts it (s0 is then known); a forward start does not. The phoenix: done, below.
 - *SLV*: its adjoint is done, below; its price gains nothing.
 - *GPU.* A and c accumulated in the Heston kernel, the roots and closed forms per path, the script run twice a piece; CPU = GPU within `cpu_gpu_tolerance.hpp`.
-- *The generated adjoint* (WP 27) has no notion of the plan.
+- *The generated adjoint* (WP 27) had no notion of the plan in this lot; done since (last subsection).
 
 ### Second lot: the site's scripts on 16 paired seeds, and the second order (2026-12-27)
 
@@ -5185,7 +5185,7 @@ A calibrated-type set (flat forward variance 0.04, H 0.1, η 1.9, ρ −0.9; r 5
 - *The width's bias disappears.* Against a ±1 bump of the hard script's price, the site's width is off by −0.0163 ± 0.0009 on the up-and-out and −0.015 ± 0.004 on the no-touch; the preintegrated delta by +0.0005 ± 0.0017 and +0.009 ± 0.009. The width also moves η's risk on the up-and-out by 17 %.
 - *η and ρ*: variance ÷4.5 to 38 and ÷5 to 32.
 - *The price* gains 1.3 to 1.5 in variance.
-- *Since #983* the scripts simulate the variance by six exponential factors instead of the whole past. The method is the same, since they too read W1 and the Volterra draw only, and the tests cover both; the times above are the earlier scheme's.
+- *Since #983* the scripts simulate the variance by six exponential factors instead of the whole past. The method is the same, since they too read W1 and the Volterra draw only, and the tests run both on the path, the integral and the adjoint; the times above are the earlier scheme's.
 - *Not measured*: the library's own scripts on the page's grid. ξ0 is a parameter in the flat, single-date form only.
 
 Outputs: `benchmarks/results/2026-12-27-747-preintegration-rough.txt`. Run again: `qm_preintegration_rough_bench greeks 62500 16`, `price 50000 16`, `time 32768 5`. Tests: `PreintegrationRoughBergomi.*`.
@@ -5249,7 +5249,7 @@ The page prices Heston on the GPU, where the kernels come from the script's IR (
 - *The state* is c, w, one running limit for each side of a knock-out set, and (X, c) of the dates whose spot a payment reads: 8 numbers for a digital, 17 for the phoenix, whatever the number of monitoring dates.
 - *The integral* runs on steps added after the last date, with no draw and no time passing: one per piece between two roots, each finding the next root, running the script on the piece's two nodes and adding the closed form.
 - *The nodes and w(T) are held fixed* in the derivatives, as the CPU's tape holds them: one new operation of the IR, `Hold`, a copy with derivative 0.
-- *What stays on the CPU, with the reason in the diagnostics:* payoffs that need quadrature nodes (a power, `variance-swap`, `volatility-swap`), SLV, jumps, rough Bergomi (it has a GPU kernel since #983, for the path's own payoff only: with the flag on, the CPU runs). With `QM_SCRIPT_JIT=0` too: the interpreter would price the path's own payoff.
+- *What stays on the CPU, with the reason in the diagnostics:* payoffs that need quadrature nodes (a power, `variance-swap`, `volatility-swap`), SLV, jumps, rough Bergomi (it has a GPU kernel since #983, for the path's own payoff only: with the flag on, the CPU runs). With `QM_SCRIPT_JIT=0` too: the interpreter would price the path's own payoff. SLV's price is the exception: the flag does nothing there, and it runs on the GPU as without it.
 - *Checked on the CPU.* Twelve scripts (seven of the library), 300 paths: the value is the Preintegrator's to 1e-11 under Black-Scholes, Heston Euler and QE; every risk's adjoint and tangent the tape's to 1e-8 of the largest path's. On a forward curve the engine's run gives the tape's risks to 1e-10, pillars included. `simulate_script_aad_ir` takes the route too: before, it ignored the flag.
 - *Compiled without a card* (`QM_KERNEL_COMPILE_ONLY=sm_70`, CUDA 12.4): price, tangent and adjoint of the twelve scripts, 1.5 to 10 s each, three at a time on 4 cores. The phoenix took 7.3 s (price), 3.6 s (tangent), 8.3 s (adjoint), against 4.8, 2.0 and 4.3 s for its plain payoff compiled alone.
 

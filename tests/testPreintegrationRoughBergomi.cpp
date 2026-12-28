@@ -327,13 +327,18 @@ namespace quantModeling
     {
         const int paths = 2048;
         const std::vector<std::string> labels = {"spot", "rate", "div", "xi0", "eta", "rho"};
-        for (const bool flat : {false, true})
+        // the scripts' six factors too (issue #949)
+        for (const auto &[flat, terms] : {std::pair{false, 0}, {true, 0}, {false, DeviceModel::Roughness::kFactors}})
             for (const Named &n : kProducts)
             {
                 if (flat && !n.one_date)
                     continue;
-                const auto build = [&]<class T>(const Params &q, T)
-                { return flat ? flat_model<T>(q) : dated_model<T>(q); };
+                const auto build = [&, flat = flat, terms = terms]<class T>(const Params &q, T)
+                {
+                    RoughBergomiSimModel<T> m = flat ? flat_model<T>(q) : dated_model<T>(q);
+                    m.set_kernel_terms(terms);
+                    return m;
+                };
                 const ScriptedProduct<Real> p = product(n.script);
                 RoughBergomiSimModel<Number> m = build(kParams, Number(0.0));
                 const AADSimulResults r =
