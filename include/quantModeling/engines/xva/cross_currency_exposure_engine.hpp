@@ -132,6 +132,8 @@ namespace quantModeling
             return 0.0;
         }
         virtual Real underlying_price_today() const { return 0.0; }
+        /// Whether that price is the path's spot, and moves with it.
+        virtual bool underlying_is_the_spot() const { return false; }
 
         // ── Valuation by regression (lot X4) ────────────────────────────
 

@@ -148,11 +148,32 @@ def _check_jump(req: XvaRequest, names: List[str], specs: List[_Spec]) -> None:
         )
 
 
+def _check_wrong_way_everywhere(req: XvaRequest) -> None:
+    """Refuses what the adjustments under wrong-way risk are not computed with."""
+    if req.own_wrong_way_risk != 0.0:
+        if not req.wrong_way_everywhere:
+            raise XvaInputError(
+                "own_wrong_way_risk is read by the adjustments under wrong-way risk "
+                "alone: ask for wrong_way_everywhere."
+            )
+        if req.jump_at_default:
+            raise XvaInputError(
+                "jump_at_default and own_wrong_way_risk are two scenarios: ask for "
+                "one at a time."
+            )
+    if req.wrong_way_everywhere and req.capital.stressed is not None:
+        raise XvaInputError(
+            "The adjustments under wrong-way risk are not computed with a stressed "
+            "calibration of the exposure model: leave one of the two out."
+        )
+
+
 def compute(
     req: XvaRequest, today: Optional[date] = None, book: Optional[Book] = None
 ) -> XvaResponse:
     started = time.perf_counter()
     warnings: List[str] = []
+    _check_wrong_way_everywhere(req)
     rates = _rates_market(today)
     label, lesson, specs, equity = _netting_set(req, book, rates, warnings)
     if req.scripts and _two_currencies(specs):
@@ -260,6 +281,8 @@ def compute(
         device=req.device,
         foreign=(foreign.argument() if foreign is not None else asset_argument),
         jump_at_default=req.jump_at_default,
+        wrong_way_everywhere=req.wrong_way_everywhere,
+        own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
     )
     if equity is not None and asset_argument is not None:
         warnings.extend(_equity_warnings(equity, specs))

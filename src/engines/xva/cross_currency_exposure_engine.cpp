@@ -247,6 +247,7 @@ namespace quantModeling
                 return path.spot[i];
             }
             Real underlying_price_today() const override { return model_.spot(); }
+            bool underlying_is_the_spot() const override { return true; }
 
             void evaluate_path(const CrossCurrencyPath &path, std::size_t dates, Real *values,
                                Real *cashflows) const override
@@ -762,6 +763,13 @@ namespace quantModeling
                 {
                     alive_factor.push_back(j.compensated ? std::pow(survival, J) : 1.0);
                     default_factor.push_back(alive_factor.back() * (1.0 + J));
+                }
+            jump->underlying_factor.resize(K);
+            for (const std::size_t k : options)
+                if (trades_[k].value->underlying_is_the_spot())
+                {
+                    const auto first = alive_factor.begin() + static_cast<std::ptrdiff_t>(trades_[k].asset * n);
+                    jump->underlying_factor[k].assign(first, first + static_cast<std::ptrdiff_t>(n));
                 }
             for (ExposurePaths *with : {&jump->alive, &jump->at_default})
             {

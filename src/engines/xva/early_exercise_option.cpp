@@ -186,6 +186,7 @@ namespace quantModeling
                 return path.spot[i];
             }
             Real underlying_price_today() const override { return model_.spot(); }
+            bool underlying_is_the_spot() const override { return true; }
 
           private:
             static constexpr std::size_t kRegressors = 3;

@@ -140,9 +140,10 @@ namespace quantModeling
 
     DynamicInitialMargin DynamicInitialMargin::fit(const ExposurePaths &paths, Time mpor,
                                                    const std::vector<std::size_t> &trades,
-                                                   const DimSettings &settings, ThreadPool *pool)
+                                                   const DimSettings &settings, ThreadPool *pool,
+                                                   const std::vector<Real> *weight)
     {
-        return fit_paths(paths, mpor, trades, settings, pool, nullptr);
+        return fit_paths(paths, mpor, trades, settings, pool, nullptr, weight);
     }
 
     InitialMargin DynamicInitialMargin::fitted_margin(const ExposurePaths &paths, Time mpor,
@@ -178,8 +179,11 @@ namespace quantModeling
     DynamicInitialMargin DynamicInitialMargin::fit_paths(const ExposurePaths &paths, Time mpor,
                                                          const std::vector<std::size_t> &trades,
                                                          const DimSettings &settings, ThreadPool *pool,
-                                                         std::vector<Real> *raw)
+                                                         std::vector<Real> *raw, const std::vector<Real> *weight)
     {
+        if (weight != nullptr && weight->size() != paths.discount_weight.size())
+            throw InvalidInput("initial margin: one weight per path and date is needed");
+        const std::vector<Real> &weights = weight != nullptr ? *weight : paths.discount_weight;
         if (!(settings.confidence > 0.5 && settings.confidence < 1.0))
             throw InvalidInput("initial margin: the confidence level must be in (0.5, 1)");
         if (settings.im_today && !(*settings.im_today >= 0.0))
@@ -314,7 +318,7 @@ namespace quantModeling
                     {
                         const Real v = rows[p];
                         variance[p] = date.variance(&v);
-                        const Real D = paths.discount_weight[p * n + pair.date];
+                        const Real D = weights[p * n + pair.date];
                         const bool fitted = variance[p] > 0.0;
                         const Real sd = std::sqrt(fitted ? variance[p] : date.average_variance);
                         expected += D * (std::abs(drift[p]) + model.quantile_ * sd);
@@ -402,7 +406,7 @@ namespace quantModeling
             {
                 Real discount = 0.0;
                 for (std::size_t p = 0; p < N; ++p)
-                    discount += paths.discount_weight[p * n + pairs[d].date];
+                    discount += weights[p * n + pairs[d].date];
                 influence->expected[d] = model.today_ * discount / static_cast<Real>(N);
             }
         if (settings.im_today)
@@ -494,7 +498,8 @@ namespace quantModeling
         return out;
     }
 
-    InitialMargin DynamicInitialMargin::margin(const ExposurePaths &paths, MarginPaths sample) const
+    InitialMargin DynamicInitialMargin::margin(const ExposurePaths &paths, MarginPaths sample,
+                                               const std::vector<Real> *weight) const
     {
         if (paths.times != grid_)
             throw InvalidInput("initial margin: these paths are not on the grid the model was "
@@ -502,6 +507,9 @@ namespace quantModeling
         for (const std::size_t k : trades_)
             if (k >= paths.trades())
                 throw InvalidInput("initial margin: trade index out of range");
+        if (weight != nullptr && weight->size() != paths.discount_weight.size())
+            throw InvalidInput("initial margin: one weight per path and date is needed");
+        const std::vector<Real> &weights = weight != nullptr ? *weight : paths.discount_weight;
         const std::size_t n = paths.dates(), N = paths.paths, m = dates_.size();
         const bool fitted = sample == MarginPaths::Fitted;
         if (fitted && (!influence_ || influence_->paths != N))
@@ -537,8 +545,8 @@ namespace quantModeling
                 }
                 const Real im = date.lagged != MarginPeriod::kToday ? scaling_ * raw : out.today;
                 out.margin[p * m + r] = im;
-                const Real discounted = paths.discount_weight[p * n + date.index] * im;
-                raw_sum += paths.discount_weight[p * n + date.index] * raw;
+                const Real discounted = weights[p * n + date.index] * im;
+                raw_sum += weights[p * n + date.index] * raw;
                 sum += discounted;
                 sum2 += discounted * discounted;
             }
@@ -558,7 +566,7 @@ namespace quantModeling
                 {
                     const Real c = influence_at(p, r, expected);
                     out.influence[p * m + r] = c;
-                    const Real x = paths.discount_weight[p * n + date.index] * out.margin[p * m + r] + c;
+                    const Real x = weights[p * n + date.index] * out.margin[p * m + r] + c;
                     lin += x;
                     lin2 += x * x;
                 }

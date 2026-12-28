@@ -1881,6 +1881,91 @@ def test_a_jump_at_default_is_replayed(store):
     assert xva_record.replay(event).differences == []
 
 
+def test_wrong_way_risk_in_every_adjustment_is_given_beside_the_others(store):
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"initial_margin": True, "collateral_rate_spread": 0.002},
+        "borrowing_spread": 0.005,
+        "lending_spread": 0.005,
+        "wrong_way_risk": 10.0,
+    }
+    plain = run(**asked)
+    body = run(**asked, wrong_way_everywhere=True)
+    assert plain["adjustments"]["wrong_way"] is None
+    for name in ("adjustments", "adjustments_uncollateralised"):
+        a, w = body[name], body[name]["wrong_way"]
+        # Nothing that was there moves.
+        assert {**a, "wrong_way": None} == plain[name]
+        assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
+        assert w["fva"]["value"] == pytest.approx(
+            w["fca"]["value"] + w["fba"]["value"], rel=1e-12
+        )
+        for cost in ("cva_unilateral", "fca", "fba", "kva"):
+            assert w[cost]["value"] != a[cost] and w[cost]["error"] > 0
+    a = body["adjustments"]
+    assert a["wrong_way"]["mva"]["value"] == pytest.approx(a["mva"], rel=0.05)
+    assert a["wrong_way"]["colva"]["value"] != a["colva"]
+    # Without collateral: more CVA, less funding of what is owed, less capital.
+    a = body["adjustments_uncollateralised"]
+    w = a["wrong_way"]
+    assert w["cva_unilateral"]["value"] < 1.5 * a["cva_unilateral"] < 0
+    assert a["fca"] < w["fca"]["value"] < 0
+    assert a["kva"] < w["kva"]["value"] < 0
+    # The bank's own hazard raises the DVA, there alone.
+    own = run(**asked, wrong_way_everywhere=True, own_wrong_way_risk=10.0)
+    a = own["adjustments_uncollateralised"]
+    assert a["dva"] == body["adjustments_uncollateralised"]["dva"]
+    assert a["wrong_way"]["dva"]["value"] > 1.2 * a["dva"]["value"] > 0
+    # No scenario: the figures of the report.
+    none = run(portfolio="single_swap", wrong_way_everywhere=True)["adjustments"]
+    assert none["wrong_way"]["kva"] == {
+        "value": none["kva"],
+        "error": none["kva_error"],
+    }
+
+
+def test_a_jump_in_every_adjustment(store):
+    body = run(
+        portfolio="fx_forward",
+        borrowing_spread=0.005,
+        jump_at_default={"EUR": 0.2},
+        wrong_way_everywhere=True,
+    )
+    a = body["adjustments"]
+    w = a["wrong_way"]
+    assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
+    assert w["cva_unilateral"]["value"] < 1.5 * a["cva_unilateral"] < 0
+    # Until the default the euro drifts down: who buys it forward funds less.
+    assert a["fca"] < w["fca"]["value"] < 0
+    assert w["kva"]["value"] != a["kva"]
+
+
+def test_wrong_way_risk_everywhere_says_what_it_cannot_do(store):
+    def refused(**body) -> str:
+        r = client.post("/api/xva/netting-set", json={"paths": PATHS, **body})
+        assert r.status_code == 422, r.text
+        return r.json()["message"]
+
+    own = {"own_wrong_way_risk": 5.0}
+    assert "ask for wrong_way_everywhere" in refused(portfolio="single_swap", **own)
+    everywhere = {"wrong_way_everywhere": True}
+    assert "one at a time" in refused(
+        portfolio="fx_forward", jump_at_default={"EUR": 0.1}, **own, **everywhere
+    )
+    stressed = {"method": "internal_model", "stressed": {}}
+    assert "stressed calibration" in refused(
+        portfolio="single_swap", capital=stressed, wrong_way_risk=10.0, **everywhere
+    )
+
+
+def test_wrong_way_risk_everywhere_is_replayed(store):
+    event = _recorded(
+        store, portfolio="single_swap", wrong_way_risk=10.0, wrong_way_everywhere=True
+    )
+    assert event["payload"]["request"]["wrong_way_everywhere"] is True
+    assert xva_record.replay(event).differences == []
+
+
 def test_two_currencies_have_their_sensitivities_too():
     body = sensitivities(portfolio="two_currencies", borrowing_spread=0.004)
     adj = body["adjustments"]

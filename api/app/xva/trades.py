@@ -207,6 +207,7 @@ def _adjustments(r: dict) -> Adjustments:
         mva_error=r["mva_error"],
         kva_error=r["kva_error"],
         cva_rule_of_thumb=r["cva_rule_of_thumb"],
+        wrong_way=r["wrong_way"],
     )
 
 

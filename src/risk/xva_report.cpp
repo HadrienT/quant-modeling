@@ -32,7 +32,8 @@ namespace quantModeling
         /// the regression, anchored on today's SIMM when the margin comes
         /// from SIMM.
         DynamicInitialMargin netting_set_margin_model(const ExposurePaths &paths, const XvaInputs &in,
-                                                      const std::vector<std::size_t> &trades, ThreadPool *pool)
+                                                      const std::vector<std::size_t> &trades, ThreadPool *pool,
+                                                      const std::vector<Real> *weight = nullptr)
         {
             DimSettings settings = *in.initial_margin;
             if (in.margin_model != XvaInputs::MarginModel::Regression)
@@ -49,7 +50,7 @@ namespace quantModeling
                 if (paths.simm_today_posted.total() != paths.simm_today.total())
                     settings.im_today_posted = paths.simm_today_posted.total();
             }
-            return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings, pool);
+            return DynamicInitialMargin::fit(paths, in.csa->margin_period_of_risk, trades, settings, pool, weight);
         }
 
         /// The margins of the netting set, received and posted; `other` is
@@ -62,11 +63,11 @@ namespace quantModeling
         };
 
         TwoWayMargin two_way_margin(const DynamicInitialMargin &model, const ExposurePaths &paths,
-                                    MarginPaths sample)
+                                    MarginPaths sample, const std::vector<Real> *weight = nullptr)
         {
-            TwoWayMargin out{model.margin(paths, sample), {}};
+            TwoWayMargin out{model.margin(paths, sample, weight), {}};
             if (model.two_sided())
-                out.other = model.posted().margin(paths, sample);
+                out.other = model.posted().margin(paths, sample, weight);
             return out;
         }
 
@@ -205,6 +206,105 @@ namespace quantModeling
                 errors[k] = std::sqrt(std::max(sum2[k] / count - mean * mean, 0.0) / (count - 1.0));
             }
             return errors;
+        }
+
+        /// The unilateral CVA of a netting set's cube: a bank that never
+        /// defaults, and the market's hazard.
+        Estimate unilateral_cva(const ExposurePaths &cube, const ExposureProfile &profile, const XvaInputs &in)
+        {
+            Estimate out;
+            out.value = cva_unilateral(profile, in.counterparty, in.lgd_counterparty);
+            // Per path: -LGD Σ_i w_i D max(V, 0), w the default weights of a
+            // bank that never defaults.
+            const std::size_t n = cube.dates(), N = cube.paths;
+            const std::vector<Real> pd = first_to_default_weights(cube.times, in.counterparty, CreditCurve(0.0));
+            Real sum = 0.0, sum2 = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                Real loss = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    loss += std::max(cube.discount_weight[p * n + i] * cube.trade_values[0][p * n + i], 0.0) * pd[i];
+                loss *= -in.lgd_counterparty;
+                sum += loss;
+                sum2 += loss * loss;
+            }
+            out.error = estimate_from_sums(sum, sum2, N).error;
+            return out;
+        }
+
+        /// The adjustments that accrue while both parties are alive, but the
+        /// KVA.
+        struct RunningCosts
+        {
+            Estimate fca, fba, fva, colva, mva;
+        };
+
+        /**
+         * They are read under the market's survival curves on the paths of
+         * `paths`, the trades'; `variation_only` is their netting set under
+         * variation margin alone (segregated initial margin funds nothing),
+         * `funding` its exposure profile, `margin` the initial margins on its
+         * dates, or nullptr.
+         */
+        RunningCosts running_costs(const ExposurePaths &paths, const XvaInputs &in,
+                                   const std::vector<std::size_t> &trades, const ExposurePaths &variation_only,
+                                   const ExposureProfile &funding, const TwoWayMargin *margin)
+        {
+            RunningCosts out;
+            const std::size_t N = paths.paths, n = variation_only.dates();
+            out.fca.value = fca(funding, in.counterparty, in.own, in.borrowing_spread);
+            out.fba.value = fba(funding, in.counterparty, in.own, in.lending_spread);
+            out.fva.value = out.fca.value + out.fba.value;
+            const auto errors = running_cost_errors<2>(
+                variation_only.times, N, in,
+                [&variation_only, &in, n](std::size_t p, std::size_t i, std::array<Real, 2> &x)
+                {
+                    const Real v = variation_only.discount_weight[p * n + i] * variation_only.trade_values[0][p * n + i];
+                    x[0] = in.borrowing_spread * std::max(v, 0.0);
+                    x[1] = in.lending_spread * std::min(v, 0.0);
+                });
+            out.fca.error = errors[0];
+            out.fba.error = errors[1];
+            out.fva.error = errors[2];
+            if (margin != nullptr)
+            {
+                // The bank funds what it posts. A regression margin adds each
+                // path's influence on the fit: the MVA's error then holds the
+                // regression's noise (#154 P1).
+                const std::vector<Real> &posted = margin->posted().margin, &influence = margin->posted().influence;
+                out.mva.value = mva(margin->posted().times, margin->posted().discounted_expected, in.counterparty,
+                                    in.own, in.initial_margin_spread);
+                out.mva.error = running_cost_errors<1>(
+                    variation_only.times, N, in,
+                    [&variation_only, &posted, &in, &influence, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
+                    {
+                        x[0] = influence.empty()
+                                   ? in.initial_margin_spread * variation_only.discount_weight[p * n + i] *
+                                         posted[p * n + i]
+                                   : in.initial_margin_spread * (variation_only.discount_weight[p * n + i] *
+                                                                     posted[p * n + i] +
+                                                                 influence[p * n + i]);
+                    })[0];
+            }
+            if (in.csa)
+            {
+                const std::vector<Real> collateral = discounted_collateral_paths(paths, *in.csa, trades);
+                std::vector<Real> expected(n, 0.0);
+                for (std::size_t r = 0; r < n; ++r)
+                {
+                    Real sum = 0.0;
+                    for (std::size_t p = 0; p < N; ++p)
+                        sum += collateral[p * n + r];
+                    expected[r] = sum / static_cast<Real>(N);
+                }
+                out.colva.value = colva(variation_only.times, expected, in.counterparty, in.own,
+                                        in.collateral_spread);
+                out.colva.error = running_cost_errors<1>(
+                    variation_only.times, N, in,
+                    [&collateral, &in, n](std::size_t p, std::size_t r, std::array<Real, 1> &x)
+                    { x[0] = in.collateral_spread * collateral[p * n + r]; })[0];
+            }
+            return out;
         }
 
         /// The paths [first, first + count) of a one-trade cube, and of the
@@ -489,6 +589,278 @@ namespace quantModeling
             return estimate_from_sums(sum, sum2, x.size());
         }
 
+        /**
+         * Both parties' survivals on each path (#154 C5), on the reporting
+         * dates, with what their a(t) were solved on when the errors hold its
+         * noise. A party without a wrong-way parameter has the market's curve
+         * on every path, and no calibration.
+         */
+        class PathCredit
+        {
+          public:
+            /// `grid` and `dates`: the counterparty's survival, solved on the
+            /// simulation grid, and on the dates of `cube`; none when
+            /// XvaInputs::wrong_way_b is zero.
+            PathCredit(const ExposurePaths &paths, const std::vector<std::size_t> &trades, const XvaInputs &in,
+                       const ExposurePaths &cube, const std::optional<PathwiseSurvival> &grid,
+                       const std::optional<PathwiseSurvival> &dates)
+                : in_(in), times_(cube.times), discount_(paths.discount_weight), paths_(paths.paths), steps_(running_cost_weights(cube.times, CreditCurve(0.0), CreditCurve(0.0), -1.0))
+            {
+                if (in.own_wrong_way_b != 0.0)
+                {
+                    own_grid_ = wrong_way_survival(paths, trades, in.own, -in.own_wrong_way_b);
+                    if (own_grid_->times != cube.times)
+                        own_dates_ = on_dates_of(*own_grid_, cube);
+                }
+                counterparty_ = party(in.counterparty, grid ? &*grid : nullptr, dates ? &*dates : nullptr, paths.times);
+                own_ = party(in.own, own_grid_ ? &*own_grid_ : nullptr, own_dates_ ? &*own_dates_ : nullptr,
+                             paths.times);
+            }
+            PathCredit(const PathCredit &) = delete;
+            PathCredit &operator=(const PathCredit &) = delete;
+
+            /// D(t) q_C(t) q_I(t) on the simulation grid.
+            std::vector<Real> weight(const ExposurePaths &paths) const
+            {
+                std::vector<Real> out = paths.discount_weight;
+                const std::size_t n = paths.dates();
+                for (std::size_t p = 0; p < paths_; ++p)
+                    for (std::size_t i = 0; i < n; ++i)
+                        out[p * n + i] *= counterparty_.on_grid(p, i) * own_.on_grid(p, i);
+                return out;
+            }
+
+            /// What each path adds to a mean, and to its noise.
+            struct Sums
+            {
+                std::vector<Real> x, noise;
+                Estimate estimate() const { return {mean_of(x).value, error_with_noise(x, noise)}; }
+            };
+
+            /// -LGD_C Σ_r <e>_r q_I(t_{r-1}) (q_C(t_{r-1}) - q_C(t_r)),
+            /// `e(p, k)` the discounted exposure; `unilateral` leaves q_I out.
+            template <class Exposure>
+            Sums counterparty_default(const Exposure &e, bool unilateral) const
+            {
+                return first_default(counterparty_, unilateral ? nullptr : &own_, in_.lgd_counterparty, e);
+            }
+            /// The same with the two parties exchanged: the DVA.
+            template <class Exposure>
+            Sums own_default(const Exposure &e) const
+            {
+                return first_default(own_, &counterparty_, in_.lgd_own, e);
+            }
+
+            /// -rate Σ_r <x q_C q_I>_r Δt_r, `x(p, k)` the discounted
+            /// quantity, for the paths [first, first + count).
+            template <class Quantity>
+            std::vector<Real> running(const Quantity &x, Real rate, std::size_t first, std::size_t count) const
+            {
+                const std::size_t n = times_.size();
+                std::vector<Real> out(count);
+                for (std::size_t p = 0; p < count; ++p)
+                {
+                    Real sum = 0.0;
+                    for (std::size_t r = 0; r < n; ++r)
+                        sum += steps_[r] * x(p, r) * counterparty_.at(first + p, r) * own_.at(first + p, r);
+                    out[p] = -rate * sum + 0.0;
+                }
+                return out;
+            }
+            /// The noise of both a(t) in it.
+            template <class Quantity>
+            std::vector<Real> running_noise(const Quantity &x, Real rate) const
+            {
+                // c q_r = -c (q_{r-1} - q_r) + c q_{r-1}.
+                const auto through = [&](const Party &other)
+                {
+                    return [&](std::size_t p, std::size_t r)
+                    {
+                        const Real c = -rate * steps_[r] * x(p, r) * other.at(p, r);
+                        return std::pair{-c, c};
+                    };
+                };
+                std::vector<Real> out(paths_, 0.0);
+                add_noise(out, counterparty_, through(own_));
+                add_noise(out, own_, through(counterparty_));
+                return out;
+            }
+            template <class Quantity>
+            Sums running_cost(const Quantity &x, Real rate) const
+            {
+                return {running(x, rate, 0, paths_), running_noise(x, rate)};
+            }
+
+          private:
+            /// One party's survival: the path's own, or the market's.
+            struct Party
+            {
+                const CreditCurve *curve = nullptr;
+                const PathwiseSurvival *grid = nullptr, *dates = nullptr;
+                std::vector<Real> market_grid, market_dates;
+
+                Real on_grid(std::size_t p, std::size_t i) const
+                {
+                    return grid != nullptr ? grid->survival[p * grid->dates() + i] : market_grid[i];
+                }
+                Real at(std::size_t p, std::size_t r) const
+                {
+                    return dates != nullptr ? dates->survival[p * dates->dates() + r] : market_dates[r];
+                }
+                Real before(std::size_t p, std::size_t r) const { return r == 0 ? 1.0 : at(p, r - 1); }
+            };
+
+            /// `dates` nullptr: those of the grid.
+            Party party(const CreditCurve &curve, const PathwiseSurvival *grid, const PathwiseSurvival *dates,
+                        const std::vector<Time> &grid_times) const
+            {
+                Party out;
+                out.curve = &curve;
+                out.grid = grid;
+                out.dates = dates != nullptr ? dates : grid;
+                if (grid != nullptr)
+                    return out;
+                for (const Time t : grid_times)
+                    out.market_grid.push_back(curve.survival(t));
+                for (const Time t : times_)
+                    out.market_dates.push_back(curve.survival(t));
+                return out;
+            }
+
+            template <class Terms>
+            void add_noise(std::vector<Real> &into, const Party &party, const Terms &terms) const
+            {
+                if (!in_.hazard_noise_in_errors || party.grid == nullptr)
+                    return;
+                const std::vector<Real> noise =
+                    wrong_way_calibration_noise({*party.grid, discount_, *party.curve}, times_, terms);
+                for (std::size_t p = 0; p < into.size(); ++p)
+                    into[p] += noise[p];
+            }
+
+            /// `other` nullptr: a party that never defaults.
+            template <class Exposure>
+            Sums first_default(const Party &defaulter, const Party *other, Real lgd, const Exposure &e) const
+            {
+                const auto loss = [&](std::size_t p, std::size_t r)
+                { return -lgd * period_mean(r, [&](std::size_t k)
+                                            { return e(p, k); }); };
+                const auto on_default = [&](std::size_t p, std::size_t r)
+                { return loss(p, r) * (other != nullptr ? other->before(p, r) : 1.0); };
+                const auto defaults = [&](std::size_t p, std::size_t r)
+                { return defaulter.before(p, r) - defaulter.at(p, r); };
+                Sums out{std::vector<Real>(paths_, 0.0), std::vector<Real>(paths_, 0.0)};
+                for (std::size_t p = 0; p < paths_; ++p)
+                    for (std::size_t r = 0; r < times_.size(); ++r)
+                        out.x[p] += on_default(p, r) * defaults(p, r);
+                add_noise(out.noise, defaulter, [&](std::size_t p, std::size_t r)
+                          { return std::pair{on_default(p, r), 0.0}; });
+                if (other != nullptr)
+                    add_noise(out.noise, *other, [&](std::size_t p, std::size_t r)
+                              { return std::pair{0.0, loss(p, r) * defaults(p, r)}; });
+                return out;
+            }
+
+            const XvaInputs &in_;
+            const std::vector<Time> &times_;
+            const std::vector<Real> &discount_;
+            std::size_t paths_;
+            /// The length each date stands for.
+            std::vector<Real> steps_;
+            std::optional<PathwiseSurvival> own_grid_, own_dates_;
+            Party counterparty_, own_;
+        };
+
+        /// The adjustments under a hazard that follows the value, but the
+        /// KVA; `report` holds the CVA and DVA under the counterparty's.
+        WrongWayAdjustments adjustments_on_paths(const PathCredit &credit, const ExposurePaths &paths,
+                                                 const XvaInputs &in, const std::vector<std::size_t> &trades,
+                                                 const ExposurePaths &cube, const ExposurePaths &variation_only,
+                                                 const TwoWayMargin *margin, const XvaReport &report, ThreadPool *pool)
+        {
+            const std::size_t n = cube.dates();
+            const auto discounted = [n](const ExposurePaths &c, std::size_t p, std::size_t i)
+            { return c.discount_weight[p * n + i] * c.trade_values[0][p * n + i]; };
+            const auto positive = [&](std::size_t p, std::size_t i)
+            { return std::max(discounted(cube, p, i), 0.0); };
+            const auto negative = [&](std::size_t p, std::size_t i)
+            { return std::min(discounted(cube, p, i), 0.0); };
+
+            WrongWayAdjustments out;
+            out.cva = report.cva;
+            out.dva = report.dva;
+            std::vector<std::function<void()>> figures;
+            figures.emplace_back([&]
+                                 { out.cva_unilateral = credit.counterparty_default(positive, true).estimate(); });
+            if (in.own_wrong_way_b != 0.0)
+            {
+                figures.emplace_back([&]
+                                     { out.cva = credit.counterparty_default(positive, false).estimate(); });
+                figures.emplace_back([&]
+                                     { out.dva = credit.own_default(negative).estimate(); });
+            }
+            figures.emplace_back(
+                [&]
+                {
+                    const PathCredit::Sums cost = credit.running_cost(
+                        [&](std::size_t p, std::size_t i)
+                        { return std::max(discounted(variation_only, p, i), 0.0); },
+                        in.borrowing_spread);
+                    PathCredit::Sums benefit = credit.running_cost(
+                        [&](std::size_t p, std::size_t i)
+                        { return std::min(discounted(variation_only, p, i), 0.0); },
+                        in.lending_spread);
+                    out.fca = cost.estimate();
+                    out.fba = benefit.estimate();
+                    for (std::size_t p = 0; p < cost.x.size(); ++p)
+                    {
+                        benefit.x[p] += cost.x[p];
+                        benefit.noise[p] += cost.noise[p];
+                    }
+                    out.fva = benefit.estimate();
+                    out.fva.value = out.fca.value + out.fba.value;
+                });
+            if (in.csa && in.collateral_spread != 0.0)
+                figures.emplace_back(
+                    [&]
+                    {
+                        const std::vector<Real> held = discounted_collateral_paths(paths, *in.csa, trades);
+                        out.colva = credit.running_cost([&](std::size_t p, std::size_t i)
+                                                        { return held[p * n + i]; },
+                                                        in.collateral_spread)
+                                        .estimate();
+                    });
+            run_in_chunks(pool, figures.size(), 1,
+                          [&](std::size_t begin, std::size_t end)
+                          {
+                              for (std::size_t f = begin; f < end; ++f)
+                                  figures[f]();
+                          });
+            if (margin != nullptr && in.initial_margin_spread != 0.0)
+            {
+                const std::vector<Real> &posted = margin->posted().margin;
+                PathCredit::Sums mva = credit.running_cost([&](std::size_t p, std::size_t i)
+                                                           { return cube.discount_weight[p * n + i] * posted[p * n + i]; },
+                                                           in.initial_margin_spread);
+                if (in.margin_model != XvaInputs::MarginModel::SimmPerPath)
+                {
+                    // The regression's noise in E[D q_C q_I IM]: the same fit,
+                    // its influence on that mean.
+                    const std::vector<Real> weight = credit.weight(paths);
+                    const TwoWayMargin weighted = two_way_margin(netting_set_margin_model(paths, in, trades, pool, &weight),
+                                                                 paths, MarginPaths::Fitted, &weight);
+                    const std::vector<Real> &influence = weighted.posted().influence;
+                    const std::vector<Real> steps =
+                        running_cost_weights(cube.times, CreditCurve(0.0), CreditCurve(0.0), in.initial_margin_spread);
+                    for (std::size_t p = 0; p < mva.noise.size(); ++p)
+                        for (std::size_t i = 0; i < n; ++i)
+                            mva.noise[p] += steps[i] * influence[p * n + i];
+                }
+                out.mva = mva.estimate();
+            }
+            return out;
+        }
+
         /// A subset's CVA and the CVA of each of its paths.
         struct SubsetCva
         {
@@ -589,6 +961,20 @@ namespace quantModeling
             CapitalProfile profile;
             Estimate cost;
             CapitalComparison comparison;
+            /// CostOnPaths of the capital retained.
+            Estimate on_paths;
+        };
+
+        /// A second cost of the same projection, read off the capital of each
+        /// path (CapitalProfile::discounted_capital_paths).
+        struct CostOnPaths
+        {
+            /// The cost of the capital of `count` paths, `first` the first.
+            std::function<Real(const std::vector<Real> &capital, std::size_t first, std::size_t count)> value;
+            /// What each path adds to the cost of all of them through other
+            /// estimates than the capital (the calibration of a(t)); empty
+            /// for nothing.
+            std::function<std::vector<Real>(const std::vector<Real> &capital)> noise;
         };
 
         /**
@@ -598,7 +984,8 @@ namespace quantModeling
          * their draws, and the greater of the two again.
          */
         CapitalCosts capital_costs(const CapitalCase &current, const CapitalCase *stressed,
-                                   const std::function<Real(const CapitalProfile &)> &cost, ThreadPool *pool)
+                                   const std::function<Real(const CapitalProfile &)> &cost, ThreadPool *pool,
+                                   const CostOnPaths *on_paths = nullptr)
         {
             const std::size_t N = current.netting_set.paths;
             const bool path_by_path = current.inputs.future_exposure == FutureExposure::PathByPath;
@@ -607,10 +994,10 @@ namespace quantModeling
             struct Figures
             {
                 CapitalProfile current, stressed, chosen;
-                Real cost = 0.0, current_cost = 0.0, stressed_cost = 0.0, expected_cost = 0.0;
+                Real cost = 0.0, current_cost = 0.0, stressed_cost = 0.0, expected_cost = 0.0, path_cost = 0.0;
             };
             const auto figures = [&](const CapitalCase &now, const CapitalCase *under_stress, bool errors,
-                                     ThreadPool *workers)
+                                     ThreadPool *workers, std::size_t first)
             {
                 const auto greater = [&](FutureExposure future, CapitalProfile &a, CapitalProfile &b)
                 {
@@ -620,6 +1007,7 @@ namespace quantModeling
                             return projected_capital(c.netting_set, c.inputs, c.margin, errors, workers);
                         CapitalInputs other = c.inputs;
                         other.future_exposure = future;
+                        other.keep_paths = false;
                         return projected_capital(c.netting_set, other, c.margin, false, workers);
                     };
                     a = project(now);
@@ -630,7 +1018,10 @@ namespace quantModeling
                 };
                 Figures f;
                 f.chosen = greater(now.inputs.future_exposure, f.current, f.stressed);
+                f.current.discounted_capital_paths = {};
                 f.cost = cost(f.chosen);
+                if (on_paths != nullptr)
+                    f.path_cost = on_paths->value(f.chosen.discounted_capital_paths, first, now.netting_set.paths);
                 if (under_stress != nullptr)
                 {
                     f.current_cost = cost(f.current);
@@ -646,7 +1037,7 @@ namespace quantModeling
 
             // Path by path the errors of the EAD come from the batches below,
             // which fit the same regressions.
-            Figures all = figures(current, stressed, !path_by_path, pool);
+            Figures all = figures(current, stressed, !path_by_path, pool, 0);
             const std::size_t B = error_batches(N);
             std::vector<Figures> batches(B);
             run_in_chunks(pool, B, 1,
@@ -671,7 +1062,8 @@ namespace quantModeling
                                   std::optional<CapitalCase> under_stress;
                                   if (stressed != nullptr)
                                       under_stress.emplace(part(*stressed, stressed_paths, stressed_held));
-                                  batches[b] = figures(now, under_stress ? &*under_stress : nullptr, false, nullptr);
+                                  batches[b] = figures(now, under_stress ? &*under_stress : nullptr, false, nullptr, first);
+                                  batches[b].chosen.discounted_capital_paths = {};
                               }
                           });
             const auto error_of = [&batches](const auto &figure)
@@ -692,6 +1084,24 @@ namespace quantModeling
             CapitalCosts out;
             out.cost = {all.cost, error_of([](const Figures &f)
                                            { return f.cost; })};
+            if (on_paths != nullptr)
+            {
+                // Each batch moves with its own paths and with their share of
+                // the other estimates' noise.
+                const std::vector<Real> noise = on_paths->noise ? on_paths->noise(all.chosen.discounted_capital_paths)
+                                                                : std::vector<Real>{};
+                std::vector<Real> values;
+                for (std::size_t b = 0; b < B; ++b)
+                {
+                    const std::size_t size = N / B, first = b * size, last = b + 1 < B ? first + size : N;
+                    Real sum = 0.0;
+                    for (std::size_t p = first; p < last && !noise.empty(); ++p)
+                        sum += noise[p];
+                    values.push_back(batches[b].path_cost + sum / static_cast<Real>(last - first));
+                }
+                out.on_paths = {all.path_cost, batch_error(values)};
+                all.chosen.discounted_capital_paths = {};
+            }
             if (stressed != nullptr)
             {
                 out.comparison.kva_current = Estimate{all.current_cost, error_of([](const Figures &f)
@@ -796,6 +1206,20 @@ namespace quantModeling
                                        "curve than the counterparty's");
         }
 
+        if (!std::isfinite(in.own_wrong_way_b))
+            throw InvalidInput("xVA report: the bank's own wrong-way parameter must be finite");
+        if (in.own_wrong_way_b != 0.0 && !in.wrong_way_everywhere)
+            throw InvalidInput("xVA report: the bank's own wrong-way hazard is read by the adjustments of "
+                               "wrong_way_everywhere alone; ask for them");
+        if (in.own_wrong_way_b != 0.0 && paths.jump)
+            throw InvalidInput("xVA report: a jump at the counterparty's default and a hazard of the bank that "
+                               "depends on the exposure are two scenarios; ask for one at a time");
+        if (in.wrong_way_everywhere && stressed != nullptr)
+            throw InvalidInput("xVA report: wrong-way risk in every adjustment is not computed with a stressed "
+                               "calibration: the hazard is solved on the current simulation, not on the stressed one");
+        const bool hazard_everywhere =
+            in.wrong_way_everywhere && (in.wrong_way_b != 0.0 || in.own_wrong_way_b != 0.0);
+
         XvaReport report;
         // Without initial margin: what variation margin alone leaves, the
         // funding requirement, and the collateral that capital recognises.
@@ -829,9 +1253,6 @@ namespace quantModeling
             report.initial_margin_posted_today = posted.today;
             report.expected_initial_margin_posted = posted.expected;
             report.expected_initial_margin_posted_error = posted.expected_error;
-            // The bank funds what it posts.
-            report.mva = mva(posted.times, posted.discounted_expected, in.counterparty, in.own,
-                             in.initial_margin_spread);
         }
         const std::size_t N = paths.paths;
         const ExposurePaths cube =
@@ -863,11 +1284,11 @@ namespace quantModeling
         // collateral called before.
         const ExposurePaths *closeout = nullptr, *called_on = &paths;
         ExposurePaths jumped;
+        std::optional<TwoWayMargin> alive_margin;
         if (paths.jump)
         {
             closeout = &paths.jump->at_default;
             called_on = &paths.jump->alive;
-            std::optional<TwoWayMargin> alive_margin;
             if (margin)
             {
                 const DynamicInitialMargin model = netting_set_margin_model(*called_on, in, trades, pool);
@@ -883,83 +1304,49 @@ namespace quantModeling
             report.exposure_at_default = exposure_statistics(jumped, {}, in.pfe_confidence, in.quantile_levels);
         }
         const ExposurePaths &on_default_cube = paths.jump ? jumped : cube;
-        report.cva_unilateral = cva_unilateral(profile, in.counterparty, in.lgd_counterparty);
+        const Estimate unilateral = unilateral_cva(cube, profile, in);
+        report.cva_unilateral = unilateral.value;
+        report.cva_unilateral_error = unilateral.error;
+        const RunningCosts costs = running_costs(paths, in, trades, variation_only,
+                                                 margin ? exposure_profile(variation_only) : profile,
+                                                 margin ? &*margin : nullptr);
+        report.fca = costs.fca.value;
+        report.fca_error = costs.fca.error;
+        report.fba = costs.fba.value;
+        report.fba_error = costs.fba.error;
+        report.fva_error = costs.fva.error;
+        report.mva = costs.mva.value;
+        report.mva_error = costs.mva.error;
+        report.colva = costs.colva.value;
+        report.colva_error = costs.colva.error;
+        std::optional<PathCredit> credit;
+        // The netting set under variation margin while the counterparty is
+        // alive, its spot drifting to the jump.
+        ExposurePaths variation_alive;
+        if (hazard_everywhere)
         {
-            // Per path: -LGD Σ_i w_i D max(V, 0), w the default weights of a
-            // bank that never defaults.
-            const std::size_t n = cube.dates();
-            const std::vector<Real> pd = first_to_default_weights(cube.times, in.counterparty, CreditCurve(0.0));
-            Real sum = 0.0, sum2 = 0.0;
-            for (std::size_t p = 0; p < N; ++p)
-            {
-                Real loss = 0.0;
-                for (std::size_t i = 0; i < n; ++i)
-                    loss += std::max(cube.discount_weight[p * n + i] * cube.trade_values[0][p * n + i], 0.0) * pd[i];
-                loss *= -in.lgd_counterparty;
-                sum += loss;
-                sum2 += loss * loss;
-            }
-            report.cva_unilateral_error = estimate_from_sums(sum, sum2, N).error;
+            credit.emplace(paths, trades, in, cube, wrong_way_grid, wrong_way);
+            report.wrong_way = adjustments_on_paths(*credit, paths, in, trades, cube, variation_only,
+                                                    margin ? &*margin : nullptr, report, pool);
         }
-        // Segregated initial margin funds nothing: FVA is on the cube
-        // without it.
-        const ExposureProfile funding =
-            margin ? exposure_profile(variation_only) : profile;
-        report.fca = fca(funding, in.counterparty, in.own, in.borrowing_spread);
-        report.fba = fba(funding, in.counterparty, in.own, in.lending_spread);
+        else if (in.wrong_way_everywhere && paths.jump)
         {
-            const ExposurePaths &funded = margin ? variation_only : cube;
-            const std::size_t n = funded.dates();
-            const auto errors = running_cost_errors<2>(
-                funded.times, N, in,
-                [&funded, &in, n](std::size_t p, std::size_t i, std::array<Real, 2> &x)
-                {
-                    const Real v = funded.discount_weight[p * n + i] * funded.trade_values[0][p * n + i];
-                    x[0] = in.borrowing_spread * std::max(v, 0.0);
-                    x[1] = in.lending_spread * std::min(v, 0.0);
-                });
-            report.fca_error = errors[0];
-            report.fba_error = errors[1];
-            report.fva_error = errors[2];
+            variation_alive = netting_set_cube(*called_on, in, trades);
+            const RunningCosts alive = running_costs(*called_on, in, trades, variation_alive,
+                                                     exposure_profile(variation_alive),
+                                                     alive_margin ? &*alive_margin : nullptr);
+            report.wrong_way = WrongWayAdjustments{report.cva,
+                                                   report.dva,
+                                                   unilateral_cva(jumped, report.exposure_at_default->profile(), in),
+                                                   alive.fca,
+                                                   alive.fba,
+                                                   alive.fva,
+                                                   alive.colva,
+                                                   alive.mva,
+                                                   {}};
         }
-        if (margin)
-        {
-            // The margin is on the dates of the collateralised cube. A
-            // regression margin adds each path's influence on the fit: the
-            // MVA's error then holds the regression's noise (#154 P1).
-            const std::size_t n = cube.dates();
-            const std::vector<Real> &posted = margin->posted().margin, &influence = margin->posted().influence;
-            report.mva_error = running_cost_errors<1>(
-                cube.times, N, in,
-                [&cube, &posted, &in, &influence, n](std::size_t p, std::size_t i, std::array<Real, 1> &x)
-                {
-                    x[0] = influence.empty()
-                               ? in.initial_margin_spread * cube.discount_weight[p * n + i] *
-                                     posted[p * n + i]
-                               : in.initial_margin_spread * (cube.discount_weight[p * n + i] *
-                                                                 posted[p * n + i] +
-                                                             influence[p * n + i]);
-                })[0];
-        }
-        if (in.csa)
-        {
-            const std::vector<Real> collateral = discounted_collateral_paths(paths, *in.csa, trades);
-            const std::size_t m = variation_only.dates();
-            std::vector<Real> expected(m, 0.0);
-            for (std::size_t r = 0; r < m; ++r)
-            {
-                Real sum = 0.0;
-                for (std::size_t p = 0; p < N; ++p)
-                    sum += collateral[p * m + r];
-                expected[r] = sum / static_cast<Real>(N);
-            }
-            report.colva = colva(variation_only.times, expected, in.counterparty, in.own,
-                                 in.collateral_spread);
-            report.colva_error = running_cost_errors<1>(
-                variation_only.times, N, in,
-                [&collateral, &in, m](std::size_t p, std::size_t r, std::array<Real, 1> &x)
-                { x[0] = in.collateral_spread * collateral[p * m + r]; })[0];
-        }
+        else if (in.wrong_way_everywhere)
+            report.wrong_way = WrongWayAdjustments{report.cva, report.dva, unilateral, costs.fca, costs.fba, costs.fva, costs.colva, costs.mva, {}};
         if (in.capital)
         {
             // The EAD is our exposure: the margin received lowers it.
@@ -976,23 +1363,70 @@ namespace quantModeling
                     c.value_before_collateral = netted_values(simulated, trades);
                 return on_dates(c, paths.times, variation_only.times, N);
             };
-            const CapitalCase current{variation_only, inputs_on(paths), margin ? &margin->received : nullptr};
-            CapitalCosts costs;
-            if (stressed == nullptr)
-                costs = capital_costs(current, nullptr, cost, pool);
+            std::optional<CapitalCase> current;
+            current.emplace(CapitalCase{variation_only, inputs_on(paths), margin ? &margin->received : nullptr});
+            CapitalCosts capital;
+            if (credit)
+            {
+                // The capital of each scenario, or its expected profile, held
+                // as long as both parties live on that path.
+                const std::size_t n = variation_only.dates();
+                const Real rate = in.cost_of_capital;
+                CostOnPaths on_paths;
+                on_paths.value = [&credit, n, rate](const std::vector<Real> &k, std::size_t first, std::size_t count)
+                {
+                    return mean_of(credit->running([&k, n](std::size_t p, std::size_t i)
+                                                   { return k[p * n + i]; },
+                                                   rate, first, count))
+                        .value;
+                };
+                on_paths.noise = [&credit, n, rate](const std::vector<Real> &k)
+                {
+                    return credit->running_noise([&k, n](std::size_t p, std::size_t i)
+                                                 { return k[p * n + i]; },
+                                                 rate);
+                };
+                current->inputs.keep_paths = true;
+                capital = capital_costs(*current, nullptr, cost, pool, &on_paths);
+                report.wrong_way->kva = capital.on_paths;
+            }
+            else if (stressed == nullptr)
+                capital = capital_costs(*current, nullptr, cost, pool);
             else
             {
                 ExposurePaths variation_stressed = netting_set_cube(*stressed, in, trades);
                 variation_stressed.trade_values_today = variation_only.trade_values_today;
                 const CapitalCase other{variation_stressed, inputs_on(*stressed),
                                         stressed_margin ? &*stressed_margin : nullptr};
-                costs = capital_costs(current, &other, cost, pool);
+                capital = capital_costs(*current, &other, cost, pool);
             }
-            report.capital = std::move(costs.profile);
-            report.kva = costs.cost.value;
-            report.kva_error = costs.cost.error;
+            if (report.wrong_way && paths.jump)
+            {
+                current.reset(); // its copy of the options' paths
+                CapitalInputs c = *in.capital;
+                for (std::size_t j = 0; j < c.option_underlying.size() && j < trades.size(); ++j)
+                {
+                    // The option's own moneyness drifts with its spot.
+                    if (trades[j] >= paths.jump->underlying_factor.size() || !c.option_underlying[j])
+                        continue;
+                    const std::vector<Real> &factor = paths.jump->underlying_factor[trades[j]];
+                    std::vector<Real> &values = c.option_underlying[j]->values;
+                    for (std::size_t at = 0; !factor.empty() && at < values.size(); ++at)
+                        values[at] *= factor[at % factor.size()];
+                }
+                if (state_before_collateral)
+                    c.value_before_collateral = netted_values(*called_on, trades);
+                const CapitalCase alive{variation_alive, on_dates(c, paths.times, variation_alive.times, N),
+                                        alive_margin ? &alive_margin->received : nullptr};
+                report.wrong_way->kva = capital_costs(alive, nullptr, cost, pool).cost;
+            }
+            else if (report.wrong_way && !credit)
+                report.wrong_way->kva = capital.cost;
+            report.capital = std::move(capital.profile);
+            report.kva = capital.cost.value;
+            report.kva_error = capital.cost.error;
             if (stressed != nullptr || in.capital->future_exposure == FutureExposure::PathByPath)
-                report.capital_comparison = std::move(costs.comparison);
+                report.capital_comparison = std::move(capital.comparison);
         }
 
         report.cva_rule_of_thumb = cva_rule_of_thumb(report.exposure, in);

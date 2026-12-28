@@ -74,6 +74,23 @@ class PortfolioXvaRequest(BaseModel):
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
         "left out does not move. Not together with wrong_way_risk",
     )
+    wrong_way_everywhere: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute every adjustment -- funding, margin, capital, "
+        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
+        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "Not with a stressed calibration of the capital's exposure model",
+    )
+    own_wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="The same as wrong_way_risk for the bank's own default, seen "
+        "from the counterparty: > 0, the bank defaults more often where it owes. "
+        "Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and "
+        "no jump_at_default",
+    )
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     pfe_confidence: float = Field(default=0.95, gt=0.5, lt=1.0)
@@ -458,6 +475,8 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         capital=CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector),
         wrong_way_risk=req.wrong_way_risk,
         jump_at_default=req.jump_at_default,
+        wrong_way_everywhere=req.wrong_way_everywhere,
+        own_wrong_way_risk=req.own_wrong_way_risk,
         paths=req.paths,
         seed=req.seed,
         pfe_confidence=req.pfe_confidence,
