@@ -444,6 +444,10 @@ if(QM_BUILD_CLI)
   # The same under Bates, where jumps refuse the conditioned writings.
   add_executable(qm_preintegration_bates_bench benchmarks/preintegration_bates.cpp)
   target_link_libraries(qm_preintegration_bates_bench PRIVATE quantModeling)
+  # Issue #747: the same preintegration under rough Bergomi, against the
+  # smoothed thresholds at the site's widths.
+  add_executable(qm_preintegration_rough_bench benchmarks/preintegration_rough.cpp)
+  target_link_libraries(qm_preintegration_rough_bench PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -536,6 +540,7 @@ if(QM_BUILD_TESTS)
     tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
     tests/testPreintegrationBates.cpp
+    tests/testPreintegrationRoughBergomi.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
