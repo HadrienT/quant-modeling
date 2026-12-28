@@ -329,7 +329,7 @@ The calibration's own settings do not matter at this precision.
 | SLV (the model) | 969.96 | +0.00 | 1010.74 | +0.00 |
 | Local vol | 961.06 | −8.90 | 1000.13 | −10.62 |
 | Heston | 970.55 | +0.59 | 1011.09 | +0.34 |
-| Rough Bergomi | 973.64 | +3.68 | 1010.89 | +0.15 |
+| Rough Bergomi | 973.59 | +3.63 | 1010.85 | +0.10 |
 | Black-Scholes, at-the-money vol | 965.73 | −4.24 | 1033.61 | +22.87 |
 
 A gap to SLV mixes two things: other dynamics, and vanillas that are not given back.
@@ -533,7 +533,7 @@ distance to local vol, or 4.4 and 5.2 in a portfolio's total. The data cannot ju
 
 **For an issuer the figure is a lower bound.** Within the set nearly all the risk is that the model is too high, which
 hurts the holder. But rough Bergomi, left out because it misses the vanillas by
-0.5 vol point, puts the athena 3.7 **higher**. Part of that is
+0.5 vol point, puts the athena 3.6 **higher**. Part of that is
 its misfit; how much was not measured.
 
 **What the reserve does not cover:** the noise of one run (§6.7), the error on the vols themselves (multiply the vega
