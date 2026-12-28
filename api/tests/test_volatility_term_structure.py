@@ -1,0 +1,302 @@
+"""The volatility of the exchange rate and of each share by period
+(blueprint/wp/23-xva.md §20, M1): the request's `volatility_term_structure`."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+
+import pytest
+import quantmodeling as qm
+
+from api.app import portfolio_models, spot_volatility, vol_smile, xva_fx
+from api.app.util import norm_cdf
+from api.tests.test_portfolio_xva import (  # noqa: F401 — fixtures
+    AS_OF,
+    _option,
+    _pf,
+    ledger,
+    post,
+    risks,
+    shares,
+)
+from api.tests.test_xva import PATHS, client, run, store  # noqa: F401
+
+#: A volatility that rises, and one that falls, with the expiry.
+RISING = {0.25: 0.055, 0.5: 0.060, 1.0: 0.068, 2.0: 0.080}
+#: Total variances at the money: a volatility from 40 % at a month to 26 %.
+SLICES = {1 / 12: 0.40, 0.26: 0.34, 0.51: 0.31, 1.02: 0.28, 2.05: 0.26}
+
+
+def smile(shift: float = 0.0) -> vol_smile.Smile:
+    """SVI slices with the skew of a share, every volatility up by `shift`
+    in proportion."""
+    slices = []
+    for t, vol in SLICES.items():
+        w = (vol * (1.0 + shift)) ** 2 * t
+        # b (rho x + sqrt(x² + s²)) + a, worth w at the money.
+        b, s = 0.25 * w, 0.2
+        slices.append(
+            {"ttm": t, "a": w - b * s, "b": b, "rho": -0.6, "m": 0.0, "sigma": s}
+        )
+    return vol_smile.Smile("AAA", AS_OF, 100.0, 0.04, 0.015, tuple(slices), (), (), ())
+
+
+@pytest.fixture
+def smiles(monkeypatch):
+    state = {"smile": smile()}
+    monkeypatch.setattr(portfolio_models, "_smile", lambda *a: state["smile"])
+    return state
+
+
+@pytest.fixture
+def fx_vols(monkeypatch, store):  # noqa: F811
+    """The EUR/USD market of test_xva with the volatilities of the test."""
+    original = xva_fx.market
+    state = {"vols": dict(RISING), "straddles": 40}
+
+    def market(*args):
+        m = original(*args)
+        points = [
+            xva_fx.FxVolatility(t, v, v, v, state["straddles"], v)
+            for t, v in state["vols"].items()
+        ]
+        longest = max(state["vols"])
+        vol = qm.cross_currency_fx_volatility(
+            args[3],
+            (m.rates.mean_reversion, m.rates.sigma),
+            m.correlations(),
+            longest,
+            state["vols"][longest],
+            [],
+        )["spot_volatility"]
+        return replace(
+            m,
+            fx_volatilities=points,
+            calibration_expiry=longest,
+            spot_volatility=vol,
+        )
+
+    monkeypatch.setattr(xva_fx, "market", market)
+    return state
+
+
+ON = {"volatility_term_structure": True}
+
+
+def without_time(body: dict) -> dict:
+    return {k: v for k, v in body.items() if k != "compute_ms"}
+
+
+def test_off_is_the_default_and_changes_nothing(fx_vols):
+    body = run(portfolio="cross_currency")
+    same = run(portfolio="cross_currency", volatility_term_structure=False)
+    assert without_time(body) == without_time(same)
+    assert body["market"]["foreign"]["volatility_term_structure"] == []
+    assert not any("changes with time" in s["title"] for s in body["methodology"])
+
+
+def test_every_expiry_of_the_exchange_rate_is_repriced(fx_vols):
+    off, on = run(portfolio="cross_currency"), run(portfolio="cross_currency", **ON)
+    market = on["market"]["foreign"]
+    points = market["volatility_term_structure"]
+    assert [p["expiry"] for p in points] == list(RISING)
+    for p, v in zip(points, market["fx_volatilities"], strict=True):
+        assert p["market"] == RISING[p["expiry"]]
+        assert p["model"] == pytest.approx(p["market"], abs=1e-10)
+        assert v["model"] == pytest.approx(v["market"], abs=1e-10)
+        assert p["lowest"] is None
+    # The average is close to the single volatility (the rates apart).
+    single = off["market"]["foreign"]["spot_volatility"]
+    assert market["spot_volatility"] == pytest.approx(single, rel=0.02)
+    periods = [p["spot_volatility"] for p in points]
+    assert periods == sorted(periods) and periods[-1] > single
+    # The trades are worth the same today, and so is SA-CCR's exposure: its
+    # deltas and add-ons read no volatility of the model.
+    assert on["value_today"] == off["value_today"]
+    assert on["capital"]["ead_today"] == pytest.approx(off["capital"]["ead_today"])
+    assert on["adjustments"]["cva"]["value"] != off["adjustments"]["cva"]["value"]
+    assert any("changes with time" in s["title"] for s in on["methodology"])
+
+
+def test_an_expiry_that_needs_a_negative_variance_is_left_out_and_named(fx_vols):
+    fx_vols["vols"] = {0.5: 0.09, 1.0: 0.05, 2.0: 0.08}
+    body = run(portfolio="cross_currency", **ON)
+    half, year, two = body["market"]["foreign"]["volatility_term_structure"]
+    assert year["spot_volatility"] is None and year["lowest"] > 0.05
+    assert year["model"] > year["lowest"]
+    for p in (half, two):
+        assert p["model"] == pytest.approx(p["market"], abs=1e-10)
+    (said,) = [w for w in body["warnings"] if "left out of the calibration" in w]
+    assert "EUR/USD at 1 year, 5.0 %" in said
+    # The longest one out: the trades are extrapolated from the one before.
+    fx_vols["vols"] = {0.5: 0.09, 1.0: 0.05}
+    body = run(portfolio="cross_currency", **ON)
+    assert body["market"]["foreign"]["calibration_expiry"] == 0.5
+
+
+def test_a_dollar_netting_set_says_that_it_has_no_volatility_to_change(
+    store,
+):  # noqa: F811
+    on, off = run(portfolio="single_swap", **ON), run(portfolio="single_swap")
+    assert on["adjustments"] == off["adjustments"]
+    assert any("changes nothing here" in w for w in on["warnings"])
+
+
+def black(forward, strike, deviation, call):
+    d1 = math.log(forward / strike) / deviation + 0.5 * deviation
+    d2 = d1 - deviation
+    if call:
+        return forward * norm_cdf(d1) - strike * norm_cdf(d2)
+    return strike * norm_cdf(-d2) - forward * norm_cdf(-d1)
+
+
+def test_the_options_of_a_share_are_at_the_smiles_term_structure(smiles):
+    pf = _pf(_option(100.0), _option(98.0, call=False, years=1), quantity=1000.0)
+    off, on = ledger(pf), ledger(pf, **ON)
+    (share,) = on["market"]["equities"]
+    points = share["volatility_term_structure"]
+    expiries = [p["expiry"] for p in points]
+    assert expiries == sorted(expiries) and len(points) >= 5
+    for p in points:
+        assert p["model"] == pytest.approx(p["market"], abs=1e-10)
+        # On the smile, all as far from the forward.
+        s = smiles["smile"]
+        assert p["market"] == pytest.approx(s.implied_vol(p["strike"], p["expiry"]))
+        assert p["strike"] / s.forward(p["expiry"]) == pytest.approx(
+            points[-1]["strike"] / s.forward(points[-1]["expiry"])
+        )
+    # The longest option is worth what it was, the short one is dearer: the
+    # volatility of its expiry is higher than that of the longest.
+    (long_on, short_on), (long_off, short_off) = on["trades"], off["trades"]
+    assert long_on["value_today"] == pytest.approx(long_off["value_today"], rel=1e-9)
+    assert short_on["value_today"] > 1.02 * short_off["value_today"]
+    (one_year,) = [p for p in points if abs(p["expiry"] - short_on["tenor"]) < 1e-9]
+    ratio = one_year["market"] / points[-1]["market"]
+    assert ratio > 1.05
+    assert any("one volatility per period" in w for w in on["warnings"])
+    assert not any("one volatility per period" in w for w in off["warnings"])
+
+
+def test_a_short_option_is_worth_black_at_the_volatility_of_its_expiry(smiles):
+    """The forward and the discount come from two call-put parities, so
+    nothing but the volatility is under test."""
+    legs = [_option(k, call=c, years=1) for k in (90.0, 110.0) for c in (True, False)]
+    body = ledger(_pf(_option(100.0), *legs, quantity=1.0), **ON)
+    c90, p90, c110, p110 = (t["value_today"] for t in body["trades"][1:])
+    discount = ((c90 - p90) - (c110 - p110)) / 20.0
+    forward = 90.0 + (c90 - p90) / discount
+    tenor = body["trades"][1]["tenor"]
+    (share,) = body["market"]["equities"]
+    (point,) = [
+        p for p in share["volatility_term_structure"] if abs(p["expiry"] - tenor) < 1e-9
+    ]
+    deviation = point["market"] * math.sqrt(tenor)
+    for strike, call, value in ((90.0, True, c90), (110.0, False, p110)):
+        expected = discount * black(forward, strike, deviation, call)
+        assert value == pytest.approx(expected, rel=1e-6)
+
+
+def test_without_a_chain_the_volatility_stays_constant_and_it_is_said():
+    pf = _pf(_option(100.0))
+    off, on = ledger(pf), ledger(pf, **ON)
+    assert on["adjustments"] == off["adjustments"]
+    assert on["market"]["equities"][0]["volatility_term_structure"] == []
+    assert any("no term structure" in w for w in on["warnings"])
+
+
+def test_with_an_american_a_jump_and_a_margin(smiles):
+    pf = _pf(_option(100.0), quantity=1000.0)
+    for extra in ({}, {"jump_at_default": {"AAA": -0.3}}):
+        body = ledger(pf, **ON, **extra)
+        assert body["market"]["equities"][0]["volatility_term_structure"]
+        assert body["adjustments"]["cva"]["value"] < 0
+    # An American put takes it too, and is dearer than its European.
+    american = _option(110.0, call=False, product="american_vanilla")
+    european = _option(110.0, call=False)
+    r = post(_pf(american, european, quantity=1000.0), **ON)
+    assert r.status_code == 200, r.text
+    a, e = (t["value_today"] for t in r.json()["trades"])
+    assert a > e > 0
+
+
+def test_the_sensitivities_are_to_the_volatility_of_each_expiry(smiles):
+    pf = _pf(_option(100.0), _option(98.0, call=False, years=1), quantity=1000.0)
+    body = risks(pf, seed=5, **ON).json()
+    rows = [
+        q
+        for q in body["second_factor"]
+        if q["label"].startswith("market volatility of AAA at ")
+    ]
+    points = ledger(pf, **ON)["market"]["equities"][0]["volatility_term_structure"]
+    assert [q["expiry"] for q in rows] == [p["expiry"] for p in points]
+    assert [q["level"] for q in rows] == [p["market"] for p in points]
+    assert len({q["label"] for q in rows}) == len(rows)
+    assert all(q["move_label"] == "+1 volatility point" for q in rows)
+    # SA-CVA: every volatility by the same relative amount.
+    (aaa,) = body["sa_cva"]["equities"]
+    vega = sum(q["level"] * q["cva_unilateral"]["value"] for q in rows)
+    assert vega < 0
+    assert aaa["vega"] == pytest.approx(vega, rel=1e-9)
+    # And it is the CVA of a smile moved by that amount, on the same draws.
+    h, moved = 1e-5, {}
+    for sign in (+1, -1):
+        smiles["smile"] = smile(sign * h)
+        moved[sign] = risks(pf, seed=5, **ON).json()["adjustments"]["cva_unilateral"]
+    finite = (moved[1]["value"] - moved[-1]["value"]) / (2 * h)
+    assert aaa["vega"] == pytest.approx(finite, rel=2e-3)
+
+
+def test_the_euro_sensitivities_keep_one_row_per_expiry(fx_vols):
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"portfolio": "two_currencies", "paths": PATHS, **ON},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    rows = [q for q in body["second_factor"] if "market volatility" in q["label"]]
+    assert [q["label"] for q in rows] == [
+        "market volatility of EUR/USD at " + at
+        for at in ("3 months", "6 months", "1 year", "2 years")
+    ]
+    (euro,) = body["sa_cva"]["currencies"]
+    assert euro["fx_vega"] == pytest.approx(
+        sum(q["level"] * q["cva_unilateral"]["value"] for q in rows), rel=1e-9
+    )
+
+
+def test_the_audit_record_names_the_volatilities(fx_vols, store):  # noqa: F811
+    run(portfolio="cross_currency", **ON)
+    _, payload = store["events"][-1]
+    names = [m.name for m in payload.market_inputs]
+    assert "volatility_term_structure:EURUSD" in names
+
+
+def test_quotes_too_close_are_one_and_those_past_the_smile_are_not_read(smiles):
+    from api.app import xva_equity
+
+    share = xva_equity.AssetMarket(
+        **{f: None for f in xva_equity.AssetMarket.__dataclass_fields__}
+        | {
+            "smile": smiles["smile"],
+            "market_volatility": 0.26,
+            "calibration_strike": 100.0,
+            "calibration_expiry": 3.0,
+        }
+    )
+    got = [q.expiry for q in share.volatility_quotes([1.0, 1.01, 2.5, 0.01])]
+    # 1.02 is listed, but the option at 1.0 is there first; 0.01 is under the
+    # first listed expiry.
+    assert got == [1 / 12, 0.26, 0.51, 1.0, 2.05, 2.5, 3.0]
+
+
+def test_the_binding_refuses_two_ways_to_say_it():
+    with pytest.raises(RuntimeError, match="not both"):
+        from api.tests import test_sa_cva as t
+
+        market = t.with_euros()
+        market["foreign"]["market_volatilities"] = [(1.0, 0.08)]
+        t.run(market)
+    assert spot_volatility.years(0.25) == "3 months"
+    assert spot_volatility.years(1.0) == "1 year"
+    assert spot_volatility.years(1.25) == "1.25 years"
