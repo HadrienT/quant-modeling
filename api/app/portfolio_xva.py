@@ -368,7 +368,7 @@ def _on_a_share(
         ).fixings
         seen = qm.xva_spot_script(spec.script, d.isoformat(), read)
     except (fixings.MissingFixing, RuntimeError) as exc:
-        reason = str(exc).removeprefix("spot script: ")
+        reason = str(exc).removeprefix("trade 0: ").removeprefix("spot script: ")
         return None, f"{name}: {reason}. Left out of this netting set.", None
     average = None
     if spec.product in portfolio_scripts.XVA_AVERAGES and spec.start <= d:

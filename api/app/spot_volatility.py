@@ -57,13 +57,16 @@ class TermStructure:
         """What qm.xva_sensitivities takes as `market_volatilities`."""
         return [(p.quote.expiry, p.quote.volatility) for p in self.fitted]
 
-    @property
-    def average(self) -> float:
-        """The constant volatility of the same variance to the last expiry."""
+    def average(self, expiry: float = math.inf) -> float:
+        """The constant volatility of the same variance to `expiry`, or to the
+        last one fitted when it comes before."""
         variance, last = 0.0, 0.0
         for end, volatility in self.periods:
-            variance += volatility**2 * (end - last)
-            last = end
+            until = min(end, expiry)
+            if until <= last:
+                break
+            variance += volatility**2 * (until - last)
+            last = until
         return math.sqrt(variance / last)
 
     def warnings(self, name: str) -> List[str]:

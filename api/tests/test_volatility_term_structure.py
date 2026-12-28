@@ -484,6 +484,27 @@ def test_the_sensitivities_are_on_the_volatility_of_the_valuation(smiles):
     assert rows == points and len(points) > 3
 
 
+def test_a_product_longer_than_the_options_has_the_volatility_of_its_life(smiles):
+    """The periods up to the option's expiry, hence its value, do not move."""
+    option, note = _option(100.0, years=1), _book("athena-autocall", start=AS_OF)
+    alone, beside = (
+        ledger(_pf_of(*specs), **ON) for specs in ((option,), (option, note))
+    )
+    assert beside["trades"][0]["value_today"] == alone["trades"][0]["value_today"]
+    one, two = (
+        [
+            (p["expiry"], p["spot_volatility"])
+            for p in body["market"]["equities"][0]["volatility_term_structure"]
+        ]
+        for body in (alone, beside)
+    )
+    assert two[: len(one)] == one and two[-1][0] > 2.9
+    assert (
+        beside["market"]["equities"][0]["spot_volatility"]
+        == alone["market"]["equities"][0]["spot_volatility"]
+    )
+
+
 def test_a_digital_and_a_script_stand_next_to_euros(
     euro_history, smiles, fx_vols  # noqa: F811
 ):

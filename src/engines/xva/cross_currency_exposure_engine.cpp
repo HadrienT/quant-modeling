@@ -664,13 +664,11 @@ namespace quantModeling
         for (std::size_t k = 0; k < assets(); ++k)
         {
             std::vector<std::size_t> all; // the trades of this asset to fit
-            Time last = 0.0;
             for (std::size_t j = 0; j < trades_.size(); ++j)
                 if (trades_[j].asset == k && trades_[j].value->needs_pilot())
-                {
                     all.push_back(j);
-                    last = std::max(last, trades_[j].value->maturity());
-                }
+            const auto dates_to = [&times](Time last)
+            { return static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), last + kTimeEps) - times.begin()); };
 
             // As many trades on one pilot as the memory holds, then the same
             // paths again for the next ones: a fit reads its own trade and the
@@ -680,15 +678,17 @@ namespace quantModeling
                 CrossCurrencyPilot pilot;
                 pilot.paths = used = HullWhiteExposureEngine::pilot_paths(settings);
                 const std::size_t N = pilot.paths;
-                pilot.times.assign(times.begin(), std::upper_bound(times.begin(), times.end(), last + kTimeEps));
-                const std::size_t n = pilot.dates();
-                std::size_t held = 4 * N * n * sizeof(Real), working = 0;
+                std::size_t matrices = 0, working = 0;
                 std::vector<std::size_t> fitted;
+                Time last = 0.0;
                 for (; from_trade < all.size(); ++from_trade)
                 {
                     const CrossCurrencyFutureValue &trade = *trades_[all[from_trade]].value;
-                    const std::size_t with = held + trade.pilot_memory(N);
-                    const std::size_t needed = with + std::max(working, trade.fit_memory(N));
+                    const Time until = std::max(last, trade.maturity());
+                    const std::size_t n = dates_to(until);
+                    const std::size_t with = matrices + trade.pilot_memory(N);
+                    const std::size_t needed =
+                        4 * N * n * sizeof(Real) + with + std::max(working, trade.fit_memory(N));
                     if (needed > settings.memory_limit_bytes)
                     {
                         if (!fitted.empty())
@@ -700,10 +700,14 @@ namespace quantModeling
                                            std::to_string(settings.memory_limit_bytes >> 20) +
                                            " MiB; reduce the paths or raise memory_limit_bytes");
                     }
-                    held = with;
+                    matrices = with;
+                    last = until;
                     working = std::max(working, trade.fit_memory(N));
                     fitted.push_back(all[from_trade]);
                 }
+                pilot.times.assign(times.begin(), times.begin() + static_cast<std::ptrdiff_t>(dates_to(last)));
+                const std::size_t n = pilot.dates();
+                const std::size_t held = 4 * N * n * sizeof(Real) + matrices;
 
                 // The transitions of this asset alone, to the horizon of the
                 // whole netting set: the numeraire of the run.

@@ -3484,7 +3484,8 @@ of 0.53 for eight under a CSA, with the same figures to the bit. The engine's li
 counts the copy that remains, so 50 such options under a CSA, which took 3.07 GB, are
 refused. A valuation with more than 100 000 trades times paths next to a second factor,
 or with trades on a share valued by regression, waits for the other large runs
-(`_LARGE_RUN`): one at a time, as the sensitivities.
+(`_LARGE_RUN`): one at a time, as the sensitivities. It waits no longer than for a
+computing slot (10 s), one of which it holds meanwhile, then answers 429.
 
 **Left out:** a third currency; a share in euros; the options on EUR/USD, which the
 engine takes but the binding and the API do not; one volatility per share and for
@@ -3670,7 +3671,8 @@ the smile, a barrier or a cliquet depends on how the smile moves: the value toda
 the netting set is not the position's mark on the Portfolio page, which has the
 smile, and the response warns so. A product longer than the
 options beside it does not move what they are worth; it is itself valued at their volatility, which
-the response names with its expiry.
+the response names with its expiry; with one volatility per period (§14.30) the periods go on to the
+product's own expiry.
 
 **Checked** (`testSpotScriptExposure.cpp`, `test_portfolio_xva_shares.py`), $S = 100$,
 volatility 25 %, 80 000 pilot paths, against prices that owe nothing to the simulation:
@@ -3693,9 +3695,10 @@ American, a swap, two shares, CSA, initial margin, jump, capital).
 2.2 s and 6.4 s under a CSA; 0.2 GB. At 50 000 paths, the most the API
 takes, a five-year daily barrier under a CSA takes 34 s and 0.8 GB. As many trades as fit in
 the engine's limit of 1 GiB are fitted on one pilot, then the next ones on the same paths drawn
-again: the grouping changes no figure. A trade that does not fit alone, or a script that remembers
-more numbers at one date than a regression takes (six, next to a dollar rate and a known dividend), is left
-out by name and the others are valued.
+again: the grouping changes no figure. A trade that does not fit alone is a 422 that asks for fewer
+paths. A script that remembers more numbers at one date than a regression takes (six, next to a dollar
+rate and a known dividend) is left out by name when the netting set is put together: it is fitted once,
+on a thousand paths, when it has that many variables.
 
 **Left out**: `exercise()`, `call()` and `vol()` in a script on a share; several underlyings and
 quantos (M8); the smile; sensitivities, of the digital too; a jump at default with a

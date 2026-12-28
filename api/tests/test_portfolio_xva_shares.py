@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from api.app import db, portfolio_models, product_templates
+from api.app import compute_slots, db, portfolio_models, product_templates
 from api.app import portfolio_scripts as ps
 from api.app import xva_record
 from api.app.portfolio_schemas import ScriptSpec, add_years
@@ -344,6 +344,9 @@ def test_a_jump_leaves_the_scripts_out_of_a_netting_set_with_others():
     body = ledger(_pf_of(digital, average), **jump)
     assert body["adjustments"] == ledger(_pf_of(digital), **jump)["adjustments"]
     assert any(w.startswith("Trade 1: a jump at default") for w in body["warnings"])
+    # Nothing left of what jumps: the refusal names the script.
+    r = post(_pf_of(_swap(0.047), average), **jump)
+    assert r.status_code == 422 and "Trade 1: the payoff of a script" in r.text
 
 
 def test_shares_of_trades_left_out_are_not_differentiated(monkeypatch):
@@ -381,6 +384,49 @@ def test_a_script_that_remembers_too_much_is_left_out_by_name():
     )
     r = post(_pf_of(_seven_strikes()))
     assert r.status_code == 422 and "remembers 7 numbers" in r.text
+    # It is left out before the netting set is put together: a Bermudan stays.
+    body = ledger(_pf_of(_bermudan(), _seven_strikes()))
+    assert [t["kind"] for t in body["trades"]] == ["bermudan"]
+
+
+def test_too_many_paths_for_a_regression_is_a_refusal_not_a_trade_less(monkeypatch):
+    valued = calculation.qm.xva_netting_set
+
+    def short_of_memory(*args, **kwargs):
+        raise RuntimeError("trade 1: the pilot needs 9 MiB, over the memory limit of 1")
+
+    monkeypatch.setattr(calculation.qm, "xva_netting_set", short_of_memory)
+    r = post(_pf_of(_swap(0.047), _book("asian-call")))
+    assert r.status_code == 422, r.text
+    assert "Trade 1" in r.text and "ask for fewer paths" in r.text
+    monkeypatch.setattr(calculation.qm, "xva_netting_set", valued)
+    assert len(ledger(_pf_of(_swap(0.047), _book("asian-call")))["trades"]) == 2
+
+
+def test_a_large_valuation_does_not_keep_a_slot_waiting_for_long(monkeypatch):
+    monkeypatch.setattr(compute_slots, "SLOT_WAIT_S", 0.3)
+    with calculation._LARGE_RUN:
+        r = post(_pf_of(_book("asian-call")))
+        assert r.status_code == 429 and "another large xVA" in r.text, r.text
+        ledger(_pf(_option(100.0)))
+    ledger(_pf_of(_book("asian-call")))
+
+
+def test_what_is_left_out_of_the_sensitivities_keeps_the_correlations(monkeypatch):
+    """One sample for the netting set: BBB, on fewer weeks, sets it for both."""
+    recent = AS_OF - timedelta(days=500)
+    monkeypatch.setattr(
+        db,
+        "price_history",
+        lambda t, since: [c for c in SHARE(t, since) if t == "AAA" or c[0] >= recent],
+    )
+    pf = _pf_of(_option(100.0), _book("asian-call", underlying="BBB"))
+    share = ledger(pf)["market"]["equities"][0]
+    rows = {q["label"]: q["level"] for q in risks(pf).json()["second_factor"]}
+    level = rows["correlation of the dollar rate and AAA"]
+    assert level == share["correlation"]["value"]
+    alone = ledger(_pf(_option(100.0)))["market"]["equities"][0]
+    assert level != alone["correlation"]["value"]
 
 
 def test_large_valuations_wait_for_one_another(monkeypatch):

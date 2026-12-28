@@ -631,12 +631,30 @@ namespace
     {
         const auto model = qm_::make_asset_model(qm_::HullWhiteCurveModel(0.05, 0.01, qm_::DiscountCurve(0.03)),
                                                  100.0, 0.0, 0.2, 0.0);
-        const auto trade = qm_::make_spot_script_future_value(
+        auto trade = qm_::make_spot_script_future_value(
             script, qm_::ValuationContext{qm_::Date::from_iso(valuation_date)}, fixings_of(fixings), model);
         py::dict out;
         out["maturity"] = trade->maturity();
         out["payments"] = trade->event_times();
         out["events"] = trade->monitoring_times();
+        // What a script remembers at a date is a number of its own or one of a
+        // few states, which only its paths tell: a script with many variables
+        // is fitted once on a few of them, to hear now what the engine would
+        // say of it (`remembers N numbers`).
+        if (qm_::ScriptedProduct<qm_::Real>(script, qm_::ValuationContext{qm_::Date::from_iso(valuation_date)}, {},
+                                            fixings_of(fixings))
+                    .variable_names()
+                    .size() +
+                2 >
+            qm_::kMaxRegressors)
+        {
+            qm_::CrossCurrencyExposureEngine engine(model);
+            engine.add(std::move(trade));
+            qm_::ExposureSimulationSettings few;
+            few.paths = 16;
+            few.pilot_paths = 1000;
+            engine.simulate(few);
+        }
         return out;
     }
 

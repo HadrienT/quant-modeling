@@ -87,26 +87,27 @@ class AssetMarket:
     def volatility_quotes(
         self, option_expiries: Sequence[float]
     ) -> List[spot_volatility.Quote]:
-        """The smile at several expiries, the calibration option's the last one
-        and with its own volatility: those of the other options of the netting
-        set, and listed ones near TERM_STRUCTURE_TENORS.
+        """The smile at several expiries: the calibration option's, with its own
+        volatility, those of the other trades of the netting set on the share,
+        and listed ones near TERM_STRUCTURE_TENORS, up to the last trade's.
 
         Each is read at the strike as far from its forward, in proportion, as
         the calibration option's: along such strikes the variance of a surface
         without arbitrage does not fall (Gatheral & Jacquier 2014), which it may
         along a fixed strike. Without a smile there is one quote."""
-        last = spot_volatility.Quote(
+        own = spot_volatility.Quote(
             self.calibration_expiry, self.market_volatility, self.calibration_strike
         )
         if self.smile is None:
-            return [last]
+            return [own]
         listed = self.smile.ttms
-        kept = [last.expiry]
+        last = max([own.expiry, *option_expiries])
+        kept = [own.expiry]
         nearest = [min(listed, key=lambda t: abs(t - x)) for x in TERM_STRUCTURE_TENORS]
         # The options' own expiries first: those are the ones to reprice.
         for t in [*option_expiries, *nearest]:
             if (
-                listed[0] <= t < last.expiry
+                listed[0] <= t <= last
                 and t >= MIN_PERIOD
                 and all(abs(t - k) >= MIN_PERIOD for k in kept)
             ):
@@ -116,14 +117,14 @@ class AssetMarket:
             # The smile is held beyond its last expiry (Smile.implied_vol).
             return self.smile.forward(min(max(t, listed[0]), listed[-1]))
 
-        moneyness = self.calibration_strike / forward(last.expiry)
-        quotes = []
-        for t in sorted(kept)[:-1]:
+        moneyness = self.calibration_strike / forward(own.expiry)
+        quotes = [own]
+        for t in kept[1:]:
             strike = moneyness * forward(t)
             quotes.append(
                 spot_volatility.Quote(t, self.smile.implied_vol(strike, t), strike)
             )
-        return [*quotes, last]
+        return sorted(quotes, key=lambda q: q.expiry)
 
 
 @dataclass(frozen=True)

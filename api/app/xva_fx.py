@@ -153,7 +153,7 @@ class TwoCurrencyMarket:
             raise TwoCurrencyUnavailable(str(exc)) from exc
         return replace(
             self,
-            spot_volatility=fitted.average,
+            spot_volatility=fitted.average(),
             calibration_expiry=fitted.quotes[-1][0],
             fx_volatilities=[
                 replace(v, model=m)

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tupl
 
 import quantmodeling as qm
 
-from .. import cancellation, spot_volatility, xva_fx
+from .. import cancellation, compute_slots, spot_volatility, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     from ..xva_equity import EquityMarkets
@@ -160,10 +160,9 @@ def _second_factors(
         return specs, None, euros() if currency else None, []
     if equity is None:
         raise XvaInputError("An equity option needs the market of its share.")
-    # A share all of whose trades were left out is not simulated.
+    # A share all of whose trades were left out is not simulated; the
+    # correlations stay those of the whole netting set's sample.
     traded = [t for t in equity.tickers if any(s.underlying == t for s in specs)]
-    if traded != equity.tickers:
-        equity = equity.only(traded)
     expiries: Optional[Dict[str, List[float]]] = None
     if term_structure:
         expiries = {}
@@ -172,13 +171,13 @@ def _second_factors(
                 expiries.setdefault(s.underlying, []).append(s.tenor)
     if not currency:
         specs, equity, volatilities = _calibrated_shares(
-            specs, rates, equity, warnings, expiries
+            specs, rates, equity.only(traded), warnings, expiries
         )
         return specs, equity, None, volatilities
     try:
         shares, correlations = xva_equity.beside_currency(equity, rates.as_of)
         kept, shares, volatilities = _calibrated_shares(
-            specs, rates, shares, warnings, expiries
+            specs, rates, shares.only(traded), warnings, expiries
         )
     except xva_fx.TwoCurrencyUnavailable as exc:
         raise XvaUnavailable(str(exc)) from exc
@@ -282,10 +281,13 @@ def _jumping(
     req: XvaRequest, specs: List[_Spec], book: Optional[Book], warnings: List[str]
 ) -> List[_Spec]:
     """The trades a jump at default is computed with. A portfolio's netting set
-    leaves the others out and says so; with nothing left, or on the xVA page,
-    _check_jump refuses them."""
+    leaves the others out and says so; on the xVA page, or when none of the
+    trades left is on what jumps, _check_jump refuses them."""
     kept = [s for s in specs if s.kind not in _READS_PAST]
-    if not req.jump_at_default or book is None or not kept:
+    moved = {s.underlying for s in kept if s.kind in _EQUITY_KINDS}
+    if _two_currencies(kept):
+        moved.add(xva_fx.FOREIGN)
+    if book is None or not moved.intersection(req.jump_at_default):
         return specs
     warnings.extend(
         f"{s.description}: a jump at default is not computed with "
@@ -328,10 +330,18 @@ def _is_large(req: XvaRequest, specs: List[_Spec], second: Optional[dict]) -> bo
 
 @contextmanager
 def _in_turn(large: bool) -> Iterator[None]:
-    """Waits for the other large runs, unless the request is cancelled."""
-    while large and not _LARGE_RUN.acquire(timeout=0.5):
+    """Waits for the other large runs, no longer than for a computing slot: it
+    holds one meanwhile, which other pages need."""
+    until = time.monotonic() + compute_slots.SLOT_WAIT_S
+    while large and not _LARGE_RUN.acquire(timeout=0.2):
         cancellation.check()
+        if time.monotonic() > until:
+            raise compute_slots.Busy(
+                "The server is busy with another large xVA computation. Retry in a "
+                "minute, or ask for fewer paths."
+            )
     try:
+        cancellation.check()  # given up while it waited
         yield
     finally:
         if large:
@@ -365,46 +375,12 @@ def _check_wrong_way_everywhere(req: XvaRequest) -> None:
         )
 
 
-class _NotFitted(XvaInputError):
-    """A trade the engine cannot fit its regression to."""
-
-    def __init__(self, spec: _Spec, reason: str) -> None:
-        super().__init__(f"{spec.description}: {reason}.")
-        self.spec = spec
-
-
 #: What the engine says of a trade it cannot fit: its place in the netting set.
 _UNFITTED = re.compile(r"trade (\d+): (.+)", re.DOTALL)
 
 
-def _without(book: Book, exc: _NotFitted) -> Book:
-    """The netting set of `book` without a trade, which it says."""
-
-    def rest(as_of: date):
-        label, lesson, specs, said, equity = book(as_of)
-        kept = [s for s in specs if s != exc.spec]
-        return label, lesson, kept, [*said, f"{exc} Left out."], equity
-
-    return rest
-
-
 def compute(
     req: XvaRequest, today: Optional[date] = None, book: Optional[Book] = None
-) -> XvaResponse:
-    """Exposure and xVA of a netting set. A trade of a portfolio the engine
-    cannot fit, which only the simulation tells, is left out and said: the
-    others are valued without it."""
-    while True:
-        try:
-            return _computed(req, today, book)
-        except _NotFitted as exc:
-            if book is None:
-                raise
-            book = _without(book, exc)
-
-
-def _computed(
-    req: XvaRequest, today: Optional[date], book: Optional[Book]
 ) -> XvaResponse:
     started = time.perf_counter()
     warnings: List[str] = []
@@ -524,7 +500,13 @@ def _computed(
         unfitted = _UNFITTED.match(str(exc))
         if unfitted is None:
             raise
-        raise _NotFitted(specs[int(unfitted[1])], unfitted[2]) from exc
+        name = specs[int(unfitted[1])].description
+        if "memory limit" in unfitted[2]:
+            raise XvaInputError(
+                f"{name} is valued by a regression on more paths than the memory of "
+                "one computation holds: ask for fewer paths."
+            ) from exc
+        raise XvaInputError(f"{name}: {unfitted[2]}.") from exc
     if equity is not None:
         warnings.extend(_equity_warnings(equity, specs))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
@@ -838,7 +820,7 @@ def _equity_markets(
             calibration_strike=share.calibration_strike,
             calibration_expiry=share.calibration_expiry,
             spot_volatility=(
-                share.term_structure.average
+                share.term_structure.average(share.calibration_expiry)
                 if share.term_structure is not None
                 else volatility
             ),
