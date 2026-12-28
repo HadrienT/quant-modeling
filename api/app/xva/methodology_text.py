@@ -189,6 +189,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "are those of the exercise its lattice decides, tabulated before the "
             "simulation and read in every scenario; its vega is split between the "
             "European swaptions on its exercise dates.",
+            "A script takes SIMM when it is asked for by name. The script is "
+            "differentiated along independent paths, a condition that makes it jump "
+            "being replaced by a ramp, and those derivatives are regressed on the "
+            "state of the scenario, as its value is.",
             "The margin received and the margin posted are two amounts. Each party "
             "computes what it collects from its own sensitivities, so the margin "
             "the bank posts is the SIMM of the opposite sensitivities. Delta and "

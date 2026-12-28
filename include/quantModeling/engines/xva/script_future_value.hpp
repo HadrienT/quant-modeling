@@ -68,6 +68,15 @@ namespace quantModeling
          * difference of two values ten days apart, which that noise inflated.
          */
         bool bond_controls = true;
+        /**
+         * @brief Width of the ramp that replaces a condition where the
+         *        sensitivities are computed (SIMM, #154 S1), in the units of
+         *        what the script compares: a pathwise derivative does not see
+         *        a payoff that jumps. The value is not smoothed.
+         */
+        Real sensitivity_smoothing = 0.005;
+        /// Paths the sensitivities are regressed on, at most.
+        std::size_t sensitivity_paths = 20000;
         /// Paths of the script's own pricing, which gives its value today
         /// and, for a script with exercise(), fits the exercise rule.
         int pricing_paths = 50000;

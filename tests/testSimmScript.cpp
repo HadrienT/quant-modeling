@@ -1,0 +1,319 @@
+#include <gtest/gtest.h>
+
+#include "quantModeling/core/date.hpp"
+#include "quantModeling/engines/analytic/swap.hpp"
+#include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/hull_white_future_value.hpp"
+#include "quantModeling/engines/xva/script_future_value.hpp"
+#include "quantModeling/risk/simm.hpp"
+#include "quantModeling/risk/simm_math.hpp"
+#include "quantModeling/utils/stats.hpp"
+#include "quantModeling/utils/thread_pool.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Script part of #154 S1 (blueprint/wp/23-xva.md): the sensitivities SIMM
+// needs, on every path, of a trade written as a script. The oracles are the
+// same trade as a native instrument, a closed form, and a bumped script.
+
+namespace quantModeling
+{
+    namespace
+    {
+        constexpr Real kA = 0.03, kSigma = 0.01, kRate = 0.04;
+        constexpr int kStart = 1, kEnd = 6;
+        const Date kToday = Date::from_iso("2024-06-03");
+
+        std::string year(int k)
+        {
+            return (kToday + 365 * k).to_iso();
+        }
+
+        std::string number(Real x)
+        {
+            char text[40];
+            std::snprintf(text, sizeof text, "%.12f", x);
+            return text;
+        }
+
+        HullWhiteCurveModel model(Real rate = kRate, Real sigma = kSigma)
+        {
+            return HullWhiteCurveModel(kA, sigma, DiscountCurve(rate));
+        }
+
+        Real par_rate(const HullWhiteCurveModel &m)
+        {
+            return value_swap(make_swap(kStart, kEnd - kStart, 0.0, 1, 1), MultiCurve{m.discount(), m.projection()})
+                .par_rate;
+        }
+
+        InterestRateSwap payer(const HullWhiteCurveModel &m)
+        {
+            return make_swap(kStart, kEnd - kStart, par_rate(m), 1, 1, 1e7, true);
+        }
+
+        /// 10 M, payer, from kStart to kEnd: each coupon fixed a year ahead.
+        std::string swap_script(Real K)
+        {
+            std::string script = year(kStart) + "\n    libor = 1 / df(" + year(kStart + 1) + ") - 1\n";
+            for (int k = kStart + 1; k <= kEnd; ++k)
+            {
+                script += year(k) + "\n    pays 10000000 * (libor - " + number(K) + ")\n";
+                if (k < kEnd)
+                    script += "    libor = 1 / df(" + year(k + 1) + ") - 1\n";
+            }
+            return script;
+        }
+
+        /// What is left of that swap on year k.
+        std::string remaining(int k, Real K)
+        {
+            std::string value = "10000000 * (1 - df(" + year(kEnd) + ")";
+            for (int j = k + 1; j <= kEnd; ++j)
+                value += " - " + number(K) + " * df(" + year(j) + ")";
+            return value + ")";
+        }
+
+        /// The same dates as the swap: the same grid, hence the same paths.
+        std::string nothing_until_the_end(int from)
+        {
+            std::string script;
+            for (int k = from; k <= kEnd; ++k)
+                script += year(k) + "\n    nothing = 0\n";
+            return script;
+        }
+
+        std::string bermudan_script(Real K)
+        {
+            std::string script;
+            for (int k = kStart; k < kEnd; ++k)
+                script += year(k) + "\n    v = " + remaining(k, K) +
+                          "\n    if exercise(max(v, 0), v) then\n        pays max(v, 0)\n    endIf\n";
+            return script + nothing_until_the_end(kEnd);
+        }
+
+        template <class Trade>
+        ExposurePaths margins(const HullWhiteCurveModel &m, Trade trade, std::size_t paths = 2000)
+        {
+            HullWhiteExposureEngine engine(m);
+            engine.add(std::move(trade));
+            ExposureSimulationSettings s;
+            s.paths = paths;
+            s.seed = 7;
+            s.simm = true;
+            return engine.simulate(s);
+        }
+
+        ExposurePaths scripted(const HullWhiteCurveModel &m, const std::string &script)
+        {
+            return margins(m, make_script_future_value(script, ValuationContext{kToday}, m));
+        }
+
+        Real mean_at(const ExposurePaths &x, std::size_t i)
+        {
+            Real sum = 0.0;
+            for (std::size_t p = 0; p < x.paths; ++p)
+                sum += x.simm[p * x.dates() + i];
+            return sum / static_cast<Real>(x.paths);
+        }
+
+        bool a_whole_year(Time t)
+        {
+            return std::abs(t - std::round(t)) < 1e-9;
+        }
+
+        simm::Sensitivities today(const FutureValue &trade)
+        {
+            std::vector<BondExposure> bonds;
+            std::vector<VolExposure> vols;
+            EXPECT_TRUE(trade.sensitivities_today(bonds, vols));
+            const simm::MarginTable table = simm::margin_table();
+            simm::Sensitivities s;
+            for (const BondExposure &b : bonds)
+                simm::add_bond(table, s, b.maturity, b.amount);
+            for (const VolExposure &v : vols)
+                simm::add_vega(table, s, v.expiry, v.vega_times_vol);
+            return s;
+        }
+
+        template <class A>
+        Real sum(const A &values)
+        {
+            Real total = 0.0;
+            for (const Real v : values)
+                total += v;
+            return total;
+        }
+    } // namespace
+
+    TEST(SimmScript, ASwapHasTheMarginOfTheNativeOneOnEveryPath)
+    {
+        const HullWhiteCurveModel m = model();
+        const ExposurePaths native = margins(m, payer(m)), script = scripted(m, swap_script(par_rate(m)));
+        ASSERT_EQ(native.times, script.times);
+        const Real scale = native.simm_today.total();
+        EXPECT_NEAR(script.simm_today.total(), scale, 1e-3 * scale);
+        // A swap has no vega: what the volatility's noise leaves of one.
+        EXPECT_LT(script.simm_today.vega + script.simm_today.curvature, 1e-3 * scale);
+        for (std::size_t i = 0; i < native.dates(); ++i)
+        {
+            // On a fixing date the script has read its coupon, the native
+            // swap still holds it as floating.
+            if (a_whole_year(native.times[i]))
+                continue;
+            Real squares = 0.0;
+            for (std::size_t p = 0; p < native.paths; ++p)
+                squares += std::pow(script.simm[p * native.dates() + i] - native.simm[p * native.dates() + i], 2);
+            EXPECT_LT(std::sqrt(squares / static_cast<Real>(native.paths)), 3e-3 * scale) << native.times[i];
+        }
+    }
+
+    TEST(SimmScript, ASwaptionHasTheMarginOfTheNativeOneUntilItsExpiry)
+    {
+        const HullWhiteCurveModel m = model();
+        const Real K = par_rate(m);
+        const ExposurePaths native = margins(m, Swaption{payer(m), 1.0});
+        const ExposurePaths script =
+            scripted(m, year(kStart) + "\n    pays max(" + remaining(kStart, K) + ", 0)\n" + nothing_until_the_end(2));
+        ASSERT_EQ(native.times, script.times);
+        EXPECT_NEAR(script.simm_today.delta, native.simm_today.delta, 0.01 * native.simm_today.delta);
+        EXPECT_NEAR(script.simm_today.vega, native.simm_today.vega, 0.02 * native.simm_today.vega);
+        EXPECT_NEAR(script.simm_today.curvature, native.simm_today.curvature, 0.02 * native.simm_today.curvature);
+        for (std::size_t i = 0; native.times[i] < 0.97; ++i)
+            EXPECT_NEAR(mean_at(script, i), mean_at(native, i), 0.02 * native.simm_today.total()) << native.times[i];
+        // Paid in cash, it is over.
+        EXPECT_EQ(mean_at(script, native.dates() - 2), 0.0);
+    }
+
+    TEST(SimmScript, ABermudanHasTheMarginOfTheOneOnNodes)
+    {
+        const HullWhiteCurveModel m = model();
+        std::vector<Time> rights;
+        for (int k = kStart; k < kEnd; ++k)
+            rights.push_back(k);
+        const ExposurePaths native = margins(m, BermudanSwaption{payer(m), rights, /*cash_settled=*/true});
+        const ExposurePaths script = scripted(m, bermudan_script(par_rate(m)));
+        ASSERT_EQ(native.times, script.times);
+        const Real scale = native.simm_today.total();
+        EXPECT_NEAR(script.simm_today.delta, native.simm_today.delta, 0.03 * native.simm_today.delta);
+        EXPECT_NEAR(script.simm_today.vega, native.simm_today.vega, 0.03 * native.simm_today.vega);
+        for (std::size_t i = 0; i < native.dates(); ++i)
+            EXPECT_NEAR(mean_at(script, i), mean_at(native, i), 0.02 * scale) << native.times[i];
+    }
+
+    TEST(SimmScript, ADigitalHasTheSensitivitiesOfItsClosedForm)
+    {
+        // Pays 100 in year 2 if P(2, 7) is below K then: 100 P(0, 2) N(d),
+        // the logarithm of P(2, 7) being Gaussian under the 2-year measure.
+        const HullWhiteCurveModel m = model();
+        const Time e = 2.0, T = 7.0;
+        const Real K = 0.80, G = m.G(e, T), sd = G * std::sqrt(m.y(e));
+        const Real P1 = m.discount().discount(e), forward = m.discount().discount(T) / P1;
+        const Real d = (std::log(K / forward) + 0.5 * sd * sd) / sd;
+        const Real on_T = -100.0 * P1 * norm_pdf(d) / sd; // to ln P(0, T), and minus that to ln P(0, e)
+        const Real value = 100.0 * P1 * norm_cdf(d);
+        const Real vega = 100.0 * P1 * norm_pdf(d) * (sd - d);
+
+        ScriptExposureSettings settings;
+        settings.sensitivity_paths = 100000;
+        const auto trade = make_script_future_value(year(2) + "\n    if df(" + year(7) + ") < " + number(K) +
+                                                        " then\n        pays 100\n    endIf\n",
+                                                    ValuationContext{kToday}, m, settings);
+        const simm::Sensitivities got = today(*trade);
+        const simm::MarginTable table = simm::margin_table();
+        simm::Sensitivities expected;
+        simm::add_bond(table, expected, T, on_T);
+        simm::add_bond(table, expected, e, value - on_T);
+        simm::add_vega(table, expected, e, vega);
+        const Real largest = std::abs(T * on_T) * 1e-4;
+        for (std::size_t v = 0; v < simm::vertices; ++v)
+        {
+            EXPECT_NEAR(got.delta[v], expected.delta[v], 0.03 * largest) << v;
+            EXPECT_NEAR(got.vega[v], expected.vega[v], 0.05 * std::abs(100.0 * P1 * norm_pdf(d))) << v;
+        }
+    }
+
+    TEST(SimmScript, TheVegaGoesToTheExpiryOfEachOption)
+    {
+        // Two caplets on P(e, e + 1), in years 1 and 5, one script; each has
+        // the vega of the option alone, at its own vertex.
+        const HullWhiteCurveModel m = model();
+        const ValuationContext ctx{kToday};
+        const auto option = [](int e)
+        { return year(e) + "\n    pays 10000 * max(0.96 - df(" + year(e + 1) + "), 0)\n"; };
+        const auto closed = [&](Time e)
+        {
+            const Real G = m.G(e, e + 1.0), sd = G * std::sqrt(m.y(e)), P1 = m.discount().discount(e);
+            const Real F = m.discount().discount(e + 1.0) / P1;
+            return 10000.0 * P1 * F * norm_pdf((std::log(F / 0.96) + 0.5 * sd * sd) / sd) * sd;
+        };
+        const simm::Sensitivities both = today(*make_script_future_value(option(1) + option(5), ctx, m));
+        for (std::size_t v = 0; v < simm::vertices; ++v)
+        {
+            const Time at = simm::margin_table().vertex_years[v];
+            const Real expected = at == 1.0 || at == 5.0 ? closed(at) : 0.0;
+            EXPECT_NEAR(both.vega[v], expected, 0.02 * closed(5.0)) << at;
+        }
+    }
+
+    TEST(SimmScript, ATargetRedemptionHasTheSensitivitiesOfItsBumpedPrice)
+    {
+        // Its life depends on a sum of coupons: a condition on a variable.
+        const auto script = []
+        {
+            std::string s = year(1) + "\n    alive = 1\n    total = 0\n    fixing = 1 / df(" + year(2) + ") - 1\n";
+            for (int k = 2; k <= 6; ++k)
+                s += year(k) + "\n    coupon = max(fixing - 0.02, 0)\n    total = total + coupon\n    pays alive * 1000 * (coupon - 0.015)\n"
+                               "    if total > 0.05 then\n        alive = 0\n    endIf\n    fixing = 1 / df(" +
+                     year(k + 1) + ") - 1\n";
+            return s;
+        }();
+        const ValuationContext ctx{kToday};
+        ScriptExposureSettings settings;
+        settings.pricing_paths = 200000;
+        settings.sensitivity_paths = 60000;
+        settings.sensitivity_smoothing = 0.002;
+        const auto price = [&](Real rate, Real sigma)
+        {
+            const HullWhiteCurveModel m = model(rate, sigma);
+            return make_script_future_value(script, ctx, m, settings)->value_today();
+        };
+        const HullWhiteCurveModel m = model();
+        const simm::Sensitivities got = today(*make_script_future_value(script, ctx, m, settings));
+        const Real h = 2e-3, delta = (price(kRate + h, kSigma) - price(kRate - h, kSigma)) / (2.0 * h) * 1e-4;
+        const Real vega = (price(kRate, 1.1 * kSigma) - price(kRate, 0.9 * kSigma)) / 0.2;
+        EXPECT_NEAR(sum(got.delta), delta, 0.03 * std::abs(delta));
+        EXPECT_NEAR(sum(got.vega), vega, 0.05 * std::abs(vega));
+    }
+
+    TEST(SimmScript, TheMarginMovesNoValueAndReplaysOnAnyNumberOfThreads)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        engine.add(make_script_future_value(bermudan_script(par_rate(m)), ValuationContext{kToday}, m));
+        ExposureSimulationSettings s;
+        s.paths = 1000;
+        s.seed = 7;
+        const ExposurePaths without = engine.simulate(s);
+        s.simm = true;
+        const ExposurePaths with = engine.simulate(s);
+        EXPECT_EQ(with.trade_values, without.trade_values);
+        ThreadPool pool;
+        pool.start(4);
+        EXPECT_EQ(engine.simulate(s, &pool).simm, with.simm);
+        EXPECT_EQ(scripted(m, bermudan_script(par_rate(m))).simm_today.total(), with.simm_today.total());
+        s.simm = false;
+        EXPECT_EQ(engine.simulate(s).trade_values, without.trade_values);
+
+        // What the sensitivities need counts in the engine's memory limit.
+        const auto trade = make_script_future_value(bermudan_script(par_rate(m)), ValuationContext{kToday}, m);
+        trade->bind(without.times);
+        const std::size_t before = trade->fit_memory(10000);
+        trade->request_sensitivities();
+        EXPECT_GT(trade->fit_memory(10000), before);
+    }
+} // namespace quantModeling

@@ -729,6 +729,8 @@ namespace quantModeling
             std::optional<Real> dispersion;
             PilotCoverage coverage = PilotCoverage::OneDispersion;
             std::optional<std::array<Real, 3>> historical;
+            /// Whether the fits hold the sensitivities too.
+            bool sensitivities = false;
             bool operator==(const PilotKey &) const = default;
         };
         std::optional<std::pair<PilotKey, Real>> fitted_;

@@ -1163,23 +1163,30 @@ def test_a_sold_swaption_posts_what_the_bought_one_receives():
     assert sold["adjustments"]["mva"] < 1.04 * bought["adjustments"]["mva"] < 0
 
 
-def test_a_trade_without_a_formula_takes_the_regression_model_and_says_why():
+def test_a_script_takes_the_regression_model_unless_simm_is_asked_for():
     csa = {"cashflows": "withheld", "initial_margin": True}
     body = run(portfolio="scripted_swap", csa=csa)
     margin = body["initial_margin"]
     assert (margin["requested"], margin["model"]) == ("auto", "regression")
     assert "script" in margin["reason"] and margin["simm_today"] is None
     assert margin["today"] > 0
-    # Asked for by name, it is refused with the reason, not replaced.
-    r = client.post(
-        "/api/xva/netting-set",
-        json={
-            "paths": PATHS,
-            "portfolio": "scripted_swap",
-            "csa": {**csa, "initial_margin_model": "simm"},
-        },
+    # Asked for by name, SIMM is that of the same swap as an instrument.
+    simm = {**csa, "initial_margin_model": "simm"}
+    script, native = (
+        run(portfolio=name, csa=simm, borrowing_spread=0.005)
+        for name in ("scripted_swap", "single_swap")
     )
-    assert r.status_code == 422 and "has no formula" in r.text
+    assert script["initial_margin"]["model"] == "simm"
+    # The script has its first coupon as a number from today on, the instrument
+    # until its fixing as a rate: from there on the margins are the same.
+    a, b = script["initial_margin"], native["initial_margin"]
+    assert a["times"] == b["times"]
+    for t, x, y in zip(a["times"], a["expected"], b["expected"]):
+        if t > 0.1:
+            assert x == pytest.approx(y, rel=0.01, abs=5e-3 * b["today"]), t
+    assert script["adjustments"]["mva"] == pytest.approx(
+        native["adjustments"]["mva"], rel=0.005
+    )
     # A margin given for today scales the regression; SIMM computes its own.
     r = client.post(
         "/api/xva/netting-set",
@@ -1447,7 +1454,7 @@ def test_a_swap_written_as_a_script_is_the_swap():
     assert k["ead_today"] == pytest.approx(1.4 * scripted["exposure"]["eepe"], rel=1e-6)
     assert b["kva"] < 0
     assert b["kva"] == pytest.approx(a["kva"], rel=0.08)
-    # A script is valued by regression: on the CPU, and no SIMM.
+    # A script is valued by regression: on the CPU, and no SIMM by default.
     assert scripted["device"] == "cpu"
     margined = run(portfolio="scripted_swap", csa={"initial_margin": True})
     assert margined["initial_margin"]["model"] == "regression"

@@ -848,6 +848,9 @@ namespace quantModeling
                 "exposure engine: the pilot of " + std::to_string(pilot_count) +
                 " paths does not fit in what the cube leaves of the memory limit; reduce "
                 "the paths or raise memory_limit_bytes");
+        if (settings.simm)
+            for (Trade &trade : trades_)
+                trade.value->request_sensitivities();
         // What the fits work in, on top of the pilot's two matrices: the
         // trades are fitted one after the other, and the cube is only
         // allocated once the pilot is gone (#154 A7).
@@ -874,6 +877,8 @@ namespace quantModeling
         if (settings.historical)
             key.historical = std::array<Real, 3>{settings.historical->mean_reversion,
                                                  settings.historical->long_run_rate, settings.historical->sigma};
+        // Fits that hold the sensitivities serve a run that asks for none.
+        key.sensitivities = settings.simm || (fitted_ && fitted_->first.sensitivities);
         if (fitted_ && fitted_->first == key)
         {
             pilot_dispersion_ = fitted_->second;
@@ -899,8 +904,8 @@ namespace quantModeling
             if (!trades_[k].value->sensitivities_today(bonds, vols))
                 throw InvalidInput(
                     "exposure engine: trade " + std::to_string(k) +
-                    " has no closed formula to give the sensitivities SIMM needs; "
-                    "SIMM per path covers swaps, European swaptions and Bermudans on nodes");
+                    " cannot give the sensitivities SIMM needs; SIMM per path covers swaps, "
+                    "European swaptions, Bermudans on nodes and scripts");
             scale(bonds, vols, nb, nv, trades_[k].quantity);
         }
         const MarketRateCurve curve(model_, table, 0.0);
@@ -1143,7 +1148,8 @@ namespace quantModeling
                         for (std::size_t k = 0; k < K; ++k)
                         {
                             const std::size_t nb = bonds.size(), nv = vols.size();
-                            trades_[k].value->sensitivities_in(regimes[k], i, state.data(), bonds, vols);
+                            trades_[k].value->sensitivities_on_path(workspaces[k].get(), regimes[k], i, state.data(),
+                                                                    bonds, vols);
                             scale(bonds, vols, nb, nv, trades_[k].quantity);
                         }
                         const simm::TwoSidedMargin margin = margin_of(
