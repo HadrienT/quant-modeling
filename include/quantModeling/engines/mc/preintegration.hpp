@@ -178,6 +178,17 @@ namespace quantModeling
             return sum;
         }
 
+        /// x is 0 and so are its derivatives: under AAD, 0 as no statement
+        /// paid. A payment that is worth 0 today, 1 - df(...) at a zero
+        /// rate, still has risks.
+        static bool nothing(const Real &x) { return x == 0.0; }
+        static bool nothing(const aad::Number &x) { return x.value() == 0.0 && x.is_leaf(); }
+        template <class S>
+        static bool nothing(const aad::Tangent<S> &x)
+        {
+            return nothing(x.v) && nothing(x.d);
+        }
+
         /// Runs of the script so far.
         long long evaluations() const { return evaluations_; }
 
@@ -236,16 +247,6 @@ namespace quantModeling
         }
 
         static double value(const T &x) { return static_cast<double>(x); }
-        /// x is 0 and so are its derivatives: under AAD, 0 as no statement
-        /// paid. A payment that is worth 0 today, 1 - df(...) at a zero
-        /// rate, still has risks.
-        static bool nothing(const Real &x) { return x == 0.0; }
-        static bool nothing(const aad::Number &x) { return x.value() == 0.0 && x.is_leaf(); }
-        template <class S>
-        static bool nothing(const aad::Tangent<S> &x)
-        {
-            return nothing(x.v) && nothing(x.d);
-        }
         static T cdf(const T &x) { return mc::last_step_detail::normal_cdf_of(x); }
         static std::vector<LogLevel> logs(const std::vector<SpotThreshold> &side)
         {

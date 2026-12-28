@@ -451,6 +451,10 @@ if(QM_BUILD_CLI)
   # Issue #747: the library's autocalls against the page's greeks route.
   add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
   target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
+  # Issue #747, SLV: numerical smoothing along W_perp where the leverage reads
+  # the spot, price, delta and gamma against the site's routes (a study).
+  add_executable(qm_slv_numerical_smoothing benchmarks/slv_numerical_smoothing.cpp)
+  target_link_libraries(qm_slv_numerical_smoothing PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -545,6 +549,7 @@ if(QM_BUILD_TESTS)
     tests/testPreintegrationBates.cpp
     tests/testPreintegrationRoughBergomi.cpp
     tests/testPreintegrationAutocalls.cpp
+    tests/testPreintegrationSlv.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
