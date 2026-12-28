@@ -596,6 +596,7 @@ if(QM_BUILD_TESTS)
     tests/testSimModelClone.cpp
     tests/testBarrierMonitoring.cpp
     tests/testLastStep.cpp
+    tests/testLastStepCheck.cpp
     tests/testAndreasenHuge.cpp
     tests/testESSVI.cpp
     tests/testESSVISuperbucket.cpp

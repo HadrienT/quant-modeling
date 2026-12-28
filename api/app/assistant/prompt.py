@@ -297,6 +297,13 @@ when the user asks for exact or smooth gammas/second-order greeks, as
 write max(spot() - 100, 0). K is a number or any expression known at the
 date, such as a strike relative to an earlier fixing:
 `pays 100 * lastStepDigital(1.05 * s0)`; spot(i)'s is lastStepCall(K, i).
+Only add a lastStep*(), or multiply it by what is known before its date (a
+number, a term, an earlier fixing, a flag set on an earlier date). Never put it
+under an `if` on spot() at the same date or a later one, never multiply it by
+spot(), a survival, a flag set on that date or another lastStep*(), never use it
+with exercise(), and never put it in max(), min() or a comparison: such a script
+is refused. Write the payoff itself there, as in
+`if spot() < 105 then pays max(spot() - 100, 0) endIf`.
 They run under Black-Scholes, local vol, Heston and SLV, on the CPU and the
 GPU; under rough Bergomi and Hull-White they are the payoff itself. Under
 Heston or SLV whose variance breaks Feller, lastStepDigital's greeks have
