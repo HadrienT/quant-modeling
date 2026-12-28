@@ -24,7 +24,7 @@
 // stops at level L leaves.
 //
 // QM_BENCH_ONLY: a substring of the products' names. One card on the GPU;
-// at most 4 threads on the CPU. Results: WP 41 §2, "level 0".
+// at most 4 threads on the CPU. Results: WP 41 section 2, "A coarser level 0".
 
 #include <algorithm>
 #include <chrono>

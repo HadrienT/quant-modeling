@@ -19,6 +19,7 @@
 //
 //   nvcc -ccbin g++-13 --gpu-architecture sm_70 -std=c++20 -O3 benchmarks/gpu_rough_bergomi.cu -o gpu_rough_bergomi
 //   CUDA_VISIBLE_DEVICES=0 ./gpu_rough_bergomi [log2 mirrored pairs = 19] [log2 threads = 17]
+// Measured on one V100 (2026-12-28): 9.6 times at 200 steps, 27 at 520 (WP 41 section 6).
 // On a host without CUDA (the path code and the smile only, no timing):
 //   g++ -std=c++20 -O2 -x c++ benchmarks/gpu_rough_bergomi.cu -o gpu_rough_bergomi_host
 
@@ -37,7 +38,7 @@
 #define HD
 #endif
 
-constexpr int kMaxSteps = 1040, kFactors = 4, kMats = 4, kStrikes = 7, kBlock = 256;
+constexpr int kFactors = 4, kMats = 4, kStrikes = 7, kBlock = 256;
 constexpr double kH = 0.1, kEta = 1.9, kRho = -0.9, kXi0 = 0.04;
 constexpr double kZ[kStrikes] = {-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0};
 constexpr int kWeeks[kMats] = {1, 4, 13, 52};
