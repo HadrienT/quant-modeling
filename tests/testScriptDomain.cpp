@@ -171,4 +171,52 @@ namespace quantModeling::scripting
         EXPECT_DOUBLE_EQ(c.eps, 0.25);
     }
 
+    // Issue #967: the values x_i can take are the sums of two of those
+    // x_{i-1} can, so a dozen lines never finished.
+    TEST(DomainProcessor, ADomainThatGrowsWithoutEndBecomesAnInterval)
+    {
+        const auto test_after = [](int n, const std::string &condition)
+        {
+            std::string s = "2025-01-01\n    x0 = 1\n    x0 = 2\n";
+            for (int i = 1; i <= n; ++i)
+                s += "    x" + std::to_string(i) + " = x" + std::to_string(i - 1) + " * 3.1 + x" +
+                     std::to_string(i - 1) + "\n";
+            return analysed(s + "2025-06-01\n    if x" + std::to_string(n) + condition + " then y = 1 endIf\n", 0.25);
+        };
+        // Few values: a discrete test, as before.
+        const auto few = test_after(2, " > 1");
+        EXPECT_TRUE(condition_of(few).discrete);
+        // Too many: what they span, smoothed as any other quantity ...
+        const auto many = test_after(40, " > 1");
+        EXPECT_FALSE(condition_of(many).discrete);
+        EXPECT_FALSE(condition_of(many).alwaysTrue);
+        EXPECT_DOUBLE_EQ(condition_of(many).eps, 0.25);
+        // ... and folded where no value can change the answer.
+        const auto folded = test_after(40, " >= 0");
+        EXPECT_TRUE(condition_of(folded).alwaysTrue);
+    }
+
+    TEST(Domain, HullSpansTheParts)
+    {
+        const Domain d = domain_union(Domain::singleton(-1.0), Domain::singleton(3.0)).hull();
+        ASSERT_EQ(d.parts().size(), 1u);
+        EXPECT_DOUBLE_EQ(d.parts()[0].lo, -1.0);
+        EXPECT_DOUBLE_EQ(d.parts()[0].hi, 3.0);
+        EXPECT_TRUE(Domain::singleton(2.0).hull().is_discrete());
+        EXPECT_TRUE(Domain().hull().empty());
+    }
+
+    TEST(DomainProcessor, ADailyCounterStaysDiscrete)
+    {
+        // Thirty years of a counter: its domain is {0, 1, ..., 7828}, and the
+        // pass, which sorted it again for each value it added, took minutes.
+        const auto events = analysed("schedule(2025-01-01, 2055-01-01, 1D, TARGET, F)\n"
+                                     "    n = n + 1\n"
+                                     "2055-06-01\n    if n >= 3 then x = 1 endIf\n");
+        const NodeComparison &c = condition_of(events);
+        EXPECT_TRUE(c.discrete);
+        EXPECT_DOUBLE_EQ(c.discrete_eps, 0.5);
+        EXPECT_DOUBLE_EQ(c.discrete_shift, -0.5);
+    }
+
 } // namespace quantModeling::scripting

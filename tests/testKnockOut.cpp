@@ -261,6 +261,7 @@ namespace quantModeling
         // Defined in terms of itself, twice on the right-hand side; then
         // through another variable. Not known today: the threshold.
         EXPECT_TRUE(on_thresholds("2025-06-03\n    a = a * a + a\n    knockOutAbove(110 + a)\n    pays 1\n"));
+        EXPECT_TRUE(on_thresholds("2024-12-03\n    a = a * a + a\n2025-06-03\n    knockOutAbove(110 + a)\n    pays 1\n"));
         EXPECT_TRUE(on_thresholds("2025-06-03\n    a = b * b\n    b = a + a\n    knockOutAbove(110 + a)\n    pays 1\n"));
 
         // No cycle: x0 = 120, x_i = (x_{i-1} + x_{i-1}) / 2 = 120.
@@ -275,9 +276,7 @@ namespace quantModeling
             return s + "    knockOutAbove(x" + std::to_string(n) + ")\n2025-06-03\n    knockOutAbove(x" +
                    std::to_string(n) + ")\n    pays 1\n";
         };
-        // 64 variables deep, x0 included, is the bound; one more is the
-        // threshold, not an error.
-        for (const int n : {1, 40, 63})
+        for (const int n : {1, 40, 300})
         {
             const ScriptedProduct<Real> p(chain(n), ctx());
             EXPECT_FALSE(p.analysis().knock_outs_on_thresholds) << n;
@@ -291,8 +290,8 @@ namespace quantModeling
                     }
             EXPECT_EQ(seen, 2) << n;
         }
-        EXPECT_TRUE(on_thresholds(chain(64)));
-        EXPECT_TRUE(on_thresholds(chain(2000)));
+        // Too deep to follow on the call stack: the threshold, not an error.
+        EXPECT_TRUE(on_thresholds(chain(3000)));
 
         // What a variable folds to depends on the date it is read at: s1 is
         // the first date's own spot (the threshold), and a fixing already
