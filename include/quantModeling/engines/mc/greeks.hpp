@@ -1,5 +1,5 @@
-#ifndef UTILS_GREEKS_HPP
-#define UTILS_GREEKS_HPP
+#ifndef ENGINE_MC_GREEKS_HPP
+#define ENGINE_MC_GREEKS_HPP
 
 #include "quantModeling/core/types.hpp"
 

@@ -337,6 +337,9 @@ namespace quantModeling
             // them (`barrier * s0`, s0 struck on a past date).
             if (!historical_events_.empty())
                 baseline_ = replay_historical(indexer.count(), historical_fixings);
+            // yf() is a number from here on: a knock-out's level may read it.
+            const std::vector<std::vector<Time>> discount_mats =
+                scripting::DiscountLookupResolver(ctx).resolve(events_);
             if (knock_outs)
             {
                 std::vector<double> known(baseline_.size());
@@ -345,8 +348,6 @@ namespace quantModeling
                 scripting::resolve_knock_out_levels(events_, known, indexer.count());
             }
 
-            const std::vector<std::vector<Time>> discount_mats =
-                scripting::DiscountLookupResolver(ctx).resolve(events_);
             const std::vector<std::vector<StepMonitor>> barriers =
                 scripting::StepMonitorResolver().resolve(events_);
             const std::vector<std::vector<Time>> forward_mats =

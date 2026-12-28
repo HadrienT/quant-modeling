@@ -433,9 +433,9 @@ namespace quantModeling::book
         refused([](ExplainRequest &r)
                 { r.close_factors.clear(); });
         refused([](ExplainRequest &r)
-                { r.close_factors["IDX"].expiries[0] += 0.01; });
+                { std::get<SmileFactorCurve>(r.close_factors["IDX"]).expiries[0] += 0.01; });
         refused([](ExplainRequest &r)
-                { r.open_factors["IDX"].factors[0].level = std::nan(""); });
+                { std::get<SmileFactorCurve>(r.open_factors["IDX"]).factors[0].level = std::nan(""); });
     }
 
     TEST(SmileFactors, AParabolaIsFoundExactly)

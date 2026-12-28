@@ -329,6 +329,10 @@ namespace quantModeling::scripting
             /// The event of the knock-out being resolved.
             std::size_t event = 0;
 
+            // Every node an expression can hold has its visit() here and in
+            // KnownToday: the default reads the children and leaves the
+            // value folded before, a wrong level with no error (issue #980).
+
             Level fold(const Node &n)
             {
                 if (depth_ >= kMaxLevelDepth)
@@ -422,6 +426,14 @@ namespace quantModeling::scripting
             void visit(const NodeDf &) override { unknown("it reads df()"); }
             void visit(const NodeFwd &) override { unknown("it reads fwd()"); }
             void visit(const NodeVol &) override { unknown("it reads vol()"); }
+            /// A year fraction, by the script's day count (issue #980).
+            void visit(const NodeYf &n) override
+            {
+                if (!n.resolved)
+                    unknown("yf() is not resolved: DiscountLookupResolver must run before");
+                value_ = {n.value};
+            }
+            void visit(const NodeSmooth &) override { unknown("it reads smooth()"); }
             void visit(const NodeStepQuantity &) override { unknown("it reads a model quantity"); }
 
           private:
@@ -557,6 +569,8 @@ namespace quantModeling::scripting
             void visit(const NodeDf &) override { kind_ = -1; }
             void visit(const NodeFwd &) override { kind_ = -1; }
             void visit(const NodeVol &) override { kind_ = -1; }
+            void visit(const NodeYf &) override { kind_ = 0; }
+            void visit(const NodeSmooth &) override { kind_ = -1; }
             void visit(const NodeStepQuantity &) override { kind_ = -1; }
             void visit(const NodeVar &n) override
             {

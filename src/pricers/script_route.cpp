@@ -8,7 +8,7 @@
 #include "quantModeling/market/conventions.hpp"
 #include "quantModeling/market/valuation_context.hpp"
 #include "quantModeling/utils/accumulators.hpp"
-#include "quantModeling/utils/greeks.hpp"
+#include "quantModeling/engines/mc/greeks.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
@@ -333,7 +333,7 @@ namespace quantModeling
 
         // The central differences: the request's device and Sobol points
         // (same seed), errors replicate-wise. The project's bump sizes
-        // (utils/greeks.hpp): 1 % spot, 0.1 % vol (every local-vol point: a
+        // (engines/mc/greeks.hpp): 1 % spot, 0.1 % vol (every local-vol point: a
         // parallel shift), 0.01 % rate, one day of maturity.
         const GreeksBumps bumps;
         const Real reference = route.spot_reference > 0.0 ? route.spot_reference

@@ -585,7 +585,8 @@ namespace quantModeling
         const auto expect_bump = [&](const XvaQuoteRisk &risk, const std::function<void(EuroQuotes &, Real)> &move)
         {
             const std::array<Real, kXvaOutputs> bump = run.bump(move);
-            for (std::size_t o = 0; o < kXvaOutputs; ++o)
+            // The MVA and the KVA, which this run does not ask for, are zero.
+            for (std::size_t o = 0; o < static_cast<std::size_t>(XvaOutput::Mva); ++o)
             {
                 EXPECT_NE(bump[o], 0.0) << risk.label << ", output " << o;
                 EXPECT_NEAR(risk.risk[o].value, bump[o], tolerance * std::abs(bump[o]))
@@ -621,7 +622,8 @@ namespace quantModeling
         const auto expect_bump = [&](const XvaQuoteRisk &risk, const std::function<void(EuroQuotes &, Real)> &move)
         {
             const std::array<Real, kXvaOutputs> bump = run.bump(move);
-            for (std::size_t o = 0; o < kXvaOutputs; ++o)
+            // The MVA and the KVA, which this run does not ask for, are zero.
+            for (std::size_t o = 0; o < static_cast<std::size_t>(XvaOutput::Mva); ++o)
             {
                 EXPECT_NE(bump[o], 0.0) << risk.label << ", output " << o;
                 EXPECT_NEAR(risk.risk[o].value, bump[o], 1e-6 * std::abs(bump[o])) << risk.label << ", output " << o;

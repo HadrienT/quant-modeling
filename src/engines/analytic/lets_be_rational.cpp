@@ -1,12 +1,12 @@
 // Port of Peter Jäckel's "Let's Be Rational" reference code; see
-// include/quantModeling/utils/lets_be_rational.hpp for the sources and for
+// include/quantModeling/engines/analytic/lets_be_rational.hpp for the sources and for
 // Jäckel's notice, which this file is distributed under:
 //
 //   Copyright © 2013-2014 Peter Jäckel.
 //   Permission to use, copy, modify, and distribute this software is freely
 //   granted, provided that this notice is preserved.
 
-#include "quantModeling/utils/lets_be_rational.hpp"
+#include "quantModeling/engines/analytic/lets_be_rational.hpp"
 
 #include <algorithm>
 #include <cfloat>

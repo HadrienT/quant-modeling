@@ -65,7 +65,7 @@ vérité terrain). Les leviers GPU de l'issue #130 se glissent entre deux lots.
 |---|---|
 | **Aucune vol stochastique** (ni Heston, ni SABR, ni rough vol) | Rédhibitoire. « Surface de vol » sans modèle stochastique ne tient pas trente secondes en entretien. |
 | **Aucun framework de calibration** en C++ (pas d'optimiseur, pas d'objective function) | Un modèle non calibré n'est pas un modèle. C'est le point n°1 de ta propre checklist `todo.md`, section 5. |
-| **AAD non implémenté** | `utils/greeks.hpp` = différences finies centrées. Le AAD est *préparé* (macros, commentaires « foundation for AAD »), pas écrit. À corriger avant de l'écrire sur le CV. |
+| **AAD non implémenté** | `engines/mc/greeks.hpp` = différences finies centrées. Le AAD est *préparé* (macros, commentaires « foundation for AAD »), pas écrit. À corriger avant de l'écrire sur le CV. |
 | **Les deux V100 ne servent à rien** | Zéro fichier `.cu`. C'est le plus gros levier de différenciation inexploité du projet. |
 | **Pas de LSMC / Bermudéen Monte-Carlo** | Bloque l'américain MC, les autocalls avec exercice optimal, et surtout le xVA. |
 | **Courbes : une seule `DiscountCurve`, pas de bootstrap, pas de multi-courbe** | Bloque swaps / swaptions, donc bloque xVA. |

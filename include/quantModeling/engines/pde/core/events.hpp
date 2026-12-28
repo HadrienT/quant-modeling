@@ -29,6 +29,11 @@ namespace quantModeling::pde
         bool continuous = true;
         /// Monitoring dates in [0, T] when not continuous.
         std::vector<Time> dates;
+        /// One per date instead of `rebate`, for an autocallable, which pays
+        /// more the later it is recalled; also counted at maturity T: an
+        /// amount c paid on the date t itself is c DF(t) / DF(T). Dates only,
+        /// under the 1D PDE.
+        std::vector<Real> rebates;
 
         bool has_lower() const { return lower > 0.0; }
         bool has_upper() const { return std::isfinite(upper); }

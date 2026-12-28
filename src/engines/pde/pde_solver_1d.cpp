@@ -484,6 +484,8 @@ namespace quantModeling::pde
             throw std::invalid_argument("solve_pde_1d: a knock-out needs a barrier");
         if (ko != nullptr && ko->has_lower() && ko->has_upper() && !(ko->upper > ko->lower))
             throw std::invalid_argument("solve_pde_1d: the upper barrier must lie above the lower one");
+        if (ko != nullptr && !ko->rebates.empty() && (ko->continuous || ko->rebates.size() != ko->dates.size()))
+            throw std::invalid_argument("solve_pde_1d: a knock-out takes one rebate per monitoring date");
 
         const ForwardCurve &curve = model.forward_curve();
         // Each cash dividend's jump on the curve: the pillars (t-, t+) just
@@ -623,6 +625,7 @@ namespace quantModeling::pde
             /// The cut at a cash dividend's ex-date (index in cash_jumps):
             /// the segment that ends here is the jump, applied at once.
             int dividend = -1;
+            Real rebate = 0.0; ///< of a monitoring date
         };
         std::vector<Cut> cuts;
         if (exercise)
@@ -630,9 +633,16 @@ namespace quantModeling::pde
                 if (d >= 0.0 && d < T)
                     cuts.push_back({T - d, true, true, false});
         if (ko != nullptr && !ko->continuous)
-            for (Time d : ko->dates)
-                if (d >= 0.0 && d <= T)
-                    cuts.push_back({T - d, true, false, true});
+            for (std::size_t k = 0; k < ko->dates.size(); ++k)
+                if (const Time d = ko->dates[k]; d >= 0.0 && d <= T)
+                    cuts.push_back({T - d, true, false, true, -1, ko->rebates.empty() ? ko->rebate : ko->rebates[k]});
+        // The projection of one date.
+        const auto knock_out_on = [&](const Cut &c)
+        {
+            PdeKnockOut dated = *ko;
+            dated.rebate = c.rebate;
+            knock_out(sol.grid, sol.u, dated, S0);
+        };
         if (frame.spot)
             for (Time p : curve.pillar_times())
                 if (p > 0.0 && p < T)
@@ -674,26 +684,31 @@ namespace quantModeling::pde
         // Merge equal times (an event wins); a monitoring date at maturity
         // (tau = 0) is applied to the payoff at once.
         std::vector<Cut> merged;
-        bool ko_at_maturity = false;
+        std::optional<Cut> ko_at_maturity;
         for (const Cut &c : cuts)
         {
             if (c.tau <= 0.0)
             {
-                ko_at_maturity = ko_at_maturity || c.monitor;
+                if (c.monitor)
+                    ko_at_maturity = c;
                 continue;
             }
             if (!merged.empty() && merged.back().tau == c.tau)
             {
                 merged.back().event = merged.back().event || c.event;
                 merged.back().exercise = merged.back().exercise || c.exercise;
-                merged.back().monitor = merged.back().monitor || c.monitor;
+                if (c.monitor)
+                {
+                    merged.back().monitor = true;
+                    merged.back().rebate = c.rebate;
+                }
                 merged.back().dividend = std::max(merged.back().dividend, c.dividend);
             }
             else
                 merged.push_back(c);
         }
         if (ko_at_maturity)
-            knock_out(sol.grid, sol.u, *ko, S0);
+            knock_out_on(*ko_at_maturity);
 
         IStepConstraint *every_step = (exercise && problem.exercise->continuous) ? &*exercise : nullptr;
         MarchSettings march_settings = settings.march;
@@ -703,8 +718,8 @@ namespace quantModeling::pde
         Time tau = 0.0;
         bool restart = true;              // after the payoff and after every event
         bool after_exercise_only = false; // the last event an exercise date alone
-        const bool dated = ko_at_maturity || std::any_of(merged.begin(), merged.end(), [](const Cut &c)
-                                                         { return c.event; });
+        const bool dated = ko_at_maturity.has_value() || std::any_of(merged.begin(), merged.end(), [](const Cut &c)
+                                                                     { return c.event; });
         // What the adjoint sweep replays, segment by segment (issue #568).
         struct Segment
         {
@@ -805,7 +820,7 @@ namespace quantModeling::pde
             restart = c.event;
             after_exercise_only = c.exercise && !c.monitor && c.dividend < 0;
             if (c.monitor)
-                knock_out(sol.grid, sol.u, *ko, S0);
+                knock_out_on(c);
             if (c.exercise)
             {
                 if (rec != nullptr)

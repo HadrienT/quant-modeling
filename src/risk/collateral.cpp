@@ -285,6 +285,8 @@ namespace quantModeling
         out.discount = paths.discount;
         out.paths = paths.paths;
         out.discount_weight = paths.discount_weight;
+        out.rate_level = paths.rate_level;
+        out.rate_level_tenor = paths.rate_level_tenor;
         out.trade_values = {nothing};
         out.trade_values_today = {0.0};
         if (!paths.trade_cashflows.empty())

@@ -1,7 +1,7 @@
 #include "quantModeling/engines/analytic/swap.hpp"
 
 #include "linear_legs.hpp"
-#include "quantModeling/utils/bachelier.hpp"
+#include "quantModeling/engines/analytic/bachelier.hpp"
 #include "quantModeling/utils/stats.hpp"
 
 #include <algorithm>
