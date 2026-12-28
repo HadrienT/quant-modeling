@@ -250,6 +250,59 @@ namespace quantModeling
         EXPECT_GT(past(S0 + 1.0), 0.9);
     }
 
+    TEST(KnockOut, ALevelReadsEachVariableOnce)
+    {
+        // Issue #967: following every mention of a variable took a time
+        // exponential in the depth. Each case below is 2^40 readings or more
+        // that way, so a regression is a test that does not end.
+        const auto on_thresholds = [](const std::string &src)
+        { return ScriptedProduct<Real>(src, ctx()).analysis().knock_outs_on_thresholds; };
+
+        // Defined in terms of itself, twice on the right-hand side; then
+        // through another variable. Not known today: the threshold.
+        EXPECT_TRUE(on_thresholds("2025-06-03\n    a = a * a + a\n    knockOutAbove(110 + a)\n    pays 1\n"));
+        EXPECT_TRUE(on_thresholds("2025-06-03\n    a = b * b\n    b = a + a\n    knockOutAbove(110 + a)\n    pays 1\n"));
+
+        // No cycle: x0 = 120, x_i = (x_{i-1} + x_{i-1}) / 2 = 120.
+        const auto chain = [](int n)
+        {
+            std::string s = "2025-01-03\n    x0 = 120\n";
+            for (int i = 1; i <= n; ++i)
+            {
+                const std::string before = "x" + std::to_string(i - 1);
+                s += "    x" + std::to_string(i) + " = (" + before + " + " + before + ") / 2\n";
+            }
+            return s + "    knockOutAbove(x" + std::to_string(n) + ")\n2025-06-03\n    knockOutAbove(x" +
+                   std::to_string(n) + ")\n    pays 1\n";
+        };
+        // 64 variables deep, x0 included, is the bound; one more is the
+        // threshold, not an error.
+        for (const int n : {1, 40, 63})
+        {
+            const ScriptedProduct<Real> p(chain(n), ctx());
+            EXPECT_FALSE(p.analysis().knock_outs_on_thresholds) << n;
+            int seen = 0;
+            for (const SampleDef &d : p.defline())
+                for (const StepMonitor &m : d.monitors)
+                    if (m.kind == StepQuantity::KnockOut)
+                    {
+                        ++seen;
+                        EXPECT_DOUBLE_EQ(m.level, 120.0) << n;
+                    }
+            EXPECT_EQ(seen, 2) << n;
+        }
+        EXPECT_TRUE(on_thresholds(chain(64)));
+        EXPECT_TRUE(on_thresholds(chain(2000)));
+
+        // What a variable folds to depends on the date it is read at: s1 is
+        // the first date's own spot (the threshold), and a fixing already
+        // taken by the second (conditioned on).
+        EXPECT_TRUE(on_thresholds("2025-01-03\n    s1 = spot()\n    b = 1.2 * s1\n    knockOutAbove(b)\n"
+                                  "2025-06-03\n    knockOutAbove(b)\n    pays 1\n"));
+        EXPECT_FALSE(on_thresholds("2025-01-03\n    s1 = spot()\n    b = 1.2 * s1\n"
+                                   "2025-06-03\n    knockOutAbove(b)\n    pays 1\n"));
+    }
+
     // One date: E[(S - K)+ 1{S < H}] = C(K) - C(H) - (H - K) D(H).
     TEST(KnockOut, OneDateRepricesTheClosedForm)
     {

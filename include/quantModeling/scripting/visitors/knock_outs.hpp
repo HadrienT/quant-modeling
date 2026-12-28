@@ -10,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -309,6 +310,10 @@ namespace quantModeling::scripting
             std::ptrdiff_t var = -1;
         };
 
+        /// How many variables, each defined by the next, a level is followed
+        /// through: a bound on the recursion.
+        constexpr int kMaxLevelDepth = 64;
+
         /// Folds a knock-out level to a number, or a number times one fixing
         /// still to come (see resolve_knock_out_levels).
         class LevelFolder final : public ConstVisitor
@@ -352,10 +357,24 @@ namespace quantModeling::scripting
                                   static_cast<std::ptrdiff_t>(n.index)};
                         return;
                     }
-                    if (++depth_ > 64)
+                    if (folded_at_ != event)
+                    {
+                        folded_.clear(); // what a variable folds to depends on the date it is read at
+                        folded_at_ = event;
+                    }
+                    const auto [known, first_read] = folded_.try_emplace(n.index);
+                    if (first_read)
+                    {
+                        if (depth_ >= kMaxLevelDepth)
+                            unknown("'" + n.name + "' is defined through too many other variables");
+                        ++depth_;
+                        const Level level = fold(*it->second.first);
+                        --depth_;
+                        known->second = level;
+                    }
+                    else if (!known->second)
                         unknown("'" + n.name + "' is defined in terms of itself");
-                    value_ = fold(*it->second.first);
-                    --depth_;
+                    value_ = *known->second;
                     return;
                 }
                 value_ = {n.index < baseline_.size() ? baseline_[n.index] : 0.0};
@@ -441,6 +460,11 @@ namespace quantModeling::scripting
             const std::map<std::size_t, std::pair<const Node *, std::size_t>> &once_;
             const std::vector<char> &more_;
             Level value_;
+            /// The variables read so far at the date `folded_at_`, each folded
+            /// once however often it is read; empty while it is being folded,
+            /// so reading it then is a cycle (issue #967).
+            std::map<std::size_t, std::optional<Level>> folded_;
+            std::size_t folded_at_ = 0;
             int depth_ = 0;
         };
 
@@ -544,7 +568,7 @@ namespace quantModeling::scripting
                     return;
                 }
                 const Assigned &a = it->second;
-                if (a.future_other > 0 || a.future_top > 1 || a.event > event || depth_ > 64)
+                if (a.future_other > 0 || a.future_top > 1 || a.event > event)
                 {
                     kind_ = -1;
                     return;
@@ -554,9 +578,22 @@ namespace quantModeling::scripting
                     kind_ = a.event < event && spot->index == 0 ? 1 : -1;
                     return;
                 }
-                ++depth_;
-                kind_ = fold(*a.rhs);
-                --depth_;
+                if (folded_at_ != event)
+                {
+                    folded_.clear(); // what a variable folds to depends on the date it is read at
+                    folded_at_ = event;
+                }
+                // -1 until it is folded: a variable defined in terms of itself
+                // (or through more variables than LevelFolder follows).
+                const auto [known, first_read] = folded_.try_emplace(n.name, -1);
+                if (first_read && depth_ < kMaxLevelDepth)
+                {
+                    ++depth_;
+                    const int kind = fold(*a.rhs);
+                    --depth_;
+                    known->second = kind;
+                }
+                kind_ = known->second;
             }
             void visit(const NodeMult &n) override
             {
@@ -592,6 +629,10 @@ namespace quantModeling::scripting
             }
 
             int kind_ = 0;
+            /// The variables read so far at the date `folded_at_`, each folded
+            /// once however often it is read (issue #967).
+            std::map<std::string, int> folded_;
+            std::size_t folded_at_ = 0;
             int depth_ = 0;
         };
 
