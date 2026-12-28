@@ -123,9 +123,9 @@ def criteria(d: Data) -> List[Dict[str, Any]]:
             "% of delta",
         ),
         (
-            "Stressed markets: library against the PDE",
+            "Stressed markets the site prices: library against the PDE",
             1.0,
-            max(abs(r["gap"]) for r in d["stress"]["rows"]),
+            max(abs(r["gap"]) for r in d["stress"]["rows"] if r["served"]),
             "",
         ),
         (
@@ -453,24 +453,23 @@ def stress_worst(d: Data) -> str:
     return num(max(abs(r["gap"]) for r in d["stress"]["rows"]), 1)
 
 
-def edge_slv(d: Data) -> str:
-    rows = {r["label"]: r for r in d["dupire_grid"]["rows"]}
-    base, wide = rows["as in production"], rows["strikes down to 30 % of the spot"]
-    return " to ".join(num(wide[n]["slv"] - base[n]["slv"], 1) for n in NOTES)
+def _old_grid(d: Data) -> Data:
+    """The local-vol grid the library made before issue #880."""
+    return d["dupire_grid"]["rows"][-1]
 
 
-def _edge(d: Data, note: str) -> str:
-    rows = {r["label"]: r for r in d["dupire_grid"]["rows"]}
-    wide = rows["strikes down to 30 % of the spot"][note]["slv"]
-    return num(wide - rows["as in production"][note]["slv"], 1, True)
+def old_grid_notes(d: Data) -> str:
+    base, old = d["dupire_grid"]["rows"][0], _old_grid(d)
+    low = sorted(base[n][k] - old[n][k] for n in NOTES for k in ("local_vol", "slv"))
+    return f"{num(low[0], 1)} to {num(low[-1], 1)}"
 
 
-def edge_athena(d: Data) -> str:
-    return _edge(d, "athena")
+def old_grid_put(d: Data) -> str:
+    return num(max(-r["put_bp"] for r in _old_grid(d)["low_strikes"]), 0)
 
 
-def edge_phoenix(d: Data) -> str:
-    return _edge(d, "phoenix")
+def old_grid_digital(d: Data) -> str:
+    return num(max(abs(r["digital"]) for r in _old_grid(d)["low_strikes"]), 1)
 
 
 def listed(d: Data) -> str:
@@ -482,13 +481,15 @@ def slv_pde_phoenix(d: Data) -> str:
     return f"{num(min(gaps))} to {num(max(gaps))}"
 
 
-def _low_puts(d: Data) -> List[float]:
-    rows = d["repricing"]["rows"]
-    return [abs(r["slv_bp"]) for r in rows if r["kind"] == "put" and r["level"] == 0.6]
+def vanilla_worst(d: Data) -> str:
+    return num(_worst_vanilla(d), 0)
 
 
-def low_put_range(d: Data) -> str:
-    return f"{num(min(_low_puts(d)), 0)} to {num(max(_low_puts(d)), 0)}"
+def lv_bias(d: Data) -> str:
+    x = d["local_vol"]
+    return num(
+        max(abs(x[n]["library"]["price"] - x[n]["pde_same_grid"]) for n in NOTES)
+    )
 
 
 def digital_worst(d: Data) -> str:
@@ -555,29 +556,28 @@ def mass(x: float) -> str:
     return "0 %" if x < 5e-5 else f"{100 * x:.2f} %"
 
 
-#: The mass at the leverage cap past which section 9 no longer trusts the price.
-CAP_MASS = 0.005
-
-
 def stress_past_cap(d: Data) -> str:
     rows = [r for r in d["stress"]["rows"] if r["note"] == "athena"]
     return "; ".join(
-        f"{r['label']} ({mass(r['clamped_mass'])})"
-        for r in rows
-        if r["clamped_mass"] > CAP_MASS
+        f"{r['label']} ({mass(r['clamped_mass'])})" for r in rows if not r["served"]
     )
 
 
+def refused(d: Data) -> str:
+    rows = d["stress"]["rows"] + d["limit"]["rows"]
+    return f"{sum(not r['served'] for r in rows)} of {len(rows)}"
+
+
 def stress_worst_inside(d: Data) -> str:
-    """The largest gap over the markets that pass the rule on the mass."""
-    rows = [r for r in d["stress"]["rows"] if r["clamped_mass"] <= CAP_MASS]
+    """The largest gap over the markets the site prices."""
+    rows = [r for r in d["stress"]["rows"] if r["served"]]
     return num(max(abs(r["gap"]) for r in rows))
 
 
 def limit_edge(d: Data) -> str:
     """The last vol of vol under the threshold and the first one past it."""
     rows = d["limit"]["rows"]
-    k = next(i for i, r in enumerate(rows) if r["clamped_mass"] > CAP_MASS)
+    k = next(i for i, r in enumerate(rows) if not r["served"])
     a, b = rows[k - 1], rows[k]
     fit = rows[0]["xi"]
     return (
@@ -691,5 +691,39 @@ def reserve(d: Data) -> str:
         [
             [name] + [f"**{num(r[n][k])}**" if bold else num(r[n][k]) for n in NOTES]
             for name, k, bold in lines
+        ],
+    )
+
+
+def stress_refused_gap(d: Data) -> str:
+    """The widest gap in the markets the site refuses."""
+    return num(max(abs(r["gap"]) for r in d["stress"]["rows"] if not r["served"]), 1)
+
+
+def end_to_end_gap(d: Data) -> str:
+    price = {r["note"]: r["price"] for r in d["slv_pde"]["rows"] if not r["terms"]}
+    return num(max(abs(price[n] - d["end_to_end"][n]["price"]) for n in NOTES))
+
+
+def moved_spot(d: Data) -> str:
+    label = {0.7: "down 30 %", 1.0: "unchanged", 1.2: "up 20 %"}
+    return table(
+        [
+            "Spot",
+            "Mass at the cap",
+            "Maturity",
+            "Vol under local vol",
+            "SLV, bp of vol",
+        ],
+        [
+            [
+                label[r["factor"]],
+                mass(r["clamped_mass"]),
+                f"{q['t']:.0f} y",
+                f"{100 * q['vol']:.1f} %",
+                num(q["bp"], 0, True),
+            ]
+            for r in d["moved_spot"]["rows"]
+            for q in r["puts"]
         ],
     )

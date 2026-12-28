@@ -19,7 +19,6 @@
 | Per 1,000 of notional | Athena | Phoenix |
 |---|---:|---:|
 | Value on the test market | {{ reserve.athena.fair | .1f }} | {{ reserve.phoenix.fair | .1f }} |
-| Known defect of the vol grid, to add (issue #880) | {{ table edge_athena }} | {{ table edge_phoenix }} |
 | Reserve for model risk, note held alone (§11) | {{ reserve.athena.to_local_vol | .1f }} | {{ reserve.phoenix.to_local_vol | .1f }} |
 | Move for one vol point more (§8) | {{ greeks.athena.vega | .1f }} | {{ greeks.phoenix.vega | .1f }} |
 
@@ -29,14 +28,12 @@ options, and puts the athena {{ table athena_low }} lower and the phoenix {{ tab
 **Conditions of use**
 
 1. Hold the reserve of §11.
-2. Refuse the price when more than 0.5 % of the probability mass sits at the leverage cap (§9). The software does not
-   do it yet: issue #881. On SPY, a fall of 30 % or a rise of 20 % at unchanged local vols is already past it.
+2. Expect refusals. The site gives no price when more than 0.5 % of the probability mass sits at the leverage cap
+   (§9), and this rule must stay. On SPY, these stressed markets are past it: {{ table stress_past_cap }}.
 3. Keep every date within the underlying's own listed options.
-4. Until issue #880 is fixed, add its line of the table above. For other terms, compute it again: near 60 % of the
-   spot the error on a digital reaches {{ table digital_worst }} per 1,000, and on these notes a put partly offsets it.
-5. Average several runs, or use more paths: one run on the site is known to {{ table noise }} (one deviation).
-6. Subtract the issuer's credit spread separately. It is not in the price.
-7. Run this file again on another underlying, another day, or a note already under way. One market and two notes on
+4. Average several runs, or use more paths: one run on the site is known to {{ table noise }} (one deviation).
+5. Subtract the issuer's credit spread separately. It is not in the price.
+6. Run this file again on another underlying, another day, or a note already under way. One market and two notes on
    their first day were tested.
 
 {{ table criteria_count }} criteria pass (§6). Each failure is behind a refusal or a condition above.
@@ -132,6 +129,8 @@ leverage. {{ table criteria_count }} criteria pass.
 
 The limits were written before the full campaign, but after a first look, on this same market, at the flat vol, the
 same leverage, the end-to-end run, the local vol grid and the noise. Those rows are weaker evidence than the others.
+One row changed since: the stressed markets now count only where the site gives a price. When it priced all of them, that
+row failed by {{ table stress_refused_gap }} per 1,000, at a vol of vol of 3 (§9).
 
 ### 6.1 Flat vol, against an exact integral
 
@@ -144,7 +143,7 @@ called, which is a sum of vanillas read on the surface.
 
 {{ table degenerate }}
 
-The gap on the never-called note is that of §6.6: its value rests on the 60 % strike.
+The never-called note rests on the 60 % strike, which the model missed before issue #880 was fixed (§6.6).
 
 ### 6.3 Same leverage, two methods
 
@@ -163,9 +162,9 @@ note.
 
 {{ table repricing }}
 
-At the money and above, the model gives the surface back within its noise. **At the 60 % strike it does not**: the
-put comes out {{ table low_put_range }} basis points of vol too cheap and the digital up to {{ table digital_worst }} per 1,000 too low. The local vol model
-misses by the same amounts, so the randomness of the vol is not the cause. §6.6 finds it.
+The model gives the surface back everywhere: {{ table vanilla_worst }} basis points of vol at worst on a call or a put, {{ table digital_worst }} per
+1,000 on a digital, both within the noise. Local vol does too. A first version of this file found the 60 % strike missed by up to 48 basis
+points; §6.6 tells what was wrong, and that it is fixed.
 
 ### 6.5 From the implied vols to the price, without the library
 
@@ -174,8 +173,9 @@ build the leverage and {{ end_to_end.paths | , }} fresh paths to price:
 
 {{ table end_to_end }}
 
-The two agree to within half a point, and the challenger is higher both times by more than its noise. §6.6 finds the
-cause.
+The two agree to {{ table end_to_end_gap }} per 1,000, inside the noise. Nothing here comes from the library: the local
+vols, the leverage and the price are all computed again. Before issue #880 the challenger was higher on both notes by
+more than its noise, and §6.6 tells why.
 
 ### 6.6 Local vol, and the grid that carries it
 
@@ -188,26 +188,25 @@ differences give almost exactly.
 | Challenger, on the library's grid of local vols | {{ local_vol.athena.pde_same_grid | .2f }} | {{ local_vol.phoenix.pde_same_grid | .2f }} |
 | Challenger, on the formula itself, no grid | {{ local_vol.athena.pde_no_grid | .2f }} | {{ local_vol.phoenix.pde_no_grid | .2f }} |
 
-The library agrees with the challenger on its own grid. The grid is what differs from the formula, so its nodes were
+The library agrees with the challenger on its own grid of local vols to {{ table lv_bias }} per 1,000. That is more than its noise, so
+a small downward bias is likely; it is too small to matter here. To see what the grid itself costs, its nodes were
 changed one way at a time. The first line is a price, the others are moves from it:
 
 {{ table dupire_grid }}
 
-A finer grid changes little. Its **lower edge** does. The grid stops at {{ inputs.K_low | .1% }} of the spot, just
-under the 60 % protection, and the local vol is held flat below, where the formula goes on rising. The 60 % vanillas,
-priced by finite differences and so without noise, show the same thing:
+The 60 % vanillas, priced by finite differences and so without noise:
 
 {{ table low_strikes }}
 
 With no grid the challenger gives the surface back exactly, which proves the formula and the finite differences.
-With the strikes carried down to 30 % of the spot, the library's method does too. **This is a defect, not a
-limit of the model**: a band set by two constants (`K_MIN`, `K_MAX` in `api/app/market_snapshot.py`) cuts a surface that
-is free of arbitrage beyond it. It lowers the value of both notes by about half a point, and it accounts for the gap of
-§6.5. Tracked in issue #880.
 
-One reservation: at three years the lowest quoted strike is {{ inputs.dates.athena.2.lowest_quoted | .1% }} of the spot,
-so the surface itself is an extrapolation there. At one year the 60 % strike is quoted, and the defect is already
-visible.
+**The last grid of the two tables is a defect this file found, now fixed (issue #880).** The library used to stop its
+grid just under 60 % of the spot, where these notes have their protection, and held the local vol flat below. The 60 %
+put came out up to {{ table old_grid_put }} basis points of vol too cheap, and both notes too low by {{ table old_grid_notes }}. The grid now goes down
+to {{ inputs.K_low | .0% }} of the spot, and going further changes nothing.
+
+One reservation: at three years the lowest quoted strike is {{ inputs.dates.athena.2.lowest_quoted | .1% }} of the spot.
+Below it the surface is an extrapolation, however well the model reads it.
 
 ### 6.7 Time step and noise
 
@@ -282,9 +281,17 @@ next table looks for the edge. It adds the three-year at-the-money put, which th
 {{ table limit }}
 
 {{ table limit_edge }} The leverage would need to exceed its cap of 5, the calibration holds it there, and the vanillas
-are lost. **The sign to watch is that mass.** The site shows it but refuses nothing. The
-stressed markets past 0.5 % are: {{ table stress_past_cap }}. The two methods agree in the two spot moves; whether
-the model still gives the vanillas back there was not checked.
+are lost. **The sign to watch is that mass.** Since issue #881, which this file opened, the site refuses the price past
+0.5 %. That rule was run on every market of the two tables: it refuses {{ table refused }}.
+
+**Two methods that agree are not enough.** After the two moves of the spot they still agree, because both read the same
+leverage. The vanillas tell the two cases apart. They are the at-the-money puts of the moved market, both columns by the
+challenger's finite differences:
+
+{{ table moved_spot }}
+
+After the fall the model has lost the vanillas, and the refusal is right. After the rise it has not: that market is just
+past the limit, and the refusal is only prudent. Either way a holder can be left without a price after a large move.
 
 The cap explains the lost vanillas, not why the two methods part: both read the same leverage. Refining each one
 says which is off:
@@ -293,7 +300,7 @@ says which is off:
 
 The finite differences hardly move, and the library comes towards them as its step shrinks. So more than half of the gap is the
 library's time step, too long for a variance that sits near zero. The gap is not closed at 2,016 steps a year: what is
-left is unexplained, one more reason to refuse the price there.
+left is unexplained. The site no longer gives a price there.
 
 ## 10. Mistakes planted on purpose
 
@@ -302,8 +309,7 @@ without being told. Each check compares the library with a number that does not 
 library's own leverage, so it cannot see a mistake of the calibration (8 to 10). The limit is three
 standard errors plus an allowance for the grids ({{ planted.tolerance.slv | g }} against finite differences,
 {{ planted.tolerance.end_to_end | g }} end to end, {{ planted.tolerance.vanillas | g }} on the vanillas). On the library as
-it is, {{ table planted_alarms }} comparisons give an alarm. The vanillas compared are the three-year digital at 100 % and the puts at 100 % and 60 %; the
-60 % digital, already known to fail, is left out.
+it is, {{ table planted_alarms }} comparisons give an alarm. The vanillas compared are the three-year digitals and puts at 100 % and 60 %.
 
 {{ table planted }}
 
@@ -324,13 +330,12 @@ reserve is the distance to it. When a firm adds up its adjustments, the Annex co
 that is for a portfolio, not for one note. Errors on observed market prices belong to another adjustment
 (Article 9) and are not counted here.
 
-The range has {{ reserve.alternatives }} alternatives. The first eleven are the lines of this table other than the model;
-all give the at-the-money puts back:
+The range has {{ reserve.alternatives }} alternatives, the lines of this table other than the model. All give the at-the-money puts
+back:
 
 {{ table dynamics }}
 
-The twelfth is the model with its grid carried to 30 % of the spot (§6.6). Each has the same weight, so the 90 % point is
-the second worst.
+Each has the same weight, so the 90 % point is the second worst.
 
 {{ table reserve }}
 
@@ -344,8 +349,9 @@ hurts the holder. But rough Bergomi, left out because it misses the vanillas by
 its misfit; how much was not measured.
 
 **What the reserve does not cover:** the noise of one run (§6.7), the error on the vols themselves (multiply the vega
-of §8 by the uncertainty of the vol), the vols borrowed beyond {{ inputs.curve_last_time | .1f }} years, hedging
-costs, the issuer's credit.
+of §8 by the uncertainty of the vol), the vols borrowed beyond {{ inputs.curve_last_time | .1f }} years, the vols below the lowest
+quoted strike (holding the local vol flat under 60 % of the spot moves the notes by {{ table old_grid_notes }}, §6.6), hedging costs, the
+issuer's credit.
 
 ## 12. Worst errors found
 
@@ -353,8 +359,8 @@ Per 1,000 of notional, largest first.
 
 | Error | Size | What to do |
 |---|---:|---|
-| Vol of vol too high: the vanillas are lost, the two methods part, and the site prints a price all the same | {{ table stress_worst }}, in the stressed market of §9 | refuse a price whose mass at the leverage cap exceeds 0.5 %: issue #881 |
-| Local vol grid cut at 60 % of the spot | {{ table digital_worst }} on a digital at 60 %, {{ table edge_slv }} on the notes | issue #880 |
+| Vol of vol too high: the vanillas are lost and the two methods part | {{ table stress_worst }}, in the stressed market of §9 | fixed: the site refuses the price (issue #881) |
+| Local vol grid cut at 60 % of the spot | {{ table old_grid_digital }} on a digital at 60 %, {{ table old_grid_notes }} on the notes | fixed (issue #880) |
 | Noise of one price on the site | {{ table noise }} (one deviation) | more paths; fewer steps would pay for them on this market |
 
 The model risk itself, up to {{ table phoenix_low }}, is not an error: it is what no quote settles.
@@ -371,7 +377,9 @@ python -m validation.autocall_slv.planted                       # and the checks
 python -m validation.render                                     # writes the numbers into this document
 ```
 
-The market is `benchmarks/data/slv_spy_2026-12-04.txt`: smoothed vols and forwards, no quote.
+The market is `validation/autocall_slv/market.txt`: smoothed vols and forwards, no quote. It is
+`benchmarks/data/slv_spy_2026-12-04.txt`, frozen that day, with the local vol grid the library makes since issue #880.
+`benchmarks/slv_regrid.cpp` writes it from the same smoothed vols, and checks that the former strikes keep their local vols.
 `api/tests/test_validation_files.py` runs in the continuous integration: it fails if this document no longer matches
 its results, or if a short run of either note no longer gives the price recorded with them.
 
