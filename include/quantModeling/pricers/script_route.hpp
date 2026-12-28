@@ -100,7 +100,7 @@ namespace quantModeling
      * instead, since only the CPU tape gives the sum's error. Gamma, theta,
      * and the greeks of a route with `fd_greeks`: central differences with
      * common random numbers (the same Sobol points), their errors from the
-     * replicate-wise differences. Bumps as utils/greeks.hpp; units as the
+     * replicate-wise differences. Bumps as engines/mc/greeks.hpp; units as the
      * hand-written engines: vega per unit of volatility, theta per year,
      * rho per unit of rate.
      */

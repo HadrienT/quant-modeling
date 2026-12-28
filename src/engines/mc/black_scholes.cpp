@@ -4,7 +4,7 @@
 #include "quantModeling/gpu/vanilla_bs.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/utils/gaussian_source.hpp"
-#include "quantModeling/utils/greeks.hpp"
+#include "quantModeling/engines/mc/greeks.hpp"
 #include "quantModeling/utils/rng.hpp"
 #include "quantModeling/utils/sobol.hpp"
 #include "quantModeling/utils/stats.hpp"
