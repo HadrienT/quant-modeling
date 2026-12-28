@@ -1,0 +1,155 @@
+Analytic preintegration under Bates (issue #747, WP 26 "§ #747"), CPU, 2026-12-27
+qm_preintegration_bates_bench, preset default (gcc, x86-64), 4-core shared machine, one thread a run.
+SPY's Heston fit of 2026-11-18 (Feller 0.13) with lambda 0.5, jump mean -0.1, jump vol 0.15; steps of 1/252.
+hard: thresholds; eps1, eps3: smoothed over 1 % and 3 % of the spot; pre: preintegrated
+
+### check 20000 8 9100
+       product       pre - hard      error   variance a path: hard, pre | z by seed, then together
+euler  digital         8.82e-02   6.37e-02     2111.8   1459.9 |   0.96 -0.43  0.80  1.53 -0.31  0.64  0.26  0.44 |  1.38
+euler  up-and-out      7.93e-03   1.27e-02       66.4     40.7 |   1.66 -0.25 -0.18  0.94 -0.76 -0.90  1.41 -0.16 |  0.62
+euler  no-touch       -6.31e-02   5.92e-02     2033.3   1475.5 |  -0.22  0.01 -0.32 -0.74  0.66 -1.85  0.59 -1.13 | -1.07
+qe     digital        -2.27e-02   6.44e-02     2105.7   1446.1 |  -0.17 -0.12  0.05  0.56 -0.84 -0.30  0.89 -1.03 | -0.35
+qe     up-and-out      1.06e-02   1.29e-02       66.6     40.0 |   0.33  0.47 -1.54  2.86 -0.70  0.44  0.65 -0.15 |  0.82
+qe     no-touch        3.21e-03   5.96e-02     2031.9   1462.9 |   0.51  0.25 -2.04  2.09  0.57 -0.56 -0.19 -0.48 |  0.05
+
+### delta 400000 1, then delta 400000 2
+product     risk                   mean     error    variance   kurtosis
+digital     delta      eps1     1.53262   0.01328       70.56      29.07
+digital     delta      eps3     1.53991   0.00743       22.08      8.427
+digital     delta      pre      1.52491   0.00349       4.874      14.02
+digital     intensity  eps1    -8.82420   0.18271   1.335e+04      9.043
+digital     intensity  eps3    -8.66150   0.15516        9630      5.956
+digital     intensity  pre     -8.94960   0.13651        7454      6.917
+digital     jump mean  eps1    12.60219   0.90758   3.295e+05      146.3
+digital     jump mean  eps3    11.16192   0.52119   1.087e+05      47.19
+digital     jump mean  pre     11.71449   0.30467   3.713e+04      76.76
+digital     jump vol   eps1    -8.01151   0.58294   1.359e+05      265.4
+digital     jump vol   eps3    -7.91784   0.33987    4.62e+04       89.6
+digital     jump vol   pre     -7.41706   0.17726   1.257e+04      44.42
+up-and-out  delta      eps1     0.34027   0.00529       11.18        332
+up-and-out  delta      eps3     0.27371   0.00414       6.849      131.6
+up-and-out  delta      pre      0.34758   0.00101      0.4047      16.33
+up-and-out  intensity  eps1    -0.62652   0.04573       836.4      277.2
+up-and-out  intensity  eps3    -1.06287   0.03663       536.6      98.21
+up-and-out  intensity  pre     -0.61603   0.01584       100.4      11.41
+up-and-out  jump mean  eps1    -8.38060   0.30146   3.635e+04       1359
+up-and-out  jump mean  eps3    -6.88004   0.22608   2.044e+04      399.4
+up-and-out  jump mean  pre     -9.05882   0.06631        1759      66.27
+up-and-out  jump vol   eps1    -3.69868   0.36430   5.309e+04       2103
+up-and-out  jump vol   eps3    -4.07699   0.25325   2.565e+04      844.1
+up-and-out  jump vol   pre     -4.57541   0.07458        2225      349.4
+no-touch    delta      eps1     0.13062   0.02313       214.1        167
+no-touch    delta      eps3    -0.02609   0.01867       139.4      78.58
+no-touch    delta      pre      0.15006   0.00589       13.88      668.9
+no-touch    intensity  eps1   -19.97718   0.22147   1.962e+04      80.45
+no-touch    intensity  eps3   -22.18937   0.19472   1.517e+04      27.48
+no-touch    intensity  pre    -19.73784   0.14472        8378      6.119
+no-touch    jump mean  eps1    43.47543   1.48182   8.783e+05      574.9
+no-touch    jump mean  eps3    51.73881   1.15778   5.362e+05      222.6
+no-touch    jump mean  pre     40.62884   0.45376   8.236e+04       1921
+no-touch    jump vol   eps1   -62.05496   1.63140   1.065e+06      911.3
+no-touch    jump vol   eps3   -62.47058   1.21998   5.953e+05      420.1
+no-touch    jump vol   pre    -65.70596   0.49163   9.668e+04      651.5
+product     risk                   mean     error    variance   kurtosis
+digital     delta      eps1     1.53039   0.01327       70.46      29.12
+digital     delta      eps3     1.52879   0.00740       21.93      8.501
+digital     delta      pre      1.52335   0.00349       4.866      13.64
+digital     intensity  eps1    -8.79013   0.18306    1.34e+04      8.944
+digital     intensity  eps3    -8.71312   0.15572        9700      5.965
+digital     intensity  pre     -8.83465   0.13718        7527      6.991
+digital     jump mean  eps1    11.27329   0.89638   3.214e+05      145.6
+digital     jump mean  eps3    11.76672   0.52274   1.093e+05      48.15
+digital     jump mean  pre     11.99855   0.30320   3.677e+04      64.28
+digital     jump vol   eps1    -7.53698   0.58469   1.367e+05      278.4
+digital     jump vol   eps3    -7.54907   0.33753   4.557e+04      93.84
+digital     jump vol   pre     -7.22559   0.17766   1.262e+04      39.74
+up-and-out  delta      eps1     0.32446   0.00551       12.15      298.2
+up-and-out  delta      eps3     0.27387   0.00414       6.854        133
+up-and-out  delta      pre      0.34724   0.00100      0.4015      16.19
+up-and-out  intensity  eps1    -0.77550   0.04745       900.4      249.5
+up-and-out  intensity  eps3    -1.07764   0.03662       536.5      99.54
+up-and-out  intensity  pre     -0.60822   0.01586       100.6      12.07
+up-and-out  jump mean  eps1    -8.61756   0.31319   3.923e+04      913.4
+up-and-out  jump mean  eps3    -7.12517   0.22519   2.028e+04      405.9
+up-and-out  jump mean  pre     -9.08677   0.06736        1815      148.6
+up-and-out  jump vol   eps1    -4.74352   0.39046   6.098e+04       1717
+up-and-out  jump vol   eps3    -4.55139   0.25898   2.683e+04      927.5
+up-and-out  jump vol   pre     -4.60992   0.07489        2244      399.6
+no-touch    delta      eps1     0.08732   0.02400       230.4      157.1
+no-touch    delta      eps3    -0.03588   0.01871         140      78.33
+no-touch    delta      pre      0.15415   0.00580       13.48      95.28
+no-touch    intensity  eps1   -20.45672   0.22681   2.058e+04      77.81
+no-touch    intensity  eps3   -22.27825   0.19516   1.523e+04      27.51
+no-touch    intensity  pre    -19.60951   0.14505        8415      6.261
+no-touch    jump mean  eps1    43.88825   1.54260   9.519e+05      458.9
+no-touch    jump mean  eps3    51.50007   1.17067   5.482e+05      277.5
+no-touch    jump mean  pre     40.48088   0.44343   7.865e+04      323.2
+no-touch    jump vol   eps1   -67.37515   1.76206   1.242e+06      849.9
+no-touch    jump vol   eps3   -63.23213   1.22372    5.99e+05      450.9
+no-touch    jump vol   pre    -65.30323   0.48192    9.29e+04      244.3
+
+### tail 1500000 11, then tail 1500000 12
+lambda 0.00: delta 0.47706 +- 0.00200, variance 5.997, kurtosis 19.38
+    delta     58.79, date   6 of 251: slope c 5.85e-03, e^A 80.208
+    delta     50.43, date   6 of 251: slope c 5.78e-03, e^A 79.665
+    delta     49.49, date   7 of 251: slope c 6.98e-03, e^A 80.242
+    delta     45.11, date   8 of 251: slope c 7.90e-03, e^A 80.224
+    delta     45.06, date   7 of 251: slope c 7.54e-03, e^A 80.285
+    delta     44.47, date   7 of 251: slope c 7.94e-03, e^A 80.241
+lambda 0.50: delta 0.14869 +- 0.00299, variance 13.38, kurtosis 108.1
+    delta    210.78, date   2 of 251: slope c 1.79e-03, e^A 80.011
+    delta    209.76, date   5 of 251: slope c 1.73e-03, e^A 79.958
+    delta    200.94, date   2 of 251: slope c 1.72e-03, e^A 79.941
+    delta    181.98, date  20 of 251: slope c 2.08e-03, e^A 79.984
+    delta    179.43, date   7 of 251: slope c 1.06e-03, e^A 80.100
+    delta    172.90, date  26 of 251: slope c 1.95e-03, e^A 80.076
+lambda 0.00: delta 0.47648 +- 0.00200, variance 5.975, kurtosis 20.41
+    delta     76.91, date   5 of 251: slope c 4.65e-03, e^A 79.873
+    delta     61.06, date   6 of 251: slope c 5.96e-03, e^A 79.864
+    delta     51.25, date   7 of 251: slope c 6.98e-03, e^A 79.932
+    delta     47.97, date   8 of 251: slope c 7.90e-03, e^A 80.022
+    delta     45.71, date   9 of 251: slope c 8.17e-03, e^A 80.118
+    delta     45.26, date   8 of 251: slope c 8.23e-03, e^A 79.874
+lambda 0.50: delta 0.14872 +- 0.00303, variance 13.78, kurtosis 163.3
+    delta    280.15, date  11 of 251: slope c 1.17e-03, e^A 80.019
+    delta    245.63, date   2 of 251: slope c 1.51e-03, e^A 80.025
+    delta   -226.57, date   2 of 251: slope c 1.21e-03, e^A 129.873
+    delta    222.22, date   2 of 251: slope c 1.54e-03, e^A 80.056
+    delta    204.38, date   5 of 251: slope c 1.85e-03, e^A 79.993
+    delta    203.21, date  12 of 251: slope c 1.54e-03, e^A 80.056
+
+### bump 65536 16
+product                delta     error   (central, spot +-1 %)
+digital     hard     1.53905   0.00535
+digital     pre      1.53213   0.00147
+up-and-out  hard     0.34675   0.00151
+up-and-out  pre      0.34709   0.00044
+no-touch    hard     0.14034   0.00824
+no-touch    pre      0.15195   0.00231
+
+### price 131072
+       product                price      error
+euler  digital     hard    60.21821   9.26e-02
+euler  digital     pre     60.02849   7.32e-02
+euler  up-and-out  hard     7.04609   1.65e-02
+euler  up-and-out  pre      7.08629   1.18e-02
+euler  no-touch    hard    62.71400   8.79e-02
+euler  no-touch    pre     62.54953   6.12e-02
+qe     digital     hard    60.07379   1.04e-01
+qe     digital     pre     60.02888   7.81e-02
+qe     up-and-out  hard     7.10732   1.65e-02
+qe     up-and-out  pre      7.09626   9.75e-03
+qe     no-touch    hard    62.69585   8.01e-02
+qe     no-touch    pre     62.68848   6.44e-02
+
+### time 4096 9 (machine otherwise idle)
+us a path, the fastest of 9 interleaved runs of 4096 paths
+product     |    euler      pre |       qe      pre | aad eps1 aad eps3  aad pre
+digital     |    18.32    16.97 |    27.65    25.01 |    45.71    45.95    50.11
+up-and-out  |    29.15    25.56 |    43.33    37.01 |    86.16    86.39    72.89
+no-touch    |    29.89    25.87 |    44.03    37.44 |   104.32   105.57    72.03
+
+### merton 32768 200 (the 200 seeds pooled)
+seed     price     spot     rate      div   lambda jumpmean  jumpvol   (z against the series)
+all       0.14     0.68     0.61    -0.68    -0.31    -0.28     0.70
+exact   49.573    1.663  116.724 -166.297   -0.268   -9.753   -0.408
