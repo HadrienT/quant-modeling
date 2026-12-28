@@ -17,7 +17,8 @@ from .base import FOREIGN_NOTIONAL, NOTIONAL
 class _Spec:
     description: str
     #: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" |
-    #: "cross_currency_swap" | "equity_option" (European) |
+    #: "cross_currency_swap" (fixed for fixed) | "cross_currency_basis_swap"
+    #: (floating for floating, quarterly) | "equity_option" (European) |
     #: "american_option" | "equity_digital" (cash-or-nothing) |
     #: "equity_script" (a payoff script on one share) | "cashflow" (an amount
     #: already fixed: `notional` paid at `tenor`)
@@ -50,6 +51,9 @@ class _Spec:
     rate: Optional[float] = None
     foreign_rate: Optional[float] = None
     domestic_notional: Optional[float] = None
+    #: A "cross_currency_basis_swap" whose dollar notional is set back to the
+    #: value of the euro one at the start of every period.
+    resets: bool = False
     #: For an amount already fixed: (notional, end) of the swap it is the
     #: coupon in progress of — its supervisory description.
     swap: Optional[Tuple[float, float]] = None
@@ -113,6 +117,33 @@ def _cross_currency_swap(
         receives_euros,
         maturity,
         notional,
+    )
+
+
+def _cross_currency_basis_swap(
+    maturity: float,
+    receives_euros: bool,
+    resets: bool,
+    notional: float = FOREIGN_NOTIONAL,
+) -> _Spec:
+    legs = (
+        "receives Euribor plus the basis, pays SOFR"
+        if receives_euros
+        else "pays Euribor plus the basis, receives SOFR"
+    )
+    dollars = (
+        "their value in dollars, reset every quarter"
+        if resets
+        else "their value in dollars today, exchanged back at maturity"
+    )
+    return _Spec(
+        f"Cross-currency swap {maturity:g}Y, floating for floating: {legs}; EUR "
+        f"{notional / 1e6:g} million against {dollars}",
+        "cross_currency_basis_swap",
+        receives_euros,
+        maturity,
+        notional,
+        resets=resets,
     )
 
 
@@ -252,6 +283,23 @@ PORTFOLIOS: Dict[str, Tuple[str, str, List[_Spec]]] = {
         "an interest rate swap of the same size — compare with the first "
         "portfolio.",
         [_cross_currency_swap(10, True)],
+    ),
+    "cross_currency_floating": (
+        "One 10-year floating cross-currency swap",
+        "Both legs pay a floating rate, so interest rates hardly move the value: "
+        "what is left is the exchange rate, on the notionals exchanged back at "
+        "maturity at the rate agreed today. The exposure is that of a ten-year FX "
+        "forward.",
+        [_cross_currency_basis_swap(10, True, resets=False)],
+    ),
+    "cross_currency_resets": (
+        "The same swap, its notional reset every quarter",
+        "The swap banks trade between themselves: each quarter the dollar notional "
+        "is set back to the value of the euro one, and the difference is paid. The "
+        "exchange rate then moves the value over one quarter instead of ten years, "
+        "and the exposure and the CVA are divided by about ten without any "
+        "collateral agreement.",
+        [_cross_currency_basis_swap(10, True, resets=True)],
     ),
     "two_currencies": (
         "A book in two currencies",

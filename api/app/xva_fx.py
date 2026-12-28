@@ -5,7 +5,9 @@ Everything is read from the store, with no fallback:
 
 - the **Euribor swap curve** and the **EUR swaption vols** Hull-White is
   calibrated on, from the trades DTCC publishes, exactly as the USD ones
-  (`swaption_market`): one curve both discounts and projects;
+  (`swaption_market`). One curve both discounts and projects, unless two are
+  asked for (#154 M6): the **€STR** swaps then discount, and the Euribor swaps
+  give the curve the floating coupons are read on;
 - the **spot**, the ECB's euro reference rate;
 - the **volatility of the exchange rate**, from the at-the-money straddles
   traded on EUR/USD (`fx_option_market`): the model's spot volatility is the
@@ -41,6 +43,10 @@ FOREIGN = "EUR"
 #: The swap EUR swaptions are written on, as DTCC names it.
 EURIBOR_SWAP = "NA/Swap Fxd Flt EUR"
 CURVE_LABEL = "EUR Euribor"
+#: The overnight swaps on €STR, as DTCC names them: the discount curve, when two
+#: curves are asked for.
+ESTR_SWAP = "NA/Swap OIS EUR"
+DISCOUNT_CURVE_LABEL = "EUR €STR"
 #: The pair as DTCC names it.
 PAIR = "EUR USD"
 #: The spot volatility is calibrated on the longest expiry with at least this
@@ -77,6 +83,17 @@ class ForeignRates:
     vol_trades: List[int]
     #: False when the fit stopped at a bound of the mean reversion.
     mean_reversion_free: bool
+    #: With two curves, `times` and `dfs` are the €STR curve and this is the one
+    #: Euribor is read on; None when the Euribor curve does both.
+    projection: Optional[Tuple[List[float], List[float]]] = None
+    #: Where the €STR curve comes from, with two curves.
+    discount_label: Optional[str] = None
+
+    def index_curve(self) -> Tuple[List[float], List[float]]:
+        """The curve the floating coupons are read on."""
+        return (
+            self.projection if self.projection is not None else (self.times, self.dfs)
+        )
 
 
 @dataclass(frozen=True)
@@ -176,7 +193,7 @@ class TwoCurrencyMarket:
 
     def argument(self) -> dict:
         """What qm.xva_netting_set takes as `foreign`."""
-        return {
+        out = {
             "currency": FOREIGN,
             "domestic_currency": DOMESTIC,
             "discount_times": self.rates.times,
@@ -190,11 +207,30 @@ class TwoCurrencyMarket:
             ),
             "correlations": self.correlations(),
         }
+        if self.rates.projection is not None:
+            out["projection_times"], out["projection_factors"] = self.rates.projection
+        return out
 
 
-def _foreign_rates(as_of: date) -> ForeignRates:
+def _estr_curves(as_of: date, since: date) -> Dict[date, List[db.SwapRate]]:
+    """The days of the window with a €STR swap curve; `as_of` must be one."""
+    curves = {
+        d: rates
+        for d, rates in db.dtcc_swap_curves(ESTR_SWAP, since).items()
+        if len(rates) >= 5 and d <= as_of
+    }
+    if as_of not in curves:
+        raise TwoCurrencyUnavailable(
+            f"No €STR swap curve for {as_of.isoformat()} in the store (run "
+            "data-ingest's dtcc-swap-rates source): without it the euro side has "
+            "one curve, Euribor's"
+        )
+    return curves
+
+
+def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
     """The Euribor curve of `as_of` and Hull-White calibrated on the EUR
-    swaptions of the window before it."""
+    swaptions of the window before it; discounted on €STR with `two_curves`."""
     window = rates_derivatives.MARKET_WINDOW_DAYS
     curves = db.dtcc_swap_curves(EURIBOR_SWAP, as_of - timedelta(days=window))
     complete = {
@@ -206,12 +242,13 @@ def _foreign_rates(as_of: date) -> ForeignRates:
             "data-ingest's dtcc-swap-rates source)"
         )
     window_start = as_of - timedelta(days=window)
+    estr = _estr_curves(as_of, window_start) if two_curves else None
     trades = [
         t
         for t in db.dtcc_swaption_trades(EURIBOR_SWAP, window_start)
         if t.report_date <= as_of
     ]
-    grid = swaption_market.atm_normal_vols(trades, complete)
+    grid = swaption_market.atm_normal_vols(trades, complete, estr)
     if len(grid.points) < 3:
         raise TwoCurrencyUnavailable(
             f"Only {len(grid.points)} EUR swaption vol points could be built from the "
@@ -219,10 +256,20 @@ def _foreign_rates(as_of: date) -> ForeignRates:
             "enough to calibrate a model"
         )
     quotes = [(float(r.tenor_years), r.rate) for r in complete[as_of]]
-    curve = qm.bootstrap_ois_curve([], quotes)
+    discounting = quotes
+    if estr is not None:
+        discounting = [(float(r.tenor_years), r.rate) for r in estr[as_of]]
+        # A Euribor swap longer than every €STR swap has no discount curve.
+        quotes = [q for q in quotes if q[0] <= discounting[-1][0] + 1.0]
+    curve = qm.bootstrap_ois_curve([], discounting)
     t, d = list(curve["times"]), list(curve["discount_factors"])
+    projection = (
+        swaption_market.projection_curve(t, d, quotes) if estr is not None else None
+    )
     vols = [(p.expiry, float(p.tenor), p.normal_vol) for p in grid.points]
-    hw = cancellation.stoppable(qm.calibrate_hull_white, t, d, t, d, vols, 1, 1, None)
+    hw = cancellation.stoppable(
+        qm.calibrate_hull_white, t, d, *(projection or (t, d)), vols, 1, 1, None
+    )
     return ForeignRates(
         as_of,
         f"{CURVE_LABEL}, from the swaps and swaptions traded and published by DTCC: "
@@ -239,6 +286,14 @@ def _foreign_rates(as_of: date) -> ForeignRates:
         vols,
         [p.trades for p in grid.points],
         hw["mean_reversion_free"],
+        projection,
+        (
+            f"{DISCOUNT_CURVE_LABEL}, from the overnight swaps traded and published by "
+            f"DTCC: swap curve of {as_of.isoformat()}. Medians of trades, not dealer "
+            "quotes."
+            if estr is not None
+            else None
+        ),
     )
 
 
@@ -317,15 +372,17 @@ def market(
     usd_dfs: List[float],
     usd_hull_white: Tuple[float, float],
     correlations: Optional[Correlations] = None,
+    two_curves: bool = False,
 ) -> TwoCurrencyMarket:
     """The EUR side and the exchange rate on the date of the USD curve.
     `correlations`: those to calibrate with, when the netting set holds shares
     too and all of them come from one sample (xva_equity.beside_currency).
+    `two_curves`: the euro side discounts on €STR and projects on Euribor.
 
     No fallback: a missing curve, too few swaptions or straddles, or too
     short a history is an explicit TwoCurrencyUnavailable.
     """
-    rates = _foreign_rates(as_of)
+    rates = _foreign_rates(as_of, two_curves)
     try:
         history = fx.pair_history(FOREIGN, DOMESTIC, as_of - timedelta(days=60))
     except fx.FxUnavailable as exc:

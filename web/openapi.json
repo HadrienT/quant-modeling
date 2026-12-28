@@ -3854,6 +3854,18 @@
             "title": "Curve Label",
             "type": "string"
           },
+          "discount_curve_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curve that discounts, with `euro_two_curves`; none when the curve of `curve_label` does both",
+            "title": "Discount Curve Label"
+          },
           "fx_volatilities": {
             "items": {
               "$ref": "#/components/schemas/FxVolatilityPoint"
@@ -9112,6 +9124,11 @@
             ],
             "title": "Device",
             "type": "string"
+          },
+          "euro_two_curves": {
+            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities are always under one curve",
+            "title": "Euro Two Curves",
+            "type": "boolean"
           },
           "funding_detail": {
             "description": "Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves",
@@ -19007,6 +19024,8 @@
               "scripted_swap",
               "fx_forward",
               "cross_currency",
+              "cross_currency_floating",
+              "cross_currency_resets",
               "two_currencies",
               "custom",
               "ledger"
@@ -19202,6 +19221,11 @@
             "title": "Device",
             "type": "string"
           },
+          "euro_two_curves": {
+            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities are always under one curve",
+            "title": "Euro Two Curves",
+            "type": "boolean"
+          },
           "funding_detail": {
             "description": "Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves",
             "title": "Funding Detail",
@@ -19287,6 +19311,8 @@
               "scripted_swap",
               "fx_forward",
               "cross_currency",
+              "cross_currency_floating",
+              "cross_currency_resets",
               "two_currencies",
               "custom",
               "ledger"
@@ -19482,6 +19508,8 @@
               "scripted_swap",
               "fx_forward",
               "cross_currency",
+              "cross_currency_floating",
+              "cross_currency_resets",
               "two_currencies",
               "custom",
               "ledger"
@@ -19728,6 +19756,8 @@
               "scripted_swap",
               "fx_forward",
               "cross_currency",
+              "cross_currency_floating",
+              "cross_currency_resets",
               "two_currencies",
               "custom",
               "ledger"
@@ -19874,6 +19904,8 @@
               "scripted_swap",
               "fx_forward",
               "cross_currency",
+              "cross_currency_floating",
+              "cross_currency_resets",
               "two_currencies",
               "custom",
               "ledger"
@@ -20029,6 +20061,18 @@
             "description": "The foreign coupon of a cross-currency swap",
             "title": "Foreign Rate"
           },
+          "foreign_spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The basis of a floating cross-currency swap: the spread over the foreign floating rate",
+            "title": "Foreign Spread"
+          },
           "incremental_cva": {
             "title": "Incremental Cva",
             "type": "number"
@@ -20046,6 +20090,7 @@
               "script",
               "fx_forward",
               "cross_currency_swap",
+              "cross_currency_basis_swap",
               "equity_option",
               "american_option",
               "equity_digital",
@@ -20110,6 +20155,18 @@
             "description": "-1 for a sold option",
             "title": "Quantity",
             "type": "number"
+          },
+          "resets": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of a floating cross-currency swap: true when its domestic notional is set back to the value of the foreign one every period",
+            "title": "Resets"
           },
           "script": {
             "anyOf": [

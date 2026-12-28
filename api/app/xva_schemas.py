@@ -23,6 +23,8 @@ PortfolioId = Literal[
     "scripted_swap",
     "fx_forward",
     "cross_currency",
+    "cross_currency_floating",
+    "cross_currency_resets",
     "two_currencies",
     "custom",
     # A netting set of a portfolio's ledger (portfolio_xva.py): not one of
@@ -190,6 +192,13 @@ VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
 )
 
 
+EURO_TWO_CURVES_DESCRIPTION = (
+    "For a netting set with euros: €STR swaps give the curve that discounts euros "
+    "and Euribor swaps the one that sets the floating coupons. False, the default: "
+    "the Euribor curve does both. The sensitivities are always under one curve"
+)
+
+
 ISSUER_DESCRIPTION = (
     "A named issuer, whose credit curve is then built from its traded CDS (keys: "
     "`ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. "
@@ -245,6 +254,11 @@ class XvaRequest(BaseModel):
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=EURO_TWO_CURVES_DESCRIPTION,
     )
     wrong_way_everywhere: bool = Field(
         # A factory, so that the generated client may leave the field out.
@@ -302,6 +316,7 @@ class XvaTrade(BaseModel):
         "script",
         "fx_forward",
         "cross_currency_swap",
+        "cross_currency_basis_swap",
         "equity_option",
         "american_option",
         "equity_digital",
@@ -332,6 +347,16 @@ class XvaTrade(BaseModel):
     )
     foreign_rate: Optional[float] = Field(
         default=None, description="The foreign coupon of a cross-currency swap"
+    )
+    foreign_spread: Optional[float] = Field(
+        default=None,
+        description="The basis of a floating cross-currency swap: the spread over "
+        "the foreign floating rate",
+    )
+    resets: Optional[bool] = Field(
+        default=None,
+        description="Of a floating cross-currency swap: true when its domestic "
+        "notional is set back to the value of the foreign one every period",
     )
     start: Optional[float] = Field(
         description="Start of a swap, expiry of a swaption, first exercise date "
@@ -740,6 +765,11 @@ class ForeignMarket(BaseModel):
     currency: str
     curve_as_of: date
     curve_label: str
+    discount_curve_label: Optional[str] = Field(
+        default=None,
+        description="The curve that discounts, with `euro_two_curves`; none when "
+        "the curve of `curve_label` does both",
+    )
     hull_white: HullWhiteInput
     spot: float = Field(description="Domestic units per unit of foreign currency")
     spot_as_of: date

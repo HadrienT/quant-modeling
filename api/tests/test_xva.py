@@ -27,6 +27,7 @@ from api.app import (
     db,
     rates_derivatives,
     storage,
+    swaption_market,
     xva,
     xva_fx,
     xva_record,
@@ -85,6 +86,8 @@ DEFAULT_RATES = {
 #: compounded), and swaption vols two parameters do not fit exactly, each with
 #: the number of trades behind it.
 EUR_PAR = {t: math.exp(0.035) - 1.0 for t in (1, 2, 5, 10, 30)}
+#: The €STR swaps, 20 bp lower: with euro_two_curves they discount.
+ESTR_PAR = {t: math.exp(0.033) - 1.0 for t in EUR_PAR}
 EUR_VOLS = {
     (0.5, 5): (0.0098, 14),
     (1, 2): (0.0106, 7),
@@ -152,7 +155,12 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "rating_default_rates", default_rates)
 
     def two_currency_market(
-        as_of, usd_times, usd_dfs, usd_hull_white, correlations=None
+        as_of,
+        usd_times,
+        usd_dfs,
+        usd_hull_white,
+        correlations=None,
+        two_curves=False,
     ):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
@@ -168,9 +176,15 @@ def store(monkeypatch):
         quotes = [(float(t), r) for t, r in EUR_PAR.items()]
         vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
         trades = [n for _, n in EUR_VOLS.values()]
-        curve = qm.bootstrap_ois_curve([], quotes)
+        discounting = [(float(t), r) for t, r in ESTR_PAR.items()]
+        curve = qm.bootstrap_ois_curve([], discounting if two_curves else quotes)
         times, dfs = list(curve["times"]), list(curve["discount_factors"])
-        hw = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
+        index = (
+            swaption_market.projection_curve(times, dfs, quotes)
+            if two_curves
+            else (times, dfs)
+        )
+        hw = qm.calibrate_hull_white(times, dfs, *index, vols, 1, 1, None)
         return xva_fx.TwoCurrencyMarket(
             rates=xva_fx.ForeignRates(
                 as_of,
@@ -186,6 +200,8 @@ def store(monkeypatch):
                 vols,
                 trades,
                 hw["mean_reversion_free"],
+                index if two_curves else None,
+                "EUR €STR, from traded prices" if two_curves else None,
             ),
             spot=1.1225,
             spot_as_of=as_of,

@@ -52,6 +52,7 @@ from .xva_schemas import (
     EQUITY_BUCKETS_DESCRIPTION,
     EquityBuckets,
     ISSUER_DESCRIPTION,
+    EURO_TWO_CURVES_DESCRIPTION,
     VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
@@ -86,6 +87,11 @@ class PortfolioXvaRequest(BaseModel):
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=EURO_TWO_CURVES_DESCRIPTION,
     )
     wrong_way_everywhere: bool = Field(
         # A factory, so that the generated client may leave the field out.
@@ -590,6 +596,7 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         wrong_way_risk=req.wrong_way_risk,
         jump_at_default=req.jump_at_default,
         volatility_term_structure=req.volatility_term_structure,
+        euro_two_curves=req.euro_two_curves,
         wrong_way_everywhere=req.wrong_way_everywhere,
         own_wrong_way_risk=req.own_wrong_way_risk,
         funding_detail=req.funding_detail,
