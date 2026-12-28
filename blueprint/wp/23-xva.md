@@ -4879,7 +4879,7 @@ One pass serves every date t. The amounts are put on SIMM's twelve vertices befo
 
 **The volatility.** A relative move of σ between two events moves the state and its variance at the second, and both are carried to the later ones by the model's linear dynamics; their adjoints come from the same pass. That gives a sensitivity per interval, taken to expiries as a Bermudan's. The noise of the interval, its square and its product with the state it starts from have no expectation: they are control variates, without which a swap would show a vega.
 
-**What is held.** An exercise decision, as for a Bermudan. A condition that makes the payoff jump is replaced, for the sensitivities only, by a ramp (`ScriptExposureSettings::sensitivity_smoothing`, 0.005 in the units the script compares).
+**A payoff that jumps.** A pathwise derivative does not see a condition turn: the missing term is E[δ(gap) gap′ (what the path pays if it holds − if not)]. On a path whose gap (lhs − rhs) is within a width h of 0, the script runs again with that comparison turned, and the difference, times a kernel in place of δ, weighs the gap in the adjoint pass (`scripting/branching_evaluator.hpp`). h is 0.2 of the gap's standard deviation over the paths (`ScriptExposureSettings::sensitivity_smoothing`), so the units a script is written in do not matter. No value lies between the two branches: a flag is the 0 or 1 it is for the rest of the path. A first version used the fuzzy evaluator; a review found that a flag set to a degree of 0.6 stayed so at every later date, and that its fixed width missed a digital written on a large amount. An exercise decision is held, as for a Bermudan.
 
 **Against the native trades** (`tests/testSimmScript.cpp`; 10 M, 1 to 6 years, 2,000 paths; margin of today):
 
@@ -4889,9 +4889,9 @@ One pass serves every date t. The amounts are put on SIMM's twelve vertices befo
 | Swaption | 205,682 | 205,100 |
 | Bermudan | 191,354 | 189,912 |
 
-On the paths the swap's margin is within 0.3 % of today's (root mean square) at every date but the fixings, where the script has read its coupon and the native swap still holds it as floating; the averages of the swaption and of the Bermudan are within 2 %. On one path the Bermudan's gap is larger: 0.7 to 1.8 % of today's margin up to nine months, up to 8 % around the rights, the noise and the pieces of a regression. A digital has the delta by vertex and the vega of its closed form; two caplets put their vegas on their own expiries; a target redemption has the total delta (3 %) and vega (5 %) of its bumped price.
+On the paths the swap's margin is within 0.3 % of today's (root mean square) at every date but the fixings, where the script has read its coupon and the native swap still holds it as floating; the averages of the swaption and of the Bermudan are within 2 %. On one path the Bermudan's gap is larger: 0.7 to 1.8 % of today's margin up to nine months, up to 8 % around the rights, the noise and the pieces of a regression. A digital has the delta by vertex and the vega of its closed form, and its margin a year later on the paths; a claim knocked in by a past condition has exactly nothing on the paths where it failed, and the margin of the bonds left within 3 % on the others, whatever the units; two caplets put their vegas on their own expiries; a target redemption has the total delta (3 %) and vega (5 %) of its bumped price.
 
-**Cost.** The simulation takes 2.5 times longer: 0.4 to 1.0 s on the scripts above, one thread. The paths' derivatives count in the memory limit.
+**Cost.** The simulation takes 2.5 times longer: 0.4 to 1.0 s on the scripts above, one thread. A script with many events pays more: 20.7 s for a monthly cap of 10 years (10,000 paths). A run without a margin on the same engine pays nothing for it. The paths' derivatives count in the memory limit.
 
 In the API, the 10-year swap written as a script (5,000 paths, 4 cores) takes 7.2 s under SIMM and 3.7 s under the regression model.
 
@@ -4901,7 +4901,8 @@ In the API, the 10-year swap written as a script (5,000 paths, 4 cores) takes 7.
 
 **Limits.**
 
-- the width of the ramp is one number for the whole script: a script that compares amounts in currency has conditions far sharper than one that compares rates, and noisier sensitivities;
+- a condition that guards an amount with no value on its other side (`if x > 0 then y = sqrt(x)`) is refused by name; `sqrt(max(x, 0))` is accepted;
+- a regime of the script that none of the first 20,000 pilot paths is in has no sensitivity;
 - a script on a share (`spot_script_future_value.hpp`) has no SIMM: the margin computed here is that of interest rates.
 
 ### #154 M4 and M6: the float-for-float cross-currency swap, and two curves in euros (2026-12-28)

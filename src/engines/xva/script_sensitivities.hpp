@@ -38,10 +38,13 @@ namespace quantModeling
      * the same pass, backward over the events. That gives one sensitivity per
      * interval, taken to expiries as a Bermudan's (bermudan_sensitivities.hpp).
      *
-     * Both derivatives are pathwise, so a condition that makes the payoff
-     * jump is smoothed for them (the fuzzy evaluator, Savine & Andreasen 2018),
-     * and an exercise decision is held fixed: at an optimal boundary what is
-     * given up is worth what is taken.
+     * **A payoff that jumps.** A pathwise derivative does not see a condition
+     * turn. On a path close to one, the script runs again with it turned, and
+     * what that changes, times a kernel in place of the density of the gap,
+     * weighs the gap's own derivative (scripting/branching_evaluator.hpp). The
+     * width of the kernel is a fraction of the gap's dispersion over the
+     * paths: the units of a script do not matter. An exercise decision is held
+     * fixed: at an optimal boundary what is given up is worth what is taken.
      */
     class ScriptSensitivityPaths
     {
@@ -51,7 +54,8 @@ namespace quantModeling
         /// (BondExposure), then σ ∂V/∂σ of the options expiring there.
         static constexpr std::size_t kTargets = 2 * kVertices;
 
-        /// @param smoothing width of the ramp a hard condition is replaced by.
+        /// @param smoothing half-width of the kernel, in standard deviations
+        ///                  of the gap.
         ScriptSensitivityPaths(const std::string &script, const ValuationContext &ctx,
                                const HullWhiteCurveModel &model, const scripting::ExercisePolicy &policy, Real smoothing);
 
@@ -62,17 +66,21 @@ namespace quantModeling
          * @param weight   1 / numeraire there, up to a constant of the path.
          * @param flows    what the (hard) script pays there.
          * @param terminal the numeraire is the bond to this date.
+         * @param regimes  a number per path and event, below the count of
+         *                 regimes: what the path has decided by then. Empty:
+         *                 nothing known.
          */
         void run(std::size_t paths, std::vector<Real> state, const std::vector<Real> &weight,
-                 const std::vector<Real> &flows, Time terminal);
+                 const std::vector<Real> &flows, Time terminal, std::vector<std::size_t> regimes = {});
 
         /**
          * @brief The targets seen from date t: kTargets a path.
-         * @param state, weight the paths at t.
+         * @param state, weight, regime the paths at t.
          */
-        std::vector<Real> targets(Time t, const std::vector<Real> &state, const std::vector<Real> &weight) const;
+        std::vector<Real> targets(Time t, const std::vector<Real> &state, const std::vector<Real> &weight,
+                                  std::vector<std::size_t> regime = {}) const;
 
-        /// The bytes run() keeps for a path, and targets() returns.
+        /// The bytes a path takes: what run() reads and keeps, and targets().
         std::size_t memory_per_path() const;
 
         /// The time of a vertex, from the date the targets are seen from.
@@ -114,7 +122,8 @@ namespace quantModeling
         Step step(Time s, Time t) const;
         /// Σ of the interval's effects on one path: the relative move of the
         /// volatility over it.
-        std::vector<Real> effects(const Step &step, std::size_t event, const Real *from, std::size_t stride) const;
+        std::vector<Real> effects(const Step &step, std::size_t event, const Real *from, std::size_t stride,
+                                  const std::vector<std::size_t> &group) const;
     };
 } // namespace quantModeling
 

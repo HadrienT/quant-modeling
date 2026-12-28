@@ -269,9 +269,9 @@ namespace quantModeling
             return false;
         }
 
-        /// Called by the engine before fit(), when the sensitivities will be
-        /// asked for: a trade that regresses them needs the pilot for it.
-        virtual void request_sensitivities() {}
+        /// Called by the engine before fit(): whether the sensitivities will
+        /// be asked for. A trade that regresses them needs the pilot for it.
+        virtual void request_sensitivities(bool /*wanted*/) {}
 
         /**
          * @brief Called by the engine once the trade can be valued (after

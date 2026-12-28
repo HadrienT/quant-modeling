@@ -69,12 +69,12 @@ namespace quantModeling
          */
         bool bond_controls = true;
         /**
-         * @brief Width of the ramp that replaces a condition where the
-         *        sensitivities are computed (SIMM, #154 S1), in the units of
-         *        what the script compares: a pathwise derivative does not see
-         *        a payoff that jumps. The value is not smoothed.
+         * @brief Half-width of the kernel through which the sensitivities
+         *        (SIMM, #154 S1) see a condition turn, in standard deviations
+         *        of the difference it tests: a pathwise derivative does not
+         *        see a payoff that jumps. The value is not smoothed.
          */
-        Real sensitivity_smoothing = 0.005;
+        Real sensitivity_smoothing = 0.2;
         /// Paths the sensitivities are regressed on, at most.
         std::size_t sensitivity_paths = 20000;
         /// Paths of the script's own pricing, which gives its value today

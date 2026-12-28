@@ -848,9 +848,28 @@ namespace quantModeling
                 "exposure engine: the pilot of " + std::to_string(pilot_count) +
                 " paths does not fit in what the cube leaves of the memory limit; reduce "
                 "the paths or raise memory_limit_bytes");
-        if (settings.simm)
+        // The trades may still hold the regressions of this very pilot (the
+        // netting set's report, then the same without its CSA).
+        PilotKey key;
+        key.paths = pilot_count;
+        key.seed = settings.seed;
+        key.dispersion = settings.pilot_dispersion;
+        key.coverage = settings.pilot_coverage;
+        if (settings.historical)
+            key.historical = std::array<Real, 3>{settings.historical->mean_reversion,
+                                                 settings.historical->long_run_rate, settings.historical->sigma};
+        // Fits that hold the sensitivities serve a run that asks for none.
+        key.sensitivities = settings.simm;
+        bool held = fitted_ && fitted_->first == key;
+        if (fitted_ && !settings.simm)
+        {
+            PilotKey with = key;
+            with.sensitivities = true;
+            held = held || fitted_->first == with;
+        }
+        if (!held)
             for (Trade &trade : trades_)
-                trade.value->request_sensitivities();
+                trade.value->request_sensitivities(settings.simm);
         // What the fits work in, on top of the pilot's two matrices: the
         // trades are fitted one after the other, and the cube is only
         // allocated once the pilot is gone (#154 A7).
@@ -867,19 +886,7 @@ namespace quantModeling
                 std::to_string(settings.memory_limit_bytes >> 20) +
                 " MiB; reduce the paths, the script's events or variables, or raise "
                 "memory_limit_bytes");
-        // The trades may still hold the regressions of this very pilot (the
-        // netting set's report, then the same without its CSA).
-        PilotKey key;
-        key.paths = pilot_count;
-        key.seed = settings.seed;
-        key.dispersion = settings.pilot_dispersion;
-        key.coverage = settings.pilot_coverage;
-        if (settings.historical)
-            key.historical = std::array<Real, 3>{settings.historical->mean_reversion,
-                                                 settings.historical->long_run_rate, settings.historical->sigma};
-        // Fits that hold the sensitivities serve a run that asks for none.
-        key.sensitivities = settings.simm || (fitted_ && fitted_->first.sensitivities);
-        if (fitted_ && fitted_->first == key)
+        if (held)
         {
             pilot_dispersion_ = fitted_->second;
             return pilot_count;

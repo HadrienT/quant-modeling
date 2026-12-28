@@ -172,14 +172,13 @@ namespace quantModeling
         /**
          * @brief Also compute ISDA SIMM (risk/simm.hpp) of the trades taken
          *        together, on every path at every date, received and posted:
-         *        each trade gives its sensitivities in that scenario, in
-         *        closed form.
+         *        each trade gives its sensitivities in that scenario.
          *
          * Swaps, European and Bermudan swaptions (the latter on the CPU, from
-         * tables: engines/xva/bermudan_sensitivities.hpp). A trade valued by
-         * regression on a pilot (a script) knows its value as a function of
-         * the model's state, not its sensitivity to each point of the curve,
-         * and simulate() refuses it.
+         * tables: engines/xva/bermudan_sensitivities.hpp), and scripts, whose
+         * sensitivities are regressed on the pilot as their value is
+         * (ScriptExposureSettings::sensitivity_paths). simulate() refuses a
+         * Bermudan valued by regression.
          */
         bool simm = false;
         /// What SIMM's delta is a sensitivity to. The methodology asks for

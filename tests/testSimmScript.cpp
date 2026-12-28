@@ -10,6 +10,7 @@
 #include "quantModeling/utils/stats.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -235,6 +236,30 @@ namespace quantModeling
             EXPECT_NEAR(got.delta[v], expected.delta[v], 0.03 * largest) << v;
             EXPECT_NEAR(got.vega[v], expected.vega[v], 0.05 * std::abs(100.0 * P1 * norm_pdf(d))) << v;
         }
+
+        // The same on the paths, a year before.
+        const ExposurePaths ahead = margins(m, make_script_future_value(year(2) + "\n    if df(" + year(7) + ") < " +
+                                                                            number(K) + " then\n        pays 100000000\n    endIf\n",
+                                                                        ValuationContext{kToday}, m));
+        std::size_t i = 0;
+        while (ahead.times[i] < 1.0 - 1e-9)
+            ++i;
+        const Time t = ahead.times[i], left = e - t;
+        const Real spread = G * std::sqrt(m.transition(t, e, e).variance);
+        Real exact = 0.0;
+        for (std::size_t p = 0; p < ahead.paths; ++p)
+        {
+            const Real bond = m.discount().discount(e) / ahead.discount_weight[p * ahead.dates() + i];
+            const Real x = -std::log(bond / m.zcb(t, e, 0.0)) / m.G(t, e);
+            const Real near = m.zcb(t, e, x), at = (std::log(K * near / m.zcb(t, T, x)) + 0.5 * spread * spread) / spread;
+            const Real far = -1e8 * near * norm_pdf(at) / spread;
+            simm::Sensitivities s;
+            simm::add_bond(table, s, T - t, far);
+            simm::add_bond(table, s, left, 1e8 * near * norm_cdf(at) - far);
+            simm::add_vega(table, s, left, 1e8 * near * norm_pdf(at) * (spread - at));
+            exact += simm::two_sided_interest_rate_margin(s, table).received.total() / static_cast<Real>(ahead.paths);
+        }
+        EXPECT_NEAR(mean_at(ahead, i), exact, 0.03 * exact);
     }
 
     TEST(SimmScript, TheVegaGoesToTheExpiryOfEachOption)
@@ -276,7 +301,6 @@ namespace quantModeling
         ScriptExposureSettings settings;
         settings.pricing_paths = 200000;
         settings.sensitivity_paths = 60000;
-        settings.sensitivity_smoothing = 0.002;
         const auto price = [&](Real rate, Real sigma)
         {
             const HullWhiteCurveModel m = model(rate, sigma);
@@ -288,6 +312,78 @@ namespace quantModeling
         const Real vega = (price(kRate, 1.1 * kSigma) - price(kRate, 0.9 * kSigma)) / 0.2;
         EXPECT_NEAR(sum(got.delta), delta, 0.03 * std::abs(delta));
         EXPECT_NEAR(sum(got.vega), vega, 0.05 * std::abs(vega));
+    }
+
+    TEST(SimmScript, AConditionDecidedIsAFactOnEveryPath)
+    {
+        // hit is set in year 1; year 5 then pays 10 M (P(5, 10) - 0.7) or
+        // nothing: from year 1 on, two bonds or nothing, exactly. Whatever
+        // the units the condition is written in.
+        const HullWhiteCurveModel m = model();
+        const simm::MarginTable table = simm::margin_table();
+        const Real level = 1.0 / m.zcb(1.0, 2.0, 0.0) - 1.0;
+        std::vector<Real> today;
+        for (const Real unit : {1.0, 1e-2, 1e6})
+        {
+            const std::string script = year(1) + "\n    hit = 0\n    if " + number(unit) + " * (1 / df(" + year(2) +
+                                       ") - 1) < " + number(unit * level) + " then\n        hit = 1\n    endIf\n" +
+                                       year(5) + "\n    if hit = 1 then\n        pays 10000000 * (df(" + year(10) +
+                                       ") - 0.7)\n    endIf\n";
+            const ExposurePaths got = scripted(m, script);
+            today.push_back(got.simm_today.total());
+            const std::size_t n = got.dates();
+            const Time H = got.times.back();
+            const auto state = [&](std::size_t p, std::size_t i)
+            {
+                const Real bond = m.discount().discount(H) / got.discount_weight[p * n + i];
+                return -std::log(bond / m.zcb(got.times[i], H, 0.0)) / m.G(got.times[i], H);
+            };
+            std::size_t fixing = 0;
+            while (got.times[fixing] < 1.0 - 1e-9)
+                ++fixing;
+            for (std::size_t i = fixing + 1; got.times[i] < 4.5; i += 5)
+            {
+                const Time t = got.times[i];
+                Real squares = 0.0, scale = 0.0, dead = 0.0;
+                std::size_t alive = 0;
+                for (std::size_t p = 0; p < got.paths; ++p)
+                {
+                    if (state(p, fixing) >= 0.0)
+                    {
+                        dead = std::max(dead, got.simm[p * n + i]);
+                        continue;
+                    }
+                    simm::Sensitivities left;
+                    simm::add_bond(table, left, 10.0 - t, 1e7 * m.zcb(t, 10.0, state(p, i)));
+                    simm::add_bond(table, left, 5.0 - t, -0.7e7 * m.zcb(t, 5.0, state(p, i)));
+                    const Real exact = simm::two_sided_interest_rate_margin(left, table).received.total();
+                    squares += std::pow(got.simm[p * n + i] - exact, 2);
+                    scale += exact;
+                    ++alive;
+                }
+                const Real count = static_cast<Real>(alive);
+                EXPECT_EQ(dead, 0.0) << unit << " " << t;
+                EXPECT_LT(std::sqrt(squares / count), 0.03 * scale / count) << unit << " " << t;
+            }
+        }
+        EXPECT_NEAR(today[1], today[0], 1e-6 * today[0]);
+        EXPECT_NEAR(today[2], today[0], 1e-6 * today[0]);
+    }
+
+    TEST(SimmScript, ABranchWithNoValueOnItsOtherSideIsRefusedByName)
+    {
+        const HullWhiteCurveModel m = model();
+        const std::string script = year(1) + "\n    x = df(" + year(2) + ") - 0.96\n    y = 0\n    if x > 0 then\n" +
+                                   "        y = sqrt(x)\n    endIf\n    pays 1000 * y\n";
+        try
+        {
+            today(*make_script_future_value(script, ValuationContext{kToday}, m));
+            FAIL() << "accepted";
+        }
+        catch (const InvalidInput &e)
+        {
+            EXPECT_NE(std::string(e.what()).find("guards an amount"), std::string::npos) << e.what();
+        }
     }
 
     TEST(SimmScript, TheMarginMovesNoValueAndReplaysOnAnyNumberOfThreads)
@@ -313,7 +409,9 @@ namespace quantModeling
         const auto trade = make_script_future_value(bermudan_script(par_rate(m)), ValuationContext{kToday}, m);
         trade->bind(without.times);
         const std::size_t before = trade->fit_memory(10000);
-        trade->request_sensitivities();
+        trade->request_sensitivities(true);
         EXPECT_GT(trade->fit_memory(10000), before);
+        trade->request_sensitivities(false);
+        EXPECT_EQ(trade->fit_memory(10000), before);
     }
 } // namespace quantModeling

@@ -3,12 +3,14 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/risk/simm_math.hpp"
+#include "quantModeling/scripting/branching_evaluator.hpp"
 
 #include <Eigen/Dense>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <utility>
 
 namespace quantModeling
@@ -31,13 +33,46 @@ namespace quantModeling
             TapeScope &operator=(const TapeScope &) = delete;
         };
 
-        ScriptSettings smoothed(Real width)
+        ScriptSettings on_the_tree()
         {
             ScriptSettings s;
-            s.fuzzy = true;
-            s.default_eps = width;
             s.bytecode = false; // replay() walks the tree
             return s;
+        }
+
+        /// A script, its evaluator and the scenario it reads.
+        template <class T>
+        struct Runner
+        {
+            ScriptedProduct<T> product;
+            scripting::BranchingEvaluator<T> evaluator;
+            Scenario<T> scenario;
+            std::vector<T> cumulative;
+
+            Runner(const std::string &script, const ValuationContext &ctx, const std::vector<SampleDef> &defline,
+                   const scripting::ExercisePolicy &policy)
+                : product(script, ctx, on_the_tree())
+            {
+                if (!policy.empty())
+                    product.set_exercise_policy(policy);
+                product.prepare(evaluator);
+                allocate_scenario(scenario, defline, product.n_underlyings());
+                for (Sample<T> &sample : scenario)
+                {
+                    sample.initialize();
+                    std::fill(sample.spots.begin(), sample.spots.end(), T(std::numeric_limits<Real>::quiet_NaN()));
+                }
+            }
+            void run() { product.replay(scenario, cumulative, evaluator); }
+        };
+
+        /// What a path pays, each flow times the weight of its date.
+        Real weighted(const std::vector<Real> &cumulative, const Real *weight)
+        {
+            Real total = cumulative[0] * weight[0];
+            for (std::size_t e = 1; e < cumulative.size(); ++e)
+                total += (cumulative[e] - cumulative[e - 1]) * weight[e];
+            return total;
         }
 
         std::array<Real, simm::vertices> shares(const simm::MarginTable &table, Time years)
@@ -51,42 +86,53 @@ namespace quantModeling
          * Takes off `effect` its least-squares combination of the noise of
          * the interval (z, z² − its mean, z times the state it starts from),
          * next to a quadratic of that state: none of them has an expectation
-         * given the past, so what is estimated stays.
+         * given the past, so what is estimated stays. One fit per group of
+         * paths, `group` being known where the interval starts.
          */
-        void take_off_noise(std::vector<Real> &effect, const std::vector<Real> &noise, const Real *from, std::size_t stride,
-                            Real variance)
+        void take_off_noise(std::vector<Real> &effect, const std::vector<Real> &noise, const Real *from,
+                            std::size_t stride, Real variance, const std::vector<std::size_t> &group)
         {
-            const std::size_t N = effect.size();
-            if (N < 200 || !(variance > 0.0))
+            if (!(variance > 0.0))
                 return;
-            Real mean = 0.0, spread = 0.0;
-            for (std::size_t p = 0; p < N; ++p)
-                mean += from[p * stride] / static_cast<Real>(N);
-            for (std::size_t p = 0; p < N; ++p)
-                spread += std::pow(from[p * stride] - mean, 2) / static_cast<Real>(N);
-            const Real scale = spread > 1e-20 ? 1.0 / std::sqrt(spread) : 0.0, unit = 1.0 / std::sqrt(variance);
-            using Row = Eigen::Matrix<Real, 6, 1>;
-            const auto row = [&](std::size_t p)
+            const Real unit = 1.0 / std::sqrt(variance);
+            for (std::size_t g = 0; g <= *std::max_element(group.begin(), group.end()); ++g)
             {
-                const Real u = scale * (from[p * stride] - mean), z = unit * noise[p];
-                Row r;
-                r << 1.0, u, u * u, z, z * z - 1.0, z * u;
-                return r;
-            };
-            Eigen::Matrix<Real, 6, 6> normal = Eigen::Matrix<Real, 6, 6>::Zero();
-            Row right = Row::Zero();
-            for (std::size_t p = 0; p < N; ++p)
-            {
-                const Row r = row(p);
-                normal.noalias() += r * r.transpose();
-                right += r * effect[p];
+                std::vector<std::size_t> paths;
+                for (std::size_t p = 0; p < group.size(); ++p)
+                    if (group[p] == g)
+                        paths.push_back(p);
+                if (paths.size() < 200)
+                    continue;
+                const Real count = static_cast<Real>(paths.size());
+                Real mean = 0.0, spread = 0.0;
+                for (const std::size_t p : paths)
+                    mean += from[p * stride] / count;
+                for (const std::size_t p : paths)
+                    spread += std::pow(from[p * stride] - mean, 2) / count;
+                const Real scale = spread > 1e-20 ? 1.0 / std::sqrt(spread) : 0.0;
+                using Row = Eigen::Matrix<Real, 6, 1>;
+                const auto row = [&](std::size_t p)
+                {
+                    const Real u = scale * (from[p * stride] - mean), z = unit * noise[p];
+                    Row r;
+                    r << 1.0, u, u * u, z, z * z - 1.0, z * u;
+                    return r;
+                };
+                Eigen::Matrix<Real, 6, 6> normal = Eigen::Matrix<Real, 6, 6>::Zero();
+                Row right = Row::Zero();
+                for (const std::size_t p : paths)
+                {
+                    const Row r = row(p);
+                    normal.noalias() += r * r.transpose();
+                    right += r * effect[p];
+                }
+                normal.diagonal().array() += 1e-9 * count;
+                const Row beta = normal.ldlt().solve(right);
+                if (!beta.allFinite())
+                    continue;
+                for (const std::size_t p : paths)
+                    effect[p] -= beta.tail<3>().dot(row(p).tail<3>());
             }
-            normal.diagonal().array() += 1e-9 * static_cast<Real>(N);
-            const Row beta = normal.ldlt().solve(right);
-            if (!beta.allFinite())
-                return;
-            for (std::size_t p = 0; p < N; ++p)
-                effect[p] -= beta.tail<3>().dot(row(p).tail<3>());
         }
     } // namespace
 
@@ -96,7 +142,7 @@ namespace quantModeling
         : script_(script), ctx_(ctx), model_(model), policy_(policy), smoothing_(smoothing), table_(simm::margin_table())
     {
         if (!(smoothing_ > 0.0))
-            throw InvalidInput("script sensitivities: the smoothing width must be positive");
+            throw InvalidInput("script sensitivities: the width of the kernel must be positive");
         const ScriptedProduct<Real> product(script_, ctx_);
         events_ = product.timeline();
         defline_ = product.defline();
@@ -111,7 +157,7 @@ namespace quantModeling
 
     std::size_t ScriptSensitivityPaths::memory_per_path() const
     {
-        return (maturity_.size() + 4 * events_.size() + kTargets) * sizeof(Real);
+        return (maturity_.size() + 7 * events_.size() + kTargets) * sizeof(Real);
     }
 
     void ScriptSensitivityPaths::clear()
@@ -131,13 +177,15 @@ namespace quantModeling
     }
 
     void ScriptSensitivityPaths::run(std::size_t paths, std::vector<Real> state, const std::vector<Real> &weight,
-                                     const std::vector<Real> &flows, Time terminal)
+                                     const std::vector<Real> &flows, Time terminal, std::vector<std::size_t> regimes)
     {
         const std::size_t E = events_.size(), M = maturity_.size();
         if (state.size() != paths * E || weight.size() != paths * E || flows.size() != paths * E)
             throw InvalidInput("script sensitivities: the paths do not match the script's events");
         paths_ = paths;
         terminal_ = terminal;
+        if (regimes.empty())
+            regimes.assign(paths * E, 0);
         state_ = std::move(state);
         amounts_.assign(paths * M, 0.0);
         on_state_.assign(paths * E, 0.0);
@@ -155,31 +203,83 @@ namespace quantModeling
             to_numeraire[e] = model_.G(events_[e], terminal_);
         }
 
+        // The hard script on every path, and how dispersed each comparison is:
+        // the width of the kernel its jump is seen through.
+        Runner<Real> plain(script_, ctx_, defline_, policy_);
+        const auto read = [&](auto &runner, std::size_t p)
+        {
+            using T = typename std::decay_t<decltype(runner.cumulative)>::value_type;
+            for (std::size_t e = 0; e < E; ++e)
+                for (std::size_t k = first_[e] + 1; k < first_[e + 1]; ++k)
+                    runner.scenario[e].discounts[k - first_[e] - 1] =
+                        T(model_.zcb(events_[e], maturity_[k], state_[p * E + e]));
+        };
+        struct Dispersion
+        {
+            Real count = 0.0, mean = 0.0, squares = 0.0;
+        };
+        std::map<const scripting::NodeComparison *, Dispersion> gaps;
+        for (std::size_t p = 0; p < paths; ++p)
+        {
+            read(plain, p);
+            plain.run();
+            for (const auto &condition : plain.evaluator.met())
+            {
+                Dispersion &d = gaps[condition.node];
+                const Real off = condition.gap - d.mean;
+                d.count += 1.0;
+                d.mean += off / d.count;
+                d.squares += off * (condition.gap - d.mean);
+            }
+        }
+
         {
             const TapeScope scope;
-            ScriptedProduct<Number> product(script_, ctx_, smoothed(smoothing_));
-            if (!policy_.empty())
-                product.set_exercise_policy(policy_);
-            Scenario<Number> scenario;
-            allocate_scenario(scenario, defline_, product.n_underlyings());
-            for (Sample<Number> &sample : scenario)
-            {
-                sample.initialize();
-                std::fill(sample.spots.begin(), sample.spots.end(), Number(std::numeric_limits<Real>::quiet_NaN()));
-            }
-            std::vector<Number> cumulative;
+            Runner<Number> tape(script_, ctx_, defline_, policy_);
             Number::tape->mark();
+            std::vector<std::pair<std::size_t, Real>> jumps;
             for (std::size_t p = 0; p < paths; ++p)
             {
+                const Real *D = weight.data() + p * E;
+                // On a path close to a comparison, δ(gap) (what is paid if it
+                // holds less what is paid if not), in place of the derivative
+                // of its indicator to the gap.
+                jumps.clear();
+                if (!gaps.empty())
+                {
+                    read(plain, p);
+                    plain.run();
+                    const Real paid = weighted(plain.cumulative, D);
+                    const auto met = plain.evaluator.met();
+                    for (std::size_t c = 0; c < met.size(); ++c)
+                    {
+                        const Dispersion &d = gaps[met[c].node];
+                        const Real width = smoothing_ * std::sqrt(d.squares / d.count), u = met[c].gap / width;
+                        if (!(width > 0.0) || !(std::abs(u) < 1.0))
+                            continue;
+                        plain.evaluator.turn(c);
+                        plain.run();
+                        plain.evaluator.turn(plain.evaluator.kNone);
+                        const Real gained = paid - weighted(plain.cumulative, D);
+                        if (!std::isfinite(gained))
+                            throw InvalidInput("script sensitivities: a condition of the script guards an amount that "
+                                               "is not a number on its other side (a log or a square root?), so what "
+                                               "crossing it is worth cannot be computed; bound the argument with max()");
+                        // Epanechnikov's kernel.
+                        jumps.emplace_back(c, (met[c].held == met[c].above ? 1.0 : -1.0) * gained * 0.75 *
+                                                  (1.0 - u * u) / width);
+                    }
+                }
+
                 Number::tape->rewind_to_mark();
-                const Real *x = state_.data() + p * E, *D = weight.data() + p * E;
-                for (std::size_t e = 0; e < E; ++e)
-                    for (std::size_t k = first_[e] + 1; k < first_[e + 1]; ++k)
-                        scenario[e].discounts[k - first_[e] - 1] = Number(model_.zcb(events_[e], maturity_[k], x[e]));
-                product.replay(scenario, cumulative);
-                Number total = cumulative[0] * D[0];
+                read(tape, p);
+                tape.run();
+                Number total = tape.cumulative[0] * D[0];
                 for (std::size_t e = 1; e < E; ++e)
-                    total += (cumulative[e] - cumulative[e - 1]) * D[e];
+                    total += (tape.cumulative[e] - tape.cumulative[e - 1]) * D[e];
+                for (const auto &[c, jump] : jumps)
+                    if (c < tape.evaluator.met().size())
+                        total += tape.evaluator.met()[c].gap * jump;
                 total.propagate_to_mark();
 
                 Real *amount = amounts_.data() + p * M;
@@ -191,7 +291,7 @@ namespace quantModeling
                     on_variance_[p * E + e] = 0.5 * paid * to_numeraire[e] * to_numeraire[e];
                     for (std::size_t k = first_[e] + 1; k < first_[e + 1]; ++k)
                     {
-                        const Number &df = scenario[e].discounts[k - first_[e] - 1];
+                        const Number &df = tape.scenario[e].discounts[k - first_[e] - 1];
                         const Real on_log = df.adjoint() * df.value();
                         amount[k] += on_log;
                         amount[first_[e]] -= on_log;
@@ -210,14 +310,17 @@ namespace quantModeling
         }
         for (std::size_t e = 1; e < E; ++e)
         {
-            const std::vector<Real> effect = effects(steps[e], e, state_.data() + e - 1, E);
+            std::vector<std::size_t> group(paths);
+            for (std::size_t p = 0; p < paths; ++p)
+                group[p] = regimes[p * E + e - 1];
+            const std::vector<Real> effect = effects(steps[e], e, state_.data() + e - 1, E, group);
             for (std::size_t p = 0; p < paths; ++p)
                 interval_[p * E + e] = effect[p];
         }
     }
 
     std::vector<Real> ScriptSensitivityPaths::effects(const Step &step, std::size_t event, const Real *from,
-                                                      std::size_t stride) const
+                                                      std::size_t stride, const std::vector<std::size_t> &group) const
     {
         const std::size_t E = events_.size();
         std::vector<Real> effect(paths_), noise(paths_);
@@ -227,12 +330,13 @@ namespace quantModeling
             noise[p] = state_[at] - step.decay * from[p * stride] - step.drift;
             effect[p] = on_state_[at] * (noise[p] + 2.0 * step.own) + on_variance_[at] * 2.0 * step.variance;
         }
-        take_off_noise(effect, noise, from, stride, step.variance);
+        take_off_noise(effect, noise, from, stride, step.variance, group);
         return effect;
     }
 
     std::vector<Real> ScriptSensitivityPaths::targets(Time t, const std::vector<Real> &state,
-                                                      const std::vector<Real> &weight) const
+                                                      const std::vector<Real> &weight,
+                                                      std::vector<std::size_t> regime) const
     {
         const std::size_t E = events_.size(), M = maturity_.size();
         std::vector<Real> out(paths_ * kTargets, 0.0);
@@ -273,7 +377,9 @@ namespace quantModeling
                 before[v] = h;
             }
         }
-        const std::vector<Real> first = effects(step(t, events_[next]), next, state.data(), 1);
+        if (regime.empty())
+            regime.assign(paths_, 0);
+        const std::vector<Real> first = effects(step(t, events_[next]), next, state.data(), 1, regime);
 
         for (std::size_t p = 0; p < paths_; ++p)
         {

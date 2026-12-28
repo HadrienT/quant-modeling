@@ -131,14 +131,20 @@ namespace quantModeling
                 const std::size_t kept = fits_.size() + events_.size() * columns();
                 const std::size_t controls = bond_controls_ ? 2 * std::min(events_.size(), kMaxControls / 3) : 0;
                 const std::size_t sampled = sensitivities_ ? std::min(paths, settings_.sensitivity_paths) : 0;
-                return paths * (kept + 1 + 2 * (width + 1 + controls)) * sizeof(Real) +
-                       regression_memory(paths, width, regression_) +
-                       (sensitivities_ ? sampled * sensitivities_->memory_per_path() : 0);
+                const std::size_t fitted = paths * (kept + 1 + 2 * (width + 1 + controls)) * sizeof(Real) +
+                                           regression_memory(paths, width, regression_);
+                if (!sensitivities_)
+                    return fitted;
+                // Today's have paths of their own.
+                return std::max(fitted + sampled * sensitivities_->memory_per_path(),
+                                settings_.sensitivity_paths * sensitivities_->memory_per_path());
             }
 
-            void request_sensitivities() override
+            void request_sensitivities(bool wanted) override
             {
-                if (!sensitivities_)
+                if (!wanted)
+                    sensitivities_.reset();
+                else if (!sensitivities_)
                     sensitivities_.emplace(script_, ctx_, model_, policy_, settings_.sensitivity_smoothing);
             }
 
@@ -184,7 +190,7 @@ namespace quantModeling
                     }
 
                 if (sensitivities_)
-                    run_sensitivities(pilot, flows);
+                    run_sensitivities(pilot, flows, variables, flags);
 
                 // Backward: future[p] = Σ_{j>i} flow_j deflator_j.
                 std::vector<Real> future(N, 0.0);
@@ -438,7 +444,9 @@ namespace quantModeling
             }
 
             /// The adjoint pass on the first paths of the pilot.
-            void run_sensitivities(const PilotPaths &pilot, const std::vector<Real> &flows)
+            void run_sensitivities(const PilotPaths &pilot, const std::vector<Real> &flows,
+                                   const std::vector<Real> &variables,
+                                   const std::vector<std::vector<std::size_t>> &flags)
             {
                 const std::size_t n = pilot.dates(), E = events_.size();
                 const std::size_t N = std::min(pilot.paths, settings_.sensitivity_paths);
@@ -451,7 +459,23 @@ namespace quantModeling
                         weight[p * E + e] = pilot.deflator_row(p)[date];
                         paid[p * E + e] = flows[p * n + date];
                     }
-                sensitivities_->run(N, std::move(state), weight, paid, pilot.times.back());
+                std::vector<std::size_t> regimes(N * E);
+                for (std::size_t e = 0; e < E; ++e)
+                {
+                    std::vector<std::vector<Real>> seen;
+                    std::vector<Real> key;
+                    for (std::size_t p = 0; p < N; ++p)
+                    {
+                        key.clear();
+                        for (const std::size_t v : flags[e])
+                            key.push_back(variables[(p * E + e) * columns() + v]);
+                        const auto at = std::find(seen.begin(), seen.end(), key);
+                        regimes[p * E + e] = static_cast<std::size_t>(at - seen.begin());
+                        if (at == seen.end())
+                            seen.push_back(key);
+                    }
+                }
+                sensitivities_->run(N, std::move(state), weight, paid, pilot.times.back(), std::move(regimes));
             }
 
             void fit_sensitivities(const PilotPaths &pilot, std::size_t i, const std::vector<Real> &variables)
@@ -466,13 +490,11 @@ namespace quantModeling
                     state[p] = pilot.state_row(p)[i];
                     weight[p] = pilot.deflator_row(p)[i];
                 }
-                const std::vector<Real> targets = sensitivities_->targets(pilot.times[i], state, weight);
+                std::vector<std::size_t> regime_of(N);
                 std::vector<std::pair<std::vector<Real>, std::vector<std::size_t>>> by_regime;
                 std::vector<Real> key;
                 for (std::size_t p = 0; p < N; ++p)
                 {
-                    if (!pilot.fits(p, i))
-                        continue;
                     key.clear();
                     for (const std::size_t v : f.flags)
                         key.push_back(variables[(p * E + e) * columns() + v]);
@@ -480,11 +502,17 @@ namespace quantModeling
                                            { return r.first == key; });
                     if (it == by_regime.end())
                         it = by_regime.insert(by_regime.end(), {key, {}});
-                    it->second.push_back(p);
+                    regime_of[p] = static_cast<std::size_t>(it - by_regime.begin());
+                    if (pilot.fits(p, i))
+                        it->second.push_back(p);
                 }
+                const std::vector<Real> targets =
+                    sensitivities_->targets(pilot.times[i], state, weight, std::move(regime_of));
                 const std::size_t width = 1 + f.numbers.size();
                 for (const auto &[regime, paths] : by_regime)
                 {
+                    if (paths.empty())
+                        continue;
                     std::vector<Real> rows;
                     rows.reserve(paths.size() * width);
                     for (const std::size_t p : paths)
