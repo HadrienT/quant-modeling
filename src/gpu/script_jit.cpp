@@ -22,6 +22,7 @@
 
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/gpu/script.hpp"
+#include "quantModeling/gpu/thread_locale.hpp"
 
 // The LTO-IR fatbins of script_jit_kernel.cu, one per kernel (0 prices,
 // 1 tangent, 2 adjoint), embedded by CMake.
@@ -141,6 +142,7 @@ namespace quantModeling::gpu::jit
         /// The events' LTO-IR, then the link with the kernel's.
         std::shared_ptr<Compiled> build(const std::string &source, int kernel, int arch, std::string &why)
         {
+            const ThreadLocaleGuard locale; // nvrtcCompileProgram changes the thread's (#875)
             const auto t0 = std::chrono::steady_clock::now();
             nvrtcProgram prog = nullptr;
             if (nvrtcCreateProgram(&prog, source.c_str(), "qm_script_events.cu", 0, nullptr, nullptr) !=

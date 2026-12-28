@@ -165,9 +165,9 @@ function pathLines(m: Measured): Line[] {
 			label: "For the greeks",
 			text: `A second run steps the variance by full-truncation Euler [@lord]: QE's branches have no pathwise derivative.${
 				m.model === "heston"
-					? " Euler needs finer steps than QE, so that run takes 504 a year. Below the Feller condition, the risks to the variance parameters are differences of QE prices instead."
+					? " Euler needs finer steps than QE, so that run takes 504 a year."
 					: ""
-			}`,
+			} Below the Feller condition, the risks to the variance parameters are differences of QE prices instead.`,
 		});
 	const why = grab(diag, /discretisation bias not estimated \(([^)]*)\)/);
 	if (m.multilevel)

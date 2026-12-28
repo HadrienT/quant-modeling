@@ -224,16 +224,16 @@ namespace quantModeling
         HullWhiteExposureEngine engine(m);
         const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
         XvaInputs in = book::report_cases(trades)[1].inputs;
+        // An initial margin is fitted on a device alone: on the CPU the
+        // cube's report is the only one.
         in.initial_margin = DimSettings{};
-        EXPECT_NE(reduction_obstacle(in).find("initial margin"), std::string::npos);
-        EXPECT_THROW(netting_set_request(in), InvalidInput);
-        const ReducedXvaReport margined = reduced_xva_report(engine, settings(64), in);
-        EXPECT_FALSE(margined.report.has_value());
-        EXPECT_EQ(margined.reason, reduction_obstacle(in));
+        EXPECT_THROW(engine.simulate_netting_set(settings(64), netting_set_request(in)), InvalidInput);
+        XvaInputs open = in;
+        open.csa.reset();
+        EXPECT_THROW(netting_set_request(open), InvalidInput);
 
         // Never the CPU by itself.
         in.initial_margin.reset();
-        EXPECT_EQ(reduction_obstacle(in), "");
         const ReducedXvaReport cpu = reduced_xva_report(engine, settings(64), in);
         EXPECT_FALSE(cpu.report.has_value());
         EXPECT_FALSE(cpu.reason.empty());

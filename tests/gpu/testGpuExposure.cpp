@@ -179,6 +179,35 @@ namespace quantModeling
             return w;
         }
 
+        /// The reports of `cases` reduced on the card against xva_report() on
+        /// the CPU's cube, then two cards against one, to the bit.
+        void expect_the_cubes_reports(HullWhiteExposureEngine &engine,
+                                      const std::vector<test_support::xva_book::ReportCase> &cases, Time margin_period)
+        {
+            namespace book = test_support::xva_book;
+            for (const book::ReportCase &c : cases)
+            {
+                SCOPED_TRACE(c.name);
+                ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
+                s.grid.margin_period_of_risk = margin_period;
+                const XvaReport want = book::report_on_cube(engine, s, c.inputs);
+                s.option_underlying = true;
+                s.device = ComputeDevice::Auto;
+                const ReducedXvaReport got = reduced_xva_report(engine, s, c.inputs);
+                ASSERT_TRUE(got.report.has_value()) << got.reason;
+                EXPECT_EQ(got.gpus, 1);
+                EXPECT_EQ(got.trade_values_today.size(), engine.trades());
+                book::expect_same_report(*got.report, want, 1e-9);
+                if (gpu::device_count() >= 2)
+                {
+                    s.max_gpus = 2;
+                    const ReducedXvaReport two = reduced_xva_report(engine, s, c.inputs);
+                    ASSERT_TRUE(two.report.has_value()) << two.reason;
+                    book::expect_same_report(*two.report, *got.report, 0.0);
+                }
+            }
+        }
+
         class GpuExposureTest : public ::testing::Test
         {
           protected:
@@ -789,27 +818,34 @@ namespace quantModeling
         const HullWhiteCurveModel m = book::model();
         HullWhiteExposureEngine engine(m);
         const std::vector<sa_ccr::Trade> trades = book::fill(engine, m);
-        for (const book::ReportCase &c : book::report_cases(trades))
-        {
-            SCOPED_TRACE(c.name);
-            ExposureSimulationSettings s = settings(2 * 2048 + 777, ComputeDevice::Cpu);
-            s.grid.margin_period_of_risk = csa().margin_period_of_risk;
-            const XvaReport want = book::report_on_cube(engine, s, c.inputs);
-            s.option_underlying = true;
-            s.device = ComputeDevice::Auto;
-            const ReducedXvaReport got = reduced_xva_report(engine, s, c.inputs);
-            ASSERT_TRUE(got.report.has_value()) << got.reason;
-            EXPECT_EQ(got.gpus, 1);
-            EXPECT_EQ(got.trade_values_today.size(), trades.size());
-            book::expect_same_report(*got.report, want, 1e-9);
-            if (gpu::device_count() >= 2)
-            {
-                s.max_gpus = 2;
-                const ReducedXvaReport two = reduced_xva_report(engine, s, c.inputs);
-                ASSERT_TRUE(two.report.has_value()) << two.reason;
-                book::expect_same_report(*two.report, *got.report, 0.0);
-            }
-        }
+        std::vector<book::ReportCase> cases = book::report_cases(trades);
+        for (const book::ReportCase &c : book::margin_report_cases(trades))
+            cases.push_back(c);
+        expect_the_cubes_reports(engine, cases, csa().margin_period_of_risk);
+    }
+
+    // A book that ends within the margin period: no date is regressed, but the
+    // margin today is still estimated on the paths and its noise is in the
+    // errors.
+    TEST_F(GpuExposureTest, AMarginPeriodPastTheHorizonIsReducedAsTheCube)
+    {
+        namespace book = test_support::xva_book;
+        const HullWhiteCurveModel m = book::model();
+        HullWhiteExposureEngine engine(m);
+        const InterestRateSwap s = book::swap(m, 0.0, 1.0, true, 0.002);
+        engine.add(s);
+        std::vector<sa_ccr::Trade> trades{book::regulatory(m, s, 0.0, 1.0)};
+        XvaInputs in;
+        in.counterparty = CreditCurve(0.02);
+        in.own = CreditCurve(0.01);
+        in.csa = csa();
+        in.csa->margin_period_of_risk = 1.0;
+        in.initial_margin = DimSettings{};
+        in.margin_model = XvaInputs::MarginModel::Regression;
+        in.initial_margin_spread = 0.003;
+        in.capital = book::capital(trades, ExposureMethod::SaCcr);
+        in.capital->margin = book::agreement(*in.csa);
+        expect_the_cubes_reports(engine, {{"horizon of the margin period", in}}, 1.0);
     }
 
     // #281 step 5: Bermudans fitted on the host's pilot and evaluated on the
