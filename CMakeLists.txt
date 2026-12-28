@@ -199,6 +199,7 @@ target_sources(quantModeling
         src/engines/mc/heston_qe.cpp
         src/engines/mc/rough_bergomi_hybrid.cpp
         src/engines/mc/rough_bergomi_surface.cpp
+        src/engines/mc/rough_kernel_factors.cpp
         src/market/rough_bergomi_calibration.cpp
         src/engines/mc/path_simulation.cpp
         src/engines/mc/path_distribution.cpp
@@ -592,6 +593,7 @@ if(QM_BUILD_TESTS)
     tests/testSLVHestonExotics.cpp
     tests/testVarianceRisksCrn.cpp
     tests/testRoughBergomiSimModel.cpp
+    tests/testRoughKernelFactors.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
     tests/testThreadLocale.cpp
@@ -774,6 +776,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptIrPath.cpp
     tests/testScriptIrExercise.cpp
     tests/testScriptIrAd.cpp
+    tests/testScriptIrRoughBergomi.cpp
     tests/testScriptIrLastStep.cpp
     tests/testScriptIrVibrato.cpp
     tests/testScriptBatch.cpp
@@ -834,6 +837,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuParallelUnits.cpp
       tests/gpu/testGpuRisks.cpp
       tests/gpu/testGpuMultiAssetLocalVol.cpp
+      tests/gpu/testGpuRoughBergomi.cpp
       tests/gpu/testGpuSobolIs.cpp
       tests/gpu/testGpuTwoCards.cpp
       tests/gpu/testGpuMlqmc.cpp
@@ -914,6 +918,9 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # coarse path conditioned on the fine one and not, on fixed levels.
   add_executable(qm_gpu_mlqmc_conditional_bench benchmarks/gpu_mlqmc_conditional.cpp)
   target_link_libraries(qm_gpu_mlqmc_conditional_bench PRIVATE quantModeling)
+  # Issue #949: rough Bergomi by its exponential factors, CPU and card.
+  add_executable(qm_gpu_rough_script_bench benchmarks/gpu_rough_script.cpp)
+  target_link_libraries(qm_gpu_rough_script_bench PRIVATE quantModeling)
   add_executable(qm_gpu_risk_bench benchmarks/gpu_risks.cpp)
   target_link_libraries(qm_gpu_risk_bench PRIVATE quantModeling)
   target_compile_definitions(qm_gpu_risk_bench PRIVATE

@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "quantModeling/engines/mc/rough_kernel_factors.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/equity/path_steps.hpp"
@@ -35,7 +36,8 @@ namespace quantModeling
             LocalVol,
             Heston, ///< Bates without jumps: the scripts' Heston
             SLV,
-            HestonHullWhite ///< Heston by QE under Hull-White rates (prices only, #751)
+            HestonHullWhite, ///< Heston by QE under Hull-White rates (prices only, #751)
+            RoughBergomi     ///< by exponential factors, `roughness` (issue #949)
         };
 
         Kind kind = Kind::BlackScholes;
@@ -60,6 +62,23 @@ namespace quantModeling
         /// correlation is `chol` and their dividends `divs`, as
         /// Black-Scholes's.
         std::vector<int> grid_nK, grid_nT;
+
+        /// Rough Bergomi on its uniform grid (mc::RoughFactorScheme). The
+        /// variance at step k's end is xi[k + 1] exp(eta I - eta^2 / 2
+        /// scheme.variance[k + 1]), I the scheme's Gaussian. A step here is
+        /// the k-th that draws; `t` holds an event's own date, which may
+        /// differ from its grid date, read at the nearest step.
+        struct Roughness
+        {
+            /// The factors a path carries: a constant, so that one kernel
+            /// serves every H and maturity.
+            static constexpr int kFactors = 6;
+            Real xi0 = 0.0, eta = 0.0, rho = 0.0;
+            Time dt = 0.0;
+            std::vector<Real> xi; ///< the forward variances at 0, dt, 2 dt, ...
+            mc::RoughFactorScheme scheme;
+        };
+        Roughness roughness;
 
         /// The simulation grid: one entry per step of the CPU model's
         /// sim_timeline(), in order.

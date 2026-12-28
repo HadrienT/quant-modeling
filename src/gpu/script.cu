@@ -862,6 +862,10 @@ namespace quantModeling::gpu
                     throw InvalidInput("GPU: Heston-Hull-White needs the kernels compiled from the IR, and they are "
                                        "not available here (" +
                                        why + ")");
+                if (req.model->kind == DeviceModel::Kind::RoughBergomi) // so is rough Bergomi (#949)
+                    throw InvalidInput("GPU: rough Bergomi needs the kernels compiled from the IR, and they are not "
+                                       "available here (" +
+                                       why + ")");
                 out.note = "interpreted bytecode (" + why + ")";
                 return out;
             };

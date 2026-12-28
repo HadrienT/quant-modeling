@@ -604,7 +604,7 @@ namespace quantModeling
                 return product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
             if (!model.describe_device(dm))
                 return "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
-                       "local vol, Heston, SLV and, for a script with no event today, Heston-Hull-White)";
+                       "local vol, Heston, SLV, rough Bergomi and, for a script with no event today, Heston-Hull-White)";
             // No limit on the draws per path: past the Joe-Kuo table's 21 201
             // dimensions the Sobol points are padded with Philox, on the
             // device as on the CPU (issue #707).
@@ -878,7 +878,8 @@ namespace quantModeling
         // risks per pillar (WP 32); the tangent would need a pass per pillar.
         const bool on_curve = dm.curve.has_value();
         const bool adjoint = !vibrato && (dm.kind == DeviceModel::Kind::LocalVol ||
-                                          dm.kind == DeviceModel::Kind::SLV || (on_curve && dm.n_assets == 1));
+                                          dm.kind == DeviceModel::Kind::SLV ||
+                                          dm.kind == DeviceModel::Kind::RoughBergomi || (on_curve && dm.n_assets == 1));
         if (adjoint && on_curve)
             dm.curve_pillars = pillar_count(dm);
         const int dirs = !vibrato                                     ? mc::dual_directions(dm.kind, dm.n_assets)
@@ -1537,6 +1538,8 @@ namespace quantModeling
                 dm.kind == DeviceModel::Kind::HestonHullWhite)
                 return "under a stochastic variance the last step's variance comes near zero, where Vibrato's "
                        "likelihood-ratio weight has no finite variance: tick fuzzy for this payoff";
+            if (dm.kind == DeviceModel::Kind::RoughBergomi)
+                return "Vibrato does not cover rough Bergomi, whose last step draws two normals for the spot";
             if (const std::string w = scripting::ir::path_program_unsupported(dm.kind, 1); !w.empty())
                 return w;
             // A comparison at an earlier date: a jump that the pathwise part

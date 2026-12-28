@@ -323,12 +323,12 @@ namespace quantModeling
         EXPECT_EQ(kink.second[kSpot], 0.0);
     }
 
-    // Rough Bergomi has no closed form over its last step: a last-step slot
-    // is then the payoff of the simulated spot (an unbiased estimate of its
-    // expectation), so the script prices as the hard payoff, to the bit --
-    // the library's digital reads lastStepDigital under every model of the
-    // Price page (issue #363). A bridge survival stays refused.
-    TEST(LastStep, RoughBergomiReadsThePayoffItself)
+    // Rough Bergomi's log-spot steps by Euler from V at the step's start, so
+    // the last step has Black's expectation: the hard payoff's price, less
+    // noise on a digital (issue #949; the payoff itself before). The
+    // library's digital reads lastStepDigital under every model of the Price
+    // page (issue #363). A bridge survival stays refused.
+    TEST(LastStep, RoughBergomiTakesTheExpectationOverItsEulerStep)
     {
         const std::string at = "2025-06-03\n    ";
         for (const auto &[smooth, hard] :
@@ -336,13 +336,21 @@ namespace quantModeling
                  {"pays 100 * lastStepDigital(100)", "if spot() > 100 then pays 100 endIf"},
                  {"pays 100 * lastStepDigital(1.05 * x)", "if spot() > 1.05 * x then pays 100 endIf"},
                  {"pays lastStepCall(0.95 * x)", "pays max(spot() - 0.95 * x, 0)"}})
-        {
-            ScriptedProduct<Real> a(kMid + at + smooth + "\n", kCtx), b(kMid + at + hard + "\n", kCtx);
-            const ForwardVarianceCurve xi{{0.25, 1.0}, {0.04, 0.045}}; // the dated form: several dates
-            RoughBergomiSimModel<Real> m1(S0, r, q, xi, 1.5, -0.8, 0.1, 365), m2 = m1;
-            const auto pa = simulate<Real>(a, m1, settings(2000)), pb = simulate<Real>(b, m2, settings(2000));
-            EXPECT_EQ(pa.npv(), pb.npv()) << smooth;
-        }
+            for (const int terms : {0, 6})
+            {
+                ScriptedProduct<Real> a(kMid + at + smooth + "\n", kCtx), b(kMid + at + hard + "\n", kCtx);
+                const ForwardVarianceCurve xi{{0.25, 1.0}, {0.04, 0.045}}; // the dated form: several dates
+                RoughBergomiSimModel<Real> m1(S0, r, q, xi, 1.5, -0.8, 0.1, 365);
+                m1.set_kernel_terms(terms);
+                RoughBergomiSimModel<Real> m2 = m1;
+                const PricingSettings pr = settings(4000, SamplerKind::PseudoRandom);
+                const auto pa = simulate<Real>(a, m1, pr), pb = simulate<Real>(b, m2, pr);
+                // The same paths but for the last step's draw: the difference
+                // is far below the price's own error, never 0.
+                EXPECT_NEAR(pa.npv(), pb.npv(), 1.5 * pb.std_error()) << smooth;
+                EXPECT_NE(pa.npv(), pb.npv()) << smooth;
+                EXPECT_LE(pa.std_error(), pb.std_error() * 1.001) << smooth;
+            }
         ScriptedProduct<Real> bridge("2025-06-03\n    pays survivalAbove(80)\n", kCtx);
         RoughBergomiSimModel<Real> m(S0, r, q, ForwardVarianceCurve{{1.0}, {0.04}}, 1.5, -0.8, 0.1, 365);
         EXPECT_THROW(m.init(bridge.timeline(), bridge.defline()), InvalidInput);
