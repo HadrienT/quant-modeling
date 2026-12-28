@@ -66,6 +66,7 @@ export type XvaSensitivities = Schemas["XvaSensitivitiesResponse"];
 export type XvaQuoteRisk = Schemas["AdjustmentRisks"];
 export type XvaForeignMarket = Schemas["ForeignMarket"];
 export type XvaEquityMarket = Schemas["EquityMarket"];
+export type XvaEquityCorrelation = Schemas["EquityCorrelation"];
 export type PortfolioXvaRequest = Schemas["PortfolioXvaRequest"];
 export type PortfolioXvaSensitivitiesRequest =
 	Schemas["PortfolioXvaSensitivitiesRequest"];

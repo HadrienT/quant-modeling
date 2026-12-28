@@ -1,5 +1,5 @@
-"""The share of a netting set that holds equity options — what the exposure
-engine needs of it beside the interest rate (blueprint/wp/23-xva.md, lot X14).
+"""The shares of a netting set that holds equity options — what the exposure
+engine needs of them beside the interest rate (blueprint/wp/23-xva.md, lot X14).
 
 The engine simulates the share as it simulates a second currency: its price
 is the "exchange rate", its dividend yield the "foreign rate", known and
@@ -15,15 +15,20 @@ it. Everything is read from the store, with no fallback:
   proxy, shown as such (the Portfolio page's own rule, portfolio_models.py);
 - its correlation with the interest rate: a historical estimate on weekly
   changes of the five-year Treasury yield and weekly log returns of the
-  share, with its confidence interval. No traded price implies it.
+  share, with its confidence interval. No traded price implies it;
+- with several shares (§14.19), the correlation of each pair, estimated in the
+  same way. All the correlations then come from the same weeks, those every
+  series has: estimated on different ones, they could contradict each other
+  (the matrix would not be positive).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Optional
+from itertools import combinations
+from typing import List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -58,20 +63,74 @@ class AssetMarket:
     correlation_end: date
 
 
-def _correlation(ticker: str, as_of: date, years: float = xva_fx.CORRELATION_YEARS):
+@dataclass(frozen=True)
+class PairCorrelation:
+    """The correlation of two shares of the netting set."""
+
+    first: str
+    second: str
+    estimate: xva_fx.Estimate
+
+
+@dataclass(frozen=True)
+class EquityMarkets:
+    """The shares of a netting set, in the order of its trades."""
+
+    shares: Tuple[AssetMarket, ...]
+    #: One per pair of shares, on the weeks of their correlations with the
+    #: interest rate.
+    correlations: Tuple[PairCorrelation, ...] = ()
+
+    @property
+    def tickers(self) -> List[str]:
+        return [s.ticker for s in self.shares]
+
+    def only(self, tickers: Sequence[str]) -> "EquityMarkets":
+        """These shares alone, with their correlations."""
+        return EquityMarkets(
+            tuple(s for s in self.shares if s.ticker in tickers),
+            tuple(
+                c
+                for c in self.correlations
+                if c.first in tickers and c.second in tickers
+            ),
+        )
+
+    def correlation_matrix(self) -> List[List[float]]:
+        """One row and one column per share."""
+        at = {t: k for k, t in enumerate(self.tickers)}
+        out = [[float(i == j) for j in range(len(at))] for i in range(len(at))]
+        for pair in self.correlations:
+            i, j = at[pair.first], at[pair.second]
+            out[i][j] = out[j][i] = pair.estimate.value
+        return out
+
+
+def _weekly_changes(
+    tickers: Sequence[str], as_of: date, years: float
+) -> Tuple[pd.Series, List[pd.Series]]:
+    """Weekly changes of the interest rate, and of the price of each share."""
     since = as_of - timedelta(days=round(365 * years))
     rate = db.fred_series(xva_fx.USD_RATE_SERIES, since)
-    closes = db.price_history(ticker, since)
-    if rate.empty or not closes:
-        raise EquityUnavailable(
-            f"No history of {xva_fx.USD_RATE_SERIES} or of {ticker} in the store to "
-            "estimate their correlation on"
-        )
-    share = pd.Series([float(c) for _, c in closes], index=[d for d, _ in closes])
-    # The rate moves by differences, the share by log returns; both cut at
+    # The rate moves by differences, a share by log returns; both cut at
     # as_of, the last week labelled by as_of, not its Friday (#715).
-    d_rate = xva_fx._weekly(rate, as_of).diff().dropna()  # noqa: SLF001
-    d_share = xva_fx._weekly(share, as_of).map(math.log).diff().dropna()  # noqa: SLF001
+    shares = []
+    for ticker in tickers:
+        closes = db.price_history(ticker, since)
+        if rate.empty or not closes:
+            raise EquityUnavailable(
+                f"No history of {xva_fx.USD_RATE_SERIES} or of {ticker} in the store "
+                "to estimate their correlation on"
+            )
+        share = pd.Series([float(c) for _, c in closes], index=[d for d, _ in closes])
+        shares.append(
+            xva_fx._weekly(share, as_of).map(math.log).diff().dropna()  # noqa: SLF001
+        )
+    return xva_fx._weekly(rate, as_of).diff().dropna(), shares  # noqa: SLF001
+
+
+def _correlation(ticker: str, as_of: date, years: float = xva_fx.CORRELATION_YEARS):
+    d_rate, (d_share,) = _weekly_changes([ticker], as_of, years)
     try:
         estimate = xva_fx._correlation(d_rate, d_share)  # noqa: SLF001
     except xva_fx.TwoCurrencyUnavailable as exc:
@@ -122,4 +181,68 @@ def market(option: DerivativeSpec, as_of: date) -> AssetMarket:
     )
 
 
-__all__ = ["AssetMarket", "EquityUnavailable", "market"]
+def _together(shares: List[AssetMarket], as_of: date) -> EquityMarkets:
+    """Several shares with the correlations of the interest rate and of all of
+    them, on the weeks every series has: the matrix of one sample."""
+    tickers = [s.ticker for s in shares]
+    d_rate, d_shares = _weekly_changes(tickers, as_of, xva_fx.CORRELATION_YEARS)
+    common = pd.concat([d_rate, *d_shares], axis=1, join="inner").dropna()
+
+    def estimate(i: int, j: int) -> xva_fx.Estimate:
+        return xva_fx._correlation(common.iloc[:, i], common.iloc[:, j])  # noqa: SLF001
+
+    try:
+        return EquityMarkets(
+            tuple(
+                replace(
+                    share,
+                    correlation=estimate(0, k + 1),
+                    correlation_start=common.index[0].date(),
+                    correlation_end=common.index[-1].date(),
+                )
+                for k, share in enumerate(shares)
+            ),
+            tuple(
+                PairCorrelation(tickers[i], tickers[j], estimate(i + 1, j + 1))
+                for i, j in combinations(range(len(tickers)), 2)
+            ),
+        )
+    except xva_fx.TwoCurrencyUnavailable as exc:
+        raise EquityUnavailable(
+            f"{', '.join(tickers)} and the interest rate: {exc}"
+        ) from exc
+
+
+def markets(
+    options: Sequence[DerivativeSpec], as_of: date
+) -> Tuple[EquityMarkets, List[str]]:
+    """The shares under `options`, one option per share, each calibrated on
+    its option; and why a share is not among them, when the store lacks an
+    input of its model and another share remains. Raises when none does."""
+    found: List[AssetMarket] = []
+    missing: List[EquityUnavailable] = []
+    said: List[str] = []
+    for option in options:
+        try:
+            found.append(market(option, as_of))
+        except EquityUnavailable as exc:
+            missing.append(exc)
+            said.append(
+                f"The options on {option.underlying} are left out of this netting "
+                f"set: {exc}."
+            )
+    if not found:
+        raise missing[0]
+    if len(found) == 1:
+        return EquityMarkets((found[0],)), said
+    return _together(found, as_of), said
+
+
+__all__ = [
+    "AssetMarket",
+    "EquityMarkets",
+    "EquityUnavailable",
+    "PairCorrelation",
+    "market",
+    "markets",
+]

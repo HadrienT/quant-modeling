@@ -18,7 +18,7 @@ namespace quantModeling
         /// Paths of the pilot that fits the exercise rule, independent of the
         /// pricing's: at least 1000 per coefficient.
         int pilot_paths = 50000;
-        /// Degree of the polynomial in the swap's value.
+        /// Total degree of the polynomial in the regressors.
         int degree = 4;
     };
 
@@ -37,10 +37,10 @@ namespace quantModeling
      * on that worth. The price is therefore a lower bound. With one date
      * there is no rule to learn, and the price has no bias but the model's.
      *
-     * One regressor, the swap's own value: a description of the state when
-     * one variable drives the curve and the swap is monotone in it (almost:
-     * a swap that starts long after the exercise date is not, far out). A
-     * model with a volatility of its own will need that one too.
+     * Regressors: the swap's own value, a description of the state when one
+     * variable drives the curve and the swap is monotone in it (almost: a
+     * swap that starts long after the exercise date is not, far out); and,
+     * for a model whose stochastic_vol() is true, its volatility.
      *
      * `settings`: mc_paths, mc_seed and the sampler, as simulate().
      * `exercise_times` as in BermudanSwaption, more than an hour apart
@@ -53,8 +53,8 @@ namespace quantModeling
                                          ThreadPool *pool = nullptr);
 
     /// Swaps (off the curves), European and Bermudan swaptions under the
-    /// context's CheyetteModel, on mc_threads threads. NPV and its standard
-    /// error only.
+    /// context's CheyetteModel or CheyetteSvModel (12 steps a year, weak
+    /// order 2), on mc_threads threads. NPV and its standard error only.
     class CheyetteSwaptionEngine final : public EngineBase
     {
       public:
@@ -63,6 +63,9 @@ namespace quantModeling
         void visit(const InterestRateSwap &swap) override;
         void visit(const Swaption &swaption) override;
         void visit(const BermudanSwaption &bermudan) override;
+
+      private:
+        MultiCurve curves() const;
     };
 
 } // namespace quantModeling

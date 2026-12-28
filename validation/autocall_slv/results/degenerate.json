@@ -1,0 +1,43 @@
+{
+ "rows": [
+  {
+   "case": "called at the first date for sure",
+   "exact": 1026.5075042852106,
+   "price": 1026.5075042852106,
+   "se": 0.0,
+   "paths": 262144
+  },
+  {
+   "case": "never called: reverse convertible, no coupon",
+   "exact": 807.5436549323523,
+   "price": 807.6371515413524,
+   "se": 0.17011268741365215,
+   "paths": 262144
+  },
+  {
+   "case": "never called, protection 80 %",
+   "exact": 786.9451595759657,
+   "price": 786.9807294014997,
+   "se": 0.15391573612168574,
+   "paths": 262144
+  },
+  {
+   "case": "phoenix called at the first date for sure",
+   "exact": 1025.1527213445681,
+   "price": 1025.1527213445681,
+   "se": 0.0,
+   "paths": 262144
+  },
+  {
+   "case": "phoenix, coupons and capital certain",
+   "exact": 1091.0038337866895,
+   "price": 1091.0038337866895,
+   "se": 0.0,
+   "paths": 262144
+  }
+ ],
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 143
+ }
+}

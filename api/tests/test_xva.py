@@ -176,6 +176,7 @@ def store(monkeypatch):
                 quotes,
                 vols,
                 trades,
+                hw["mean_reversion_free"],
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -1309,35 +1310,46 @@ def test_the_figures_reduced_on_the_card_are_those_of_the_cube(store, body):
     }
 
 
-def test_the_simm_of_every_path_on_the_card_is_the_cpus(store):
-    """#281 step 4: the card draws the cube and its SIMM, the CPU reads the
-    report off them."""
+@pytest.mark.parametrize(
+    "csa",
+    [
+        {"initial_margin_model": "regression"},
+        {"initial_margin_model": "regression", "initial_margin_today": 400_000},
+        {"initial_margin_model": "regression", "cashflows": "paid"},
+        {"initial_margin_model": "simm"},
+    ],
+)
+@pytest.mark.parametrize("wrong_way_risk", [0.0, 10.0])
+def test_the_initial_margin_reduced_on_the_card_is_the_cubes(
+    store, csa, wrong_way_risk
+):
+    """#281: the margin fitted on the card's own paths, for the netting set
+    and for each trade's share, and SIMM on every path."""
     import quantmodeling as qm
 
     body = {
         "portfolio": "balanced",
-        "csa": {"initial_margin": True, "initial_margin_model": "simm"},
+        "csa": {"initial_margin": True, **csa},
         "borrowing_spread": 0.005,
+        "wrong_way_risk": wrong_way_risk,
     }
     cpu = run(device="cpu", **body)
+    assert cpu["evaluation"] == "cube"
     auto = run(**body)
-    assert auto["device"] == ("gpu" if qm.gpu_devices() else "cpu")
-    assert auto["evaluation"] == "cube"
-    assert auto["initial_margin"]["model"] == "simm"
+    assert auto["evaluation"] == ("reduction" if qm.gpu_devices() else "cube"), auto[
+        "evaluation_reason"
+    ]
+    assert auto["initial_margin"]["model"] == csa["initial_margin_model"]
     assert auto["initial_margin"]["today"] > 0
     _expect_same_figures(auto, cpu)
 
 
 def test_a_request_the_card_does_not_reduce_says_why(store):
-    margin = run(csa={"initial_margin": True, "initial_margin_model": "regression"})
-    assert margin["evaluation"] == "cube"
     scripted = run(portfolio="scripted_swap")
     assert scripted["evaluation"] == "cube"
     import quantmodeling as qm
 
     if qm.gpu_devices():
-        assert margin["device"] == "gpu"  # the cube itself is drawn there
-        assert "initial margin" in margin["evaluation_reason"]
         assert "regression" in scripted["evaluation_reason"]
 
 
@@ -1723,6 +1735,38 @@ def test_two_currencies_have_their_sensitivities_too():
     one = sensitivities(portfolio="single_swap")
     assert one["sa_cva"] is not None and one["second_factor"] == []
     assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
+
+
+@pytest.mark.parametrize("at_bound", [False, True])
+def test_a_mean_reversion_at_its_bound_is_said_beside_the_sensitivities(
+    monkeypatch, at_bound
+):
+    if at_bound:  # vols that rise with the tenor ask for no mean reversion
+        rising = {
+            (0.5, 5): (0.0080, 14),
+            (1, 2): (0.0075, 7),
+            (1, 5): (0.0080, 31),
+            (2, 5): (0.0082, 9),
+            (2, 10): (0.0088, 5),
+            (5, 5): (0.0085, 3),
+        }
+        monkeypatch.setitem(globals(), "EUR_VOLS", rising)
+    body = sensitivities(portfolio="two_currencies")
+    said = [w for w in body["warnings"] if "limit of the range" in w]
+    # The dollar fit is inside its bounds: never named.
+    assert len(said) == at_bound and all("EUR mean reversion" in w for w in said)
+    rows = [q["cva"]["value"] for q in body["foreign_swaption_vols"]]
+    spread = (max(rows) - min(rows)) / abs(sum(rows) / len(rows))
+    assert (spread < 0.2) == at_bound
+
+
+def test_a_dollar_mean_reversion_at_its_bound_is_said_too(monkeypatch):
+    rising = [(1, 2, 0.0095), (1, 10, 0.0110), (5, 5, 0.0105), (5, 10, 0.0112)]
+    monkeypatch.setitem(globals(), "VOLS", rising)
+    body = sensitivities(portfolio="single_swap")
+    assert body["hull_white"]["mean_reversion"] == pytest.approx(1e-4)
+    said = [w for w in body["warnings"] if "limit of the range" in w]
+    assert len(said) == 1 and "The USD mean reversion (0.01%)" in said[0]
 
 
 def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):

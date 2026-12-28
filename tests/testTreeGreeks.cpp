@@ -344,9 +344,9 @@ namespace quantModeling
     }
 
     // A vol so low for the drift per step that a bumped lattice has no
-    // probabilities: the price is still given, and the difference is taken on
-    // the side that exists, here checked against the tree's own prices. With
-    // neither side, the greek is unset.
+    // probabilities: the price is still given. Vega is the difference on the
+    // side that exists, here checked against the tree's own prices; rho's bump
+    // is halved until both sides exist.
     TEST(TreeGreeks, TrinomialBumpsAtTheEdgeOfTheProbabilities)
     {
         const auto tree = [](Case c, Real d_rate, Real d_vol, int n)
@@ -366,12 +366,36 @@ namespace quantModeling
         const Case edge{100, 104.5, 1.0, 0.0444, 0.0, 0.01, true};
         const PricingResult at_edge = tree(edge, 0.0, 0.0, 10);
         EXPECT_THROW(tree(edge, 1e-3, 0.0, 10), InvalidInput);
-        EXPECT_NEAR(*at_edge.greeks.rho, (at_edge.npv - tree(edge, -1e-3, 0.0, 10).npv) / 1e-3, 1e-8);
-        // A driftless vol of 0.01 % on one step: 10 bp is out on both sides.
-        const PricingResult one = tree({100, 100, 1.0, 0.02, 0.02, 1e-4, true}, 0.0, 0.0, 1);
-        EXPECT_GT(one.npv, 0.0);
-        EXPECT_FALSE(one.greeks.rho);
-        EXPECT_TRUE(one.greeks.vega);
+        Real h = 1e-3;
+        for (bool out = true; out;)
+        {
+            h *= 0.5;
+            try
+            {
+                tree(edge, h, 0.0, 10);
+                out = false;
+            }
+            catch (const InvalidInput &)
+            {
+            }
+        }
+        EXPECT_NEAR(*at_edge.greeks.rho, (tree(edge, h, 0.0, 10).npv - tree(edge, -h, 0.0, 10).npv) / (2.0 * h), 1e-8);
+    }
+
+    // Issue #874: at the forward, with the higher rate out, the lower side
+    // alone gave a rho of 3.9 for 49. The 0.14 % drift
+    // is 1 % from the edge of the pricing tree itself, which is coarse there
+    // (51.1); one step and no drift has both sides out.
+    TEST(TreeGreeks, TrinomialRhoWhenABumpedTreeHasNoProbabilities)
+    {
+        for (const auto &[drift, steps] : {std::pair<Real, int>{2e-4, 100}, {6e-4, 100}, {8e-4, 100}, {1e-3, 100}, {1.4e-3, 100}, {0.0, 1}})
+        {
+            const Case c{100, 100.0 * std::exp(drift), 1.0, 0.02 + drift, 0.02, 1e-4, true};
+            const Real exact = *run(EngineKind::Analytic, c, false).greeks.rho;
+            const PricingResult at = run(EngineKind::TrinomialTree, c, false, steps);
+            ASSERT_TRUE(at.greeks.rho) << drift;
+            EXPECT_NEAR(*at.greeks.rho, exact, (drift == 1.4e-3 ? 0.05 : 0.02) * exact) << drift << " " << steps;
+        }
     }
 
     // Issue #837: a bumped tree without probabilities no longer refuses the

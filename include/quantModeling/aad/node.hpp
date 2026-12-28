@@ -46,6 +46,8 @@ namespace quantModeling::aad
         explicit Node(std::size_t n = 0)
             : n_(n) {}
 
+        bool is_leaf() const { return n_ == 0; }
+
         double &adjoint() { return adjoint_; }
         double adjoint() const { return adjoint_; }
 

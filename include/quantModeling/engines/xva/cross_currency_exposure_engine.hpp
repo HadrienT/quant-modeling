@@ -7,6 +7,7 @@
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/models/rates/cross_currency_hull_white.hpp"
+#include "quantModeling/models/rates/multi_asset_hull_white.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
@@ -141,6 +142,9 @@ namespace quantModeling
         std::vector<Real> domestic;
         std::vector<Real> foreign;
         std::vector<Real> spot;
+        /// With several assets: the prices of the second one and after, in
+        /// order (`spot` is the first one's).
+        std::vector<std::vector<Real>> other_spots;
     };
 
     /**
@@ -157,6 +161,11 @@ namespace quantModeling
      * draws the one-currency engine takes, so a netting set of domestic
      * trades has the same cube here, bit for bit.
      *
+     * With a MultiAssetHullWhiteModel (§14.19) the netting set holds options
+     * on several assets, which move together. An asset's path does not
+     * depend on the ones added after it: with a single asset the cube is
+     * that of make_asset_model, bit for bit.
+     *
      * Closed forms only, on the CPU, under the pricing measure: no trade
      * valued by regression, no historical scenarios, no SIMM, no device.
      * The model must outlive the engine.
@@ -165,6 +174,9 @@ namespace quantModeling
     {
       public:
         explicit CrossCurrencyExposureEngine(const CrossCurrencyHullWhiteModel &model);
+        /// Several assets next to the domestic rate. add() is then on the
+        /// first one, add_on_asset() on any, add_domestic() as usual.
+        explicit CrossCurrencyExposureEngine(const MultiAssetHullWhiteModel &model);
 
         /// Adds an FX trade (forward, cross-currency swap); a negative
         /// quantity is the opposite position. Returns its index in the cube.
@@ -174,6 +186,9 @@ namespace quantModeling
         std::size_t add_domestic(const Instrument &instrument, Real quantity = 1.0);
         std::size_t add_foreign(const Instrument &instrument, Real quantity = 1.0);
         std::size_t add(std::unique_ptr<CrossCurrencyFutureValue> trade, Real quantity = 1.0);
+        /// Adds a European option on asset k (0 without several of them).
+        /// @throws InvalidInput when there is no such asset.
+        std::size_t add_on_asset(std::size_t asset, const Instrument &instrument, Real quantity = 1.0);
 
         std::size_t trades() const { return trades_.size(); }
 
@@ -205,6 +220,13 @@ namespace quantModeling
          * make_asset_model the foreign curve is the dividend yield, and the
          * foreign rate's own a, σ and correlations mean nothing.
          *
+         * With several assets, those of the first come first, in the places
+         * they have when it is alone; each other asset then adds its
+         * dividend yield, its price, its volatility and its correlation with
+         * the rate, and each pair of assets its correlation
+         * (XvaRiskFactor::CorrelationOfAssets). XvaRisks::assets says which
+         * asset a factor belongs to.
+         *
          * Covered: every trade the engine takes — known cash flows (FX
          * forwards, fixed-for-fixed cross-currency swaps), European options
          * on the exchange rate or the asset, swaps and European swaptions of
@@ -228,7 +250,14 @@ namespace quantModeling
         {
             std::unique_ptr<CrossCurrencyFutureValue> value;
             Real quantity;
+            std::size_t asset; ///< whose spot and yield it reads
         };
+
+        std::size_t assets() const { return assets_ != nullptr ? assets_->assets() : 1; }
+        const CrossCurrencyHullWhiteModel &asset(std::size_t k) const
+        {
+            return assets_ != nullptr ? assets_->asset(k) : model_;
+        }
 
         /// What a run of xva_risks() or xva_values() is set up with
         /// (src/engines/xva/cross_currency_xva_risks.cpp).
@@ -236,7 +265,9 @@ namespace quantModeling
         void prepare_risk_run(ExposureSimulationSettings &settings, const XvaRiskInputs &inputs,
                               RiskRun &run) const;
 
+        /// The two-currency model, or the first asset's.
         const CrossCurrencyHullWhiteModel &model_;
+        const MultiAssetHullWhiteModel *assets_ = nullptr;
         std::vector<Trade> trades_;
     };
 

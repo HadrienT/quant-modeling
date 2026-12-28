@@ -123,6 +123,10 @@ namespace quantModeling::aad
         /// simulation (lot 17b).
         void put_on_tape();
 
+        /// No operation made it: a constant, or a parameter. A constant 0 has
+        /// no derivative; a 0 that an operation made may have one.
+        bool is_leaf() const { return node_->is_leaf(); }
+
         double value() const { return value_; }
         double &value() { return value_; }
         double adjoint() const { return node_->adjoint(); }

@@ -1,0 +1,153 @@
+diff --git a/src/engines/analytic/hull_white_swaption.cpp b/src/engines/analytic/hull_white_swaption.cpp
+index e1aea9a..56c7622 100644
+--- a/src/engines/analytic/hull_white_swaption.cpp
++++ b/src/engines/analytic/hull_white_swaption.cpp
+@@ -9,6 +9,22 @@
+ #include <limits>
+ #include <string>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The planted mistake in force (validation/bermudan_hull_white/planted.py).
++    int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+     namespace
+@@ -290,8 +306,13 @@ namespace quantModeling
+     }
+ 
+     Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
+-                                      const HullWhiteLatticeSettings &settings)
++                                      const HullWhiteLatticeSettings &asked)
+     {
++        HullWhiteLatticeSettings settings = asked;
++        if (const char *points = std::getenv("QM_LATTICE_POINTS"))
++            settings.grid_points = std::atoi(points);
++        if (planted() == 5)
++            settings.grid_std_devs = 3.0;
+         const InterestRateSwap &swap = bermudan.swap;
+         const Time TN = swap.maturity();
+         std::vector<Time> ex;
+@@ -304,6 +325,8 @@ namespace quantModeling
+             if (!swap.tail_from(t).fixed_leg.empty())
+                 ex.push_back(t);
+         }
++        if (planted() == 9 && ex.size() > 1)
++            ex.erase(ex.begin());
+         if (ex.empty())
+             return 0.0;
+         if (settings.grid_points < 3 || settings.grid_points % 2 == 0)
+@@ -311,7 +334,7 @@ namespace quantModeling
+ 
+         std::vector<std::vector<BondCashflow>> exercise_bonds;
+         for (const Time t : ex)
+-            exercise_bonds.push_back(swap_as_bonds(swap, t, model));
++            exercise_bonds.push_back(swap_as_bonds(swap, planted() == 4 ? t + 0.5 : t, model));
+ 
+         // Grid around the terminal-measure mean of x at the last exercise,
+         // wider where another date needs it. To the right: deflated by P(., T_N) the value
+@@ -377,7 +400,7 @@ namespace quantModeling
+                     lu.push_back(u[j]);
+                 }
+                 replaced = false;
+-                if (j + 1 == n || (diff[j] > 0.0) == (diff[j + 1] > 0.0))
++                if (planted() == 7 || j + 1 == n || (diff[j] > 0.0) == (diff[j + 1] > 0.0))
+                     continue;
+                 Real a = xs[j], b = xs[j + 1];
+                 const bool rising = diff[j + 1] > 0.0;
+@@ -400,7 +423,7 @@ namespace quantModeling
+                 replaced = xs[j + 1] - root < 1e-3 * h;
+                 lx.push_back(root);
+                 lu.push_back(std::max(deflated_exercise(i, root), continuation(root)));
+-                if (lx.size() - 1 > next.kinks.back())
++                if (planted() != 6 && lx.size() - 1 > next.kinks.back())
+                     next.kinks.push_back(lx.size() - 1);
+             }
+             if (lx.size() - 1 > next.kinks.back())
+diff --git a/src/market/hull_white_calibration.cpp b/src/market/hull_white_calibration.cpp
+index ba970f6..4a6c930 100644
+--- a/src/market/hull_white_calibration.cpp
++++ b/src/market/hull_white_calibration.cpp
+@@ -7,6 +7,8 @@
+ #include <cmath>
+ #include <numeric>
+ 
++#include <cstdlib>
++
+ namespace quantModeling
+ {
+     namespace
+@@ -134,6 +136,8 @@ namespace quantModeling
+         calibration::LevenbergMarquardtSettings settings;
+         settings.cost_tol = 1e-10;
+         settings.step_tol = 1e-10;
++        if (const char *p = std::getenv("QM_PLANTED"); p && std::atoi(p) == 8)
++            settings.cost_tol = settings.step_tol = 0.05;
+         settings.stop = stop;
+         out.report = calibration::levenberg_marquardt(objective, guess, settings);
+         const std::vector<Real> &p = out.report.params;
+diff --git a/src/models/rates/hull_white_curve.cpp b/src/models/rates/hull_white_curve.cpp
+index 6e8ef97..40e33f3 100644
+--- a/src/models/rates/hull_white_curve.cpp
++++ b/src/models/rates/hull_white_curve.cpp
+@@ -2,6 +2,22 @@
+ 
+ #include <cmath>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The planted mistake in force (validation/bermudan_hull_white/planted.py).
++    int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+ 
+@@ -27,13 +43,13 @@ namespace quantModeling
+ 
+     Real HullWhiteCurveModel::y(Time t) const
+     {
+-        return sigma_ * sigma_ * -std::expm1(-2.0 * a_ * t) / (2.0 * a_);
++        return planted() == 2 ? sigma_ * sigma_ * -std::expm1(-a_ * t) / a_ : sigma_ * sigma_ * -std::expm1(-2.0 * a_ * t) / (2.0 * a_);
+     }
+ 
+     Real HullWhiteCurveModel::zcb(Time t, Time T, Real x) const
+     {
+         const Real g = G(t, T);
+-        return discount_.discount(T) / discount_.discount(t) * std::exp(-g * x - 0.5 * g * g * y(t));
++        return discount_.discount(T) / discount_.discount(t) * std::exp(-g * x - (planted() == 3 ? 0.0 : 0.5) * g * g * y(t));
+     }
+ 
+     HullWhiteCurveModel::Transition HullWhiteCurveModel::transition(Time s, Time t,
+@@ -46,7 +62,8 @@ namespace quantModeling
+         const Real I1 = s2 / (2.0 * a * a) * (-std::expm1(-a * d) - std::exp(-2.0 * a * t) * std::expm1(a * d));
+         const Real I2 = (-std::expm1(-a * d) + 0.5 * std::exp(-a * (numeraire_maturity - t)) * std::expm1(-2.0 * a * d)) /
+                         (a * a);
+-        return {std::exp(-a * d), I1 - s2 * I2, s2 * -std::expm1(-2.0 * a * d) / (2.0 * a)};
++        return {std::exp(-a * d), I1 - (planted() == 1 ? 0.0 : s2) * I2,
++                planted() == 10 ? s2 * -std::expm1(-a * d) / a : s2 * -std::expm1(-2.0 * a * d) / (2.0 * a)};
+     }
+ 
+ } // namespace quantModeling

@@ -327,9 +327,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "values agree to about fourteen digits; the last ones differ because a "
             "graphics card does not compute an exponential exactly as a processor "
             "does. The result is the same, bit for bit, on one card or on two.",
-            "When every trade is valued there and no initial margin is asked for, "
-            "the figures themselves — exposure, adjustments, each trade's share, "
-            "capital — are reduced on the card, and the paths never come back. "
+            "When every trade is valued there, the figures themselves — exposure, "
+            "initial margin, adjustments, each trade's share, capital — are reduced "
+            "on the card, and the paths never come back. "
             "Otherwise the value of every trade on every path is read on the CPU. "
             "Both routes give the same figures on the same paths, to a billionth of "
             "their value; the response says which one was taken.",
@@ -474,7 +474,7 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
         "With a second currency or a share",
         [
             "The simulation then has more than one source of randomness — the dollar "
-            "rate, and a euro rate with the exchange rate, or a share — and so has "
+            "rate, and a euro rate with the exchange rate, or the shares — and so has "
             "the adjoint pass: the same algorithm, on the transitions of the joint "
             "model. Every trade is still a formula of the scenario: a forward and a "
             "cross-currency swap are known cash flows, an equity option is Black's "
@@ -489,7 +489,8 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "Beside the swap rates, swaption volatilities and credit spreads, the "
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
-            "dividend yield, and the correlations. The correlations are historical "
+            "dividend yield, and the correlations; with several shares each has its "
+            "own, and each pair of shares its correlation. The correlations are historical "
             "estimates: their sensitivities measure what an estimation error costs.",
             "The euro side is reported to its own quotes, like the dollar side: the "
             "Euribor swap rates its curve is bootstrapped from and the euro swaption "
@@ -587,7 +588,13 @@ _EQUITY_SECTIONS = [
             "forward still has to accumulate until the expiry, which is known "
             "today. A bought option is an asset until it expires, pays its "
             "intrinsic value then, and is nothing after; a sold one is a negative "
-            "quantity. Options are settled in cash and on one share each.",
+            "quantity. Options are settled in cash, each on one share.",
+            "A netting set may hold options on several shares. Each share has its "
+            "own price, volatility and dividend yield under the one interest rate, "
+            "and every pair of them is correlated: options on shares that move "
+            "together gain and lose value together, so the exposure to bought "
+            "options peaks higher than if the shares were independent, while an "
+            "option sold on one share offsets more of one bought on another.",
             "The share's volatility in the model is set so that the option the "
             "model is calibrated on has its market Black volatility: the implied "
             "volatility of the day's smile at its strike and expiry, or the "
@@ -597,13 +604,16 @@ _EQUITY_SECTIONS = [
             "The correlation of the share with the interest rate is a historical "
             "estimate — weekly changes of the five-year Treasury yield against "
             "weekly log returns of the share over three years — given with its 95 % "
-            "confidence interval. The dividend yield is the stored trailing yield, "
+            "confidence interval. The correlation of two shares is estimated the same "
+            "way, on their weekly log returns; with several shares every correlation "
+            "is taken on the weeks all the series have, so that together they are "
+            "those of one sample. The dividend yield is the stored trailing yield, "
             "held constant.",
-            "One share per netting set, next to dollar swaps and European "
-            "swaptions. American, Asian, barrier, digital and lookback options, "
-            "trades in euros and a second share are left out, and the warnings say "
-            "so. As with two currencies: on the CPU, under the pricing measure, "
-            "with the margin modelled by regression.",
+            "The shares stand next to dollar swaps and European swaptions. American, "
+            "Asian, barrier, digital and lookback options, trades in euros and "
+            "options on a share whose market is not stored are left out, and the "
+            "warnings say so. As with two currencies: on the CPU, under the pricing "
+            "measure, with the margin modelled by regression.",
         ],
     ),
 ]

@@ -1,0 +1,144 @@
+diff --git a/include/quantModeling/models/equity/curve_carry.hpp b/include/quantModeling/models/equity/curve_carry.hpp
+index a94c00a..ebd04b9 100644
+--- a/include/quantModeling/models/equity/curve_carry.hpp
++++ b/include/quantModeling/models/equity/curve_carry.hpp
+@@ -4,6 +4,7 @@
+ #include "quantModeling/core/timegrid.hpp"
+ #include "quantModeling/core/types.hpp"
+ #include "quantModeling/market/forward_curve.hpp"
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/models/simulation_model.hpp"
+ 
+ #include <algorithm>
+@@ -111,7 +112,7 @@ namespace quantModeling
+             set_steps(steps);
+         }
+ 
+-        Real step_rate(std::size_t k) const { return step_rate_[k]; }
++        Real step_rate(std::size_t k) const { return step_rate_[planted() == 7 ? 0 : k]; }
+         const std::vector<Real> &step_rates() const { return step_rate_; }
+ 
+         /// The events' numeraires, discounts and forward growths.
+diff --git a/include/quantModeling/models/equity/path_steps.hpp b/include/quantModeling/models/equity/path_steps.hpp
+index 138dc42..3306c54 100644
+--- a/include/quantModeling/models/equity/path_steps.hpp
++++ b/include/quantModeling/models/equity/path_steps.hpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <vector>
+ 
+ #include "quantModeling/core/platform.hpp"
+@@ -24,6 +25,20 @@
+  * changed no price (the existing tests pin them).
+  */
+ 
++namespace quantModeling
++{
++    /// The planted mistake in force (validation/autocall_slv/planted.py).
++    inline int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace quantModeling
++
+ namespace quantModeling::mc
+ {
+ 
+@@ -375,7 +390,7 @@ namespace quantModeling::mc
+         const T wK = g.strike_weight(S_t, i0, i1, hint ? &hint->k : nullptr);
+         const double tc = std::clamp(t, g.T_grid[0], g.T_grid[g.nT - 1]);
+         const int j = hint ? lower_index_from(g.T_grid, g.nT, tc, hint->t) : lower_index(g.T_grid, g.nT, tc);
+-        const int jcol = (j > 0) ? j - 1 : 0;
++        const int jcol = planted() == 1 ? 0 : (j > 0) ? j - 1 : 0;
+         const T lev = (1.0 - wK) * g.at(i0, jcol) + wK * g.at(i1, jcol);
+         return max(lev, 1e-4);
+     }
+@@ -598,10 +613,10 @@ namespace quantModeling::mc
+         const double ekt = exp(-k * dt);
+         const double one_m = 1.0 - ekt;
+         const double m = th + (v - th) * ekt;
+-        const double s2 = v * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
++        const double s2 = v * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (planted() == 5 ? k : 2.0 * k);
+         const double psi = s2 / (m * m);
+ 
+-        const double Lr = L * rho;
++        const double Lr = planted() == 4 ? rho : L * rho;
+         const double K0 = -Lr * k * th * dt / xi;
+         const double c = 0.5 * dt * (k * Lr / xi - 0.5 * L * L);
+         const double K1 = c - Lr / xi;
+@@ -634,7 +649,7 @@ namespace quantModeling::mc
+             v_next = (1.0 - tail <= p) ? 0.0 : log((1.0 - p) / tail) / beta;
+             corrected = A < beta;
+             if (corrected) // E[e^{A V'}] = p + beta (1 - p) / (beta - A): the atom at 0 counts
+-                log_mgf = log(p + beta * (1.0 - p) / (beta - A));
++                log_mgf = planted() == 3 ? log(beta / (beta - A)) : log(p + beta * (1.0 - p) / (beta - A));
+         }
+         const double K0s = corrected ? -log_mgf - (K1 + 0.5 * K3) * v : K0;
+         const double var = K3 * v + K4 * v_next;
+@@ -672,7 +687,7 @@ namespace quantModeling::mc
+         const T m = theta + (vq - theta) * ekt;
+         const T vbar = max(0.5 * (vq + m), 1e-14);
+         const T w = (0.5 * vq * dt + kappa * (theta - vq) * (dt * dt / 6.0)) * (1.0 / vbar);
+-        const T e = 2.0 * slope * S * rho * xi * w;
++        const T e = (planted() == 2 ? -2.0 : 2.0) * slope * S * rho * xi * w;
+         return L * sqrt(max(1.0 + e, 1e-4));
+     }
+ 
+diff --git a/include/quantModeling/models/equity/slv_sim_model.hpp b/include/quantModeling/models/equity/slv_sim_model.hpp
+index 6a0ae2a..093797e 100644
+--- a/include/quantModeling/models/equity/slv_sim_model.hpp
++++ b/include/quantModeling/models/equity/slv_sim_model.hpp
+@@ -184,9 +184,11 @@ namespace quantModeling
+                         {
+                             double mean, sd;
+                             const double L = mc::slv_step_leverage(leverage_grid(), heston(), S, v, t, dt);
++                            const double v_start = v;
+                             mc::qe_variance_step(heston(), L, rk, q_, v, dt, z_spot, mean, sd);
+                             double z = z_indep;
+-                            survival = mc::condition_on_survival(ko, log(S), mean, sd, z, mc::knock_out_log_refs<T>(ko, path));
++                            const double sd_ko = planted() == 6 ? L * std::sqrt(std::max(static_cast<double>(v_start), 0.0) * dt) : sd;
++                            survival = mc::condition_on_survival(ko, log(S), mean, sd_ko, z, mc::knock_out_log_refs<T>(ko, path));
+                             S = S * exp(mean + sd * z);
+                             stepped = true;
+                         }
+diff --git a/src/engines/pde/pde_solver_2d.cpp b/src/engines/pde/pde_solver_2d.cpp
+index ef78c7a..beb1f12 100644
+--- a/src/engines/pde/pde_solver_2d.cpp
++++ b/src/engines/pde/pde_solver_2d.cpp
+@@ -1790,7 +1790,7 @@ namespace quantModeling::pde
+                     {
+                         const Real pk = std::max(pp[i + nx * j], Real(0.0));
+                         m[i] += pk;
+-                        mv[i] += pk * vg.x[j];
++                        mv[i] += pk * (planted() == 8 ? std::sqrt(vg.x[j]) : vg.x[j]);
+                     }
+                 for (std::size_t i = 0; i < nx; ++i)
+                 {
+@@ -1798,14 +1798,15 @@ namespace quantModeling::pde
+                     vbar += mv[i];
+                     mmax = std::max(mmax, m[i]);
+                 }
+-                vbar = total > 0.0 ? vbar / total : model.heston.v0;
++                vbar = total > 0.0 ? vbar / total : model.heston.v0; // of sqrt(v) under mistake 8
+                 const Real eps = eps_share * mmax;
+                 Real step_clamped = 0.0;
+                 for (std::size_t i = 0; i < nx; ++i)
+                 {
+-                    const Real ev = std::max((mv[i] + eps * vbar) / (m[i] + eps), Real(1e-10));
+-                    const Real sig = local_vol->value(S[i], tm);
+-                    Real L = sig / std::sqrt(ev);
++                    const Real mean_v = (mv[i] + eps * vbar) / (m[i] + eps);
++                    const Real ev = std::max(planted() == 8 ? mean_v * mean_v : mean_v, Real(1e-10));
++                    const Real sig = local_vol->value(planted() == 9 ? S[i] * model.curve.spot() / F : S[i], tm);
++                    Real L = planted() == 10 ? sig / std::sqrt(vbar) : sig / std::sqrt(ev);
+                     if (L < st.leverage_floor || L > st.leverage_cap)
+                     {
+                         L = std::clamp(L, st.leverage_floor, st.leverage_cap);

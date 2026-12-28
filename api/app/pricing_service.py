@@ -133,14 +133,16 @@ def _hhw_adjoint_paths(req, steps: int) -> int:
 
 
 def _risk_run_steps(req, model: str, price_steps: int) -> Dict:
-    """How a Heston risk run steps, against its price run (issue #888); empty
-    for SLV, whose two runs share the step its leverage was calibrated on. A
-    request that sets steps_per_year keeps it on every run: the response then
-    warns when the two runs part (_schemes_part_warning), or, when the greeks
-    come from a run with no price beside it, of the step (_coarse_step_note)."""
-    if model != "heston":
-        return {}
-    if req.steps_per_year is not None:
+    """How a Heston or SLV risk run steps, against its price run (issue #888).
+    Under both, the bumped prices behind the variance risks below Feller step
+    the variance by QE. Under Heston, Euler's bias on those risks is larger than
+    their noise; under SLV it is smaller than one run's error, and QE is taken
+    for its lower noise (issue #908). SLV's runs all share the step its leverage was
+    calibrated on. A Heston request that sets steps_per_year keeps it on every
+    run: the response then warns when the two runs part
+    (_schemes_part_warning), or, when the greeks come from a run with no price
+    beside it, of the step (_coarse_step_note)."""
+    if model == "slv" or req.steps_per_year is not None:
         return {"variance_bump_scheme": "qe"}
     return {
         "steps_per_year": HESTON_ADJOINT_STEPS_PER_YEAR,
@@ -2786,6 +2788,7 @@ def price_script(
                 second,
                 greeks_only,
                 _risk_run_steps(req, model, price_steps),
+                warn_of_the_step=model == "heston",
             )
             if model == "heston" and greeks_only and req.greeks_method == "aad":
                 market_warnings += _coarse_step_note(req.steps_per_year)
@@ -2996,6 +2999,7 @@ def _qe_price_euler_risks(
     second_order: bool,
     greeks_only: bool = False,
     risk_steps: Optional[Dict] = None,
+    warn_of_the_step: bool = True,
 ) -> Dict:
     """Heston and SLV (#317): the price run steps the variance by Andersen's
     QE, nearly unbiased at the page's steps where full-truncation Euler is
@@ -3011,8 +3015,9 @@ def _qe_price_euler_risks(
     time under SLV, is fitted once. `greeks_only` has no price run and fits
     that same rule, under QE.
 
-    `risk_steps` (_risk_run_steps, Heston): the adjoint run's own steps, and
-    how the bumped prices behind its variance risks step."""
+    `risk_steps` (_risk_run_steps): the adjoint run's own steps (Heston), and
+    how the bumped prices behind its variance risks step. `warn_of_the_step`:
+    say when the two runs' prices part (_schemes_part_warning, Heston)."""
     risk_steps = risk_steps or {}
     if greeks_method != "aad":
         return run(greeks_method, second_order, "qe")
@@ -3042,7 +3047,7 @@ def _qe_price_euler_risks(
     merged["warnings"] = list(priced.get("warnings", [])) + [
         w for w in risks.get("warnings", []) if w not in priced.get("warnings", [])
     ]
-    if risk_steps:
+    if risk_steps and warn_of_the_step:
         merged["warnings"] += _schemes_part_warning(
             priced, risks, finest="steps_per_year" in risk_steps
         )

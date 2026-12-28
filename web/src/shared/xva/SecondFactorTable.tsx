@@ -4,7 +4,7 @@ import { signed } from "./format";
 
 /**
  * The sensitivities to the second factor of a netting set — an exchange rate
- * or a share: its price, its market volatility, a share's dividend yield, the
+ * or shares: its price, its market volatility, a share's dividend yield, the
  * correlations (a second currency's own quotes have their bars).
  * They are not all rates, so each row says the move it is for: 1 % of a
  * price, a volatility point, 0.01 of a correlation, a basis point.
@@ -20,7 +20,7 @@ export function SecondFactorTable({
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="text-xs font-semibold tracking-wide text-ink-secondary uppercase">
-				Exchange rate or share
+				Exchange rate or shares
 			</h4>
 			<div className="overflow-x-auto">
 				<table className="w-full text-sm">

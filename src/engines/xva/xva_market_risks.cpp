@@ -393,13 +393,16 @@ namespace quantModeling
     }
 
     void fold_spot_volatility_calibration(XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
-                                          Time expiry, Real market_volatility)
+                                          Time expiry, Real market_volatility, std::size_t asset)
     {
         const std::size_t P = risks.factors.size();
         const auto at = [&](XvaRiskFactor factor)
         {
+            // The rate's own inputs belong to every asset.
+            const bool of_the_rate = factor == XvaRiskFactor::MeanReversion || factor == XvaRiskFactor::Sigma;
             for (std::size_t j = 0; j < P; ++j)
-                if (risks.factors[j] == factor)
+                if (risks.factors[j] == factor &&
+                    (of_the_rate || (j < risks.assets.size() ? risks.assets[j][0] : 0) == asset))
                     return j;
             throw InvalidInput("xVA market risks: these are not the risks of a two-factor run");
         };

@@ -1,6 +1,7 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 
 #include "adjoint_support.hpp"
+#include "two_factor_streams.hpp"
 
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/utils/gauss_legendre.hpp"
@@ -19,7 +20,7 @@
 
 // blueprint/wp/23-xva.md §14.17: the adjoint of the two-currency exposure
 // engine — two Hull-White rates and a lognormal exchange rate, or one rate
-// and an asset. The structure is that of the one-rate adjoint
+// and one or several assets. The structure is that of the one-rate adjoint
 // (xva_risks.cpp, lot X8): one generic code, instantiated on the
 // differentiable number for the risks and on double for the values they are
 // checked against; the set-up recorded once before the mark, the paths after
@@ -43,9 +44,6 @@ namespace quantModeling
         using namespace xva_adjoint;
 
         constexpr Real kTimeEps = 1e-10;
-        /// The streams of the engine's draws (cross_currency_exposure_engine.cpp).
-        constexpr std::uint64_t kForeignStream = 0x9E3779B97F4A7C15ULL;
-        constexpr std::uint64_t kFxStream = 0xC2B2AE3D27D4EB4FULL;
 
         inline double cdf_of(double x)
         {
@@ -56,14 +54,27 @@ namespace quantModeling
             return Number(aad::normal_cdf(x));
         }
 
+        /// The second currency, or one asset: its curve (or yield) and rate
+        /// model, its spot, and its correlations with the domestic rate.
+        template <class T>
+        struct AssetParams
+        {
+            std::vector<T> zero_f;
+            T a_f, sigma_f;
+            T spot, sigma_s;
+            T rho_df, rho_ds, rho_fs;
+        };
+
         /// The inputs the adjustments are differentiated to.
         template <class T>
         struct Params
         {
-            std::vector<T> zero_d, zero_f;
-            T a_d, sigma_d, a_f, sigma_f;
-            T spot, sigma_s;
-            T rho_df, rho_ds, rho_fs;
+            std::vector<T> zero_d;
+            T a_d, sigma_d;
+            std::vector<AssetParams<T>> assets;
+            /// Of the assets with one another, the pairs j < k in the order
+            /// of pair_index().
+            std::vector<T> rho_assets;
             std::vector<T> hazard_c, hazard_i;
             T lgd_c, lgd_i, spread_b, spread_l;
 
@@ -73,10 +84,20 @@ namespace quantModeling
                 std::vector<const T *> out;
                 for (const T &z : zero_d)
                     out.push_back(&z);
-                for (const T &z : zero_f)
+                const AssetParams<T> &first = assets.front();
+                for (const T &z : first.zero_f)
                     out.push_back(&z);
-                for (const T *x : {&a_d, &sigma_d, &a_f, &sigma_f, &spot, &sigma_s, &rho_df, &rho_ds, &rho_fs})
+                for (const T *x : {&a_d, &sigma_d, &first.a_f, &first.sigma_f, &first.spot, &first.sigma_s,
+                                   &first.rho_df, &first.rho_ds, &first.rho_fs})
                     out.push_back(x);
+                // The rate that stands for a yield does not move: it has
+                // no inputs of its own worth a line per asset.
+                for (std::size_t k = 1; k < assets.size(); ++k)
+                    for (const T *x : {&assets[k].zero_f.front(), &assets[k].spot, &assets[k].sigma_s,
+                                       &assets[k].rho_ds})
+                        out.push_back(x);
+                for (const T &rho : rho_assets)
+                    out.push_back(&rho);
                 for (const T &h : hazard_c)
                     out.push_back(&h);
                 for (const T &h : hazard_i)
@@ -86,6 +107,12 @@ namespace quantModeling
                 return out;
             }
         };
+
+        /// Where the correlation of assets j < k is in Params::rho_assets.
+        std::size_t pair_index(std::size_t j, std::size_t k)
+        {
+            return k * (k - 1) / 2 + j;
+        }
 
         /// A curve given by the zero rates of its pillars.
         struct CurveShape
@@ -98,7 +125,8 @@ namespace quantModeling
         struct Fixed
         {
             std::vector<Time> times;
-            CurveShape domestic, foreign;
+            CurveShape domestic;
+            std::vector<CurveShape> foreign; ///< one per asset
             std::vector<Time> hazard_times_c, hazard_times_i;
             std::uint64_t seed = 0;
 
@@ -123,6 +151,7 @@ namespace quantModeling
                 /// Units × quantity: negative for a sold option.
                 Real notional;
                 std::size_t expiry_index;
+                std::size_t asset;
             };
             std::vector<Option> options;
 
@@ -171,14 +200,14 @@ namespace quantModeling
             std::map<Time, T> cache_;
         };
 
-        /// CrossCurrencyHullWhiteModel, in T: the same formulas, so that the
-        /// run on doubles is the engine's own simulation.
+        /// CrossCurrencyHullWhiteModel of one asset, in T: the same formulas,
+        /// so that the run on doubles is the engine's own simulation.
         template <class T>
         class Model
         {
           public:
-            Model(const Fixed &fixed, const Params<T> &params)
-                : p_(params), domestic(fixed.domestic, params.zero_d), foreign(fixed.foreign, params.zero_f)
+            Model(const Fixed &fixed, const Params<T> &params, std::size_t asset)
+                : p_(params), q_(params.assets[asset]), domestic(fixed.domestic, params.zero_d), foreign(fixed.foreign[asset], q_.zero_f)
             {
             }
 
@@ -191,18 +220,18 @@ namespace quantModeling
                 return T(sigma * sigma * (-expm1_of(T(-2.0 * a * t))) / (2.0 * a));
             }
             T G_d(Time t, Time maturity) const { return G(p_.a_d, t, maturity); }
-            T G_f(Time t, Time maturity) const { return G(p_.a_f, t, maturity); }
+            T G_f(Time t, Time maturity) const { return G(q_.a_f, t, maturity); }
             T y_d(Time t) const { return y(p_.a_d, p_.sigma_d, t); }
-            T y_f(Time t) const { return y(p_.a_f, p_.sigma_f, t); }
+            T y_f(Time t) const { return y(q_.a_f, q_.sigma_f, t); }
 
             /// σ_F(u)² of the forward to T: the squared norm of its volatility.
             T forward_variance_rate(Time u, Time T_) const
             {
-                const T &s = p_.sigma_s;
+                const T &s = q_.sigma_s;
                 const T d = p_.sigma_d * G_d(u, T_);
-                const T f = p_.sigma_f * G_f(u, T_);
-                return T(s * s + d * d + f * f + 2.0 * p_.rho_ds * s * d - 2.0 * p_.rho_fs * s * f -
-                         2.0 * p_.rho_df * d * f);
+                const T f = q_.sigma_f * G_f(u, T_);
+                return T(s * s + d * d + f * f + 2.0 * q_.rho_ds * s * d - 2.0 * q_.rho_fs * s * f -
+                         2.0 * q_.rho_df * d * f);
             }
 
             /// ∫_t^T σ_F(u; T)² du, in pieces of at most a year.
@@ -233,8 +262,8 @@ namespace quantModeling
             {
                 using std::exp;
                 using std::sqrt;
-                const T &ad = p_.a_d, &af = p_.a_f, &sd = p_.sigma_d, &sf = p_.sigma_f, &ss = p_.sigma_s;
-                const T &rdf = p_.rho_df, &rds = p_.rho_ds, &rfs = p_.rho_fs;
+                const T &ad = p_.a_d, &af = q_.a_f, &sd = p_.sigma_d, &sf = q_.sigma_f, &ss = q_.sigma_s;
+                const T &rdf = q_.rho_df, &rds = q_.rho_ds, &rfs = q_.rho_fs;
                 const HullWhiteTransition<T> dom = hull_white_transition(ad, sd, s, t, horizon);
                 const Time d = t - s;
 
@@ -284,6 +313,7 @@ namespace quantModeling
 
           private:
             const Params<T> &p_;
+            const AssetParams<T> &q_;
 
           public:
             Curve<T> domestic, foreign;
@@ -335,14 +365,66 @@ namespace quantModeling
             T amount, G;
         };
 
+        /// What moves the spots of several assets together over one step
+        /// (MultiAssetHullWhiteModel::transition), in T: A x A, lower
+        /// triangular, row by row.
+        template <class T>
+        std::vector<T> residual_factor(const Params<T> &p, const Model<T> &m,
+                                       const std::vector<typename Model<T>::Transition> &own, Time s, Time t,
+                                       Time horizon)
+        {
+            using std::sqrt;
+            const std::size_t A = own.size();
+            std::vector<T> L(A * A, T(0.0));
+            L[0] = own[0].cholesky[5];
+            if (A == 1)
+                return L;
+            // The bond of the numeraire in the covariance of two forwards:
+            // the same for every pair, so recorded once.
+            const auto volatility = [&](Time u)
+            { return T(p.sigma_d * m.G_d(u, horizon)); };
+            const T bond = gauss_legendre(s, t, volatility);
+            const T bond_squared = gauss_legendre(s, t,
+                                                  [&](Time u)
+                                                  {
+                                                      const T d = volatility(u);
+                                                      return T(d * d);
+                                                  });
+            for (std::size_t k = 1; k < A; ++k)
+            {
+                const AssetParams<T> &b = p.assets[k];
+                T variance = own[k].cholesky[5] * own[k].cholesky[5];
+                for (std::size_t j = 0; j < k; ++j)
+                {
+                    const AssetParams<T> &a = p.assets[j];
+                    T c = p.rho_assets[pair_index(j, k)] * a.sigma_s * b.sigma_s * (t - s) +
+                          (a.rho_ds * a.sigma_s + b.rho_ds * b.sigma_s) * bond + bond_squared -
+                          own[j].cholesky[3] * own[k].cholesky[3];
+                    for (std::size_t i = 0; i < j; ++i)
+                        c = c - L[j * A + i] * L[k * A + i];
+                    L[k * A + j] = c / L[j * A + j];
+                    variance = variance - L[k * A + j] * L[k * A + j];
+                }
+                L[k * A + k] = sqrt(variance);
+                if (!(value_of(L[k * A + k]) > 0.0))
+                    throw InvalidInput("two-currency xVA risks: the covariance of a step is not positive "
+                                       "definite");
+            }
+            return L;
+        }
+
         /// Everything the paths read, as functions of the inputs: recorded
         /// before the mark in a differentiable run.
         template <class T>
         struct Setup
         {
             /// Per date.
+            std::vector<T> weight_scale, G_d;
+            /// Per date i and asset k, at i A + k.
             std::vector<typename Model<T>::Transition> steps;
-            std::vector<T> weight_scale, spot_scale, G_d, G_f;
+            std::vector<T> spot_scale, G_f;
+            /// Per date, A x A (residual_factor).
+            std::vector<T> residual;
             /// The flows after each date, as bonds seen from it:
             /// bonds_d[offset_d[i] + j] is flow first_d[i] + j.
             std::vector<Bond<T>> bonds_d, bonds_f;
@@ -372,8 +454,14 @@ namespace quantModeling
         {
             using std::exp;
             using std::sqrt;
-            Model<T> m(f, p);
-            const std::size_t n = f.times.size();
+            const std::size_t n = f.times.size(), A = p.assets.size();
+            // Not copied: a curve keeps references to its inputs.
+            std::vector<std::unique_ptr<Model<T>>> models;
+            for (std::size_t k = 0; k < A; ++k)
+                models.push_back(std::make_unique<Model<T>>(f, p, k));
+            // The rates' trades are on the domestic rate and, with a second
+            // currency, on its own: the first model has both.
+            Model<T> &m = *models.front();
             const Time horizon = f.times.back();
 
             // A bond P(t, T) given the state: P(0, T) / P(0, t) e^{-½ G² y(t)} e^{-G x}.
@@ -387,17 +475,33 @@ namespace quantModeling
             for (std::size_t i = 0; i < n; ++i)
             {
                 const Time t = f.times[i];
-                s.steps.push_back(m.transition(previous, t, horizon));
-                const T y_d = m.y_d(t), y_f = m.y_f(t);
-                const T G_d = m.G_d(t, horizon), G_f = m.G_f(t, horizon);
-                const T convexity_d = 0.5 * G_d * G_d * y_d, convexity_f = 0.5 * G_f * G_f * y_f;
-                const T log_d = m.domestic.log_discount(t), log_f = m.foreign.log_discount(t);
+                std::vector<typename Model<T>::Transition> own;
+                for (const auto &model : models)
+                    own.push_back(model->transition(previous, t, horizon));
+                for (const T &x : residual_factor(p, m, own, previous, t, horizon))
+                    s.residual.push_back(x);
+                s.steps.insert(s.steps.end(), own.begin(), own.end());
+                const T y_d = m.y_d(t);
+                std::vector<T> y_f, G_f, convexity_f, log_f; // one per asset
+                for (const auto &model : models)
+                    y_f.push_back(model->y_f(t));
+                const T G_d = m.G_d(t, horizon);
+                for (const auto &model : models)
+                    G_f.push_back(model->G_f(t, horizon));
+                const T convexity_d = 0.5 * G_d * G_d * y_d;
+                for (std::size_t k = 0; k < A; ++k)
+                    convexity_f.push_back(T(0.5 * G_f[k] * G_f[k] * y_f[k]));
+                const T log_d = m.domestic.log_discount(t);
+                for (const auto &model : models)
+                    log_f.push_back(model->foreign.log_discount(t));
                 // The discount weight P_d(0, T*) / P_d(t, T*), up to P_d(0, T*),
                 // and the spot F(0, T*) e^z P_d(t, T*) / P_f(t, T*).
                 s.weight_scale.push_back(T(exp(log_d + convexity_d)));
-                s.spot_scale.push_back(T(p.spot * exp(log_f - log_d + convexity_f - convexity_d)));
+                for (std::size_t k = 0; k < A; ++k)
+                    s.spot_scale.push_back(
+                        T(p.assets[k].spot * exp(log_f[k] - log_d + convexity_f[k] - convexity_d)));
                 s.G_d.push_back(G_d);
-                s.G_f.push_back(G_f);
+                s.G_f.insert(s.G_f.end(), G_f.begin(), G_f.end());
 
                 s.offset_d.push_back(s.bonds_d.size());
                 for (std::size_t j = f.first_d[i]; j < f.flows_d.size(); ++j)
@@ -405,25 +509,26 @@ namespace quantModeling
                                              f.flows_d[j].amount));
                 s.offset_f.push_back(s.bonds_f.size());
                 for (std::size_t j = f.first_f[i]; j < f.flows_f.size(); ++j)
-                    s.bonds_f.push_back(bond(m.foreign, m.G_f(t, f.flows_f[j].time), y_f, t, f.flows_f[j].time,
+                    s.bonds_f.push_back(bond(m.foreign, m.G_f(t, f.flows_f[j].time), y_f.front(), t, f.flows_f[j].time,
                                              f.flows_f[j].amount));
                 previous = t;
             }
 
             for (const Fixed::Option &o : f.options)
             {
+                Model<T> &own = *models[o.asset];
                 s.option_offset.push_back(s.option_dates.size());
                 for (std::size_t i = 0; i < o.expiry_index; ++i)
                 {
                     const Time t = f.times[i];
                     s.option_dates.push_back(
                         {bond(m.domestic, m.G_d(t, o.expiry), m.y_d(t), t, o.expiry, 1.0),
-                         bond(m.foreign, m.G_f(t, o.expiry), m.y_f(t), t, o.expiry, 1.0),
-                         T(sqrt(m.forward_variance(t, o.expiry)))});
+                         bond(own.foreign, own.G_f(t, o.expiry), own.y_f(t), t, o.expiry, 1.0),
+                         T(sqrt(own.forward_variance(t, o.expiry)))});
                 }
             }
 
-            RateSide<T> side_d{p.a_d, p.sigma_d, m.domestic}, side_f{p.a_f, p.sigma_f, m.foreign};
+            RateSide<T> side_d{p.a_d, p.sigma_d, m.domestic}, side_f{p.assets.front().a_f, p.assets.front().sigma_f, m.foreign};
             build_program(f.program_d, side_d, s.program_d);
             build_program(f.program_f, side_f, s.program_f);
 
@@ -441,14 +546,15 @@ namespace quantModeling
                     foreign += flow.amount * exp(m.foreign.log_discount(flow.time));
                 for (const Fixed::Option &o : f.options)
                 {
+                    Model<T> &own = *models[o.asset];
                     const T bond_d = exp(m.domestic.log_discount(o.expiry));
-                    const T forward = p.spot * exp(m.foreign.log_discount(o.expiry)) / bond_d;
+                    const T forward = p.assets[o.asset].spot * exp(own.foreign.log_discount(o.expiry)) / bond_d;
                     value += o.notional * bond_d *
-                             black(forward, o.strike, T(sqrt(m.forward_variance(0.0, o.expiry))), o.call);
+                             black(forward, o.strike, T(sqrt(own.forward_variance(0.0, o.expiry))), o.call);
                 }
                 value += program_value_today(f.program_d, s.program_d, side_d);
                 foreign += program_value_today(f.program_f, s.program_f, side_f);
-                value += p.spot * foreign;
+                value += p.assets.front().spot * foreign;
                 s.held_today =
                     balance_after_call(T(0.0), variation_margin_required(value, f.plan.terms), f.plan.terms);
             }
@@ -457,9 +563,22 @@ namespace quantModeling
         template <class T>
         struct Workspace
         {
+            /// x_f and spot: the dates of asset 0, then those of asset 1, …
             std::vector<T> x_d, x_f, spot, value, flow, held;
-            explicit Workspace(std::size_t n)
-                : x_d(n), x_f(n), spot(n), value(n), flow(n), held(n) {}
+            /// Per asset, along the path.
+            std::vector<T> x, z;
+            std::vector<Real> normal;
+            std::vector<PhiloxGaussianSource> draw_f, draw_s;
+
+            Workspace(const Fixed &f, std::size_t A)
+                : x_d(f.times.size()), x_f(f.times.size() * A), spot(f.times.size() * A), value(f.times.size()), flow(f.times.size()), held(f.times.size()), x(A), z(A), normal(A)
+            {
+                for (std::size_t k = 0; k < A; ++k)
+                {
+                    draw_f.emplace_back(f.seed ^ xva_streams::of_asset(xva_streams::kForeignStream, k));
+                    draw_s.emplace_back(f.seed ^ xva_streams::of_asset(xva_streams::kFxStream, k));
+                }
+            }
         };
 
         /**
@@ -531,25 +650,39 @@ namespace quantModeling
                            std::array<T, kXvaOutputs> &out)
         {
             using std::exp;
-            const std::size_t n = f.times.size();
+            const std::size_t n = f.times.size(), A = ws.x.size();
             const bool flows = f.flows();
 
             // The draws of the pricing engine, stream by stream.
-            PhiloxGaussianSource draw_d(f.seed), draw_f(f.seed ^ kForeignStream), draw_s(f.seed ^ kFxStream);
+            PhiloxGaussianSource draw_d(f.seed);
             draw_d.set_path(path);
-            draw_f.set_path(path);
-            draw_s.set_path(path);
-            T d(0.0), x(0.0), z(0.0);
+            T d(0.0);
+            for (std::size_t k = 0; k < A; ++k)
+            {
+                ws.draw_f[k].set_path(path);
+                ws.draw_s[k].set_path(path);
+                ws.x[k] = T(0.0);
+                ws.z[k] = T(0.0);
+            }
             for (std::size_t i = 0; i < n; ++i)
             {
-                const typename Model<T>::Transition &step = s.steps[i];
-                const Real z0 = draw_d.next(), z1 = draw_f.next(), z2 = draw_s.next();
-                d = step.decay[0] * d + step.drift[0] + step.cholesky[0] * z0;
-                x = step.decay[1] * x + step.drift[1] + step.cholesky[1] * z0 + step.cholesky[2] * z1;
-                z = z + step.drift[2] + step.cholesky[3] * z0 + step.cholesky[4] * z1 + step.cholesky[5] * z2;
+                const typename Model<T>::Transition *step = s.steps.data() + i * A;
+                const Real z0 = draw_d.next();
+                d = step->decay[0] * d + step->drift[0] + step->cholesky[0] * z0;
                 ws.x_d[i] = d;
-                ws.x_f[i] = x;
-                ws.spot[i] = s.spot_scale[i] * exp(z - s.G_d[i] * d + s.G_f[i] * x);
+                for (std::size_t k = 0; k < A; ++k, ++step)
+                {
+                    const Real z1 = ws.draw_f[k].next();
+                    ws.normal[k] = ws.draw_s[k].next();
+                    T &x = ws.x[k], &z = ws.z[k];
+                    x = step->decay[1] * x + step->drift[1] + step->cholesky[1] * z0 + step->cholesky[2] * z1;
+                    const T *mix = s.residual.data() + (i * A + k) * A;
+                    z = z + step->drift[2] + step->cholesky[3] * z0 + step->cholesky[4] * z1 + mix[0] * ws.normal[0];
+                    for (std::size_t j = 1; j <= k; ++j)
+                        z = z + mix[j] * ws.normal[j];
+                    ws.x_f[k * n + i] = x;
+                    ws.spot[k * n + i] = s.spot_scale[i * A + k] * exp(z - s.G_d[i] * d + s.G_f[i * A + k] * x);
+                }
             }
 
             // The known flows: Σ c_d P_d(t, T) + S(t) Σ c_f P_f(t, T).
@@ -574,11 +707,12 @@ namespace quantModeling
             {
                 const Fixed::Option &o = f.options[k];
                 const typename Setup<T>::OptionDate *dates = s.option_dates.data() + s.option_offset[k];
+                const T *x_f = ws.x_f.data() + o.asset * n, *spot = ws.spot.data() + o.asset * n;
                 for (std::size_t i = 0; i < o.expiry_index; ++i)
                 {
                     const T domestic = dates[i].domestic.amount * exp(-dates[i].domestic.G * ws.x_d[i]);
-                    const T foreign = dates[i].foreign.amount * exp(-dates[i].foreign.G * ws.x_f[i]);
-                    const T forward = ws.spot[i] * foreign / domestic;
+                    const T foreign = dates[i].foreign.amount * exp(-dates[i].foreign.G * x_f[i]);
+                    const T forward = spot[i] * foreign / domestic;
                     ws.value[i] = ws.value[i] + o.notional * domestic * black(forward, o.strike, dates[i].deviation, o.call);
                 }
             }
@@ -587,7 +721,7 @@ namespace quantModeling
                 for (const Fixed::Option &o : f.options)
                 {
                     // Settled in cash at the expiry.
-                    const T &spot = ws.spot[o.expiry_index];
+                    const T &spot = ws.spot[o.asset * n + o.expiry_index];
                     const T payoff = o.call ? T(spot - o.strike) : T(o.strike - spot);
                     if (value_of(payoff) > 0.0)
                         ws.flow[o.expiry_index] += o.notional * payoff;
@@ -656,6 +790,7 @@ namespace quantModeling
         std::vector<XvaRiskFactor> factors;
         std::vector<Time> tenors;
         std::vector<std::string> labels;
+        std::vector<std::array<std::size_t, 2>> assets;
     };
 
     void CrossCurrencyExposureEngine::prepare_risk_run(ExposureSimulationSettings &settings,
@@ -709,7 +844,8 @@ namespace quantModeling
             for (std::size_t j = options; j < terms.options.size(); ++j)
             {
                 const auto &o = terms.options[j];
-                f.options.push_back({o.strike, o.expiry, o.call, q * o.notional, grid_index(f.times, o.expiry)});
+                f.options.push_back({o.strike, o.expiry, o.call, q * o.notional, grid_index(f.times, o.expiry),
+                                     trades_[k].asset});
             }
             for (std::size_t j = rate_d; j < terms.domestic_program.trades.size(); ++j)
                 terms.domestic_program.trades[j].quantity = q;
@@ -745,11 +881,13 @@ namespace quantModeling
 
         // The inputs, in the order they are reported in.
         Params<Real> &p = run.params;
-        const auto add = [&run](XvaRiskFactor factor, Time tenor, std::string label)
+        std::array<std::size_t, 2> owner{0, 0};
+        const auto add = [&run, &owner](XvaRiskFactor factor, Time tenor, std::string label)
         {
             run.factors.push_back(factor);
             run.tenors.push_back(tenor);
             run.labels.push_back(std::move(label));
+            run.assets.push_back(owner);
         };
         const auto zero_rates = [&add](const DiscountCurve &curve, CurveShape &shape, std::vector<Real> &zero,
                                        XvaRiskFactor factor, const std::string &who)
@@ -768,18 +906,27 @@ namespace quantModeling
                 add(factor, shape.pillar_times[k], who + " zero rate " + years(shape.pillar_times[k]));
             }
         };
-        const HullWhiteCurveModel &domestic = model_.domestic(), &foreign = model_.foreign();
+        const HullWhiteCurveModel &domestic = model_.domestic();
         zero_rates(domestic.discount(), f.domestic, p.zero_d, XvaRiskFactor::ZeroRate, "domestic");
-        zero_rates(foreign.discount(), f.foreign, p.zero_f, XvaRiskFactor::ForeignZeroRate, "foreign");
         p.a_d = domestic.mean_reversion();
         p.sigma_d = domestic.sigma();
-        p.a_f = foreign.mean_reversion();
-        p.sigma_f = foreign.sigma();
-        p.spot = model_.spot();
-        p.sigma_s = model_.fx_volatility();
-        p.rho_df = model_.correlations().domestic_foreign;
-        p.rho_ds = model_.correlations().domestic_fx;
-        p.rho_fs = model_.correlations().foreign_fx;
+        f.foreign.resize(assets());
+        p.assets.resize(assets());
+        const auto asset_inputs = [&](std::size_t k)
+        {
+            const CrossCurrencyHullWhiteModel &model = asset(k);
+            AssetParams<Real> &q = p.assets[k];
+            zero_rates(model.foreign().discount(), f.foreign[k], q.zero_f, XvaRiskFactor::ForeignZeroRate, "foreign");
+            q.a_f = model.foreign().mean_reversion();
+            q.sigma_f = model.foreign().sigma();
+            q.spot = model.spot();
+            q.sigma_s = model.fx_volatility();
+            q.rho_df = model.correlations().domestic_foreign;
+            q.rho_ds = model.correlations().domestic_fx;
+            q.rho_fs = model.correlations().foreign_fx;
+        };
+        // In the order of Params::all().
+        asset_inputs(0);
         add(XvaRiskFactor::MeanReversion, 0.0, "domestic Hull-White mean reversion");
         add(XvaRiskFactor::Sigma, 0.0, "domestic Hull-White volatility");
         add(XvaRiskFactor::ForeignMeanReversion, 0.0, "foreign Hull-White mean reversion");
@@ -789,6 +936,22 @@ namespace quantModeling
         add(XvaRiskFactor::CorrelationDomesticForeign, 0.0, "correlation of the two rates");
         add(XvaRiskFactor::CorrelationDomesticSpot, 0.0, "correlation of the domestic rate and the spot");
         add(XvaRiskFactor::CorrelationForeignSpot, 0.0, "correlation of the foreign rate and the spot");
+        for (std::size_t k = 1; k < assets(); ++k)
+        {
+            owner = {k, k};
+            asset_inputs(k);
+            add(XvaRiskFactor::Spot, 0.0, "spot");
+            add(XvaRiskFactor::SpotVolatility, 0.0, "spot volatility");
+            add(XvaRiskFactor::CorrelationDomesticSpot, 0.0, "correlation of the domestic rate and the spot");
+        }
+        for (std::size_t k = 1; k < assets(); ++k)
+            for (std::size_t j = 0; j < k; ++j)
+            {
+                owner = {j, k};
+                p.rho_assets.push_back(assets_->correlation(j, k));
+                add(XvaRiskFactor::CorrelationOfAssets, 0.0, "correlation of two assets");
+            }
+        owner = {0, 0};
         add_credit_and_funding(add, inputs, f, p);
 
         // The ramp of each swaption: a fraction of the standard deviation of
@@ -820,7 +983,7 @@ namespace quantModeling
             Real mu = 0.0, variance = 0.0;
             for (std::size_t i = 0; i < f.times.size(); ++i)
             {
-                const auto &step = setup.steps[i];
+                const auto &step = setup.steps[i * p.assets.size()];
                 const std::size_t side = foreign_side ? 1 : 0;
                 const Real noise = foreign_side ? step.cholesky[1] * step.cholesky[1] +
                                                       step.cholesky[2] * step.cholesky[2]
@@ -861,7 +1024,7 @@ namespace quantModeling
 
         XvaValues result = xva_values_over_batches(
             settings.paths, pool, [&f]
-            { return Workspace<Real>(f.times.size()); },
+            { return Workspace<Real>(f, f.foreign.size()); },
             [&](Workspace<Real> &ws, std::size_t path, std::array<Real, kXvaOutputs> &out)
             { evaluate_path(f, setup, path, ws, out); });
         result.smoothing_widths = f.widths_d;
@@ -884,17 +1047,25 @@ namespace quantModeling
                 const Params<Real> &p = run.params;
                 for (const Real z : p.zero_d)
                     q.zero_d.emplace_back(z);
-                for (const Real z : p.zero_f)
-                    q.zero_f.emplace_back(z);
                 q.a_d = Number(p.a_d);
                 q.sigma_d = Number(p.sigma_d);
-                q.a_f = Number(p.a_f);
-                q.sigma_f = Number(p.sigma_f);
-                q.spot = Number(p.spot);
-                q.sigma_s = Number(p.sigma_s);
-                q.rho_df = Number(p.rho_df);
-                q.rho_ds = Number(p.rho_ds);
-                q.rho_fs = Number(p.rho_fs);
+                q.assets.resize(p.assets.size());
+                for (std::size_t k = 0; k < p.assets.size(); ++k)
+                {
+                    const AssetParams<Real> &from = p.assets[k];
+                    AssetParams<Number> &to = q.assets[k];
+                    for (const Real z : from.zero_f)
+                        to.zero_f.emplace_back(z);
+                    to.a_f = Number(from.a_f);
+                    to.sigma_f = Number(from.sigma_f);
+                    to.spot = Number(from.spot);
+                    to.sigma_s = Number(from.sigma_s);
+                    to.rho_df = Number(from.rho_df);
+                    to.rho_ds = Number(from.rho_ds);
+                    to.rho_fs = Number(from.rho_fs);
+                }
+                for (const Real rho : p.rho_assets)
+                    q.rho_assets.emplace_back(rho);
                 for (const Real h : p.hazard_c)
                     q.hazard_c.emplace_back(h);
                 for (const Real h : p.hazard_i)
@@ -904,7 +1075,7 @@ namespace quantModeling
                 q.spread_b = Number(p.spread_b);
                 q.spread_l = Number(p.spread_l);
                 build(f, q, setup);
-                return std::make_unique<Workspace<Number>>(f.times.size());
+                return std::make_unique<Workspace<Number>>(f, p.assets.size());
             },
             [&f](const Setup<Number> &setup, std::size_t path, Workspace<Number> &ws,
                  std::array<Number, kXvaOutputs> &out)
@@ -914,6 +1085,7 @@ namespace quantModeling
         result.factors = run.factors;
         result.tenors = run.tenors;
         result.labels = run.labels;
+        result.assets = run.assets;
         return result;
     }
 
