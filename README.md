@@ -226,7 +226,7 @@ ctest --test-dir build --output-on-failure
 The API and front end are real too, but market data (prices, option chains,
 FRED curves, traded swaps and swaptions, credit spreads) comes from a separate
 `data-ingest` Postgres this public repo doesn't publish — `docker compose up --build` needs `PGPASSWORD` pointed at
-one to fully come up. The live demo above is the fastest way to see the whole
+one, and `QM_OPTION_FILES_DIR` naming a folder (an empty one will do), to fully come up. The live demo above is the fastest way to see the whole
 stack running end to end; the full command reference (wheel build, sanitizer
 preset, Python tests, OpenAPI regeneration) is in [`CLAUDE.md`](CLAUDE.md).
 

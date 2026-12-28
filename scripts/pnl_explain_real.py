@@ -9,7 +9,8 @@ from it. Only the market changes. It also measures the error of the marks, on
 which the simulated answer rests.
 
 What is read, for one source of `options.chain_history_iv` a year (OptionsDX to
-2023, ThetaData after): the monthly SPX options (AM settlement), their implied
+2023, ThetaData after; the table or its Parquet files, as QM_OPTION_HISTORY says,
+api/app/option_history.py): the monthly SPX options (AM settlement), their implied
 vols at the mid, and the forward and discount data-ingest took from parity. A
 quote is used when it passes data-ingest's recommended filter (flags & 247 = 0).
 
@@ -42,6 +43,8 @@ database's PG* variables:
 
     PGHOST=... nice -n 15 python scripts/pnl_explain_real.py
     PGHOST=... python scripts/pnl_explain_real.py --years 2020 --books 2   # a quick look
+    PGHOST=... QM_OPTION_HISTORY=files QM_OPTION_FILES=~/data-ingest/data/parquet \\
+        nice -n 15 python scripts/pnl_explain_real.py
 """
 
 from __future__ import annotations
@@ -53,7 +56,9 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
+from typing import Iterator
 
 import numpy as np
 import quantmodeling as qm
@@ -123,10 +128,87 @@ def days_to(d: Day, e: date) -> int:
     return (e - d.date).days
 
 
-def read_days(conn, source: str, start: date, end: date) -> tuple[list[date], dict]:
-    """The sessions of [start, end], and the closes stored for them. A strike off
-    the listed grid of 5 points is corrupt (data-ingest#124): sessions computed
-    before data-ingest flagged them may still pass the filter."""
+#: The usable quotes of one close: for each expiry, a row a quote in the order of
+#: the strikes, (strike, implied vol, 1 for a call, mid, half-spread).
+Quotes = dict[date, np.ndarray]
+
+
+def quotes_in_postgres(
+    conn, source: str, days: list[date]
+) -> Iterator[tuple[date, Quotes]]:
+    """Each day and its quotes. A strike off the listed grid of 5 points is corrupt
+    (data-ingest#124): sessions computed before data-ingest flagged them may still
+    pass the filter."""
+    for d in days:
+        quotes: dict[date, list] = {}
+        # One day a query: the table is led by (source, ticker, date).
+        for e, *rest in conn.execute(
+            "SELECT expiry, strike, implied_vol, option_type = 'call', mid, "
+            "(ask - bid) / 2 FROM options.chain_history_iv WHERE source = %s "
+            "AND ticker = %s AND date = %s AND root = %s AND flags & 247 = 0 "
+            "AND mod(strike::numeric, 5) = 0 AND ttm <= %s ORDER BY expiry, strike",
+            (source, TICKER, d, OPTION_ROOT, MAX_TTM),
+        ):
+            quotes.setdefault(e, []).append(rest)
+        yield d, {e: np.array(q, dtype=float) for e, q in quotes.items()}
+
+
+def quotes_in_files(
+    conn, folder: Path, source: str, days: list[date]
+) -> Iterator[tuple[date, Quotes]]:
+    """The same quotes, from data-ingest's Parquet files, a month at a time. A day
+    without a usable quote is left out."""
+    import pyarrow.compute as pc
+    from app import option_files, option_history
+
+    def registry():
+        query = option_files.REGISTRY_SQL.format(table="chain_history_iv")
+        return conn.execute(query, (source, TICKER, days[0], days[-1])).fetchall()
+
+    if not days:
+        return
+    for _, rows in option_history.file_months(
+        folder,
+        "chain_history_iv",
+        source,
+        TICKER,
+        days[0],
+        days[-1],
+        registry,
+        "date expiry option_type strike implied_vol mid bid ask".split(),
+        (pc.field("root") == OPTION_ROOT)
+        & (pc.bit_wise_and(pc.field("flags"), 247) == 0)
+        & (pc.field("ttm") <= MAX_TTM),
+    ):
+        strike = rows["strike"].to_numpy()
+        listed, at = np.unique(strike, return_inverse=True)
+        # As Postgres turns a double into a numeric: 15 significant digits.
+        on_grid = np.array([Decimal(f"{k:.15g}") % 5 == 0 for k in listed], dtype=bool)
+        table = np.column_stack(
+            [
+                strike,
+                rows["implied_vol"].to_numpy(),
+                pc.equal(rows["option_type"], "call").to_numpy().astype(float),
+                rows["mid"].to_numpy(),
+                (rows["ask"].to_numpy() - rows["bid"].to_numpy()) / 2,
+            ]
+        )
+        day, expiry = rows["date"].to_numpy(), rows["expiry"].to_numpy()
+        # Stable: the file is in the order of the strikes for each side.
+        order = np.lexsort((strike, expiry, day))
+        order = order[on_grid[at[order]]]
+        day, expiry, table = day[order], expiry[order], table[order]
+        for d in sorted(set(day.tolist()).intersection(days)):
+            a, b = np.searchsorted(day, [np.datetime64(d), np.datetime64(d) + 1])
+            expiries, starts = np.unique(expiry[a:b], return_index=True)
+            yield d, dict(zip(expiries.tolist(), np.split(table[a:b], starts[1:])))
+
+
+def read_days(
+    conn, source: str, start: date, end: date, files: Path | None = None
+) -> tuple[list[date], dict]:
+    """The sessions of [start, end], and the closes stored for them, their quotes
+    read in the folder `files` or, without one, in the table."""
     sessions = [
         r[0]
         for r in conn.execute(
@@ -153,23 +235,16 @@ def read_days(conn, source: str, start: date, end: date) -> tuple[list[date], di
         (source, TICKER, OPTION_ROOT, MAX_TTM, start, end),
     ):
         terms.setdefault(d, []).append(rest)
+    stored = [d for d in sessions if d in at and d in terms]
     days = {}
-    for d in sessions:
-        if d not in at or d not in terms:
-            continue
-        quotes: dict[date, list] = {}
-        # One day a query: the table is led by (source, ticker, date).
-        for e, *rest in conn.execute(
-            "SELECT expiry, strike, implied_vol, option_type = 'call', mid, "
-            "(ask - bid) / 2 FROM options.chain_history_iv WHERE source = %s "
-            "AND ticker = %s AND date = %s AND root = %s AND flags & 247 = 0 "
-            "AND mod(strike::numeric, 5) = 0 AND ttm <= %s ORDER BY expiry, strike",
-            (source, TICKER, d, OPTION_ROOT, MAX_TTM),
-        ):
-            quotes.setdefault(e, []).append(rest)
+    for d, quotes in (
+        quotes_in_postgres(conn, source, stored)
+        if files is None
+        else quotes_in_files(conn, files, source, stored)
+    ):
         expiries = {}
         for e, ttm, forward, discount in terms[d]:
-            q = np.array(quotes.get(e, []), dtype=float)
+            q = quotes.get(e, ())
             if len(q) >= 5:
                 expiries[e] = Expiry(
                     ttm,
@@ -607,14 +682,15 @@ def source_of(year: int) -> str:
 def run_year(year: int, books: int) -> dict:
     sys.path.insert(0, str(ROOT / "api"))
     import psycopg
-    from app import db
+    from app import db, option_history
 
+    files = option_history.files_root()
     with psycopg.connect(db._dsn()) as conn:
         conn.read_only = True
         conn.execute("SET max_parallel_workers_per_gather = 0")
         # Two weeks of the year before: its last close, and the evening before.
         sessions, days = read_days(
-            conn, source_of(year), date(year - 1, 12, 15), date(year, 12, 31)
+            conn, source_of(year), date(year - 1, 12, 15), date(year, 12, 31), files
         )
     return {"source": source_of(year), **study(sessions, days, year, books)}
 

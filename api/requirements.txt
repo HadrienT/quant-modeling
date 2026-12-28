@@ -117,6 +117,8 @@ psycopg-binary==3.3.5
     # via psycopg
 psycopg-pool==3.3.1
     # via -r api/requirements.in
+pyarrow==27.0.0
+    # via -r api/requirements.in
 pyasn1==0.6.2
     # via
     #   python-jose

@@ -12,6 +12,10 @@ Tables it reads:
   prices.equity_universe      (market, ticker, name, kind, currency, as_of)
   prices.dividend_yields      (date, ticker, trailing_yield)
   macro.fred_series_latest    (series_id, date, value)  — current vintage view
+  options.chain_history       (source, date, ticker, expiry, root, option_type,
+                                strike, bid, ask, …)  through option_history.py, which
+                                can read it from its Parquet files instead, with its
+                                companions chain_history_loads and chain_history_iv_expiries
   options.chain_snapshot      (date, ticker, expiry, option_type, strike,
                                 bid, ask, last_price, volume, open_interest,
                                 implied_volatility)
@@ -57,6 +61,10 @@ try:  # psycopg is optional at import time so the OpenAPI dump / tests still loa
 except Exception:  # pragma: no cover
     psycopg = None  # type: ignore
     ConnectionPool = None  # type: ignore
+
+# pyarrow is installed for the option history's files (option_files.py). pandas
+# would take it for every column of text: they stay Python strings, as before.
+pd.set_option("mode.string_storage", "python")
 
 
 def _dsn() -> str:
@@ -1244,7 +1252,8 @@ def sp500_delistings(
 #                    forwards and discounts data-ingest computes on them in
 #                    options.chain_history_iv_expiries; refdata.final_settlements
 #                    (the AM settlement values). Each (source, date) is its own
-#                    computation: a run reads one source.
+#                    computation: a run reads one source. option_history.py
+#                    chooses between chain_history and its files.
 
 
 def option_history_terms(
@@ -1287,6 +1296,20 @@ def option_history_quotes(
             "ORDER BY h.date, h.expiry, h.option_type, h.strike",
             (source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness),
         )
+        return cur.fetchall()
+
+
+def option_history_registry(
+    table: str, source: str, ticker: str, start: date, end: date
+) -> List[Tuple[date, int, int]]:
+    """(date, rows, loaded_at in microseconds) of the sessions loaded of
+    `chain_history` or `chain_history_iv`: what their files are held against."""
+    from .option_files import REGISTRY_SQL, TABLES
+
+    if table not in TABLES:
+        raise ValueError(f"{table!r}: one of {', '.join(TABLES)}")
+    with _cursor() as cur:
+        cur.execute(REGISTRY_SQL.format(table=table), (source, ticker, start, end))
         return cur.fetchall()
 
 

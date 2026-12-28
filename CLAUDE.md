@@ -44,7 +44,9 @@ Market data comes only from **the Postgres database fed by `~/data-ingest`**. **
 to Yahoo Finance**, live or otherwise: data that is absent or too old there is an explicit
 error, and missing data is fixed in `data-ingest`. Yahoo IVs already stored in that
 database (`QM_OPTION_DATA=legacy`) are not a fallback: they remain the code's default for
-dev and tests, and production's rollback; the surface defaults to production's eSSVI (#762). Sources, `market_snapshot.py`, the
+dev and tests, and production's rollback; the surface defaults to production's eSSVI (#762). The end-of-day
+option history is the one exception to Postgres: `QM_OPTION_HISTORY=files` reads it from
+`data-ingest`'s Parquet files, held against its registry (`api/app/option_history.py`). Sources, `market_snapshot.py`, the
 `QM_OPTION_DATA` and `QM_VOL_SURFACE` switches and the forward curve: the `market-data`
 skill. The `notebooks/` directory is a personal sandbox, out of scope.
 

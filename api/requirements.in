@@ -5,6 +5,8 @@ pydantic
 # `data-ingest` service — no cloud.
 psycopg[binary]
 psycopg-pool
+# The option history's Parquet files (api/app/option_files.py).
+pyarrow
 pandas
 numpy
 scipy

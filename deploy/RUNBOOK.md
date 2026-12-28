@@ -748,6 +748,59 @@ idle". During a burst of pricings the production API may therefore hold up to
 size their launches smaller and run slower, but they do not fail. A pause of
 30 s gives the memory back.
 
+## Option history: Postgres tables or Parquet files
+
+The backtests of option strategies (`POST /api/backtest/options`) and
+`scripts/pnl_explain_real.py` read data-ingest's end-of-day chains, from one of
+two places that hold the same rows (`api/app/option_history.py`):
+
+| `QM_OPTION_HISTORY` in `.env` | Read from |
+|---|---|
+| empty or `postgres` (default) | `options.chain_history`, `options.chain_history_iv` |
+| `files` | the Parquet files of `~/data-ingest/docs/option-parquet.md`, mounted read only at `/data/option-files` |
+
+`QM_OPTION_FILES_DIR` is the folder on the host: data-ingest's `PARQUET_DIR`,
+`../data-ingest/data/parquet` when empty. Docker never creates it
+(`create_host_path: false`): it would be root's, and data-ingest could not write
+into it. When it is missing, `deploy.sh` stops before touching the site if the
+setting is `files`, and mounts an empty folder with a warning otherwise. The
+container's user (`quant`, uid 1001) reads the files as "others": they must keep
+their usual modes, 644 or 664, and their folders 755 or 775.
+
+**Switching**, once data-ingest's copy is up to date (`ingest parquet-copy status`):
+
+1. `QM_OPTION_HISTORY=files` in `~/quant-modeling-prod/.env`, then `./scripts/deploy.sh`.
+2. See that the container reads every month of every source, on the server:
+
+   ```bash
+   docker exec -i quant-modeling python - <<'PY'
+   from datetime import date
+   from api.app import db, option_history as h
+   folder = h.files_root()
+   assert folder, "QM_OPTION_HISTORY is not files"
+   for table in ("chain_history", "chain_history_iv"):
+       for source in ("optionsdx", "thetadata"):
+           window = (source, "^SPX", date(2008, 1, 1), date.today())
+           registry = lambda: db.option_history_registry(table, *window)
+           read = h.file_months(folder, table, *window, registry, ["strike"])
+           print(table, source, sum(rows.num_rows for _, rows in read), "rows")
+   PY
+   ```
+
+3. Replay a recorded options run from the admin panel: `reproduced`, since both
+   places give the same fingerprint.
+
+**Going back**: empty the setting, deploy again. Possible as long as the two
+tables are in Postgres; do not drop them before step 3 has passed.
+
+The load registries (`chain_history_loads`, `chain_history_iv_loads`), the
+forwards and the settlements stay in Postgres. A file that is missing, or does not
+hold what its registry says, fails the run with a message that says so, and the
+file's name is in the logs (`option history files: ...`): run
+`ingest parquet-copy copy` in data-ingest. Nothing falls back to the tables. If the
+folder itself was deleted and made again, restart the container: its mount still
+points to the old one.
+
 ## Dépannage
 
 | Symptôme | Piste |

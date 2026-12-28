@@ -36,6 +36,25 @@ fi
 
 docker network inspect dataplatform >/dev/null 2>&1 || docker network create dataplatform
 
+# The option history's files are a read-only mount of data-ingest's folder, which
+# compose refuses to create. Look before the running site is touched. Without the
+# folder a site that reads the tables starts on an empty one; one that reads the
+# files has nothing to read, and is not deployed.
+env_value() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true; }
+option_files="${QM_OPTION_FILES_DIR:-$(env_value QM_OPTION_FILES_DIR)}"
+option_files="${option_files:-../data-ingest/data/parquet}"
+option_files="${option_files/#\~/$HOME}"
+if [[ ! -d "$option_files" ]]; then
+  if [[ "${QM_OPTION_HISTORY:-$(env_value QM_OPTION_HISTORY)}" == "files" ]]; then
+    echo "✗ QM_OPTION_HISTORY=files and $option_files is not a folder (QM_OPTION_FILES_DIR in .env)" >&2
+    exit 1
+  fi
+  echo "⚠ $option_files is not a folder — deploying without the option history's files"
+  QM_OPTION_FILES_DIR="$(git rev-parse --absolute-git-dir)/no-option-files"
+  mkdir -p "$QM_OPTION_FILES_DIR"
+  export QM_OPTION_FILES_DIR
+fi
+
 COMMIT_SHA="$(git rev-parse --short HEAD)"
 export COMMIT_SHA
 echo "→ deploying $COMMIT_SHA"

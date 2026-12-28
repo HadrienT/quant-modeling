@@ -47,6 +47,11 @@ services:
       # quotes data-ingest cleans at ingestion (our implied vols, the market's
       # forwards). Roll back with QM_OPTION_DATA=legacy in .env, no code change.
       - QM_OPTION_DATA=${QM_OPTION_DATA:-chain_iv}
+      # Where the end-of-day option history is read (backtests of option
+      # strategies): postgres, the two tables of data-ingest, or files, its Parquet
+      # files mounted below. deploy/RUNBOOK.md "Option history".
+      - QM_OPTION_HISTORY=${QM_OPTION_HISTORY:-postgres}
+      - QM_OPTION_FILES=/data/option-files
       # The implied-vol surface the local vol is built from (WP 30 E2): eSSVI,
       # free of static arbitrage, on spaced pillars (E4). Rollback: svi in .env.
       - QM_VOL_SURFACE=${QM_VOL_SURFACE:-essvi}
@@ -116,6 +121,15 @@ services:
     volumes:
       - qm_data:/app/data
       - qm_logs:/app/logs
+      # data-ingest's Parquet files of the option history, read only. Its
+      # PARQUET_DIR, next to this checkout. Never created here: Docker would make
+      # it root's, and data-ingest could no longer write into it.
+      - type: bind
+        source: ${QM_OPTION_FILES_DIR:-../data-ingest/data/parquet}
+        target: /data/option-files
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
       interval: 30s
