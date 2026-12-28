@@ -881,8 +881,8 @@ namespace quantModeling
             }
             return "";
         };
-        EXPECT_NE(message("CSR_SEC_CTP").find("securitisations"), std::string::npos);
-        EXPECT_NE(message("CSR_SEC_NON_CTP").find("not implemented"), std::string::npos);
+        for (RiskClass c : risk_classes)
+            EXPECT_EQ(risk_class_from_name(name(c)), c);
         EXPECT_NE(message("DRC").find("default risk"), std::string::npos);
         EXPECT_NE(message("RRAO").find("residual risk add-on"), std::string::npos);
         EXPECT_NE(message("RATES").find("unknown"), std::string::npos);

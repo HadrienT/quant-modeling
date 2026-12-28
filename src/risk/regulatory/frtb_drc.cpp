@@ -124,9 +124,9 @@ namespace quantModeling::frtb
             if (wanted == name(b))
                 return b;
         if (wanted == "SECURITISATION" || wanted == "SECURITISATION_CTP")
-            throw InvalidInput("FRTB: the default risk of securitisations (MAR22.27 to 22.45, Art. 325z to 325ad) is "
-                               "not implemented: its weights come from the banking book's securitisation framework; "
-                               "leaving them out understates the requirement");
+            throw InvalidInput("FRTB: the default risk of securitisations (MAR22.27 to 22.45, Art. 325z to 325ad) is a "
+                               "charge of its own, with the weights of the banking book's securitisation framework: "
+                               "see frtb_securitisation.hpp; leaving it out understates the requirement");
         throw InvalidInput("FRTB: unknown default risk bucket '" + wanted +
                            "' (CORPORATE, SOVEREIGN, LOCAL_GOVERNMENT; in the US PSE_GSE and DEFAULTED)");
     }

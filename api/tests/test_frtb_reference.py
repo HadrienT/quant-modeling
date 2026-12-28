@@ -2,7 +2,8 @@
 
 `frtb_reference.py` was written from the regulation alone, by a separate agent
 that had not seen the C++ (blueprint/wp/37-frtb-sa.md, "Independent check"; for
-the UK and the US, another agent and §12).
+the UK and the US, another agent and §12). The two securitisation classes were
+added to it by the author of the C++ (§14).
 Both compute the same random portfolios here, compared charge by charge, so
 that an error of either shows up unless both misread the text in the same way.
 
@@ -48,6 +49,8 @@ def random_portfolio(rng: random.Random, rules: str, reporting: str = "EUR") -> 
     # One curvature factor per curve in the US, or per currency by election.
     curves = rules == "US" and rng.random() < 0.7
     credit = rng.sample(sorted(reference.CSR_BUCKETS[text]), 5)
+    trading = rng.sample(sorted(reference.CTP_BUCKETS[text]), 5)
+    tranches = rng.sample([str(i) for i in range(1, 25)], 3) + ["25"]
     equity = rng.sample(sorted(reference.EQUITY_BUCKETS), 4)
     goods = rng.sample(list(reference.COMMODITY_TABLES[text]), 4)
     # The reference has no zero maturity in the EU (Art. 325p(2)); the C++
@@ -68,7 +71,13 @@ def random_portfolio(rng: random.Random, rules: str, reporting: str = "EUR") -> 
         if cls in ("GIRR", "FX"):
             p["bucket"] = rng.choice(currencies if cls == "GIRR" else foreign)
         else:
-            buckets = {"CSR_NON_SEC": credit, "EQUITY": equity, "COMMODITY": goods}
+            buckets = {
+                "CSR_NON_SEC": credit,
+                "CSR_SEC_CTP": trading,
+                "CSR_SEC_NON_CTP": tranches,
+                "EQUITY": equity,
+                "COMMODITY": goods,
+            }
             p["bucket"] = rng.choice(buckets[cls])
             p["name"] = rng.choice(names)
         if measure == "CURVATURE":
@@ -93,10 +102,10 @@ def random_portfolio(rng: random.Random, rules: str, reporting: str = "EUR") -> 
                 p["bucket"] = "_".join(rng.sample(currencies, 2))
         elif cls == "GIRR" and p["factor"] == "YIELD":
             p["tenor"] = rng.choice(reference.GIRR_TENORS)
-        elif cls == "CSR_NON_SEC":
+        elif cls in reference.CREDIT:
             p["factor"] = rng.choice(("BOND", "CDS"))
             p["tenor"] = rng.choice(reference.CSR_TENORS)
-            if rules == "UK" and p["bucket"] == "8":
+            if rules == "UK" and cls == "CSR_NON_SEC" and p["bucket"] == "8":
                 p["best_quality"] = p["name"] in ("N0", "N1")
         elif cls == "EQUITY":
             p["factor"] = rng.choice(("SPOT", "REPO"))
