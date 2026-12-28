@@ -9,13 +9,15 @@ computed again).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from api.app import portfolio_xva
+from api.app import portfolio_xva, xva_fx
 from api.app.xva import calculation
 from api.app.xva_schemas import XvaSensitivitiesRequest
 from api.tests import test_xva
-from api.tests.test_portfolio_xva import _pf, _swap
+from api.tests.test_portfolio_xva import AS_OF, RateFxSpec, _pf, _swap, add_years
 from api.tests.test_xva import PATHS, client, run, sensitivities, store  # noqa: F401
 
 MARGIN = {"initial_margin": True, "initial_margin_model": "regression"}
@@ -189,6 +191,41 @@ def test_two_currencies_have_them_too():
     assert any(q["kva"]["value"] != 0.0 for q in body["foreign_swap_rates"])
 
 
+@pytest.mark.parametrize("csa", [None, MARGIN])
+def test_the_exchange_rate_moves_the_capital_of_the_trades_in_euros(monkeypatch, csa):
+    # SA-CCR takes their notionals in dollars, at the exchange rate of today.
+    market = xva_fx.market
+    pf = _pf(
+        RateFxSpec(
+            product="fx_forward",
+            currency="EUR",
+            notional=1e7,
+            payer=True,
+            start=AS_OF,
+            maturity=add_years(AS_OF, 2),
+            fixed_rate=1.10,
+        )
+    )
+    book = portfolio_xva._book(pf, "example-corporate-isda")
+
+    def computed(shift=0.0):
+        def shifted(*args, **kwargs):
+            out = market(*args, **kwargs)
+            return replace(out, spot=out.spot + shift)
+
+        monkeypatch.setattr(xva_fx, "market", shifted)
+        request = XvaSensitivitiesRequest(
+            portfolio="ledger", csa=csa, capital={}, paths=PATHS, seed=3, **SPREADS
+        )
+        return calculation.compute_sensitivities(request, None, book)
+
+    (row,) = [q for q in computed().second_factor if q.label.endswith("spot")]
+    up, down = computed(1e-6).adjustments, computed(-1e-6).adjustments
+    for name in ("cva", "dva", "fca", "kva") + (("mva",) if csa else ()):
+        bump = (getattr(up, name).value - getattr(down, name).value) / 2e-6
+        assert getattr(row, name).value == pytest.approx(bump, rel=1e-3), name
+
+
 def test_what_is_not_differentiated_is_refused_and_says_what_to_ask():
     # auto: SIMM on every path.
     for portfolio in ("single_swap", "bermudan"):
@@ -197,7 +234,7 @@ def test_what_is_not_differentiated_is_refused_and_says_what_to_ask():
     internal = {"method": "internal_model"}
     assert "stressed" in refused(capital={**internal, "stressed": {"sigma": 0.02}})
     assert "path by path" in refused(capital={**internal, "future_ead": "path_by_path"})
-    assert "use sa_ccr" in refused(
+    assert "or use sa_ccr" in refused(
         capital=internal, wrong_way_risk=10, wrong_way_everywhere=True
     )
     assert "`internal_model`" in refused(portfolio="bermudan", capital={})

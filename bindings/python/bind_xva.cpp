@@ -1734,6 +1734,11 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
             throw qm_::InvalidInput("xva: the sensitivities are those of the capital under the current calibration, "
                                     "not of the larger of two");
         inputs.capital = capital_inputs(k, is_internal_model(capital), regulatory_trades, inputs.csa);
+        // Those add_two_currency_trades() converts at the exchange rate.
+        for (const qm_::sa_ccr::Trade &t : regulatory_trades)
+            inputs.capital_follows_spot.push_back(
+                t.subclass == qm_::sa_ccr::SubClass::ForeignExchange ||
+                (t.subclass == qm_::sa_ccr::SubClass::InterestRate && two_factors && t.hedging_set == foreign_currency));
         inputs.cost_of_capital = item_or<qm_::Real>(k, "cost_of_capital", 0.10);
     }
     inputs.wrong_way_b = wrong_way_b;

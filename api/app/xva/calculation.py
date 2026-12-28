@@ -1154,8 +1154,8 @@ def _capital_differentiated(
     if method == "internal_model" and _scenario_everywhere(req):
         raise XvaInputError(
             "The KVA of the internal models method is not differentiated with every "
-            "adjustment under wrong-way risk: use sa_ccr, or leave "
-            "wrong_way_everywhere out."
+            "adjustment under wrong-way risk: leave wrong_way_everywhere out, or use "
+            "sa_ccr if the netting set holds no script."
         )
     beside = _has_asset(specs) or _two_currencies(specs)
     options = {"bermudan"} | (

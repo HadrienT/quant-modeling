@@ -16,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // blueprint/wp/23-xva.md § « #154 X8-A6 »: the sensitivities under initial
@@ -632,18 +633,20 @@ namespace quantModeling
                 t.maturity = t.end = 5.0;
                 in.capital->trades.push_back(t);
                 t.hedging_set = "EUR";
-                t.notional = 4.4e6;
+                t.notional = 4e6 * x[8]; // converted at the exchange rate
                 t.maturity = t.end = 4.0;
                 t.long_primary_risk_factor = false;
                 in.capital->trades.push_back(t);
                 t = {};
                 t.subclass = sa_ccr::SubClass::ForeignExchange;
                 t.hedging_set = "EURUSD";
-                t.notional = 2.2e6;
+                t.notional = 2e6 * x[8];
                 t.maturity = 3.0;
                 in.capital->trades.push_back(t);
                 in.capital->margin = sa_ccr::MarginAgreement{};
                 in.capital->margin->threshold = 3e4;
+                if constexpr (std::is_same_v<Inputs, XvaRiskInputs>)
+                    in.capital_follows_spot = {false, true, true};
                 return in;
             }
         };
@@ -749,6 +752,48 @@ namespace quantModeling
     }
 
     INSTANTIATE_TEST_SUITE_P(Cases, TwoFactorMarginCapitalRisks, ::testing::Bool());
+
+    // Without collateral the capital is mostly its add-on, half of which is
+    // converted at the exchange rate; so are the weights of the effective
+    // maturity.
+    TEST(TwoFactorCapitalRisks, TheAddOnsConvertedAtTheSpotMoveWithIt)
+    {
+        TwoCurrencies base;
+        base.b = 0.0;
+        const auto inputs = [](const TwoCurrencies &m)
+        {
+            XvaRiskInputs in = m.inputs<XvaRiskInputs>(ExposureMethod::SaCcr);
+            in.csa.reset();
+            in.initial_margin.reset();
+            in.capital->margin.reset();
+            return in;
+        };
+        const auto kva = [&](Real spot)
+        {
+            TwoCurrencies m = base;
+            m.x[8] = spot;
+            return m.on(false, [&](CrossCurrencyExposureEngine &e)
+                        { return e.xva_values(settings(512), inputs(m)); })
+                .values[static_cast<std::size_t>(XvaOutput::Kva)]
+                .value;
+        };
+        const XvaRiskInputs in = inputs(base);
+        const auto run = [&](const XvaRiskInputs &with)
+        { return base.on(false, [&](CrossCurrencyExposureEngine &e)
+                         { return e.xva_risks(settings(512), with); }); };
+        const XvaRisks risks = run(in);
+        const std::size_t spot = static_cast<std::size_t>(
+            std::find(risks.factors.begin(), risks.factors.end(), XvaRiskFactor::Spot) - risks.factors.begin());
+        const Real h = 1e-6, bump = (kva(base.x[8] + h) - kva(base.x[8] - h)) / (2.0 * h);
+        EXPECT_NEAR(risks.risk(XvaOutput::Kva, spot).value, bump, 1e-5 * std::abs(bump));
+
+        // Left out, or not one per trade, it is refused.
+        XvaRiskInputs wrong = in;
+        wrong.capital_follows_spot.clear();
+        EXPECT_THROW(run(wrong), InvalidInput);
+        wrong.capital_follows_spot = {false, true};
+        EXPECT_THROW(run(wrong), InvalidInput);
+    }
 
     namespace
     {
