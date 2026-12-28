@@ -90,7 +90,7 @@ namespace quantModeling::scripting
                 held_ -= domain.parts().size();
                 work_ += domain.parts().size() + assigned.parts().size();
                 domain = domain_union(spent() ? domain.hull() : domain, assigned);
-                if (held_ + domain.parts().size() > kMaxHeld)
+                if (domain.parts().size() > kMaxValues || held_ + domain.parts().size() > kMaxHeld)
                     domain = domain.hull();
                 held_ += domain.parts().size();
                 return;
@@ -113,14 +113,18 @@ namespace quantModeling::scripting
         // replaced by the interval it spans, the fallback of domain.hpp: the
         // hard price does not read it, a smoothed run smooths the test
         // instead of interpolating between the values. The library's scripts
-        // are far below them, and so is a daily counter over 30 years.
+        // are far below them, and so is a daily counter over 30 years; the
+        // sum of two daily counters over a year is not.
 
         /// Values combined over the whole script.
         static constexpr std::size_t kMaxWork = 500'000'000;
         /// ... in one operation, which holds them all in memory.
         static constexpr std::size_t kMaxPairs = 1'000'000;
-        /// ... and held by the variables' domains together, 16 bytes each.
-        static constexpr std::size_t kMaxHeld = 10'000'000;
+        /// ... in one set: an expression holds one per level of nesting
+        /// while it is read, 16 bytes a value.
+        static constexpr std::size_t kMaxValues = 20'000;
+        /// ... and held by the variables' domains together.
+        static constexpr std::size_t kMaxHeld = 5'000'000;
 
         bool spent() const { return work_ > kMaxWork; }
 
@@ -130,7 +134,7 @@ namespace quantModeling::scripting
         {
             std::pair<Domain, Domain> p{domain_of(*n.arguments[0]), domain_of(*n.arguments[1])};
             const std::size_t a = p.first.parts().size(), b = p.second.parts().size();
-            if (a * b > kMaxPairs) // no overflow: each at most kMaxHeld or so
+            if (a * b > kMaxPairs) // no overflow: each at most kMaxValues
                 return {p.first.hull(), p.second.hull()};
             // Two sets of several values combine unsorted, and sorting them
             // is most of the work.
@@ -144,7 +148,7 @@ namespace quantModeling::scripting
                 return var_domain_[v->index].hull(); // without copying its values
             Domain out = combine(n);
             work_ += out.parts().size();
-            return spent() ? out.hull() : out;
+            return spent() || out.parts().size() > kMaxValues ? out.hull() : out;
         }
 
         Domain combine(const Node &n)

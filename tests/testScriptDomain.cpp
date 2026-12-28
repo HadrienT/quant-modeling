@@ -196,6 +196,20 @@ namespace quantModeling::scripting
         EXPECT_TRUE(condition_of(folded).alwaysTrue);
     }
 
+    TEST(DomainProcessor, ASetOfTooManyValuesBecomesAnInterval)
+    {
+        // Twenty lines give `a` every integer up to a million, and the nested
+        // sum held a copy of them per level: gigabytes for 800 characters.
+        std::string s = "2025-01-01\n";
+        for (int i = 0; i < 20; ++i)
+            s += "    a = a + " + std::to_string(1 << i) + "\n";
+        s += "    z = ";
+        for (int i = 0; i < 150; ++i)
+            s += "a+(";
+        s += "a" + std::string(150, ')') + "\n2025-06-01\n    if z > 3 then x = 1 endIf\n";
+        EXPECT_FALSE(condition_of(analysed(s)).discrete);
+    }
+
     TEST(Domain, HullSpansTheParts)
     {
         const Domain d = domain_union(Domain::singleton(-1.0), Domain::singleton(3.0)).hull();
