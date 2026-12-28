@@ -635,7 +635,10 @@ image builds** (issue #560):
    on the market (a product's signed parts, a smoothed price run, a term at
    0 folded into the script). Measured 2026-12-14: the image's set alone
    left 26 of the page's 219 requests to compile live, 3 to 5 s each on a
-   visitor's first pricing; after this pass, none. It prints
+   visitor's first pricing; after this pass, none. When the day's surface
+   refuses the stochastic-vol calibration, SLV's kernels compile on a
+   stand-in and a line gives the reason (issue #934); the site still refuses
+   the price. It prints
    `page requests for sm_70: N priced, K runs reached their kernel, F
    failed, S s`.
 

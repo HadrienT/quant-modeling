@@ -381,6 +381,39 @@ def compile_known_set(
 STAND_IN_PATHS = 256
 
 
+#: Heston parameters of stand_in_calibration, SPY's fit of 2026-12-04 rounded.
+STAND_IN_HESTON = {"v0": 0.04, "kappa": 4.5, "theta": 0.054, "xi": 1.6, "rho": -0.75}
+
+
+def stand_in_calibration(market):
+    """A stochastic-vol calibration of the right shape for `market`, for a
+    kernel to compile when the day's own is refused: a kernel depends on the
+    model's kind, the numbers are data. Its leverage is 1."""
+    from .stochastic_vol import SLV_PDE_STEPS_PER_YEAR, StochasticVol
+
+    h = STAND_IN_HESTON
+    return StochasticVol(
+        ticker=market.ticker,
+        snapshot=market.valuation_date,
+        heston=dict(h),
+        iv_rmse=0.0,
+        iv_worst=0.0,
+        n_quotes=0,
+        n_maturities=0,
+        feller=2.0 * h["kappa"] * h["theta"] >= h["xi"] ** 2,
+        leverage_flat=(1.0,) * (len(market.K_grid) * len(market.T_grid)),
+        leverage_K_grid=tuple(market.K_grid),
+        leverage_T_grid=tuple(market.T_grid),
+        leverage_min=1.0,
+        leverage_max=1.0,
+        leverage_clamped_share=0.0,
+        leverage_clamped_mass=0.0,
+        leverage_method="stand_in",
+        leverage_steps_per_year=SLV_PDE_STEPS_PER_YEAR,
+        seconds=0.0,
+    )
+
+
 def compile_page() -> dict:
     """The Pricing page's own requests (page_requests.json) through
     pricing_service on the real market, in this compile-only process: every
@@ -396,12 +429,21 @@ def compile_page() -> dict:
     A run whose kernel is now in the cache raises KernelsCompiledOnly; it is
     priced again on the CPU on STAND_IN_PATHS paths, so that the service
     goes on to the request's next runs (its parts, the Euler risks after a
-    QE price) and their kernels compile too. Returns {"requests", "compiled",
-    "failed": [labels], "seconds"}: `compiled` the runs that reached a
-    kernel (compiled, or read from the cache or the image)."""
+    QE price) and their kernels compile too.
+
+    When the day's surface has no stochastic-vol calibration (issue #881's
+    leverage held at its cap, a poor Heston fit, a failure),
+    stand_in_calibration takes its place: the site refuses those prices, but the next surface may not,
+    and its kernels must be there (issue #934). Nothing here is served or
+    stored. `auto` then compiles SLV's kernels, not those of the model it
+    falls back on: the page's requests under that model compile them.
+
+    Returns {"requests", "compiled", "stand_ins": {ticker: reason}, "failed":
+    [labels], "seconds"}: `compiled` the runs that reached a kernel (compiled,
+    or read from the cache or the image)."""
     import quantmodeling as qm
 
-    from . import pricing_service
+    from . import pricing_service, stochastic_vol
     from .schemas import ScriptedProductRequest
 
     if qm.gpu_compile_only_arch() == 0:
@@ -410,8 +452,27 @@ def compile_page() -> dict:
             "set before quantmodeling is imported) and a CUDA build"
         )
     started = time.perf_counter()
-    done = {"requests": 0, "compiled": 0, "failed": [], "seconds": 0.0}
+    done = {
+        "requests": 0,
+        "compiled": 0,
+        "stand_ins": {},
+        "failed": [],
+        "seconds": 0.0,
+    }
     real = qm.price_script
+    calibrations = {
+        name: getattr(stochastic_vol, name) for name in ("calibrate", "calibrate_slv")
+    }
+
+    def or_stand_in(calibrate):
+        def run(market):
+            try:
+                return calibrate(market)
+            except stochastic_vol.CalibrationUnavailable as exc:
+                done["stand_ins"][market.ticker] = str(exc)
+                return stand_in_calibration(market)
+
+        return run
 
     def compile_then_stand_in(*args, **kw):
         try:
@@ -432,6 +493,8 @@ def compile_page() -> dict:
 
     _, requests = page_requests()
     qm.price_script = compile_then_stand_in
+    for name, calibrate in calibrations.items():
+        setattr(stochastic_vol, name, or_stand_in(calibrate))
     try:
         for r in requests:
             if _stop.is_set():
@@ -445,6 +508,8 @@ def compile_page() -> dict:
                 done["failed"].append(f"{r['product']} {r['model']}: {exc}")
     finally:
         qm.price_script = real
+        for name, calibrate in calibrations.items():
+            setattr(stochastic_vol, name, calibrate)
     done["seconds"] = time.perf_counter() - started
     return done
 
@@ -562,6 +627,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         os.environ["QM_KERNEL_COMPILE_ONLY"] = str(args.arch)
         with mp.get_context("spawn").Pool(1) as pool:
             done = pool.apply(compile_page)
+        for ticker, reason in done["stand_ins"].items():
+            print(f"{ticker}: kernels compiled on a stand-in calibration: {reason}")
         for line in done["failed"][:20]:
             print(f"failed: {line}")
         print(
