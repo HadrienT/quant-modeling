@@ -219,8 +219,8 @@ def test_binding_refuses_what_it_does_not_read():
     assert out["requirement"] == pytest.approx(4.5)
     for bad, message in (
         ({**good, "maturities": 5.0}, "maturities"),
-        ({**good, "bucket": "SECURITISATION"}, "understates"),
-        ({**good, "bucket": "SECURITISATION_CTP"}, "understates"),
+        ({**good, "bucket": "SECURITISATION"}, "a charge of its own"),
+        ({**good, "bucket": "SECURITISATION_CTP"}, "a charge of its own"),
         ({**good, "instrument": "TRANCHE"}, "TRANCHE"),
         ({**good, "seniority": "MEZZANINE"}, "MEZZANINE"),
         ({**good, "quality": "BBB"}, "BBB"),

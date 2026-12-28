@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <string_view>
 #include <tuple>
@@ -29,6 +30,12 @@ namespace quantModeling::frtb
             if (!std::isfinite(x))
                 refuse("a charge is not finite: the amounts are too large");
             return x;
+        }
+
+        bool is_credit(RiskClass c)
+        {
+            return c == RiskClass::CsrNonSecuritisation || c == RiskClass::CsrSecuritisationNonCtp ||
+                   c == RiskClass::CsrSecuritisationCtp;
         }
 
         template <class Bucket>
@@ -109,13 +116,14 @@ namespace quantModeling::frtb
             f.bucket = s.bucket;
             const bool vega = s.measure == Measure::Vega;
             const bool girr = s.risk_class == RiskClass::Girr;
-            const bool has_tenor = vega || s.risk_class == RiskClass::CsrNonSecuritisation ||
+            const bool has_tenor = vega || is_credit(s.risk_class) ||
                                    s.risk_class == RiskClass::Commodity || (girr && s.factor == Factor::Yield);
             refuse_if(!has_tenor && given(s.tenor), s, "tenor");
             refuse_if(!(vega && girr && s.factor == Factor::Yield) && given(s.underlying_tenor), s,
                       "underlying tenor for this factor");
             refuse_if(s.risk_class != RiskClass::Commodity && !s.location.empty(), s, "location");
             refuse_if(s.risk_class == RiskClass::Fx && !s.name.empty(), s, "name: its bucket says what it is to");
+            // The other two credit classes have one weight per bucket.
             refuse_if((s.risk_class != RiskClass::CsrNonSecuritisation || vega) && s.best_quality_covered_bond, s,
                       "covered bond of the best quality");
             const auto expect = [&](std::initializer_list<Factor> allowed)
@@ -172,14 +180,16 @@ namespace quantModeling::frtb
                         f.name = s.name;
                     break;
                 case RiskClass::CsrNonSecuritisation:
-                    find(rules.csr.buckets, s.bucket, rules, s.risk_class);
-                    need_name("issuer");
+                case RiskClass::CsrSecuritisationNonCtp:
+                case RiskClass::CsrSecuritisationCtp:
+                    find(credit_rules(rules, s.risk_class).buckets, s.bucket, rules, s.risk_class);
+                    need_name(s.risk_class == RiskClass::CsrSecuritisationNonCtp ? "tranche" : "issuer");
                     if (vega) // MAR21.94 FAQ1: the name and the option maturity
                         expect({Factor::None});
                     else
                     {
                         expect({Factor::Bond, Factor::Cds});
-                        tenor_index(rules.csr.tenors, s.tenor, "a credit spread tenor");
+                        tenor_index(credit_rules(rules, s.risk_class).tenors, s.tenor, "a credit spread tenor");
                         f.tenor = s.tenor;
                     }
                     break;
@@ -230,7 +240,9 @@ namespace quantModeling::frtb
             switch (c)
             {
                 case RiskClass::CsrNonSecuritisation:
-                    return find(rules.csr.buckets, bucket, rules, c).name_correlation;
+                case RiskClass::CsrSecuritisationNonCtp:
+                case RiskClass::CsrSecuritisationCtp:
+                    return find(credit_rules(rules, c).buckets, bucket, rules, c).name_correlation;
                 case RiskClass::Equity:
                     return find(rules.equity.buckets, bucket, rules, c).name_correlation;
                 case RiskClass::Commodity:
@@ -244,8 +256,8 @@ namespace quantModeling::frtb
         /// (MAR21.56, 21.79; Art. 325ai(2), 325aq(5), 325g(5)).
         bool adds_absolute_values(const RuleSet &rules, RiskClass c, const std::string &bucket)
         {
-            if (c == RiskClass::CsrNonSecuritisation)
-                return find(rules.csr.buckets, bucket, rules, c).other_sector;
+            if (is_credit(c))
+                return find(credit_rules(rules, c).buckets, bucket, rules, c).other_sector;
             if (c == RiskClass::Equity)
                 return find(rules.equity.buckets, bucket, rules, c).other_sector;
             return false;
@@ -299,8 +311,10 @@ namespace quantModeling::frtb
                     return rw * girr_liquidity_factor(rules, s.bucket, reporting);
                 }
                 case RiskClass::CsrNonSecuritisation:
+                case RiskClass::CsrSecuritisationNonCtp:
+                case RiskClass::CsrSecuritisationCtp:
                 {
-                    const CsrBucket &b = find(rules.csr.buckets, s.bucket, rules, s.risk_class);
+                    const CsrBucket &b = find(credit_rules(rules, s.risk_class).buckets, s.bucket, rules, s.risk_class);
                     return s.best_quality_covered_bond ? b.best_quality_risk_weight : b.risk_weight;
                 }
                 case RiskClass::Equity:
@@ -346,8 +360,13 @@ namespace quantModeling::frtb
                     return curve * tenor;
                 }
                 case RiskClass::CsrNonSecuritisation:
-                    return same_name * (a.tenor == b.tenor ? 1.0 : rules.csr.tenor_correlation) *
-                           (a.factor == b.factor ? 1.0 : rules.csr.basis_correlation);
+                case RiskClass::CsrSecuritisationNonCtp:
+                case RiskClass::CsrSecuritisationCtp:
+                {
+                    const CsrRules &credit = credit_rules(rules, a.risk_class);
+                    return same_name * (a.tenor == b.tenor ? 1.0 : credit.tenor_correlation) *
+                           (a.factor == b.factor ? 1.0 : credit.basis_correlation);
+                }
                 case RiskClass::Equity:
                     return same_name * (a.factor == b.factor ? 1.0 : rules.equity.spot_repo_correlation);
                 case RiskClass::Commodity:
@@ -380,6 +399,32 @@ namespace quantModeling::frtb
             else if (a.name != b.name) // MAR21.94 and its FAQ1
                 rho *= name_correlation(rules, a.risk_class, a.bucket);
             return std::min(rho, 1.0);
+        }
+
+        /// Buckets whose charge is added to that of the class, outside the root
+        /// (MAR21.71; Art. 325ao(2) of the CRR and of the UK).
+        bool added_apart(const RuleSet &rules, RiskClass c, const std::string &bucket)
+        {
+            return is_credit(c) && credit_rules(rules, c).other_sector_added && adds_absolute_values(rules, c, bucket);
+        }
+
+        /// Takes these buckets out of `buckets`, and returns the sum of their K_b.
+        Real take_apart(const RuleSet &rules, RiskClass c, std::vector<BucketCharge> &buckets,
+                        std::vector<BucketCharge> &apart)
+        {
+            Real sum = 0.0;
+            for (auto it = buckets.begin(); it != buckets.end();)
+            {
+                if (!added_apart(rules, c, it->bucket))
+                {
+                    ++it;
+                    continue;
+                }
+                sum += it->k;
+                apart.push_back(std::move(*it));
+                it = buckets.erase(it);
+            }
+            return sum;
         }
 
         /// The charge of a class from its buckets' K_b and S_b, without the
@@ -432,6 +477,8 @@ namespace quantModeling::frtb
                                                          : std::sqrt(std::max(sum, 0.0));
                 out.buckets.push_back(std::move(b));
             }
+            std::vector<BucketCharge> apart;
+            const Real added = take_apart(rules, c, out.buckets, apart);
             const auto gamma = [&](const BucketCharge &b, const BucketCharge &d)
             { return scenario_correlation(cross_bucket_correlation(rules, c, b.bucket, d.bucket), scenario); };
             Real sum = across_buckets(out.buckets, gamma);
@@ -447,7 +494,8 @@ namespace quantModeling::frtb
             // in Basel, equity and credit in the high scenario), so the sum can
             // stay negative with the alternative S_b (WP 37, "Readings").
             out.floored = sum < 0.0;
-            out.value = finite_charge(std::sqrt(std::max(sum, 0.0)));
+            out.value = finite_charge(std::sqrt(std::max(sum, 0.0)) + added);
+            std::move(apart.begin(), apart.end(), std::back_inserter(out.buckets));
             return out;
         }
 
@@ -498,6 +546,8 @@ namespace quantModeling::frtb
                 const bool upward = up.k > down.k || (up.k == down.k && up.s > down.s);
                 out.buckets.push_back(upward ? std::move(up) : std::move(down));
             }
+            std::vector<BucketCharge> apart;
+            const Real added = take_apart(rules, c, out.buckets, apart);
             const Real sum = across_buckets(
                 out.buckets,
                 [&](const BucketCharge &b, const BucketCharge &d)
@@ -506,7 +556,8 @@ namespace quantModeling::frtb
                     return scenario_correlation(g * g, scenario) * psi(b.s, d.s);
                 });
             out.floored = sum < 0.0;
-            out.value = finite_charge(std::sqrt(std::max(sum, 0.0)));
+            out.value = finite_charge(std::sqrt(std::max(sum, 0.0)) + added);
+            std::move(apart.begin(), apart.end(), std::back_inserter(out.buckets));
             return out;
         }
 
@@ -552,11 +603,14 @@ namespace quantModeling::frtb
                                                                      : rules.girr.cross_bucket;
             }
             case RiskClass::CsrNonSecuritisation:
+            case RiskClass::CsrSecuritisationNonCtp:
+            case RiskClass::CsrSecuritisationCtp:
             {
-                const CsrBucket &x = find(rules.csr.buckets, b, rules, c), &y = find(rules.csr.buckets, d, rules, c);
+                const CsrRules &credit = credit_rules(rules, c);
+                const CsrBucket &x = find(credit.buckets, b, rules, c), &y = find(credit.buckets, d, rules, c);
                 const bool differ = x.quality != CreditQuality::None && y.quality != CreditQuality::None &&
                                     x.quality != y.quality;
-                return (differ ? rules.csr.rating_correlation : 1.0) * rules.csr.sector_correlations[x.sector][y.sector];
+                return (differ ? credit.rating_correlation : 1.0) * credit.sector_correlations[x.sector][y.sector];
             }
             case RiskClass::Equity:
             {
@@ -608,7 +662,9 @@ namespace quantModeling::frtb
                 return *std::max_element(rules.girr.risk_weights.begin(), rules.girr.risk_weights.end()) *
                        girr_liquidity_factor(rules, bucket, reporting);
             case RiskClass::CsrNonSecuritisation:
-                return find(rules.csr.buckets, bucket, rules, c).risk_weight;
+            case RiskClass::CsrSecuritisationNonCtp:
+            case RiskClass::CsrSecuritisationCtp:
+                return find(credit_rules(rules, c).buckets, bucket, rules, c).risk_weight;
             case RiskClass::Equity:
                 return find(rules.equity.buckets, bucket, rules, c).spot_risk_weight;
             case RiskClass::Commodity:
@@ -643,7 +699,7 @@ namespace quantModeling::frtb
         for (const CurvatureExposure &x : curvature)
         {
             curvature_risk_weight(rules, reporting, x.risk_class, x.bucket); // validates the bucket
-            const bool named = x.risk_class == RiskClass::CsrNonSecuritisation || x.risk_class == RiskClass::Equity ||
+            const bool named = is_credit(x.risk_class) || x.risk_class == RiskClass::Equity ||
                                x.risk_class == RiskClass::Commodity;
             const bool curves = x.risk_class == RiskClass::Girr && rules.girr.curvature_curve_correlation.has_value();
             if (named && x.name.empty())
