@@ -4316,7 +4316,7 @@ lines before and after.
 
 ## § #374 lead 1. Numerical smoothing before QMC and multilevel (2026-12-17)
 
-**Status: studied.** Adopted for two cases, each with its own issue (below); not adopted for the autocall under local vol. Nothing in the production estimators changed (the precision rule, §3): the prototype `qm_numerical_smoothing_study` (`benchmarks/numerical_smoothing_study.cpp`, CPU) stays to measure it again.
+**Status: studied.** Adopted for two cases, each with its own issue (below); not adopted for the autocall under local vol. The issue's other leads: [WP 41](41-beyond-multilevel.md). Nothing in the production estimators changed (the precision rule, §3): the prototype `qm_numerical_smoothing_study` (`benchmarks/numerical_smoothing_study.cpp`, CPU) stays to measure it again.
 
 **The method** (Bayer, Ben Hammouda & Tempone, `arxiv-2111.01874` §2.2 for QMC, `arxiv-2003.05708` §2-3 for MLMC; Glasserman 2003 §7.2.3 for smoothing by conditioning, `glasserman-monte-carlo-methods-financial-engineering`). Build the path by the Brownian bridge, whose first coordinate is y = W_T / √T (their eq. 2.6: W(t) = t y / √T + B(t)). Given the bridge's other coordinates, every date's spot is increasing in y, so each indicator of the payoff (a barrier, a trigger, a strike) has one root y*. The hard payoff is then integrated over y between the roots, and QMC or MLMC runs on the remaining coordinates:
 - the roots by a safeguarded Newton on the path and its tangent in y (the paper's Newton, `TOL_Newton`);
