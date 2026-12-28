@@ -185,3 +185,24 @@ width x 0.25  -0.0039 0.0045 | -0.0054 0.0033 | -0.0045 0.0045 |  0.0011 0.0042
 
 == up-and-out call, seeds 101 to 180 by blocks of 20: the unsmoothed script's delta by a bump of +-1 %, less the preintegrated price's
 -0.00096 0.00103 | -0.00041 0.00110 | 0.00051 0.00091 | -0.00009 0.00142
+
+== the head, after the merge of main: "pre" runs the adjoint's kernel, the tangent's is timed beside it
+$ build-cuda/qm_preintegration_bench gpu-time api/app/product_library 262144 5
+commit 4da48da31ef90daf193e750e02b89ea8c7c11b3e, 2026-12-28 23:23:26
+0, Tesla V100-PCIE-16GB, 2076 MiB, 14 %
+1, Tesla V100-PCIE-16GB, 844 MiB, 6 %
+ms a run of 262144 paths, Tesla V100-PCIE-16GB, one card, kernels compiled, the fastest of 5 interleaved runs
+product                     greeks       pre  ratio   tangent |     price       pre  ratio
+athena-autocall              20.80     19.83   0.95     23.42 |     19.41     20.29   1.05
+bonus-certificate (part)     29.80     27.57   0.93     33.59 |     41.60     24.83   0.60
+digital-call                  6.26      5.48   0.88      6.78 |      6.38      6.04   0.95
+digital-put                   6.25      5.62   0.90      6.69 |      6.37      6.20   0.97
+double-barrier-call          35.26     32.68   0.93     60.39 |     41.65     25.43   0.61
+double-no-touch              17.75     14.80   0.83     15.59 |     20.84     12.01   0.58
+down-and-in-put (part)       30.41     27.65   0.91     33.68 |     41.66     24.83   0.60
+phoenix-autocall             13.67     20.73   1.52     47.21 |     13.83     16.12   1.17
+reverse-convertible           6.28      6.01   0.96      7.64 |      6.20      7.15   1.15
+shark-fin (part)             30.18     27.94   0.93     33.85 |     39.69     24.84   0.63
+up-and-out-call              30.37     27.67   0.91     33.45 |     41.44     24.60   0.59
+exit 0
+whole GPU suite at the same commit: 194 tests passed, 1 disabled (SecondOrderBumpSizeOnMargrabe), 1,011 s
