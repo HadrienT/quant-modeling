@@ -409,17 +409,23 @@ namespace quantModeling
         const HullWhiteCurveModel m = model();
         for (const Real c : {-60.0, 60.0})
         {
-            constexpr int kSeeds = 24, kFigures = 5;
+            constexpr int kSeeds = 24, kFigures = 8;
             std::vector<Real> sum(kFigures, 0.0), sum2(kFigures, 0.0), reported(kFigures, 0.0);
             for (int seed = 1; seed <= kSeeds; ++seed)
             {
-                const XvaReport r = xva_report(book(m, settings(500, static_cast<std::uint64_t>(seed))), inputs(c));
+                XvaInputs in = inputs(c);
+                in.wrong_way_everywhere = true;
+                const XvaReport r = xva_report(book(m, settings(500, static_cast<std::uint64_t>(seed))), in);
                 const TradeContribution &t = r.contributions[0];
+                const WrongWayAdjustments &w = *r.wrong_way;
                 const std::vector<Estimate> all = {r.cva,
                                                    r.dva,
                                                    {t.standalone_cva, t.standalone_cva_error},
                                                    {t.incremental_cva, t.incremental_cva_error},
-                                                   {t.marginal_cva, t.marginal_cva_error}};
+                                                   {t.marginal_cva, t.marginal_cva_error},
+                                                   w.cva_unilateral,
+                                                   w.fca,
+                                                   w.fba};
                 for (std::size_t k = 0; k < all.size(); ++k)
                 {
                     sum[k] += all[k].value;
@@ -471,6 +477,36 @@ namespace quantModeling
         EXPECT_EQ(xva_report(paths, in).contributions[0].standalone_cva, xva_report(paths, alone).cva.value);
     }
 
+    // An independent amount the bank posted is lost without any trade (#903):
+    // what the only trade adds is measured against that loss, on the hazard
+    // of the same scenarios. A second trade of weight zero gives the oracle.
+    TEST(WrongWayRates, TheOnlyTradeIsMeasuredAgainstWhatTheBankPosted)
+    {
+        const HullWhiteCurveModel m = model();
+        ExposureSimulationSettings s = settings(500);
+        s.keep_cashflows = true;
+        s.grid.margin_period_of_risk = kTenDays;
+        HullWhiteExposureEngine alone(m), with_nothing(m);
+        alone.add(swap(m, 10.0, true, 100.0));
+        with_nothing.add(swap(m, 10.0, true, 100.0));
+        with_nothing.add(swap(m, 10.0, false, 40.0), 0.0);
+        const ExposurePaths one = alone.simulate(s), two = with_nothing.simulate(s);
+        for (const Real b : {0.0, 0.1})
+        {
+            XvaInputs in = inputs(60.0, b);
+            in.csa = Csa{};
+            in.csa->margin_period_of_risk = kTenDays;
+            in.csa->independent_amount = -5.0;
+            const XvaReport r = xva_report(one, in), oracle = xva_report(two, in);
+            const TradeContribution &got = r.contributions[0], &want = oracle.contributions[0];
+            EXPECT_NEAR(r.cva.value, oracle.cva.value, 1e-12 * std::abs(r.cva.value));
+            EXPECT_GT(std::abs(got.incremental_cva - r.cva.value), 0.1 * std::abs(r.cva.value)) << "b=" << b;
+            EXPECT_NEAR(got.incremental_cva, want.incremental_cva, 1e-10 * std::abs(r.cva.value)) << "b=" << b;
+            EXPECT_NEAR(got.incremental_cva_error, want.incremental_cva_error, 1e-8 * want.incremental_cva_error)
+                << "b=" << b;
+        }
+    }
+
     TEST(WrongWayRates, WhatItCannotDoIsRefused)
     {
         const HullWhiteCurveModel m = model();
@@ -490,6 +526,12 @@ namespace quantModeling
         // The reduction keeps no rate.
         EXPECT_NE(reduction_obstacle(inputs(50.0)).find("level of rates"), std::string::npos);
         EXPECT_THROW(netting_set_request(inputs(50.0)), InvalidInput);
+        // Nor does a report on a reduction made for something else.
+        HullWhiteExposureEngine reducing(m);
+        reducing.add(swap(m, 10.0, true, 100.0));
+        const NettingSetExposure reduced = reducing.simulate_netting_set(settings(200), netting_set_request(inputs(0.0)));
+        EXPECT_NO_THROW(xva_report(reduced, inputs(0.0)));
+        EXPECT_THROW(xva_report(reduced, inputs(50.0)), InvalidInput);
         // With a jump at default, one scenario at a time.
         const CrossCurrencyHullWhiteModel two(m, m, 1.10, 0.09, {0.35, 0.25, -0.40});
         CrossCurrencyExposureEngine engine(two);

@@ -201,7 +201,9 @@ namespace quantModeling
          * adding up to the CVA. Moving the hazard with the weight as well
          * would not: b is per unit of currency, so the CVA is homogeneous of
          * degree one in the trades and 1/b together, and those derivatives
-         * add up to CVA + b ∂CVA/∂b.
+         * add up to CVA + b ∂CVA/∂b. A hazard on rates alone
+         * (XvaInputs::wrong_way_rates) does not hold the trades: the shares
+         * are then the derivatives of the CVA itself.
          */
         Real marginal_cva = 0.0;
         /**
@@ -240,9 +242,10 @@ namespace quantModeling
      * @brief Every adjustment under one scenario of wrong-way risk (#154 C5),
      *        for the totals to be read on one set of assumptions.
      *
-     * Under a hazard that follows the value (XvaInputs::wrong_way_b,
-     * own_wrong_way_b) the expectation of each integral holds the path's own
-     * survivals q_C and q_I in place of the market's S_C and S_I:
+     * Under a hazard that follows the value or the level of rates
+     * (XvaInputs::wrong_way_b, wrong_way_rates, own_wrong_way_b) the
+     * expectation of each integral holds the path's own survivals q_C and
+     * q_I in place of the market's S_C and S_I:
      *
      *   CVA             -LGD_C Σ E[<D V+>_i q_I(t_{i-1}) (q_C(t_{i-1}) - q_C(t_i))]
      *   unilateral CVA  the same with q_I = 1

@@ -208,6 +208,34 @@ def test_a_swap_off_the_market_is_worth_what_its_rate_makes_it():
     )
 
 
+@pytest.mark.parametrize("payer", [True, False])
+def test_a_hazard_on_the_level_of_rates_reads_the_side_of_the_swap(payer):
+    title = "A hazard that follows the level of rates"
+    par = run(portfolio="single_swap")["trades"][0]["fixed_rate"]
+    book = _pf(_swap(par), quantity=1.0 if payer else -1.0)
+    plain = ledger(book)
+    assert title not in [s["title"] for s in plain["methodology"]]
+    # Zero is the report without it, to the bit.
+    zero = ledger(book, wrong_way_rates=0.0)
+    for key in ("adjustments", "trades", "exposure"):
+        assert zero[key] == plain[key]
+    up, down = (ledger(book, wrong_way_rates=c) for c in (0.5, -0.5))
+    before = plain["adjustments"]["cva"]
+    for body in (up, down):
+        assert title in [s["title"] for s in body["methodology"]]
+        assert body["adjustments"]["cva_independent"] == before
+        # The only trade carries the whole CVA.
+        (trade,) = body["trades"]
+        assert trade["marginal_cva"] == pytest.approx(
+            body["adjustments"]["cva"]["value"], rel=1e-9
+        )
+    # A name that suffers when rates rise: dearer for who pays fixed, cheaper
+    # for who receives; the other way round for the other name.
+    dear, cheap = (up, down) if payer else (down, up)
+    assert dear["adjustments"]["cva"]["value"] < 1.15 * before["value"] < 0
+    assert 0 > cheap["adjustments"]["cva"]["value"] > 0.9 * before["value"]
+
+
 def test_a_swap_already_running_is_its_known_coupon_and_the_swap_after_it():
     started = date(2025, 3, 31)  # next coupon 2027-03-31, then 8 more
     body = ledger(_pf(_swap(0.045, years=10, start=started)))
