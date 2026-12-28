@@ -4,6 +4,7 @@
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/risk/simm_math.hpp"
 #include "quantModeling/scripting/branching_evaluator.hpp"
+#include "quantModeling/utils/stats.hpp"
 
 #include <Eigen/Dense>
 
@@ -73,6 +74,28 @@ namespace quantModeling
             for (std::size_t e = 1; e < cumulative.size(); ++e)
                 total += (cumulative[e] - cumulative[e - 1]) * weight[e];
             return total;
+        }
+
+        /// The same of the path just run, with one threshold crossed.
+        Real turned(Runner<Real> &runner, std::size_t event, Real distance, Real tolerance, const Real *weight)
+        {
+            const std::string what = "script sensitivities: the script cannot be run with one of its conditions "
+                                     "turned, on a path close to it, so what crossing it is worth is not known: ";
+            runner.evaluator.turn(event, distance, tolerance);
+            try
+            {
+                runner.run();
+            }
+            catch (const InvalidInput &e)
+            {
+                throw InvalidInput(what + e.what());
+            }
+            runner.evaluator.turn_nothing();
+            const Real paid = weighted(runner.cumulative, weight);
+            if (!std::isfinite(paid))
+                throw InvalidInput(what + "it guards an amount that is not a number on its other side (a log or a "
+                                          "square root?); bound the argument with max()");
+            return paid;
         }
 
         std::array<Real, simm::vertices> shares(const simm::MarginTable &table, Time years)
@@ -217,7 +240,10 @@ namespace quantModeling
         struct Dispersion
         {
             Real count = 0.0, mean = 0.0, squares = 0.0;
+            /// The distances of the first paths.
+            std::vector<Real> near;
         };
+        constexpr std::size_t kNear = 4000;
         std::map<const scripting::NodeComparison *, Dispersion> gaps;
         for (std::size_t p = 0; p < paths; ++p)
         {
@@ -230,8 +256,27 @@ namespace quantModeling
                 d.count += 1.0;
                 d.mean += off / d.count;
                 d.squares += off * (condition.gap - d.mean);
+                if (d.near.size() < kNear)
+                    d.near.push_back(std::abs(condition.gap));
             }
         }
+        // `smoothing_` standard deviations, or, where a few paths far away
+        // make the deviation (a gap set to 1000 when it does not apply), the
+        // distance within which a Gaussian gap centred on 0 would have the
+        // same share of its paths.
+        std::map<const scripting::NodeComparison *, Real> widths;
+        for (auto &[node, d] : gaps)
+        {
+            Real width = smoothing_ * std::sqrt(d.squares / d.count);
+            const Real share = 2.0 * norm_cdf(smoothing_) - 1.0;
+            const auto nearest = d.near.begin() + static_cast<std::ptrdiff_t>(
+                                                      std::min(share, 1.0) * static_cast<Real>(d.near.size() - 1));
+            std::nth_element(d.near.begin(), nearest, d.near.end());
+            if (*nearest > 1e-9 * width)
+                width = std::min(width, *nearest);
+            widths[node] = width;
+        }
+        gaps.clear();
 
         {
             const TapeScope scope;
@@ -245,7 +290,7 @@ namespace quantModeling
                 // holds less what is paid if not), in place of the derivative
                 // of its indicator to the gap.
                 jumps.clear();
-                if (!gaps.empty())
+                if (!widths.empty())
                 {
                     read(plain, p);
                     plain.run();
@@ -253,18 +298,17 @@ namespace quantModeling
                     const auto met = plain.evaluator.met();
                     for (std::size_t c = 0; c < met.size(); ++c)
                     {
-                        const Dispersion &d = gaps[met[c].node];
-                        const Real width = smoothing_ * std::sqrt(d.squares / d.count), u = met[c].gap / width;
+                        const Real width = widths[met[c].node], u = met[c].gap / width;
                         if (!(width > 0.0) || !(std::abs(u) < 1.0))
                             continue;
-                        plain.evaluator.turn(c);
-                        plain.run();
-                        plain.evaluator.turn(plain.evaluator.kNone);
-                        const Real gained = paid - weighted(plain.cumulative, D);
-                        if (!std::isfinite(gained))
-                            throw InvalidInput("script sensitivities: a condition of the script guards an amount that "
-                                               "is not a number on its other side (a log or a square root?), so what "
-                                               "crossing it is worth cannot be computed; bound the argument with max()");
+                        const Real distance = std::abs(met[c].gap), tolerance = 1e-9 * width;
+                        // The same threshold, crossed already.
+                        if (std::any_of(met.begin(), met.begin() + static_cast<std::ptrdiff_t>(c),
+                                        [&](const auto &earlier)
+                                        { return earlier.event == met[c].event &&
+                                                 std::abs(std::abs(earlier.gap) - distance) <= tolerance; }))
+                            continue;
+                        const Real gained = paid - turned(plain, met[c].event, distance, tolerance, D);
                         // Epanechnikov's kernel.
                         jumps.emplace_back(c, (met[c].held == met[c].above ? 1.0 : -1.0) * gained * 0.75 *
                                                   (1.0 - u * u) / width);

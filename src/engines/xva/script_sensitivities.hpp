@@ -43,7 +43,8 @@ namespace quantModeling
      * what that changes, times a kernel in place of the density of the gap,
      * weighs the gap's own derivative (scripting/branching_evaluator.hpp). The
      * width of the kernel is a fraction of the gap's dispersion over the
-     * paths: the units of a script do not matter. An exercise decision is held
+     * paths, or less when its nearest paths are closer: the units of a script
+     * do not matter. An exercise decision is held
      * fixed: at an optimal boundary what is given up is worth what is taken.
      */
     class ScriptSensitivityPaths

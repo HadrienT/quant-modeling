@@ -4,6 +4,7 @@
 #include "quantModeling/scripting/evaluator.hpp"
 #include "quantModeling/scripting/node.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <vector>
@@ -36,14 +37,26 @@ namespace quantModeling::scripting
         struct Condition
         {
             const NodeComparison *node;
+            std::size_t event;
             /// lhs − rhs.
             T gap;
             /// Whether it held, and whether it holds for a gap above zero.
             bool held, above;
         };
 
-        /// The comparison to turn on the next paths, by its rank in met().
-        void turn(std::size_t rank) { turned_ = rank; }
+        /**
+         * On the next paths, turns every comparison of `event` that is
+         * `distance` from turning, to `tolerance`: one threshold written
+         * several times (x > k here, k >= x there) is crossed once, also where
+         * a comparison is only met on the other side.
+         */
+        void turn(std::size_t event, double distance, double tolerance)
+        {
+            turned_event_ = event;
+            distance_ = distance;
+            tolerance_ = tolerance;
+        }
+        void turn_nothing() { turned_event_ = kNone; }
         /// The comparisons of the path run last, in order.
         const std::vector<Condition> &met() const { return met_; }
 
@@ -86,15 +99,17 @@ namespace quantModeling::scripting
             bool held = holds(static_cast<double>(gap));
             if (!n.discrete && !n.alwaysTrue && !n.alwaysFalse)
             {
-                if (met_.size() == turned_)
+                if (this->event_index_ == turned_event_ &&
+                    std::abs(std::abs(static_cast<double>(gap)) - distance_) <= tolerance_)
                     held = !held;
-                met_.push_back({&n, gap, held, above});
+                met_.push_back({&n, this->event_index_, gap, held, above});
             }
             this->push(held ? T(1) : T(0));
         }
 
         std::vector<Condition> met_;
-        std::size_t turned_ = kNone;
+        std::size_t turned_event_ = kNone;
+        double distance_ = 0.0, tolerance_ = 0.0;
     };
 
 } // namespace quantModeling::scripting

@@ -868,8 +868,12 @@ namespace quantModeling
             held = held || fitted_->first == with;
         }
         if (!held)
+        {
+            // What follows may refuse the run: nothing is held any more.
+            fitted_.reset();
             for (Trade &trade : trades_)
                 trade.value->request_sensitivities(settings.simm);
+        }
         // What the fits work in, on top of the pilot's two matrices: the
         // trades are fitted one after the other, and the cube is only
         // allocated once the pilot is gone (#154 A7).
@@ -1155,8 +1159,10 @@ namespace quantModeling
                         for (std::size_t k = 0; k < K; ++k)
                         {
                             const std::size_t nb = bonds.size(), nv = vols.size();
-                            trades_[k].value->sensitivities_on_path(workspaces[k].get(), regimes[k], i, state.data(),
-                                                                    bonds, vols);
+                            if (!trades_[k].value->sensitivities_on_path(workspaces[k].get(), regimes[k], i, state.data(),
+                                                                         bonds, vols))
+                                throw InvalidInput("exposure engine: trade " + std::to_string(k) +
+                                                   " gives no sensitivities on a path");
                             scale(bonds, vols, nb, nv, trades_[k].quantity);
                         }
                         const simm::TwoSidedMargin margin = margin_of(

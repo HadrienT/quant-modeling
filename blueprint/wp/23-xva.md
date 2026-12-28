@@ -4879,7 +4879,7 @@ One pass serves every date t. The amounts are put on SIMM's twelve vertices befo
 
 **The volatility.** A relative move of σ between two events moves the state and its variance at the second, and both are carried to the later ones by the model's linear dynamics; their adjoints come from the same pass. That gives a sensitivity per interval, taken to expiries as a Bermudan's. The noise of the interval, its square and its product with the state it starts from have no expectation: they are control variates, without which a swap would show a vega.
 
-**A payoff that jumps.** A pathwise derivative does not see a condition turn: the missing term is E[δ(gap) gap′ (what the path pays if it holds − if not)]. On a path whose gap (lhs − rhs) is within a width h of 0, the script runs again with that comparison turned, and the difference, times a kernel in place of δ, weighs the gap in the adjoint pass (`scripting/branching_evaluator.hpp`). h is 0.2 of the gap's standard deviation over the paths (`ScriptExposureSettings::sensitivity_smoothing`), so the units a script is written in do not matter. No value lies between the two branches: a flag is the 0 or 1 it is for the rest of the path. A first version used the fuzzy evaluator; a review found that a flag set to a degree of 0.6 stayed so at every later date, and that its fixed width missed a digital written on a large amount. An exercise decision is held, as for a Bermudan.
+**A payoff that jumps.** A pathwise derivative does not see a condition turn: the missing term is E[δ(gap) gap′ (what the path pays if it holds − if not)]. On a path whose gap (lhs − rhs) is within a width h of 0, the script runs again with that comparison turned, and the difference, times a kernel in place of δ, weighs the gap in the adjoint pass (`scripting/branching_evaluator.hpp`). h is 0.2 of the gap's standard deviation over the paths (`ScriptExposureSettings::sensitivity_smoothing`), or the distance to the nearest 16 % of them when it is less, so the units a script is written in do not matter. A threshold written several times in an event is crossed once. No value lies between the two branches: a flag is the 0 or 1 it is for the rest of the path. A first version used the fuzzy evaluator; a review found that a flag set to a degree of 0.6 stayed so at every later date, and that its fixed width missed a digital written on a large amount. An exercise decision is held, as for a Bermudan.
 
 **Against the native trades** (`tests/testSimmScript.cpp`; 10 M, 1 to 6 years, 2,000 paths; margin of today):
 
@@ -4901,6 +4901,8 @@ In the API, the 10-year swap written as a script (5,000 paths, 4 cores) takes 7.
 
 **Limits.**
 
+- just before a fixing the kernel is wide against what is left to move: on a digital, the average margin is within 2 % until a month before and 5 % the day before, but the margin of one path near the threshold is not reliable in the last weeks (reviewer's measure);
+- thresholds of one event closer to each other than the kernel's width are each crossed alone: + 4 % on the delta of a ladder of 10 bp rungs, under 1 % from 25 bp on; a payoff with a kink at its own condition (`if v > 0 then pays max(v, 0)`) has a delta 3 % too large;
 - a condition that guards an amount with no value on its other side (`if x > 0 then y = sqrt(x)`) is refused by name; `sqrt(max(x, 0))` is accepted;
 - a regime of the script that none of the first 20,000 pilot paths is in has no sensitivity;
 - a script on a share (`spot_script_future_value.hpp`) has no SIMM: the margin computed here is that of interest rates.

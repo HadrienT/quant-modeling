@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -370,6 +371,81 @@ namespace quantModeling
         EXPECT_NEAR(today[2], today[0], 1e-6 * today[0]);
     }
 
+    TEST(SimmScript, CompoundConditionsHaveTheSensitivityOfTheirIntegral)
+    {
+        // One event in year 2: the price is an integral over one Gaussian,
+        // which a parallel move of the curve is taken on.
+        const HullWhiteCurveModel m = model();
+        const Time e = 2.0;
+        const std::string far = "df(" + year(7) + ")", near = "df(" + year(3) + ")";
+        struct Case
+        {
+            std::string body;
+            std::function<Real(Real, Real)> pays; // of P(2, 7) and P(2, 3)
+        };
+        const auto when = [](const std::string &condition)
+        { return "    if " + condition + " then\n        pays 100\n    endIf\n"; };
+        const std::vector<Case> cases = {
+            {when(far + " > 0.8 and " + far + " < 0.84"), [](Real x, Real)
+             { return x > 0.8 && x < 0.84 ? 100.0 : 0.0; }},
+            {when(far + " < 0.79 or " + near + " > 0.97"), [](Real x, Real y)
+             { return x < 0.79 || y > 0.97 ? 100.0 : 0.0; }},
+            {"    if " + far + " <= 0.82 then\n        pays 100\n    else\n        if " + near +
+                 " > 0.965 then\n            pays 40\n        endIf\n    endIf\n",
+             [](Real x, Real y)
+             { return x <= 0.82 ? 100.0 : y > 0.965 ? 40.0
+                                                    : 0.0; }},
+            // One threshold, three times.
+            {when(far + " > 0.82 and " + far + " >= 0.82 and 0.82 < " + far), [](Real x, Real)
+             { return x > 0.82 ? 100.0 : 0.0; }},
+            // Two blocks, of which one runs.
+            {when(far + " > 0.82") + "    if " + far + " <= 0.82 then\n        pays 30\n    endIf\n", [](Real x, Real)
+             { return x > 0.82 ? 100.0 : 30.0; }},
+            // A few paths far from the threshold.
+            {"    x = " + far + " - 0.82\n    if " + near + " > 0.975 then\n        x = 1000\n    endIf\n" + when("x > 0"),
+             [](Real x, Real y)
+             { return y > 0.975 || x > 0.82 ? 100.0 : 0.0; }},
+        };
+        const Real sd = std::sqrt(m.y(e));
+        for (const Case &c : cases)
+        {
+            const auto price = [&](Real move)
+            {
+                constexpr int n = 200000;
+                const auto bond = [&](Time T, Real z)
+                {
+                    const Real s = m.G(e, T) * sd;
+                    return std::exp(-(kRate + move) * (T - e) - s * z - 0.5 * s * s);
+                };
+                Real total = 0.0;
+                for (int k = 0; k < n; ++k)
+                {
+                    const Real z = -8.0 + 16.0 * (k + 0.5) / n;
+                    total += norm_pdf(z) * c.pays(bond(7.0, z), bond(3.0, z)) * 16.0 / n;
+                }
+                return total * std::exp(-(kRate + move) * e);
+            };
+            const Real h = 5e-4, exact = (price(h) - price(-h)) / (2.0 * h) * 1e-4;
+            ScriptExposureSettings settings;
+            settings.sensitivity_paths = 200000;
+            const Real got = sum(
+                today(*make_script_future_value(year(2) + "\n" + c.body, ValuationContext{kToday}, m, settings)).delta);
+            EXPECT_NEAR(got, exact, 0.03 * std::abs(exact) + 0.002) << c.body;
+        }
+    }
+
+    TEST(SimmScript, TwoExclusiveRightsAreOneThreshold)
+    {
+        const HullWhiteCurveModel m = model();
+        const std::string v = remaining(2, par_rate(m)), pays = " then\n        if exercise(max(v, 0), v) then\n"
+                                                                "            pays max(v, 0)\n        endIf\n    endIf\n";
+        const ValuationContext ctx{kToday};
+        const auto twice = make_script_future_value(
+            year(2) + "\n    v = " + v + "\n    if v > 0" + pays + "    if v <= 0" + pays, ctx, m);
+        const auto once = make_script_future_value(year(2) + "\n    pays max(" + v + ", 0)\n", ctx, m);
+        EXPECT_NEAR(sum(today(*twice).delta), sum(today(*once).delta), 0.03 * std::abs(sum(today(*once).delta)));
+    }
+
     TEST(SimmScript, ABranchWithNoValueOnItsOtherSideIsRefusedByName)
     {
         const HullWhiteCurveModel m = model();
@@ -404,6 +480,16 @@ namespace quantModeling
         EXPECT_EQ(scripted(m, bermudan_script(par_rate(m))).simm_today.total(), with.simm_today.total());
         s.simm = false;
         EXPECT_EQ(engine.simulate(s).trade_values, without.trade_values);
+
+        // A run refused in between leaves nothing behind.
+        s.simm = true;
+        const std::vector<Real> margin = engine.simulate(s).simm;
+        ExposureSimulationSettings refused = s;
+        refused.simm = false;
+        refused.pilot_paths = 60000;
+        refused.memory_limit_bytes = std::size_t{40} << 20;
+        EXPECT_THROW(engine.simulate(refused), InvalidInput);
+        EXPECT_EQ(engine.simulate(s).simm, margin);
 
         // What the sensitivities need counts in the engine's memory limit.
         const auto trade = make_script_future_value(bermudan_script(par_rate(m)), ValuationContext{kToday}, m);
