@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | *Done* (2026-12-28): every lead of the issue is measured or shown to have lost its target. No production estimator changed; one loop got twice as fast with the same bits (#948). What is adopted has its own issue (section 1) |
 | **Depends on** | WP 26 (§8 to §10, §26: multilevel, RQMC, conditioned payoffs), WP 23 (§13.4, §14.6, §14.8: exposures by regression), WP 33 (P4: SLV leverage by PDE), WP 22 (rough Bergomi), WP 27 (§14.15, §14.16: second order through a grid) |
-| **Unlocks** | #946 (Bermudan exposure by a recursion on nodes), #947 (the regression's bias, a certificate), #948 (rough Bergomi calibration, faster loop: done with this study), #949 (rough Bergomi on the GPU, four factors), #950 (a coarser level 0) |
+| **Unlocks** | #946 (Bermudan exposure by a recursion on nodes), #947 (the regression's bias, a certificate), #948 (rough Bergomi calibration, faster loop: done with this study), #949 (rough Bergomi on the GPU, four factors: measured, 9 to 27 times faster than the direct sum, the port remains), #950 (a coarser level 0: measured, not adopted) |
 | **Lead 1** | Numerical smoothing was studied first, in [WP 26, "§ #374 lead 1"](26-performance.md) (issues #747 and #748) |
 
 The library went from plain Monte Carlo to variance reduction, the GPU, RQMC and multilevel RQMC. The
@@ -12,7 +12,7 @@ issue listed what could come next, each with the first measurement that decides.
 holds throughout: an approximation enters the estimator only inside a multilevel sum that corrects it.
 
 All runs are on a CPU, four shared cores, one thread a run: costs are in path-steps or evaluations first,
-in thread CPU time second. The only GPU times are section 4's, on one V100.
+in thread CPU time second. The GPU times, on one V100, are section 4's, section 2's on a coarser level 0 and section 6's (g).
 
 ## 1. The comparison
 
@@ -25,7 +25,7 @@ in thread CPU time second. The only GPU times are section 4's, on one V100.
 | 5. Richardson weights (ML2R) | Bias by quadrature, cost at equal error, real runs, i.i.d. and RQMC | **Not adopted**: 2.5 to 10 times cheaper on log-Euler with a coarse level 0; the same cost, or dearer, in the page's set-up |
 | 6. Randomised levels | Variance × work with the measured rates | **Not adopted**: 1.3 to 1.5 times MLMC's cost at best, and an unreliable error bar |
 | 7a. Chebyshev interpolation | Three exposure profiles against direct revaluation, one PDE sweep, the regression | **Not adopted**: one backward solve already gives the whole axis. By-product **adopted**: the Hull-White Bermudan's continuation by a backward recursion on nodes (#946) |
-| 7b. Markovian rough volatility | Smile error by number of factors, time step, cost, calibration, multilevel | **Not adopted on the CPU** (1.1 to 1.5 times faster). **The form for a GPU port**: four factors hold the smile within 1 bp, no history |
+| 7b. Markovian rough volatility | Smile error by number of factors, time step, cost, calibration, multilevel | **Not adopted on the CPU** (1.1 to 1.5 times faster). **The form for a GPU port**: four factors hold the smile within 1 bp, no history, and run 9 to 27 times faster than the direct sum on the V100 (#949) |
 | 8a. A C¹ leverage in the strike | Repricing, exact gamma against the bump, tails, cost | **Not adopted**: the exact gamma has 3 to 11 times the bump's variance, at the same cost. The refusal of the exact second order stays |
 | 8b, 8c. Leverage grid, cheaper estimators | Read in the code | **Obsolete** with the particles |
 | 8d, 8e. Global smooth leverage, control variates | Papers read | **No case with two factors**; to reopen with stochastic rates or a multi-factor variance |
@@ -40,8 +40,9 @@ the PDE leverage, the spot bump). The useful results are mostly by-products:
 2. **The regression's bias on a scripted exposure is not visible in its own error bar.** On the phoenix seen from
    the coupon's side, four buckets on the first asset leave the CVA 22 % wrong. The engine takes no multi-asset script today,
    so nothing shown is affected; it is a warning for the day it does (#947).
-3. **The page's level 0 may be too fine.** With monthly steps the page's rule would price the vanilla in 1.96 × 10⁷
-   steps where the daily level 0 takes 8.29 × 10⁷. One synthetic surface, on the CPU: to be measured on SPY and the card (#950).
+3. **The page's level 0 is finer than it needs, but stays.** With monthly steps the page's rule would price the vanilla in 1.96 × 10⁷
+   steps where the daily level 0 takes 8.29 × 10⁷. Measured since on SPY and the card (#950, section 2): 12 to 196 ms saved a
+   run at 52 steps a year, for up to 1.7 times the error; at a tighter target only the phoenix still gains.
 4. **Rough Bergomi's calibration sums its history one term at a time**; the simulation model already had the
    faster loop. Shared since, 72 to 36 ns a path-step at the calibration's 400 steps a year, with the same bits (#948).
 5. **The 1 % spot bump is 4 % high** on a one-month gamma at K/F = 1.05 under SLV (section 7).
@@ -152,7 +153,7 @@ The page runs Milstein before dates with **252 steps a year on level 0** (`DEFAU
 **ML2R is moot in production.** At the page's target both methods run the same levels and the same points: for the vanilla and the digital, the daily level 0 alone is already inside the target and the minimum run costs more than the target needs. The one product whose level-0 bias matters is the one where R = 2 fails.
 
 **Verdict: not adopted.** What would change it:
-1. *A coarser level 0.* With monthly steps the page's rule would need levels 0..4 for the vanilla with MLMC (1.96e7 steps) and 0..2 with ML2R (4.26e6, ÷4.6). Both are below the 8.29e7 of today's daily level 0, and most of that saving needs no weight. The first thing to measure there is the coarser level 0 itself, on SPY's grid and the GPU, not ML2R.
+1. *A coarser level 0.* With monthly steps the page's rule would need levels 0..4 for the vanilla with MLMC (1.96e7 steps) and 0..2 with ML2R (4.26e6, ÷4.6). Both are below the 8.29e7 of today's daily level 0, and most of that saving needs no weight. The coarser level 0 itself was measured first, on SPY's grid and the GPU: next section.
 2. *A model held to log-Euler with β ≤ 1 and a smooth surface in T* (no Milstein step). ML2R, or simply doubling the last correction, is then worth 1.4 to 3 at 0.2 % and more below.
 3. *Targets of 0.01 %*, for products without daily dates.
 
@@ -164,6 +165,33 @@ The page runs Milstein before dates with **252 steps a year on level 0** (`DEFAU
 - The greedy doubling rounds points to powers of two, so the RQMC runs' step ratios differ from the fitted ones.
 
 **Run** (one thread; target `qm_ml2r_study`): `ml2r_study weights`; `ml2r_study bias digital euler 8`, `bias vanilla euler 7 jump`, `bias ko before 4`; `ml2r_study mc digital euler 9 200000 200 cond 40`, `mc ko before 5 100000 30 cond 0`; `ml2r_study qmc digital euler 7 13 100 cond 100`, `qmc vanilla before252 4 11 0 cond`, `qmc ko before 3 12 40 cond`. Each prints its CPU cost or finishes in 1 to 10 minutes, except the digital's 40 runs at 0.05 % and the up-and-out's Monte Carlo runs (20 to 40 minutes). Every command line and its output: `benchmarks/results/2026-12-28-374-ml2r.txt`.
+
+### A coarser level 0 (#950)
+
+`benchmarks/multilevel_first_level.cpp`: the page's run as it is (Milstein before dates, a step at every maturity of the Dupire grid, 1,024 points a replicate and levels 0..2 at least), on SPY's production grid of 2026-12-04, with level 0 at 252, 52 and 12 steps a year. One V100, 24 seeds, median time of the engine's call; the error is the root mean square against a tighter run (ten times in the first table, five in the second), in % of the price. The host was shared (load 6 to 9), so differences of a few ms mean little.
+
+| Target 0.2 % (the page's) | Price, ms: 252 / 52 / 12 | Price and risks, ms | Error, %: 252 / 52 / 12 |
+|---|---|---|---|
+| vanilla, 1 year | 26.6 / 14.8 / 13.7 | 104 / 71 / 78 | 0.052 / 0.090 / 0.144 |
+| digital, 1 year | 29.9 / 8.2 / 3.6 | 111 / 40 / 26 | 0.065 / 0.062 / 0.090 |
+| phoenix, 2 years | 60.9 / 15.9 / 6.3 | 278 / 81 / 43 | 0.027 / 0.027 / 0.041 |
+
+| Target 0.05 % (8 seeds) | Price, ms | Price and risks, ms | Error, % |
+|---|---|---|---|
+| vanilla | 29.3 / 31.0 / 91.1 | 120 / 142 / 382 | 0.028 / 0.030 / 0.048 |
+| digital | 38.3 / 44.7 / 20.9 | 146 / 204 / 130 | 0.038 / 0.014 / **0.058** |
+| phoenix | 61.0 / 16.1 / 6.7 | 284 / 88 / 48 | 0.028 / 0.023 / 0.042 |
+
+- **Time follows the steps; the vanilla pays for one more level.** Where a run stops at level 2, 52 steps a year is about 4 times faster: 3.6 on the digital, 3.8 on the phoenix, 4.0 on the vanilla's first run (28.2 to 7.1 ms). But the vanilla's bias test asks for level 3 on about half the seeds (13 of 24, counted on the CPU), so its median gains 1.8 only.
+- **12 steps a year is out.** On the vanilla the corrections do not decay before level 3 (+0.069, +0.058, +0.063, +0.040, +0.021): the bias test reads a series that has not started converging. On the CPU, which starts with fewer points, the run stops at level 2 with 0.275 % of error for a target of 0.2 %, and an estimated bias of 0.084 %.
+- **52 is safe at the page's target**, but it leaves a bias of about 0.09 % of the price on the vanilla, where 252 leaves 0.03 % (the reference completed by its next corrections). At 0.05 % it needs levels 3 and 4 on the vanilla and the digital, and loses what it had gained.
+- The risks follow: the delta's spread between seeds goes from 0.0011 to 0.0020 on the vanilla, does not move beyond the noise of 24 seeds on the other two (0.0037 to 0.0045 on the digital, 0.029 to 0.025 on the phoenix).
+
+**Verdict: not adopted, level 0 stays at 252 steps a year.** A request gains 12 to 45 ms on a price and 34 to 196 ms with its risks, out of the 0.3 to 0.8 s that WP 26 §10.3 measured for a whole request; in exchange every local vol price of the page moves and the vanilla's error grows 1.7 times. The minimum run of 252 steps already sits 3 to 7 times under the target, and that margin costs little on the card.
+
+**What would change it**: many multilevel runs in a row (a book marked under local vol, a scenario grid), above all of products whose runs stop at level 2, where 52 is 4 times faster at the same error; or a page without a card: on four CPU threads 52 was 1.7 to 3 times faster on all three, within the target (the three products ran at once on four cores, so these ratios are rough).
+
+**Limits.** One surface, one day, three products; the seeds' errors share a reference whose own standard error is 0.01 % of the price. The engine's call only: no API, no kernel compilation. **Run**: `qm_multilevel_first_level benchmarks/data/slv_spy_2026-12-04.txt gpu 24 2e-3 2e-4`, then `gpu 8 5e-4 1e-4`; `QM_BENCH_LEVELS=5 … cpu` for the corrections. Output: `benchmarks/results/2026-12-28-950-first-level.txt`.
 
 ## 3. Leads 2 and 6: nested multilevel for the CVA, and its randomised form
 
@@ -696,12 +724,23 @@ g++ -std=c++20 -O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off -Iinclude -I/usr/
 
 The calibration test accepts 5e-3, 5e-2 and 2e-2, and `rough_vol.py` records a fit rmse of 50 bp on SPY. So parameters calibrated with the hybrid scheme can be used in MS-4 unchanged, **on the same time step**. MS depends on H and Δt: refitting its four nodes at a new H took 0.4 ms.
 
+**(g) On the card** (#949, `benchmarks/gpu_rough_bergomi.cu`). One V100, 2¹⁹ mirrored pairs, one year, 28 quotes; both schemes on the same normals, each with its own variance in the exponent. The hybrid scheme's direct sum keeps its history in device memory. Best of 9 launches, at the best of three thread counts for each:
+
+| Steps | Direct sum | MS-4 | Ratio at 2¹⁶ / 2¹⁷ / 2¹⁸ threads | Largest smile difference, −2 to +1 sd | at +2 sd |
+|---|---|---|---|---|---|
+| 200 | 82.5 ms (0.39 ns a path-step) | **9.2 ms** (0.044) | 7.9 / 9.6 / 10.2 | 1.00 ± 0.02 bp | 1.55 ± 0.27 bp |
+| 520 | 635 ms (1.17 ns) | **23.7 ms** (0.044) | 23.3 / 26.8 / 27.7 | 0.68 ± 0.03 bp | 1.33 ± 0.39 bp |
+
+- MS-4's cost a path-step does not depend on the number of steps; the direct sum's triples. At 200 steps the ratio is 9 where the CPU gave 1.1: on the card the history costs far more than the normals, presumably by its reads from device memory (not profiled).
+- The difference is against the hybrid scheme, itself up to 1.1 bp from the exact law (table (b), at 520 steps): the 1.00 bp at 200 steps mixes the two errors, and is not MS-4's own.
+- An FFT of the history was not tried on the card, and the times leave out the payoffs' reduction, the same for both.
+
 ### Verdict
 
 - **N = 4, with the kernel exact over the latest step** (N = 3 already meets 2 bp in the fitted range). Pure exponential sums need 8 to 10 L2-optimal factors at H = 0.1, and more at H = 0.05.
 - **CPU: not adopted.** 1.12 times at the calibration's 200 steps, 1.5 at 520. Porting `far_field_sums` to the surface pricer came first: larger, and exact (#948).
 - **Multilevel: not adopted** (β = 2H).
-- **GPU: the form to port.** The library has no rough Bergomi kernel on the card. MS-4 needs ln S, four factors and √V a path (six numbers, no history), three normals a step as today, and per step a table of the compensator and ξ0. The hybrid scheme needs n numbers a path: at 520 steps in double, 4.2 kB a path. **What would settle it**: on one V100, the time of a one-year surface at 200 and 520 steps, MS-4 against the direct sum with its history in device memory, at the same path count and with the smile checked within 1 bp. I have no GPU figure and give none.
+- **GPU: the form to port.** The library has no rough Bergomi kernel on the card. MS-4 needs ln S, four factors and √V a path (six numbers, no history), three normals a step as today, and per step a table of the compensator and ξ0. The hybrid scheme needs n numbers a path: at 520 steps in double, 4.2 kB a path. **What would settle it**: on one V100, the time of a one-year surface at 200 and 520 steps, MS-4 against the direct sum with its history in device memory, at the same path count and with the smile checked within 1 bp. **Settled by (g)**: 9 and 27 times faster, within 1.00 and 0.68 bp from −2 to +1 sd. The port itself is what remains of #949.
 - **What would change it**: finer grids (the gain grows with n, and (c) says short maturities need them), maturities well beyond a year, or cheaper normals.
 
 **Limits.** One flat ξ0; three parameter sets, none a stored SPY fit; T ≤ 1 year. The time-step table is relative to 1/4160, not to the limit. +2 sd quotes are noisy in (c). European payoffs and one barrier; no greeks. CPU times are of plain loops on a shared four-core machine, not the production server. MS uses my L2-optimal nodes, not Teng & Li's quadrature.
