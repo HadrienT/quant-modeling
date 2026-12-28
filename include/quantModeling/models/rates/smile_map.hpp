@@ -66,11 +66,23 @@ namespace quantModeling
          *         not volatilities, or when the market's probabilities do not
          *         decrease with the strike: a butterfly arbitrage. Beyond two
          *         standard deviations the wing is cut there instead, and what
-         *         lies further is extrapolated.
+         *         lies further is extrapolated: range() says where. Also when
+         *         the points do not give the forward back (scale() further
+         *         than 1 % from 1).
          */
         SmileMap(const std::vector<SmileQuote> &quotes, Real forward, Time expiry, Real deviation);
 
         Time expiry() const { return expiry_; }
+
+        /// The strikes, over F(0, T), between which the quotes were followed.
+        /// Beyond them the map is linear, whatever the quotes said there.
+        struct Range
+        {
+            Real low, high;
+            /// Whether an arbitrage cut the quotes there.
+            bool cut_low, cut_high;
+        };
+        const Range &range() const { return range_; }
 
         /// What G is multiplied by for its mean to be the forward, when the
         /// logarithm of the simulated share has this deviation at T (1 at
@@ -115,6 +127,7 @@ namespace quantModeling
         Kink kink(Real y) const;
 
         Time expiry_;
+        Range range_{};
         /// G(x_[i]) = y_[i], both over F(0, T); slope_[i] is that of the piece
         /// below x_[i], intercept_[i] its value at 0; the last one is above
         /// all the points.
@@ -127,7 +140,8 @@ namespace quantModeling
      *        cost one on every path.
      *
      * The strip is smooth on the scale of the deviation left, v: with eight
-     * points per v the interpolation is within 1e-6 F v of it. Off the grid,
+     * points per v the interpolation is within 1e-5 F v of it for an ordinary
+     * smile. Off the grid,
      * and where v is so small that the grid would be long, it is evaluated
      * directly.
      */

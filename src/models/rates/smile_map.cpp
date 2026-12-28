@@ -141,6 +141,7 @@ namespace quantModeling
             refuse(points[first].strike);
         if (end < points.size() && points[end - 1].quantile < kWing)
             refuse(points[end - 1].strike);
+        range_ = {points[first].strike, points[end - 1].strike, first > 0, end < points.size()};
 
         for (std::size_t j = first; j < end; ++j)
         {
@@ -176,6 +177,9 @@ namespace quantModeling
             const std::size_t at = std::min(j, n - 1);
             intercept_.push_back(y_[at] - slope_[j] * x_[at]);
         }
+        if (!(std::abs(scale(deviation).value - 1.0) < 0.01))
+            throw InvalidInput("smile map: the quotes do not give the forward back; they are too far apart, or the "
+                               "deviation is too large");
     }
 
     SmileMap::Scale SmileMap::scale(Real deviation) const

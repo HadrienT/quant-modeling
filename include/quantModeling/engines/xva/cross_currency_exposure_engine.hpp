@@ -181,7 +181,8 @@ namespace quantModeling
                 out[i] = underlying_price(i, path);
         }
 
-        /// Whether that price is the path's spot, and moves with it.
+        /// Whether that price is the path's spot, or the share a smile makes
+        /// of it (follows_smile()), and moves with it.
         virtual bool underlying_is_the_spot() const { return false; }
         /// Whether it is written on a function of the spot that gives it the
         /// market's smile (make_smile_option).
@@ -291,20 +292,25 @@ namespace quantModeling
                                const AmcSettings &settings = {}, std::shared_ptr<const SmileMap> smile = nullptr);
 
     /**
-     * @brief An option on the spot at its own implied volatility, whatever the
-     *        volatility the spot is simulated with: a `VanillaOption`, European
+     * @brief An option on the spot valued on the smile, whatever the volatility
+     *        the spot is simulated with: a `VanillaOption`, European
      *        or exercised early, or a cash-or-nothing `DigitalOption`, written
      *        on the share `smile` makes of the simulated one (SmileMap).
      *
-     * A European is a strip of closed forms on every path. An option exercised
+     * A European is worth its own implied volatility, a strip of closed forms on
+     * every path. An option exercised
      * early pays, at a date t, on the share seen from its last date,
      * SmileMap::expected_forward() P_d(t, T) / P_f(t, T): its premium is
-     * regressed as in make_early_exercise_option(). A digital is struck where
+     * regressed as in make_early_exercise_option(). It is worth the American of
+     * that share, which has the whole smile, not that of a share with the one
+     * volatility of its strike. A digital is struck where
      * the share crosses its strike, so its value has the slope of the smile.
      * Their underlying price (CRE52.40) is that share.
      *
      * The options of one expiry must share one map, or a spread of them could
-     * leave the bounds of its payoff.
+     * leave the bounds of its payoff. A trade on the simulated spot itself (a
+     * forward, a script) is on another share than they are: it does not offset
+     * them exactly.
      *
      * A jump at default is refused by the engine: the map is that of a share
      * without a jump.
