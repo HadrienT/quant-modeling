@@ -240,7 +240,9 @@ namespace quantModeling
         struct Dispersion
         {
             Real count = 0.0, mean = 0.0, squares = 0.0;
-            /// The distances of the first paths.
+            /// Paths above the threshold, below it and exactly on it.
+            std::size_t above = 0, below = 0, on = 0;
+            /// The distances of the first paths that are not on it.
             std::vector<Real> near;
         };
         constexpr std::size_t kNear = 4000;
@@ -256,7 +258,9 @@ namespace quantModeling
                 d.count += 1.0;
                 d.mean += off / d.count;
                 d.squares += off * (condition.gap - d.mean);
-                if (d.near.size() < kNear)
+                ++(condition.gap > 0.0 ? d.above : condition.gap < 0.0 ? d.below
+                                                                       : d.on);
+                if (condition.gap != 0.0 && d.near.size() < kNear)
                     d.near.push_back(std::abs(condition.gap));
             }
         }
@@ -264,9 +268,15 @@ namespace quantModeling
         // make the deviation (a gap set to 1000 when it does not apply), the
         // distance within which a Gaussian gap centred on 0 would have the
         // same share of its paths.
-        std::map<const scripting::NodeComparison *, Real> widths;
+        struct Kernel
+        {
+            Real width = 0.0, scale = 1.0;
+        };
+        std::map<const scripting::NodeComparison *, Kernel> kernels;
         for (auto &[node, d] : gaps)
         {
+            if (d.near.empty())
+                continue;
             Real width = smoothing_ * std::sqrt(d.squares / d.count);
             const Real share = 2.0 * norm_cdf(smoothing_) - 1.0;
             const auto nearest = d.near.begin() + static_cast<std::ptrdiff_t>(
@@ -274,7 +284,11 @@ namespace quantModeling
             std::nth_element(d.near.begin(), nearest, d.near.end());
             if (*nearest > 1e-9 * width)
                 width = std::min(width, *nearest);
-            widths[node] = width;
+            // A floored or capped variable (v = max(x, 0), then v > 0) stays on
+            // its threshold on one side, where its derivative is zero: the
+            // other side carries the whole kernel.
+            const bool one_sided = d.on > 0 && (d.above == 0 || d.below == 0);
+            kernels[node] = {width, one_sided ? 2.0 : 1.0};
         }
         gaps.clear();
 
@@ -290,7 +304,7 @@ namespace quantModeling
                 // holds less what is paid if not), in place of the derivative
                 // of its indicator to the gap.
                 jumps.clear();
-                if (!widths.empty())
+                if (!kernels.empty())
                 {
                     read(plain, p);
                     plain.run();
@@ -298,7 +312,8 @@ namespace quantModeling
                     const auto met = plain.evaluator.met();
                     for (std::size_t c = 0; c < met.size(); ++c)
                     {
-                        const Real width = widths[met[c].node], u = met[c].gap / width;
+                        const auto [width, scale] = kernels[met[c].node];
+                        const Real u = met[c].gap / width;
                         if (!(width > 0.0) || !(std::abs(u) < 1.0))
                             continue;
                         const Real distance = std::abs(met[c].gap), tolerance = 1e-9 * width;
@@ -310,7 +325,7 @@ namespace quantModeling
                             continue;
                         const Real gained = paid - turned(plain, met[c].event, distance, tolerance, D);
                         // Epanechnikov's kernel.
-                        jumps.emplace_back(c, (met[c].held == met[c].above ? 1.0 : -1.0) * gained * 0.75 *
+                        jumps.emplace_back(c, (met[c].held == met[c].above ? 1.0 : -1.0) * gained * scale * 0.75 *
                                                   (1.0 - u * u) / width);
                     }
                 }

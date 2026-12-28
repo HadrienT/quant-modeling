@@ -405,6 +405,11 @@ namespace quantModeling
             {"    x = " + far + " - 0.82\n    if " + near + " > 0.975 then\n        x = 1000\n    endIf\n" + when("x > 0"),
              [](Real x, Real y)
              { return y > 0.975 || x > 0.82 ? 100.0 : 0.0; }},
+            // A variable that stays on its threshold on one side.
+            {"    v = max(" + far + " - 0.82, 0)\n" + when("v > 0"), [](Real x, Real)
+             { return x > 0.82 ? 100.0 : 0.0; }},
+            {"    v = min(" + far + " - 0.82, 0)\n" + when("v < 0"), [](Real x, Real)
+             { return x < 0.82 ? 100.0 : 0.0; }},
         };
         const Real sd = std::sqrt(m.y(e));
         for (const Case &c : cases)
@@ -487,8 +492,17 @@ namespace quantModeling
         ExposureSimulationSettings refused = s;
         refused.simm = false;
         refused.pilot_paths = 60000;
-        refused.memory_limit_bytes = std::size_t{40} << 20;
-        EXPECT_THROW(engine.simulate(refused), InvalidInput);
+        refused.memory_limit_bytes = std::size_t{70} << 20;
+        try
+        {
+            engine.simulate(refused);
+            FAIL() << "not refused";
+        }
+        catch (const InvalidInput &e)
+        {
+            // Once the sensitivities are dropped, not before.
+            EXPECT_NE(std::string(e.what()).find("regressions fitted on it"), std::string::npos) << e.what();
+        }
         EXPECT_EQ(engine.simulate(s).simm, margin);
 
         // What the sensitivities need counts in the engine's memory limit.
