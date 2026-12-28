@@ -61,6 +61,11 @@ namespace quantModeling::sa_ccr
         // small add-on and would leave an infinite slope on a tape.
         if (!(value_minus_collateral < 0.0))
             return T(1.0);
+        // The exponential below exp(-50) does not move the floor by a bit.
+        // Decided before the division: the add-on of an option about to
+        // expire out of the money underflows, and the slope is then 0 x inf.
+        if (value_minus_collateral < -50.0 * 2.0 * (1.0 - multiplier_floor) * add_on)
+            return T(multiplier_floor);
         const T exponent = value_minus_collateral / (2.0 * (1.0 - multiplier_floor) * add_on);
         const T m = multiplier_floor + (1.0 - multiplier_floor) * exp(exponent);
         if (m < 1.0)

@@ -1236,6 +1236,19 @@ def test_sensitivities_say_what_they_do_not_cover():
     assert body["adjustments"]["cva"]["value"] < 0
 
 
+def test_the_margin_of_the_sensitivities_is_chosen_on_the_whole_netting_set():
+    # The digital is left out of them; because of it, the margin the valuation
+    # shows is the regression's, not SIMM's.
+    digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
+    pf = _pf(_swap(0.047), digital, netting_set="example-dealer-im")
+    margin = ledger(pf, "example-dealer-im")["initial_margin"]
+    assert margin["model"] == "regression"
+    r = risks(pf, "example-dealer-im", borrowing_spread=0.004)
+    assert r.status_code == 200, r.text
+    assert r.json()["adjustments"]["mva"]["value"] < 0
+    assert any("Left out of these" in w for w in r.json()["warnings"])
+
+
 def test_an_american_option_has_its_sensitivities():
     """X8-A1 of WP 23 §20: before, it was left out of them."""
     put = _option(100.0, product="american_vanilla", call=False, years=2)

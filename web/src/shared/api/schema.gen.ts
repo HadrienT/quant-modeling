@@ -1642,6 +1642,8 @@ export interface components {
             expiry: number;
             fba: components["schemas"]["Estimate"];
             fca: components["schemas"]["Estimate"];
+            /** @description With a capital only */
+            kva?: components["schemas"]["Estimate"] | null;
             /** Label */
             label: string;
             /**
@@ -1656,6 +1658,8 @@ export interface components {
             move?: number | null;
             /** Move Label */
             move_label?: string | null;
+            /** @description With an initial margin only */
+            mva?: components["schemas"]["Estimate"] | null;
             /**
              * Tenor
              * @description Tenor of the swap, the swaption or the spread
@@ -8097,6 +8101,10 @@ export interface components {
             dva: components["schemas"]["Estimate"];
             fba: components["schemas"]["Estimate"];
             fca: components["schemas"]["Estimate"];
+            /** @description With a capital only */
+            kva?: components["schemas"]["Estimate"] | null;
+            /** @description With an initial margin only */
+            mva?: components["schemas"]["Estimate"] | null;
         };
         /** SeriesValue */
         SeriesValue: {
@@ -10055,9 +10063,8 @@ export interface components {
         };
         /**
          * XvaSensitivitiesRequest
-         * @description The netting set whose CVA, DVA and FVA are differentiated to every
-         *     market quote: every trade but a script, with or without variation
-         *     margin.
+         * @description The netting set whose adjustments are differentiated to every market
+         *     quote: every trade but a script, with or without margin.
          */
         XvaSensitivitiesRequest: {
             /**
@@ -10065,6 +10072,8 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
+            /** @description Also differentiate the KVA, on this capital. Neither with a stressed calibration nor with an exposure at default path by path; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA */
+            capital?: components["schemas"]["CapitalInput"] | null;
             /**
              * Counterparty Issuer
              * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
@@ -10107,6 +10116,11 @@ export interface components {
              */
             own_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
             /**
+             * Own Wrong Way Risk
+             * @description As in the valuation; needs wrong_way_everywhere
+             */
+            own_wrong_way_risk?: number;
+            /**
              * Paths
              * @default 5000
              */
@@ -10139,6 +10153,16 @@ export interface components {
              * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
              */
             volatility_term_structure?: boolean;
+            /**
+             * Wrong Way Everywhere
+             * @description Every adjustment under the scenario of wrong_way_risk, the unilateral CVA and the SA-CVA capital included. Not with the capital of the internal models method
+             */
+            wrong_way_everywhere?: boolean;
+            /**
+             * Wrong Way Risk
+             * @description As in the valuation: the CVA and the DVA, and their sensitivities, are then those of this scenario
+             */
+            wrong_way_risk?: number;
         };
         /** XvaSensitivitiesResponse */
         XvaSensitivitiesResponse: {
@@ -10184,7 +10208,7 @@ export interface components {
             model_risks: components["schemas"]["AdjustmentRisks"][];
             /**
              * Others
-             * @description Losses given default and funding spreads
+             * @description Losses given default and funding spreads; the initial margin's spread, the cost of capital and the wrong-way parameters when they are used
              */
             others: components["schemas"]["AdjustmentRisks"][];
             /** Own Credit */
