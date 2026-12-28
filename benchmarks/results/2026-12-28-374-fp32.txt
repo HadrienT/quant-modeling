@@ -1,0 +1,553 @@
+# Issue #374 lead 3, raw output. 2026-12-27, Intel(R) Xeon(R) Processor (shared, one thread), g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+$  fp32_levels_study check
+## check
+  FP64 template against path_steps.hpp, 20000 paths x 252 steps: 0 local vol and 0 Heston paths differ
+  Phi^-1 in FP32: largest relative error 4.0e-07 over the range, 3.4e-07 on the 100000 last words of each tail
+  words whose u is 1 once cast to float (Phi^-1 infinite): 128, i.e. 3.0e-08 a draw
+  flat 20 %, FP64 call     9.22741 +- 0.00239, exact 9.22701, gap +0.17 standard errors, chi2 17.4 / 16
+  flat 20 %, FP64 digital  49.46778 +- 0.00820, exact 49.45811, gap +1.18 standard errors, chi2 17.2 / 16
+  flat 20 %, FP32 call     9.22741 +- 0.00239, exact 9.22701, gap +0.17 standard errors, chi2 17.4 / 16
+  flat 20 %, FP32 digital  49.46777 +- 0.00820, exact 49.45811, gap +1.18 standard errors, chi2 17.2 / 16
+  63 steps, call                FP32 + correction 10.92534, plain FP64 10.92156, gap +0.44 standard errors, chi2 16.5 / 16
+  63 steps, digital             FP32 + correction 58.74718, plain FP64 58.74638, gap +0.02 standard errors, chi2 17.8 / 16
+  63 steps, up-and-out          FP32 + correction 5.60181, plain FP64 5.60801, gap -1.13 standard errors, chi2 15.7 / 16
+  63 steps, digital, last step  FP32 + correction 58.74935, plain FP64 58.73938, gap +0.33 standard errors, chi2 19.9 / 16
+
+$  fp32_levels_study time
+## time, CPU ONLY (says nothing of a GPU), ns, best of 9, one thread
+  Phi^-1, scalar, a draw     FP64   7.93  FP32   4.93  r = 0.62
+  local vol step, scalar     FP64  33.75  FP32  32.60  r = 0.97
+  Heston step, scalar        FP64   9.60  FP32   8.10  r = 0.84
+  local vol step, 128 lanes  FP64   4.92  FP32   2.94  r = 0.60
+  local vol, scalar, draw and step: r = 0.90
+  lanes against scalar, largest relative gap of S_T: FP64 3.9e-15, FP32 3.3e-06 (sink 7.60087e+06)
+
+$  fp32_levels_study floor
+## floor: gain N0 / (N0 r + N1 (1 + r)) when the correction level has N1 paths whatever its variance
+  N1/N0   1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+   0.00   1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+   0.01   0.98  1.22  1.39  1.62  1.94  2.42  3.19  3.81   0.650
+   0.03   0.94  1.17  1.33  1.54  1.83  2.26  2.95  3.48   0.618
+   0.05   0.91  1.12  1.27  1.47  1.74  2.13  2.74  3.20   0.587
+   0.10   0.83  1.02  1.15  1.32  1.54  1.85  2.33  2.67   0.515
+   0.20   0.71  0.86  0.96  1.09  1.25  1.47  1.79  2.00   0.389
+   0.30   0.62  0.75  0.83  0.93  1.05  1.22  1.45  1.60   0.282
+  Multilevel, every level (corrections included) at the same number of points, the minimum
+    levels 0..3, r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25
+    per level    0.33  0.38  0.42  0.45  0.50  0.56  0.62  0.67   r for 1.5x: 0.000
+    global       0.58  0.69  0.76  0.85  0.96  1.10  1.29  1.42   r for 1.5x: 0.222
+    switch       1.00  1.15  1.24  1.34  1.47  1.62  1.80  1.91   r for 1.5x: 0.476
+    levels 0..6, r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25
+    per level    0.33  0.38  0.42  0.45  0.50  0.56  0.62  0.67   r for 1.5x: 0.000
+    global       0.60  0.71  0.79  0.88  0.99  1.15  1.36  1.49   r for 1.5x: 0.247
+    switch       1.00  1.15  1.25  1.36  1.50  1.66  1.87  1.99   r for 1.5x: 0.497
+
+$  fp32_levels_study sum
+## sum: FP32 one-step paths, their payoffs added in FP32 and in FP64
+  2^15 paths: relative error of the FP32 sum: call  4.3e-06, digital  2.0e-05, hit count  0.0e+00; MC error of the call 8.3e-03
+  2^18 paths: relative error of the FP32 sum: call -3.5e-06, digital -1.1e-03, hit count  0.0e+00; MC error of the call 2.9e-03
+  2^21 paths: relative error of the FP32 sum: call -8.4e-05, digital  7.5e-03, hit count  0.0e+00; MC error of the call 1.0e-03
+  2^24 paths: relative error of the FP32 sum: call -6.3e-03, digital -1.1e-01, hit count  0.0e+00; MC error of the call 3.7e-04
+  2^27 paths: relative error of the FP32 sum: call -2.3e-01, digital -6.7e-01, hit count -7.5e-01; MC error of the call 1.3e-04
+
+$  fp32_levels_study mc lv 12 100000000
+## mc lv, 12 steps, 100000000 paths, Philox
+  P64  call                 11.00319 +- 0.00126  V0 159.5  kurt 3.1
+  P64  digital              57.96072 +- 0.00464  V0 2154  kurt 1.2
+  P64  up-and-out            5.81566 +- 0.00082  V0 67.26  kurt 3.0
+  P64  digital, last step   57.96275 +- 0.00402  V0 1618  kurt 1.4
+  z64  call                mean -2.64e-07 +- 9.9e-10  var  9.73e-11  kurt  5.4e+00  V1  9.73e-11 +- 2e-14  V1/V0  6.1e-13
+  z64  digital             mean -2.24e-06 +- 3.9e-06  var  1.54e-03  kurt  5.9e+06  V1  1.39e-03 +- 1e-06  V1/V0  6.5e-07  flips 17 (1.7e-07), window 1.54e-07 +- 1e-10, mean -5.7e-07 +- 1e-08
+  z64  up-and-out          mean  3.42e-06 +- 1.1e-06  var  1.18e-04  kurt  6.0e+06  V1  9.54e-05 +- 7e-08  V1/V0  1.4e-06  flips 19 (1.9e-07), window 1.53e-07 +- 1e-10, mean -2.9e-08 +- 3e-09
+  z64  digital, last step  mean -3.79e-06 +- 3.1e-09  var  9.50e-10  kurt  1.2e+01  V1  9.64e-10 +- 3e-13  V1/V0  6.0e-13
+  all  call                mean  1.59e-07 +- 1.0e-09  var  9.96e-11  kurt  5.4e+00  V1  9.96e-11 +- 2e-14  V1/V0  6.2e-13
+  all  digital             mean -5.10e-06 +- 3.8e-06  var  1.45e-03  kurt  6.2e+06  V1  1.42e-03 +- 1e-06  V1/V0  6.6e-07  flips 16 (1.6e-07), window 1.57e-07 +- 1e-10, mean -2.1e-07 +- 1e-08
+  all  up-and-out          mean  3.51e-06 +- 1.1e-06  var  1.14e-04  kurt  6.0e+06  V1  9.69e-05 +- 7e-08  V1/V0  1.4e-06  flips 20 (2.0e-07), window 1.56e-07 +- 1e-10, mean -4.1e-07 +- 3e-09
+  all  digital, last step  mean -3.44e-06 +- 3.1e-09  var  9.80e-10  kurt  1.2e+01  V1  9.92e-10 +- 3e-13  V1/V0  6.1e-13
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           6.25e-13  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  all, digital                        6.58e-07  1.00  1.25  1.42  1.66  1.99  2.49  3.32  3.99   0.665
+  all, up-and-out                     1.44e-06  1.00  1.25  1.42  1.66  1.99  2.49  3.32  3.98   0.664
+  all, digital, last step             6.13e-13  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+
+$  fp32_levels_study mc lv 63 2000000
+## mc lv, 63 steps, 2000000 paths, Philox
+  P64  call                 10.93417 +- 0.00873  V0 152.4  kurt 3.0
+  P64  digital              58.77166 +- 0.03268  V0 2136  kurt 1.2
+  P64  up-and-out            5.60497 +- 0.00563  V0 63.32  kurt 3.0
+  P64  digital, last step   58.78221 +- 0.03085  V0 1904  kurt 1.3
+  z64  call                mean -3.92e-07 +- 1.5e-08  var  4.77e-10  kurt  5.3e+00  V1  4.77e-10 +- 7e-13  V1/V0  3.1e-12
+  z64  digital             mean  4.43e-05 +- 4.8e-05  var  4.52e-03  kurt  2.0e+06  V1  3.19e-03 +- 2e-05  V1/V0  1.5e-06  flips 1 (5.0e-07), window 3.53e-07 +- 2e-09, mean -3.1e-07 +- 2e-07
+  z64  up-and-out          mean -1.13e-07 +- 2.0e-05  var  8.14e-04  kurt  1.0e+06  V1  1.95e-04 +- 1e-06  V1/V0  3.1e-06  flips 2 (1.0e-06), window 3.44e-07 +- 2e-09, mean 9.2e-08 +- 4e-08
+  z64  digital, last step  mean -3.76e-06 +- 7.5e-08  var  1.11e-08  kurt  2.8e+01  V1  1.11e-08 +- 4e-11  V1/V0  5.9e-12
+  all  call                mean  4.01e-08 +- 1.5e-08  var  4.79e-10  kurt  5.3e+00  V1  4.79e-10 +- 7e-13  V1/V0  3.1e-12
+  all  digital             mean  4.43e-05 +- 4.8e-05  var  4.52e-03  kurt  2.0e+06  V1  3.21e-03 +- 2e-05  V1/V0  1.5e-06  flips 1 (5.0e-07), window 3.55e-07 +- 2e-09, mean 4.1e-08 +- 2e-07
+  all  up-and-out          mean -1.41e-05 +- 1.4e-05  var  4.07e-04  kurt  2.0e+06  V1  1.96e-04 +- 1e-06  V1/V0  3.1e-06  flips 1 (5.0e-07), window 3.46e-07 +- 2e-09, mean -3.0e-07 +- 4e-08
+  all  digital, last step  mean -3.27e-06 +- 7.5e-08  var  1.12e-08  kurt  2.8e+01  V1  1.12e-08 +- 4e-11  V1/V0  5.9e-12
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           3.14e-12  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  all, digital                        1.50e-06  1.00  1.25  1.42  1.66  1.99  2.49  3.32  3.98   0.664
+  all, up-and-out                     3.10e-06  1.00  1.24  1.42  1.66  1.99  2.48  3.31  3.97   0.663
+  all, digital, last step             5.91e-12  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+
+$  fp32_levels_study mc lv 252 1000000
+## mc lv, 252 steps, 1000000 paths, Philox
+  P64  call                 10.92002 +- 0.01230  V0 151.2  kurt 3.0
+  P64  digital              58.91915 +- 0.04619  V0 2133  kurt 1.2
+  P64  up-and-out            5.44008 +- 0.00781  V0 61.02  kurt 3.1
+  P64  digital, last step   58.90546 +- 0.04491  V0 2017  kurt 1.3
+  z64  call                mean -6.77e-07 +- 4.3e-08  var  1.87e-09  kurt  5.3e+00  V1  1.87e-09 +- 4e-12  V1/V0  1.2e-11
+  z64  digital             mean -9.84e-05 +- 9.5e-05  var  9.05e-03  kurt  1.0e+06  V1  6.37e-03 +- 5e-05  V1/V0  3.0e-06  flips 1 (1.0e-06), window 7.04e-07 +- 5e-09, mean -9.1e-07 +- 5e-07
+  z64  up-and-out          mean -3.35e-07 +- 3.4e-08  var  1.19e-09  kurt  7.2e+00  V1  3.81e-04 +- 3e-06  V1/V0  6.2e-06  flips 0 (0.0e+00), window 7.04e-07 +- 4e-09, mean 2.2e-07 +- 1e-07
+  z64  digital, last step  mean -4.88e-06 +- 3.0e-07  var  8.93e-08  kurt  5.8e+01  V1  8.93e-08 +- 7e-10  V1/V0  4.4e-11
+  all  call                mean -2.73e-07 +- 4.3e-08  var  1.87e-09  kurt  5.3e+00  V1  1.87e-09 +- 4e-12  V1/V0  1.2e-11
+  all  digital             mean -9.84e-05 +- 9.5e-05  var  9.05e-03  kurt  1.0e+06  V1  6.41e-03 +- 5e-05  V1/V0  3.0e-06  flips 1 (1.0e-06), window 7.08e-07 +- 5e-09, mean -3.9e-07 +- 5e-07
+  all  up-and-out          mean -8.03e-08 +- 3.4e-08  var  1.19e-09  kurt  7.2e+00  V1  3.81e-04 +- 3e-06  V1/V0  6.2e-06  flips 0 (0.0e+00), window 7.05e-07 +- 4e-09, mean -1.7e-07 +- 1e-07
+  all  digital, last step  mean -4.22e-06 +- 3.0e-07  var  9.00e-08  kurt  5.7e+01  V1  9.00e-08 +- 7e-10  V1/V0  4.5e-11
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           1.24e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  all, digital                        3.00e-06  1.00  1.24  1.42  1.66  1.99  2.48  3.31  3.97   0.663
+  all, up-and-out                     6.25e-06  0.99  1.24  1.42  1.65  1.98  2.48  3.30  3.96   0.661
+  all, digital, last step             4.46e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+
+$  fp32_levels_study mc lv 1008 400000
+## mc lv, 1008 steps, 400000 paths, Philox
+  P64  call                 10.94209 +- 0.01945  V0 151.3  kurt 3.0
+  P64  digital              58.94174 +- 0.07302  V0 2133  kurt 1.2
+  P64  up-and-out            5.45560 +- 0.01237  V0 61.25  kurt 3.1
+  P64  digital, last step   58.94834 +- 0.07201  V0 2074  kurt 1.3
+  z64  call                mean -2.19e-06 +- 1.4e-07  var  7.43e-09  kurt  5.3e+00  V1  7.43e-09 +- 2e-11  V1/V0  4.9e-11
+  z64  digital             mean -3.25e-06 +- 4.0e-09  var  6.48e-12  kurt  1.2e+00  V1  1.29e-02 +- 1e-04  V1/V0  6.1e-06  flips 0 (0.0e+00), window 1.43e-06 +- 2e-08, mean -8.3e-06 +- 2e-06
+  z64  up-and-out          mean  6.00e-05 +- 6.1e-05  var  1.51e-03  kurt  4.0e+05  V1  7.47e-04 +- 8e-06  V1/V0  1.2e-05  flips 1 (2.5e-06), window 1.38e-06 +- 1e-08, mean 3.3e-07 +- 3e-07
+  z64  digital, last step  mean -1.15e-05 +- 1.3e-06  var  7.23e-07  kurt  1.1e+02  V1  7.24e-07 +- 1e-08  V1/V0  3.5e-10
+  all  call                mean -1.73e-06 +- 1.4e-07  var  7.44e-09  kurt  5.3e+00  V1  7.44e-09 +- 2e-11  V1/V0  4.9e-11
+  all  digital             mean -3.25e-06 +- 4.0e-09  var  6.48e-12  kurt  1.2e+00  V1  1.30e-02 +- 1e-04  V1/V0  6.1e-06  flips 0 (0.0e+00), window 1.43e-06 +- 2e-08, mean -8.2e-06 +- 2e-06
+  all  up-and-out          mean  6.03e-05 +- 6.1e-05  var  1.51e-03  kurt  4.0e+05  V1  7.40e-04 +- 8e-06  V1/V0  1.2e-05  flips 1 (2.5e-06), window 1.37e-06 +- 1e-08, mean -7.4e-08 +- 3e-07
+  all  digital, last step  mean -1.10e-05 +- 1.3e-06  var  7.27e-07  kurt  1.1e+02  V1  7.27e-07 +- 1e-08  V1/V0  3.5e-10
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           4.92e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  all, digital                        6.08e-06  0.99  1.24  1.42  1.65  1.98  2.48  3.30  3.96   0.661
+  all, up-and-out                     1.21e-05  0.99  1.24  1.41  1.65  1.98  2.47  3.29  3.94   0.659
+  all, digital, last step             3.50e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+
+$  fp32_levels_study mc heston 12 4000000
+## mc heston, xi 0.800000, 12 steps, 4000000 paths, Philox
+  P64  call                  8.41842 +- 0.00470  V0 88.4  kurt 8.0
+  P64  digital              63.87139 +- 0.02234  V0 1996  kurt 1.5
+  P64  up-and-out            7.04183 +- 0.00375  V0 56.31  kurt 2.5
+  P64  digital, last step   63.89359 +- 0.02053  V0 1687  kurt 1.7
+  z64  call                mean -1.86e-07 +- 1.4e-08  var  7.87e-10  kurt  5.6e+04  V1  7.87e-10 +- 9e-11  V1/V0  8.9e-12
+  z64  digital             mean -3.52e-06 +- 1.2e-09  var  6.06e-12  kurt  1.5e+00  V1  2.20e-03 +- 2e-05  V1/V0  1.1e-06  flips 0 (0.0e+00), window 2.43e-07 +- 2e-09, mean -3.7e-07 +- 2e-07
+  z64  up-and-out          mean  6.98e-06 +- 7.1e-06  var  2.04e-04  kurt  4.0e+06  V1  5.13e-05 +- 4e-07  V1/V0  9.1e-07  flips 1 (2.5e-07), window 6.91e-08 +- 6e-10, mean -2.5e-08 +- 2e-08
+  z64  digital, last step  mean -1.63e-06 +- 1.6e-06  var  1.09e-05  kurt  2.8e+05  V1  1.09e-05 +- 3e-06  V1/V0  6.5e-09
+  all  call                mean  8.01e-08 +- 2.3e-08  var  2.03e-09  kurt  2.9e+05  V1  2.03e-09 +- 5e-10  V1/V0  2.3e-11
+  all  digital             mean  2.03e-05 +- 2.4e-05  var  2.26e-03  kurt  4.0e+06  V1  2.39e-03 +- 4e-05  V1/V0  1.2e-06  flips 1 (2.5e-07), window 2.64e-07 +- 4e-09, mean -1.4e-07 +- 4e-07
+  all  up-and-out          mean  7.19e-06 +- 7.1e-06  var  2.04e-04  kurt  4.0e+06  V1  5.40e-05 +- 5e-07  V1/V0  9.6e-07  flips 1 (2.5e-07), window 7.26e-08 +- 6e-10, mean -1.7e-07 +- 2e-08
+  all  digital, last step  mean  6.50e-07 +- 2.4e-06  var  2.25e-05  kurt  5.0e+05  V1  2.25e-05 +- 8e-06  V1/V0  1.3e-08
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           2.30e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  all, digital                        1.20e-06  1.00  1.25  1.42  1.66  1.99  2.49  3.32  3.98   0.664
+  all, up-and-out                     9.59e-07  1.00  1.25  1.42  1.66  1.99  2.49  3.32  3.98   0.665
+  all, digital, last step             1.33e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+
+$  fp32_levels_study mc heston 63 2000000
+## mc heston, xi 0.800000, 63 steps, 2000000 paths, Philox
+  P64  call                  8.03876 +- 0.00617  V0 76.13  kurt 8.2
+  P64  digital              64.87813 +- 0.03132  V0 1962  kurt 1.6
+  P64  up-and-out            6.93148 +- 0.00508  V0 51.61  kurt 2.6
+  P64  digital, last step   64.87012 +- 0.03010  V0 1812  kurt 1.7
+  z64  call                mean -2.15e-06 +- 5.2e-06  var  5.42e-05  kurt  1.9e+05  V1  5.42e-05 +- 2e-05  V1/V0  7.1e-07
+  z64  digital             mean  4.40e-05 +- 1.4e-04  var  4.07e-02  kurt  2.2e+05  V1  1.95e-02 +- 3e-03  V1/V0  1.0e-05  flips 9 (4.5e-06), window 2.16e-06 +- 4e-07, mean 4.4e-05 +- 4e-05
+  z64  up-and-out          mean -2.12e-06 +- 5.2e-06  var  5.41e-05  kurt  1.9e+05  V1  3.90e-04 +- 1e-04  V1/V0  7.6e-06  flips 0 (0.0e+00), window 4.45e-07 +- 2e-07, mean -3.3e-06 +- 5e-06
+  z64  digital, last step  mean  5.10e-05 +- 5.5e-05  var  5.97e-03  kurt  1.2e+06  V1  5.97e-03 +- 5e-03  V1/V0  3.3e-06
+  all  call                mean -3.27e-06 +- 5.1e-06  var  5.22e-05  kurt  1.3e+05  V1  5.22e-05 +- 1e-05  V1/V0  6.9e-07
+  all  digital             mean  4.40e-05 +- 1.4e-04  var  4.07e-02  kurt  2.2e+05  V1  2.79e-02 +- 5e-03  V1/V0  1.4e-05  flips 9 (4.5e-06), window 3.08e-06 +- 5e-07, mean 9.9e-05 +- 5e-05
+  all  up-and-out          mean -1.74e-05 +- 1.5e-05  var  4.59e-04  kurt  1.6e+06  V1  3.82e-04 +- 8e-05  V1/V0  7.4e-06  flips 1 (5.0e-07), window 4.40e-07 +- 1e-07, mean -2.6e-07 +- 3e-06
+  all  digital, last step  mean  7.76e-05 +- 5.3e-05  var  5.58e-03  kurt  1.3e+06  V1  5.58e-03 +- 5e-03  V1/V0  3.1e-06
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           6.85e-07  1.00  1.25  1.42  1.66  1.99  2.49  3.32  3.99   0.665
+  all, digital                        1.42e-05  0.99  1.24  1.41  1.65  1.97  2.47  3.28  3.93   0.659
+  all, up-and-out                     7.40e-06  0.99  1.24  1.42  1.65  1.98  2.47  3.30  3.95   0.661
+  all, digital, last step             3.08e-06  1.00  1.24  1.42  1.66  1.99  2.48  3.31  3.97   0.663
+
+$  fp32_levels_study mc heston 252 2000000
+## mc heston, xi 0.800000, 252 steps, 2000000 paths, Philox
+  P64  call                  7.99939 +- 0.00612  V0 74.91  kurt 8.1
+  P64  digital              64.99456 +- 0.03129  V0 1958  kurt 1.6
+  P64  up-and-out            6.88565 +- 0.00504  V0 50.74  kurt 2.6
+  P64  digital, last step   65.00087 +- 0.03067  V0 1881  kurt 1.7
+  z64  call                mean  1.59e-05 +- 6.3e-05  var  7.89e-03  kurt  5.8e+03  V1  7.89e-03 +- 4e-04  V1/V0  1.1e-04
+  z64  digital             mean  8.05e-04 +- 8.0e-04  var  1.29e+00  kurt  7.0e+03  V1  1.29e+00 +- 8e-02  V1/V0  6.6e-04  flips 285 (1.4e-04), window 1.21e-04 +- 7e-06, mean -5.1e-04 +- 7e-04
+  z64  up-and-out          mean  3.34e-05 +- 8.7e-05  var  1.52e-02  kurt  2.6e+04  V1  1.59e-02 +- 1e-03  V1/V0  3.1e-04  flips 22 (1.1e-05), window 1.12e-05 +- 1e-06, mean 6.6e-06 +- 4e-05
+  z64  digital, last step  mean  4.60e-04 +- 6.1e-04  var  7.44e-01  kurt  9.0e+03  V1  7.44e-01 +- 5e-02  V1/V0  4.0e-04
+  all  call                mean  8.38e-05 +- 6.6e-05  var  8.71e-03  kurt  5.3e+03  V1  8.71e-03 +- 4e-04  V1/V0  1.2e-04
+  all  digital             mean  1.09e-03 +- 8.7e-04  var  1.50e+00  kurt  6.0e+03  V1  1.50e+00 +- 8e-02  V1/V0  7.6e-04  flips 331 (1.7e-04), window 1.39e-04 +- 8e-06, mean -8.0e-04 +- 7e-04
+  all  up-and-out          mean  1.84e-05 +- 1.0e-04  var  2.08e-02  kurt  2.2e+04  V1  2.08e-02 +- 2e-03  V1/V0  4.1e-04  flips 35 (1.7e-05), window 1.78e-05 +- 3e-06, mean -1.9e-04 +- 1e-04
+  all  digital, last step  mean  4.35e-04 +- 6.4e-04  var  8.23e-01  kurt  8.3e+03  V1  8.23e-01 +- 5e-02  V1/V0  4.4e-04
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           1.16e-04  0.97  1.21  1.38  1.61  1.93  2.40  3.19  3.81   0.644
+  all, digital                        7.65e-04  0.93  1.15  1.31  1.53  1.82  2.26  2.98  3.55   0.611
+  all, up-and-out                     4.10e-04  0.95  1.18  1.34  1.56  1.87  2.32  3.07  3.66   0.625
+  all, digital, last step             4.37e-04  0.94  1.18  1.34  1.56  1.86  2.32  3.06  3.65   0.624
+
+$  fp32_levels_study mc heston 1008 500000
+## mc heston, xi 0.800000, 1008 steps, 500000 paths, Philox
+  P64  call                  7.99066 +- 0.01224  V0 74.87  kurt 8.7
+  P64  digital              64.99922 +- 0.06258  V0 1958  kurt 1.6
+  P64  up-and-out            6.88489 +- 0.01007  V0 50.7  kurt 2.5
+  P64  digital, last step   64.99685 +- 0.06195  V0 1919  kurt 1.6
+  z64  call                mean  3.80e-04 +- 3.5e-04  var  6.23e-02  kurt  5.6e+02  V1  6.23e-02 +- 2e-03  V1/V0  8.3e-04
+  z64  digital             mean  9.70e-03 +- 4.6e-03  var  1.08e+01  kurt  8.4e+02  V1  1.08e+01 +- 4e-01  V1/V0  5.5e-03  flips 597 (1.2e-03), window 1.18e-03 +- 6e-05, mean -4.2e-03 +- 5e-03
+  z64  up-and-out          mean  1.26e-03 +- 5.5e-04  var  1.50e-01  kurt  3.0e+03  V1  1.50e-01 +- 1e-02  V1/V0  3.0e-03  flips 70 (1.4e-04), window 1.41e-04 +- 2e-05, mean -9.0e-04 +- 4e-04
+  z64  digital, last step  mean  2.47e-03 +- 3.8e-03  var  7.08e+00  kurt  1.0e+03  V1  7.08e+00 +- 3e-01  V1/V0  3.7e-03
+  all  call                mean  2.18e-04 +- 3.6e-04  var  6.36e-02  kurt  4.8e+02  V1  6.36e-02 +- 2e-03  V1/V0  8.5e-04
+  all  digital             mean -5.74e-04 +- 4.8e-03  var  1.16e+01  kurt  7.8e+02  V1  1.16e+01 +- 5e-01  V1/V0  5.9e-03  flips 641 (1.3e-03), window 1.28e-03 +- 6e-05, mean -8.2e-03 +- 6e-03
+  all  up-and-out          mean  5.04e-04 +- 5.8e-04  var  1.68e-01  kurt  2.8e+03  V1  1.68e-01 +- 1e-02  V1/V0  3.3e-03  flips 81 (1.6e-04), window 1.56e-04 +- 2e-05, mean -1.3e-03 +- 5e-04
+  all  digital, last step  mean -1.53e-03 +- 4.0e-03  var  7.84e+00  kurt  9.1e+02  V1  7.84e+00 +- 3e-01  V1/V0  4.1e-03
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           8.50e-04  0.92  1.15  1.31  1.52  1.81  2.25  2.96  3.53   0.608
+  all, digital                        5.92e-03  0.81  1.00  1.14  1.32  1.56  1.91  2.48  2.91   0.521
+  all, up-and-out                     3.32e-03  0.86  1.06  1.20  1.39  1.65  2.04  2.66  3.14   0.555
+  all, digital, last step             4.09e-03  0.84  1.04  1.18  1.37  1.62  1.99  2.60  3.06   0.543
+
+$ QM_FP32_XI=0.3 fp32_levels_study mc heston 252 500000
+## mc heston, xi 0.300000, 252 steps, 500000 paths, Philox
+  P64  call                  9.04055 +- 0.01570  V0 123.3  kurt 4.2
+  P64  digital              56.12805 +- 0.06616  V0 2189  kurt 1.1
+  P64  up-and-out            5.67546 +- 0.01097  V0 60.2  kurt 3.0
+  P64  digital, last step   56.14321 +- 0.06442  V0 2075  kurt 1.2
+  z64  call                mean -7.91e-07 +- 6.7e-08  var  2.24e-09  kurt  5.4e+00  V1  2.24e-09 +- 7e-12  V1/V0  1.8e-11
+  z64  digital             mean  1.87e-04 +- 1.9e-04  var  1.81e-02  kurt  5.0e+05  V1  7.78e-03 +- 7e-05  V1/V0  3.6e-06  flips 1 (2.0e-06), window 8.60e-07 +- 8e-09, mean -3.0e-06 +- 7e-07
+  z64  up-and-out          mean -6.31e-07 +- 5.7e-08  var  1.65e-09  kurt  6.3e+00  V1  3.99e-04 +- 5e-06  V1/V0  6.6e-06  flips 0 (0.0e+00), window 6.98e-07 +- 8e-09, mean 5.2e-07 +- 2e-07
+  z64  digital, last step  mean -5.84e-06 +- 5.7e-07  var  1.64e-07  kurt  2.1e+02  V1  1.64e-07 +- 3e-09  V1/V0  7.9e-11
+  all  call                mean -4.30e-07 +- 6.7e-08  var  2.24e-09  kurt  5.4e+00  V1  2.24e-09 +- 7e-12  V1/V0  1.8e-11
+  all  digital             mean  1.87e-04 +- 1.9e-04  var  1.81e-02  kurt  5.0e+05  V1  7.75e-03 +- 7e-05  V1/V0  3.5e-06  flips 1 (2.0e-06), window 8.57e-07 +- 8e-09, mean -2.0e-06 +- 7e-07
+  all  up-and-out          mean -3.93e-07 +- 5.7e-08  var  1.65e-09  kurt  6.3e+00  V1  3.99e-04 +- 5e-06  V1/V0  6.6e-06  flips 0 (0.0e+00), window 6.97e-07 +- 8e-09, mean 1.6e-07 +- 2e-07
+  all  digital, last step  mean -5.03e-06 +- 5.7e-07  var  1.64e-07  kurt  2.6e+02  V1  1.65e-07 +- 4e-09  V1/V0  7.9e-11
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  all, call                           1.82e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  all, digital                        3.54e-06  0.99  1.24  1.42  1.66  1.99  2.48  3.31  3.97   0.663
+  all, up-and-out                     6.62e-06  0.99  1.24  1.42  1.65  1.98  2.48  3.30  3.95   0.661
+  all, digital, last step             7.93e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+
+$  fp32_levels_study rqmc lv 12 16
+## rqmc lv, 12 steps, 32 replicates (a variance over them: +-25 %)
+  z64  call                mean -2.75e-07 +- 6.8e-09  var  9.72e-11  kurt  5.4e+00  V1  9.73e-11 +- 1e-13  V1/V0  6.1e-13
+  z64  digital             mean -3.19e-06 +- 1.8e-09  var  6.54e-12  kurt  1.2e+00  V1  1.39e-03 +- 7e-06  V1/V0  6.4e-07  flips 0 (0.0e+00), window 1.53e-07 +- 8e-10, mean -7.2e-07 +- 7e-08
+  z64  up-and-out          mean -7.18e-08 +- 5.5e-09  var  6.27e-11  kurt  6.9e+00  V1  9.57e-05 +- 5e-07  V1/V0  1.4e-06  flips 0 (0.0e+00), window 1.53e-07 +- 7e-10, mean -1.1e-08 +- 2e-08
+  z64  digital, last step  mean -3.87e-06 +- 2.1e-08  var  9.48e-10  kurt  1.2e+01  V1  9.63e-10 +- 2e-12  V1/V0  6.0e-13
+  all  call                mean  2.78e-07 +- 6.9e-09  var  9.86e-11  kurt  5.4e+00  V1  9.86e-11 +- 1e-13  V1/V0  6.2e-13
+  all  digital             mean -3.19e-06 +- 1.8e-09  var  6.54e-12  kurt  1.2e+00  V1  1.40e-03 +- 7e-06  V1/V0  6.5e-07  flips 0 (0.0e+00), window 1.55e-07 +- 8e-10, mean -4.5e-07 +- 7e-08
+  all  up-and-out          mean  2.40e-07 +- 5.5e-09  var  6.33e-11  kurt  6.9e+00  V1  9.76e-05 +- 5e-07  V1/V0  1.4e-06  flips 0 (0.0e+00), window 1.56e-07 +- 7e-10, mean -5.0e-07 +- 2e-08
+  all  digital, last step  mean -3.39e-06 +- 2.1e-08  var  9.60e-10  kurt  1.2e+01  V1  9.72e-10 +- 2e-12  V1/V0  6.0e-13
+  V0, V1 = N Var[replicate mean]; V1 used in the gain: the larger of the RQMC's and of E[Y^2] (V1 above)
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  call                N 2^10 mean 11.00643 +- 0.00520 V0 8.867e-01 (MC/RQMC  180.0) V1 z64  7.0e-11 all  7.1e-11, E[Y^2] all  9.9e-11
+  call, 2^10                          1.11e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^12 mean 11.00451 +- 0.00113 V0 1.668e-01 (MC/RQMC  956.6) V1 z64  9.0e-11 all  1.0e-10, E[Y^2] all  9.9e-11
+  call, 2^12                          6.14e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^14 mean 11.00445 +- 0.00045 V0 1.041e-01 (MC/RQMC 1532.6) V1 z64  8.4e-11 all  2.4e-10, E[Y^2] all  9.9e-11
+  call, 2^14                          2.29e-09  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^16 mean 11.00461 +- 0.00012 V0 2.968e-02 (MC/RQMC 5376.4) V1 z64  6.4e-11 all  7.7e-10, E[Y^2] all  9.9e-11
+  call, 2^16                          2.59e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital             N 2^10 mean 57.99748 +- 0.06950 V0 1.583e+02 (MC/RQMC   13.6) V1 z64  4.8e-13 all  4.8e-13, E[Y^2] all  1.4e-03
+  digital, 2^10                       8.84e-06  0.99  1.24  1.42  1.65  1.98  2.47  3.29  3.95   0.660
+  digital             N 2^12 mean 57.95103 +- 0.02886 V0 1.091e+02 (MC/RQMC   19.7) V1 z64  3.3e-13 all  3.3e-13, E[Y^2] all  1.4e-03
+  digital, 2^12                       1.28e-05  0.99  1.24  1.41  1.65  1.98  2.47  3.28  3.94   0.659
+  digital             N 2^14 mean 57.97443 +- 0.01304 V0 8.918e+01 (MC/RQMC   24.2) V1 z64  2.7e-13 all  2.7e-13, E[Y^2] all  1.4e-03
+  digital, 2^14                       1.57e-05  0.99  1.24  1.41  1.65  1.97  2.46  3.28  3.93   0.658
+  digital             N 2^16 mean 57.95956 +- 0.00559 V0 6.544e+01 (MC/RQMC   32.9) V1 z64  2.0e-13 all  2.0e-13, E[Y^2] all  1.4e-03
+  digital, 2^16                       2.14e-05  0.99  1.23  1.41  1.64  1.97  2.46  3.27  3.92   0.657
+  up-and-out          N 2^10 mean 5.84513 +- 0.01834 V0 1.102e+01 (MC/RQMC    6.1) V1 z64  6.1e-11 all  5.5e-11, E[Y^2] all  9.8e-05
+  up-and-out, 2^10                    8.86e-06  0.99  1.24  1.42  1.65  1.98  2.47  3.29  3.95   0.660
+  up-and-out          N 2^12 mean 5.82073 +- 0.00910 V0 1.085e+01 (MC/RQMC    6.2) V1 z64  4.1e-11 all  4.8e-11, E[Y^2] all  9.8e-05
+  up-and-out, 2^12                    8.99e-06  0.99  1.24  1.42  1.65  1.98  2.47  3.29  3.95   0.660
+  up-and-out          N 2^14 mean 5.81765 +- 0.00328 V0 5.646e+00 (MC/RQMC   11.9) V1 z64  3.9e-11 all  1.0e-10, E[Y^2] all  9.8e-05
+  up-and-out, 2^14                    1.73e-05  0.99  1.23  1.41  1.64  1.97  2.46  3.28  3.93   0.658
+  up-and-out          N 2^16 mean 5.82060 +- 0.00175 V0 6.442e+00 (MC/RQMC   10.5) V1 z64  4.0e-11 all  2.9e-10, E[Y^2] all  9.8e-05
+  up-and-out, 2^16                    1.51e-05  0.99  1.24  1.41  1.65  1.97  2.46  3.28  3.93   0.659
+  digital, last step  N 2^10 mean 57.93548 +- 0.02919 V0 2.792e+01 (MC/RQMC   57.9) V1 z64  9.3e-10 all  1.1e-09, E[Y^2] all  9.7e-10
+  digital, last step, 2^10            3.77e-11  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  digital, last step  N 2^12 mean 57.96188 +- 0.00826 V0 8.940e+00 (MC/RQMC  180.9) V1 z64  7.7e-10 all  7.6e-10, E[Y^2] all  9.7e-10
+  digital, last step, 2^12            1.09e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  digital, last step  N 2^14 mean 57.96685 +- 0.00328 V0 5.656e+00 (MC/RQMC  286.0) V1 z64  9.2e-10 all  1.6e-09, E[Y^2] all  9.7e-10
+  digital, last step, 2^14            2.83e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  digital, last step  N 2^16 mean 57.96261 +- 0.00106 V0 2.336e+00 (MC/RQMC  692.6) V1 z64  7.6e-10 all  3.8e-09, E[Y^2] all  9.7e-10
+  digital, last step, 2^16            1.62e-09  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+
+$  fp32_levels_study rqmc lv 252 14
+## rqmc lv, 252 steps, 32 replicates (a variance over them: +-25 %)
+  z64  call                mean -6.87e-07 +- 6.0e-08  var  1.88e-09  kurt  5.3e+00  V1  1.88e-09 +- 5e-12  V1/V0  1.2e-11
+  z64  digital             mean -3.24e-06 +- 3.5e-09  var  6.48e-12  kurt  1.2e+00  V1  6.40e-03 +- 6e-05  V1/V0  3.0e-06  flips 0 (0.0e+00), window 7.07e-07 +- 7e-09, mean -1.0e-06 +- 7e-07
+  z64  up-and-out          mean  3.70e-05 +- 3.7e-05  var  7.31e-04  kurt  5.2e+05  V1  3.72e-04 +- 4e-06  V1/V0  6.1e-06  flips 1 (1.9e-06), window 6.91e-07 +- 6e-09, mean 3.6e-07 +- 1e-07
+  z64  digital, last step  mean -4.95e-06 +- 4.1e-07  var  8.99e-08  kurt  5.5e+01  V1  8.99e-08 +- 9e-10  V1/V0  4.5e-11
+  all  call                mean -4.73e-07 +- 6.0e-08  var  1.88e-09  kurt  5.4e+00  V1  1.88e-09 +- 5e-12  V1/V0  1.2e-11
+  all  digital             mean -3.24e-06 +- 3.5e-09  var  6.48e-12  kurt  1.2e+00  V1  6.42e-03 +- 6e-05  V1/V0  3.0e-06  flips 0 (0.0e+00), window 7.10e-07 +- 7e-09, mean -1.7e-06 +- 7e-07
+  all  up-and-out          mean -2.96e-07 +- 4.8e-08  var  1.18e-09  kurt  7.2e+00  V1  3.66e-04 +- 4e-06  V1/V0  6.0e-06  flips 0 (0.0e+00), window 6.80e-07 +- 6e-09, mean 1.7e-07 +- 1e-07
+  all  digital, last step  mean -5.10e-06 +- 4.1e-07  var  8.99e-08  kurt  5.7e+01  V1  8.99e-08 +- 9e-10  V1/V0  4.5e-11
+  V0, V1 = N Var[replicate mean]; V1 used in the gain: the larger of the RQMC's and of E[Y^2] (V1 above)
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  call                N 2^10 mean 10.90455 +- 0.00322 V0 3.391e-01 (MC/RQMC  445.6) V1 z64  1.5e-09 all  1.6e-09, E[Y^2] all  1.9e-09
+  call, 2^10                          5.55e-09  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^12 mean 10.90806 +- 0.00102 V0 1.355e-01 (MC/RQMC 1115.1) V1 z64  1.9e-09 all  2.0e-09, E[Y^2] all  1.9e-09
+  call, 2^12                          1.44e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  call                N 2^14 mean 10.90937 +- 0.00027 V0 3.753e-02 (MC/RQMC 4026.6) V1 z64  1.8e-09 all  2.7e-09, E[Y^2] all  1.9e-09
+  call, 2^14                          7.33e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital             N 2^10 mean 58.81610 +- 0.03848 V0 4.852e+01 (MC/RQMC   44.0) V1 z64  1.5e-13 all  1.5e-13, E[Y^2] all  6.4e-03
+  digital, 2^10                       1.32e-04  0.97  1.21  1.38  1.61  1.92  2.40  3.18  3.80   0.643
+  digital             N 2^12 mean 58.85166 +- 0.01791 V0 4.206e+01 (MC/RQMC   50.7) V1 z64  1.3e-13 all  1.3e-13, E[Y^2] all  6.4e-03
+  digital, 2^12                       1.53e-04  0.97  1.20  1.38  1.60  1.92  2.39  3.17  3.79   0.641
+  digital             N 2^14 mean 58.85892 +- 0.01032 V0 5.586e+01 (MC/RQMC   38.2) V1 z64  1.7e-13 all  1.7e-13, E[Y^2] all  6.4e-03
+  digital, 2^14                       1.15e-04  0.97  1.21  1.38  1.61  1.93  2.40  3.19  3.81   0.644
+  up-and-out          N 2^10 mean 5.42097 +- 0.01226 V0 4.927e+00 (MC/RQMC   12.4) V1 z64  8.4e-10 all  8.8e-10, E[Y^2] all  3.7e-04
+  up-and-out, 2^10                    7.44e-05  0.98  1.22  1.39  1.62  1.94  2.42  3.22  3.85   0.649
+  up-and-out          N 2^12 mean 5.43374 +- 0.00654 V0 5.611e+00 (MC/RQMC   10.9) V1 z64  1.0e-09 all  9.4e-10, E[Y^2] all  3.7e-04
+  up-and-out, 2^12                    6.53e-05  0.98  1.22  1.39  1.62  1.95  2.43  3.22  3.86   0.650
+  up-and-out          N 2^14 mean 5.43970 +- 0.00277 V0 4.022e+00 (MC/RQMC   15.2) V1 z64  7.3e-04 all  1.3e-09, E[Y^2] all  3.7e-04
+  up-and-out, 2^14                    9.11e-05  0.97  1.21  1.39  1.62  1.94  2.41  3.20  3.83   0.647
+  digital, last step  N 2^10 mean 58.84510 +- 0.01816 V0 1.081e+01 (MC/RQMC  186.7) V1 z64  6.9e-08 all  7.9e-08, E[Y^2] all  9.0e-08
+  digital, last step, 2^10            8.32e-09  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital, last step  N 2^12 mean 58.85976 +- 0.00991 V0 1.287e+01 (MC/RQMC  156.9) V1 z64  9.6e-08 all  1.7e-07, E[Y^2] all  9.0e-08
+  digital, last step, 2^12            1.32e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital, last step  N 2^14 mean 58.86150 +- 0.00393 V0 8.079e+00 (MC/RQMC  249.8) V1 z64  9.6e-08 all  1.2e-07, E[Y^2] all  9.0e-08
+  digital, last step, 2^14            1.44e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+
+$  fp32_levels_study rqmc lv 1008 12
+## rqmc lv, 1008 steps, 32 replicates (a variance over them: +-25 %)
+  z64  call                mean -2.47e-06 +- 2.4e-07  var  7.41e-09  kurt  5.3e+00  V1  7.42e-09 +- 4e-11  V1/V0  4.9e-11
+  z64  digital             mean -3.25e-06 +- 7.0e-09  var  6.48e-12  kurt  1.2e+00  V1  1.33e-02 +- 3e-04  V1/V0  6.2e-06  flips 0 (0.0e+00), window 1.47e-06 +- 3e-08, mean -6.6e-06 +- 3e-06
+  z64  up-and-out          mean  2.16e-04 +- 2.2e-04  var  6.21e-03  kurt  1.3e+05  V1  7.56e-04 +- 1e-05  V1/V0  1.2e-05  flips 1 (7.6e-06), window 1.39e-06 +- 2e-08, mean 1.8e-06 +- 6e-07
+  z64  digital, last step  mean -1.21e-05 +- 2.4e-06  var  7.48e-07  kurt  1.2e+02  V1  7.48e-07 +- 2e-08  V1/V0  3.6e-10
+  all  call                mean -2.32e-06 +- 2.4e-07  var  7.41e-09  kurt  5.3e+00  V1  7.42e-09 +- 4e-11  V1/V0  4.9e-11
+  all  digital             mean -3.25e-06 +- 7.0e-09  var  6.48e-12  kurt  1.2e+00  V1  1.29e-02 +- 3e-04  V1/V0  6.0e-06  flips 0 (0.0e+00), window 1.43e-06 +- 3e-08, mean -6.1e-06 +- 3e-06
+  all  up-and-out          mean  2.16e-04 +- 2.2e-04  var  6.21e-03  kurt  1.3e+05  V1  7.52e-04 +- 1e-05  V1/V0  1.2e-05  flips 1 (7.6e-06), window 1.39e-06 +- 2e-08, mean 2.1e-06 +- 6e-07
+  all  digital, last step  mean -1.22e-05 +- 2.3e-06  var  7.21e-07  kurt  1.2e+02  V1  7.22e-07 +- 2e-08  V1/V0  3.5e-10
+  V0, V1 = N Var[replicate mean]; V1 used in the gain: the larger of the RQMC's and of E[Y^2] (V1 above)
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  call                N 2^10 mean 10.90276 +- 0.00320 V0 3.354e-01 (MC/RQMC  449.5) V1 z64  7.1e-09 all  7.6e-09, E[Y^2] all  7.4e-09
+  call, 2^10                          2.26e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  call                N 2^12 mean 10.90422 +- 0.00097 V0 1.238e-01 (MC/RQMC 1217.7) V1 z64  7.6e-09 all  1.0e-08, E[Y^2] all  7.4e-09
+  call, 2^12                          8.39e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  3.99   0.666
+  digital             N 2^10 mean 58.86835 +- 0.03759 V0 4.631e+01 (MC/RQMC   46.1) V1 z64  1.4e-13 all  1.4e-13, E[Y^2] all  1.3e-02
+  digital, 2^10                       2.79e-04  0.95  1.19  1.36  1.58  1.89  2.35  3.11  3.72   0.632
+  digital             N 2^12 mean 58.88432 +- 0.01735 V0 3.947e+01 (MC/RQMC   54.1) V1 z64  1.2e-13 all  1.2e-13, E[Y^2] all  1.3e-02
+  digital, 2^12                       3.27e-04  0.95  1.18  1.35  1.57  1.88  2.34  3.10  3.70   0.630
+  up-and-out          N 2^10 mean 5.43933 +- 0.00987 V0 3.189e+00 (MC/RQMC   19.2) V1 z64  6.2e-09 all  4.5e-09, E[Y^2] all  7.5e-04
+  up-and-out, 2^10                    2.36e-04  0.96  1.19  1.36  1.59  1.90  2.36  3.13  3.74   0.635
+  up-and-out          N 2^12 mean 5.44744 +- 0.00684 V0 6.137e+00 (MC/RQMC   10.0) V1 z64  6.2e-03 all  6.2e-03, E[Y^2] all  7.5e-04
+  up-and-out, 2^12                    1.01e-03  0.92  1.14  1.30  1.51  1.80  2.23  2.93  3.49   0.603
+  digital, last step  N 2^10 mean 58.87979 +- 0.01967 V0 1.268e+01 (MC/RQMC  163.7) V1 z64  9.0e-07 all  9.3e-07, E[Y^2] all  7.2e-07
+  digital, last step, 2^10            7.33e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital, last step  N 2^12 mean 58.89097 +- 0.00987 V0 1.277e+01 (MC/RQMC  162.5) V1 z64  6.8e-07 all  5.5e-07, E[Y^2] all  7.2e-07
+  digital, last step, 2^12            5.65e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+
+$  fp32_levels_study rqmc heston 12 16
+## rqmc heston, 12 steps, 32 replicates (a variance over them: +-25 %)
+  z64  call                mean -1.34e-07 +- 3.1e-08  var  2.07e-09  kurt  4.4e+05  V1  2.07e-09 +- 9e-10  V1/V0  2.3e-11
+  z64  digital             mean  4.18e-05 +- 4.5e-05  var  4.31e-03  kurt  2.1e+06  V1  2.22e-03 +- 3e-05  V1/V0  1.1e-06  flips 1 (4.8e-07), window 2.45e-07 +- 4e-09, mean -5.9e-07 +- 4e-07
+  z64  up-and-out          mean -9.90e-08 +- 3.1e-08  var  2.05e-09  kurt  4.5e+05  V1  5.21e-05 +- 6e-07  V1/V0  9.2e-07  flips 0 (0.0e+00), window 7.02e-08 +- 8e-10, mean -5.4e-08 +- 2e-08
+  z64  digital, last step  mean -4.19e-06 +- 2.1e-06  var  9.43e-06  kurt  2.9e+05  V1  9.43e-06 +- 3e-06  V1/V0  5.6e-09
+  all  call                mean  2.46e-07 +- 5.3e-08  var  5.94e-09  kurt  3.8e+05  V1  5.94e-09 +- 3e-09  V1/V0  6.7e-11
+  all  digital             mean -4.89e-05 +- 4.5e-05  var  4.31e-03  kurt  2.1e+06  V1  2.50e-03 +- 1e-04  V1/V0  1.3e-06  flips 1 (4.8e-07), window 2.76e-07 +- 1e-08, mean 8.6e-07 +- 1e-06
+  all  up-and-out          mean  2.13e-07 +- 5.3e-08  var  5.89e-09  kurt  3.9e+05  V1  5.61e-05 +- 9e-07  V1/V0  1.0e-06  flips 0 (0.0e+00), window 7.56e-08 +- 1e-09, mean -1.6e-07 +- 3e-08
+  all  digital, last step  mean -6.18e-06 +- 2.2e-06  var  9.71e-06  kurt  2.3e+05  V1  9.71e-06 +- 3e-06  V1/V0  5.8e-09
+  V0, V1 = N Var[replicate mean]; V1 used in the gain: the larger of the RQMC's and of E[Y^2] (V1 above)
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  call                N 2^10 mean 8.43333 +- 0.02131 V0 1.488e+01 (MC/RQMC    5.9) V1 z64  3.8e-10 all  4.1e-10, E[Y^2] all  5.9e-09
+  call, 2^10                          3.99e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^12 mean 8.42640 +- 0.00943 V0 1.165e+01 (MC/RQMC    7.6) V1 z64  1.8e-08 all  1.9e-08, E[Y^2] all  5.9e-09
+  call, 2^12                          1.65e-09  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^14 mean 8.41198 +- 0.00447 V0 1.046e+01 (MC/RQMC    8.4) V1 z64  5.2e-09 all  1.1e-08, E[Y^2] all  5.9e-09
+  call, 2^14                          1.01e-09  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  call                N 2^16 mean 8.41540 +- 0.00237 V0 1.178e+01 (MC/RQMC    7.5) V1 z64  2.2e-09 all  7.2e-09, E[Y^2] all  5.9e-09
+  call, 2^16                          6.16e-10  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.667
+  digital             N 2^10 mean 64.02394 +- 0.12725 V0 5.306e+02 (MC/RQMC    3.8) V1 z64  1.6e-12 all  1.6e-12, E[Y^2] all  2.5e-03
+  digital, 2^10                       4.71e-06  0.99  1.24  1.42  1.65  1.99  2.48  3.30  3.96   0.662
+  digital             N 2^12 mean 63.93613 +- 0.06359 V0 5.299e+02 (MC/RQMC    3.8) V1 z64  1.6e-12 all  1.6e-12, E[Y^2] all  2.5e-03
+  digital, 2^12                       4.71e-06  0.99  1.24  1.42  1.65  1.99  2.48  3.30  3.96   0.662
+  digital             N 2^14 mean 63.92724 +- 0.03191 V0 5.338e+02 (MC/RQMC    3.7) V1 z64  1.6e-12 all  1.6e-12, E[Y^2] all  2.5e-03
+  digital, 2^14                       4.68e-06  0.99  1.24  1.42  1.65  1.99  2.48  3.30  3.96   0.662
+  digital             N 2^16 mean 63.88319 +- 0.01783 V0 6.670e+02 (MC/RQMC    3.0) V1 z64  4.3e-03 all  4.3e-03, E[Y^2] all  2.5e-03
+  digital, 2^16                       6.47e-06  0.99  1.24  1.42  1.65  1.98  2.48  3.30  3.95   0.661
+  up-and-out          N 2^10 mean 7.05623 +- 0.02691 V0 2.373e+01 (MC/RQMC    2.4) V1 z64  3.2e-10 all  4.0e-10, E[Y^2] all  5.6e-05
+  up-and-out, 2^10                    2.36e-06  1.00  1.24  1.42  1.66  1.99  2.49  3.31  3.97   0.663
+  up-and-out          N 2^12 mean 7.04326 +- 0.01230 V0 1.984e+01 (MC/RQMC    2.8) V1 z64  1.8e-08 all  1.9e-08, E[Y^2] all  5.6e-05
+  up-and-out, 2^12                    2.83e-06  1.00  1.24  1.42  1.66  1.99  2.48  3.31  3.97   0.663
+  up-and-out          N 2^14 mean 7.04662 +- 0.00593 V0 1.841e+01 (MC/RQMC    3.1) V1 z64  5.2e-09 all  1.0e-08, E[Y^2] all  5.6e-05
+  up-and-out, 2^14                    3.05e-06  1.00  1.24  1.42  1.66  1.99  2.48  3.31  3.97   0.663
+  up-and-out          N 2^16 mean 7.04707 +- 0.00365 V0 2.799e+01 (MC/RQMC    2.0) V1 z64  2.1e-09 all  7.0e-09, E[Y^2] all  5.6e-05
+  up-and-out, 2^16                    2.01e-06  1.00  1.24  1.42  1.66  1.99  2.49  3.31  3.97   0.664
+  digital, last step  N 2^10 mean 63.92654 +- 0.09440 V0 2.920e+02 (MC/RQMC    5.8) V1 z64  1.6e-08 all  4.5e-09, E[Y^2] all  9.7e-06
+  digital, last step, 2^10            3.33e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital, last step  N 2^12 mean 63.92982 +- 0.06145 V0 4.949e+02 (MC/RQMC    3.4) V1 z64  2.1e-07 all  7.6e-08, E[Y^2] all  9.7e-06
+  digital, last step, 2^12            1.96e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital, last step  N 2^14 mean 63.87888 +- 0.02796 V0 4.100e+02 (MC/RQMC    4.1) V1 z64  7.5e-06 all  1.2e-05, E[Y^2] all  9.7e-06
+  digital, last step, 2^14            2.84e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+  digital, last step  N 2^16 mean 63.87100 +- 0.01410 V0 4.170e+02 (MC/RQMC    4.0) V1 z64  9.3e-06 all  1.5e-05, E[Y^2] all  9.7e-06
+  digital, last step, 2^16            3.56e-08  1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   0.666
+
+$  fp32_levels_study rqmc heston 252 14
+## rqmc heston, 252 steps, 32 replicates (a variance over them: +-25 %)
+  z64  call                mean -2.39e-05 +- 1.2e-04  var  7.29e-03  kurt  7.0e+03  V1  7.29e-03 +- 8e-04  V1/V0  9.7e-05
+  z64  digital             mean  1.27e-03 +- 1.5e-03  var  1.19e+00  kurt  7.6e+03  V1  1.19e+00 +- 1e-01  V1/V0  6.1e-04  flips 69 (1.3e-04), window 1.47e-04 +- 2e-05, mean -2.1e-03 +- 2e-03
+  z64  up-and-out          mean -1.15e-04 +- 2.0e-04  var  2.15e-02  kurt  2.5e+04  V1  1.56e-02 +- 2e-03  V1/V0  3.1e-04  flips 10 (1.9e-05), window 1.12e-05 +- 3e-06, mean -8.8e-06 +- 8e-05
+  z64  digital, last step  mean  4.38e-04 +- 1.0e-03  var  5.76e-01  kurt  1.0e+04  V1  5.76e-01 +- 8e-02  V1/V0  3.1e-04
+  all  call                mean -5.13e-05 +- 1.4e-04  var  9.79e-03  kurt  3.6e+03  V1  9.79e-03 +- 8e-04  V1/V0  1.3e-04
+  all  digital             mean  1.45e-03 +- 1.9e-03  var  1.86e+00  kurt  4.9e+03  V1  1.86e+00 +- 2e-01  V1/V0  9.5e-04  flips 108 (2.1e-04), window 1.97e-04 +- 2e-05, mean 1.1e-03 +- 2e-03
+  all  up-and-out          mean  5.12e-05 +- 1.9e-04  var  1.84e-02  kurt  2.1e+04  V1  2.08e-02 +- 2e-03  V1/V0  4.1e-04  flips 6 (1.1e-05), window 1.48e-05 +- 3e-06, mean -1.5e-07 +- 8e-05
+  all  digital, last step  mean  1.69e-03 +- 1.3e-03  var  9.19e-01  kurt  6.6e+03  V1  9.19e-01 +- 1e-01  V1/V0  4.9e-04
+  V0, V1 = N Var[replicate mean]; V1 used in the gain: the larger of the RQMC's and of E[Y^2] (V1 above)
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  call                N 2^10 mean 8.00076 +- 0.01621 V0 8.615e+00 (MC/RQMC    8.7) V1 z64  4.6e-03 all  5.9e-03, E[Y^2] all  9.8e-03
+  call, 2^10                          1.14e-03  0.91  1.13  1.29  1.50  1.79  2.21  2.91  3.46   0.599
+  call                N 2^12 mean 8.00282 +- 0.00927 V0 1.125e+01 (MC/RQMC    6.7) V1 z64  4.1e-03 all  8.8e-03, E[Y^2] all  9.8e-03
+  call, 2^12                          8.70e-04  0.92  1.15  1.31  1.52  1.81  2.25  2.96  3.52   0.607
+  call                N 2^14 mean 8.00144 +- 0.00448 V0 1.051e+01 (MC/RQMC    7.1) V1 z64  5.6e-03 all  7.9e-03, E[Y^2] all  9.8e-03
+  call, 2^14                          9.31e-04  0.92  1.14  1.30  1.51  1.80  2.24  2.95  3.51   0.605
+  digital             N 2^10 mean 64.98771 +- 0.13782 V0 6.225e+02 (MC/RQMC    3.1) V1 z64  5.7e-01 all  1.4e+00, E[Y^2] all  1.9e+00
+  digital, 2^10                       2.99e-03  0.86  1.07  1.21  1.40  1.67  2.06  2.69  3.18   0.560
+  digital             N 2^12 mean 64.99497 +- 0.08735 V0 1.000e+03 (MC/RQMC    2.0) V1 z64  1.0e+00 all  2.0e+00, E[Y^2] all  1.9e+00
+  digital, 2^12                       1.96e-03  0.89  1.10  1.25  1.45  1.73  2.13  2.79  3.31   0.579
+  digital             N 2^14 mean 65.03307 +- 0.03084 V0 4.987e+02 (MC/RQMC    3.9) V1 z64  1.5e+00 all  1.6e+00, E[Y^2] all  1.9e+00
+  digital, 2^14                       3.74e-03  0.85  1.05  1.19  1.38  1.64  2.01  2.62  3.10   0.548
+  up-and-out          N 2^10 mean 6.90364 +- 0.02150 V0 1.515e+01 (MC/RQMC    3.3) V1 z64  2.9e-02 all  5.9e-03, E[Y^2] all  2.1e-02
+  up-and-out, 2^10                    1.37e-03  0.90  1.12  1.28  1.48  1.77  2.19  2.87  3.41   0.593
+  up-and-out          N 2^12 mean 6.88410 +- 0.01124 V0 1.656e+01 (MC/RQMC    3.1) V1 z64  2.4e-02 all  3.3e-02, E[Y^2] all  2.1e-02
+  up-and-out, 2^12                    1.97e-03  0.89  1.10  1.25  1.45  1.72  2.13  2.79  3.31   0.579
+  up-and-out          N 2^14 mean 6.88079 +- 0.00465 V0 1.136e+01 (MC/RQMC    4.5) V1 z64  1.2e-02 all  2.4e-02, E[Y^2] all  2.1e-02
+  up-and-out, 2^14                    2.10e-03  0.88  1.09  1.24  1.44  1.72  2.12  2.78  3.29   0.576
+  digital, last step  N 2^10 mean 64.96907 +- 0.13189 V0 5.700e+02 (MC/RQMC    3.3) V1 z64  2.1e-01 all  2.4e-01, E[Y^2] all  9.2e-01
+  digital, last step, 2^10            1.61e-03  0.90  1.11  1.27  1.47  1.75  2.16  2.84  3.37   0.587
+  digital, last step  N 2^12 mean 65.00537 +- 0.08022 V0 8.435e+02 (MC/RQMC    2.2) V1 z64  5.1e-01 all  9.6e-01, E[Y^2] all  9.2e-01
+  digital, last step, 2^12            1.14e-03  0.91  1.13  1.29  1.50  1.79  2.21  2.91  3.46   0.599
+  digital, last step  N 2^14 mean 65.02192 +- 0.02869 V0 4.315e+02 (MC/RQMC    4.4) V1 z64  5.7e-01 all  6.4e-01, E[Y^2] all  9.2e-01
+  digital, last step, 2^14            2.13e-03  0.88  1.09  1.24  1.44  1.71  2.12  2.77  3.29   0.575
+
+$  fp32_levels_study rqmc heston 1008 12
+## rqmc heston, 1008 steps, 32 replicates (a variance over them: +-25 %)
+  z64  call                mean  2.03e-04 +- 6.7e-04  var  5.84e-02  kurt  5.0e+02  V1  5.84e-02 +- 4e-03  V1/V0  7.8e-04
+  z64  digital             mean  4.35e-03 +- 8.9e-03  var  1.04e+01  kurt  8.7e+02  V1  1.04e+01 +- 8e-01  V1/V0  5.3e-03  flips 150 (1.1e-03), window 1.13e-03 +- 1e-04, mean -3.3e-03 +- 1e-02
+  z64  up-and-out          mean  9.53e-04 +- 1.0e-03  var  1.34e-01  kurt  3.2e+03  V1  1.56e-01 +- 2e-02  V1/V0  3.1e-03  flips 15 (1.1e-04), window 1.37e-04 +- 3e-05, mean -7.5e-04 +- 9e-04
+  z64  digital, last step  mean  1.23e-02 +- 7.3e-03  var  6.95e+00  kurt  1.1e+03  V1  6.95e+00 +- 6e-01  V1/V0  3.6e-03
+  all  call                mean -4.82e-04 +- 8.0e-04  var  8.36e-02  kurt  4.5e+02  V1  8.36e-02 +- 5e-03  V1/V0  1.1e-03
+  all  digital             mean  1.96e-02 +- 1.1e-02  var  1.50e+01  kurt  6.0e+02  V1  1.50e+01 +- 1e+00  V1/V0  7.7e-03  flips 217 (1.7e-03), window 1.61e-03 +- 1e-04, mean 7.4e-03 +- 1e-02
+  all  up-and-out          mean  9.45e-04 +- 1.2e-03  var  1.83e-01  kurt  2.3e+03  V1  2.27e-01 +- 3e-02  V1/V0  4.5e-03  flips 20 (1.5e-04), window 2.04e-04 +- 4e-05, mean 9.0e-04 +- 1e-03
+  all  digital, last step  mean  1.83e-02 +- 8.7e-03  var  9.95e+00  kurt  7.3e+02  V1  9.95e+00 +- 7e-01  V1/V0  5.2e-03
+  V0, V1 = N Var[replicate mean]; V1 used in the gain: the larger of the RQMC's and of E[Y^2] (V1 above)
+  gain at r =                            V1/V0  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   r for 1.5x
+  call                N 2^10 mean 8.01111 +- 0.01559 V0 7.963e+00 (MC/RQMC    9.4) V1 z64  4.2e-02 all  8.8e-02, E[Y^2] all  8.4e-02
+  call, 2^10                          1.10e-02  0.76  0.93  1.06  1.21  1.43  1.75  2.25  2.62   0.475
+  call                N 2^12 mean 8.00416 +- 0.00841 V0 9.263e+00 (MC/RQMC    8.1) V1 z64  3.4e-02 all  7.2e-02, E[Y^2] all  8.4e-02
+  call, 2^12                          9.02e-03  0.78  0.96  1.08  1.25  1.47  1.80  2.32  2.72   0.491
+  digital             N 2^10 mean 65.22865 +- 0.11242 V0 4.141e+02 (MC/RQMC    4.7) V1 z64  9.8e+00 all  1.3e+01, E[Y^2] all  1.5e+01
+  digital, 2^10                       3.62e-02  0.62  0.76  0.85  0.97  1.13  1.36  1.71  1.97   0.354
+  digital             N 2^12 mean 65.07843 +- 0.06541 V0 5.609e+02 (MC/RQMC    3.5) V1 z64  1.2e+01 all  1.2e+01, E[Y^2] all  1.5e+01
+  digital, 2^12                       2.67e-02  0.66  0.81  0.91  1.04  1.21  1.47  1.86  2.15   0.389
+  up-and-out          N 2^10 mean 6.89619 +- 0.02205 V0 1.593e+01 (MC/RQMC    3.2) V1 z64  1.0e-01 all  1.3e-01, E[Y^2] all  2.3e-01
+  up-and-out, 2^10                    1.42e-02  0.73  0.90  1.02  1.17  1.37  1.67  2.14  2.49   0.453
+  up-and-out          N 2^12 mean 6.88649 +- 0.01267 V0 2.103e+01 (MC/RQMC    2.4) V1 z64  9.5e-02 all  1.6e-01, E[Y^2] all  2.3e-01
+  up-and-out, 2^12                    1.08e-02  0.76  0.94  1.06  1.22  1.44  1.75  2.25  2.63   0.477
+  digital, last step  N 2^10 mean 65.23623 +- 0.10876 V0 3.876e+02 (MC/RQMC    4.9) V1 z64  7.9e+00 all  9.9e+00, E[Y^2] all  1.0e+01
+  digital, last step, 2^10            2.57e-02  0.66  0.81  0.91  1.05  1.23  1.48  1.87  2.17   0.394
+  digital, last step  N 2^12 mean 65.08822 +- 0.06123 V0 4.914e+02 (MC/RQMC    3.9) V1 z64  7.7e+00 all  9.7e+00, E[Y^2] all  1.0e+01
+  digital, last step, 2^12            2.03e-02  0.69  0.85  0.96  1.10  1.29  1.56  1.98  2.30   0.419
+
+$  fp32_levels_study levels mc 200000
+## levels, lv, mc, 200000 paths a level, level 0 at 12 steps, FP32 variant all
+  V: sample variance; V corr: E[Y^2], the flips from the window (the RQMC's when larger)
+  call               
+    V_l       1.6e+02  1.7e+00  7.8e-01  3.7e-01  1.8e-01  8.8e-02  4.4e-02
+    V corr l  1.0e-10  5.8e-10  1.1e-09  2.2e-09  4.3e-09  8.6e-09  1.7e-08
+    ratio     6.2e-13  3.3e-10  1.4e-09  6.0e-09  2.4e-08  9.7e-08  3.9e-07
+    global correction at level 6: 5.7e-09
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 4.388920e-02, both in FP64 4.388926e-02)
+    per level    1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.666
+    global       1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.667
+    switch       1.00  1.23  1.40  1.61  1.91  2.34  3.03  3.57   r for 1.5x: 0.649
+  digital            
+    V_l       2.2e+03  2.5e+02  1.8e+02  1.3e+02  9.1e+01  6.5e+01  4.2e+01
+    V corr l  1.4e-03  3.3e-03  4.8e-03  6.9e-03  9.5e-03  1.3e-02  1.9e-02
+    ratio     6.5e-07  1.3e-05  2.7e-05  5.2e-05  1.1e-04  2.1e-04  4.5e-04
+    global correction at level 6: 1.1e-02
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 4.202958e+01, both in FP64 4.202958e+01)
+    per level    0.97  1.21  1.38  1.61  1.93  2.41  3.19  3.82   r for 1.5x: 0.645
+    global       0.99  1.24  1.42  1.65  1.98  2.47  3.30  3.95   r for 1.5x: 0.661
+    switch       1.00  1.21  1.35  1.54  1.78  2.13  2.65  3.03   r for 1.5x: 0.618
+  digital, last step 
+    V_l       1.6e+03  1.9e+02  1.3e+02  9.5e+01  6.6e+01  4.6e+01  3.4e+01
+    V corr l  1.0e-09  7.3e-09  2.1e-08  5.7e-08  1.6e-07  4.5e-07  1.3e-06
+    ratio     6.1e-13  3.8e-11  1.6e-10  6.0e-10  2.4e-09  9.8e-09  3.8e-08
+    global correction at level 6: 4.7e-07
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 3.376747e+01, both in FP64 3.376738e+01)
+    per level    1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.667
+    global       1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.667
+    switch       1.00  1.21  1.35  1.53  1.78  2.11  2.63  3.00   r for 1.5x: 0.616
+## levels, lv, mc, 200000 paths a level, level 0 at 252 steps, FP32 variant all
+  V: sample variance; V corr: E[Y^2], the flips from the window (the RQMC's when larger)
+  up-and-out         
+    V_l       6.2e+01  2.0e+00  1.4e+00  9.3e-01
+    V corr l  3.7e-04  9.1e-04  1.3e-03  1.8e-03
+    ratio     6.0e-06  4.6e-04  8.9e-04  1.9e-03
+    global correction at level 3: 1.0e-03
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 9.346180e-01, both in FP64 9.346181e-01)
+    per level    0.95  1.18  1.35  1.57  1.88  2.34  3.09  3.69   r for 1.5x: 0.629
+    global       0.98  1.23  1.40  1.64  1.96  2.45  3.26  3.90   r for 1.5x: 0.655
+    switch       1.00  1.21  1.35  1.54  1.78  2.13  2.65  3.03   r for 1.5x: 0.619
+
+$  fp32_levels_study levels rqmc 131072
+## levels, lv, rqmc, 131072 paths a level (32 replicates), level 0 at 12 steps, FP32 variant all
+  V: N Var[replicate mean]; V corr: E[Y^2], the flips from the window (the RQMC's when larger)
+  call               
+    V_l       1.6e-01  3.4e-01  1.2e-01  4.8e-02  2.6e-02  1.7e-02  1.4e-02
+    V corr l  1.5e-10  5.8e-10  1.1e-09  2.2e-09  4.3e-09  8.6e-09  1.7e-08
+    ratio     9.1e-10  1.7e-09  9.3e-09  4.5e-08  1.7e-07  5.0e-07  1.2e-06
+    global correction at level 6: 5.6e-09
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 1.376462e-02, both in FP64 1.376632e-02)
+    per level    1.00  1.25  1.43  1.66  2.00  2.50  3.33  3.99   r for 1.5x: 0.666
+    global       1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.666
+    switch       1.00  1.21  1.36  1.54  1.79  2.14  2.67  3.06   r for 1.5x: 0.620
+  digital            
+    V_l       8.9e+01  3.0e+02  1.1e+02  1.2e+02  8.1e+01  7.9e+01  2.8e+01
+    V corr l  1.4e-03  3.4e-03  4.7e-03  6.6e-03  9.8e-03  6.9e-02  1.3e-01
+    ratio     1.5e-05  1.1e-05  4.4e-05  5.4e-05  1.2e-04  8.8e-04  4.7e-03
+    global correction at level 6: 1.3e-01
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 2.843072e+01, both in FP64 2.843072e+01)
+    per level    0.93  1.16  1.32  1.54  1.84  2.28  3.01  3.59   r for 1.5x: 0.616
+    global       0.97  1.21  1.38  1.61  1.92  2.40  3.18  3.81   r for 1.5x: 0.643
+    switch       1.00  1.21  1.35  1.54  1.79  2.13  2.66  3.04   r for 1.5x: 0.619
+  digital, last step 
+    V_l       9.8e+00  6.4e+01  3.0e+01  1.9e+01  2.6e+01  2.1e+01  3.7e+01
+    V corr l  1.0e-09  7.3e-09  2.0e-08  5.6e-08  1.6e-07  4.7e-07  1.3e-06
+    ratio     1.0e-10  1.1e-10  6.7e-10  3.0e-09  6.4e-09  2.2e-08  3.4e-08
+    global correction at level 6: 4.8e-07
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 3.742679e+01, both in FP64 3.742541e+01)
+    per level    1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.666
+    global       1.00  1.25  1.43  1.67  2.00  2.50  3.33  4.00   r for 1.5x: 0.667
+    switch       1.00  1.18  1.30  1.44  1.63  1.88  2.23  2.48   r for 1.5x: 0.567
+## levels, lv, rqmc, 131072 paths a level (32 replicates), level 0 at 252 steps, FP32 variant all
+  V: N Var[replicate mean]; V corr: E[Y^2], the flips from the window (the RQMC's when larger)
+  up-and-out         
+    V_l       5.3e+00  2.4e+00  1.6e+00  1.3e+00
+    V corr l  3.8e-04  5.5e-03  4.5e-03  3.4e-03
+    ratio     7.1e-05  2.2e-03  2.9e-03  2.7e-03
+    global correction at level 3: 3.4e-03
+    gain at r =  1.00  0.80  0.70  0.60  0.50  0.40  0.30  0.25   (switch: V_L with the coarse path in FP32 1.263364e+00, both in FP64 1.263328e+00)
+    per level    0.89  1.10  1.25  1.46  1.73  2.14  2.81  3.33   r for 1.5x: 0.581
+    global       0.96  1.20  1.37  1.59  1.91  2.38  3.15  3.76   r for 1.5x: 0.638
+    switch       1.00  1.19  1.31  1.47  1.67  1.94  2.33  2.61   r for 1.5x: 0.582
+
+DONE
+
+# gpu_fp32_ratio.cu, HOST build only (g++ -x c++): NOT compiled as CUDA, no timing
+$ its FP64 path against mc::local_vol_step and utils/philox.hpp (throwaway harness)
+  Philox words that differ: 0; host Phi^-1 against AS 241: 2.7e-15; calls apart by more than 1e-11, 2000 paths x 63 steps: 0
+$ gpu_fp32_ratio_host 12
+  12 steps, 2^12 paths: FP64 0.000 ms, 0.00000 ns a path-step; FP32 0.000 ms, 0.00000; r = c32/c64 = 0.000
+     call P64 10.844926, P32 - P64 1.2e-07; digital P64 57.408182, P32 - P64 3.2e-06
+  63 steps, 2^12 paths: FP64 0.000 ms, 0.00000 ns a path-step; FP32 0.000 ms, 0.00000; r = c32/c64 = 0.000
+     call P64 11.329028, P32 - P64 5.8e-07; digital P64 59.985977, P32 - P64 3.3e-06
+ 252 steps, 2^12 paths: FP64 0.000 ms, 0.00000 ns a path-step; FP32 0.000 ms, 0.00000; r = c32/c64 = 0.000
+     call P64 11.213051, P32 - P64 8.9e-07; digital P64 60.311104, P32 - P64 3.3e-06
+1008 steps, 2^12 paths: FP64 0.000 ms, 0.00000 ns a path-step; FP32 0.000 ms, 0.00000; r = c32/c64 = 0.000
+     call P64 10.801051, P32 - P64 7.7e-07; digital P64 59.405392, P32 - P64 3.3e-06
+# rebuilt 2026-12-28: the bench's binary is byte-identical to the one that produced the output above

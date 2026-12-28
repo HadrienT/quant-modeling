@@ -430,6 +430,20 @@ if(QM_BUILD_CLI)
   # against the hard payoff and the conditioned knock-outs, a study (WP 26).
   add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
   target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
+  # Issue #374, the other leads (blueprint/wp/41-beyond-multilevel.md), studies:
+  # Richardson weights on the levels; nested multilevel for a CVA; FP32 paths
+  # corrected in FP64; interpolants along an exposure profile; Markovian rough
+  # Bergomi; a smoother SLV leverage.
+  foreach(study IN ITEMS ml2r_study nested_mlmc_cva fp32_levels_study chebyshev_exposure_study
+                         markovian_rough_bergomi slv_leverage_smoothness)
+    add_executable(qm_${study} benchmarks/${study}.cpp)
+    target_link_libraries(qm_${study} PRIVATE quantModeling)
+    target_compile_options(qm_${study} PRIVATE
+      $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>)
+  endforeach()
+  # Its vectorised loops hold selects that GCC only vectorises without traps.
+  target_compile_options(qm_fp32_levels_study PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-trapping-math>)
   # Issue #748: the library's numerically smoothed levels against the
   # conditioned writings on the same draws (variances, beta, cost).
   add_executable(qm_mlmc_numerical_smoothing_bench benchmarks/mlmc_numerical_smoothing.cpp)
