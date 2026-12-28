@@ -205,6 +205,14 @@ def _check_jump(req: XvaRequest, names: List[str], specs: List[_Spec]) -> None:
         )
 
 
+_GRID_EXERCISE = (
+    "An option exercisable on any day is exercised here on the dates of the "
+    "simulation: every week for a month, every month to two years, every quarter "
+    "beyond. It is worth a little less than its price on the Pricing page, and its "
+    "exposure ends a little later."
+)
+
+
 def compute(
     req: XvaRequest, today: Optional[date] = None, book: Optional[Book] = None
 ) -> XvaResponse:
@@ -314,12 +322,7 @@ def compute(
     if equity is not None:
         warnings.extend(_equity_warnings(equity, specs))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
-            warnings.append(
-                "An option exercisable on any day is exercised here on the dates of "
-                "the simulation: every week for a month, every month to two years, "
-                "every quarter beyond. It is worth a little less than its price on "
-                "the Pricing page, and its exposure ends a little later."
-            )
+            warnings.append(_GRID_EXERCISE)
 
     stressed = _stressed_out(result, rates, *stress) if stress is not None else None
     if stressed is not None:
@@ -715,17 +718,90 @@ _MAX_SHARES_DIFFERENTIATED = 20
 #: by 1.6 and 2.5 GB (measured on 2026-12-28, WP 23, "A second currency and
 #: shares in one netting set").
 _MAX_SHARES_BESIDE_CURRENCY = 10
-#: One adjoint pass over shares at a time: three of them, one per computing
-#: slot (compute_slots.py), would not fit in the container together.
+#: One adjoint pass over shares, or through regressions, at a time: three of
+#: them, one per computing slot (compute_slots.py), would not fit in the
+#: container together.
 _SHARES_ADJOINT = threading.Lock()
 #: The exchange rate, as the library names it next to shares.
 _PAIR = f"{xva_fx.FOREIGN}/{xva_fx.DOMESTIC}"
 
 
-def _with_article(kind: str) -> str:
-    """A kind of trade as a sentence names it."""
-    name = "American option" if kind == "american_option" else kind.replace("_", " ")
-    return f"{'an' if name[0] in 'Aae' else 'a'} {name}"
+#: The kinds whose value on a path is a formula, and those valued by a
+#: regression that is differentiated (WP 23 §20, X8-A1). A script is not.
+_FORMULA = frozenset(
+    {
+        "swap",
+        "swaption",
+        "fx_forward",
+        "cross_currency_swap",
+        "equity_option",
+        "cashflow",
+    }
+)
+_REGRESSION_DIFFERENTIATED = frozenset({"bermudan", "american_option"})
+
+
+def _differentiated(
+    specs: List[_Spec], book: Optional[Book], warnings: List[str]
+) -> List[_Spec]:
+    """The trades the sensitivities cover. A portfolio's netting set leaves the
+    others out and says so; with nothing left, or on the xVA page, it is a
+    refusal."""
+    covered = _FORMULA | _REGRESSION_DIFFERENTIATED
+    kept = [s for s in specs if s.kind in covered]
+    left_out = [s for s in specs if s.kind not in covered]
+    if not kept or (left_out and book is None):
+        raise XvaInputError(
+            "The sensitivities are computed for swaps, European and Bermudan "
+            "swaptions, FX forwards, cross-currency swaps and European and "
+            "American equity options. "
+            + (
+                "This netting set holds no such trade."
+                if book is not None and not left_out
+                else (
+                    "This portfolio is made of scripts, valued by a regression of "
+                    "their cash flows, which is not differentiated."
+                )
+            )
+        )
+    for s in left_out:
+        warnings.append(
+            f"{s.description}: a script, valued by a regression of its cash flows "
+            "that is not differentiated. Left out of these sensitivities and of the "
+            "SA-CVA, though it is in the valuation."
+        )
+    return kept
+
+
+def _regression_warnings(specs: List[_Spec]) -> List[str]:
+    """How the sensitivities of trades valued by regression are approximated,
+    with the biases measured in WP 23 (X8-A1)."""
+    kinds = {s.kind for s in specs} & _REGRESSION_DIFFERENTIATED
+    if not kinds:
+        return []
+    said = [
+        "Trades with early exercise are valued by regression, and the regression "
+        "is differentiated with the exercise dates of its own paths held: exact "
+        "only as far as the exercise rule is the best one. The errors shown are "
+        "those of the scenarios; they leave out the noise of the regression, and "
+        "the true error was up to 1.7 times larger on some quotes in our tests."
+    ]
+    if "bermudan" in kinds:
+        said.append(
+            "Bermudan swaptions: against an exact lattice, the sensitivities of the "
+            "CVA were within 2 %, and those of a bought option's DVA, a fortieth of "
+            "its CVA, within about 12 %."
+        )
+    if "american_option" in kinds:
+        said.append(
+            "American options: against an exact calculation, the sensitivities of "
+            "the CVA to the share's volatility, the rate and the dividend yield were "
+            "within about 2 %. The one to the share's price is a difference of two "
+            "large terms, and was up to 12 % off."
+        )
+        if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
+            said.append(_GRID_EXERCISE)
+    return said
 
 
 def compute_sensitivities(
@@ -741,41 +817,7 @@ def compute_sensitivities(
     warnings: List[str] = []
     rates = _rates_market(today)
     label, _, specs, equity = _netting_set(req, book, rates, warnings)
-    closed = {
-        "swap",
-        "swaption",
-        "fx_forward",
-        "cross_currency_swap",
-        "equity_option",
-        "cashflow",
-    }
-    if book is not None and any(s.kind in closed for s in specs):
-        # The rest of a portfolio's netting set keeps its sensitivities.
-        for s in specs:
-            if s.kind == "american_option":
-                warnings.append(
-                    f"{s.description}: an American option, valued by regression, has "
-                    "no formula to differentiate. Left out of these sensitivities "
-                    "and of the SA-CVA, though it is in the valuation."
-                )
-        specs = [s for s in specs if s.kind != "american_option"]
-    by_regression = sorted({s.kind for s in specs} - closed)
-    if not specs or by_regression:
-        raise XvaInputError(
-            "The sensitivities are computed for trades whose value on a path is a "
-            "formula that can be differentiated: swaps, European swaptions, FX "
-            "forwards, cross-currency swaps and European equity options. "
-            + (
-                f"This portfolio holds {_with_article(by_regression[0])}, valued by "
-                "regression."
-                if by_regression
-                else (
-                    "This netting set holds no such trade."
-                    if book is not None
-                    else "This portfolio is made of scripts, valued by regression."
-                )
-            )
-        )
+    specs = _differentiated(specs, book, warnings)
     if req.csa is not None and req.csa.initial_margin:
         raise XvaInputError(
             "The sensitivities cover variation margin; initial margin, which is a "
@@ -842,9 +884,10 @@ def compute_sensitivities(
     lgd = 1.0 - req.recovery
     horizon = [max(s.start + s.tenor for s in specs)]
     investment_grade = counterparty.rating in _INVESTMENT_GRADE
+    regressed = any(s.kind in _REGRESSION_DIFFERENTIATED for s in specs)
     try:
         result = _run_sensitivities(
-            req, rates, trades, counterparty, own, horizon, lgd, csa, second
+            req, rates, trades, counterparty, own, horizon, lgd, csa, second, regressed
         )
     except RuntimeError as exc:
         if second is None:
@@ -866,6 +909,7 @@ def compute_sensitivities(
         tickers = equity.tickers if equity is not None and buckets else []
         warnings.extend(sa_cva.bucket_warnings(tickers, buckets, req.equity_buckets))
 
+    warnings.extend(_regression_warnings(specs))
     warnings.append(
         "Counterparty and own credit curves are rating proxies built from bond "
         "spreads (ICE BofA indices), not CDS quotes of a name: the same spread is "
@@ -984,7 +1028,7 @@ def compute_sensitivities(
 
 
 def _run_sensitivities(
-    req, rates, trades, counterparty, own, horizon, lgd, csa, second
+    req, rates, trades, counterparty, own, horizon, lgd, csa, second, regressed
 ) -> dict:
     cancellation.check()  # after the market reads and calibrations (#358)
 
@@ -1009,24 +1053,25 @@ def _run_sensitivities(
             foreign=second,
         )
 
-    if second is None or "assets" not in second:
-        return run()
-    while not _SHARES_ADJOINT.acquire(timeout=0.5):
+    shares = second is not None and "assets" in second
+    alone = shares or regressed
+    while alone and not _SHARES_ADJOINT.acquire(timeout=0.5):
         cancellation.check()
     try:
         return run()
     except RuntimeError as exc:
-        # The tape's own ceiling (aad/blocklist.hpp): many options, or long
-        # ones, on fewer shares than the limit above.
+        # The tape's own ceiling (aad/blocklist.hpp).
         if "memory ceiling exceeded" not in str(exc):
             raise
         raise XvaInputError(
             "The sensitivities of this netting set need more memory than one "
-            "computation may take: it holds too many share options, or too long "
-            "ones. Split it, or remove some trades."
+            "computation may take: it holds too many "
+            f"{'share options' if shares else 'trades'}, or too long ones. Split "
+            "it, or remove some trades."
         ) from exc
     finally:
-        _SHARES_ADJOINT.release()
+        if alone:
+            _SHARES_ADJOINT.release()
 
 
 def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:

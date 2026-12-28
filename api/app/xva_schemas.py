@@ -791,8 +791,8 @@ EquityBucketSource = Literal["given", "index", "unassigned"]
 
 class XvaSensitivitiesRequest(BaseModel):
     """The netting set whose CVA, DVA and FVA are differentiated to every
-    market quote. Swaps and European swaptions, with or without variation
-    margin: what the adjoint run covers."""
+    market quote: every trade but a script, with or without variation
+    margin."""
 
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -957,10 +957,11 @@ class XvaSensitivitiesResponse(BaseModel):
     threads: int
     inputs: int = Field(description="Inputs of the model differentiated to")
     seconds_adjoint: float = Field(
-        description="Wall time of the paths with every sensitivity"
+        description="Wall time of the paths with every sensitivity, regressions "
+        "included"
     )
     seconds_valuation: float = Field(
-        description="Wall time of the same paths without sensitivities"
+        description="Wall time of the same without sensitivities"
     )
     cost_ratio: float = Field(description="seconds_adjoint / seconds_valuation")
     bump_valuations: int = Field(

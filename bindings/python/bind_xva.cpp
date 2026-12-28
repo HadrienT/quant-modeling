@@ -1383,6 +1383,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     qm_::ExposureSimulationSettings settings;
     settings.paths = paths;
     settings.seed = seed;
+    // The pilot of the trades valued by regression is the only cube here.
+    settings.memory_limit_bytes = std::size_t{1} << 30;
     const qm_::ba_cva::Sector bucket = ba_cva_sector(sector);
     const qm_::ba_cva::CreditQuality quality = investment_grade
                                                    ? qm_::ba_cva::CreditQuality::InvestmentGrade
@@ -1504,8 +1506,9 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     out["paths"] = risks->paths;
     out["threads"] = workers + 1;
     out["factors"] = risks->factors.size();
-    out["seconds_adjoint"] = risks->seconds;
-    out["seconds_valuation"] = values->seconds;
+    out["seconds_adjoint"] = risks->seconds + risks->fit_seconds + risks->replay_seconds;
+    // The fit once: the second run may find it in the engine.
+    out["seconds_valuation"] = values->seconds + risks->fit_seconds;
     out["smoothing_widths"] = risks->smoothing_widths;
     return out;
 }

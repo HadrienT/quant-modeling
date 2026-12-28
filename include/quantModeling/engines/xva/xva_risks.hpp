@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,13 +53,33 @@
  *  - a minimum transfer amount and a rounding make the collateral jump: they
  *    are differentiated as they are, which leaves their jumps out.
  *
- * Covered: trades with a closed form (swaps, European swaptions), under one
- * curve, with or without variation margin. Not covered: trades valued by
- * regression, initial margin, wrong-way risk, capital.
+ * An option exercised early (a Bermudan swaption; an American option in the
+ * two-factor engine) is worth, until it is exercised, a regression on the
+ * state (§20, X8-A1). Two things move with the market, and both are
+ * differentiated:
+ *  - the **fitted coefficients**, through the least squares themselves: the
+ *    pilot is replayed once in a forward-mode number, its paths exercising
+ *    on the dates they did. Where the rule is optimal the value does not
+ *    depend on it to first order (the envelope theorem), so that holding
+ *    it there is no approximation; a boundary that is a little off leaves
+ *    an error proportional to how far it is (measured in WP 23, X8-A1);
+ *  - the **date the scenarios exercise on**, by the ramp above, on what
+ *    exercising is worth more than waiting: the exposure after the exercise
+ *    is another trade's, so there the boundary's move does count.
+ * XvaRisks::errors is then the error of the scenarios, the regression held.
+ *
+ * Covered: trades with a closed form (swaps, European swaptions) and
+ * Bermudan swaptions, under one curve, with or without variation margin. Not
+ * covered: the other trades valued by regression (scripts, the regression
+ * twins), initial margin, wrong-way risk, capital.
  */
 
 namespace quantModeling
 {
+
+    /// The regressions of a run, held for another on a bumped market: opaque
+    /// (src/engines/xva/regression_adjoint.hpp).
+    struct HeldRegressions;
 
     /// The adjustments differentiated together, in this order.
     enum class XvaOutput : std::size_t
@@ -116,21 +137,42 @@ namespace quantModeling
          */
         Real exercise_smoothing = 0.05;
         /// The half-widths themselves, one per trade (0 for a trade that is
-        /// not an option): when given they replace the ones the run would
-        /// compute, so that a bumped run smooths exactly as the base run did.
+        /// not an option), then one per exercise date of each trade that has
+        /// several: when given they replace the ones the run would compute, so
+        /// that a bumped run smooths exactly as the base run did.
         std::vector<Real> smoothing_widths;
+        /**
+         * @brief XvaValues::regressions of a run on another market: this one's
+         *        regressions are then that run's fit moved by the market
+         *        alone, its pilot paths exercised when they were. Without it
+         *        a bumped run fits its own, and its pilot paths change sides.
+         */
+        std::shared_ptr<const HeldRegressions> regressions;
+        /// False holds the fitted coefficients still in xva_risks(), to
+        /// measure what that leaves out: not an estimate of the sensitivities.
+        bool move_regressions = true;
+        /// Fills XvaValues::regressions: a byte per pilot path and date.
+        bool keep_regressions = false;
     };
 
     struct XvaValues
     {
         /// Indexed by XvaOutput.
         std::array<Estimate, kXvaOutputs> values;
-        /// The half-width used for each trade, in currency units.
+        /// The half-width used for each trade, in currency units, then for
+        /// each exercise date of a trade that has several.
         std::vector<Real> smoothing_widths;
+        /// With XvaRiskInputs::keep_regressions, for a netting set that has
+        /// some.
+        std::shared_ptr<const HeldRegressions> regressions;
         std::size_t paths = 0;
         std::size_t batches = 0;
         /// Wall time of the paths, set-up excluded.
         double seconds = 0.0;
+        /// Before them, with trades valued by regression: the pilot and its
+        /// fit (nothing when the engine still has them from another run),
+        /// then for the sensitivities the pilot replayed.
+        double fit_seconds = 0.0, replay_seconds = 0.0;
 
         const Estimate &operator[](XvaOutput o) const { return values[static_cast<std::size_t>(o)]; }
     };

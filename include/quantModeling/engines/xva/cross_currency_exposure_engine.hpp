@@ -10,6 +10,7 @@
 #include "quantModeling/models/rates/cross_currency_hull_white.hpp"
 #include "quantModeling/models/rates/multi_asset_hull_white.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
+#include "quantModeling/utils/bucketed_regression.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <memory>
@@ -43,8 +44,25 @@ namespace quantModeling
                 bool call;
                 Real notional; ///< in units of the foreign currency (or of the asset)
             };
+            /// An option on the spot that can be exercised early, fitted: the
+            /// European of `terms` and what the regressions add to it
+            /// (make_early_exercise_option).
+            struct EarlyExercise
+            {
+                Option terms;
+                /// Per grid date up to the expiry.
+                std::vector<bool> exercisable;
+                std::vector<BucketedRegression> premium;
+                /// Whether the foreign rate is a regressor.
+                bool foreign_moves;
+                /// Today, for one unit: what early exercise adds to the
+                /// European; or exercised at once, and worth its payoff.
+                Real premium_today;
+                bool exercised_today;
+            };
             std::vector<Flow> domestic, foreign;
             std::vector<Option> options;
+            std::vector<EarlyExercise> early;
             /// The rate trades of one currency (swaps, European swaptions),
             /// in the terms of the one-currency engine: each is read on its
             /// own currency's rate, a foreign one converted at the spot.
@@ -338,13 +356,14 @@ namespace quantModeling
          * Covered: every trade the engine takes — known cash flows (FX
          * forwards, fixed-for-fixed cross-currency swaps), European options
          * on the exchange rate or the asset, swaps and European swaptions of
-         * either currency — with or without variation margin. A swaption's
-         * exercise is smoothed as in the one-currency run
-         * (XvaRiskInputs::exercise_smoothing; one width per rate trade,
-         * domestic ones first).
+         * either currency, options exercised early — with or without
+         * variation margin. A swaption's exercise is smoothed as in the
+         * one-currency run (XvaRiskInputs::exercise_smoothing; one width per
+         * rate trade, domestic ones first), and so is an early exercise (one
+         * width per grid date up to the expiry of each such option, after
+         * those), whose regressions are differentiated (xva_risks.hpp).
          *
-         * @throws InvalidInput when simulate() would throw, or for a trade
-         *         valued by regression, which has no formula to differentiate.
+         * @throws InvalidInput when simulate() would throw.
          */
         XvaRisks xva_risks(ExposureSimulationSettings settings, const XvaRiskInputs &inputs,
                            ThreadPool *pool = nullptr);
@@ -377,7 +396,7 @@ namespace quantModeling
         /// (src/engines/xva/cross_currency_xva_risks.cpp).
         struct RiskRun;
         void prepare_risk_run(ExposureSimulationSettings &settings, const XvaRiskInputs &inputs,
-                              RiskRun &run) const;
+                              RiskRun &run, bool slopes, ThreadPool *pool);
 
         /// The two-currency model, or the first asset's.
         const CrossCurrencyHullWhiteModel &model_;

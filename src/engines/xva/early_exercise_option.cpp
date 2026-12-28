@@ -148,7 +148,8 @@ namespace quantModeling
                 today_error_ = std::sqrt(std::max(sum2 / count - mean * mean, 0.0) / (count - 1.0));
                 // An American can be exercised today.
                 const Real now = payoff_at(model_.spot());
-                if (american_ && now >= today_)
+                exercised_today_ = american_ && now >= today_;
+                if (exercised_today_)
                 {
                     today_ = now;
                     today_error_ = 0.0;
@@ -177,6 +178,19 @@ namespace quantModeling
                     }
                     values[i] = notional_ * waiting;
                 }
+            }
+
+            /// One unit of it, once fitted.
+            bool describe(xva::TwoFactorTerms &terms) const override
+            {
+                fitted();
+                terms.early.push_back({{strike_, dates_.back(), call_, notional_},
+                                       exercisable_,
+                                       premium_,
+                                       foreign_moves_,
+                                       today_ - european_->value_today(),
+                                       exercised_today_});
+                return true;
             }
 
             /// CRE52.40: the spot, as for the European.
@@ -232,6 +246,7 @@ namespace quantModeling
             std::vector<bool> exercisable_;           ///< per grid date up to the expiry
             std::vector<BucketedRegression> premium_; ///< empty where nothing exercises later
             Real today_ = 0.0, today_error_ = 0.0;
+            bool exercised_today_ = false;
             bool fitted_ = false;
         };
     } // namespace

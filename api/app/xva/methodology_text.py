@@ -461,10 +461,29 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
         ],
     ),
     (
+        "Trades with early exercise",
+        [
+            "A Bermudan swaption or an American option is worth, on a scenario, "
+            "what a regression fitted on independent pilot paths says. The fitted "
+            "coefficients depend on the market too: holding them fixed would miss "
+            "most of the sensitivity to the volatility. They solve a least-squares "
+            "problem, whose solution is differentiated: the pilot paths are run "
+            "once more with the derivative of every amount to every input, and the "
+            "slopes of the coefficients then enter the tape.",
+            "Two decisions depend on the market as well. On the pilot paths each "
+            "option keeps the exercise date it had: at the best rule, moving the "
+            "date a little changes nothing to first order (the envelope theorem). "
+            "The fitted rule is close to the best one, not equal to it, which is "
+            "the approximation. On the scenarios of the exposure that argument "
+            "does not hold, because an exercised option is no longer exposed: "
+            "there the exercise is a narrow ramp, as for a swaption.",
+        ],
+    ),
+    (
         "Not covered",
         [
-            "Trades valued by regression (Bermudans, scripts), initial margin, "
-            "wrong-way risk and the capital adjustments are not differentiated.",
+            "Scripts, initial margin, wrong-way risk and the capital adjustments "
+            "are not differentiated.",
         ],
     ),
     (

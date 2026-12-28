@@ -284,9 +284,29 @@ def test_a_bermudan_of_the_ledger_is_valued_by_regression():
     # Bought: an asset until it is exercised.
     assert trade["value_today"] > 0 and body["pilot_paths"] > 0
     assert body["adjustments"]["cva"]["value"] < 0
-    # No formula on a path: no sensitivities, and it says why.
-    r = risks(_pf(bermudan))
-    assert r.status_code == 422 and "valued by regression" in r.text
+    # Its regression is differentiated (X8-A1), its approximation said.
+    r = risks(_pf(bermudan), paths=20_000)
+    assert r.status_code == 200, r.text
+    base = r.json()
+    assert "exact lattice" in " ".join(base["warnings"])
+
+    # Against the quotes moved together: the curve, the model and the
+    # regression fitted again. A wide move, because a refitted rule jumps.
+    h, valued = 1e-3, {}
+
+    def moved(quotes: dict, move) -> float:
+        kept = dict(quotes)
+        try:
+            for sign in (+1, -1):
+                quotes.update({k: move(v, sign * h) for k, v in kept.items()})
+                body = risks(_pf(bermudan), paths=20_000).json()
+                valued[sign] = body["adjustments"]["cva"]["value"]
+        finally:
+            quotes.update(kept)
+        return (valued[1] - valued[-1]) / (2 * h)
+
+    rates = sum(q["cva"]["value"] for q in base["swap_rates"])
+    assert rates == pytest.approx(moved(test_xva.PAR, lambda q, x: q + x), rel=0.05)
 
 
 def test_what_the_engine_cannot_hold_is_left_out_and_said():
@@ -1123,8 +1143,10 @@ def test_the_share_sensitivities_run_one_at_a_time_and_say_when_they_do_not_fit(
     r = risks(_pf(_option(100.0)))
     assert r.status_code == 422 and "more memory than one computation" in r.text
     assert "blocklist" not in r.text
-    # Held during the run, given back after its failure.
-    assert held == [True] and not calculation._SHARES_ADJOINT.locked()
+    # Held during the run, given back after its failure; for a regression too.
+    r = client.post("/api/xva/sensitivities", json={"portfolio": "bermudan"})
+    assert r.status_code == 422 and "too many trades" in r.text
+    assert held == [True, True] and not calculation._SHARES_ADJOINT.locked()
 
 
 def test_a_book_of_options_too_large_for_the_container_is_refused():
@@ -1140,20 +1162,60 @@ def test_sensitivities_say_what_they_do_not_cover():
     digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
     r = risks(_pf(digital))
     assert r.status_code == 422 and "no such trade" in r.text
-    # An American is in the valuation and has no formula to differentiate: the
-    # rest of the netting set keeps its sensitivities, and the response says so.
-    american = _option(100.0, product="american_vanilla")
-    r = risks(_pf(american))
-    assert r.status_code == 422 and "an American option, valued by" in r.text
-    alone = risks(_pf(_swap(0.047))).json()
-    mixed = risks(_pf(_swap(0.047), american)).json()
-    assert mixed["adjustments"] == alone["adjustments"]
-    assert mixed["swap_rates"] == alone["swap_rates"]
-    assert "Left out of these sensitivities" in " ".join(mixed["warnings"])
     # A swap already running has its sensitivities: its coupon in progress
     # is a known amount, differentiated like any cash flow.
     body = risks(_pf(_swap(0.045, start=date(2025, 3, 31)))).json()
     assert body["adjustments"]["cva"]["value"] < 0
+
+
+def test_an_american_option_has_its_sensitivities():
+    """X8-A1 of WP 23 §20: before, it was left out of them."""
+    put = _option(100.0, product="american_vanilla", call=False, years=2)
+    pf = _pf(_swap(0.047), put, quantity=1.0)
+    pf.transactions[1].quantity = 3000.0
+    body = risks(pf, seed=5, paths=10_000)
+    assert body.status_code == 200, body.text
+    body = body.json()
+    said = " ".join(body["warnings"])
+    assert "eft out" not in said
+    assert "American options: against" in said and "dates of the simulation" in said
+    by_label = {q["label"]: q for q in body["second_factor"]}
+    # A bought put: more exposure when the share moves more or pays more.
+    vega = by_label["market volatility of AAA"]["cva"]["value"]
+    assert vega < 0 and by_label["dividend yield of AAA"]["cva"]["value"] < 0
+    # In the SA-CVA too.
+    sa = body["sa_cva"]
+    (aaa,) = sa["equities"]
+    assert aaa["vega"] < 0
+    price = by_label["price of AAA"]
+    assert aaa["delta"] == pytest.approx(
+        price["level"] * price["cva_unilateral"]["value"], rel=1e-9
+    )
+    assert sa["capital_equity_vega"] == pytest.approx(abs(aaa["vega"]))
+
+    # Its vega against the volatility moved in the model, its regression
+    # fitted again on each side.
+    from api.app.xva import calculation
+
+    run, valued = calculation.qm.xva_sensitivities, {}
+    h = 0.01
+    for sign in (+1, -1):
+
+        def moved(*args, foreign, sign=sign, **kwargs):
+            for asset in foreign["assets"]:
+                asset["market_volatility"] += sign * h
+            return run(*args, foreign=foreign, **kwargs)
+
+        calculation.qm.xva_sensitivities = moved
+        try:
+            valued[sign] = risks(pf, seed=5, paths=10_000).json()
+        finally:
+            calculation.qm.xva_sensitivities = run
+    finite = (
+        valued[1]["adjustments"]["cva"]["value"]
+        - valued[-1]["adjustments"]["cva"]["value"]
+    ) / (2 * h)
+    assert vega == pytest.approx(finite, rel=0.05)
 
 
 def test_the_audit_record_holds_the_trades_and_not_the_portfolio(store):

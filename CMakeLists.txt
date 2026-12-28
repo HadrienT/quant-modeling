@@ -392,6 +392,11 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # X8-A1 of blueprint/wp/23-xva.md §20 (#154): the sensitivities of options
+  # valued by regression against exposures that owe nothing to one.
+  add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
+  target_link_libraries(qm_xva_regression_risks_bench PRIVATE quantModeling)
+  target_include_directories(qm_xva_regression_risks_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
@@ -657,6 +662,7 @@ if(QM_BUILD_TESTS)
     tests/testSimmPaths.cpp
     tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
+    tests/testRegressionXvaRisks.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp
     tests/testSaCvaFxEquity.cpp

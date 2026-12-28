@@ -24,6 +24,7 @@ from api.tests.test_portfolio_xva import (  # noqa: F401 — fixture `shares`
     _pf,
     _swap,
     ledger,
+    risks,
     shares,
 )
 from api.tests.test_xva import AS_OF, store  # noqa: F401 — fixture
@@ -106,3 +107,18 @@ def test_next_to_a_second_currency_a_bermudan_is_left_out_too():
     body = ledger(_pf(bermudan, _forward()))
     assert [t["kind"] for t in body["trades"]] == ["fx_forward"]
     assert any("valued by regression" in w for w in body["warnings"])
+
+
+def test_a_script_is_left_out_of_the_sensitivities_and_said():
+    swap = _swap(0.047)
+    alone = risks(_pf(swap)).json()
+    mixed = risks(_pf(swap, _script_swap())).json()
+    for key in ("adjustments", "swap_rates", "swaption_vols", "sa_cva"):
+        assert mixed[key] == alone[key], key
+    assert any(
+        "a script" in w and "Left out of these sensitivities" in w
+        for w in mixed["warnings"]
+    )
+    # Alone, there is nothing to differentiate.
+    r = risks(_pf(_script_swap()))
+    assert r.status_code == 422 and "not differentiated" in r.text
