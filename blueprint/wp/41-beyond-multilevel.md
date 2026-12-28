@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | *Done* (2026-12-28): every lead of the issue is measured or shown to have lost its target. No production estimator changed. One number is missing, the V100's FP32 / FP64 ratio (section 4). What is adopted has its own issue (section 1) |
+| **Status** | *Done* (2026-12-28): every lead of the issue is measured or shown to have lost its target. No production estimator changed; one loop got twice as fast with the same bits (#948). What is adopted has its own issue (section 1) |
 | **Depends on** | WP 26 (§8 to §10, §26: multilevel, RQMC, conditioned payoffs), WP 23 (§13.4, §14.6, §14.8: exposures by regression), WP 33 (P4: SLV leverage by PDE), WP 22 (rough Bergomi), WP 27 (§14.15, §14.16: second order through a grid) |
-| **Unlocks** | #946 (Bermudan exposure by a recursion on nodes), #947 (the regression's bias, a certificate), #948 (rough Bergomi calibration, faster loop), #949 (rough Bergomi on the GPU, four factors), #950 (a coarser level 0) |
+| **Unlocks** | #946 (Bermudan exposure by a recursion on nodes), #947 (the regression's bias, a certificate), #948 (rough Bergomi calibration, faster loop: done with this study), #949 (rough Bergomi on the GPU, four factors), #950 (a coarser level 0) |
 | **Lead 1** | Numerical smoothing was studied first, in [WP 26, "§ #374 lead 1"](26-performance.md) (issues #747 and #748) |
 
 The library went from plain Monte Carlo to variance reduction, the GPU, RQMC and multilevel RQMC. The
@@ -12,7 +12,7 @@ issue listed what could come next, each with the first measurement that decides.
 holds throughout: an approximation enters the estimator only inside a multilevel sum that corrects it.
 
 All runs are on a CPU, four shared cores, one thread a run: costs are in path-steps or evaluations first,
-in thread CPU time second. No GPU time is quoted, none was measured.
+in thread CPU time second. The only GPU times are section 4's, on one V100.
 
 ## 1. The comparison
 
@@ -20,7 +20,7 @@ in thread CPU time second. No GPU time is quoted, none was measured.
 |---|---|---|
 | 1. Numerical smoothing | WP 26 | **Adopted** for digitals and daily knock-outs (#747, #748); not for autocalls |
 | 2. Nested multilevel for a CVA | Cost to a target error against today's regression, on a trade with a closed form and on a worst-of-three phoenix seen from both sides | **Not adopted as the exposure method**: one number, where the regression gives every date and metric. **Adopted as a check**: it measures the regression's bias to ± 0.5 % for about 10⁷ path-steps on two cases of three |
-| 3. FP32 paths, FP64 correction | The correction's variance, its size against RQMC, the cost ratio r = c₃₂ / c₆₄ under which it pays | **Open until r is measured on the V100**: closed above 0.67, worth a prototype under 0.50 |
+| 3. FP32 paths, FP64 correction | The correction's variance, its size against RQMC, the cost ratio r = c₃₂ / c₆₄ under which it pays | **Not adopted**: r = 0.58 to 0.65 on the V100, where only the largest runs would gain 1.5 times. The bar for a prototype was 0.50 |
 | 4. Multi-index Monte Carlo | Read in the code | **No target left**: it refined the particle calibration, which the site replaced by the PDE (#454) |
 | 5. Richardson weights (ML2R) | Bias by quadrature, cost at equal error, real runs, i.i.d. and RQMC | **Not adopted**: 2.5 to 10 times cheaper on log-Euler with a coarse level 0; the same cost, or dearer, in the page's set-up |
 | 6. Randomised levels | Variance × work with the measured rates | **Not adopted**: 1.3 to 1.5 times MLMC's cost at best, and an unreliable error bar |
@@ -42,8 +42,8 @@ the PDE leverage, the spot bump). The useful results are mostly by-products:
    so nothing shown is affected; it is a warning for the day it does (#947).
 3. **The page's level 0 may be too fine.** With monthly steps the page's rule would price the vanilla in 1.96 × 10⁷
    steps where the daily level 0 takes 8.29 × 10⁷. One synthetic surface, on the CPU: to be measured on SPY and the card (#950).
-4. **Rough Bergomi's calibration sums its history one term at a time**; the simulation model already has the
-   faster loop, with the same bits (#948).
+4. **Rough Bergomi's calibration sums its history one term at a time**; the simulation model already had the
+   faster loop. Shared since, 72 to 36 ns a path-step at the calibration's 400 steps a year, with the same bits (#948).
 5. **The 1 % spot bump is 4 % high** on a one-month gamma at K/F = 1.05 under SLV (section 7).
 
 ## 2. Lead 5: Richardson weights on the levels (ML2R)
@@ -415,17 +415,30 @@ Thread CPU time, one core, AVX2. **CPU only: this says nothing of a V100.**
 - **Sums across paths must stay in FP64.** Added in FP32, the digital's sum is off by 0.75 % at 2²¹ paths and 11 % at 2²⁴, the call's by 0.6 % at 2²⁴; a hit count stops at 2²⁴. Cast each payoff and add in FP64: one addition a path.
 - **Φ⁻¹ in FP32 must read its tail from the word.** The 128 largest words give u = 1 as a float, hence an infinite normal, 3.0e-8 of the draws.
 
+### (f) The ratio on the V100
+
+`gpu_fp32_ratio.cu` on one V100 (2026-12-28, the card idle, clock not fixed: 1,245 MHz before the first run, 1,380 after; one run per variant, best of 9 launches each, so the spread between runs is not known). 2²⁰ paths, ns a path-step:
+
+| Steps | FP64 | FP32 | **r** | r without `--fmad=false` |
+|---|---|---|---|---|
+| 12 | 0.0624 | 0.0364 | **0.583** | 0.590 |
+| 63 | 0.0624 | 0.0396 | **0.635** | 0.643 |
+| 252 | 0.0570 | 0.0361 | **0.634** | 0.648 |
+| 1008 | 0.0599 | 0.0359 | **0.600** | 0.649 |
+
+FP32 is not twice as fast: part of a path-step is integer work (Philox) and branches, the same in both. The FP32 mean is within 7e-5 of FP64's on the call up to 252 steps, and 5.8e-4 off (5e-5 of the price) at 1008, more than on the CPU; the cause was not looked for.
+
 ### Verdict
 
-**Not adopted yet: one GPU number decides.** The variance does not stand in the way under local vol; the cost ratio does.
+**Not adopted.** The variance does not stand in the way under local vol; the cost ratio does. The rule below was written before the measurement:
 
-| r on the V100 (`gpu_fp32_ratio.cu`) | Decision |
+| r on the V100 | Decision |
 |---|---|
 | above 0.67 | closed: 1.5× is impossible |
-| 0.50 to 0.67 | pays 1.5× only on runs large enough for the correction to be about 1 to 10 % of the paths; not worth a second precision in the kernels |
+| **0.50 to 0.67 (measured: 0.58 to 0.65)** | **pays 1.5× only on runs large enough for the correction to be about 1 to 10 % of the paths; not worth a second precision in the kernels** |
 | below 0.50 | worth a prototype under local vol, with the switch layout: 1.5× even at the minimum level sizes |
 
-Heston on daily Euler steps needs r ≤ 0.55 (digital); at 1008 steps, 0.35.
+Heston on daily Euler steps would need r ≤ 0.55 (digital); at 1008 steps, 0.35.
 
 What would change it: a card whose FP64 runs far below half its FP32 rate, or levels allowed to be smaller than 32 × 1024 points.
 
@@ -440,7 +453,7 @@ g++ -std=c++20 -O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off -fno-trapping-mat
 ./fp32_levels_study mc lv 252 1000000 ; mc heston 252 2000000 ; rqmc lv 252 14 ; levels rqmc 131072
 ```
 
-On the card (**written without a GPU: only its host build was compiled and run**, where its FP64 path and its draws match the library's):
+On the card:
 
 ```
 nvcc -ccbin g++-13 --gpu-architecture sm_70 -std=c++20 -O3 --fmad=false benchmarks/gpu_fp32_ratio.cu -o gpu_fp32_ratio
@@ -656,7 +669,7 @@ g++ -std=c++20 -O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off -Iinclude -I/usr/
 
 **(d) Cost**, one thread, eight paths carried together, ns of CPU a path-step (two runs within 2 %). The three normals cost 40 ns, or 20 when a mirror path shares them, as the library's pricer does.
 
-| Steps | History: direct sum / FFT | MS-4 factors | Rest of the path | Whole path, direct / MS-4 (mirrored) | Library's surface pricer today |
+| Steps | History: direct sum / FFT | MS-4 factors | Rest of the path | Whole path, direct / MS-4 (mirrored) | Library's surface pricer before #948 |
 |---|---|---|---|---|---|
 | 52 | 2.3 / 18 | 3.3 | 5 | 0.96 | 38 |
 | 200 (the calibration: 400 a year, 6 months) | 6.7 / 22 | 3.3 | 5 | **1.12** | 73 |
@@ -666,7 +679,7 @@ g++ -std=c++20 -O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off -Iinclude -I/usr/
 
 - Multiply-adds a path-step: (n − 1)/2 for the history (260 at 520 steps), 4N = 16 for MS-4. State a path: n doubles against 4. The arithmetic falls 16 times at 520 steps, the time only 1.5 times: the normals and the exponential dominate.
 - FFT is Eigen's kissfft, one path at a time; a better library would do better.
-- **The library's surface pricer loses more elsewhere.** It sums the history one term at a time. The simulation model's eight independent sums (`far_field_sums`) are not in it. By the plain loops, porting them would take 73 to about 32 ns at 200 steps; MS-4 would then reach 29. The plain loops read one maturity and skip the surface's bookkeeping, so the real gain is to be measured.
+- **The library's surface pricer lost more elsewhere** (fixed since, #948). It summed the history one term at a time. The simulation model's eight independent sums (`far_field_sums`) were not in it. Shared now by both, and computed once for a path and its mirror: 72 to 36 ns at 200 steps, 40 to 32 at 52, prices and errors bit for bit the same. The plain loops put MS-4 at 29.
 
 **(e) A path-dependent price.** Daily up-and-out call, one year, K = 1, B = 1.25, 520 steps, exact law 0.05585 ± 0.00023. Paired differences in bp of S0: hybrid +0.33 ± 0.37, MS-3 +0.47 ± 0.44, MS-4 +0.26 ± 0.33 (4e-4 of the price), BB-16 +6.6 ± 0.7, OL2-10 −0.07 ± 0.64, BL2-10 +5.2 ± 1.3.
 
@@ -686,7 +699,7 @@ The calibration test accepts 5e-3, 5e-2 and 2e-2, and `rough_vol.py` records a f
 ### Verdict
 
 - **N = 4, with the kernel exact over the latest step** (N = 3 already meets 2 bp in the fitted range). Pure exponential sums need 8 to 10 L2-optimal factors at H = 0.1, and more at H = 0.05.
-- **CPU: not adopted.** 1.12 times at the calibration's 200 steps, 1.5 at 520. Porting `far_field_sums` to the surface pricer comes first: larger, and exact.
+- **CPU: not adopted.** 1.12 times at the calibration's 200 steps, 1.5 at 520. Porting `far_field_sums` to the surface pricer came first: larger, and exact (#948).
 - **Multilevel: not adopted** (β = 2H).
 - **GPU: the form to port.** The library has no rough Bergomi kernel on the card. MS-4 needs ln S, four factors and √V a path (six numbers, no history), three normals a step as today, and per step a table of the compensator and ξ0. The hybrid scheme needs n numbers a path: at 520 steps in double, 4.2 kB a path. **What would settle it**: on one V100, the time of a one-year surface at 200 and 520 steps, MS-4 against the direct sum with its history in device memory, at the same path count and with the smile checked within 1 bp. I have no GPU figure and give none.
 - **What would change it**: finer grids (the gain grows with n, and (c) says short maturities need them), maturities well beyond a year, or cheaper normals.

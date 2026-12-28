@@ -4,6 +4,7 @@
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/timegrid.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/far_field_sums.hpp"
 #include "quantModeling/engines/mc/rough_bergomi_surface.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
@@ -238,7 +239,7 @@ namespace quantModeling
             far.assign(n_steps_ + 1, 0.0);
             for (std::size_t i = 1; i <= n_steps_; ++i)
                 dW1[i] = l11_ * gaussians[3 * (i - 1)];
-            far_field_sums(dW1.data(), far.data());
+            mc::far_field_sums(b_pow_alpha_.data(), dW1.data(), n_steps_, far.data());
 
             T S = s0_;
             // V_0: ξ0 flat, or the curve's first value.
@@ -300,46 +301,6 @@ namespace quantModeling
         Real H() const { return H_; }
 
       private:
-        /**
-         * far[i] = sum_{k=2..i} b_k dW1[i-k+1] for i = 1..n (McCrickerd &
-         * Pakkanen eq. 1.3's discrete convolution), O(n^2) per path and pure
-         * double arithmetic (H fixed). Each sum runs over k in increasing
-         * order from 0.0, exactly as the step loop summed it, but kLanes
-         * consecutive i are carried together: at a given k their terms read
-         * contiguous dW1 entries and the chains are independent, which the
-         * compiler vectorises without reassociating any sum.
-         *
-         * Measured 2026-11-16 (server, one thread, a one-year path on the
-         * daily grid, with the compensator table): generate_path 45.1 ->
-         * 19.9 us a path, the same bits.
-         */
-        void far_field_sums(const Real *dW1, Real *far) const
-        {
-            constexpr std::size_t kLanes = 8;
-            const Real *b = b_pow_alpha_.data();
-            const std::size_t n = n_steps_;
-            far[1] = 0.0;
-            for (std::size_t i0 = 2; i0 <= n; i0 += kLanes)
-            {
-                const std::size_t lanes = std::min(kLanes, n - i0 + 1);
-                Real acc[kLanes] = {};
-                // Every lane has the terms k = 2..i0.
-                for (std::size_t k = 2; k <= i0; ++k)
-                {
-                    const Real bk = b[k];
-                    const Real *w = dW1 + (i0 - k + 1);
-                    for (std::size_t l = 0; l < kLanes; ++l)
-                        acc[l] += bk * w[l < lanes ? l : 0];
-                }
-                // Lane l carries on with k = i0 + 1..i0 + l, in order.
-                for (std::size_t l = 1; l < lanes; ++l)
-                    for (std::size_t k = i0 + 1; k <= i0 + l; ++k)
-                        acc[l] += b[k] * dW1[i0 + l - k + 1];
-                for (std::size_t l = 0; l < lanes; ++l)
-                    far[i0 + l] = acc[l];
-            }
-        }
-
         /// Event e reads the path at its grid date; rates and forwards at the
         /// event's own date.
         void write_sample(Scenario<T> &path, std::size_t e, const T &S, const T &v) const

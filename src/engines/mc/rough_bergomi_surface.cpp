@@ -1,5 +1,6 @@
 #include "quantModeling/engines/mc/rough_bergomi_surface.hpp"
 
+#include "quantModeling/engines/mc/far_field_sums.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/utils/philox.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -147,7 +148,7 @@ namespace quantModeling
 
         const auto run_block = [&](long long block)
         {
-            std::vector<Real> dW1(n + 1), draws(3 * n);
+            std::vector<Real> dW1(n + 1), far(n + 1), draws(3 * n);
             std::vector<double> X(2 * quotes.size());
             std::vector<Sums> &sums = block_sums[static_cast<std::size_t>(block)];
             const long long first = block * kBlock, last = std::min(pairs, first + kBlock);
@@ -156,6 +157,12 @@ namespace quantModeling
                 PhiloxGaussianSource src(settings.seed, static_cast<std::uint64_t>(p));
                 for (Real &d : draws)
                     d = src.next();
+                // The history of the whole path at once, eight sums together.
+                // The mirror path's increments are the opposite ones, and so
+                // are its sums, to the bit.
+                for (std::size_t i = 1; i <= n; ++i)
+                    dW1[i] = l11 * draws[3 * (i - 1)];
+                mc::far_field_sums(b_alpha.data(), dW1.data(), n, far.data());
                 for (int side = 0; side < 2; ++side)
                 {
                     const Real sign = side == 0 ? 1.0 : -1.0;
@@ -165,13 +172,9 @@ namespace quantModeling
                         const Real za = sign * draws[3 * (i - 1)], zb = sign * draws[3 * (i - 1) + 1],
                                    z2 = sign * draws[3 * (i - 1) + 2];
                         const Real dw1 = l11 * za, y = l21 * za + l22 * zb;
-                        dW1[i] = dw1;
                         const Real dz = params.rho * dw1 + rho_bar * l11 * z2;
                         log_x += std::sqrt(v_prev) * dz - 0.5 * v_prev * dt;
-                        Real far = 0.0;
-                        for (std::size_t k = 2; k <= i; ++k)
-                            far += b_alpha[k] * dW1[i - k + 1];
-                        v_prev = xi_at[i] * std::exp(params.eta * s2a1 * (y + dt_alpha * far) - compensator[i]);
+                        v_prev = xi_at[i] * std::exp(params.eta * s2a1 * (y + dt_alpha * (sign * far[i])) - compensator[i]);
                         for (const std::size_t q : read_at[i])
                             X[2 * q + static_cast<std::size_t>(side)] = std::exp(log_x);
                     }

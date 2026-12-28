@@ -551,3 +551,19 @@ $ gpu_fp32_ratio_host 12
 1008 steps, 2^12 paths: FP64 0.000 ms, 0.00000 ns a path-step; FP32 0.000 ms, 0.00000; r = c32/c64 = 0.000
      call P64 10.801051, P32 - P64 7.7e-07; digital P64 59.405392, P32 - P64 3.3e-06
 # rebuilt 2026-12-28: the bench's binary is byte-identical to the one that produced the output above
+
+## gpu_fp32_ratio.cu on one V100 (commit c08ab0a, 2026-12-28, 2^20 paths; card idle, clock not fixed)
+--fmad=false
+  12 steps: FP64 0.785 ms, 0.06242 ns a path-step; FP32 0.458 ms, 0.03638; r = 0.583
+     call P64 10.996812, P32 - P64 1.9e-06; digital P64 57.946946, P32 - P64 9.4e-05
+  63 steps: FP64 4.122 ms, 0.06239; FP32 2.615 ms, 0.03959; r = 0.635
+     call P64 10.936778, P32 - P64 8.3e-06; digital P64 58.807118, P32 - P64 9.4e-05
+ 252 steps: FP64 15.065 ms, 0.05701; FP32 9.545 ms, 0.03612; r = 0.634
+     call P64 10.918753, P32 - P64 6.9e-05; digital P64 58.885044, P32 - P64 9.4e-05
+1008 steps: FP64 63.266 ms, 0.05986; FP32 37.988 ms, 0.03594; r = 0.600
+     call P64 10.899918, P32 - P64 5.8e-04; digital P64 58.923779, P32 - P64 1.5e-03
+without --fmad=false
+  12 steps: FP64 0.702 ms, 0.05583; FP32 0.415 ms, 0.03296; r = 0.590
+  63 steps: FP64 4.067 ms, 0.06157; FP32 2.614 ms, 0.03957; r = 0.643
+ 252 steps: FP64 14.806 ms, 0.05603; FP32 9.590 ms, 0.03629; r = 0.648
+1008 steps: FP64 58.530 ms, 0.05538; FP32 38.000 ms, 0.03595; r = 0.649

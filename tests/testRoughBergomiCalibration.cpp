@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "quantModeling/engines/mc/far_field_sums.hpp"
 #include "quantModeling/engines/mc/rough_bergomi_hybrid.hpp"
 #include "quantModeling/engines/mc/rough_bergomi_surface.hpp"
 #include "quantModeling/market/rough_bergomi_calibration.hpp"
@@ -41,6 +42,29 @@ namespace quantModeling
             const Real T = q[i].ttm;
             const Real expected = T <= 0.25 ? 0.2 : std::sqrt((0.04 * 0.25 + 0.09 * 0.75) / T);
             EXPECT_NEAR(r.implied_vols[i], expected, 2e-3) << "T=" << T << " k=" << q[i].k;
+        }
+    }
+
+    // #948: the eight sums carried together are the plain double loop, to the
+    // bit, whatever the number of steps modulo eight.
+    TEST(RoughBergomiSurface, TheFarFieldSumsAreThePlainLoopToTheBit)
+    {
+        for (std::size_t n = 1; n <= 40; ++n)
+        {
+            std::vector<Real> b(n + 1), dW1(n + 1), far(n + 1, -1.0);
+            for (std::size_t i = 0; i <= n; ++i)
+            {
+                b[i] = 1.0 / (1.0 + 0.37 * static_cast<Real>(i));
+                dW1[i] = std::sin(12.9898 * static_cast<Real>(i + n));
+            }
+            mc::far_field_sums(b.data(), dW1.data(), n, far.data());
+            for (std::size_t i = 1; i <= n; ++i)
+            {
+                Real plain = 0.0;
+                for (std::size_t k = 2; k <= i; ++k)
+                    plain += b[k] * dW1[i - k + 1];
+                EXPECT_EQ(far[i], plain) << "n = " << n << ", i = " << i;
+            }
         }
     }
 
