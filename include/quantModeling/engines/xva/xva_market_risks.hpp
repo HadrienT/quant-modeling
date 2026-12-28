@@ -147,11 +147,15 @@ namespace quantModeling
      * keeps a Monte-Carlo error of its own. After the call the factor
      * SpotVolatility is the market volatility (label and level changed).
      *
+     * With several assets, one call per asset, each with its own model and
+     * quote: the inputs of the rate collect the move of every asset's σ_S.
+     *
+     * @param asset the asset `model` is that of, 0 without several of them.
      * @throws InvalidInput when the risks are not those of a two-factor run,
      *         or when the model's σ_S is not the calibration to this quote.
      */
     void fold_spot_volatility_calibration(XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
-                                          Time expiry, Real market_volatility);
+                                          Time expiry, Real market_volatility, std::size_t asset = 0);
 
     /// One factor of a run as a quote risk: what is both an input of the
     /// model and something read on a market (a spot, a dividend yield), or

@@ -561,6 +561,100 @@ namespace quantModeling
         }
     }
 
+    // #903: a netting set without its only trade is empty, but its CSA still
+    // stands. What the bank posted as an independent amount is an exposure of
+    // its own, -LGD Σ_i E[D(t_i)] |IA| PD_i, that the trade did not bring:
+    // the report and the reduction both take it off the incremental CVA, with
+    // the hazard's market survival under wrong-way risk (nothing moves it).
+    // It is also the limit of a set whose other trade vanishes.
+    TEST(ExposureProgram, TheOnlyTradeOfASetDoesNotBearTheIndependentAmountTheBankPosted)
+    {
+        const HullWhiteCurveModel m = model();
+        HullWhiteExposureEngine engine(m);
+        fill(engine, m);
+        engine.add(swap(m, 0.0, 10.0, true), 1e-9);
+        const CreditCurve counterparty(0.02), own(0.01);
+        const Real lgd = 0.6;
+        const std::size_t paths = 2000, trade = 0, vanishing = 4;
+
+        for (const Real amount : {-5e4, 5e4})
+            for (const Real b : {0.0, 2e-6})
+                for (const bool margined : {false, true})
+                {
+                    SCOPED_TRACE(std::to_string(amount) + ", b = " + std::to_string(b) +
+                                 (margined ? ", initial margin" : ""));
+                    Csa csa;
+                    csa.threshold_counterparty = 1e5;
+                    csa.threshold_bank = 2e5;
+                    csa.minimum_transfer_amount = 2.5e4;
+                    csa.independent_amount = amount;
+                    ExposureSimulationSettings s = settings(paths);
+                    s.grid.margin_period_of_risk = csa.margin_period_of_risk;
+                    const ExposurePaths cube = engine.simulate(s);
+                    XvaInputs in;
+                    in.trades = {trade};
+                    in.csa = csa;
+                    in.counterparty = counterparty;
+                    in.own = own;
+                    in.lgd_counterparty = lgd;
+                    in.lgd_own = lgd;
+                    in.wrong_way_b = b;
+                    if (margined)
+                        in.initial_margin = DimSettings{};
+                    const XvaReport report = xva_report(cube, in);
+                    const TradeContribution &alone = report.contributions[0];
+
+                    // The empty set's CVA, in closed form on the paths' discount.
+                    const std::vector<Real> pd = first_to_default_weights(report.exposure.times, counterparty, own);
+                    const std::vector<std::size_t> dates =
+                        collateral_reporting_dates(cube, csa.margin_period_of_risk);
+                    ASSERT_EQ(dates.size(), pd.size());
+                    Real empty = 0.0;
+                    for (std::size_t r = 0; r < pd.size(); ++r)
+                    {
+                        Real discount = 0.0;
+                        for (std::size_t p = 0; p < paths; ++p)
+                            discount += cube.discount_weight[p * cube.dates() + dates[r]];
+                        empty -= lgd * pd[r] * std::max(-amount, 0.0) * discount / static_cast<Real>(paths);
+                    }
+                    EXPECT_EQ(empty < 0.0, amount < 0.0);
+                    const Real scale = std::abs(report.cva.value);
+                    EXPECT_NEAR(alone.standalone_cva, report.cva.value, 1e-9 * scale);
+                    EXPECT_NEAR(alone.incremental_cva, report.cva.value - empty, 1e-9 * scale);
+                    EXPECT_GT(alone.incremental_cva_error, 0.0);
+
+                    XvaInputs with_nothing = in;
+                    with_nothing.trades = {trade, vanishing};
+                    const TradeContribution limit = xva_report(cube, with_nothing).contributions[0];
+                    EXPECT_NEAR(alone.incremental_cva, limit.incremental_cva, 1e-6 * scale);
+                    EXPECT_NEAR(alone.incremental_cva_error, limit.incremental_cva_error, 1e-6 * scale);
+
+                    if (margined)
+                        continue;
+                    NettingSetRequest request;
+                    request.trades = {trade};
+                    request.csa = csa;
+                    request.contributions = true;
+                    request.weights = [&](const std::vector<Time> &times, std::vector<Real> &on_positive,
+                                          std::vector<Real> &on_negative)
+                    {
+                        on_positive = first_to_default_weights(times, counterparty, own);
+                        on_negative = first_to_default_weights(times, own, counterparty);
+                        for (Real &w : on_positive)
+                            w *= -lgd;
+                        for (Real &w : on_negative)
+                            w *= -lgd;
+                    };
+                    if (b != 0.0)
+                        request.wrong_way = wrong_way(b, counterparty, own, lgd);
+                    const NettingSetExposure direct = engine.simulate_netting_set(settings(paths), request);
+                    ASSERT_EQ(direct.contributions.size(), 1u);
+                    EXPECT_NEAR(direct.contributions[0].incremental_cva, alone.incremental_cva, 1e-9 * scale);
+                    EXPECT_NEAR(direct.contributions[0].incremental_cva_error, alone.incremental_cva_error,
+                                1e-9 * scale);
+                }
+    }
+
     // #281 step 3 (blueprint/wp/23-xva.md §20): the running costs read off
     // the netting set's paths are xva_report()'s FCA, FBA, FVA and ColVA,
     // with their errors -- the reference the device's sums are held to.

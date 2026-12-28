@@ -1,16 +1,27 @@
-import type { XvaEquityMarket } from "@/shared/api";
-import { pct } from "./format";
+import type { XvaEquityCorrelation, XvaEquityMarket } from "@/shared/api";
+import { EquityMarketsTable } from "./EquityMarketsTable";
+import { pct, signedCorrelation } from "./format";
 
-const signedCorrelation = (v: number) =>
-	(v < 0 ? "−" : "+") + Math.abs(v).toFixed(2);
+/** What the shares of a netting set with equity options rest on. */
+export function EquityMarketPanel({
+	markets,
+	correlations,
+}: {
+	markets: XvaEquityMarket[];
+	correlations: XvaEquityCorrelation[];
+}) {
+	if (markets.length > 1)
+		return <EquityMarketsTable markets={markets} correlations={correlations} />;
+	return markets[0] ? <OneShare market={markets[0]} /> : null;
+}
 
 /**
- * What the share of a netting set with equity options rests on: its close
+ * One share: its close
  * and dividend yield, the volatility the model is calibrated to and where it
  * comes from, and its correlation with the interest rate — a historical
  * estimate, shown with its confidence interval because no price implies it.
  */
-export function EquityMarketPanel({ market }: { market: XvaEquityMarket }) {
+function OneShare({ market }: { market: XvaEquityMarket }) {
 	const c = market.correlation;
 	return (
 		<section className="flex flex-col gap-1 rounded-sm border border-hairline bg-surface p-3">

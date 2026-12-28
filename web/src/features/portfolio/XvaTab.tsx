@@ -168,9 +168,10 @@ export function XvaTab({ pf }: { pf: Portfolio }) {
 							domestic={data.market.currency}
 						/>
 					)}
-					{data.market.equity && (
-						<EquityMarketPanel market={data.market.equity} />
-					)}
+					<EquityMarketPanel
+						markets={data.market.equities ?? []}
+						correlations={data.market.equity_correlations ?? []}
+					/>
 					<XvaResultTabs
 						data={data}
 						sensitivities={
