@@ -278,6 +278,9 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
                     case Op::Floor:
                         o << x(k) << " = floor(" << a << ");";
                         break;
+                    case Op::Hold:
+                        o << x(k) << " = " << a << ";";
+                        break;
                     case Op::ThetaAt:
                         o << x(k) << " = f->th[" << static_cast<long>(in.x) << " + static_cast<long>(" << a << ")];";
                         break;

@@ -197,6 +197,7 @@ namespace quantModeling::scripting::ir
                 case Op::Abs:
                 case Op::Ncdf:
                 case Op::Floor:
+                case Op::Hold:
                 case Op::InvNcdf:
                 case Op::Smooth:
                 case Op::Eq:
@@ -1064,6 +1065,8 @@ namespace quantModeling::scripting::ir
                     return "ncdf";
                 case Op::Floor:
                     return "floor";
+                case Op::Hold:
+                    return "hold";
                 case Op::InvNcdf:
                     return "invncdf";
                 case Op::Smooth:
