@@ -73,8 +73,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "Each figure carries its Monte-Carlo standard error, computed from the "
             "dispersion of the loss path by path. Rule of thumb shown next to it: "
             "CVA ≈ −credit spread × EPE × maturity.",
-            "The model assumes that default is independent of the level of rates (no "
-            "wrong-way risk) and that the two defaults are independent of each other.",
+            "Unless a scenario of wrong-way risk is asked for, the model assumes that "
+            "default is independent of the level of rates, and always that the two defaults are independent of each other.",
         ],
     ),
     (
@@ -147,9 +147,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "netting set is worth 5 % of the notional more. It has no market "
             "quote: it is a scenario, and the figure to read is the ratio of the "
             "CVA with it to the independent CVA, shown side by side. Under a "
-            "collateral agreement the effect nearly disappears: the exposure is "
-            "then the move of the value over ten days, which is no larger where "
-            "the value is high. Funding, margin and capital adjustments keep the "
+            "collateral agreement the effect nearly disappears for swaps: the "
+            "exposure is then the move of the value over ten days, which is no "
+            "larger where the value is high. With options it remains, since their "
+            "value moves more in some scenarios than in others. Funding, margin and capital adjustments keep the "
             "market survival curve; on request (wrong_way_everywhere) each is also "
             "given with the survival of the counterparty on each scenario, beside "
             "them: where the counterparty defaults with the value, the bank funds "
@@ -842,10 +843,11 @@ _RATES_HAZARD_SECTIONS: List[Tuple[str, List[str]]] = [
             "today changes nothing, their dispersion does. The parameter is entered "
             "per percentage point: 0.5 multiplies the hazard by e^0.5 ≈ 1.65 where "
             "rates are one point higher. It is a scenario, not an estimate.",
-            "Each scenario has one survival probability whatever is traded, so that "
-            "a trade's own CVA and its share of the netting set's rest on the same "
-            "hazard. Under a collateral agreement the effect nearly disappears, as "
-            "it does for a hazard on the value.",
+            "With b = 0 each scenario has one survival probability whatever is "
+            "traded, so that a trade's own CVA and its share of the netting set's "
+            "rest on the same hazard. Under a collateral agreement the effect "
+            "nearly disappears for swaps, not for options, whose value moves more "
+            "in some scenarios than in others.",
         ],
     ),
 ]

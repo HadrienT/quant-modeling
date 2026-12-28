@@ -332,6 +332,8 @@ _MAX_PATHS_DETAILED = 20_000
 def _is_large(req: XvaRequest, specs: List[_Spec], second: Optional[dict]) -> bool:
     if req.wrong_way_everywhere or req.funding_detail:
         return True
+    if req.wrong_way_rates != 0.0:  # never reduced on a card: the whole cube
+        return True
     return second is not None and (
         any(s.kind in _READS_PAST for s in specs)
         or len(specs) * req.paths > _LARGE_BOOK

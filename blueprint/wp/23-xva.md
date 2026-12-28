@@ -4810,7 +4810,15 @@ R(t) the zero-coupon rate of the domestic curve in the scenario over the next τ
 | 10Y receiver, ten-day CSA | -3815 ± 3 | 1.13 | 1.05 | 0.97 | 0.93 | 0.93 | 1.11 |
 | payer 10Y, receiver 5Y, ten-day CSA | -2595 ± 2 | 1.04 | 1.04 | 0.98 | 1.00 | 1.02 | 0.99 |
 
-The standard error of a CVA is 1.3 % of it at most. The sign of c separates the payer from the receiver, where b = 10 per 10 M doubles both. Under a CSA the effect nearly disappears, as with b: the exposure is the move of ten days, not a level (§14.23 is the scenario for that).
+The standard error of a CVA is 1.3 % of it at most. The sign of c separates the payer from the receiver, where b = 10 per 10 M doubles both. Under a CSA the effect nearly disappears on these swaps, as with b: the exposure is the move of ten days, not a level (§14.23 is the scenario for that). **Not with options**, whose ten-day move depends on where rates are. CVA over the independent one on the demo portfolios of the API, default CSA, test market, 2000 paths (`api/tests/test_xva.py` holds two of them):
+
+| Portfolio | `wrong_way_rates` = 0.5 (c = 50) | -0.5 | `wrong_way_risk` = 10 |
+|---|---|---|---|
+| single_swap | 0.98 | 1.08 | 0.99 |
+| balanced | 1.35 | 0.70 | 1.16 |
+| bought_swaption | 1.29 | 0.74 | 1.35 |
+| bermudan | 1.46 | 0.55 | 1.28 |
+| cancellable | 1.52 | 0.54 | 1.39 |
 
 **Checked** (`tests/testWrongWayRates.cpp`): R reprices today's bonds, E[D(t) exp(−R τ)] = P(0, t + τ), in both engines, and the rest of the cube is the same to the bit; the CDS of every period repriced; two known flows of opposite signs against a quadrature on the state that reads no path (CVA, DVA, unilateral CVA, FCA, FBA; c = ±60, and c with b; both sides); c = 0 to the bit and c → 0; the errors against the dispersion of 24 seeds. Mutations: the sign of c and the rate of the previous date fail the quadrature; leaving out the noise of a(t) fails the seeds.
 

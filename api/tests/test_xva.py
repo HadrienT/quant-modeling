@@ -36,6 +36,7 @@ from api.app import replay as valuation_replay
 from api.app.audit.store import set_store_for_testing
 from api.app.main import app
 from api.app.routers import xva as xva_router
+from api.app.xva import calculation
 
 client = TestClient(app)
 
@@ -1097,8 +1098,37 @@ def test_a_hazard_on_the_level_of_rates_holds_at_its_bounds_and_not_beyond(store
     )
 
 
+def test_a_hazard_on_the_level_of_rates_reaches_the_library_in_its_units(monkeypatch):
+    seen, valued = [], calculation.qm.xva_netting_set
+
+    def watched(*args, **kwargs):
+        # The whole cube is kept: one such run at a time.
+        seen.append((kwargs, calculation._LARGE_RUN.locked()))
+        return valued(*args, **kwargs)
+
+    monkeypatch.setattr(calculation.qm, "xva_netting_set", watched)
+    run(portfolio="single_swap", wrong_way_rates=0.5)
+    ((kwargs, alone),) = seen
+    # Half a unit per percentage point is 50 per unit of rate, on 5 years.
+    assert kwargs["wrong_way_rates"] == pytest.approx(50.0)
+    assert kwargs["rate_level_tenor"] == 5.0
+    assert kwargs["wrong_way_b"] == 0.0 and alone
+
+
+def test_an_option_under_a_csa_keeps_the_hazard_on_the_level_of_rates(store):
+    """What the methodology says of collateral, for swaps and for options."""
+
+    def ratio(portfolio: str) -> float:
+        a = run(portfolio=portfolio, csa={}, wrong_way_rates=0.5)["adjustments"]
+        return a["cva"]["value"] / a["cva_independent"]["value"]
+
+    assert ratio("single_swap") == pytest.approx(1.0, abs=0.1)
+    assert ratio("bermudan") > 1.2
+
+
 def test_a_hazard_on_the_level_of_rates_is_recorded_and_replayed(store):
     event = _recorded(store, portfolio="single_swap", wrong_way_rates=0.5)
+    assert xva_record.HAZARD_SCHEME in event["payload"]["engine"]["scheme"]
     assert event["payload"]["request"]["wrong_way_rates"] == 0.5
     assert xva_record.replay(event).differences == []
 
