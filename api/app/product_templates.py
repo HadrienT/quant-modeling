@@ -762,9 +762,10 @@ HARD_LAST_STEP_MODELS = ("hull_white", "heston_hull_white")
 #: HARD_LAST_STEP_MODELS: the delta reads zero (#975).
 LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi", *HARD_LAST_STEP_MODELS)
 
-#: The models that cannot condition their step on a knock-out (#369):
-#: their step into a date is not lognormal given the path. A library
-#: product on knockOutAbove / Below is priced on the thresholds there.
+#: The models that cannot condition their step on a knock-out (#369): the
+#: Hull-White models, whose step into a date is not lognormal given the path,
+#: and rough Bergomi, which refuses knockOutAbove / Below. A library product
+#: with a knock-out is priced on the thresholds there.
 KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
 
 

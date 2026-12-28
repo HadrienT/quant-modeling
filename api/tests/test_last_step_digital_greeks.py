@@ -72,15 +72,16 @@ def _digital(model: str, **kw):
     )
 
 
-def test_a_library_digital_under_heston_takes_smoothed_greeks(store):  # noqa: F811
-    r = _digital("heston")
+@pytest.mark.parametrize("model", ["heston", "rough_bergomi"])
+def test_a_library_digital_takes_smoothed_greeks(store, model):  # noqa: F811
+    r = _digital(model)
     assert "threshold smoothed at +- 3 % of the initial level" in r.diagnostics
     assert r.greeks.delta is not None and r.greeks.delta > 2 * r.greeks.delta_std_error
     codes = {w.code for w in r.warnings}
     assert "last_step_digital_greeks_withheld" not in codes
     assert "greeks_hard_threshold" not in codes
     # the price is lastStepDigital's, not the smoothed run's
-    assert r.npv == _digital("heston", greeks_method="none").npv
+    assert r.npv == _digital(model, greeks_method="none").npv
 
 
 def test_a_library_digital_under_local_vol_keeps_its_own_greeks(store):  # noqa: F811
