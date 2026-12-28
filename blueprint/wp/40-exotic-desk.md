@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Next: section 6 (#929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Next: more factors across the strikes (section 11, script ready, not run), then section 6 (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -174,10 +174,11 @@ to three numbers per pillar. More greeks would not help; better marks would.
    exotic.**~~ Done on 2026-12-28, passed: section 8.
 2. ~~Tell what the unexplained is made of, quote errors or moves of the surface.~~ Done on 2026-12-28: both,
    section 10.
-3. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
+3. Follow the shape of the smile with a few more factors: section 11.
+4. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
-4. The report on the site every evening, with the unexplained in full view.
+5. The report on the site every evening, with the unexplained in full view.
 
 ## 7. The test on real closes: what is fixed before the run
 
@@ -381,3 +382,41 @@ strikes can.
 - A part of the transitory share between the strikes may come from the fit rather than from the quotes: the
   parabola is drawn through the 17 nearest strikes of each day, which change. The run does not separate the two.
 - What section 9 says it cannot tell stays true: an error that lasts weeks counts as a move.
+
+## 11. More factors across the strikes: what is fixed before the run
+
+The maintainer chose on 2026-12-28 to follow the shape of the smile better before the ladder.
+`scripts/pnl_smile_nodes_real.py` asks how many factors that takes, on the same closes, filters, books and
+hedges. This section was written before it met the database.
+
+**The factors.** At each of the five constant maturities, the vols of the smile at a few fixed $x = \ln(K/F)/\sqrt T$,
+joined by a natural cubic spline, straight outside. The candidates, from the fewest to the most:
+
+| Candidate | Nodes in x |
+|---|---|
+| 3, all | none: level, skew and curvature as today, through every quote of the range instead of 17 strikes |
+| 5 nodes | −0.8, −0.4, −0.15, 0.05, 0.3 |
+| 7 nodes | −1, −0.6, −0.35, −0.15, 0, 0.15, 0.35 |
+| 9 nodes | −1.2, −0.8, −0.55, −0.35, −0.2, −0.08, 0.04, 0.17, 0.35 |
+
+**A contract never explains itself**: the vol it is given at each close is drawn from the other quotes, its own left
+out of the fit. An independent error on every quote is then left unexplained, whatever the number of nodes; section
+10's smoothed smile did not have that safeguard. It is run again with it, as the most to hope for.
+
+**The rule**, on the delta- and vega-hedged book, with section 7's thresholds on the median book of each year (years under 200
+days are shown, not judged):
+
+1. on the odd years (2011 to 2025), the candidate with the fewest factors that misses one year at most is chosen;
+2. on the even years (2010 to 2026), it must again miss one year at most. No other candidate is tried;
+3. the delta-hedged book must still meet the thresholds every year with it.
+
+The three together: **repaired**, and those factors go into the library, then the ladder starts on them. Otherwise:
+not repaired, and the question goes back to the maintainer. The candidates and the rule come from sections 8 to 10,
+read on these same years: the two halves protect the choice between candidates, not the idea itself.
+
+**2021.** Section 10 left it unexplained. The output gives, for each year, the share of the unexplained's sum of
+squares that the five worst days make, and their dates.
+
+**Checked on markets made for it** (`api/tests/test_pnl_smile_nodes_real.py`): humps that come and go between the
+strikes are followed, independent errors are not, leaving a quote out is the fit without it, the base explain is that of
+`pnl_explain_real.py`, and the vol terms are the library's.
