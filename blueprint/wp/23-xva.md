@@ -1731,7 +1731,8 @@ paramètre dans `qm.xva_netting_set` et `POST /api/xva/netting-set` ; tests dans
   wrong-way risk d'une position collatéralisée est un **saut au défaut**
   (done since, 2026-12-27, for a currency or a share: §14.23).
 - **Ce que $b$ ne touche pas** : FCA, FBA, MVA, KVA gardent la courbe de
-  survie de marché ; pas d'allocation d'Euler sous wrong-way risk (done since,
+  survie de marché (given under $b$ beside them, on request, since 2026-12-28:
+  « Wrong-way risk in every adjustment » below) ; pas d'allocation d'Euler sous wrong-way risk (done since,
   2026-12-19, § « #154 C4 » at the end).
 
 ### 14.10 Lot X5b : la SIMM, aujourd'hui et sur chaque chemin
@@ -3209,7 +3210,7 @@ the error is the dispersion between 40 seeds. Calling the margin after the jump,
 or leaving the compensator out, fails four tests each.
 
 **Left out.** The jump in FCA, FBA, MVA, KVA and in the unilateral CVA (as
-$b$, C5); a jump of the rates; a random $J$, or one spread over the margin period;
+$b$, C5; done since, on request, « Wrong-way risk in every adjustment » below); a jump of the rates; a random $J$, or one spread over the margin period;
 an implied $J$; the volatility calibrated with the jump; the sensitivities; the
 control on the `/xva` page (the request field is there). Pykhtin & Sokol,
 "Exposure under systemic impact", *Risk*, 2013, calibrate the shock to past
@@ -3340,6 +3341,135 @@ Left out: the bounds and both options in the bindings and the API; the bound of 
 script inside the exposure engine; a control variate for scripts; the lattice
 itself as the Bermudan's value in the engine, which would do away with its
 regression.
+
+### 14.x Wrong-way risk in every adjustment (#154 C5, 2026-12-28)
+
+The two scenarios of wrong-way risk (§14.9, §14.23) reached the CVA and the DVA
+only: a total added a CVA under one set of assumptions to a funding and a capital
+cost under another.
+
+**A hazard that follows the value.** With $q_C$ and $q_I$ the survivals *of the
+path*, the two defaults independent given the path, the expectation is taken over the
+product:
+
+$$
+CVA = -LGD_C \sum_i E\big[\langle D V^+\rangle_i\, q_I(t_{i-1})\,(q_C(t_{i-1}) - q_C(t_i))\big],
+\qquad
+\text{cost of } X = -\,s \sum_i E\big[\langle D X\, q_C\, q_I\rangle_i\big]\,\Delta t_i,
+$$
+
+$X = V^+, V^-, C, IM, K$ for FCA, FBA, ColVA, MVA, KVA; the unilateral CVA is the
+first with $q_I = 1$, the DVA its mirror image. $V$, $C$ and $IM$ on a path are what
+they were: the hazard changes the weight of the path. $q_C$ is that of §14.9.
+
+- *The bank's own default.* $\lambda_I = \exp(a_I(t) - b_I V)$, $a_I$ solved on the
+  bank's curve as $a$ is on the counterparty's: $b_I > 0$ is wrong-way seen from the
+  counterparty, the bank defaulting where it owes. With $b_I = 0$, the default, $q_I$ is
+  the market's.
+- *The capital* $K$ of a path is SA-CCR's there, or the internal model's path by path;
+  the expected profile is one amount a date, so $b$ reaches it only through
+  $E[D\,q_C\,q_I]$. The regulatory exposure itself is not made conditional on survival.
+- *The errors* hold the noise of both $a(t)$ (§ « #154 C4 »); for the MVA also the noise
+  of the margin's regression, weighted by $D q_C q_I$; for the KVA, the batches plus the
+  calibration's noise.
+
+**A jump at default.** The hazard is known, so the survivals are the market's and the
+value moves. Whatever accrues while the counterparty is alive (FCA, FBA, ColVA, MVA,
+KVA) and the DVA are read on the spots that drift by the compensator, the moneyness of
+an option in SA-CCR's delta included; the two CVAs on the spots that have jumped.
+
+**Where.** `XvaInputs::wrong_way_everywhere` and `own_wrong_way_b`,
+`XvaReport::wrong_way`; the same names in the Python binding; `wrong_way_everywhere` and
+`own_wrong_way_risk` in the API, the figures in `adjustments.wrong_way`. Off by default.
+No other figure of the report moves, on or off: 28 reports ($b$ zero or $10^{-6}$; with
+and without a CSA; regression margin and SIMM; the three capitals; an FX forward with and
+without a jump) are the same to the last digit as before the change.
+
+**Measured** (20 000 paths, 10 M; spreads 60 and 40 bp, flat hazards 3 % and 1.5 %, LGD 60 %;
+payer swap at 4.1 % on a 4 % curve; no CSA; currency units):
+
+| | payer 10Y, report | $b$ = 10 / 10 M | and $b_I$ = 10 / 10 M | 5Y euros sold, report | $J = -20$ % |
+|---|---|---|---|---|---|
+| CVA | −35 771 (independent) | −73 558 | −75 961 | −39 267 (independent) | −133 551 |
+| DVA | 18 888 (independent) | 20 131 | 49 512 | 31 983 (independent) | 35 572 |
+| unilateral CVA | −38 033 | −78 037 | −78 037 | −41 004 | −138 351 |
+| FCA | −11 904 | −10 815 | −11 139 | −13 068 | −11 646 |
+| FBA | 8 368 | 8 939 | 8 320 | 14 172 | 15 762 |
+| KVA | −176 107 | −167 142 | −170 142 | −89 280 | −78 493 |
+
+(KVA: SA-CCR with a PD of 2 % for the swap, the internal model for the forward. Errors are
+about 1 % of each figure or less.) The CVA doubles or triples; with $b$ or $J$ alone the
+other terms move by 5 to 12 %, and the *costs* the other way: where the counterparty dies
+with the value, less is funded and less capital held. Under a CSA with initial margin, $b$
+moves FCA, MVA and KVA by about 1 % or less. The jump is another matter there: the CVA goes
+from −61 to −119 256, since neither margin covers it, and the KVA from −1 641 to −1 929.
+ColVA, a small difference of two signs, moves the most (143 ± 59 to 778 ± 60 on the swap).
+Three trades under CSA, margin and SA-CCR, 20 000 paths, three threads, both hazards:
+11.8 to 17.2 s, 727 to 809 MiB.
+
+**Checked** (`testWrongWayEverywhere.cpp`, `test_xva.py`): $b = b_I = 0$ and $J = 0$ give
+the independent figures to the bit, and $b = 10^{-10}$ to $10^{-8}$ relative; an FX forward
+under both hazards against a quadrature; under a jump, against Black's formula; the two
+parties' views mirror each other; MVA and ColVA from their definition; the errors against
+the dispersion of 40 seeds (ratios 0.90 to 1.34). Mutations: reading the jump's costs on
+the undrifted cube fails three tests; leaving the noise of $a$ out of the running costs
+fails one. That noise moves those errors by 10 to 25 % at most; without it the unilateral
+CVA's error would be too small by 1.8 at a 15 % hazard.
+
+**Refused by name**: a stressed calibration of the capital (another simulation than the
+one the hazard is solved on); $b_I$ without the option, or with a jump; the reduction on
+the card (`reduction_obstacle()`).
+**Left out**: the control on the `/xva` page; the trades' shares, which remain those of the
+CVA with the counterparty's hazard alone; the sensitivities; a direct dependence between
+the two defaults; a test of American options with the option on.
+
+### 14.y Funding on the collateral of the day, and the recursive FVA (#154 B7, 2026-12-28)
+
+**The collateral of the day.** FCA and FBA are computed on $V(t) - C(t - \text{MPoR})$,
+the exposure of a default. While both parties live the calls are answered, and what is
+left to fund is $V(t) - C(t)$: the threshold and the minimum transfer amount, nothing
+without them. Calls fall on the dates of the simulation.
+
+**The recursion.** A desk that charges the FVA holds $V + F$, and funds that:
+
+$$
+F(t) = -E_t\!\int_t^T\! D(t,u)\,S_C S_I(t,u)\,\big[s_B\,(U+F)^+ + s_L\,(U+F)^-\big]\,du,
+\qquad U = V - C .
+$$
+
+The close-out is at the risk-free value and no other adjustment is funded. The equation
+was derived here; the papers of §9.3 were not reread. It is solved backward over the
+dates, the half-period ahead being implicit and solved exactly on each side of zero; $E_t$
+of the later costs is a regression, used only in the argument of the spreads, the costs
+summed being the path's own.
+
+**Where.** `risk/funding.hpp` (`recursive_fva()`), `XvaInputs::funding_detail`,
+`XvaReport::funding`; `funding_detail` in the binding and the API, the figures in
+`adjustments.funding`. Off by default, no other figure moves. Always under the market's
+survival and without the jump, whatever the scenario. The reduction on the card refuses it
+by name.
+
+**Measured** (the payer swap above, 20 000 paths, FCA + FBA):
+
+| $s_B$, $s_L$ | CSA | FVA of the report | collateral of the day | recursive |
+|---|---|---|---|---|
+| 60, 40 bp | none | −3 536 | −3 536 ± 152 | −3 410 ± 150 |
+| | threshold 200 000 | −1 317 | −1 272 | −1 232 |
+| | threshold 0 | −479 | 0 | 0 |
+| 200, 50 bp | none | −29 221 | −29 221 ± 403 | −26 832 ± 385 |
+| | threshold 200 000 | −9 342 | −9 054 | −8 357 |
+
+The lag creates a funding cost where there is none (threshold 0). The recursion takes 3 to
+4 % off the FVA at 60 and 40 bp, 8 % at 200 and 50 bp.
+
+**Checked** (`testFunding.cpp`): without a CSA the report's figures; the collateral of the
+day on an FX forward; the recursion against a backward quadrature; spreads $10^{-6}$ as
+large give the linear FVA; the error against the dispersion of seeds. Mutation: dropping $F$
+from what is funded fails the quadrature.
+
+**Left out**: making either the default (the site's FCA and FBA would move: the
+maintainer's decision); the cheapest-to-deliver option; the other adjustments in what
+is funded; the noise of the fits in the error; the control on the page.
 
 ## 15. Tests de propriété
 
@@ -3543,7 +3673,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale. **Done (2026-12-19), same bits**: a subset's margin is another function of another value, so there is nothing to cache between subsets in general; what each refit repeated is gone instead. `DynamicInitialMargin::fitted_margin()` reads each path's margin off the fit (no second evaluation, none of P1's noise, which no subset's figure used); the drift and the variance share one pivoted QR per bucket (`BucketedRegressionDesign`, `scripting::ExerciseRegressionDesign`), one factorisation per date instead of two; with two trades the netting set without one is the other alone, two subsets instead of four. `InitialMargin.TheMarginAloneIsTheFittedModelsToTheBit`. The times are to be measured on a quiet machine (`qm_gpu_exposure_bench`, host route) |
 | B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap. **Done (2026-12-21)**: `CapitalInputs::option_underlying` carries, per option, the path of its underlying price P (CRE52.40: spot, forward, the forward swap rate of a swaption); when it is given, `projected_capital` computes the SA-CCR add-on path by path, each option's supervisory delta taking the path's P and the time left to its last exercise date (CRE52.42), with the limits of Φ where P + λ <= 0 (a call has no effective notional, a put is its underlying). Past its last exercise date a European is its underlying where it ended in the money and is gone where it did not (`OptionUnderlyingPaths::exercise_by_moneyness`; a Bermudan, which may have been exercised before, stays carried as its swap). The effective maturity of the IRB charge stays the same on every path. Tests `CapitalFutureDelta.*`: today's moneyness gives today's delta and the same profile to 1e-12, the delta is monotone in P and tends to ±1 deep in the money, each path's EAD is SA-CCR's on that path's trades. The exposure engines export the path of P (`ExposureSimulationSettings::option_underlying`, `ExposurePaths::option_underlying`, `FutureValue::underlying_price`): the forward swap rate K + V/A of the swap a European swaption exercises into in the Hull-White engine (on the CPU from the same draws when the values run on the GPU), the spot of an equity or FX option, and a swaption of either currency, in the two-factor engine; the API's SA-CCR capital passes it on (`bind_xva.cpp`), and the KVA's error batches slice it with the paths. A Bermudan exports none and keeps today's moneyness, carried as its swap past its last exercise date: its exercise state on a path is the regression's, which the capital does not read. Tests `CapitalUnderlyingPaths.*`: today's P is the par rate to 1e-12, deterministic paths keep it, the wired capital is SA-CCR's on each path's trades |
 | B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit) |
-| B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR |
+| B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR. **First two done (2026-12-28), as an option**: `funding_detail`, § « Funding on the collateral of the day, and the recursive FVA » of §14. Left: the cheapest-to-deliver option; the default (the report's FCA and FBA keep the lagged exposure) |
 | B8 | Exposition sous marge initiale avec le traitement « Paid » des flux : pics de coupons | **Done (2026-11-17)**: the page offers the flow treatment of the margin period (Withheld, Paid, Only the bank pays) and, outside Withheld, says that the spikes on the bank's payment dates are the model, which initial margin does not cover |
 
 ### SIMM (X5b)
@@ -3613,7 +3743,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde |
 | C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre. **Done otherwise (2026-12-27, #896)**: solved on the CDS of each period; the gap was up to 12 % of the CVA, § « #896 » below |
 | C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
-| C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$ |
+| C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$. **Done (2026-12-28), as an option**: `wrong_way_everywhere`, for the hazard and for the jump of C1, and `own_wrong_way_b` for the bank's own default: § « Wrong-way risk in every adjustment » of §14. The report's other figures do not move. Left: the page, the card, the stressed calibration, the sensitivities |
 | C6 | Estimer $b$ sur l'historique | voir D3 |
 
 ### Deux devises (X10)
