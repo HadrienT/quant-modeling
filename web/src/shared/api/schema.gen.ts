@@ -1677,7 +1677,7 @@ export interface components {
             /** Colva Error */
             colva_error: number;
             cva: components["schemas"]["Estimate"];
-            /** @description CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk or jump_at_default is set */
+            /** @description CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk, wrong_way_rates or jump_at_default is set */
             cva_independent: components["schemas"]["Estimate"];
             /**
              * Cva Rule Of Thumb
@@ -5554,7 +5554,7 @@ export interface components {
             funding_detail?: boolean;
             /**
              * Jump At Default
-             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
+             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk or wrong_way_rates
              */
             jump_at_default?: {
                 [key: string]: number;
@@ -5605,9 +5605,14 @@ export interface components {
             volatility_term_structure?: boolean;
             /**
              * Wrong Way Everywhere
-             * @description Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model
+             * @description Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk, wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model
              */
             wrong_way_everywhere?: boolean;
+            /**
+             * Wrong Way Rates
+             * @description Wrong-way risk through the level of dollar rates: the counterparty's hazard rate is multiplied by exp(this × change of the 5-year zero rate in percentage points). 0 is independence; 0.5 means the hazard rises by about 65 % when rates rise by one point, a name that suffers when they do: wrong-way for a payer swap, right-way for a receiver. It adds to wrong_way_risk and reaches the same figures. Not together with jump_at_default
+             */
+            wrong_way_rates?: number;
             /**
              * Wrong Way Risk
              * @default 0
@@ -9695,7 +9700,7 @@ export interface components {
         /**
          * WrongWayAdjustments
          * @description Every adjustment under the request's scenario of wrong-way risk. With a
-         *     hazard that follows the value, each scenario's own survival weighs its
+         *     hazard that follows the value or rates, each scenario's own survival weighs its
          *     costs, in place of the market's; with a jump at default the costs are read
          *     while the counterparty is alive and the CVAs after the jump.
          */
@@ -9839,7 +9844,7 @@ export interface components {
             historical?: components["schemas"]["HistoricalInput"];
             /**
              * Jump At Default
-             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
+             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk or wrong_way_rates
              */
             jump_at_default?: {
                 [key: string]: number;
@@ -9909,9 +9914,14 @@ export interface components {
             volatility_term_structure?: boolean;
             /**
              * Wrong Way Everywhere
-             * @description Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model
+             * @description Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk, wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model
              */
             wrong_way_everywhere?: boolean;
+            /**
+             * Wrong Way Rates
+             * @description Wrong-way risk through the level of dollar rates: the counterparty's hazard rate is multiplied by exp(this × change of the 5-year zero rate in percentage points). 0 is independence; 0.5 means the hazard rises by about 65 % when rates rise by one point, a name that suffers when they do: wrong-way for a payer swap, right-way for a receiver. It adds to wrong_way_risk and reaches the same figures. Not together with jump_at_default
+             */
+            wrong_way_rates?: number;
             /**
              * Wrong Way Risk
              * @description Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this × change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional

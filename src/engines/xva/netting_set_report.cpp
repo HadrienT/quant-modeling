@@ -116,6 +116,8 @@ namespace quantModeling
 
     XvaReport xva_report(const NettingSetExposure &reduced, const XvaInputs &in)
     {
+        if (const std::string why = reduction_obstacle(in); !why.empty())
+            throw InvalidInput("xVA report on a reduction: " + why);
         XvaReport report;
         report.exposure = reduced.statistics;
         report.cva_independent = reduced.weighted_positive;

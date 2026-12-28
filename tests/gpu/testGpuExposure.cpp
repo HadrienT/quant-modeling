@@ -905,7 +905,7 @@ namespace quantModeling
     }
 
     // #154 C2: the level of rates is a reading of the state on the CPU, from
-    // the draws the card has: the same bits, with or without an option.
+    // the draws the card has: the same bits.
     TEST_F(GpuExposureTest, TheLevelOfRatesComesWithTheDevicesCube)
     {
         namespace book = test_support::xva_book;

@@ -4459,7 +4459,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | # | Amélioration | Pourquoi |
 |---|---|---|
 | C1 | **Saut au défaut** (devise, sous-jacent) pour les positions collatéralisées | sous CSA le modèle de Hull & White ne donne presque rien : l'exposition est un mouvement, pas un niveau. **Done (2026-12-27)**, for the exchange rate and for each share, with the compensated drift: § « A jump of the exchange rate or a share at the counterparty's default » of §14. Left: an implied or random jump, the volatility calibrated with it, the sensitivities, the page's control |
-| C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde. **Done in the library (2026-12-28)**, on request: `XvaInputs::wrong_way_rates`, § « #154 C2 » at the end. Left: the binding, the API and the page, the card |
+| C2 | Hazard fonction d'un **facteur de marché** (le niveau des taux) plutôt que de $V$ | « la contrepartie souffre quand les taux montent » serait wrong-way pour un payeur et right-way pour un receveur ; avec $V$, $b > 0$ est wrong-way pour tout le monde. **Done (2026-12-28)**, on request: `XvaInputs::wrong_way_rates`, § « #154 C2 » below; `wrong_way_rates` in the API. Left: the page, the card |
 | C3 | Caler $a(t)$ sur l'obligation risquée plutôt que sur la survie moyenne | la moyenne est prise sous la mesure de simulation ; écart du second ordre. **Done otherwise (2026-12-27, #896)**: solved on the CDS of each period; the gap was up to 12 % of the CVA, § « #896 » below |
 | C4 | Erreur Monte-Carlo du calage de $a(t)$ dans l'erreur du CVA ; allocation d'Euler sous wrong-way risk | l'erreur affichée ignore le bruit du calage. **Done (2026-12-19 for `xva_report`, 2026-12-20 for `simulate_netting_set` on CPU and card, #781)**, § « #154 C4 » below |
 | C5 | Wrong-way risk dans FCA, FBA, MVA, KVA (survie par chemin) et sur le défaut propre (DVA) | seuls le CVA et le DVA voient $b$. **Done (2026-12-28), as an option**: `wrong_way_everywhere`, for the hazard and for the jump of C1, and `own_wrong_way_b` for the bank's own default: § « Wrong-way risk in every adjustment » of §14. The report's other figures do not move. Left: the page, the card, the stressed calibration, the sensitivities |
@@ -4816,7 +4816,11 @@ The standard error of a CVA is 1.3 % of it at most. The sign of c separates the 
 
 **Refused by name**: a cube that did not keep R; a jump at default with it (its compensator is a function of time because the hazard is); the reduction on the card (`reduction_obstacle()`), so such a report takes the cube.
 
-**Left.** The binding, the API and the page. The value of c: it is a scenario, not an estimate (C6). The bank's own hazard on rates, although one rise in rates would touch both names. The reduction on the card. A test that the card's cube carries the same R is written (`GpuExposureTest.TheLevelOfRatesComesWithTheDevicesCube`); no CI runs it.
+**The API.** `wrong_way_rates` on `/api/xva/netting-set` and `/api/xva/portfolio`, per percentage point of the 5-year zero rate: 0.5 is c = 50. Default 0, bounds ±1.5, refused with `jump_at_default`. It adds to `wrong_way_risk`, is recorded in the audit event and replayed, and brings its own paragraph of methodology only when it is asked for. The page does not send it: no figure of the site moves.
+
+**Added after the review.** A report asked of a reduction refuses the option by itself (`xva_report(NettingSetExposure, …)`), where it would have read b alone. The incremental CVA of an only trade against an independent amount the bank posted is checked with b and c. The 24 seeds also hold the errors of the unilateral CVA, FCA and FBA; leaving out the noise of a(t) fails the unilateral CVA there, not the two funding costs, whose share of that noise is too small for the band.
+
+**Left.** The page. The value of c: it is a scenario, not an estimate (C6). The bank's own hazard on rates, although one rise in rates would touch both names. The reduction on the card. A test that the card's cube carries the same R is written (`GpuExposureTest.TheLevelOfRatesComesWithTheDevicesCube`); no CI runs it.
 
 ### § #154 S1 — SIMM on every path with a Bermudan (2026-12-28)
 

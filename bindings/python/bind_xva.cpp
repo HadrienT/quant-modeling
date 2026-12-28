@@ -1001,7 +1001,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                      qm_::Real wrong_way_b, const std::string &device,
                                      const py::object &foreign, const py::dict &jump_at_default,
                                      bool compensate_jump, bool wrong_way_everywhere, qm_::Real own_wrong_way_b,
-                                     bool funding_detail)
+                                     bool funding_detail, qm_::Real wrong_way_rates, qm_::Time rate_level_tenor)
 {
     const qm_::DiscountCurve curve = rate_curve(std::move(dt), std::move(dd));
     const qm_::HullWhiteCurveModel model(hull_white.first, hull_white.second, curve);
@@ -1145,6 +1145,9 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     inputs.collateral_spread = collateral_spread;
     inputs.wrong_way_b = wrong_way_b;
+    inputs.wrong_way_rates = wrong_way_rates;
+    if (wrong_way_rates != 0.0)
+        settings.rate_level_tenor = rate_level_tenor;
     inputs.wrong_way_everywhere = wrong_way_everywhere;
     inputs.own_wrong_way_b = own_wrong_way_b;
     inputs.funding_detail = funding_detail;
@@ -1793,7 +1796,7 @@ void register_xva(py::module_ &m)
           py::arg("capital") = py::none(), py::arg("wrong_way_b") = 0.0, py::arg("device") = "cpu",
           py::arg("foreign") = py::none(), py::arg("jump_at_default") = py::dict(), py::arg("compensate_jump") = true,
           py::arg("wrong_way_everywhere") = false, py::arg("own_wrong_way_b") = 0.0,
-          py::arg("funding_detail") = false,
+          py::arg("funding_detail") = false, py::arg("wrong_way_rates") = 0.0, py::arg("rate_level_tenor") = 5.0,
           "Exposure and CVA / DVA of a netting set of swaps, European and Bermudan swaptions under "
           "Hull-White (a, sigma): trades are dicts (kind 'swap' | 'swaption' | 'bermudan', tenor, "
           "fixed_rate, notional, payer, "
@@ -1813,6 +1816,8 @@ void register_xva(py::module_ &m)
           "(CRE53.7), both in capital_comparison, and future_ead 'path_by_path' takes the EAD of a future "
           "date from the state of each path instead of the profile expected today ('expected_profile'). wrong_way_b makes the counterparty's hazard exp(a(t) + b V(t)) "
           "(Hull & White 2012), per unit of currency; cva_independent is then the CVA without it. "
+          "wrong_way_rates (c) adds c R(t) to that exponent, R the zero-coupon rate of rate_level_tenor years in the "
+          "scenario (the domestic one), per unit of rate: 100 bp more multiply the hazard by exp(0.01 c). "
           "device 'cpu' | 'gpu' | 'auto' is where the paths are valued: the GPU takes swaps, "
           "European and Bermudan swaptions, not scripts; 'auto' falls back to the CPU and says why in "
           "device_note. foreign (a dict: discount_times, discount_factors, hull_white (a, sigma), spot in "
@@ -1840,7 +1845,7 @@ void register_xva(py::module_ &m)
           "defaults, after the last margin call: cva, the trades' shares and exposure_at_default are then with it, "
           "cva_independent and every other figure without; dva is read where the counterparty is alive. The drift "
           "before the default is compensated by -J times the hazard; compensate_jump = False leaves it as it is, "
-          "to measure what that is worth. It needs foreign, and wrong_way_b = 0. "
+          "to measure what that is worth. It needs foreign, and wrong_way_b = wrong_way_rates = 0. "
           "wrong_way_everywhere adds wrong_way: every adjustment under that hazard or that jump (the path's own "
           "survival weighs the funding, margin and capital costs; under the jump they are read while the counterparty "
           "is alive); the other figures do not move. own_wrong_way_b, read there alone, makes the bank's own hazard "

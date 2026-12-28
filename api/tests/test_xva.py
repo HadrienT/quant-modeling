@@ -1057,6 +1057,52 @@ def test_wrong_way_risk_raises_the_cva_and_leaves_the_independent_one_alone():
     )
 
 
+def test_a_hazard_on_the_level_of_rates_with_the_other_options(store):
+    # In every adjustment, under a CSA, and beside the hazard on the value.
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"initial_margin": True},
+        "borrowing_spread": 0.005,
+        "wrong_way_rates": 0.5,
+    }
+    alone = run(**asked)
+    body = run(**asked, wrong_way_everywhere=True)
+    for name in ("adjustments", "adjustments_uncollateralised"):
+        a, w = body[name], body[name]["wrong_way"]
+        assert {**a, "wrong_way": None} == alone[name]
+        assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
+        for cost in ("cva_unilateral", "fca", "kva"):
+            assert w[cost]["value"] != a[cost] and w[cost]["error"] > 0
+    both = run(**asked, wrong_way_risk=10.0)["adjustments_uncollateralised"]
+    assert both["cva"]["value"] < alone["adjustments_uncollateralised"]["cva"]["value"]
+    # Dollar rates also drive a set in two currencies.
+    fx = run(portfolio="fx_forward", wrong_way_rates=0.5)["adjustments"]
+    assert fx["cva"]["value"] != fx["cva_independent"]["value"]
+
+
+def test_a_hazard_on_the_level_of_rates_holds_at_its_bounds_and_not_beyond(store):
+    for bound in (-1.5, 1.5):
+        cva = run(portfolio="single_swap", wrong_way_rates=bound)["adjustments"]["cva"]
+        assert cva["value"] < 0 < cva["error"]
+
+    def refused(**body) -> str:
+        r = client.post("/api/xva/netting-set", json={"paths": PATHS, **body})
+        assert r.status_code == 422, r.text
+        return r.json()["message"]
+
+    refused(portfolio="single_swap", wrong_way_rates=1.6)
+    refused(portfolio="single_swap", wrong_way_rates=-1.6)
+    assert "one at a time" in refused(
+        portfolio="fx_forward", wrong_way_rates=0.5, jump_at_default={"EUR": -0.2}
+    )
+
+
+def test_a_hazard_on_the_level_of_rates_is_recorded_and_replayed(store):
+    event = _recorded(store, portfolio="single_swap", wrong_way_rates=0.5)
+    assert event["payload"]["request"]["wrong_way_rates"] == 0.5
+    assert xva_record.replay(event).differences == []
+
+
 # ── Lot X5b: the margin from ISDA SIMM ───────────────────────────────────────
 
 
