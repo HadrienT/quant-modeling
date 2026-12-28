@@ -208,6 +208,34 @@ def test_a_swap_off_the_market_is_worth_what_its_rate_makes_it():
     )
 
 
+@pytest.mark.parametrize("payer", [True, False])
+def test_a_hazard_on_the_level_of_rates_reads_the_side_of_the_swap(payer):
+    title = "A hazard that follows the level of rates"
+    par = run(portfolio="single_swap")["trades"][0]["fixed_rate"]
+    book = _pf(_swap(par), quantity=1.0 if payer else -1.0)
+    plain = ledger(book)
+    assert title not in [s["title"] for s in plain["methodology"]]
+    # Zero is the report without it, to the bit.
+    zero = ledger(book, wrong_way_rates=0.0)
+    for key in ("adjustments", "trades", "exposure"):
+        assert zero[key] == plain[key]
+    up, down = (ledger(book, wrong_way_rates=c) for c in (0.5, -0.5))
+    before = plain["adjustments"]["cva"]
+    for body in (up, down):
+        assert title in [s["title"] for s in body["methodology"]]
+        assert body["adjustments"]["cva_independent"] == before
+        # The only trade carries the whole CVA.
+        (trade,) = body["trades"]
+        assert trade["marginal_cva"] == pytest.approx(
+            body["adjustments"]["cva"]["value"], rel=1e-9
+        )
+    # A name that suffers when rates rise: dearer for who pays fixed, cheaper
+    # for who receives; the other way round for the other name.
+    dear, cheap = (up, down) if payer else (down, up)
+    assert dear["adjustments"]["cva"]["value"] < 1.15 * before["value"] < 0
+    assert 0 > cheap["adjustments"]["cva"]["value"] > 0.9 * before["value"]
+
+
 def test_a_swap_already_running_is_its_known_coupon_and_the_swap_after_it():
     started = date(2025, 3, 31)  # next coupon 2027-03-31, then 8 more
     body = ledger(_pf(_swap(0.045, years=10, start=started)))
@@ -731,6 +759,35 @@ def test_euros_and_shares_are_simulated_together(euro_history):
     titles = [m["title"] for m in both["methodology"]]
     assert "The euro and the shares together" in titles
     assert "add up" in both["capital"]["method_reason"]
+
+
+def test_the_sensitivities_of_a_portfolio_refuse_two_euro_curves():
+    r = client.post(
+        "/api/xva/portfolio/sensitivities",
+        json={
+            "portfolio": _pf(_forward()).model_dump(mode="json"),
+            "netting_set_id": "example-corporate-isda",
+            "euro_two_curves": True,
+        },
+    )
+    assert r.status_code == 422 and "one euro curve" in r.json()["message"]
+
+
+def test_two_euro_curves_hold_next_to_shares(euro_history):
+    pf = _pf(_forward(), _option(100.0))
+    off, on = ledger(pf), ledger(pf, euro_two_curves=True)
+    assert "€STR" in on["market"]["foreign"]["discount_curve_label"]
+    assert on["trades"][0]["value_today"] > off["trades"][0]["value_today"]
+    assert on["trades"][1]["value_today"] == off["trades"][1]["value_today"]
+
+
+def test_two_euro_curves_reach_a_netting_set_of_the_portfolio():
+    pf = _pf(_forward())
+    off, on = ledger(pf), ledger(pf, euro_two_curves=True)
+    assert off["market"]["foreign"]["discount_curve_label"] is None
+    assert "€STR" in on["market"]["foreign"]["discount_curve_label"]
+    # Euros bought at a contract rate, discounted 20 bp lower: worth more.
+    assert on["value_today"] > off["value_today"]
 
 
 def test_a_jump_at_default_names_the_euro_or_a_share(euro_history):

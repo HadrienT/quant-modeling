@@ -317,6 +317,33 @@ namespace quantModeling
         }
     }
 
+    // The fitted value of a Bermudan is read by what is solved on all the
+    // paths (path_adjustments.hpp): the margin, the expected exposure, a(t).
+    TEST(RegressionXvaRisks, OnBermudansSoItIsUnderInitialMarginCapitalAndWrongWayRisk)
+    {
+        const Market m;
+        XvaRiskInputs capital = inputs(true);
+        capital.initial_margin.emplace();
+        capital.initial_margin_spread = 0.003;
+        XvaRiskInputs hazard = capital;
+        capital.capital.emplace();
+        capital.capital->method = ExposureMethod::InternalModel;
+        capital.capital->pd = 0.012;
+        hazard.wrong_way_b = 1.5e-6;
+        hazard.own_wrong_way_b = 1e-6;
+        hazard.wrong_way_everywhere = true;
+        for (const XvaRiskInputs &in : {capital, hazard})
+        {
+            const XvaRisks adjoint = on(m, bermudans, [&](auto &engine)
+                                        { return engine.xva_risks(settings(256, 4000), keeping(in)); });
+            EXPECT_LT(adjoint.values[static_cast<std::size_t>(XvaOutput::Mva)].value, 0.0);
+            expect_adjoint_is_the_bump(adjoint, m, in, rate_probes(0, 4),
+                                       [&](const Market &x, const XvaRiskInputs &bumped)
+                                       { return on(x, bermudans, [&](auto &engine)
+                                                   { return engine.xva_values(settings(256, 4000), bumped); }); });
+        }
+    }
+
     TEST(RegressionXvaRisks, OnOptionsOnSharesEveryAdjointSensitivityIsTheBump)
     {
         const Market m;

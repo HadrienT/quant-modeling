@@ -118,39 +118,43 @@ namespace quantModeling
      * @param margin_held            the initial margin held on the path: it
      *        lowers V - C and counts as NICA.
      * @param underlying             underlying(o): P for the entry `o` of the
-     *        table, at the date its mode reads.
+     *        table, at the date its mode reads -- or anything else
+     *        capital_option_weight() has an overload for.
+     *
+     * `T` is a double, or the differentiable number of the adjoint runs.
      */
-    template <class Underlying>
-    QM_HOST_DEVICE inline Real capital_path_ead(const CapitalPathView &c, int r, Real value_minus_collateral,
-                                                Real margin_held, const Underlying &underlying)
+    template <class T, class Underlying>
+    QM_HOST_DEVICE inline T capital_path_ead(const CapitalPathView &c, int r, const T &value_minus_collateral,
+                                             const T &margin_held, const Underlying &underlying)
     {
-        Real unmargined = c.add_on_unmargined[r], margined = c.margined ? c.add_on_margined[r] : 0.0;
+        T unmargined(c.add_on_unmargined[r]), margined(c.margined ? c.add_on_margined[r] : 0.0);
         const int first = c.option_first[r], last = c.option_first[r + 1];
         if (first < last)
             for (int h = 0; h < c.sets; ++h)
             {
                 const int at = (r * c.sets + h) * 3;
-                Real u[3], m[3];
+                T u[3], m[3];
                 for (int b = 0; b < 3; ++b)
                 {
-                    u[b] = c.rate_unmargined[at + b];
-                    m[b] = c.margined ? c.rate_margined[at + b] : 0.0;
+                    u[b] = T(c.rate_unmargined[at + b]);
+                    m[b] = T(c.margined ? c.rate_margined[at + b] : 0.0);
                 }
                 for (int j = first; j < last; ++j)
                 {
                     const CapitalPathOption &o = c.options[j];
                     if (o.set != h)
                         continue;
-                    const Real weight = capital_option_weight(o, underlying(o));
+                    const T weight = capital_option_weight(o, underlying(o));
                     u[o.bucket] += weight * o.unmargined;
                     m[o.bucket] += weight * o.margined;
                 }
                 unmargined += c.set_factor[h] * sa_ccr::rate_effective_notional(u[0], u[1], u[2]);
                 margined += c.set_factor[h] * sa_ccr::rate_effective_notional(m[0], m[1], m[2]);
             }
-        const Real net = value_minus_collateral - margin_held;
-        return c.margined ? sa_ccr::margined_ead(net, unmargined, c.largest_uncalled - margin_held, margined)
-                          : sa_ccr::unmargined_ead(net, unmargined);
+        const T net = value_minus_collateral - margin_held;
+        if (c.margined)
+            return sa_ccr::margined_ead(net, unmargined, T(c.largest_uncalled - margin_held), margined);
+        return sa_ccr::unmargined_ead(net, unmargined);
     }
 
 } // namespace quantModeling

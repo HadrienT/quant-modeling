@@ -52,7 +52,9 @@ from .xva_schemas import (
     EQUITY_BUCKETS_DESCRIPTION,
     EquityBuckets,
     ISSUER_DESCRIPTION,
+    EURO_TWO_CURVES_DESCRIPTION,
     VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    WRONG_WAY_RATES_DESCRIPTION,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
 )
@@ -73,6 +75,13 @@ class PortfolioXvaRequest(BaseModel):
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     cost_of_capital: float = Field(default=0.10, ge=0, le=0.5)
     wrong_way_risk: float = Field(default=0.0, ge=-30.0, le=30.0)
+    wrong_way_rates: float = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: 0.0,
+        ge=-1.5,
+        le=1.5,
+        description=WRONG_WAY_RATES_DESCRIPTION,
+    )
     jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=dict,
@@ -80,19 +89,24 @@ class PortfolioXvaRequest(BaseModel):
         "shares: what the counterparty's default does to the euro ('EUR') or to a "
         "share (its ticker), as a relative move, right after the last margin call. "
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
-        "left out does not move. Not together with wrong_way_risk",
+        "left out does not move. Not together with wrong_way_risk or wrong_way_rates",
     )
     volatility_term_structure: bool = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=EURO_TWO_CURVES_DESCRIPTION,
+    )
     wrong_way_everywhere: bool = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description="Also compute every adjustment -- funding, margin, capital, "
-        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
-        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "the unilateral CVA -- under the scenario of wrong_way_risk, "
+        "wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
         "Not with a stressed calibration of the capital's exposure model",
     )
     funding_detail: bool = Field(
@@ -588,8 +602,10 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         lending_spread=req.lending_spread,
         capital=CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector),
         wrong_way_risk=req.wrong_way_risk,
+        wrong_way_rates=req.wrong_way_rates,
         jump_at_default=req.jump_at_default,
         volatility_term_structure=req.volatility_term_structure,
+        euro_two_curves=req.euro_two_curves,
         wrong_way_everywhere=req.wrong_way_everywhere,
         own_wrong_way_risk=req.own_wrong_way_risk,
         funding_detail=req.funding_detail,
@@ -679,6 +695,12 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="As in the valuation; refused here for a netting set with euros: "
+        "the sensitivities are computed under one euro curve",
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -709,6 +731,7 @@ def compute_sensitivities(
         sector=party.sector,
         equity_buckets=req.equity_buckets,
         volatility_term_structure=req.volatility_term_structure,
+        euro_two_curves=req.euro_two_curves,
         paths=req.paths,
         seed=req.seed,
     )

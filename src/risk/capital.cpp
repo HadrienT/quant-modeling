@@ -1,5 +1,6 @@
 #include "quantModeling/risk/capital.hpp"
 
+#include "live_trades.hpp"
 #include "quantModeling/risk/regulatory/irb.hpp"
 #include "quantModeling/utils/bucketed_regression.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -95,21 +96,6 @@ namespace quantModeling
             out.discounted_cva_capital.assign(n, 0.0);
             out.discounted_capital.assign(n, 0.0);
             return out;
-        }
-
-        /// Capital per unit of EAD, default risk and CVA, for an effective
-        /// maturity: the default charge caps it at five years, BA-CVA does
-        /// not, and an internal model's EAD is not discounted again
-        /// (MAR50.15).
-        std::pair<Real, Real> internal_model_rates(const CapitalInputs &in, Time m)
-        {
-            ba_cva::Counterparty counterparty;
-            counterparty.sector = in.sector;
-            counterparty.quality = in.quality;
-            counterparty.netting_sets.push_back({1.0, m, true});
-            return {irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd, std::min(m, 5.0),
-                                             in.large_financial),
-                    ba_cva::capital_reduced({counterparty})};
         }
 
         /// The paths [first, first + count) of a one-trade cube, of the
@@ -254,6 +240,17 @@ namespace quantModeling
                           });
         }
     } // namespace
+
+    std::pair<Real, Real> internal_model_rates(const CapitalTerms &in, Time m)
+    {
+        ba_cva::Counterparty counterparty;
+        counterparty.sector = in.sector;
+        counterparty.quality = in.quality;
+        counterparty.netting_sets.push_back({1.0, m, true});
+        return {irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd, std::min(m, 5.0),
+                                         in.large_financial),
+                ba_cva::capital_reduced({counterparty})};
+    }
 
     InternalModelExposure internal_model_exposure(const std::vector<Time> &times,
                                                   const std::vector<Real> &ee,
@@ -517,37 +514,7 @@ namespace quantModeling
         sa_ccr_capital_today(out, in, cube.trade_values_today[0],
                              margin_received != nullptr ? margin_received->today : 0.0);
 
-        // The options whose add-on moves with the path's underlying (B5),
-        // and for each the last grid date on or before its last exercise
-        // date (n + 1 for none: today's price).
-        const bool per_path = std::any_of(in.option_underlying.begin(), in.option_underlying.end(),
-                                          [](const auto &u)
-                                          { return u.has_value(); });
-        std::vector<std::size_t> exercise_index(in.trades.size(), n + 1);
-        if (per_path)
-        {
-            if (in.option_underlying.size() != in.trades.size())
-                throw InvalidInput("capital projection: option_underlying needs one entry per trade");
-            for (std::size_t k = 0; k < in.trades.size(); ++k)
-            {
-                const auto &u = in.option_underlying[k];
-                if (!u)
-                    continue;
-                if (!in.trades[k].option)
-                    throw InvalidInput("capital projection: an underlying path is given for a "
-                                       "trade that is not an option");
-                if (u->values.size() != N * n)
-                    throw InvalidInput("capital projection: the underlying path of an option "
-                                       "must have one value per path and date of the cube");
-                if (!u->exercised_at.empty() && u->exercised_at.size() != N)
-                    throw InvalidInput("capital projection: the exercise dates of an option must "
-                                       "have one value per path of the cube");
-                for (std::size_t i = 0; i < n; ++i)
-                    if (cube.times[i] <= in.trades[k].option->exercise + kTimeEps)
-                        exercise_index[k] = i;
-            }
-        }
-
+        const LiveTrades trades(in, cube.times, N);
         std::vector<sa_ccr::Trade> live;
         for (std::size_t i = 0; i < n; ++i)
         {
@@ -556,30 +523,9 @@ namespace quantModeling
             Real sum = 0.0, sum2 = 0.0;
             for (std::size_t p = 0; p < N; ++p)
             {
-                if (per_path)
+                if (trades.per_path())
                 {
-                    live.clear();
-                    for (std::size_t k = 0; k < in.trades.size(); ++k)
-                    {
-                        const sa_ccr::Trade &trade = in.trades[k];
-                        const auto &u = in.option_underlying[k];
-                        std::optional<sa_ccr::Trade> aged;
-                        if (!u)
-                            aged = aged_trade(trade, t);
-                        else
-                        {
-                            OptionPathState state;
-                            state.underlying = u->values[p * n + i];
-                            state.underlying_at_exercise = exercise_index[k] < n
-                                                               ? u->values[p * n + exercise_index[k]]
-                                                               : trade.option->underlying_price;
-                            state.exercise_by_moneyness = u->exercise_by_moneyness;
-                            state.settled = !u->exercised_at.empty() && u->exercised_at[p] <= t + kTimeEps;
-                            aged = aged_trade(trade, t, state);
-                        }
-                        if (aged)
-                            live.push_back(std::move(*aged));
-                    }
+                    trades.on_path(p, i, live);
                     add_add_ons(c, in, live);
                 }
                 const Real held = margin_received != nullptr ? margin_received->margin[p * n + i] : 0.0;

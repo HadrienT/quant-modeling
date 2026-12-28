@@ -27,6 +27,7 @@ from api.app import (
     db,
     rates_derivatives,
     storage,
+    swaption_market,
     xva,
     xva_fx,
     xva_record,
@@ -36,6 +37,7 @@ from api.app import replay as valuation_replay
 from api.app.audit.store import set_store_for_testing
 from api.app.main import app
 from api.app.routers import xva as xva_router
+from api.app.xva import calculation
 
 client = TestClient(app)
 
@@ -85,6 +87,8 @@ DEFAULT_RATES = {
 #: compounded), and swaption vols two parameters do not fit exactly, each with
 #: the number of trades behind it.
 EUR_PAR = {t: math.exp(0.035) - 1.0 for t in (1, 2, 5, 10, 30)}
+#: The €STR swaps, 20 bp lower: with euro_two_curves they discount.
+ESTR_PAR = {t: math.exp(0.033) - 1.0 for t in EUR_PAR}
 EUR_VOLS = {
     (0.5, 5): (0.0098, 14),
     (1, 2): (0.0106, 7),
@@ -152,7 +156,12 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "rating_default_rates", default_rates)
 
     def two_currency_market(
-        as_of, usd_times, usd_dfs, usd_hull_white, correlations=None
+        as_of,
+        usd_times,
+        usd_dfs,
+        usd_hull_white,
+        correlations=None,
+        two_curves=False,
     ):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
@@ -168,9 +177,15 @@ def store(monkeypatch):
         quotes = [(float(t), r) for t, r in EUR_PAR.items()]
         vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
         trades = [n for _, n in EUR_VOLS.values()]
-        curve = qm.bootstrap_ois_curve([], quotes)
+        discounting = [(float(t), r) for t, r in ESTR_PAR.items()]
+        curve = qm.bootstrap_ois_curve([], discounting if two_curves else quotes)
         times, dfs = list(curve["times"]), list(curve["discount_factors"])
-        hw = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
+        index = (
+            swaption_market.projection_curve(times, dfs, quotes)
+            if two_curves
+            else (times, dfs)
+        )
+        hw = qm.calibrate_hull_white(times, dfs, *index, vols, 1, 1, None)
         return xva_fx.TwoCurrencyMarket(
             rates=xva_fx.ForeignRates(
                 as_of,
@@ -186,6 +201,9 @@ def store(monkeypatch):
                 vols,
                 trades,
                 hw["mean_reversion_free"],
+                index if two_curves else None,
+                "EUR €STR, from traded prices" if two_curves else None,
+                30.0 if two_curves else None,
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -1055,6 +1073,81 @@ def test_wrong_way_risk_raises_the_cva_and_leaves_the_independent_one_alone():
         ).status_code
         == 422
     )
+
+
+def test_a_hazard_on_the_level_of_rates_with_the_other_options(store):
+    # In every adjustment, under a CSA, and beside the hazard on the value.
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"initial_margin": True},
+        "borrowing_spread": 0.005,
+        "wrong_way_rates": 0.5,
+    }
+    alone = run(**asked)
+    body = run(**asked, wrong_way_everywhere=True)
+    for name in ("adjustments", "adjustments_uncollateralised"):
+        a, w = body[name], body[name]["wrong_way"]
+        assert {**a, "wrong_way": None} == alone[name]
+        assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
+        for cost in ("cva_unilateral", "fca", "kva"):
+            assert w[cost]["value"] != a[cost] and w[cost]["error"] > 0
+    both = run(**asked, wrong_way_risk=10.0)["adjustments_uncollateralised"]
+    assert both["cva"]["value"] < alone["adjustments_uncollateralised"]["cva"]["value"]
+    # Dollar rates also drive a set in two currencies.
+    fx = run(portfolio="fx_forward", wrong_way_rates=0.5)["adjustments"]
+    assert fx["cva"]["value"] != fx["cva_independent"]["value"]
+
+
+def test_a_hazard_on_the_level_of_rates_holds_at_its_bounds_and_not_beyond(store):
+    for bound in (-1.5, 1.5):
+        cva = run(portfolio="single_swap", wrong_way_rates=bound)["adjustments"]["cva"]
+        assert cva["value"] < 0 < cva["error"]
+
+    def refused(**body) -> str:
+        r = client.post("/api/xva/netting-set", json={"paths": PATHS, **body})
+        assert r.status_code == 422, r.text
+        return r.json()["message"]
+
+    refused(portfolio="single_swap", wrong_way_rates=1.6)
+    refused(portfolio="single_swap", wrong_way_rates=-1.6)
+    assert "one at a time" in refused(
+        portfolio="fx_forward", wrong_way_rates=0.5, jump_at_default={"EUR": -0.2}
+    )
+
+
+def test_a_hazard_on_the_level_of_rates_reaches_the_library_in_its_units(monkeypatch):
+    seen, valued = [], calculation.qm.xva_netting_set
+
+    def watched(*args, **kwargs):
+        # The whole cube is kept: one such run at a time.
+        seen.append((kwargs, calculation._LARGE_RUN.locked()))
+        return valued(*args, **kwargs)
+
+    monkeypatch.setattr(calculation.qm, "xva_netting_set", watched)
+    run(portfolio="single_swap", wrong_way_rates=0.5)
+    ((kwargs, alone),) = seen
+    # Half a unit per percentage point is 50 per unit of rate, on 5 years.
+    assert kwargs["wrong_way_rates"] == pytest.approx(50.0)
+    assert kwargs["rate_level_tenor"] == 5.0
+    assert kwargs["wrong_way_b"] == 0.0 and alone
+
+
+def test_an_option_under_a_csa_keeps_the_hazard_on_the_level_of_rates(store):
+    """What the methodology says of collateral, for swaps and for options."""
+
+    def ratio(portfolio: str) -> float:
+        a = run(portfolio=portfolio, csa={}, wrong_way_rates=0.5)["adjustments"]
+        return a["cva"]["value"] / a["cva_independent"]["value"]
+
+    assert ratio("single_swap") == pytest.approx(1.0, abs=0.1)
+    assert ratio("bermudan") > 1.2
+
+
+def test_a_hazard_on_the_level_of_rates_is_recorded_and_replayed(store):
+    event = _recorded(store, portfolio="single_swap", wrong_way_rates=0.5)
+    assert xva_record.HAZARD_SCHEME in event["payload"]["engine"]["scheme"]
+    assert event["payload"]["request"]["wrong_way_rates"] == 0.5
+    assert xva_record.replay(event).differences == []
 
 
 # ── Lot X5b: the margin from ISDA SIMM ───────────────────────────────────────

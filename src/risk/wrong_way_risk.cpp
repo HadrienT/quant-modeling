@@ -12,6 +12,14 @@ namespace quantModeling
                                         const std::vector<std::size_t> &trades,
                                         const CreditCurve &counterparty, Real b)
     {
+        return wrong_way_survival(paths, trades, counterparty, HazardDrivers{b, 0.0});
+    }
+
+    PathwiseSurvival wrong_way_survival(const ExposurePaths &paths,
+                                        const std::vector<std::size_t> &trades,
+                                        const CreditCurve &counterparty, const HazardDrivers &drivers)
+    {
+        const Real b = drivers.value, c_rates = drivers.rates;
         if (paths.measure != ExposureMeasure::RiskNeutral)
             throw InvalidInput("wrong-way risk: the hazard is calibrated to market prices and needs "
                                "a risk-neutral simulation");
@@ -20,6 +28,11 @@ namespace quantModeling
             throw InvalidInput("wrong-way risk: the simulation is empty");
         if (!std::isfinite(b))
             throw InvalidInput("wrong-way risk: b must be finite");
+        if (!std::isfinite(c_rates))
+            throw InvalidInput("wrong-way risk: the dependence on the level of rates must be finite");
+        if (c_rates != 0.0 && paths.rate_level.size() != N * n)
+            throw InvalidInput("wrong-way risk: a hazard that follows the level of rates needs a simulation that "
+                               "kept it (ExposureSimulationSettings::rate_level_tenor)");
         std::vector<std::size_t> set = trades;
         if (set.empty())
         {
@@ -33,9 +46,9 @@ namespace quantModeling
         PathwiseSurvival out;
         out.times = paths.times;
         out.paths = N;
-        out.b = b;
+        out.drivers = drivers;
         out.survival.resize(N * n);
-        if (b == 0.0)
+        if (!drivers.any())
         {
             // Independence: every path has the market's survival, exactly.
             for (std::size_t i = 0; i < n; ++i)
@@ -54,15 +67,18 @@ namespace quantModeling
         {
             const Time dt = paths.times[i] - last;
             last = paths.times[i];
-            // exp(b V), with the largest exponent taken out so that it cannot
+            // exp(b V + c R), with the largest exponent taken out so that it cannot
             // overflow: a_i absorbs the shift.
             Real top = -std::numeric_limits<Real>::infinity();
             for (std::size_t p = 0; p < N; ++p)
             {
                 Real v = 0.0;
-                for (const std::size_t k : set)
-                    v += paths.trade_values[k][p * n + i];
+                if (b != 0.0)
+                    for (const std::size_t k : set)
+                        v += paths.trade_values[k][p * n + i];
                 tilt[p] = b * v;
+                if (c_rates != 0.0)
+                    tilt[p] += c_rates * paths.rate_level[p * n + i];
                 alive[p] = paths.discount_weight[p * n + i] * previous[p];
                 top = std::max(top, tilt[p]);
             }
@@ -96,7 +112,7 @@ namespace quantModeling
                 throw InvalidInput(
                     "wrong-way risk: no hazard level gives the market survival at t=" +
                     std::to_string(paths.times[i]) +
-                    " (the survival curve rises there, or b is so large that the default "
+                    " (the survival curve rises there, or the dependence is so strong that the default "
                     "probability of the period would sit on a handful of paths)");
             for (int iteration = 0; iteration < 200 && hi - lo > 1e-13; ++iteration)
             {

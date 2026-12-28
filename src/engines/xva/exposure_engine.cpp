@@ -938,6 +938,14 @@ namespace quantModeling
         return exercise_dual_bound(*rule, dynamics.pricing, settings.seed, dual, pool);
     }
 
+    RateLevel::RateLevel(const HullWhiteCurveModel &model, Time t, Time tenor)
+    {
+        if (!(tenor > 0.0) || !std::isfinite(tenor))
+            throw InvalidInput("exposure engine: the tenor of the level of rates must be finite and > 0");
+        at_zero = -std::log(model.zcb(t, t + tenor, 0.0)) / tenor;
+        slope = model.G(t, t + tenor) / tenor;
+    }
+
     RegressionCertificate HullWhiteExposureEngine::certify_regression(
         const std::function<void(const std::vector<Time> &, std::vector<Real> &)> &weights,
         const ExposureSimulationSettings &settings, const RegressionCertificateSettings &certificate, ThreadPool *pool)
@@ -976,9 +984,11 @@ namespace quantModeling
 
         // (trades [× 2 with cash flows] + the discount weights [+ SIMM
         // received and posted]
-        // [+ the options' underlying]) matrices of doubles.
+        // [+ the options' underlying] [+ the level of rates]) matrices of
+        // doubles.
         const std::size_t matrices =
-            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 2 : 0) + options.size();
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 2 : 0) + options.size() +
+            (settings.rate_level_tenor ? 1 : 0);
         const std::size_t limit_cells = settings.memory_limit_bytes / sizeof(Real);
         if (N > limit_cells / n / matrices)
             throw InvalidInput(
@@ -1017,6 +1027,14 @@ namespace quantModeling
             for (const std::size_t k : options)
                 out.option_underlying[k].resize(N * n);
         }
+        std::vector<RateLevel> rate_level;
+        if (settings.rate_level_tenor)
+        {
+            for (const Time t : out.times)
+                rate_level.emplace_back(model_, t, *settings.rate_level_tenor);
+            out.rate_level_tenor = *settings.rate_level_tenor;
+            out.rate_level.resize(N * n);
+        }
         // The state of path p on the grid, from its own draws.
         const auto draw_state = [&](PhiloxGaussianSource &gaussian, std::size_t p, Real *state,
                                     Real *weights)
@@ -1031,8 +1049,11 @@ namespace quantModeling
                     weights[i] = weight_scale[i] * std::exp(weight_G[i] * x);
             }
         };
-        const auto keep_underlying = [&](std::size_t row, const Real *state)
+        // What is read off the state alone.
+        const auto keep_state_readings = [&](std::size_t row, const Real *state)
         {
+            for (std::size_t i = 0; i < rate_level.size(); ++i)
+                out.rate_level[row + i] = rate_level[i](state[i]);
             for (const std::size_t k : options)
             {
                 std::vector<Real> &stored = out.option_underlying[k];
@@ -1078,8 +1099,9 @@ namespace quantModeling
                                  { return std::isfinite(v); }))
                     throw InvalidInput("SIMM: a sensitivity is not finite");
                 // The options' underlying on the CPU, on the same draws: a
-                // supervisory delta needs no more than the state.
-                if (!options.empty())
+                // supervisory delta needs no more than the state, nor does
+                // the level of rates.
+                if (!options.empty() || !rate_level.empty())
                     run_in_chunks(pool, N, kChunk,
                                   [&](std::size_t first, std::size_t last)
                                   {
@@ -1088,7 +1110,7 @@ namespace quantModeling
                                       for (std::size_t p = first; p < last; ++p)
                                       {
                                           draw_state(gaussian, p, state.data(), nullptr);
-                                          keep_underlying(p * n, state.data());
+                                          keep_state_readings(p * n, state.data());
                                       }
                                       return true;
                                   });
@@ -1131,7 +1153,7 @@ namespace quantModeling
             {
                 const std::size_t row = p * n;
                 draw_state(gaussian, p, state.data(), out.discount_weight.data() + row);
-                keep_underlying(row, state.data());
+                keep_state_readings(row, state.data());
                 for (std::size_t k = 0; k < K; ++k)
                 {
                     const Real quantity = trades_[k].quantity;
