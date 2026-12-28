@@ -278,7 +278,7 @@ static arbitrage.
 levels. The expiries are at least 25 % apart, from 0.01y, and the longest is always there.
 
 **The grid** covers every node of every expiry, at most 1 % of log-moneyness apart, with at least three columns per
-interval and one on each side of every discrete dividend: it may be larger than the 100 x 50 asked for. The slices still report their own SVI fits, which the vanilla
+interval on average and one on each side of every discrete dividend: it may be larger than the 100 x 50 asked for. The slices still report their own SVI fits, which the vanilla
 marks and Heston read, from 0.05y as elsewhere: under this surface those marks and the local vol both follow the quotes,
 but they are not one surface.
 
@@ -333,5 +333,5 @@ quotes: only the fitted expiries have rows).
 eSSVI's own 50 columns show the same effect on that chain, unchanged here: at most 2.7 bp of local vol on average (at
 one year) and 0.9 bp of implied vol at the money, against 800 columns. Not measured on real chains.
 
-The figures above are those of the grid before that correction. **Not measured**: the corrected grid on real chains, and
+The real-chain figures above are those of the grid before that correction. **Not measured**: the corrected grid on real chains, and
 the SLV prices against a reference (the prototype's use eSSVI's Heston fit).

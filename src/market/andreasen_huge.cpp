@@ -574,36 +574,36 @@ namespace quantModeling
         // Closer than this (the PDE's kJumpSegment), two columns are the two sides of one
         // jump: an expiry's 1e-9 T, a dividend's two pillars.
         constexpr Real kOneJump = 1e-5;
-        std::vector<Real> sides;
+        std::vector<std::pair<Real, Real>> jumps;
         const std::vector<Time> &t = forwards.pillar_times();
         const std::vector<Real> &y = forwards.pillar_log_forwards();
         for (std::size_t i = 0; i + 1 < t.size(); ++i)
             if (t[i] > 0.0 && t[i + 1] <= ends.back() && t[i + 1] - t[i] < kOneJump && y[i + 1] != y[i])
-                sides.insert(sides.end(), {t[i], t[i + 1]});
+                jumps.emplace_back(t[i], t[i + 1]);
 
         const auto columns = [&](std::size_t n)
         {
-            std::vector<Real> all = local_vol_maturities(ends, n);
-            all.insert(all.end(), sides.begin(), sides.end());
-            std::sort(all.begin(), all.end());
-            // Of the columns around one time, the first and the last: a
-            // dividend that falls on an expiry is one jump, not two.
-            std::vector<Real> kept;
-            for (std::size_t i = 0; i < all.size(); ++i)
+            std::vector<Real> out = local_vol_maturities(ends, n);
+            for (auto [before, after] : jumps)
             {
-                const bool first = i == 0 || all[i] - all[i - 1] >= kOneJump;
-                const bool last = i + 1 == all.size() || all[i + 1] - all[i] >= kOneJump;
-                if ((first || last) && (kept.empty() || all[i] > kept.back()))
-                    kept.push_back(all[i]);
+                // The columns already around the dividend make one jump with
+                // it: a dividend on an expiry has two columns, not four.
+                const auto first = std::upper_bound(out.begin(), out.end(), before - kOneJump);
+                const auto last = std::lower_bound(first, out.end(), after + kOneJump);
+                if (first != last)
+                    before = std::min(before, *first), after = std::max(after, *(last - 1));
+                out.insert(out.erase(first, last), {before, after});
             }
-            return kept;
+            return out;
         };
         // The smallest grid with n_maturities columns, the dividends' included:
         // given the size of a grid it built, this function returns that grid,
         // which is what the superbucket asks of it.
-        std::size_t n = 3 * ends.size();
+        // A dividend adds two columns at most, hence where the search starts.
+        const std::size_t least = 3 * ends.size(), added = 2 * jumps.size();
+        std::size_t n = std::max(least, n_maturities - std::min(n_maturities, added));
         std::vector<Real> out = columns(n);
-        while (out.size() < n_maturities)
+        while (out.size() < n_maturities && n < least + n_maturities)
             out = columns(++n);
         return out;
     }

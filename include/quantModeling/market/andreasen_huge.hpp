@@ -118,7 +118,7 @@ namespace quantModeling
                                                   const AndreasenHugeSettings &settings = {});
 
     /// The columns of the surface's local-vol grid: at least three per
-    /// interval, on local_vol_maturities (a column at each expiry and one just
+    /// interval on average, on local_vol_maturities (a column at each expiry and one just
     /// past it, where the local vol jumps), whatever `n_maturities` asks for.
     /// The local vol is constant in T at a fixed x, but the grid's strikes are
     /// not at a fixed x when the forward moves: a discrete dividend, two
