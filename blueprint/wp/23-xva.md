@@ -3342,7 +3342,7 @@ script inside the exposure engine; a control variate for scripts; the lattice
 itself as the Bermudan's value in the engine, which would do away with its
 regression.
 
-### 14.x A second currency and shares in one netting set (#173, 2026-12-28)
+### 14.25 A second currency and shares in one netting set (#173, 2026-12-28)
 
 The engine had shares or a second currency beside the dollar rate, and the
 portfolio's equity options were left out of a netting set that held euros, with a
