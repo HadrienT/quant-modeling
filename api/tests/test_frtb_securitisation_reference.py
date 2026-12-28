@@ -32,7 +32,7 @@ def test_tranche_weights_agree(rules):
         t = random_tranche(rng, rules)
         k = rng.choice((0.0, 0.08, 0.3 * rng.random(), rng.random()))
         again = t.get("resecuritisation", False)
-        w = 0.0 if again else rng.choice((0.0, rng.random()))
+        w = 0.0 if again and rules != "US" else rng.choice((0.0, rng.random()))
         unknown = 0.0 if again or rules == "US" else rng.choice((0.0, 0.03, 0.05, 0.2))
         pool = {"capital_charge": k, "delinquent_share": w, "unknown_share": unknown}
         n, lgd, retail = rng.choice((1.0, 10.0, 25.0, 300.0)), rng.random(), False
@@ -46,12 +46,13 @@ def test_tranche_weights_agree(rules):
         floors += ours <= 0.2
         uncapped += 0.2 < ours < 12.5
         if rules == "UK" and not again:
+            years = rng.uniform(1.0, 5.0)
             ours = qm.frtb_tranche_risk_weight(
-                {**t, **pool, **facts, "p_from_pool": True},
+                {**t, **pool, **facts, "p_from_pool": True, "maturity": years},
                 approach="SEC_SA",
                 rules=rules,
             )
-            theirs = reference.sec_sa(t, rules, k, w, unknown, (n, lgd, retail))
+            theirs = reference.sec_sa(t, rules, k, w, unknown, (n, lgd, retail, years))
             assert ours == pytest.approx(theirs, rel=1e-10)
         if rules != "US" and not again:
             retail = rng.random() < 0.3
@@ -118,6 +119,8 @@ def test_default_charges_agree(rules):
             bucket = rng.choice(names.BUCKETS_US if us else names.BUCKETS)
             weights = names.WEIGHTS_US[bucket] if us else names.WEIGHTS[rules]
             products[i] = {"bucket": bucket, "quality": rng.choice(sorted(weights))}
+            if products[i]["quality"] != "DEFAULTED" and rng.random() < 0.2:
+                products[i]["zero_weight"] = not us or bucket == "SOVEREIGN"
             products[i]["seniority"] = rng.choice(("COVERED", "SENIOR", "NON_SENIOR"))
         book = [
             {"index": f"I{i % 3}", "name": f"S{i}", **products[i], **amounts(rng)}

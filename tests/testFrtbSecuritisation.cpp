@@ -3,6 +3,7 @@
 #include "quantModeling/risk/regulatory/frtb_sbm.hpp"
 #include "quantModeling/risk/regulatory/frtb_securitisation.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <numeric>
@@ -253,8 +254,12 @@ namespace quantModeling
                 { standardised_tranche_weight(us, simple, pool); }, "no simple securitisation");
         refused([&]
                 { standardised_tranche_weight(us, top, {0.08, 0.0, 0.01}); }, "unknown delinquency");
-        refused([&]
-                { standardised_tranche_weight(basel, again, {0.08, 0.01}); }, "W is 0");
+        for (const RuleSet *r : {&basel, &eu, &uk})
+            refused([&]
+                    { standardised_tranche_weight(*r, again, {0.08, 0.01}); }, "W is 0");
+        // US § .133(b)(1): the other assets of the pool may be. K_A = 0.8 x 8 % + 10 %.
+        EXPECT_DOUBLE_EQ(standardised_tranche_weight(us, {0.1, 0.164, false, false, true}, {0.08, 0.20}), 12.5);
+        EXPECT_LT(standardised_tranche_weight(us, {0.1, 0.165, false, false, true}, {0.08, 0.20}), 12.5);
     }
 
     // CRE44.17, 44.28; Art. 259(1), 260.
@@ -302,7 +307,7 @@ namespace quantModeling
     TEST(FrtbTrancheWeight, TheUkTakesPFromThePoolIfTheBankChooses)
     {
         const auto weight = [](Real n, Real lgd, bool simple, bool from_pool)
-        { return standardised_tranche_weight(uk, {0.10, 0.20, false, simple}, {0.08, 0.0, 0.0, n, lgd}, from_pool); };
+        { return standardised_tranche_weight(uk, {0.10, 0.20, false, simple}, {0.08, 0.0, 0.0, n, lgd, false, from_pool ? 1.0 : SecuritisedPool::absent}, from_pool); };
         const auto expected = [](Real p)
         { return 12.5 * p * 0.08 * (std::exp(-0.02 / (p * 0.08)) - std::exp(-0.12 / (p * 0.08))) / 0.10; };
         // 0.16 + 2.87/100 - 1.03 x 8 % + 0.21 x 100 % + 0.07 = 0.3863: bounded at 0.5
@@ -316,7 +321,18 @@ namespace quantModeling
         EXPECT_NEAR(weight(10.0, 0.75, false, false), expected(1.0), 1e-12);
         for (const RuleSet *r : {&basel, &eu, &us})
             refused([&]
-                    { standardised_tranche_weight(*r, {0.1, 0.2}, {0.08, 0.0, 0.0, 10.0, 0.75}, true); }, "prescribes p");
+                    { standardised_tranche_weight(*r, {0.1, 0.2}, {0.08, 0.0, 0.0, 10.0, 0.75, false, 1.0}, true); }, "prescribes p");
+        // Five years: 0.16 + 2.87/50 - 1.03 x 8 % + 0.21 x 80 % + 0.07 x 5 = 0.653,
+        // against 0.5, the bound, at one.
+        const SecuritisedPool pool{0.08, 0.0, 0.0, 50.0, 0.8, false, 5.0};
+        EXPECT_NEAR(standardised_tranche_weight(uk, {0.10, 0.20}, pool, true), expected(0.653), 1e-12);
+        for (const Real years : {0.9, 5.1, SecuritisedPool::absent})
+            refused([&]
+                    { standardised_tranche_weight(uk, {0.1, 0.2}, {0.08, 0.0, 0.0, 50.0, 0.8, false, years}, true); }, "one to five years");
+        refused([&]
+                { standardised_tranche_weight(uk, {0.1, 0.2}, pool); }, "counts only for p from the pool");
+        refused([&]
+                { internal_tranche_weight(uk, {0.1, 0.2}, pool); }, "the maturity is one year");
     }
 
     // CRE42.2 to 42.7 and 42.12 to 42.14; Art. 263, 264.
@@ -568,6 +584,21 @@ namespace quantModeling
         // Defaulted: 100 %, whatever the seniority (§ .210(b)(1)(iv)(A)).
         name = {"CDX", "X", 100.0, 5.0, DefaultExposure::absent, DefaultBucket::Defaulted, "DEFAULTED", Seniority::CoveredBond};
         EXPECT_NEAR(correlation_trading_default_charge(us, {name}).requirement, 100.0, 1e-13);
+
+        // The 0 % weight of a sovereign (MAR22.7, Art. 325y(2), US § .210(b)(3)(iv)).
+        CorrelationTradingExposure state{"SOV", "X", 100.0, 5.0, DefaultExposure::absent, DefaultBucket::Sovereign, "CQS1", Seniority::Senior, true};
+        EXPECT_DOUBLE_EQ(correlation_trading_default_charge(eu, {state}).requirement, 0.0);
+        // It is still a long position, which the hedge benefit ratio counts: 1/2.
+        EXPECT_NEAR(correlation_trading_default_charge(eu, {state, tranche, index}).requirement, 40.0 - 4.0, 1e-13);
+        state.quality = "INVESTMENT_GRADE";
+        EXPECT_DOUBLE_EQ(correlation_trading_default_charge(us, {state}).requirement, 0.0);
+        state.bucket = DefaultBucket::Corporate;
+        refused([&]
+                { correlation_trading_default_charge(us, {state}); }, "0 % weight");
+        state = {"ITRX", "X", 100.0, 5.0, 5.0};
+        state.zero_weight = true;
+        refused([&]
+                { correlation_trading_default_charge(eu, {state}); }, "0 % weight");
 
         CorrelationTradingExposure both = tranche;
         both.quality = "CQS3";

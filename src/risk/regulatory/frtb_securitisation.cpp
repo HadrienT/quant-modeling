@@ -62,9 +62,10 @@ namespace quantModeling::frtb
             return std::max(weight, floor);
         }
 
-        /// A + B / N + C K + D LGD + E M, with M = 1 (CRE44.17, Art. 259(1); UK
-        /// Art. 261(1) with K_A).
-        Real p_of_pool(const SecuritisationRules &r, const Tranche &t, const SecuritisedPool &pool, Real k)
+        /// A + B / N + C K + D LGD + E M (CRE44.17, Art. 259(1); UK Art. 261(1)
+        /// with K_A).
+        Real p_of_pool(const SecuritisationRules &r, const Tranche &t, const SecuritisedPool &pool, Real k,
+                       Time maturity)
         {
             if (!(pool.effective_number >= 1.0) || !std::isfinite(pool.effective_number))
                 refuse("p needs the effective number of exposures, 1 or more");
@@ -72,7 +73,7 @@ namespace quantModeling::frtb
             const std::size_t row = pool.retail ? (t.senior ? 4 : 5)
                                                 : (t.senior ? 0 : 2) + (pool.effective_number < r.granular_from ? 1 : 0);
             const auto &[a, b, c, d, e] = r.p_coefficients.at(row);
-            const Real p = a + b / pool.effective_number + c * k + d * pool.loss_given_default + e;
+            const Real p = a + b / pool.effective_number + c * k + d * pool.loss_given_default + e * maturity;
             return t.simple ? 0.5 * p : p; // CRE44.28, Art. 260; UK Art. 262
         }
 
@@ -149,7 +150,7 @@ namespace quantModeling::frtb
         check_share(pool.capital_charge, "the capital charge of the pool");
         check_share(pool.delinquent_share, "the delinquent share of the pool");
         check_share(pool.unknown_share, "the share of the pool of unknown status");
-        if (t.resecuritisation && (pool.delinquent_share != 0.0 || pool.unknown_share != 0.0))
+        if (t.resecuritisation && !r.resecuritisation_delinquency && (pool.delinquent_share != 0.0 || pool.unknown_share != 0.0))
             refuse("W is 0 for a pool of securitisations (CRE41.16(2), Art. 269(1)(a))");
         if (pool.unknown_share > 0.0 && !r.unknown_delinquency_limit)
             refuse("the rule set " + rules.name + " has no rule for exposures of unknown delinquency status");
@@ -166,8 +167,12 @@ namespace quantModeling::frtb
             const auto &bounds = t.simple ? r.sa_simple_formula_bounds : r.sa_formula_bounds;
             if (!bounds || t.resecuritisation)
                 refuse("the rule set " + rules.name + " prescribes p for this tranche");
-            p = std::clamp(p_of_pool(r, t, pool, k), bounds->first, bounds->second);
+            if (!(pool.maturity >= 1.0 && pool.maturity <= 5.0))
+                refuse("p from the pool needs the maturity of the tranche, one to five years (UK Art. 257)");
+            p = std::clamp(p_of_pool(r, t, pool, k, pool.maturity), bounds->first, bounds->second);
         }
+        else if (!std::isnan(pool.maturity))
+            refuse("the maturity of the tranche counts only for p from the pool");
         return floored(r, t, formula_weight(t, k, p));
     }
 
@@ -181,8 +186,10 @@ namespace quantModeling::frtb
             refuse("a resecuritisation takes the standardised approach (CRE40.48, Art. 269(1))");
         if (pool.delinquent_share != 0.0 || pool.unknown_share != 0.0)
             refuse("the internal ratings-based approach has no delinquent share: it is in the capital charge");
+        if (!std::isnan(pool.maturity))
+            refuse("the maturity is one year (MAR22.34(1), Art. 325aa(2))");
         check_share(pool.capital_charge, "the capital charge of the pool");
-        const Real p = std::max(r.irba_p_floor, p_of_pool(r, t, pool, pool.capital_charge));
+        const Real p = std::max(r.irba_p_floor, p_of_pool(r, t, pool, pool.capital_charge, 1.0));
         return floored(r, t, formula_weight(t, pool.capital_charge, p));
     }
 
@@ -296,6 +303,10 @@ namespace quantModeling::frtb
             if (tranched != x.quality.empty())
                 refuse(what + ": a tranche has a banking book weight, another product a credit quality, and not both");
             Real weight = 0.0;
+            if (x.zero_weight &&
+                (tranched || x.quality == "DEFAULTED" ||
+                 (rules.default_risk.zero_weight_for_sovereigns_only && x.bucket != DefaultBucket::Sovereign)))
+                refuse(what + ": the 0 % weight is not for a tranche, a defaulted name or, in the US, another than a sovereign");
             if (tranched)
                 weight = banking_weight(what, x.risk_weight);
             else
@@ -312,6 +323,8 @@ namespace quantModeling::frtb
                 if (r.ctp_loss_given_default)
                     weight *= x.quality == "DEFAULTED" ? rules.default_risk.defaulted_loss_given_default.value_or(1.0)
                                                        : loss_given_default(rules, x.seniority);
+                if (x.zero_weight) // MAR22.7; Art. 325ad(1)(a) with 325y(2); US § .210(b)(3)(iv)
+                    weight = 0.0;
             }
             add(rules.default_risk, nets[{x.index, x.name}], x.index, what, x.value, x.maturity, weight);
         }

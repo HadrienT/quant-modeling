@@ -30,7 +30,7 @@
  * It prices nothing: the values, before and after the default, are the
  * caller's. Securitisations, and what hedges them in the correlation trading
  * portfolio, are two charges apart, with no diversification between the three
- * (MAR22.3, Art. 325ab(1)): frtb_securitisation.hpp. An index or a fund enters
+ * (MAR22.4, Art. 325ab(1)): frtb_securitisation.hpp. An index or a fund enters
  * by its constituents (MAR22.5, Art. 325v(3)): frtb_look_through.hpp.
  *
  * The caller also has to:

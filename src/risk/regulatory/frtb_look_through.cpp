@@ -108,8 +108,9 @@ namespace quantModeling::frtb
                 if (b.other_sector)
                     return b.id;
         }
-        const auto &buckets = index.risk_class == RiskClass::Equity ? r.equity_index_buckets : r.credit_index_buckets;
-        return buckets[reaches(upper, r.index_quality_share, true) ? 0 : 1];
+        if (index.risk_class == RiskClass::Equity)
+            return r.equity_index_buckets[reaches(upper, r.equity_quality_share, true) ? 0 : 1];
+        return r.credit_index_buckets[reaches(upper, r.credit_quality_share, r.credit_quality_inclusive) ? 0 : 1];
     }
 
     std::vector<Sensitivity> look_through(const RuleSet &rules, const Index &index, const Sensitivity &to_index)
@@ -210,11 +211,12 @@ namespace quantModeling::frtb
             out.push_back(FundTreatment::LookThrough);
         if (part)
             out.push_back(FundTreatment::PartialLookThrough);
-        // MAR21.35(2), Art. 325j(2): below 1 %; US § .205(e)(3)(i): no figure.
-        if (fund.tracks_index && (!r.tracking_difference || std::abs(fund.tracking_difference) < *r.tracking_difference))
+        // MAR21.35(2), Art. 325j(2): below 1 %; US § .205(e)(3)(i): no figure, and
+        // for what cannot be looked through.
+        if (fund.tracks_index && (r.fund_index_is_choice || !whole) && (!r.tracking_difference || std::abs(fund.tracking_difference) < *r.tracking_difference))
             out.push_back(FundTreatment::TrackedIndex);
         // The rest is for funds that cannot be looked through (MAR21.36, Art. 104(8)(b)).
-        if (!whole && !part)
+        if (!whole && (!part || r.fund_partial_is_choice))
         {
             const bool quoted = fund.daily_quotes || !r.fund_needs_daily_quotes;
             const bool followed = quoted && fund.mandate_known;

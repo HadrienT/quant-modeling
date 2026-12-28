@@ -134,7 +134,7 @@ namespace quantModeling::frtb
         /// Difference of annual return with the index over twelve months, fees
         /// left out.
         Real tracking_difference = 0.0;
-        bool mandate_known = false;
+        bool mandate_known = false; ///< US: or the latest quarterly disclosure of its holdings (§ .205(e)(3)(ii)(B)).
         bool daily_quotes = false;
     };
     /// The treatments the text opens, in the order of FundTreatment

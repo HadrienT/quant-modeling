@@ -304,13 +304,15 @@ namespace
         std::vector<frtb::CorrelationTradingExposure> x;
         for (const py::dict &d : exposures)
         {
-            check_keys(d, {"index", "name", "value", "maturity", "risk_weight", "bucket", "quality", "seniority"});
+            check_keys(d, {"index", "name", "value", "maturity", "risk_weight", "bucket", "quality", "seniority",
+                           "zero_weight"});
             x.push_back({text(need(d, "index")), text(need(d, "name")), py::cast<qm_::Real>(need(d, "value")),
                          py::cast<qm_::Time>(need(d, "maturity")),
                          optional<qm_::Real>(d, "risk_weight", frtb::DefaultExposure::absent),
                          frtb::default_bucket_from_name(optional<std::string>(d, "bucket", "CORPORATE")),
                          optional<std::string>(d, "quality", ""),
-                         from_name(seniorities(), optional<std::string>(d, "seniority", "SENIOR"), "seniority")});
+                         from_name(seniorities(), optional<std::string>(d, "seniority", "SENIOR"), "seniority"),
+                         optional<bool>(d, "zero_weight", false)});
         }
         const frtb::RuleSet &r = frtb::rule_set(rules);
         return securitisation_charge_dict(r, frtb::correlation_trading_default_charge(r, x));
@@ -333,12 +335,13 @@ namespace
         {
             check_keys(d, {"attachment", "detachment", "senior", "simple", "resecuritisation", "capital_charge",
                            "delinquent_share", "unknown_share", "effective_number", "loss_given_default", "retail",
-                           "p_from_pool", "pool_average_weight"});
+                           "p_from_pool", "maturity", "pool_average_weight"});
             constexpr qm_::Real absent = frtb::SecuritisedPool::absent;
             const frtb::SecuritisedPool pool{
                 py::cast<qm_::Real>(need(d, "capital_charge")), optional<qm_::Real>(d, "delinquent_share", 0.0),
                 optional<qm_::Real>(d, "unknown_share", 0.0), optional<qm_::Real>(d, "effective_number", absent),
-                optional<qm_::Real>(d, "loss_given_default", absent), optional<bool>(d, "retail", false)};
+                optional<qm_::Real>(d, "loss_given_default", absent), optional<bool>(d, "retail", false),
+                optional<qm_::Real>(d, "maturity", absent)};
             weight = approach == "SEC_SA"
                          ? frtb::standardised_tranche_weight(r, t, pool, optional<bool>(d, "p_from_pool", false))
                          : frtb::internal_tranche_weight(r, t, pool);
@@ -565,12 +568,12 @@ void register_frtb(py::module_ &m)
         "Size of the curvature shock of a bucket (MAR21.98, 21.99): the highest delta risk weight.");
     m.def("frtb_tranche_risk_weight", &frtb_tranche_risk_weight, py::arg("tranche"), py::kw_only(), py::arg("approach"),
           py::arg("rules"),
-          "Banking book risk weight of a tranche of one year, as a fraction (12.5 is 1250 %): SEC_IRBA (CRE44; CRR and UK "
+          "Banking book risk weight of a tranche for the default risk, as a fraction (12.5 is 1250 %): SEC_IRBA (CRE44; CRR and UK "
           "Art. 259, 260), SEC_ERBA (CRE42; Art. 263, 264) or SEC_SA (CRE41; Art. 261, 262, 269; US section .133, the "
           "only one there).\n\n"
           "tranche: dict with attachment, detachment, senior, simple (STC or STS), resecuritisation, and:\n"
           "- SEC_SA: capital_charge (K_SA), delinquent_share (W), unknown_share; in the UK p_from_pool with "
-          "effective_number, loss_given_default, retail;\n"
+          "effective_number, loss_given_default, retail and maturity (1 to 5 years);\n"
           "- SEC_IRBA: capital_charge (K_IRB with the expected losses), effective_number, loss_given_default, retail;\n"
           "- SEC_ERBA: rating (AAA to B-, CCC, BELOW_CCC under BASEL; CQS1 to CQS17, OTHER under EU and UK), short_term "
           "(A-1 to A-3, or CQS1 to CQS3, and OTHER).\n"
@@ -588,7 +591,7 @@ void register_frtb(py::module_ &m)
           "Default risk of the correlation trading portfolio and its hedges (MAR22.36 to 22.45; CRR and UK Art. 325ab to "
           "325ad; US section .210(d)).\n\n"
           "exposures: dicts with index (the bucket), name (one for what differs by the maturity only), value, maturity, "
-          "and either risk_weight, for a tranche or an Nth-to-default, or quality with bucket and seniority, as in "
+          "and either risk_weight, for a tranche or an Nth-to-default, or quality with bucket, seniority and zero_weight, as in "
           "frtb_default_risk_charge, for an index without tranches or a single name. The requirement of a bucket may be "
           "negative, except under UK.");
     m.def("frtb_nth_to_default_points", &frtb::nth_to_default_points, py::arg("n"), py::arg("names"),

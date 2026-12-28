@@ -60,7 +60,7 @@ def _floor(t, rules):
     return 0.10 if t.get("simple") and t.get("senior") else 0.15
 
 
-def _pool_p(t, k, n, lgd, retail):
+def _pool_p(t, k, n, lgd, retail, years=1.0):
     """CRE44.17, 44.20; Art. 259(1); UK 261(1) with K_A."""
     if retail:
         row = (
@@ -79,11 +79,11 @@ def _pool_p(t, k, n, lgd, retail):
             else (0.22, 2.35, -2.46, 0.48, 0.07)
         )
     a, b, c, d, e = row
-    return a + (0 if retail else b / n) + c * k + d * lgd + e * 1.0  # one year
+    return a + (0 if retail else b / n) + c * k + d * lgd + e * years
 
 
 def sec_sa(t, rules, k_sa, w=0.0, unknown=0.0, pool=None):
-    """CRE41; Art. 261, 262, 269; US .133. `pool` = (N, LGD, retail) when a UK bank takes p
+    """CRE41; Art. 261, 262, 269; US .133. `pool` = (N, LGD, retail, M_T) when a UK bank takes p
     from the pool."""
     if unknown > 0.05:  # CRE41.10, Art. 261(2)
         return 12.5
@@ -178,6 +178,8 @@ def ctp_weight(x, rules):
     for a tranche, of a name for the rest, in the US times its loss given default."""
     if "risk_weight" in x:
         return 0.08 * x["risk_weight"]
+    if x.get("zero_weight"):  # MAR22.7, Art. 325y(2), US .210(b)(3)(iv)
+        return 0.0
     if rules != "US":
         return names.WEIGHTS[rules][x["quality"]]
     lgd = 1.0 if x["quality"] == "DEFAULTED" else names.LGD[x["seniority"]]

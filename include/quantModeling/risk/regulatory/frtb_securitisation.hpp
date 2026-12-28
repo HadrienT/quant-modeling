@@ -25,8 +25,10 @@
  *          = 12.5 K_SSFA                                         if A >= K,
  *          = 12.5 ((K - A) + (D - K) K_SSFA) / (D - A)           otherwise,
  *
- * not under a floor. The maturity is one year everywhere: the migrations are in
- * the credit spread risk already (MAR22.34(1), Art. 325aa(2)).
+ * not under a floor. The maturity is one year in the internal and external
+ * ratings-based approaches: the migrations are in the credit spread risk already
+ * (MAR22.34(1), Art. 325aa(2)). The UK does not say it of the standardised
+ * approach with p from the pool: SecuritisedPool::maturity.
  *
  * The jump-to-default is the market value, with no loss given default: the
  * weights hold it (MAR22.27, Art. 325z(1)). It is 8 % of the weight that
@@ -35,9 +37,15 @@
  * The caller's:
  *  - the approach, by the hierarchy of the text and at the level of the pool
  *    (CRE40.41 to 40.47, Art. 254), and 1250 % where none can be used;
- *  - the points A and D and the capital charge of the pool (CRE40.48, 41.3 to
+ *  - the points A and D and the capital charge of the pool (CRE40.46, 41.3 to
  *    41.7, 44.2 to 44.15; Art. 255, 256), and a pool of securitisations and other
  *    assets, whose K is an average (CRE41.17, Art. 269(4));
+ *  - not here: the internal ratings-based approach for a mixed pool, whose p
+ *    rests on K_IRB and formula on K_POOL (CRE40.46, 44.19; Art. 259(3), (7)),
+ *    or for a pool of retail and wholesale exposures, whose p is an average
+ *    (CRE44.18, Art. 259(2));
+ *  - an unrated junior tranche not under the next more senior rated one
+ *    (CRE41.15);
  *  - the securitisations of non-performing loans (CRE45, Art. 269a, US
  *    § .132(l)), which have weights of their own, and the UK's of one loan
  *    (Art. 260A, 262A);
@@ -66,7 +74,9 @@ namespace quantModeling::frtb
         /// Capital charge of the pool as if it had not been securitised, 8 % of
         /// its average weight: K_SA, or K_IRB with the expected losses.
         Real capital_charge = 0.0;
-        /// Standardised approach: W, the share in default (CRE41.6, 41.7).
+        /// Standardised approach: W, the share in default (CRE41.6, 41.7). Of a
+        /// pool of securitisations it is 0, but in the US that of its other
+        /// assets (§ .133(b)(1)).
         Real delinquent_share = 0.0;
         /// Standardised approach: the share whose status is not known, of which
         /// `capital_charge` and `delinquent_share` are then the complement's.
@@ -76,6 +86,9 @@ namespace quantModeling::frtb
         Real effective_number = absent;
         Real loss_given_default = absent;
         bool retail = false;
+        /// UK, for p from the pool only: M_T, between one and five years
+        /// (Art. 257). Art. 325aa(2) sets one year for Art. 259 and 263, not 261.
+        Time maturity = absent;
     };
 
     /// Standardised approach, SEC-SA (CRE41; Art. 261, 262, 269; US § .133), as a
@@ -157,6 +170,9 @@ namespace quantModeling::frtb
         std::string quality{}; ///< As DefaultExposure::quality.
         /// US: its loss given default multiplies the weight (reading 4).
         Seniority seniority = Seniority::Senior;
+        /// As DefaultExposure::zero_weight (MAR22.7, Art. 325ad(1)(a) with
+        /// 325y(2), US § .210(b)(3)(iv)).
+        bool zero_weight = false;
     };
 
     /**

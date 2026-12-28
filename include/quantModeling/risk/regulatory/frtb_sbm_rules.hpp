@@ -289,6 +289,9 @@ namespace quantModeling::frtb
         /// UK) securitisation; empty where the text sets none apart.
         std::optional<Real> sa_simple_p;
         Real sa_resecuritisation_p = 0.0;
+        /// The other assets of a pool of securitisations may be delinquent (US);
+        /// the other texts set W to 0.
+        bool resecuritisation_delinquency = false;
         /// The bank may take p from the pool, by the formula of the internal
         /// ratings-based approach, between these two bounds (UK).
         std::optional<std::pair<Real, Real>> sa_formula_bounds, sa_simple_formula_bounds;
@@ -344,8 +347,10 @@ namespace quantModeling::frtb
         bool sector_share_inclusive = false;     ///< "At least", not "more than".
         bool ctp_sector_share_inclusive = false; ///< The same for an index of the correlation trading portfolio.
         /// Share of large, advanced (equity) or investment grade (credit)
-        /// constituents for the first of the two index buckets, inclusive.
-        Real index_quality_share = 0.75;
+        /// constituents for the first of the two index buckets.
+        Real equity_quality_share = 0.75; ///< "At least".
+        Real credit_quality_share = 0.75;
+        bool credit_quality_inclusive = true; ///< "At least", not "a majority".
         std::string equity_index_buckets[2];
         std::string credit_index_buckets[2];
         /// An index of the correlation trading portfolio may be looked through.
@@ -357,6 +362,11 @@ namespace quantModeling::frtb
         /// Share of a fund, by value, that must be seen to look through it. The
         /// part not seen is then a share of its own.
         Real fund_visible_share = 1.0;
+        /// The part of a fund that is seen may be looked through, and does not
+        /// have to be.
+        bool fund_partial_is_choice = false;
+        /// A fund may be its index even if it can be looked through.
+        bool fund_index_is_choice = true;
         /// Largest difference of return with the index a fund tracks; empty
         /// where the text gives no figure.
         std::optional<Real> tracking_difference;

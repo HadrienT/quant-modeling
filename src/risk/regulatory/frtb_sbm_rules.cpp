@@ -408,7 +408,7 @@ namespace quantModeling::frtb
             // Correlation trading portfolio: Art. 325ak, Table 6; Art. 325al, the
             // correlations of 325ai and 325aj but 99.00 % for the basis.
             r.csr_ctp = correlation_trading(r.csr, {0.04, 0.04, 0.04, 0.08, 0.05, 0.04, 0.03, 0.02, 0.03, 0.06, 0.13, 0.13, 0.16, 0.10, 0.12, 0.12, 0.12, 0.13});
-            // Other tranches: Art. 325am(1), Table 7; 325an(1) to (4); 325ao:
+            // Other tranches: Art. 325am(1), Table 7; 325an(1), (2); 325ao:
             // the figures of MAR21.64 to 21.71.
 
             // Equity: Art. 325ap(1), Table 8; 325aq(1), (2), (4); 325ar;
@@ -470,6 +470,10 @@ namespace quantModeling::frtb
             r.look_through.largest_tenth_inclusive = true; // (d): "no more than 60 %"
             r.look_through.capitalisation_currency = "EUR";
             r.look_through.ctp_sector_share_inclusive = false;
+            // Art. 325ah(1), Table 4: "a majority of its individual constituents",
+            // read by weight (WP 37 §14, reading 6).
+            r.look_through.credit_quality_share = 0.5;
+            r.look_through.credit_quality_inclusive = false;
             r.look_through.credit_index_buckets[0] = "19";
             r.look_through.credit_index_buckets[1] = "20";
             // Funds. Art. 325j(1)(a) with 104(8)(a); (2), 1 %; (1a)(a), unrated;
@@ -488,6 +492,7 @@ namespace quantModeling::frtb
             r.default_risk.equity_derivatives_may_be_at_floor = true; // Art. 495q(b)
             r.residual_risk.temporary_relief = true;                  // Art. 495p
             r.look_through.fund_visible_share = 0.5;                  // Art. 495o(1)(a)
+            r.look_through.fund_partial_is_choice = true;             // Art. 495o(1): "may"
             r.look_through.ctp_may_look_through = true;               // Art. 495t
             r.applies_from = "2027-01-01";
             r.applies_to = "2029-12-31";
@@ -577,6 +582,8 @@ namespace quantModeling::frtb
 
             // Indices. Art. 325i(3)(b) to (e): GBP 32 billion; (1)(c), (2).
             r.look_through.largest_tenth_inclusive = true;
+            r.look_through.credit_quality_share = 0.5; // Art. 325ah(1), Table 4, as in the CRR
+            r.look_through.credit_quality_inclusive = false;
             r.look_through.minimum_capitalisation = 32e9;
             r.look_through.capitalisation_currency = "GBP";
             r.look_through.ctp_sector_share_inclusive = false;
@@ -642,7 +649,7 @@ namespace quantModeling::frtb
             // Correlation trading portfolio. § .209(b)(3)(ii), Table 5: 1 to 7
             // investment grade, 8 to 14 speculative grade, 15 sub-speculative
             // sovereigns, 16 other; no covered bonds. (iii), 99.0 % for the
-            // basis; (iv), Table 6: the figures of MAR21.57, the two lower grades
+            // basis; (iii)(C), Table 6: the figures of MAR21.57, the two lower grades
             // being one category.
             r.csr_ctp = r.csr;
             r.csr_ctp.basis_correlation = 0.99;
@@ -724,15 +731,19 @@ namespace quantModeling::frtb
             s = {};
             s.sa_p = 0.5;
             s.sa_resecuritisation_p = 1.5;
+            s.resecuritisation_delinquency = true; // (b)(1)
             s.floor = 0.20;
             s.resecuritisation_floor = 1.00;
             s.senior_cap_floor = 0.20;
             s.ctp_loss_given_default = true; // § .210(d)(3)(iv)(D)(2)
 
-            // Indices. § .205(d)(1)(i): a choice, "at least 75 percent". (d)(3)(i).
+            // Indices. § .205(d)(1)(i): a choice, "at least 75 percent", for a
+            // correlation trading position too (§ .202, "Look-through approach").
+            // (d)(3)(i).
             LookThroughRules &l = r.look_through;
             l = {};
             l.index_conditions = false;
+            l.ctp_may_look_through = true;
             l.sector_share_inclusive = l.ctp_sector_share_inclusive = true;
             l.equity_index_buckets[0] = "12";
             l.equity_index_buckets[1] = "13";
@@ -742,6 +753,7 @@ namespace quantModeling::frtb
             // Funds. § .205(e)(1): any portion; (e)(3)(i): "closely tracks";
             // (e)(3)(iii)(B)(2): a sub-speculative share.
             l.fund_visible_share = 0.0;
+            l.fund_index_is_choice = false; // (e)(3)
             l.fund_needs_daily_quotes = false;
             l.fund_quality = "SUB_SPECULATIVE";
             return r;

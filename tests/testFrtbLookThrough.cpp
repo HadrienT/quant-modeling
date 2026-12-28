@@ -122,10 +122,18 @@ namespace quantModeling
 
         x.risk_class = RiskClass::CsrNonSecuritisation;
         EXPECT_EQ(index_bucket(basel, x), "18");
-        EXPECT_EQ(index_bucket(uk, x), "18");
-        EXPECT_EQ(index_bucket(eu, x), "20");
         EXPECT_EQ(index_bucket(us, x), "20");
-        x.constituents[25].upper_quality = true;
+        // "A majority" in Table 4 of the CRR and of the UK: 74 %, 51 %, not 50 %.
+        for (int i = 25; i < 51; ++i)
+        {
+            EXPECT_EQ(index_bucket(uk, x), i < 50 ? "17" : "18") << i;
+            EXPECT_EQ(index_bucket(eu, x), i < 50 ? "19" : "20") << i;
+            EXPECT_EQ(index_bucket(basel, x), "18");
+            if (i < 50)
+                x.constituents[i].upper_quality = false;
+        }
+        for (int i = 25; i < 50; ++i)
+            x.constituents[i].upper_quality = true;
         EXPECT_EQ(index_bucket(basel, x), "17");
         EXPECT_EQ(index_bucket(eu, x), "19");
         EXPECT_EQ(index_bucket(us, x), "19");
@@ -144,9 +152,11 @@ namespace quantModeling
         EXPECT_EQ(index_bucket(eu, x), "18");
         EXPECT_EQ(index_bucket(uk, x), "16");
         const Sensitivity s{RiskClass::CsrSecuritisationCtp, Measure::Delta, "5", Factor::Cds, "INDEX", 5.0, 0.0, "", false, 1.0};
-        for (const RuleSet *r : {&basel, &eu, &uk, &us})
+        for (const RuleSet *r : {&basel, &eu, &uk})
             refused([&]
                     { look_through(*r, x, s); }, "one risk factor");
+        // § .205(d)(1)(i)(A), and the definition, which names these positions.
+        EXPECT_EQ(look_through(us, x, s).size(), 4u);
         EXPECT_EQ(look_through(relief, x, s).size(), 4u);
         refused([&]
                 { look_through_default(basel, x, 1.0, 1.0, [](const auto &, Real)
@@ -281,7 +291,8 @@ namespace quantModeling
         const FundFacts half{0.5, false, 0.0, true, true}, less{0.49, false, 0.0, true, true}, blind{0.0};
         EXPECT_EQ(fund_treatments(basel, half), followed);
         EXPECT_EQ(fund_treatments(eu, half), followed);
-        EXPECT_EQ(fund_treatments(relief, half), part);
+        // Art. 495o(1): institutions "may look through".
+        EXPECT_EQ(fund_treatments(relief, half), (std::vector<T>{T::PartialLookThrough, T::MandatePortfolio, T::OtherSectorEquity}));
         EXPECT_EQ(fund_treatments(relief, less), followed);
         EXPECT_EQ(fund_treatments(uk, half), part);
         EXPECT_EQ(fund_treatments(uk, less), (std::vector<T>{T::MandatePortfolio, T::ThirdPartyWeight, T::OtherSectorEquity}));
@@ -298,6 +309,9 @@ namespace quantModeling
         }
         EXPECT_EQ(fund_treatments(us, blind), std::vector<T>{T::OtherSectorEquity});
         EXPECT_EQ(fund_treatments(us, {0.0, true, 0.02}), (std::vector<T>{T::TrackedIndex, T::OtherSectorEquity}));
+        // US § .205(e)(3): for what cannot be looked through; elsewhere a choice.
+        EXPECT_EQ(fund_treatments(us, {1.0, true, 0.0}), whole);
+        EXPECT_EQ(fund_treatments(eu, {1.0, true, 0.0}), (std::vector<T>{T::LookThrough, T::TrackedIndex}));
         EXPECT_THROW(fund_treatments(basel, {1.1}), InvalidInput);
         EXPECT_THROW(fund_treatments(basel, {std::nan("")}), InvalidInput);
     }
