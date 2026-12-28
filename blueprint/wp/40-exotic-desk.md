@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-27): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market only. The same test on real closes is written (section 7, `scripts/pnl_explain_real.py`) and **not yet run**: it needs the database. The later lots wait for its result (#929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Next: section 6 (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -157,8 +157,7 @@ to three numbers per pillar. More greeks would not help; better marks would.
 
 ## 5. What this does not show
 
-- **Nothing on real data.** The real test needs the closes of `data-ingest`, which
-  this lot did not read. Its marks carry errors that last several days, bid-ask
+- **Nothing on real data**: that is section 8. Real marks carry errors that last several days, bid-ask
   spreads that widen in a crisis and missing strikes, none of which is simulated.
 - The factors are fitted on quotes that include some of the book's own contracts, as
   they would be at a desk. Leaving them out hardly changes the unexplained (0.186
@@ -170,9 +169,9 @@ to three numbers per pillar. More greeks would not help; better marks would.
 
 ## 6. Next
 
-1. Run the test of section 7 on the real closes of S&P 500 options, year by year,
+1. ~~Run the test of section 7 on the real closes of S&P 500 options, year by year,
    2018, 2020 and 2022 included. **If it fails, repair the marks before anything
-   exotic.**
+   exotic.**~~ Done on 2026-12-28, passed: section 8.
 2. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
@@ -229,3 +228,67 @@ with.
 
 **Not covered**: weeklies (root SPXW), and expiries within ten days, which the book rolls
 out of.
+
+## 8. Results on the real closes
+
+One run, on 2026-12-28, with nothing changed in section 7 or in the script
+(`benchmarks/results/2026-12-28-929-pnl-explain-real.txt`). 17 years, 2010 to 2026,
+234 to 250 days each, 20 books a year. No year failed the check of its stored vols.
+
+**The criterion is met in 17 years of 17.** The tightest is 2024: median correlation
+0.817 for a threshold of 0.80, median distance 0.076 for 0.09. Then 2019, 0.833 and
+0.065. The three years asked for:
+
+| Delta-hedged | Rank correlation, median | Distance, median | Unexplained / actual (sd) | Green books |
+|---|---|---|---|---|
+| 2018 | 0.905 | 0.068 | 28 % | 17 of 20 |
+| 2020 | 0.941 | 0.045 | 20 % | 19 of 20 |
+| 2022 | 0.913 | 0.052 | 38 % | 18 of 20 |
+| the 17 years, their 340 books | 0.905 | 0.053 | 33 % | 286 of 340 |
+| simulated (section 4) | 0.983 | 0.040 | 15 % | 96 years of 100 |
+
+**What the pass does not say**
+
+- **One book in six is not green** (54 of 340). The criterion is on the median book of a
+  year; a desk has one book.
+- **A third of the P&L's standard deviation is unexplained**, twice the simulated share.
+- **The delta- and vega-hedged book meets the same thresholds in 3 years of 17** (2010, 2011,
+  2022), with 49 green books of 340 and 44 % to 86 % of its P&L's sd unexplained. It was
+  shown, not judged. An exotic desk hedges its vega, so this is the figure that
+  matters for the ladder of section 6.
+- **The noise of parity helps.** With the dividend yields held for the day, the criterion
+  is met in 11 years of 17: part of what is "explained" is the move of each expiry's
+  forward, some of which is quote noise.
+
+**The error of the marks is small and does not explain the rest.** Its daily figure is
+1.1 to 8.8 bp of vol, under the 10 bp of section 4, where the simulated correlation is
+0.975. The real ones run from 0.82 to 0.98, and the years with the smallest errors (ThetaData, 1.1 and
+1.2 bp) are among the weakest: the rank correlation, over the years, of the median correlation with the
+error is +0.53, the wrong sign for a cause. Nearly all the unexplained is the
+move of the marks away from the factors, not the expansion. So it is either an error neighbouring
+strikes share, which the measure does not see, or a real move of the surface that level, skew and
+curvature at a few pillars do not follow. **The run does not tell the two apart.**
+
+**The broken explains**, on the same books:
+
+| Explain | Rank correlation, median | Distance, median | Unexplained / actual (sd) | Years met | Green books |
+|---|---|---|---|---|---|
+| full | 0.905 | 0.053 | 33 % | 17 of 17 | 286 of 340 |
+| without the vol terms | 0.290 | 0.256 | 90 % | 0 | 0 |
+| with vols a day late | -0.128 | 0.181 | 244 % | 0 | 0 |
+| with no smile | 0.715 | 0.178 | 105 % | 0 | 0 |
+| without gamma | 0.871 | 0.082 | 46 % | 13 | 181 |
+| without theta | 0.878 | 0.163 | 37 % | 0 | 4 |
+| without the daily moves of skew and curvature | 0.916 | 0.052 | 33 % | 17 | 301 |
+| without the moves of the dividend yields | 0.818 | 0.072 | 49 % | 11 | 177 |
+
+The test is sharper than on the simulated market: no smile and no theta now fail every year,
+where 83 and 87 simulated years were green. The daily moves of skew and curvature bring
+nothing here either, and the explain is slightly better without them (15 more green books): as they
+are fitted, they add noise.
+
+**The data.** Closes are missing in 14 years of 17, mostly by runs of three: 18 in
+2010, 17 in 2021, 15 in 2019, 13 in 2011. No close is missing in February and March 2020, nor in 2018; three days of August 2011 and nine of May and June 2022 are missing, and what they
+would have given is unknown. 12 % of the lines are left out in 2015 and 7 % in 2020, for an
+expiry not usable at one of the two closes (the output does not say in which weeks); 1 % to 10 % of the marks are taken between
+neighbours, which flatters the explain.
