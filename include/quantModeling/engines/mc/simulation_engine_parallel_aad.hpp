@@ -140,6 +140,7 @@ namespace quantModeling
             double price_sum = 0.0;
             // The likelihood-ratio part of the risks (#495).
             const bool scored = m.has_path_score() && st.num_params > 0;
+            const bool centred = scored && m.centres_path_score();
             std::vector<Real> score(st.num_params), score_term(st.num_params, 0.0);
             for (std::size_t p = 0; p < batch_size; ++p)
             {
@@ -149,13 +150,14 @@ namespace quantModeling
                                 st.path);
                 product.payoffs(st.path, st.payoffs);
                 Number result = agg(st.payoffs);
+                const Real level = centred && p > 0 ? price_sum / static_cast<Real>(p) : 0.0; // of the earlier paths
                 price_sum += result.value();
                 if (scored)
                 {
                     std::fill(score.begin(), score.end(), 0.0);
                     m.add_path_score(score);
                     for (std::size_t j = 0; j < st.num_params; ++j)
-                        score_term[j] += result.value() * score[j];
+                        score_term[j] += (result.value() - level) * score[j];
                 }
                 result.propagate_to_mark();
             }

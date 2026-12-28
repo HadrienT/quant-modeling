@@ -140,10 +140,10 @@ def test_a_precision_target_reached_has_no_warning():
 def test_the_sobol_rounding_matches_what_the_engine_ran():
     # utils/sobol.hpp, as the diagnostics showed: 300,000 -> 16 x 16,384 and
     # 5,000,000 -> 16 x 262,144 (nearest power of two, geometrically)
-    assert pb._rounded(300_000, 16) == 16 * 16_384
-    assert pb._rounded(5_000_000, 16) == 16 * 262_144
-    assert pb._rounded(700_000, 16) == 16 * 32_768
-    assert pb._rounded(12_345, None) == 12_345
+    assert pb.rounded(300_000, 16) == 16 * 16_384
+    assert pb.rounded(5_000_000, 16) == 16 * 262_144
+    assert pb.rounded(700_000, 16) == 16 * 32_768
+    assert pb.rounded(12_345, None) == 12_345
 
 
 def test_a_sobol_run_is_costed_on_its_paths_and_lowered_to_an_exact_count():
@@ -153,5 +153,5 @@ def test_a_sobol_run_is_costed_on_its_paths_and_lowered_to_an_exact_count():
     per_path = 6.7 / (16 * 16_384)
     assert predicted == pytest.approx(per_path * 16 * 131_072)
     # 16 x a power of two, so the engine runs exactly the paths announced
-    assert fit % 16 == 0 and pb._rounded(fit, 16) == fit
+    assert fit % 16 == 0 and pb.rounded(fit, 16) == fit
     assert fit * per_path <= pb.ENGINE_SHARE * 20.0
