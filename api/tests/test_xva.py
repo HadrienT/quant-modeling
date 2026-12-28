@@ -1220,10 +1220,12 @@ def test_a_bermudan_takes_simm(store):
     assert body["adjustments"]["mva"] < model["adjustments"]["mva"] < 0
 
     # A run recorded when `auto` was the regression replays as such.
-    event = _recorded(store, portfolio="bermudan", csa=regression)
-    del event["payload"]["request"]["simm_rates"]
-    event["payload"]["request"]["csa"]["initial_margin_model"] = "auto"
-    assert xva_record.replay(event).outcome == valuation_replay.ReplayOutcome.REPRODUCED
+    for portfolio in ("bermudan", "cancellable"):
+        event = _recorded(store, portfolio=portfolio, csa=regression)
+        del event["payload"]["request"]["simm_rates"]
+        event["payload"]["request"]["csa"]["initial_margin_model"] = "auto"
+        result = xva_record.replay(event)
+        assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED, portfolio
 
 
 def test_simm_to_market_rates_is_a_choice_kept_for_the_replay(store):
