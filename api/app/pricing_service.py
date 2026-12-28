@@ -2816,7 +2816,7 @@ def price_script(
             )
         else:
             result = run(req.greeks_method, second, "euler")
-        if model == "heston_hull_white" and hhw_extra["risk"]:
+        if model == "heston_hull_white" and hhw_extra["risk"] and not greeks_only:
             choice["calibration"]["heston_hull_white"]["rho_spot_rate_risk"] = (
                 _rho_spot_rate_risk(
                     run, market, hw_params, hhw_fit, hhw_extra, result, req

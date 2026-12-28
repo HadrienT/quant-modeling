@@ -598,7 +598,7 @@ def test_the_greeks_come_from_the_cpu_beside_a_gpu_price(store):
 @pytest.mark.parametrize(
     "product", ["digital-call", "up-and-out-call", "double-no-touch"]
 )
-def test_the_library_jumps_are_priced_with_smoothed_greeks(store, product):
+def test_the_library_jumps_are_priced_with_smoothed_greeks(store, monkeypatch, product):
     """#975: the digital's own greeks read zero under this model, and the
     knock-outs were refused by its simulation."""
     from app.schemas import ScriptedProductRequest
@@ -618,9 +618,22 @@ def test_the_library_jumps_are_priced_with_smoothed_greeks(store, product):
             )
         )
 
+    _frozen_heston(monkeypatch)
     r, plain = price("aad"), price("none")
     assert r.npv > 0 and r.npv == plain.npv
     assert "greeks from a second run on the threshold" in r.diagnostics
     assert "greeks_hard_threshold" not in _codes(r)
-    v0 = next(x for x in r.risks if x.label.endswith("v0"))
-    assert v0.value != 0.0 and v0.std_error > 0
+    # the sign and the size of a bump of v0 alone, the fit held
+    fit = heston_hull_white.calibrate
+    bumped = []
+    for h in (0.004, -0.004):
+
+        def moved(*a, h=h):
+            f = fit(*a)
+            return dataclasses.replace(f, heston={**f.heston, "v0": f.heston["v0"] + h})
+
+        monkeypatch.setattr(heston_hull_white, "calibrate", moved)
+        bumped.append(price("none").npv)
+    v0 = next(x for x in r.risks if x.label == "v0")
+    assert v0.std_error > 0
+    assert v0.value == pytest.approx((bumped[0] - bumped[1]) / 0.008, rel=0.5)

@@ -30,7 +30,7 @@ INTERVAL_SECONDS = 30 * 60
 #: A ticker counts as tracked if it has a snapshot this recent.
 TRACKED_WITHIN_DAYS = 7
 
-#: The tickers without any stored close already reported (warm_once).
+#: The indices without any stored close already reported (warm_once).
 _without_close: Set[str] = set()
 
 _log = logging.getLogger(LOGGER_NAME)
@@ -42,10 +42,11 @@ def warm_once(today: date) -> List[Tuple[str, float, str]]:
     """Calibrate (or find stored) every tracked ticker's latest surface at
     each remembered rate. Returns (ticker, rate, outcome) per pair.
 
-    A ticker with no close under its own name has no spot to calibrate at
-    (^SPX and ^XSP: data-ingest stores the index as ^GSPC). The next pass
+    An index with no close under its own name has no spot to calibrate at
+    (^SPX and ^XSP: data-ingest stores the level as ^GSPC). The next pass
     cannot do better, so it is reported once per process, not every
-    INTERVAL_SECONDS (issue #984)."""
+    INTERVAL_SECONDS (issue #984). A stock without a close is a gap to fill:
+    it is reported at every pass."""
     done: List[Tuple[str, float, str]] = []
     chain_iv = market_snapshot.option_data() == "chain_iv"
     for ticker in db.options_chain_tickers(today - timedelta(days=TRACKED_WITHIN_DAYS)):
@@ -57,7 +58,7 @@ def warm_once(today: date) -> List[Tuple[str, float, str]]:
             if _stop.is_set():
                 return done
             try:
-                if (
+                if ticker.startswith("^") and (
                     market_snapshot.read_store(db.price_on_or_before, ticker, today)
                     is None
                 ):
