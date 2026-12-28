@@ -207,6 +207,16 @@ ISSUER_DESCRIPTION = (
 )
 
 
+WRONG_WAY_RATES_DESCRIPTION = (
+    "Wrong-way risk through the level of dollar rates: the counterparty's hazard rate "
+    "is multiplied by exp(this × change of the 5-year zero rate in percentage "
+    "points). 0 is independence; 0.5 means the hazard rises by about 65 % when "
+    "rates rise by one point, a name that suffers when they do: wrong-way for a "
+    "payer swap, right-way for a receiver. It adds to wrong_way_risk and reaches "
+    "the same figures. Not together with jump_at_default"
+)
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -241,6 +251,13 @@ class XvaRequest(BaseModel):
         "0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard "
         "rises by about 65 % when the value rises by 5 % of the reference notional",
     )
+    wrong_way_rates: float = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: 0.0,
+        ge=-1.5,
+        le=1.5,
+        description=WRONG_WAY_RATES_DESCRIPTION,
+    )
     jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=dict,
@@ -248,7 +265,7 @@ class XvaRequest(BaseModel):
         "shares: what the counterparty's default does to the euro ('EUR') or to a "
         "share (its ticker), as a relative move, right after the last margin call. "
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
-        "left out does not move. Not together with wrong_way_risk",
+        "left out does not move. Not together with wrong_way_risk or wrong_way_rates",
     )
     volatility_term_structure: bool = Field(
         # A factory, so that the generated client may leave the field out.
@@ -264,8 +281,8 @@ class XvaRequest(BaseModel):
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description="Also compute every adjustment -- funding, margin, capital, "
-        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
-        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "the unilateral CVA -- under the scenario of wrong_way_risk, "
+        "wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
         "Not with a stressed calibration of the capital's exposure model",
     )
     funding_detail: bool = Field(
@@ -435,7 +452,7 @@ class PricingExposure(ExposureProfileOut):
 
 class WrongWayAdjustments(BaseModel):
     """Every adjustment under the request's scenario of wrong-way risk. With a
-    hazard that follows the value, each scenario's own survival weighs its
+    hazard that follows the value or rates, each scenario's own survival weighs its
     costs, in place of the market's; with a jump at default the costs are read
     while the counterparty is alive and the CVAs after the jump."""
 
@@ -470,7 +487,8 @@ class Adjustments(BaseModel):
     dva: Estimate
     cva_independent: Estimate = Field(
         description="CVA with the counterparty's default independent of the "
-        "exposure; equal to cva unless wrong_way_risk or jump_at_default is set"
+        "exposure; equal to cva unless wrong_way_risk, wrong_way_rates or "
+        "jump_at_default is set"
     )
     dva_independent: Estimate
     cva_unilateral: float
