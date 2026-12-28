@@ -307,8 +307,9 @@ such a script is refused. Write the payoff itself there, as in
 They run under Black-Scholes, local vol, Heston, SLV and rough Bergomi, on the
 CPU and the GPU; under Hull-White they are the payoff itself. Under
 Heston or SLV whose variance breaks Feller, lastStepDigital's greeks have
-infinite variance and are withheld (the price stays): for a digital's greeks
-under those models, write the threshold and suggest Fuzzy.
+infinite variance and are withheld (the price stays); under Hull-White they read
+zero. For a digital's greeks under those models, write the threshold and suggest
+Fuzzy.
 
 Generated dates: a date line may be
   schedule(START, END, TENOR, CALENDAR, CONVENTION)

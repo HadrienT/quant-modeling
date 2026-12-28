@@ -743,6 +743,11 @@ __all__ = [
 ]
 
 
+#: The models with no closed form over a step: a lastStepDigital there is the
+#: simulated spot's own jump, whose path-by-path derivative is zero, and
+#: `fuzzy`, which smooths comparisons, does not reach it.
+HARD_LAST_STEP_MODELS = ("hull_white", "heston_hull_white")
+
 #: The models under which lastStepDigital's adjoint greeks fail (#372).
 #: Heston and SLV: the probability over the last step divides by that step's
 #: volatility, sqrt(v), which a calibrated variance that breaks Feller brings
@@ -753,13 +758,15 @@ __all__ = [
 #: library's width, 3 % of the spot, whose bias they do not repay at the
 #: default maturity: at one year, 50,000 Sobol paths, one run's eta 5.33 +-
 #: 0.38 against 5.26 +- 0.13. At three months the ramp costs 15 % of the eta
-#: (3.64 against 4.28), nothing on the delta.
-LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi")
+#: (3.64 against 4.28), nothing on the delta. The models of
+#: HARD_LAST_STEP_MODELS: the delta reads zero (#975).
+LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi", *HARD_LAST_STEP_MODELS)
 
-#: The models that cannot condition their step on a knock-out (#369):
-#: their step into a date is not lognormal given the path. A library
-#: product on knockOutAbove / Below is priced on the thresholds there.
-KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
+#: The models that cannot condition their step on a knock-out (#369): the
+#: Hull-White models, whose step into a date is not lognormal given the path,
+#: and rough Bergomi, which refuses knockOutAbove / Below. A library product
+#: with a knock-out is priced on the thresholds there.
+KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
 
 
 #: The library's greeks modes (Template.greeks).

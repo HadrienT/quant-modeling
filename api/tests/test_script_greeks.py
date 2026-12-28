@@ -11,6 +11,8 @@ os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
 import math
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from api.app.main import app
@@ -99,16 +101,29 @@ def test_a_last_step_digital_has_a_delta_and_no_flag():
     assert "greeks_hard_threshold" not in _codes(priced)
 
 
-def test_rough_bergomi_does_not_flag_the_last_step_digital():
-    # Its Euler step has Black's expectation, as local vol's (#949).
+@pytest.mark.parametrize("model", ["hull_white", "heston_hull_white"])
+@pytest.mark.parametrize("fuzzy", [False, True])
+def test_a_model_without_a_closed_form_step_flags_the_last_step_digital(model, fuzzy):
+    # It writes the threshold itself, and the adjoint's delta reads zero
+    # again (#975); fuzzy smooths comparisons only, so it does not help.
     from datetime import date
 
     from api.app.pricing_service import _hard_threshold_greeks
     from api.app.schemas import ScriptRequest
 
     req = ScriptRequest(
-        script=LAST_STEP, spot=100.0, vol=0.2, rate=0.03, greeks_method="aad"
+        script=LAST_STEP,
+        spot=100.0,
+        vol=0.2,
+        rate=0.03,
+        greeks_method="aad",
+        fuzzy=fuzzy,
     )
     day = date(2026, 10, 2)
-    for model in ("rough_bergomi", "local_vol"):
-        assert not _hard_threshold_greeks(req, day, model, LAST_STEP, {})
+    [flag] = _hard_threshold_greeks(req, day, model, LAST_STEP, {})
+    assert flag["code"] == "greeks_hard_threshold"
+    assert "simulated spot" in flag["message"]
+    # Local vol's step is lognormal, and rough Bergomi's has Black's
+    # expectation (#949).
+    for smooth in ("rough_bergomi", "local_vol"):
+        assert not _hard_threshold_greeks(req, day, smooth, LAST_STEP, {})

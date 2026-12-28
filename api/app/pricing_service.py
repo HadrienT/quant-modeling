@@ -270,18 +270,22 @@ def _hard_threshold_greeks(
     (`fuzzy`) gives the adjoint something to differentiate.
 
     A crisp comparison always jumps. The bridge survivals and lastStepDigital
-    do not: the model computes them as smooth probabilities (the Hull-White
-    models excepted, whose lastStepDigital is the threshold). A knock-out is
-    smooth too (#369), unless priced as its threshold.
+    do not: the model computes them as smooth probabilities, except the
+    Hull-White models (HARD_LAST_STEP_MODELS), which write the threshold
+    itself, `fuzzy` or not. A knock-out is smooth too (#369), unless
+    priced as its threshold.
 
     `script` and `fixings`: the script as priced (a library product started
     today, its first date fixed), whose knock-out levels are then known."""
-    if req.greeks_method != "aad" or (req.fuzzy and model != "heston_hull_white"):
+    from . import product_templates
+
+    hard_last_step = model in product_templates.HARD_LAST_STEP_MODELS
+    if req.greeks_method != "aad" or (req.fuzzy and not hard_last_step):
         return []
     analysis = qm.validate_script(
         script, valuation_date.isoformat(), req.day_count, historical_fixings=fixings
     )["analysis"]
-    if model == "heston_hull_white" and analysis["last_step_digital"]:
+    if hard_last_step and analysis["last_step_digital"]:
         # No closed form over its last step: the simulated payoff, which
         # `fuzzy` does not smooth.
         return [
@@ -2415,6 +2419,7 @@ def _last_step_fallback(
         start_today=start_today,
         greeks_only=True,
     )
+    said = {w.code for w in priced.warnings}
     return priced.model_copy(
         update={
             "greeks": risks.greeks,
@@ -2423,13 +2428,15 @@ def _last_step_fallback(
             "second_order_method": risks.second_order_method,
             "second_order": risks.second_order,
             "compute_ms": (priced.compute_ms or 0.0) + (risks.compute_ms or 0.0),
+            # by code: the smoothed script gets the same advice in other words
             "warnings": priced.warnings
-            + [w for w in risks.warnings if w not in priced.warnings],
+            + [w for w in risks.warnings if w.code not in said],
             "diagnostics": priced.diagnostics
             + " | greeks from a second run on the threshold smoothed at "
             f"{_width_note(eps, width, template.on_performances)}: "
             "under this model lastStepDigital's own greeks have infinite variance "
-            "(Heston, SLV) or two to three times the noise (rough Bergomi)",
+            "(Heston, SLV), two to three times the noise (rough Bergomi) or read "
+            "zero (the Hull-White models)",
         }
     )
 
@@ -2809,7 +2816,7 @@ def price_script(
             )
         else:
             result = run(req.greeks_method, second, "euler")
-        if model == "heston_hull_white" and hhw_extra["risk"]:
+        if model == "heston_hull_white" and hhw_extra["risk"] and not greeks_only:
             choice["calibration"]["heston_hull_white"]["rho_spot_rate_risk"] = (
                 _rho_spot_rate_risk(
                     run, market, hw_params, hhw_fit, hhw_extra, result, req
