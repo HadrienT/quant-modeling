@@ -5081,10 +5081,12 @@ of a Markov-functional model (Hunt, Kennedy & Pelsser 2000) whose driver is the 
   law is reached: `volatility_term_structure` (§14.30) keeps its use.
 
 **Sensitivities.** $G$ is kept over the forward, so the smile moves with it at fixed moneyness. The quote the
-share is calibrated on moves every volatility in the same proportion, and $G$ with them (`SmileMap::at()`). Holding $G$ and
-letting the simulated share alone move, as #972 first did, moved each implied volatility 1.03 to 1.07 times as much on the smiles of the
-tests: the vega and the SA-CVA's were too large by as much. No figure of the site was computed so. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
-Americans, with and without a CSA, and next to a foreign rate that moves. They take about twice the time of one volatility
+share is calibrated on is taken to move every volatility in the same proportion, and $G$ with them (`SmileMap::at()`): a convention, a
+relative shift of the whole smile. Holding $G$ and letting the simulated share alone move, as #972 did, moved each implied volatility
+more than that: 1.05 to 1.15 times on an index-like smile (a skew of 10 points per unit of $\ln(K/F)/\sqrt T$), 1.11 to 1.72 times on the
+steep one of the tests, from one month to two years, simulated at 18 to 40 %, within 1.5 standard deviations. The vega of a CVA was too
+large by as much. No figure of the site was computed so. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
+Americans, with and without a CSA, and next to a foreign rate that moves. They take two to three times the time of one volatility
 (two Europeans and two Americans, 4 000 paths).
 
 **Measured** (`benchmarks/xva_smile_options.cpp`, 20 000 paths, results in
@@ -5120,6 +5122,8 @@ from 15 to 37, at the settlement of a put whose 97.5 % payoff is now that. Time:
 - A smile with a butterfly arbitrage is refused, or cut where it starts when that is beyond two standard deviations.
   Quotes past the cut are then ignored and an option there can be far from its own: `SmileMap::range()` says so, and the API names these options.
 - Below the last strike read (a probability of 1e-4 when the smile goes that far) the share is linear and can fall under zero.
+- The smile follows the simulated deviation to $T$, rates included: the volatility of rates moves the smile of an expiry other than the
+  calibration one a little, though its quotes are given (an elasticity of 0.04 at most, 3 months to 5 years).
 - Not with a jump at default (§14.23), refused; scripts on a share (§14.27) keep one volatility.
 
 **On the site** (`api/app/option_smiles.py`). For each expiry of the European, American and digital options on a share, the smile of the day

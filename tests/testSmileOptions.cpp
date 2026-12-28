@@ -641,7 +641,7 @@ namespace quantModeling
 
     TEST(SmileOptions, EveryAdjointSensitivityIsTheBump)
     {
-        // The map stays, as a function of the share over its forward.
+        // The map keeps its moneyness, and moves with the volatility.
         const Market base;
         const MultiAssetHullWhiteModel m = model(base);
         const Maps on = maps(m);

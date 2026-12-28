@@ -55,8 +55,8 @@ namespace quantModeling
      * forward moves, the smile moves with it, at fixed moneyness. When the
      * model's own volatility moves, every implied volatility moves in the same
      * proportion, and G with them: at() is the map then, Value::level the
-     * derivative. (Holding G instead moves the implied volatilities by 1.03 to
-     * 1.07 times as much, on the smile of the tests.)
+     * derivative. (Holding G instead moves the implied volatilities by 1.05 to
+     * 1.15 times as much on an index-like smile, up to 1.7 on a steep one.)
      */
     class SmileMap
     {
@@ -90,6 +90,8 @@ namespace quantModeling
         Real deviation() const { return deviation_; }
         /// The map when that deviation is another: the quotes' volatilities
         /// have moved in proportion.
+        /// @throws InvalidInput as the constructor: a rough smile accepted at
+        /// one level can be refused at another.
         SmileMap at(Real deviation) const;
 
         /// A value and its derivatives to what it is read from.
