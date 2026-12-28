@@ -278,7 +278,7 @@ static arbitrage.
 levels. The expiries are at least 25 % apart, from 0.01y, and the longest is always there.
 
 **The grid** covers every node of every expiry, at most 1 % of log-moneyness apart, with at least three columns per
-interval: it may be larger than the 100 x 50 asked for. The slices still report their own SVI fits, which the vanilla
+interval and one on each side of every discrete dividend: it may be larger than the 100 x 50 asked for. The slices still report their own SVI fits, which the vanilla
 marks and Heston read, from 0.05y as elsewhere: under this surface those marks and the local vol both follow the quotes,
 but they are not one surface.
 
@@ -298,5 +298,40 @@ Measured with the Python prototype of #917 (`research_notes/` at commit 89627ca,
 Gamma on 0.25 % over gamma on 4 %, one-year at-the-money call, converged: SPY 0.93, TSLA 0.99, NVDA 0.99. A smoothing
 of 0.1 fits a little closer and gives 0.86 on SPY.
 
-**Not measured yet**: the C++ surface on real chains, exotic prices, the SLV leverage on this grid, the vega by quote on
-real chains, and the pages' response times.
+### 7.1 The C++ surface on real chains (SPY, TSLA, NVDA, 2026-12-04, V100, at f21c672)
+
+Fit to every quote, vega-weighted rms in bp of implied vol, from the forward PDE on the grid that prices
+(`research_notes/479-gpu/fit479.py` at 89627ca):
+
+| | SPY, eSSVI / this | TSLA, eSSVI / this | NVDA, eSSVI / this |
+|---|---:|---:|---:|
+| 0.05 to 0.25y | 86.1 / 32.9 | 89.4 / 41.0 | 143.1 / 51.8 |
+| 0.25 to 1y | 47.5 / 14.7 | 34.8 / 18.6 | 37.0 / 28.8 |
+| past 1y | 20.2 / 11.2 | 19.3 / 19.5 | 22.2 / 17.8 |
+
+| | SPY | TSLA | NVDA |
+|---|---:|---:|---:|
+| Page path, 18 local-vol requests, eSSVI / this, s | 2.04 / 2.47 | 2.05 / 2.33 | 2.12 / 2.29 |
+| SLV calibration, eSSVI / this, one run each, s | 10.3 / 15.5 | 7.3 / 9.8 | 6.5 / 7.5 |
+
+Market vega of a one-year at-the-money SPY call: 2.688 +- 0.003 on eSSVI (6,675 quotes), 2.745 +- 0.002 here (3,208
+quotes: only the fitted expiries have rows).
+
+**Against the prototype**, 11 of 54 local-vol prices differed by more than two standard errors. Two causes:
+
+- *The expiries.* On the same quotes and expiries the two fits give the same local vol: at most 1.5 bp apart on average
+  between 80 and 120 % at every maturity probed. The prototype drops what is past 2.1y, so on TSLA and NVDA it fits
+  2.03y where the C++ keeps the longest, 2.13y: 64 and 112 bp apart on average at 1.9y. The two fit the quotes past one
+  year about as well (17.9 and 19.5 bp on TSLA, 17.4 and 17.8 on NVDA). On SPY the largest gap, 42 bp, is at one of the
+  fitted expiries and was not looked into.
+- *The grid, a defect of the C++, corrected since.* On SPY, whose dividends make the forward jump inside an interval,
+  the grid's columns blended the two sides: 8 bp off on average at six months and 1 to 3 bp of implied vol at the money
+  against the same surface on 800 x 800. TSLA, with no dividend, was within 0.4 bp from 0.1y on. The grid now has a
+  column on each side of an ex-date. On a simulated chain with quarterly dividends of 0.3 %, the average error at one
+  year goes from 5.9 to 0.2 bp, and the at-the-money implied vol's at three months from 0.7 to 0.2.
+
+eSSVI's own 50 columns show the same effect on that chain, unchanged here: at most 2.7 bp of local vol on average (at
+one year) and 0.9 bp of implied vol at the money, against 800 columns. Not measured on real chains.
+
+The figures above are those of the grid before that correction. **Not measured**: the corrected grid on real chains, and
+the SLV prices against a reference (the prototype's use eSSVI's Heston fit).
