@@ -1,5 +1,6 @@
 #include "quantModeling/engines/analytic/hull_white_swaption.hpp"
 #include "quantModeling/engines/xva/bermudan_nodes.hpp"
+#include "quantModeling/engines/xva/bermudan_sensitivities.hpp"
 #include "quantModeling/engines/xva/exercise_dual.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
@@ -133,6 +134,7 @@ namespace quantModeling
                 }
                 continuation_.assign(grid.size(), BucketedRegression{});
                 fitted_ = false;
+                forget_sensitivities();
             }
 
             bool needs_range() const override { return on_nodes_; }
@@ -166,6 +168,7 @@ namespace quantModeling
                     range);
                 range_ = range;
                 fitted_ = true;
+                forget_sensitivities();
             }
 
             bool needs_pilot() const override { return !on_nodes_; }
@@ -365,6 +368,66 @@ namespace quantModeling
                 return tails_[k]->cashflow_gradient(i, state, out);
             }
 
+            // ── Sensitivities (§ #154 S1) ───────────────────────────────
+
+            /// On nodes only: a regression on a pilot has no such tables.
+            void prepare_sensitivities() override
+            {
+                if (!on_nodes_ || !fitted_ || !sensitivity_tables_.empty())
+                    return;
+                Real reach = 0.0;
+                const std::size_t last = exercise_index_.back();
+                for (std::size_t i = 0; i < last; ++i)
+                    reach = std::max({reach, std::abs(range_.from[i]), std::abs(range_.to[i])});
+                sensitivities_ = make_sensitivities(reach);
+                for (std::size_t i = 0; i < last; ++i)
+                    sensitivity_tables_.push_back(sensitivities_->table(grid_[i], range_.from[i], range_.to[i]));
+            }
+
+            std::size_t path_regime(const Real *state, std::size_t dates) const override
+            {
+                return dates == 0 ? kNever : exercised_by(dates - 1, state);
+            }
+
+            /// Before the exercise: the bonds and vegas of BermudanSensitivities.
+            /// After: the swap's, or nothing once settled in cash.
+            bool sensitivities_in(std::size_t exercised, std::size_t i, const Real *state,
+                                  std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols) const override
+            {
+                if (!on_nodes_ || !sensitivities_)
+                    return false;
+                if (exercised != kNever && exercise_index_[exercised] <= i)
+                    return cash_settled_ || tails_[exercised]->sensitivities(i, state, bonds, vols);
+                if (i >= sensitivity_tables_.size())
+                    return true;
+                std::vector<Real> terms(sensitivities_->size());
+                sensitivity_tables_[i].read(*sensitivities_, state[i], terms.data());
+                report(*sensitivities_, grid_[i], terms, bonds, vols);
+                return true;
+            }
+
+            bool sensitivities(std::size_t i, const Real *state, std::vector<BondExposure> &bonds,
+                               std::vector<VolExposure> &vols) const override
+            {
+                return on_nodes_ && sensitivities_in(exercised_by(i, state), i, state, bonds, vols);
+            }
+
+            bool sensitivities_today(std::vector<BondExposure> &bonds,
+                                     std::vector<VolExposure> &vols) const override
+            {
+                if (!on_nodes_)
+                    return false;
+                const std::unique_ptr<BermudanSensitivities> own = sensitivities_ ? nullptr : make_sensitivities(0.0);
+                const BermudanSensitivities &source = own ? *own : *sensitivities_;
+                std::vector<Real> terms(source.size());
+                source.at(0.0, 0.0, terms.data());
+                report(source, 0.0, terms, bonds, vols);
+                return true;
+            }
+
+            /// The kernel has the regressions of the value, not these tables.
+            bool has_sensitivity_program() const override { return false; }
+
             // ── The exercise rule, for the bounds of the price ──────────
 
             const ExerciseRule *exercise_rule() const override { return fitted_ ? this : nullptr; }
@@ -403,9 +466,40 @@ namespace quantModeling
             }
 
           private:
+            void forget_sensitivities()
+            {
+                sensitivities_.reset();
+                sensitivity_tables_.clear();
+            }
+
+            std::unique_ptr<BermudanSensitivities> make_sensitivities(Real cover) const
+            {
+                std::vector<std::vector<EnteredBond>> entered;
+                for (const auto &terms : entered_)
+                {
+                    entered.emplace_back();
+                    for (const BondTerm &b : terms)
+                        entered.back().push_back({b.maturity, b.G, b.amount});
+                }
+                return std::make_unique<BermudanSensitivities>(model_, exercise_times_, entered, cover);
+            }
+
+            static void report(const BermudanSensitivities &source, Time t, const std::vector<Real> &terms,
+                               std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols)
+            {
+                const std::size_t M = source.maturities().size();
+                for (std::size_t j = 0; j < M; ++j)
+                    if (source.maturities()[j] > t)
+                        bonds.push_back({source.maturities()[j], terms[j]});
+                for (std::size_t k = 0; k < source.rights().size(); ++k)
+                    if (source.rights()[k] > t + kTimeEps)
+                        vols.push_back({source.rights()[k], terms[M + k]});
+            }
+
             /// amount * exp(-G x): a bond on an exercise date, given the state.
             struct BondTerm
             {
+                Time maturity;
                 Real G;
                 Real amount;
             };
@@ -425,7 +519,7 @@ namespace quantModeling
                     if (j > 0 && bonds[j].time - bonds[j - 1].time < kTimeEps)
                         terms.back().amount += amount;
                     else
-                        terms.push_back({model_.G(e, bonds[j].time), amount});
+                        terms.push_back({bonds[j].time, model_.G(e, bonds[j].time), amount});
                 }
                 return terms;
             }
@@ -571,6 +665,10 @@ namespace quantModeling
             /// a function of the state (empty after the last exercise date).
             std::vector<BucketedRegression> continuation_;
             bool fitted_ = false;
+            /// prepare_sensitivities()'s, one table per grid date before the
+            /// last right.
+            std::unique_ptr<BermudanSensitivities> sensitivities_;
+            std::vector<BermudanSensitivities::Table> sensitivity_tables_;
         };
     } // namespace
 

@@ -260,6 +260,30 @@ namespace quantModeling
             return false;
         }
 
+        /**
+         * @brief Called by the engine once the trade can be valued (after
+         *        bind(), tabulate() and fit()) and before sensitivities() on
+         *        any path: a trade that reads them off tables builds them
+         *        here. Called again, it keeps those that still hold.
+         */
+        virtual void prepare_sensitivities() {}
+
+        /// What the path's sensitivities depend on beyond the date and the
+        /// state, worked out once per path for sensitivities_in(): the right
+        /// a Bermudan exercised.
+        virtual std::size_t path_regime(const Real * /*state*/, std::size_t /*dates*/) const { return 0; }
+
+        /// sensitivities(), given path_regime() of the whole path.
+        virtual bool sensitivities_in(std::size_t /*path_regime*/, std::size_t i, const Real *state,
+                                      std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols) const
+        {
+            return sensitivities(i, state, bonds, vols);
+        }
+
+        /// Whether a kernel can compute the sensitivities from compile()'s
+        /// program (engines/xva/simm_program.hpp).
+        virtual bool has_sensitivity_program() const { return has_program(); }
+
         // ── Supervisory delta (#154 B5) ─────────────────────────────────
 
         /// True when the trade is an option whose SA-CCR supervisory delta

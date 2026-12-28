@@ -136,6 +136,7 @@ target_sources(quantModeling
         src/engines/xva/hull_white_future_value.cpp
         src/engines/xva/hull_white_bermudan_value.cpp
         src/engines/xva/bermudan_nodes.cpp
+        src/engines/xva/bermudan_sensitivities.cpp
         src/engines/xva/regression_future_value.cpp
         src/engines/xva/pilot_targets.cpp
         src/engines/xva/script_future_value.cpp
@@ -396,6 +397,9 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # SIMM per path of a Bermudan, to zero and to market rates (#154 S1, S2).
+  add_executable(qm_bermudan_simm_bench benchmarks/bermudan_simm.cpp)
+  target_link_libraries(qm_bermudan_simm_bench PRIVATE quantModeling)
   # X8-A1 of blueprint/wp/23-xva.md §20 (#154): the sensitivities of options
   # valued by regression against exposures that owe nothing to one.
   add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
@@ -704,6 +708,7 @@ if(QM_BUILD_TESTS)
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
+    tests/testSimmBermudan.cpp
     tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testRegressionXvaRisks.cpp
