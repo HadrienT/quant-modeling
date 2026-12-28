@@ -49,8 +49,9 @@ namespace quantModeling::scripting::ir
     Block tangent(const Block &b, const std::vector<std::int32_t> &direction_theta);
 
     /// The adjoint of `b`. Parameters from `n_risks` on are not risks (a
-    /// Cholesky factor): nothing is accumulated for them.
-    Block adjoint(const Block &b, std::int32_t n_risks = 1 << 30);
+    /// Cholesky factor): nothing is accumulated for them, nor for the state
+    /// slots in `passive`, which no parameter moves.
+    Block adjoint(const Block &b, std::int32_t n_risks = 1 << 30, const std::vector<std::int32_t> &passive = {});
 
     /// A path's blocks, each replaced by its derivative.
     PathProgram tangent(const PathProgram &p, const std::vector<std::int32_t> &direction_theta);

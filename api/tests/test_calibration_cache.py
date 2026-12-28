@@ -4,6 +4,7 @@ the warm-up calibrates each tracked ticker's new snapshot at the rates it was
 asked for."""
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,6 +95,44 @@ def test_the_warm_up_calibrates_the_new_snapshot_at_the_remembered_rates(
     # The request that follows finds it ready.
     stochastic_vol.calibrate(_market(rate=0.04, level=0.22))
     assert fits == [("TEST", 0.04)]
+
+
+def _closes(*tickers):
+    return lambda ticker, day: (day, 100.0) if ticker in tickers else None
+
+
+def test_a_ticker_without_any_close_is_reported_once(fits, monkeypatch):
+    """#984: ^SPX has chains and no close under its name. A pass leaves it
+    out, says so the first time only, and still warms the others; a close
+    that is stored later is used."""
+    monkeypatch.setenv(market_snapshot.OPTION_DATA_ENV, "chain_iv")
+    monkeypatch.setattr(calibration_warmup, "_without_close", set())
+    monkeypatch.setattr(db, "options_chain_tickers", lambda since: ["^SPX", "TEST"])
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST"))
+    monkeypatch.setattr(
+        market_snapshot, "local_vol_market", lambda t, r, *a: _market(t, 0.05)
+    )
+    ready = ("TEST", 0.05, f"ready for {SNAP.isoformat()}")
+    assert calibration_warmup.warm_once(SNAP) == [
+        ("^SPX", 0.0, "left out: no stored close"),
+        ready,
+    ]
+    assert calibration_warmup.warm_once(SNAP) == [ready]
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST", "^SPX"))
+    assert [t for t, _, _ in calibration_warmup.warm_once(SNAP)] == ["^SPX", "TEST"]
+
+
+def test_an_index_without_a_close_is_not_told_to_refresh(monkeypatch):
+    """#984: `ingest run sp500-prices` fetches a stock's close, not ^SPX's."""
+    load = SimpleNamespace(snapshot_date=SNAP, warnings=[])
+    monkeypatch.setattr(market_snapshot, "_load", lambda *a: load)
+    monkeypatch.setattr(db, "price_on_or_before", _closes())
+    with pytest.raises(market_snapshot.MarketDataUnavailable) as index:
+        market_snapshot.local_vol_market("^SPX", 0.03, SNAP)
+    assert "no close is stored under '^SPX'" in str(index.value)
+    assert "ingest run" not in str(index.value)
+    with pytest.raises(market_snapshot.MarketDataUnavailable, match="sp500-prices"):
+        market_snapshot.local_vol_market("AAPL", 0.03, SNAP)
 
 
 def test_the_warm_up_reports_a_ticker_it_cannot_calibrate(fits, monkeypatch):

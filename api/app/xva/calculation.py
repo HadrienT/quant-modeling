@@ -124,12 +124,33 @@ def _two_currency_market(
     term_structure: bool,
     warnings: List[str],
     correlations: Optional[xva_fx.Correlations] = None,
+    two_curves: bool = False,
+    longest: float = 0.0,
 ) -> xva_fx.TwoCurrencyMarket:
+    """`longest`: the end of the last trade in euros or on the exchange rate."""
     hull_white = (rates.mean_reversion, rates.sigma)
     try:
         market = xva_fx.market(
-            rates.as_of, rates.times, rates.dfs, hull_white, correlations=correlations
+            rates.as_of,
+            rates.times,
+            rates.dfs,
+            hull_white,
+            correlations=correlations,
+            two_curves=two_curves,
         )
+        end = market.rates.discount_end
+        if end is not None and longest > end + 1.0 + 1e-9:
+            raise XvaUnavailable(
+                f"The €STR swaps of {rates.as_of.isoformat()} stop at {end:g} years and "
+                f"a trade in euros runs to {longest:g}: there is no curve to discount "
+                "it on. Ask for one euro curve, or for a shorter trade."
+            )
+        if market.rates.swaps_left_out:
+            warnings.append(
+                f"The €STR swaps stop at {end:g} years: the Euribor swaps more than a "
+                "year longer, and the swaptions on them, are left out of the euro "
+                "curves and of the fit of the euro rate model."
+            )
         if term_structure:
             market = market.with_term_structure(hull_white)
             warnings.extend(market.term_structure.warnings("EUR/USD"))
@@ -145,6 +166,7 @@ def _second_factors(
     warnings: List[str],
     term_structure: bool = False,
     whole: Optional[List[_Spec]] = None,
+    two_curves: bool = False,
 ) -> Tuple[
     List[_Spec],
     Optional["EquityMarkets"],
@@ -158,12 +180,25 @@ def _second_factors(
     share's volatility: the same volatility, whatever was left out since."""
     from .. import xva_equity  # which imports the portfolio modules
 
+    longest = max(
+        (
+            s.start + s.tenor
+            for s in specs
+            if s.kind in _FX_KINDS or s.currency != "USD"
+        ),
+        default=0.0,
+    )
+
     def euros(
         correlations: Optional[xva_fx.Correlations] = None,
     ) -> xva_fx.TwoCurrencyMarket:
-        return _two_currency_market(rates, term_structure, warnings, correlations)
+        return _two_currency_market(
+            rates, term_structure, warnings, correlations, two_curves, longest
+        )
 
     currency = _two_currencies(specs)
+    if two_curves and not currency:
+        warnings.append(_NO_EUROS)
     if not _has_asset(specs):
         if term_structure and not currency:
             warnings.append(_NO_SPOT)
@@ -223,6 +258,23 @@ def _csa_argument(req: Union[XvaRequest, XvaSensitivitiesRequest]) -> Optional[d
 _NO_SPOT = (
     "volatility_term_structure changes nothing here: this netting set, in dollars "
     "alone, holds neither an exchange rate nor a share."
+)
+
+
+_NO_MARKET_BASIS = (
+    "The floating cross-currency swap is struck at the basis that makes it worth zero "
+    "in this model, not at the one the market quotes: no freely published price gives "
+    "that one, and the forward exchange rate comes from the two discount curves alone."
+)
+_BASIS_IS_THE_GAP = (
+    " With two euro curves it is minus the gap between Euribor and €STR, not a "
+    "cross-currency basis."
+)
+
+#: What `euro_two_curves` does to a netting set without euros.
+_NO_EUROS = (
+    "euro_two_curves changes nothing here: this netting set holds no trade in euros "
+    "or on the exchange rate."
 )
 
 
@@ -443,7 +495,13 @@ def compute(
             else "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
         )
     specs, equity, foreign, volatilities = _second_factors(
-        specs, rates, equity, warnings, req.volatility_term_structure, whole
+        specs,
+        rates,
+        equity,
+        warnings,
+        req.volatility_term_structure,
+        whole,
+        req.euro_two_curves,
     )
     second: Optional[dict] = None  # what is simulated beside the dollar rate
     if equity is not None:
@@ -474,6 +532,7 @@ def compute(
             "spread": req.borrowing_spread,
             "model": margin_model,
             "simm_version": req.simm_version,
+            "simm_rates": req.simm_rates,
         }
     default_rate = (
         _default_rate(req.counterparty_rating) if req.capital.pd is None else None
@@ -555,6 +614,10 @@ def compute(
             "with the exchange rate — are historical estimates on weekly changes: "
             "no freely published price implies them."
         )
+        if any(s.kind == "cross_currency_basis_swap" for s in specs):
+            warnings.append(
+                _NO_MARKET_BASIS + (_BASIS_IS_THE_GAP if req.euro_two_curves else "")
+            )
         longest = max(s.start + s.tenor for s in specs)
         if longest > foreign.calibration_expiry + 1e-9:
             warnings.append(
@@ -608,6 +671,8 @@ def compute(
                     )
                 ),
                 foreign_rate=trade.get("foreign_rate"),
+                foreign_spread=trade.get("foreign_spread"),
+                resets=trade.get("resets"),
                 start=None if spec.script is not None else spec.start,
                 tenor=None if spec.script is not None else spec.tenor,
                 script=trade.get("script"),
@@ -759,9 +824,12 @@ def compute(
         warnings=warnings,
         methodology=methodology(
             req.simm_version,
+            simm_rates=req.simm_rates,
             two_currencies=foreign is not None,
             equity=equity is not None,
             jump=bool(req.jump_at_default),
+            two_curves=foreign is not None and req.euro_two_curves,
+            floating_swap=any(s.kind == "cross_currency_basis_swap" for s in specs),
             term_structure=req.volatility_term_structure
             and (foreign is not None or equity is not None),
             issuers=bool(counterparty.issuer or own.issuer),
@@ -881,6 +949,7 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
         currency=xva_fx.FOREIGN,
         curve_as_of=m.rates.as_of,
         curve_label=m.rates.label,
+        discount_curve_label=m.rates.discount_label,
         hull_white=HullWhiteInput(
             mean_reversion=m.rates.mean_reversion,
             sigma=m.rates.sigma,
@@ -976,11 +1045,17 @@ _FORMULA = frozenset(
         "swaption",
         "fx_forward",
         "cross_currency_swap",
+        "cross_currency_basis_swap",
         "equity_option",
         "cashflow",
     }
 )
 _REGRESSION_DIFFERENTIATED = frozenset({"bermudan", "american_option"})
+
+
+def _reason(s: _Spec) -> str:
+    """The entry of _NOT_DIFFERENTIATED that says why a trade is left out."""
+    return "resetting_swap" if s.resets else s.kind
 
 
 def _differentiated(
@@ -990,8 +1065,8 @@ def _differentiated(
     others out and says so; with nothing left, or on the xVA page, it is a
     refusal."""
     covered = _FORMULA | _REGRESSION_DIFFERENTIATED
-    kept = [s for s in specs if s.kind in covered]
-    left_out = [s for s in specs if s.kind not in covered]
+    kept = [s for s in specs if s.kind in covered and not s.resets]
+    left_out = [s for s in specs if s not in kept]
     if not kept or (left_out and book is None):
         raise XvaInputError(
             "The sensitivities are computed for swaps, European and Bermudan "
@@ -1000,15 +1075,15 @@ def _differentiated(
             + (
                 "This portfolio is made of scripts, valued by a regression of "
                 "their cash flows, which is not differentiated."
-                if book is None
+                if book is None and not any(s.resets for s in left_out)
                 else (
                     "This netting set holds "
                     + (
                         " and ".join(
-                            _NOT_DIFFERENTIATED[kind].removesuffix(
+                            _NOT_DIFFERENTIATED[why].removesuffix(
                                 " is not differentiated here"
                             )
-                            for kind in dict.fromkeys(s.kind for s in left_out)
+                            for why in dict.fromkeys(map(_reason, left_out))
                         )
                         or "no such trade"
                     )
@@ -1018,7 +1093,7 @@ def _differentiated(
         )
     for s in left_out:
         warnings.append(
-            f"{s.description}: {_NOT_DIFFERENTIATED[s.kind]}. Left out of these "
+            f"{s.description}: {_NOT_DIFFERENTIATED[_reason(s)]}. Left out of these "
             "sensitivities and of the SA-CVA, though it is in the valuation."
         )
     return kept
@@ -1089,6 +1164,11 @@ def compute_sensitivities(
             "The sensitivities cover variation margin; initial margin, which is a "
             "model of the margin fitted on the paths, is not differentiated."
         )
+    if req.euro_two_curves and _two_currencies(specs):
+        raise XvaInputError(
+            "The sensitivities are computed under one euro curve: leave "
+            "euro_two_curves out. They are then those of the adjustments without it."
+        )
     counterparty, own = _parties(req, rates, warnings, today)
     # Beside the interest rate: shares (lot X14) or a second currency (lot
     # X10). The run is then the two-factor one, at a fixed market volatility
@@ -1097,7 +1177,13 @@ def compute_sensitivities(
     names: List[str] = []
     buckets: List[Tuple[int, EquityBucketSource]] = []
     specs, equity, foreign, volatilities = _second_factors(
-        specs, rates, equity, warnings, req.volatility_term_structure, whole
+        specs,
+        rates,
+        equity,
+        warnings,
+        req.volatility_term_structure,
+        whole,
+        req.euro_two_curves,
     )
     if equity is not None:
         most, where = (
@@ -1521,6 +1607,18 @@ def _foreign_inputs(f: Optional[ForeignMarket]) -> List[Tuple[str, str, str, obj
     as_of = f.curve_as_of.isoformat()
     return [
         ("euribor_swap_curve", "db:rates.dtcc_swap_rates", as_of, f.curve_label),
+        *(
+            [
+                (
+                    "estr_swap_curve",
+                    "db:rates.dtcc_swap_rates",
+                    as_of,
+                    f.discount_curve_label,
+                )
+            ]
+            if f.discount_curve_label is not None
+            else []
+        ),
         (
             "hull_white_calibration:EUR",
             "db:rates.dtcc_swaptions",

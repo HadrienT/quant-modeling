@@ -109,7 +109,7 @@ def empty(sink):  # noqa: F811
 def test_each_row_is_stated_once_committed_in_order_and_names_nobody(empty, sink):
     lg, f = empty
     trace.set_tracer_provider(TracerProvider())  # a no-op if one is set already
-    set_request_context(request_id="req_1", ip_hash="ab12", username="alice")
+    set_request_context(request_id="req_1", ip_hash="ip-secret", username="alice")
     try:
         with trace.get_tracer("t").start_as_current_span("request"):
             ids = _add(lg, f, _run("a"), _trial(error="boom", tag="b"), _run("c"))
@@ -134,7 +134,7 @@ def test_each_row_is_stated_once_committed_in_order_and_names_nobody(empty, sink
         assert p["recorded_at"] == row.created_at
         assert p["family_id"] == (f.id if row.status == "completed" else None)
         text = json.dumps(sent)
-        for secret in ("alice", "boom", "script", "ab12", row.request_hash):
+        for secret in ("alice", "boom", "script", "ip-secret", row.request_hash):
             assert secret not in text
 
 

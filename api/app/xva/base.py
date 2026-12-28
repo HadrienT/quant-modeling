@@ -14,7 +14,7 @@ NOTIONAL = 10_000_000.0
 #: Notional of the trades in the second currency, EUR: about the same size.
 FOREIGN_NOTIONAL = 9_000_000.0
 #: The trades that exist only with two currencies.
-_FX_KINDS = ("fx_forward", "cross_currency_swap")
+_FX_KINDS = ("fx_forward", "cross_currency_swap", "cross_currency_basis_swap")
 #: The trades on a share: European and digital options, a closed form on every
 #: path; options that can be exercised early and payoff scripts, valued by
 #: regression.
@@ -26,6 +26,8 @@ _NOT_DIFFERENTIATED = {
     "equity_digital": "a digital option is not differentiated here",
     "equity_script": "a script on a share, valued by a regression that is not "
     "differentiated",
+    "resetting_swap": "a cross-currency swap whose notional is reset is not "
+    "differentiated here",
 }
 #: The series the historical dynamics are estimated on, and from when.
 HISTORY_SERIES = "DGS3MO"
