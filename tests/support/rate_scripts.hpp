@@ -57,9 +57,14 @@ namespace quantModeling::testing_support
     class BondOption final : public FutureValue
     {
       public:
-        BondOption(const HullWhiteCurveModel &m, Time expiry, Time bond, Real strike, int phi)
-            : m_(m), T_(expiry), S_(bond), K_(strike), phi_(phi) {}
-        std::vector<Time> event_times() const override { return {T_}; }
+        /// @param dates put on the grid next to the expiry.
+        BondOption(const HullWhiteCurveModel &m, Time expiry, Time bond, Real strike, int phi,
+                   std::vector<Time> dates = {})
+            : m_(m), T_(expiry), S_(bond), K_(strike), phi_(phi), dates_(std::move(dates))
+        {
+            dates_.push_back(T_);
+        }
+        std::vector<Time> event_times() const override { return dates_; }
         Time maturity() const override { return T_; }
         Real value_today() const override { return at(0.0, 0.0); }
         void bind(const std::vector<Time> &grid) override { grid_ = grid; }
@@ -88,6 +93,7 @@ namespace quantModeling::testing_support
         Time T_, S_;
         Real K_;
         int phi_;
+        std::vector<Time> dates_;
         std::vector<Time> grid_;
     };
 

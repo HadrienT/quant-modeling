@@ -126,8 +126,8 @@ namespace quantModeling
                 const std::size_t width = 1 + variables_;
                 const std::size_t kept = fits_.size() + events_.size() * columns();
                 const std::size_t controls =
-                    bond_controls_ ? 2 * std::min(events_.size() + kStrikes.size() / 2, kMaxControls / 3) : 0;
-                return paths * (kept + 1 + 2 * (width + 1 + controls)) * sizeof(Real) +
+                    bond_controls_ ? 2 * std::min(events_.size() + kCallPairs, kMaxControls / 3) : 0;
+                return paths * (kept + 1 + 2 * (width + 2 + controls)) * sizeof(Real) +
                        regression_memory(paths, width, regression_);
             }
 
@@ -177,9 +177,9 @@ namespace quantModeling
                 struct Points
                 {
                     std::vector<Real> rows, targets, controls;
+                    std::vector<std::size_t> paths;
                 };
                 std::vector<Real> key;
-                const std::array<Real, kStrikes.size()> strikes = last_strikes(pilot);
                 // From this grid date on, only the last date still pays.
                 std::size_t only_last = n - 1;
                 while (only_last > 0 && (only_last == n - 1 || !pays_on(flows, n, only_last)))
@@ -199,7 +199,9 @@ namespace quantModeling
                     if (e == kNone || e + 1 < E)
                     {
                         const std::size_t width = 1 + f.numbers.size();
-                        const std::vector<Control> held = controls_at(pilot, slopes, i >= only_last ? &strikes : nullptr, i, e == kNone ? 0 : e + 1, width);
+                        std::vector<Control> held =
+                            bond_controls_ ? controls_at(pilot, slopes, i >= only_last, i, e == kNone ? 0 : e + 1, width)
+                                           : std::vector<Control>{};
                         std::vector<std::pair<std::vector<Real>, Points>> by_regime;
                         for (std::size_t p = 0; p < N; ++p)
                         {
@@ -225,15 +227,20 @@ namespace quantModeling
                                 sample.rows.push_back(x);
                             const Real *deflator = pilot.deflator_row(p);
                             sample.targets.push_back(future[p] / deflator[i]);
-                            for (const Control &held_one : held)
-                            {
-                                const auto [c, square] = held_one.at(x, pilot.state_row(p), deflator, i);
-                                sample.controls.push_back(c);
-                                sample.controls.push_back(square);
-                            }
+                            sample.paths.push_back(p);
                         }
                         for (auto &[regime, sample] : by_regime)
                         {
+                            set_strikes(pilot, sample.paths, held);
+                            sample.controls.reserve(2 * held.size() * sample.paths.size());
+                            for (const std::size_t p : sample.paths)
+                                for (const Control &control : held)
+                                {
+                                    const auto [c, square] =
+                                        control.at(pilot.state_row(p)[i], pilot.state_row(p), pilot.deflator_row(p), i);
+                                    sample.controls.push_back(c);
+                                    sample.controls.push_back(square);
+                                }
                             take_off_controls(sample.rows, width, sample.controls, held.size(), sample.targets);
                             f.values.emplace_back(regime, BucketedRegression::fit(sample.rows, width,
                                                                                   sample.targets,
@@ -336,10 +343,8 @@ namespace quantModeling
             /// The standard deviation, relative to itself, below which a
             /// discount factor is taken as known.
             static constexpr Real kLeastMove = 1e-6;
-            /// Strikes of the calls on the state at the last date of the grid,
-            /// in standard deviations of it around its mean over the pilot:
-            /// the middles of eight equal shares of a Gaussian.
-            static constexpr std::array<Real, 8> kStrikes{-1.53, -0.89, -0.49, -0.16, 0.16, 0.49, 0.89, 1.53};
+            /// Pairs of calls on the state at the last date of the grid.
+            static constexpr std::size_t kCallPairs = 4;
 
             /// What the regression sees of a path's past: the script's
             /// variables and, for a script with exercise() or call(), whether
@@ -432,21 +437,31 @@ namespace quantModeling
                 return false;
             }
 
-            /// kStrikes on this pilot.
-            static std::array<Real, kStrikes.size()> last_strikes(const PilotPaths &pilot)
+            /**
+             * The strikes of the calls among `controls`: quantiles of the
+             * state at the last date over the paths of the regime that is
+             * fitted, the middles of equal shares. A regime may hold one side
+             * of the states only (a barrier crossed): a strike no path of it
+             * passes would leave of the call its expectation alone, a function
+             * of the state at t, which would be taken off the value.
+             */
+            static void set_strikes(const PilotPaths &pilot, const std::vector<std::size_t> &paths,
+                                    std::vector<Control> &controls)
             {
-                const Real N = static_cast<Real>(pilot.paths);
-                const auto last = [&pilot](std::size_t p)
-                { return pilot.state_row(p)[pilot.dates() - 1]; };
-                Real mean = 0.0, variance = 0.0;
-                for (std::size_t p = 0; p < pilot.paths; ++p)
-                    mean += last(p) / N;
-                for (std::size_t p = 0; p < pilot.paths; ++p)
-                    variance += (last(p) - mean) * (last(p) - mean) / N;
-                std::array<Real, kStrikes.size()> strikes = kStrikes;
-                for (Real &k : strikes)
-                    k = mean + std::sqrt(variance) * k;
-                return strikes;
+                std::vector<Real> last;
+                std::size_t k = 0;
+                for (Control &control : controls)
+                    if (control.of == Control::Of::Calls)
+                        for (Real &strike : control.strikes)
+                        {
+                            if (last.empty())
+                            {
+                                for (const std::size_t p : paths)
+                                    last.push_back(pilot.state_row(p)[control.date]);
+                                std::sort(last.begin(), last.end());
+                            }
+                            strike = last[(2 * k++ + 1) * last.size() / (4 * kCallPairs)];
+                        }
             }
 
             /**
@@ -458,20 +473,21 @@ namespace quantModeling
              * engine draws the pilot under that date's forward measure, where
              * its discount factor is known. That bond controls nothing, and
              * what is computed of it is rounding, whose mean is not zero. The
-             * state at that date takes its place (#978), with calls on it at
-             * `strikes` when given and the columns allow: its law given the state at t is Gaussian
-             * under the same measure, and a payoff read off that state alone
+             * state at that date takes its place (#978), with calls on it, whose
+             * strikes set_strikes() gives: its law given the state at t is
+             * Gaussian under the same measure, and a payoff read off that state alone
              * is close to a fixed combination of calls (Carr & Madan 1998), so
-             * that an option paid then keeps little noise. They are given once
-             * nothing is paid before: next to earlier flows they took nothing
+             * that an option paid then keeps little noise. They come `with_calls`,
+             * once nothing is paid before: next to earlier flows they took nothing
              * off that was measured, for half as much time again. A bond whose
              * discount factor moves by less than kLeastMove is left out.
              */
             std::vector<Control> controls_at(const PilotPaths &pilot, const std::vector<Real> &slopes,
-                                             const std::array<Real, kStrikes.size()> *strikes, std::size_t i,
+                                             bool with_calls, std::size_t i,
                                              std::size_t first, std::size_t width) const
             {
-                std::vector<Control> all;
+                const std::size_t most = kMaxControls / (2 + width);
+                std::vector<Control> all, last;
                 for (std::size_t e = first; e < slopes.size(); ++e)
                 {
                     const std::size_t date = event_date_[e];
@@ -481,10 +497,9 @@ namespace quantModeling
                     {
                         if (!(move.variance > 0.0))
                             continue;
-                        if (strikes != nullptr && all.size() + kStrikes.size() / 2 < kMaxControls / (2 + width))
-                            for (std::size_t k = 0; k < kStrikes.size(); k += 2)
-                                all.push_back({Control::Of::Calls, date, move.drift, move.decay, move.variance, {(*strikes)[k], (*strikes)[k + 1]}});
-                        all.push_back({Control::Of::State, date, move.drift, move.decay, move.variance});
+                        if (with_calls && kCallPairs < most)
+                            last.assign(kCallPairs, {Control::Of::Calls, date, move.drift, move.decay, move.variance});
+                        last.push_back({Control::Of::State, date, move.drift, move.decay, move.variance});
                         continue;
                     }
                     const Real spread = std::expm1(slopes[e] * slopes[e] * move.variance);
@@ -493,7 +508,11 @@ namespace quantModeling
                     const Real at_zero = model_.zcb(t, T, 0.0);
                     all.push_back({Control::Of::Bond, date, at_zero, std::log(model_.zcb(t, T, 1.0) / at_zero), spread});
                 }
-                return spread_over(all, kMaxControls / (2 + width));
+                // The last date's come first in the count: earlier events that
+                // pay nothing would otherwise leave no column for the calls.
+                all = spread_over(all, most - last.size());
+                all.insert(all.end(), last.begin(), last.end());
+                return all;
             }
 
             /// `n` of the elements at most, spread over them, the last included.

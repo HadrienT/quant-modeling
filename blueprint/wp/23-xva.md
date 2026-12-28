@@ -4192,13 +4192,21 @@ the engine's test market, and up to three times too high on the site's.
 **The correction** (`ScriptFutureValue::Control`, `engines/xva/script_future_value.cpp`). Under that
 measure $x(T)$ given $x(t)$ is Gaussian, of known mean $m$ and variance $v$. The controls for the last
 date are $x(T) - m$, its square less $v$, and eight calls $\max(x(T) - k, 0)$ less their expectation (Bachelier's
-formula), with strikes $k$ spread over the pilot's law of $x(T)$. A payoff read off $x(T)$ alone is close
+formula), with strikes $k$ at eight quantiles of $x(T)$ over the paths of the regime that is fitted. A payoff read off $x(T)$ alone is close
 to a fixed combination of calls (static replication, Carr & Madan 1998): almost no noise is left. The
 calls enter only at the dates from which nothing is paid before the last one: next to earlier flows they took
 off nothing that was measured, for half as much CPU time again.
 
 The peak PFE of the 5-year out-of-the-money call is the one figure that moved away from its closed form, from
 within 1 % to +0.9 to +2.3 %: a tail of the state that few pilot paths reach.
+
+*The strikes follow the regime.* A first version spread them over the whole pilot. A flag set from the level
+of rates (a barrier) makes regimes that hold one side of the states; a call struck on the other side is then
+never paid there, only its expectation is left, a function of $x(t)$, and it was taken off the value: up to 12 %
+of the mean value at the flag's date. An independent review of the pull request found it;
+`ExposureScript.ARegimeOnOneSideOfTheStatesKeepsItsValue` holds it. The same review found that a dozen events
+that pay nothing left no column for the calls: the last date's controls now have their place first. With both
+corrections the mean value of the review's cases (flags, observations) is within 0.004 of the closed form at every date.
 
 *The first two controls alone were not enough.* They brought the 5-year options within −1 to +8 % on the
 engine's test market but left the site's swaption +6 to +19 % above the native one.
@@ -4434,7 +4442,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A9 | Courbe de forwards en dents de scie sur les données DTCC (lissage, ou ajustement de la courbe aux transactions) | visible dans Market et dans tout profil d'exposition |
 | A10 | The Bermudan's continuation on nodes of the state instead of a regression on a pilot (#946) | no pilot, no noise. **Done (2026-12-28, §14.31)**: at most 7e-4 % of the value off the lattice, six to eight times less CPU; under a CSA the regression overstated the EEPE by 4 % to 39 % against the lattice. Open: two currencies, the pathwise risks |
 | A11 | The bias a regression puts in the CVA, invisible in its error bar (#947) | a nested certificate, on demand. **Done (2026-12-28, §14.32)**: 1.2 % at most on five scripts, no better setting found, the defaults stay. Open: several assets |
-| A12 | A script's EEPE under a CSA, inflated by the noise of its regression (#956) | bonds as control variates on the regression's targets. **Done (2026-12-28, §14.33)**: a swap as a script within 0.02 % of its closed form instead of +1 to +33 %, other scripts within a few % |
+| A12 | A script's EEPE under a CSA, inflated by the noise of its regression (#956, #978) | bonds as control variates on the regression's targets. **Done (2026-12-28, §14.33 and §14.35)**: a swap as a script within 0.02 % of its closed form instead of +1 to +33 %, other scripts within a few % |
 
 ### Marge, financement et capital (X5)
 

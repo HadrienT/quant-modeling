@@ -3,38 +3,38 @@ Issue #978. 'without': no control on the last date, the figures before for a scr
 $ qm_script_regression_bias terminal 2 4
 10 000 paths, 40 000 pilot paths; gaps to the closed form in %; at the money: K = P(0, 10) / P(0, expiry); + 0: a payment of 0 at year 10
 option on the 10-year bond seed |     EEPE      PFE |  without          |     with          | with, +0         
-put 5y, K = 0.818731          1 |   0.0674   0.3033 |   +17.58   +13.80 |    -0.02    +0.08 |    +3.71    +0.39
-put 5y, K = 0.818731          2 |   0.0667   0.3037 |   +18.36   +19.70 |    +0.01    +0.18 |    +1.60    +0.65
+put 5y, K = 0.818731          1 |   0.0674   0.3033 |   +17.58   +13.80 |    -0.04    +0.08 |    +3.71    +0.39
+put 5y, K = 0.818731          2 |   0.0667   0.3037 |   +18.36   +19.70 |    +0.01    +0.08 |    +1.60    +0.65
 put 5y, K = 0.818731          3 |   0.0664   0.3079 |   +41.03   +12.29 |    -0.06    +0.12 |    +0.62    +1.24
-put 5y, K = 0.818731          4 |   0.0657   0.3098 |   +10.76   +12.08 |    +0.21    -0.31 |    -0.48    -1.07
-put 5y, K = 0.777794          1 |   0.0395   0.1802 |   +19.62   +11.79 |    +0.01    +0.04 |    -0.83    +0.11
+put 5y, K = 0.818731          4 |   0.0657   0.3098 |   +10.76   +12.08 |    +0.20    -0.30 |    -0.48    -1.07
+put 5y, K = 0.777794          1 |   0.0395   0.1802 |   +19.62   +11.79 |    -0.01    +0.02 |    -0.83    +0.11
 put 5y, K = 0.777794          2 |   0.0385   0.1759 |   +17.26   +20.78 |    -0.04    -0.02 |    +0.33    +3.02
-put 5y, K = 0.777794          3 |   0.0388   0.1767 |   +59.48   +30.40 |    +0.15    +0.04 |    +4.80    +3.69
-put 5y, K = 0.777794          4 |   0.0381   0.1767 |   +10.64   +24.32 |    +0.04    +0.03 |    +5.75    +1.40
+put 5y, K = 0.777794          3 |   0.0388   0.1767 |   +59.48   +30.40 |    +0.14    +0.03 |    +4.80    +3.69
+put 5y, K = 0.777794          4 |   0.0381   0.1767 |   +10.64   +24.32 |    +0.06    +0.04 |    +5.75    +1.40
 call 5y, K = 0.818731         1 |   0.1199   1.0173 |    +7.27    -0.43 |    -0.04    -0.18 |    -0.40    +0.40
 call 5y, K = 0.818731         2 |   0.1183   1.0028 |    +9.36    -0.85 |    -0.01    +0.09 |    +0.03    -0.12
 call 5y, K = 0.818731         3 |   0.1192   1.0182 |   +28.83    -0.62 |    -0.03    -0.29 |    +0.38    -0.59
 call 5y, K = 0.818731         4 |   0.1189   1.0227 |   +23.04    +0.34 |    -0.01    +0.90 |    +0.59    +0.17
-call 5y, K = 0.859667         1 |   0.0739   0.8186 |    +8.31    +0.24 |    -0.05    +1.23 |    -0.28    +0.71
+call 5y, K = 0.859667         1 |   0.0739   0.8186 |    +8.31    +0.24 |    -0.04    +1.21 |    -0.28    +0.71
 call 5y, K = 0.859667         2 |   0.0729   0.8290 |   +14.78    -0.49 |    -0.01    +0.97 |    +0.94    +0.22
 call 5y, K = 0.859667         3 |   0.0734   0.8010 |   +45.61    +0.88 |    +0.07    +2.27 |    +3.47    -0.49
-call 5y, K = 0.859667         4 |   0.0733   0.8346 |   +35.34    +0.03 |    -0.07    +0.94 |    +1.37    +0.01
-put 1y, K = 0.697676          1 |   0.1351   0.6952 |   +10.28    +2.23 |    -0.22    +1.23 |    -0.76    +0.78
-put 1y, K = 0.697676          2 |   0.1312   0.7194 |    +3.19    -1.46 |    -0.09    -0.69 |    -1.38    -0.17
-put 1y, K = 0.697676          3 |   0.1322   0.7316 |   +12.49    +0.69 |    -0.24    +0.58 |    -0.83    -0.24
-put 1y, K = 0.697676          4 |   0.1304   0.6978 |   +10.22    -0.50 |    +0.09    -0.04 |    -1.17    -0.33
-put 1y, K = 0.662793          1 |   0.0648   0.3230 |   +11.01    +7.49 |    -0.35    -0.55 |    +2.11    +0.50
-put 1y, K = 0.662793          2 |   0.0624   0.3148 |    +3.47    +7.48 |    -0.14    -0.33 |    +1.41    -1.43
-put 1y, K = 0.662793          3 |   0.0628   0.3143 |   +14.14   +10.39 |    +0.23    -0.14 |    +1.65    +0.83
-put 1y, K = 0.662793          4 |   0.0626   0.3187 |    +7.87   +11.96 |    +0.23    +0.11 |    +0.81    -2.21
-call 1y, K = 0.697676         1 |   0.2274   1.3982 |    +0.83    -0.85 |    +0.10    -0.41 |    +0.20    -0.37
+call 5y, K = 0.859667         4 |   0.0733   0.8346 |   +35.34    +0.03 |    -0.07    +0.93 |    +1.37    +0.01
+put 1y, K = 0.697676          1 |   0.1351   0.6952 |   +10.28    +2.23 |    -0.23    +1.23 |    -0.76    +0.78
+put 1y, K = 0.697676          2 |   0.1312   0.7194 |    +3.19    -1.46 |    -0.08    -0.69 |    -1.38    -0.17
+put 1y, K = 0.697676          3 |   0.1322   0.7316 |   +12.49    +0.69 |    -0.24    +0.62 |    -0.83    -0.24
+put 1y, K = 0.697676          4 |   0.1304   0.6978 |   +10.22    -0.50 |    +0.08    -0.04 |    -1.17    -0.33
+put 1y, K = 0.662793          1 |   0.0648   0.3230 |   +11.01    +7.49 |    -0.36    -0.56 |    +2.11    +0.50
+put 1y, K = 0.662793          2 |   0.0624   0.3148 |    +3.47    +7.48 |    -0.14    -0.35 |    +1.41    -1.43
+put 1y, K = 0.662793          3 |   0.0628   0.3143 |   +14.14   +10.39 |    +0.24    -0.15 |    +1.65    +0.83
+put 1y, K = 0.662793          4 |   0.0626   0.3187 |    +7.87   +11.96 |    +0.24    +0.09 |    +0.81    -2.21
+call 1y, K = 0.697676         1 |   0.2274   1.3982 |    +0.83    -0.85 |    +0.10    -0.42 |    +0.20    -0.37
 call 1y, K = 0.697676         2 |   0.2250   1.4005 |    -0.37    -0.57 |    +0.08    -0.02 |    +0.05    -0.24
-call 1y, K = 0.697676         3 |   0.2257   1.3737 |    +0.12    +0.08 |    +0.12    -0.06 |    +0.10    +0.15
+call 1y, K = 0.697676         3 |   0.2257   1.3737 |    +0.12    +0.08 |    +0.11    -0.06 |    +0.10    +0.15
 call 1y, K = 0.697676         4 |   0.2277   1.4046 |    +5.17    +0.54 |    +0.13    +0.28 |    +0.19    +0.16
-call 1y, K = 0.732560         1 |   0.1165   0.9872 |    +1.86    -1.15 |    +0.37    -0.38 |    +0.94    +0.11
+call 1y, K = 0.732560         1 |   0.1165   0.9872 |    +1.86    -1.15 |    +0.37    -0.39 |    +0.94    +0.11
 call 1y, K = 0.732560         2 |   0.1165   1.0575 |    -0.23    -0.67 |    +0.39    -0.07 |    +0.36    -0.49
 call 1y, K = 0.732560         3 |   0.1166   1.0063 |    +0.09    -0.40 |    +0.30    -0.06 |    +0.27    +0.21
-call 1y, K = 0.732560         4 |   0.1178   1.0350 |    +4.39    +0.97 |    +0.42    -0.38 |    +0.18    +0.25
+call 1y, K = 0.732560         4 |   0.1178   1.0350 |    +4.39    +0.97 |    +0.42    -0.39 |    +0.18    +0.25
 
 $ qm_script_regression_bias margined 1 6   (one process per script, four at a time: CPU seconds on a loaded machine)
 10 000 paths, 40 000 pilot paths; gaps to the reference in %; s: CPU seconds of simulate()
@@ -193,100 +193,100 @@ swap as a script, CSA, seed 2026
   peak PFE            110119.94   before        110121.36     -0.00 %
 cash-settled swaption as a script, seed 42
   value today         324570.30   before        324570.30     +0.00 %
-  CVA                 -15184.49   before        -15168.64     +0.10 %
-  DVA                      1.44   before             1.53     -6.02 %
-  KVA                 -22197.59   before        -22168.49     +0.13 %
-  EPE                 146365.91   before        145838.81     +0.36 %
-  EEPE                323506.92   before        324351.92     -0.26 %
-  peak PFE            358666.85   before        373999.54     -4.10 %
+  CVA                 -15184.50   before        -15168.64     +0.10 %
+  DVA                      1.44   before             1.53     -5.93 %
+  KVA                 -22197.61   before        -22168.49     +0.13 %
+  EPE                 146365.67   before        145838.81     +0.36 %
+  EEPE                323508.02   before        324351.92     -0.26 %
+  peak PFE            358653.47   before        373999.54     -4.10 %
 cash-settled swaption as a script, seed 7
   value today         324570.30   before        324570.30     +0.00 %
-  CVA                 -15231.72   before        -15232.22     -0.00 %
-  DVA                      1.33   before             1.49    -10.66 %
-  KVA                 -22291.60   before        -22271.66     +0.09 %
-  EPE                 146700.75   before        145932.56     +0.53 %
-  EEPE                323521.85   before        324391.03     -0.27 %
-  peak PFE            357827.01   before        368497.99     -2.90 %
+  CVA                 -15231.65   before        -15232.22     -0.00 %
+  DVA                      1.33   before             1.49    -10.62 %
+  KVA                 -22291.49   before        -22271.66     +0.09 %
+  EPE                 146700.37   before        145932.56     +0.53 %
+  EEPE                323521.65   before        324391.03     -0.27 %
+  peak PFE            357820.33   before        368497.99     -2.90 %
 cash-settled swaption as a script, seed 2026
   value today         324570.30   before        324570.30     +0.00 %
-  CVA                 -15437.59   before        -15553.14     -0.74 %
-  DVA                      1.53   before             1.53     -0.15 %
-  KVA                 -22763.16   before        -22900.63     -0.60 %
-  EPE                 147083.31   before        147117.89     -0.02 %
-  EEPE                323475.72   before        328522.45     -1.54 %
-  peak PFE            359863.44   before        365572.61     -1.56 %
+  CVA                 -15437.56   before        -15553.14     -0.74 %
+  DVA                      1.53   before             1.53     -0.25 %
+  KVA                 -22763.13   before        -22900.63     -0.60 %
+  EPE                 147082.81   before        147117.89     -0.02 %
+  EEPE                323476.51   before        328522.45     -1.54 %
+  peak PFE            359866.50   before        365572.61     -1.56 %
 cash-settled swaption as a script, CSA, seed 42
   value today         324570.30   before        324570.30     +0.00 %
-  CVA                   -630.42   before          -631.32     -0.14 %
-  DVA                    415.16   before           415.69     -0.13 %
+  CVA                   -630.43   before          -631.32     -0.14 %
+  DVA                    415.17   before           415.69     -0.13 %
   KVA                   -982.18   before          -986.13     -0.40 %
-  EPE                   2374.27   before          2696.35    -11.95 %
-  EEPE                  3374.09   before          5622.19    -39.99 %
-  peak PFE             17058.25   before         23633.29    -27.82 %
+  EPE                   2374.33   before          2696.35    -11.94 %
+  EEPE                  3373.83   before          5622.19    -39.99 %
+  peak PFE             17060.36   before         23633.29    -27.81 %
 cash-settled swaption as a script, CSA, seed 7
   value today         324570.30   before        324570.30     +0.00 %
   CVA                   -635.84   before          -644.98     -1.42 %
   DVA                    415.33   before           421.15     -1.38 %
   KVA                   -990.50   before          -998.61     -0.81 %
-  EPE                   2384.16   before          3047.44    -21.77 %
-  EEPE                  3403.74   before         10801.01    -68.49 %
-  peak PFE             17692.30   before         31889.56    -44.52 %
+  EPE                   2384.33   before          3047.44    -21.76 %
+  EEPE                  3404.18   before         10801.01    -68.48 %
+  peak PFE             17696.92   before         31889.56    -44.51 %
 cash-settled swaption as a script, CSA, seed 2026
   value today         324570.30   before        324570.30     +0.00 %
   CVA                   -639.06   before          -649.85     -1.66 %
   DVA                    417.76   before           425.34     -1.78 %
   KVA                   -994.58   before         -1003.18     -0.86 %
-  EPE                   2403.84   before          2926.78    -17.87 %
-  EEPE                  3375.21   before          7492.64    -54.95 %
-  peak PFE             17807.29   before         32556.76    -45.30 %
+  EPE                   2403.75   before          2926.78    -17.87 %
+  EEPE                  3375.26   before          7492.64    -54.95 %
+  peak PFE             17809.58   before         32556.76    -45.30 %
 bond put as a script, seed 42
   value today         278110.17   before        278110.17     +0.00 %
-  CVA                 -13010.99   before        -12997.36     +0.10 %
-  DVA                      1.23   before             1.31     -6.10 %
-  KVA                 -19020.29   before        -18995.28     +0.13 %
-  EPE                 125425.29   before        124973.61     +0.36 %
-  EEPE                277199.19   before        277923.99     -0.26 %
-  peak PFE            307335.39   before        320453.81     -4.09 %
+  CVA                 -13011.00   before        -12997.36     +0.10 %
+  DVA                      1.23   before             1.31     -6.01 %
+  KVA                 -19020.31   before        -18995.28     +0.13 %
+  EPE                 125425.07   before        124973.61     +0.36 %
+  EEPE                277200.14   before        277923.99     -0.26 %
+  peak PFE            307323.79   before        320453.81     -4.10 %
 bond put as a script, seed 7
   value today         278110.17   before        278110.17     +0.00 %
-  CVA                 -13051.48   before        -13051.80     -0.00 %
-  DVA                      1.13   before             1.27    -10.66 %
-  KVA                 -19100.76   before        -19083.53     +0.09 %
-  EPE                 125712.65   before        125053.35     +0.53 %
-  EEPE                277214.96   before        277955.21     -0.27 %
-  peak PFE            306612.58   before        315744.91     -2.89 %
+  CVA                 -13051.42   before        -13051.80     -0.00 %
+  DVA                      1.14   before             1.27    -10.63 %
+  KVA                 -19100.66   before        -19083.53     +0.09 %
+  EPE                 125712.31   before        125053.35     +0.53 %
+  EEPE                277214.77   before        277955.21     -0.27 %
+  peak PFE            306606.77   before        315744.91     -2.89 %
 bond put as a script, seed 2026
   value today         278110.17   before        278110.17     +0.00 %
-  CVA                 -13227.68   before        -13326.65     -0.74 %
-  DVA                      1.30   before             1.31     -0.29 %
-  KVA                 -19504.39   before        -19622.13     -0.60 %
-  EPE                 126040.35   before        126069.05     -0.02 %
-  EEPE                277174.16   before        281497.07     -1.54 %
-  peak PFE            308360.53   before        313265.67     -1.57 %
+  CVA                 -13227.65   before        -13326.65     -0.74 %
+  DVA                      1.30   before             1.31     -0.40 %
+  KVA                 -19504.37   before        -19622.13     -0.60 %
+  EPE                 126039.91   before        126069.05     -0.02 %
+  EEPE                277174.85   before        281497.07     -1.54 %
+  peak PFE            308363.16   before        313265.67     -1.56 %
 bond put as a script, CSA, seed 42
   value today         278110.17   before        278110.17     +0.00 %
   CVA                   -540.02   before          -540.81     -0.14 %
   DVA                    355.62   before           356.08     -0.13 %
   KVA                   -841.37   before          -844.77     -0.40 %
-  EPE                   2034.73   before          2310.93    -11.95 %
-  EEPE                  2891.33   before          4819.78    -40.01 %
-  peak PFE             14621.52   before         20243.01    -27.77 %
+  EPE                   2034.79   before          2310.93    -11.95 %
+  EEPE                  2891.11   before          4819.78    -40.02 %
+  peak PFE             14623.37   before         20243.01    -27.76 %
 bond put as a script, CSA, seed 7
   value today         278110.17   before        278110.17     +0.00 %
   CVA                   -544.65   before          -552.49     -1.42 %
   DVA                    355.76   before           360.75     -1.38 %
   KVA                   -848.47   before          -855.43     -0.81 %
-  EPE                   2043.17   before          2611.59    -21.77 %
-  EEPE                  2916.30   before          9253.83    -68.49 %
-  peak PFE             15163.96   before         27312.22    -44.48 %
+  EPE                   2043.31   before          2611.59    -21.76 %
+  EEPE                  2916.67   before          9253.83    -68.48 %
+  peak PFE             15167.67   before         27312.22    -44.47 %
 bond put as a script, CSA, seed 2026
   value today         278110.17   before        278110.17     +0.00 %
   CVA                   -547.39   before          -556.65     -1.66 %
   DVA                    357.84   before           364.34     -1.78 %
   KVA                   -851.93   before          -859.32     -0.86 %
-  EPE                   2060.05   before          2508.26    -17.87 %
-  EEPE                  2891.96   before          6417.56    -54.94 %
-  peak PFE             15263.15   before         27880.92    -45.26 %
+  EPE                   2059.97   before          2508.26    -17.87 %
+  EEPE                  2892.00   before          6417.56    -54.94 %
+  peak PFE             15263.06   before         27880.92    -45.26 %
 native swap, seed 42
   value today              0.00   before             0.00
   CVA                 -25097.10   before        -25097.10     +0.00 %
@@ -346,9 +346,103 @@ to the library: until the expiry they are worth the same, and the EEPE reads the
 2026 script 324570.3015402724 EEPE 7492.644845954919 peak PFE before 4.9y 32556.762177878874
 2026 native 324564.31426370516 EEPE 3363.7993238698314 peak PFE before 4.9y 17427.666955339664
 -- now
-42 script 324570.3015402724 EEPE 3374.0862978990726 peak PFE before 4.9y 17058.24557501587
+42 script 324570.3015402724 EEPE 3373.834057136976 peak PFE before 4.9y 17060.357234907657
 42 native 324564.31426370516 EEPE 3357.5514652329443 peak PFE before 4.9y 17058.821228358225
-7 script 324570.3015402724 EEPE 3403.741884937294 peak PFE before 4.9y 17692.30013367886
+7 script 324570.3015402724 EEPE 3404.180034402148 peak PFE before 4.9y 17696.922960397525
 7 native 324564.31426370516 EEPE 3404.4927076736426 peak PFE before 4.9y 17506.71542096141
-2026 script 324570.3015402724 EEPE 3375.212696077279 peak PFE before 4.9y 17807.289694677893
+2026 script 324570.3015402724 EEPE 3375.264409013397 peak PFE before 4.9y 17809.57534287742
 2026 native 324564.31426370516 EEPE 3363.7993238698314 peak PFE before 4.9y 17427.666955339664
+
+Variants that were not kept
+-- the state and its square alone, no calls ('with'); on the site, the swaption's EEPE: 3 870.6, 3 593.7, 4 010.1 for seeds 42, 7, 2026
+10 000 paths, 40 000 pilot paths; gaps to the closed form in %; at the money: K = P(0, 10) / P(0, expiry); + 0: a payment of 0 at year 10
+option on the 10-year bond seed |     EEPE      PFE |  without          |     with          | with, +0         
+put 5y, K = 0.818731          1 |   0.0674   0.3033 |   +17.58   +13.80 |    +4.10    +1.19 |    +3.71    +0.39
+put 5y, K = 0.818731          2 |   0.0667   0.3037 |   +18.36   +19.70 |    +2.00    +1.45 |    +1.60    +0.65
+put 5y, K = 0.818731          3 |   0.0664   0.3079 |   +41.03   +12.29 |    -0.82    +0.43 |    +0.62    +1.24
+put 5y, K = 0.818731          4 |   0.0657   0.3098 |   +10.76   +12.08 |    -0.66    -1.15 |    -0.48    -1.07
+put 5y, K = 0.777794          1 |   0.0395   0.1802 |   +19.62   +11.79 |    -0.95    +0.71 |    -0.83    +0.11
+put 5y, K = 0.777794          2 |   0.0385   0.1759 |   +17.26   +20.78 |    +1.53    +3.27 |    +0.33    +3.02
+put 5y, K = 0.777794          3 |   0.0388   0.1767 |   +59.48   +30.40 |    +8.24    +2.33 |    +4.80    +3.69
+put 5y, K = 0.777794          4 |   0.0381   0.1767 |   +10.64   +24.32 |    +4.21    +1.24 |    +5.75    +1.40
+call 5y, K = 0.818731         1 |   0.1199   1.0173 |    +7.27    -0.43 |    -0.33    -0.26 |    -0.40    +0.40
+call 5y, K = 0.818731         2 |   0.1183   1.0028 |    +9.36    -0.85 |    -0.24    -0.08 |    +0.03    -0.12
+call 5y, K = 0.818731         3 |   0.1192   1.0182 |   +28.83    -0.62 |    +0.73    -0.46 |    +0.38    -0.59
+call 5y, K = 0.818731         4 |   0.1189   1.0227 |   +23.04    +0.34 |    +0.63    +0.86 |    +0.59    +0.17
+call 5y, K = 0.859667         1 |   0.0739   0.8186 |    +8.31    +0.24 |    -0.15    +0.78 |    -0.28    +0.71
+call 5y, K = 0.859667         2 |   0.0729   0.8290 |   +14.78    -0.49 |    +0.87    +0.29 |    +0.94    +0.22
+call 5y, K = 0.859667         3 |   0.0734   0.8010 |   +45.61    +0.88 |    +4.87    +1.85 |    +3.47    -0.49
+call 5y, K = 0.859667         4 |   0.0733   0.8346 |   +35.34    +0.03 |    +1.31    +0.63 |    +1.37    +0.01
+put 1y, K = 0.697676          1 |   0.1351   0.6952 |   +10.28    +2.23 |    -1.44    +1.09 |    -0.76    +0.78
+put 1y, K = 0.697676          2 |   0.1312   0.7194 |    +3.19    -1.46 |    -1.58    -1.17 |    -1.38    -0.17
+put 1y, K = 0.697676          3 |   0.1322   0.7316 |   +12.49    +0.69 |    -0.23    +0.46 |    -0.83    -0.24
+put 1y, K = 0.697676          4 |   0.1304   0.6978 |   +10.22    -0.50 |    -1.26    -0.11 |    -1.17    -0.33
+put 1y, K = 0.662793          1 |   0.0648   0.3230 |   +11.01    +7.49 |    -0.07    -1.29 |    +2.11    +0.50
+put 1y, K = 0.662793          2 |   0.0624   0.3148 |    +3.47    +7.48 |    +1.69    -1.54 |    +1.41    -1.43
+put 1y, K = 0.662793          3 |   0.0628   0.3143 |   +14.14   +10.39 |    +1.49    +3.21 |    +1.65    +0.83
+put 1y, K = 0.662793          4 |   0.0626   0.3187 |    +7.87   +11.96 |    -0.12    -3.60 |    +0.81    -2.21
+call 1y, K = 0.697676         1 |   0.2274   1.3982 |    +0.83    -0.85 |    +0.19    -0.59 |    +0.20    -0.37
+call 1y, K = 0.697676         2 |   0.2250   1.4005 |    -0.37    -0.57 |    +0.07    -0.26 |    +0.05    -0.24
+call 1y, K = 0.697676         3 |   0.2257   1.3737 |    +0.12    +0.08 |    +0.14    -0.05 |    +0.10    +0.15
+call 1y, K = 0.697676         4 |   0.2277   1.4046 |    +5.17    +0.54 |    +0.20    +0.24 |    +0.19    +0.16
+call 1y, K = 0.732560         1 |   0.1165   0.9872 |    +1.86    -1.15 |    +0.96    -0.46 |    +0.94    +0.11
+call 1y, K = 0.732560         2 |   0.1165   1.0575 |    -0.23    -0.67 |    +0.50    -0.07 |    +0.36    -0.49
+call 1y, K = 0.732560         3 |   0.1166   1.0063 |    +0.09    -0.40 |    +0.26    +0.06 |    +0.27    +0.21
+call 1y, K = 0.732560         4 |   0.1178   1.0350 |    +4.39    +0.97 |    +0.15    +0.12 |    +0.18    +0.25
+-- calls at every date, next to earlier flows as well (three processes at a time)
+bermudan              1 |   0.1996   0.9174 |   +10.48    +5.48    2.9 |    +6.20    +3.24    8.0
+bermudan              2 |   0.1969   0.9095 |    +7.15    +9.05    3.2 |    +3.06    +6.52    8.7
+bermudan              3 |   0.1990   0.9015 |   +11.26    +4.97    3.1 |    -0.04    +0.47    7.9
+bermudan              4 |   0.1928   0.9075 |   +14.05    +8.97    3.1 |    +1.40    -2.51    7.8
+
+The 5-year put, K = 0.818731, next to events that do not change what it pays: a flag set some days before, on the bond above or
+below 0.80; observations; payments of 0. Against the closed form, under a CSA. Q: pricing measure; hist: historical; perdt: the same,
+pilot by date. w/o, with: controls. gap: the worst mean gap of the value over the dates, and its date; rms: the worst per path.
+observed every 30d         Q      seed 1 | w/o  EEPE   +8.96% PFE   -0.72% gap -0.0101@4.193 rms 0.1074 | with EEPE   +0.09% PFE   -0.40% gap +0.0009@3.960 rms 0.0303
+observed every 30d         Q      seed 2 | w/o  EEPE  +12.17% PFE   +0.00% gap +0.0239@2.549 rms 0.1084 | with EEPE   +0.13% PFE   +0.07% gap +0.0011@2.877 rms 0.0555
+observed every 30d         hist   seed 1 | w/o  EEPE  +23.94% PFE  +21.14% gap +0.0249@0.018 rms 0.0999 | with EEPE   +0.77% PFE   -0.05% gap +0.0023@3.818 rms 0.0316
+observed every 30d         hist   seed 2 | w/o  EEPE  +16.90% PFE  +20.90% gap +0.0384@0.019 rms 0.1043 | with EEPE   +0.42% PFE   +1.13% gap +0.0017@3.285 rms 0.0315
+observed every 30d         perdt  seed 1 | w/o  EEPE  +81.67% PFE  +38.75% gap +0.0652@0.043 rms 0.1804 | with EEPE   +1.00% PFE   -0.19% gap +0.0034@4.438 rms 0.0432
+observed every 30d         perdt  seed 2 | w/o  EEPE  +50.82% PFE  +35.41% gap +0.0621@0.330 rms 0.1684 | with EEPE   +1.43% PFE   +0.20% gap -0.0018@1.355 rms 0.0429
+flag 365d before           Q      seed 1 | w/o  EEPE   +2.92% PFE   +1.22% gap -0.0156@3.000 rms 0.1110 | with EEPE   -0.08% PFE   +0.93% gap -0.0007@4.997 rms 0.1109
+flag 365d before           Q      seed 2 | w/o  EEPE   +4.97% PFE   +0.09% gap +0.0234@0.043 rms 0.1271 | with EEPE   +0.02% PFE   -0.42% gap -0.0024@4.960 rms 0.1271
+flag 365d before           hist   seed 1 | w/o  EEPE  +31.19% PFE  +12.72% gap +0.0406@0.037 rms 0.1153 | with EEPE   -0.55% PFE   +0.21% gap +0.0022@3.750 rms 0.1153
+flag 365d before           hist   seed 2 | w/o  EEPE  +17.30% PFE  +24.41% gap +0.0249@2.500 rms 0.1247 | with EEPE   +0.08% PFE   +0.41% gap +0.0012@3.710 rms 0.1268
+flag 365d before           perdt  seed 1 | w/o  EEPE +109.45% PFE  +65.89% gap +0.0528@0.058 rms 0.1556 | with EEPE   -0.31% PFE   -0.05% gap -0.0029@2.750 rms 0.1557
+flag 365d before           perdt  seed 2 | w/o  EEPE  +73.04% PFE  +38.42% gap +0.0738@0.019 rms 0.1565 | with EEPE   -0.10% PFE   +0.07% gap +0.0025@4.957 rms 0.1640
+observed every 365d        Q      seed 1 | w/o  EEPE   +3.42% PFE   +1.03% gap +0.0190@3.037 rms 0.0961 | with EEPE   +0.04% PFE   +0.84% gap +0.0007@4.000 rms 0.0288
+observed every 365d        Q      seed 2 | w/o  EEPE   +5.04% PFE   -0.80% gap +0.0183@0.083 rms 0.0975 | with EEPE   +0.06% PFE   -0.02% gap +0.0007@4.000 rms 0.0287
+observed every 365d        hist   seed 1 | w/o  EEPE  +17.24% PFE  +13.29% gap +0.0322@0.037 rms 0.1004 | with EEPE   -0.39% PFE   -0.33% gap +0.0011@3.210 rms 0.0311
+observed every 365d        hist   seed 2 | w/o  EEPE  +10.07% PFE  +15.61% gap +0.0262@3.250 rms 0.0763 | with EEPE   +0.10% PFE   +0.30% gap -0.0016@4.957 rms 0.0343
+observed every 365d        perdt  seed 1 | w/o  EEPE  +63.37% PFE  +57.97% gap +0.0342@0.058 rms 0.1327 | with EEPE   -0.79% PFE   +0.43% gap -0.0027@3.710 rms 0.0366
+observed every 365d        perdt  seed 2 | w/o  EEPE  +66.02% PFE  +37.01% gap +0.0360@0.038 rms 0.1542 | with EEPE   +0.06% PFE   -0.31% gap -0.0017@2.037 rms 0.0363
+pays 0 every 30d           Q      seed 1 | w/o  EEPE   +3.56% PFE   +0.32% gap -0.0101@4.193 rms 0.0867 | with EEPE   +0.06% PFE   +0.17% gap +0.0008@3.960 rms 0.0259
+pays 0 every 30d           Q      seed 2 | w/o  EEPE   +4.60% PFE   +0.40% gap +0.0238@2.549 rms 0.0860 | with EEPE   +0.16% PFE   +0.01% gap +0.0008@2.176 rms 0.0302
+pays 0 every 30d           hist   seed 1 | w/o  EEPE  +18.33% PFE  +21.14% gap +0.0249@0.018 rms 0.0937 | with EEPE   +0.77% PFE   -0.05% gap +0.0022@3.818 rms 0.0316
+pays 0 every 30d           hist   seed 2 | w/o  EEPE  +11.23% PFE   +8.38% gap +0.0384@0.019 rms 0.0984 | with EEPE   +0.37% PFE   +1.01% gap +0.0015@3.329 rms 0.0315
+pays 0 every 30d           perdt  seed 1 | w/o  EEPE  +81.67% PFE  +38.75% gap +0.0652@0.043 rms 0.1804 | with EEPE   +0.97% PFE   -0.51% gap +0.0031@4.438 rms 0.0431
+pays 0 every 30d           perdt  seed 2 | w/o  EEPE  +50.82% PFE  +35.41% gap +0.0615@0.042 rms 0.1684 | with EEPE   +1.51% PFE   +0.06% gap -0.0016@2.672 rms 0.0429
+observed every 122d        Q      seed 1 | w/o  EEPE   +7.70% PFE   +0.79% gap +0.0169@3.010 rms 0.1060 | with EEPE   -0.01% PFE   +0.54% gap +0.0012@3.674 rms 0.0259
+observed every 122d        Q      seed 2 | w/o  EEPE   +9.30% PFE   +0.17% gap +0.0217@3.637 rms 0.1029 | with EEPE   -0.02% PFE   +0.23% gap -0.0007@3.500 rms 0.0264
+observed every 122d        hist   seed 1 | w/o  EEPE   +8.23% PFE  +21.93% gap +0.0265@0.210 rms 0.1163 | with EEPE   -0.28% PFE   +0.39% gap +0.0015@3.750 rms 0.0315
+observed every 122d        hist   seed 2 | w/o  EEPE  +16.56% PFE  +25.76% gap +0.0238@2.000 rms 0.1197 | with EEPE   +0.07% PFE   +0.51% gap +0.0017@2.711 rms 0.0323
+observed every 122d        perdt  seed 1 | w/o  EEPE  +41.52% PFE  +35.97% gap +0.0511@1.671 rms 0.1399 | with EEPE   -0.84% PFE   +0.08% gap -0.0025@2.631 rms 0.0397
+observed every 122d        perdt  seed 2 | w/o  EEPE  +93.92% PFE  +33.48% gap -0.0353@0.018 rms 0.1516 | with EEPE   +0.37% PFE   -0.18% gap -0.0020@3.674 rms 0.0385
+flag 5d before             Q      seed 1 | w/o  EEPE   +0.91% PFE   -0.10% gap -0.0207@3.000 rms 0.0829 | with EEPE   +0.02% PFE   +0.56% gap -0.0013@3.210 rms 0.0293
+flag 5d before             Q      seed 2 | w/o  EEPE   +2.84% PFE   +0.75% gap +0.0169@0.019 rms 0.0899 | with EEPE   +0.02% PFE   +0.86% gap -0.0012@3.710 rms 0.0284
+flag 5d before             hist   seed 1 | w/o  EEPE  +20.52% PFE  +15.75% gap +0.0359@0.018 rms 0.0916 | with EEPE   +0.61% PFE   +0.20% gap +0.0012@3.250 rms 0.0298
+flag 5d before             hist   seed 2 | w/o  EEPE  +17.86% PFE  +22.62% gap +0.0208@2.500 rms 0.0754 | with EEPE   -0.01% PFE   +0.18% gap -0.0016@4.944 rms 0.0333
+flag 5d before             perdt  seed 1 | w/o  EEPE  +36.60% PFE  +34.96% gap +0.0438@1.583 rms 0.1307 | with EEPE   +1.29% PFE   +0.37% gap -0.0015@0.018 rms 0.0353
+flag 5d before             perdt  seed 2 | w/o  EEPE  +69.85% PFE  +18.45% gap +0.0932@0.018 rms 0.1584 | with EEPE   +0.06% PFE   +0.25% gap +0.0024@4.250 rms 0.0365
+observed every 91d         Q      seed 1 | w/o  EEPE   +7.65% PFE   +0.28% gap -0.0239@1.583 rms 0.1122 | with EEPE   +0.07% PFE   +0.40% gap +0.0006@2.493 rms 0.0268
+observed every 91d         Q      seed 2 | w/o  EEPE   +6.99% PFE   +1.04% gap +0.0281@0.083 rms 0.1085 | with EEPE   +0.08% PFE   +0.45% gap -0.0007@2.450 rms 0.0294
+observed every 91d         hist   seed 1 | w/o  EEPE  +13.45% PFE  +19.03% gap -0.0212@0.705 rms 0.0926 | with EEPE   +0.51% PFE   +0.06% gap -0.0024@4.960 rms 0.0318
+observed every 91d         hist   seed 2 | w/o  EEPE  +52.19% PFE  +17.19% gap +0.0683@0.019 rms 0.1055 | with EEPE   +0.23% PFE   +1.08% gap +0.0013@3.700 rms 0.0347
+observed every 91d         perdt  seed 1 | w/o  EEPE  +66.25% PFE  +40.39% gap -0.0493@0.018 rms 0.1329 | with EEPE   +0.02% PFE   -0.48% gap -0.0029@0.955 rms 0.0419
+observed every 91d         perdt  seed 2 | w/o  EEPE  +94.52% PFE  +38.33% gap +0.1192@0.083 rms 0.1701 | with EEPE   +0.10% PFE   +0.45% gap -0.0023@0.496 rms 0.0404
+flag 30d before            Q      seed 1 | w/o  EEPE   +1.24% PFE   +0.82% gap -0.0231@3.000 rms 0.0825 | with EEPE   -0.04% PFE   +0.51% gap -0.0007@3.210 rms 0.0480
+flag 30d before            Q      seed 2 | w/o  EEPE   +3.54% PFE   -0.15% gap +0.0208@0.019 rms 0.0923 | with EEPE   -0.02% PFE   +0.28% gap +0.0013@4.878 rms 0.0457
+flag 30d before            hist   seed 1 | w/o  EEPE  +19.17% PFE  +14.91% gap -0.0311@1.000 rms 0.0934 | with EEPE   -0.22% PFE   +0.18% gap +0.0007@3.750 rms 0.0475
+flag 30d before            hist   seed 2 | w/o  EEPE  +18.01% PFE  +22.38% gap +0.0231@2.500 rms 0.0749 | with EEPE   -0.09% PFE   +0.19% gap +0.0015@3.710 rms 0.0457
+flag 30d before            perdt  seed 1 | w/o  EEPE  +27.76% PFE  +29.31% gap -0.0284@0.043 rms 0.1041 | with EEPE   -0.12% PFE   +0.46% gap +0.0017@0.333 rms 0.0491
+flag 30d before            perdt  seed 2 | w/o  EEPE  +32.75% PFE  +29.25% gap +0.0341@0.018 rms 0.1776 | with EEPE   -0.20% PFE   -0.06% gap -0.0024@2.210 rms 0.0468

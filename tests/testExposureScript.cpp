@@ -571,6 +571,75 @@ namespace quantModeling
         }
     }
 
+    TEST(ExposureScript, ARegimeOnOneSideOfTheStatesKeepsItsValue)
+    {
+        // A flag that records, a month before the option pays, which side of a
+        // level the bond is on, and changes nothing of what is paid (#978):
+        // calls struck on the side a regime never sees took 0.03 off a mean
+        // value of 0.33.
+        const HullWhiteCurveModel m = model();
+        const Real strike = 0.818731;
+        const std::string bond = "df(" + year(10) + ")";
+        const std::string script = (kToday + 365 * 5 - 30).to_iso() + "\n    up = 0\n    if " + bond +
+                                   " > 0.80 then\n        up = 1\n    endIf\n" + year(5) + "\n    pays 100 * max(" +
+                                   std::to_string(strike) + " - " + bond + ", 0)\n";
+        ExposureSimulationSettings s = settings(5000);
+        s.pilot_paths = 40000;
+        s.historical = HistoricalRateDynamics{0.3, 0.025, 0.008};
+        HullWhiteExposureEngine engine(m);
+        engine.add(make_script_future_value(script, ctx(), m));
+        engine.add(std::make_unique<testing_support::BondOption>(m, 5.0, 10.0, strike, -1));
+        const ExposurePaths x = engine.simulate(s);
+        const std::size_t n = x.times.size(), N = x.trade_values[0].size() / n;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            Real gap = 0.0, squares = 0.0;
+            for (std::size_t p = 0; p < N; ++p)
+            {
+                const Real d = x.trade_values[0][p * n + i] - x.trade_values[1][p * n + i];
+                gap += d / static_cast<Real>(N);
+                squares += d * d / static_cast<Real>(N);
+            }
+            EXPECT_LT(std::abs(gap), 0.01) << "t = " << x.times[i];
+            EXPECT_LT(std::sqrt(squares), 0.08) << "t = " << x.times[i];
+        }
+    }
+
+    TEST(ExposureScript, ManyEventsThatPayNothingLeaveTheLastDateItsControls)
+    {
+        // Sixty events a month apart: the bonds to them took every column, and
+        // the EEPE was 14 % too high (#978).
+        const HullWhiteCurveModel m = model();
+        const Real strike = 0.818731;
+        std::string script;
+        std::vector<Time> dates;
+        for (int k = 1; 30 * k < 5 * 365 - 5; ++k)
+        {
+            dates.push_back(30 * k / 365.0);
+            script += (kToday + 30 * k).to_iso() + "\n    seen = df(" + (kToday + 30 * k + 365).to_iso() + ")\n";
+        }
+        script += year(5) + "\n    pays 100 * max(" + std::to_string(strike) + " - df(" + year(10) + "), 0)\n";
+        const auto eepe = [&](bool scripted)
+        {
+            ExposureSimulationSettings s = settings(10000);
+            s.seed = 2;
+            s.pilot_paths = 40000;
+            s.pilot_coverage = PilotCoverage::PerDate;
+            s.grid.margin_period_of_risk = Csa{}.margin_period_of_risk;
+            s.historical = HistoricalRateDynamics{0.3, 0.025, 0.008};
+            HullWhiteExposureEngine engine(m);
+            if (scripted)
+                engine.add(make_script_future_value(script, ctx(), m));
+            else
+                engine.add(std::make_unique<testing_support::BondOption>(m, 5.0, 10.0, strike, -1, dates));
+            CollateralSettings withheld;
+            withheld.cashflows = MarginPeriodCashflows::Withheld;
+            return exposure_statistics(collateralise(engine.simulate(s), Csa{}, {}, withheld)).eepe;
+        };
+        const Real exact = eepe(false);
+        EXPECT_NEAR(eepe(true), exact, 0.04 * exact);
+    }
+
     TEST(ExposureScript, TheBondControlsHoldOnALongScript)
     {
         // Forty quarterly events, more than the controls have columns for.
