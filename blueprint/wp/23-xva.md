@@ -4653,12 +4653,14 @@ deterministic. No regression, no approximation. On one curve and without a sprea
 
 | Swap | Peak of the expected exposure | CVA |
 |---|---|---|
-| Constant notional | 28.2, just before maturity | −1.27 |
-| Reset every quarter | 2.3 | −0.18 |
+| Constant notional | 28.2, just before maturity | −1.264 ± 0.007 |
+| Reset every quarter | 2.3 | −0.125 ± 0.0002 |
 
 On Euribor the par basis is −20.1 bp, and at that basis both figures are the same.
 
-**Tests** (`tests/testCrossCurrencyBasisSwap.cpp`). The flows are rebuilt path by path from the factors, as the term sheet states them; every leg is a martingale once its flows are put back, with two curves in both currencies and large spreads; at a reset date the value on a path is today's formula applied to a new swap on that path's curves and spot (1e-9), which checks every term of the formula; the convexity is measured on the paths of a spot read at 4 years and paid at 9. Each term was removed in turn (the convexity, β − 1, the dependence on either rate, the fixing) and a test fails each time. Euribor swaps and €STR swaps reprice together.
+**The grid between two resets.** The exposure starts again from zero at each reset and grows like the square root of the time since. Beyond two years the grid is quarterly: with quarterly resets it held a zero and a peak, and the CVA came out a fifth too small (−0.102, against −0.127 on a weekly grid). The leg now asks for two dates inside each period, at 1/9 and 4/9 of it (`shape_times()`), which leaves 2 %. No other trade has such dates: their grid is unchanged.
+
+**Tests** (`tests/testCrossCurrencyBasisSwap.cpp`). The flows are rebuilt path by path from the factors, as the term sheet states them; every leg is a martingale once its flows are put back, with two curves in both currencies and large spreads; at a reset date the value on a path is today's formula applied to a new swap on that path's curves and spot (1e-9), which checks how the formula moves with both rates and the spot; the convexity is measured on the paths of a spot read at 4 years and paid at 9, and each of its three terms compared with its limit without mean reversion; the default grid is held to a weekly one. Each term was removed in turn (the convexity, β − 1, the dependence on either rate, the fixing) and a test fails each time. The Euribor swaps the projection curve is built from reprice on the engine, discounted on €STR.
 
 **Limits.**
 
@@ -4666,4 +4668,5 @@ On Euribor the par basis is −20.1 bp, and at that basis both figures are the s
 - a jump at default is refused with a notional reset: the notional in progress would be read on the jumped spot of an earlier date;
 - no sensitivities with a notional reset, nor under two curves (M3, X8-A6);
 - the domestic leg alone can reset, on the dates of its coupons;
+- the choice of index is this swap's alone: a plain euro swap added with `add_foreign()` is on the projection curve, Euribor;
 - left: the API and the page, after #966 and #968.

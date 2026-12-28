@@ -126,6 +126,9 @@ namespace quantModeling
 
         /// Dates the grid has to contain: fixings, payments, exercise.
         virtual std::vector<Time> event_times() const = 0;
+        /// Dates between two events where the exposure bends more than the
+        /// grid's own dates show (exposure_grid()).
+        virtual std::vector<Time> shape_times() const { return {}; }
         /// Last date at which the trade can still pay.
         virtual Time maturity() const = 0;
         /// Value today, in domestic currency, in closed form.

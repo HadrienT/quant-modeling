@@ -630,14 +630,16 @@ namespace quantModeling
         if (trades_.empty())
             throw InvalidInput("two-currency engine: no trade");
         Time horizon = 0.0;
-        std::vector<Time> events;
+        std::vector<Time> events, shape;
         for (const Trade &trade : trades_)
         {
             horizon = std::max(horizon, trade.value->maturity());
             const std::vector<Time> times = trade.value->event_times();
             events.insert(events.end(), times.begin(), times.end());
+            const std::vector<Time> bends = trade.value->shape_times();
+            shape.insert(shape.end(), bends.begin(), bends.end());
         }
-        return exposure_grid(horizon, events, settings);
+        return exposure_grid(horizon, events, settings, shape);
     }
 
     std::vector<Time> CrossCurrencyExposureEngine::simulated_dates(const std::vector<Time> &times) const

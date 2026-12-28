@@ -106,6 +106,21 @@ namespace quantModeling
                     times.push_back(p.end);
                 return times;
             }
+            /**
+             * The exposure starts again from zero at each reset and grows
+             * like the square root of the time since: at 1/9 and 4/9 of the
+             * period that root is 1/3 and 2/3 of its last value, and the
+             * trapezoid over the four dates misses 3 % of its integral,
+             * instead of a quarter with the two ends alone.
+             */
+            std::vector<Time> shape_times() const override
+            {
+                std::vector<Time> times;
+                for (const Period &p : periods_)
+                    for (const Real part : {1.0 / 9.0, 4.0 / 9.0})
+                        times.push_back(p.start + part * (p.end - p.start));
+                return times;
+            }
             Time maturity() const override { return periods_.back().end; }
             /// The notional in progress is the spot of the date it was set.
             bool reads_past() const override { return periods_.size() > 1; }
@@ -278,6 +293,16 @@ namespace quantModeling
                 for (const Part &part : parts_)
                 {
                     const std::vector<Time> more = part.value->event_times();
+                    times.insert(times.end(), more.begin(), more.end());
+                }
+                return times;
+            }
+            std::vector<Time> shape_times() const override
+            {
+                std::vector<Time> times;
+                for (const Part &part : parts_)
+                {
+                    const std::vector<Time> more = part.value->shape_times();
                     times.insert(times.end(), more.begin(), more.end());
                 }
                 return times;

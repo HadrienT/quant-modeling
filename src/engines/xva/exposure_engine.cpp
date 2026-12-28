@@ -402,7 +402,8 @@ namespace quantModeling
     } // namespace
 
     std::vector<Time> exposure_grid(Time horizon, const std::vector<Time> &event_times,
-                                    const ExposureGridSettings &settings)
+                                    const ExposureGridSettings &settings,
+                                    const std::vector<Time> &shape_times)
     {
         if (!(horizon > kTimeEps) || !std::isfinite(horizon))
             throw InvalidInput("exposure grid: the horizon must be finite and > 0");
@@ -434,6 +435,9 @@ namespace quantModeling
             if (t > kTimeEps && t <= horizon + kTimeEps)
                 events.push_back(std::min(t, horizon));
         times.insert(times.end(), events.begin(), events.end());
+        for (const Time t : shape_times)
+            if (t > kTimeEps && t < horizon)
+                times.push_back(t);
         times.push_back(horizon);
 
         std::vector<Time> grid = sorted_unique(std::move(times));

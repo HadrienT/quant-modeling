@@ -141,8 +141,8 @@ namespace quantModeling
     TEST(CrossCurrencyBasisSwap, EveryLegIsAMartingaleOnceItsFlowsArePutBack)
     {
         // Two curves in each currency, large spreads on both legs, strong
-        // correlations and a volatility that changes with time: every term of
-        // the formula of a loan to come counts, the convexity included.
+        // correlations and a volatility that changes with time. The convexity
+        // is too small to be seen here: it has the two tests below.
         const CrossCurrencyHullWhiteModel m =
             model(0.0040, 0.0030, {0.35, 0.50, -0.60}, SpotVolatility({1.0, 3.0}, {0.12, 0.20}));
         CrossCurrencyExposureEngine engine(m);
@@ -165,7 +165,7 @@ namespace quantModeling
     {
         // The convexity alone, against the paths: S(4) paid at 9, a late
         // payment long enough for the correction to stand far above the noise.
-        const CrossCurrencyHullWhiteModel m = model(0.0, 0.0, {0.0, 0.60, 0.0}, SpotVolatility({2.0, 4.0}, {0.10, 0.25}));
+        const CrossCurrencyHullWhiteModel m = model(0.0, 0.0, {0.60, 0.50, -0.20}, SpotVolatility({2.0, 4.0}, {0.10, 0.25}));
         const Time s = 4.0, e = 9.0;
         const Real C = m.late_payment_convexity(0.0, s, e);
         EXPECT_LT(C, -0.01);
@@ -264,6 +264,59 @@ namespace quantModeling
                         << resets << " " << t;
                 }
         }
+    }
+
+    TEST(CrossCurrencyBasisSwap, TheConvexityIsTheCovarianceOfTheForwardWithTheBonds)
+    {
+        // Each correlation has its own term, and the rate's own variance one:
+        // small mean reversions make them polynomials. G(u, T) = T - u, so
+        // G(u, e) - G(u, s) = e - s all along.
+        const Real a = 1e-5, sd = 0.010, sf = 0.008, ss = 0.09, s = 4.0, e = 9.0;
+        const auto convexity = [&](Correlations rho)
+        {
+            return CrossCurrencyHullWhiteModel(HullWhiteCurveModel(a, sd, DiscountCurve(0.04)),
+                                               HullWhiteCurveModel(a, sf, DiscountCurve(0.025)), kSpot, ss, rho)
+                .late_payment_convexity(0.0, s, e);
+        };
+        const Real own = -sd * sd * (e - s) * 0.5 * s * s;
+        EXPECT_NEAR(convexity({0.0, 0.0, 0.0}), own, 1e-6);
+        EXPECT_NEAR(convexity({0.0, 0.5, 0.0}), own - 0.5 * sd * ss * (e - s) * s, 1e-6);
+        EXPECT_NEAR(convexity({0.5, 0.0, 0.0}), own + 0.5 * sd * sf * (e - s) * 0.5 * s * s, 1e-6);
+    }
+
+    TEST(CrossCurrencyBasisSwap, EachSideAndEachIndexIsReadWhereItIsWritten)
+    {
+        // Two curves in dollars too: a dollar leg on the overnight index is
+        // worth its notional, one on the term index more.
+        const CrossCurrencyHullWhiteModel m = model(0.0, 0.0030);
+        for (const bool resets : {false, true})
+        {
+            CrossCurrencyBasisSwap swap = basis_swap(5.0, resets);
+            const Real term = make_cross_currency_basis_swap(swap, m)->value_today();
+            // About 30 bp a year on 110 dollars, paid by the bank.
+            EXPECT_LT(term, -1.0);
+            swap.receive_foreign = false;
+            EXPECT_DOUBLE_EQ(make_cross_currency_basis_swap(swap, m)->value_today(), -term);
+            swap.domestic_index = FloatingIndex::Discount;
+            EXPECT_NEAR(make_cross_currency_basis_swap(swap, m)->value_today(), 0.0, 1e-11);
+        }
+    }
+
+    TEST(CrossCurrencyBasisSwap, TheGridFollowsTheExposureBetweenTwoResets)
+    {
+        // The default grid against a weekly one: with the quarter's ends
+        // alone the CVA was a fifth too small.
+        const CrossCurrencyHullWhiteModel m = model();
+        CrossCurrencyExposureEngine engine(m);
+        engine.add(basis_swap(6.0, true));
+        XvaInputs in;
+        in.counterparty = CreditCurve(0.02);
+        ExposureSimulationSettings s = settings(8000);
+        const Real by_default = xva_report(engine.simulate(s), in).cva.value;
+        s.grid.weekly_until = s.grid.monthly_until = 6.0;
+        const Real weekly = xva_report(engine.simulate(s), in).cva.value;
+        EXPECT_LT(weekly, 0.0);
+        EXPECT_NEAR(by_default / weekly, 1.0, 0.05);
     }
 
     TEST(CrossCurrencyBasisSwap, TheFlowsAreThoseOfTheTermSheet)
