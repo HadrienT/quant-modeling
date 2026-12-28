@@ -922,9 +922,13 @@ namespace quantModeling
         add(XvaRiskFactor::Sigma, 0.0, "Hull-White volatility");
         add_credit_and_funding(add, inputs, f, p);
         int options = 0;
+        std::vector<Time> expiries;
         for (const xva::ProgramTrade &trade : f.program.trades)
+        {
             f.capital_option.push_back(trade.expiry >= 0 && trade.annuity_begin >= 0 ? options++ : -1);
-        f.adjustments = plan_adjustments(inputs, f.times, f.plan, f.capital_option);
+            expiries.push_back(trade.expiry >= 0 ? f.times[static_cast<std::size_t>(trade.expiry)] : 0.0);
+        }
+        f.adjustments = plan_adjustments(inputs, f.times, f.plan, f.capital_option, expiries);
         add_extra_inputs(add, inputs, f.adjustments, p.extra);
 
         // How the fitted values move with the curve and the model: the pilot

@@ -5,7 +5,11 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
 #include "quantModeling/risk/xva_report.hpp"
+#include "quantModeling/utils/rng.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
+
+// Internal: the solve on a group of paths has no other door.
+#include "../src/engines/xva/path_adjustments.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -416,6 +420,99 @@ namespace quantModeling
         }
     }
 
+    // Under initial margin a group's regression is noisier than its share of
+    // the run's, and some errors come out too wide (document, « The errors »):
+    // held from below only.
+    TEST(XvaRisksMarginCapital, UnderInitialMarginTheErrorIsNotTooSmall)
+    {
+        Case c = margin_only();
+        c.capital = ExposureMethod::InternalModel;
+        constexpr std::size_t kSeeds = 12;
+        std::vector<XvaRisks> runs;
+        ThreadPool pool;
+        pool.start(3);
+        for (std::size_t k = 0; k < kSeeds; ++k)
+            runs.push_back(risks(market(c), c, 512, 300 + k, &pool));
+        for (std::size_t j = 0; j < runs[0].factors.size(); ++j)
+            for (const XvaOutput o : {XvaOutput::Cva, XvaOutput::Dva, XvaOutput::Mva, XvaOutput::Kva})
+            {
+                Real mean = 0.0, square = 0.0, reported = 0.0;
+                for (const XvaRisks &run : runs)
+                {
+                    mean += run.risk(o, j).value / kSeeds;
+                    reported += run.risk(o, j).error * run.risk(o, j).error / kSeeds;
+                }
+                for (const XvaRisks &run : runs)
+                    square += (run.risk(o, j).value - mean) * (run.risk(o, j).value - mean) / (kSeeds - 1);
+                EXPECT_GE(std::sqrt(reported), 0.5 * std::sqrt(square))
+                    << runs[0].labels[j] << ", output " << static_cast<int>(o);
+            }
+    }
+
+    // The errors solve again on groups of paths. An output that a group gives
+    // no reason to read the margin has no multipliers there, rather than the
+    // previous group's, which belong to another regression.
+    TEST(XvaRisksMarginCapital, SolvingAgainKeepsNothingOfTheOtherPaths)
+    {
+        using namespace xva_adjoint;
+        XvaRiskInputs in;
+        in.csa = Csa{};
+        in.initial_margin.emplace();
+        const std::vector<Time> times{0.46, 0.50, 0.96, 1.0};
+        CollateralPlan collateral;
+        collateral.lagged = {CollateralPlan::kMissing, 0, CollateralPlan::kMissing, 2};
+        collateral.reporting = {1, 3};
+        constexpr std::size_t kPaths = 256;
+        // The second half of the paths has no exposure beyond any margin.
+        const auto reader = []
+        {
+            return PathReader(
+                [](std::size_t p, PathRows<Real> &row)
+                {
+                    RngFactory rngs(20261228);
+                    Pcg32 rng = rngs.make(p);
+                    NormalBoxMuller gauss;
+                    Real v = 0.0;
+                    for (std::size_t i = 0; i < 4; ++i)
+                    {
+                        v += 1e5 * gauss(rng);
+                        row.value[i] = v;
+                        row.flow[i] = 0.0;
+                        row.weight[i] = 1.0;
+                    }
+                    for (Real &e : row.exposure)
+                        e = p < kPaths ? 1e7 : 0.0;
+                });
+        };
+        const auto setup = []
+        {
+            AdjustmentSetup<Real> s{};
+            s.lgd_c = s.lgd_i = 0.6;
+            s.margin_spread = 0.003;
+            s.survival_c = s.survival_i = {0.99, 0.98};
+            s.weights.cva = s.weights.dva = s.weights.unilateral = {0.01, 0.01};
+            s.weights.alive = {0.98, 0.96};
+            return s;
+        };
+        const auto solve = [&](PathAdjustments &a, std::size_t first)
+        { solve_adjustments(a, {in, first, kPaths, std::size_t{1} << 30, {1.0, 1.0, 1.0, 1.0}}, setup, reader, nullptr); };
+        PathAdjustments again = plan_adjustments(in, times, collateral, {}, {}), afresh = again;
+        solve(again, 0);
+        const std::size_t cva = static_cast<std::size_t>(XvaOutput::Cva), mva = static_cast<std::size_t>(XvaOutput::Mva);
+        ASSERT_FALSE(again.multipliers[cva].mean.empty());
+        solve(again, kPaths);
+        solve(afresh, kPaths);
+        EXPECT_TRUE(afresh.multipliers[cva].mean.empty());
+        EXPECT_FALSE(afresh.multipliers[mva].mean.empty());
+        for (std::size_t o = 0; o < kXvaOutputs; ++o)
+        {
+            EXPECT_EQ(again.multipliers[o].mean, afresh.multipliers[o].mean) << o;
+            EXPECT_EQ(again.multipliers[o].variance, afresh.multipliers[o].variance) << o;
+            EXPECT_EQ(again.multipliers[o].average, afresh.multipliers[o].average) << o;
+            EXPECT_EQ(again.multipliers[o].today, afresh.multipliers[o].today) << o;
+        }
+    }
+
     TEST(XvaRisksMarginCapital, WhatIsNotDifferentiatedIsRefusedByName)
     {
         const auto refused = [](const Case &c, const std::function<void(XvaRiskInputs &)> &change, const char *why)
@@ -450,6 +547,19 @@ namespace quantModeling
                 { in.cost_of_capital = -0.1; }, "cost of capital");
         refused(margin_only(), [](XvaRiskInputs &in)
                 { in.margin_smoothing = -1.0; }, "margin smoothing");
+        // 0 asks for several.
+        for (const int buckets : {0, 4})
+            refused(margin_only(), [buckets](XvaRiskInputs &in)
+                    { in.initial_margin->regression = {2, buckets}; }, "several buckets");
+        for (const Real amount : {-1e5, std::nan("")})
+        {
+            refused(margin_only(), [amount](XvaRiskInputs &in)
+                    { in.initial_margin->im_today = amount; }, "today's initial margin");
+            refused(margin_only(), [amount](XvaRiskInputs &in)
+                    { in.initial_margin->im_today = 1e5; in.initial_margin->im_today_posted = amount; }, "posted initial margin");
+        }
+        refused(margin_only(), [](XvaRiskInputs &in)
+                { in.initial_margin->im_today_posted = 1e5; }, "posted initial margin");
         c = {};
         c.capital = ExposureMethod::InternalModel;
         refused(c, [](XvaRiskInputs &in)
@@ -460,6 +570,9 @@ namespace quantModeling
         // Trade 0 is a swap in the engine.
         refused(c, [](XvaRiskInputs &in)
                 { std::swap(in.capital->trades[0], in.capital->trades[2]); }, "delta of trade 0");
+        for (const Real exercise : {1.5, 2.001})
+            refused(c, [exercise](XvaRiskInputs &in)
+                    { in.capital->trades[2].option->exercise = exercise; }, "exercise date of trade 2");
     }
 
     namespace

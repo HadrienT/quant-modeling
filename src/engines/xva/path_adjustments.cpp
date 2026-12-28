@@ -4,6 +4,7 @@
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/initial_margin_fit.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
+#include "quantModeling/utils/bucketed_regression.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -169,6 +170,24 @@ namespace quantModeling::xva_adjoint
             { throw InvalidInput(std::string("xVA risks: ") + why); };
             if (in.initial_margin && !in.csa)
                 refuse("initial margin needs a margin agreement (CSA)");
+            if (in.initial_margin)
+            {
+                const DimSettings &margin = *in.initial_margin;
+                // The edges of several buckets are order statistics of the
+                // paths' values: they move with the inputs, and each one is a
+                // jump of the margin that the adjoint does not see.
+                if (resolved(margin.regression).buckets != 1)
+                    refuse("the initial margin of a regression in several buckets is not differentiated; use one "
+                           "bucket");
+                const auto amount = [](Real x)
+                { return std::isfinite(x) && x >= 0.0; };
+                if (margin.im_today && !amount(*margin.im_today))
+                    refuse("today's initial margin must be finite and >= 0");
+                if (margin.im_today_posted &&
+                    !(amount(*margin.im_today_posted) && margin.im_today && *margin.im_today > 0.0))
+                    refuse("today's posted initial margin must be finite and >= 0, and needs a positive margin "
+                           "received today");
+            }
             if (!std::isfinite(in.initial_margin_spread))
                 refuse("the initial margin spread must be finite");
             if (!(in.margin_smoothing >= 0.0) || !std::isfinite(in.margin_smoothing))
@@ -192,7 +211,8 @@ namespace quantModeling::xva_adjoint
     } // namespace
 
     PathAdjustments plan_adjustments(const XvaRiskInputs &in, const std::vector<Time> &times,
-                                     const CollateralPlan &collateral, const std::vector<int> &on_path)
+                                     const CollateralPlan &collateral, const std::vector<int> &on_path,
+                                     const std::vector<Time> &expiries)
     {
         check(in);
         PathAdjustments a;
@@ -247,6 +267,10 @@ namespace quantModeling::xva_adjoint
                 throw InvalidInput("xVA risks: the SA-CCR delta of trade " + std::to_string(k) +
                                    " is not differentiated: of the options, only a European swaption of the "
                                    "one-currency engine is; use the internal model");
+            // Its underlying is read up to the engine's own expiry.
+            if (on_path[k] >= 0 && !(std::abs(in.capital->trades[k].option->exercise - expiries[k]) <= 1e-10))
+                throw InvalidInput("xVA risks: the SA-CCR exercise date of trade " + std::to_string(k) +
+                                   " is not the expiry of the option simulated");
             a.options += on_path[k] >= 0 ? 1 : 0;
         }
         std::vector<Time> reported;
@@ -602,6 +626,8 @@ namespace quantModeling::xva_adjoint
         for (std::size_t o = 0; o < kXvaOutputs; ++o)
         {
             PathAdjustments::Multipliers &y = a.multipliers[o];
+            // Nothing stays of an earlier solve, on other paths.
+            y = {};
             // Σ_p f_p / N does not move with what Σ_p g_p / N does: the
             // factor N is in both but for the averages.
             const auto unused = [](const std::vector<Real> &x)

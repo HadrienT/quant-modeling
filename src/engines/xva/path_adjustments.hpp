@@ -715,9 +715,11 @@ namespace quantModeling::xva_adjoint
 
     /// Checks what the run asks for beyond the variation margin, and what of
     /// it depends on the grid. `on_path`: per trade, the index of an option
-    /// among those whose SA-CCR weight the paths give, or -1.
+    /// among those whose SA-CCR weight the paths give, or -1; `expiries`: its
+    /// expiry on the grid, read where `on_path` gives one.
     PathAdjustments plan_adjustments(const XvaRiskInputs &inputs, const std::vector<Time> &times,
-                                     const CollateralPlan &collateral, const std::vector<int> &on_path);
+                                     const CollateralPlan &collateral, const std::vector<int> &on_path,
+                                     const std::vector<Time> &expiries);
 
     /// Registers the inputs only these adjustments have, after all the others.
     template <class Add>

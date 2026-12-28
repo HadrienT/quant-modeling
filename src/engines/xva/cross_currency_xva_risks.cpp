@@ -1550,7 +1550,7 @@ namespace quantModeling
             }
         owner = {0, 0};
         add_credit_and_funding(add, inputs, f, p);
-        f.adjustments = plan_adjustments(inputs, f.times, f.plan, std::vector<int>(trades_.size(), -1));
+        f.adjustments = plan_adjustments(inputs, f.times, f.plan, std::vector<int>(trades_.size(), -1), {});
         add_extra_inputs(add, inputs, f.adjustments, p.extra);
 
         // How the fitted premiums move with the inputs of the paths: the pilot
