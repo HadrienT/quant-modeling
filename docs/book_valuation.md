@@ -155,7 +155,8 @@ WP 33 §4.6) and no barrier.
 
 `qm.explain_book({"open": request, "close": request, "vol_factors": ...})` takes two such requests on the
 same positions and explains the change of value by greek and by risk factor
-([WP 40](../blueprint/wp/40-exotic-desk.md)).
+([WP 40](../blueprint/wp/40-exotic-desk.md)). The vol factors of an underlying are the same kind at both dates:
+`qm.smile_node_curve` (seven vols a maturity) or `qm.smile_factor_curve` (level, skew and curvature).
 
 ## Replay
 

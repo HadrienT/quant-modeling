@@ -175,6 +175,7 @@ target_sources(quantModeling
         src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
         src/market/smile_factors.cpp
+        src/market/smile_nodes.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
@@ -674,6 +675,7 @@ if(QM_BUILD_TESTS)
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
     tests/testPnlExplain.cpp
+    tests/testSmileNodes.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp

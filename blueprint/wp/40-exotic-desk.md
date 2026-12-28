@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12). Next: section 6 (#929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. Next: the ladder (section 6, #929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -37,6 +37,15 @@ dividend yield, and its vol surface reduced to three numbers per pillar maturity
 \text{curvature}\,x^2$, with $x = \ln(K/F)/\sqrt{T}$, fitted by least squares on
 the quotes of each expiry and read at constant maturities (1, 3, 6, 12 and
 24 months in the study).
+
+Since section 12, the vol surface may be reduced to seven vols a maturity instead (`market/smile_nodes.hpp`,
+`qm.smile_node_curve`), at the fixed $x$ of section 11, joined by a natural cubic spline and read in between in total
+variance. Both dates take the same kind; the three factors stay, for the results already published. On nodes the
+terms keep their names: level is the move of the vol at the forward, skew that of the slope there times $x$, and
+curvature all the rest of the smile. The library fits every quote it is given: a book whose contracts are among
+them leaves their quotes out itself if it wants section 11's safeguard. Checked: the
+library gives the vols and the vol terms of `pnl_smile_nodes_real.py`, and a parabola has the same terms on many nodes as on
+its own three factors.
 
 **Terms**, with $dS$ the move of the spot plus the cash dividends that went ex,
 and $d\sigma$ the move of the vol at the position's strike as the factors see it:
@@ -175,7 +184,8 @@ to three numbers per pillar. More greeks would not help; better marks would.
 2. ~~Tell what the unexplained is made of, quote errors or moves of the surface.~~ Done on 2026-12-28: both,
    section 10.
 3. ~~Follow the shape of the smile with a few more factors.~~ Done on 2026-12-28: a large gain, the rule missed by one
-   year, section 12. The maintainer decides whether the ladder starts on them.
+   year, section 12. The maintainer chose the same day to start the ladder on them, the unexplained always
+   shown (about 43 % of the actual P&L's sd on the vega-hedged book); they are in the library (section 2).
 4. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.

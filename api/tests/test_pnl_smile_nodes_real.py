@@ -89,6 +89,69 @@ def test_the_vol_terms_are_the_library_s():
         assert got == pytest.approx(want, rel=5e-3, abs=0.02)
 
 
+def test_the_library_s_nodes_are_the_study_s():
+    """Its fits, its vols between the pillars and its explain, a contract's own quote
+    in the fit: `without` is the study's alone."""
+    sessions, days = world("shape", 2)
+    a, b = (days[d] for d in sessions)
+    shared = [
+        e for e in sorted(a.expiries) if e in b.expiries and real.days_to(b, e) >= 7
+    ]
+    shape = sm.SHAPES["7 nodes"]
+
+    def surface(d, pillars):
+        slices = [
+            {
+                "expiry": x.ttm,
+                "forward": x.forward,
+                "strikes": x.strikes,
+                "vols": x.vols,
+            }
+            for x in (d.expiries[e] for e in shared)
+        ]
+        return qm.smile_node_curve(slices, pillars)
+
+    def vol(d, line):
+        x, values = d.expiries[line.expiry], surface(d, [])["vols"]
+        ts, vols = [d.expiries[e].ttm for e in shared], np.ones(7, dtype=bool)
+        pillars = sm.in_time(ts, np.array(values), vols, sm.PILLARS)
+        y = math.log(line.strike / x.forward) / math.sqrt(x.ttm)
+        return (shape.rows(y) @ sm.in_time(sm.PILLARS, pillars, vols, x.ttm)[0])[0]
+
+    for d in (a, b):
+        got = surface(d, [])
+        assert got["nodes"] == list(shape.nodes) and got["range"] == list(sm.RANGE)
+        for e, values in zip(shared, got["vols"]):
+            want = sm.fit(d.expiries[e], shape).values
+            assert values == pytest.approx(want, abs=1e-9)
+    e = [x for x in shared if real.days_to(a, x) > 60][1]
+    strikes = a.expiries[e].strikes[::9].tolist()
+    lines = [real.Line(str(k), e, k, True, 3.0) for k in strikes]
+    at_open, at_close = (real.side(d, lines, e) for d in (a, b))
+    keys = at_open["underlyings"]
+
+    def explained(c0, c1):
+        factors = {n: {"open": c0, "close": c1} for n in keys}
+        request = {"open": at_open, "close": at_close, "vol_factors": factors}
+        return qm.explain_book(request)["positions"]
+
+    nodes = explained(*(surface(d, list(sm.PILLARS)) for d in (a, b)))
+    base = explained(*real.both_factors(a, b))
+    for x in lines:
+        one, other = nodes[x.key], base[x.key]
+        move = one["factor_vol_move"]
+        assert move == pytest.approx(vol(b, x) - vol(a, x), abs=1e-9)
+        moves = np.array([move, other["factor_vol_move"]])
+        ours = sm.vol_terms(a, x, b.spot - a.spot, moves)
+        got = one["explained"] - other["explained"]
+        assert got == pytest.approx(ours[0] - ours[1], rel=5e-3, abs=0.05)
+    slices = [{"expiry": 1.0, "forward": 1.0, "strikes": [1.0], "vols": [0.2]}]
+    with pytest.raises(qm.InvalidInput, match="five quotes"):
+        qm.smile_node_curve(slices)
+    with pytest.raises(ValueError, match="lowest, highest"):
+        qm.smile_node_curve([], range=[1.0])
+
+
 def test_the_spline_is_a_natural_cubic():
     for shape in sm.SHAPES.values():
         if shape.nodes is None:
