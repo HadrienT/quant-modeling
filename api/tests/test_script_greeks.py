@@ -99,9 +99,8 @@ def test_a_last_step_digital_has_a_delta_and_no_flag():
     assert "greeks_hard_threshold" not in _codes(priced)
 
 
-def test_rough_bergomi_flags_the_last_step_digital():
-    # Rough Bergomi has no closed form over a step: it writes the threshold
-    # itself, and the adjoint's delta reads zero again.
+def test_rough_bergomi_does_not_flag_the_last_step_digital():
+    # Its Euler step has Black's expectation, as local vol's (#949).
     from datetime import date
 
     from api.app.pricing_service import _hard_threshold_greeks
@@ -111,7 +110,5 @@ def test_rough_bergomi_flags_the_last_step_digital():
         script=LAST_STEP, spot=100.0, vol=0.2, rate=0.03, greeks_method="aad"
     )
     day = date(2026, 10, 2)
-    assert _hard_threshold_greeks(req, day, "rough_bergomi", LAST_STEP, {})[0][
-        "code"
-    ] == ("greeks_hard_threshold")
-    assert not _hard_threshold_greeks(req, day, "local_vol", LAST_STEP, {})
+    for model in ("rough_bergomi", "local_vol"):
+        assert not _hard_threshold_greeks(req, day, model, LAST_STEP, {})

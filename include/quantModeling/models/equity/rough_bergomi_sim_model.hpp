@@ -6,12 +6,15 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/mc/far_field_sums.hpp"
 #include "quantModeling/engines/mc/rough_bergomi_surface.hpp"
+#include "quantModeling/engines/mc/rough_kernel_factors.hpp"
+#include "quantModeling/models/device_model.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
 #include "quantModeling/models/equity/rough_bergomi.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -68,6 +71,13 @@ namespace quantModeling
      * scope (one European vanilla, one maturity) carried over unchanged,
      * not a new limitation this port introduces -- init() throws rather
      * than silently mis-simulate a multi-date product.
+     *
+     * **Two readings of the past** (set_kernel_terms). The above is the
+     * default, the direct sum. With exponential factors (issue #949,
+     * engines/mc/rough_kernel_factors.hpp) the kernel beyond the latest step
+     * is a sum of exponentials, each carried by one state: O(n) a path, no
+     * history, and the form the GPU's kernels run. The scripts use six
+     * (scripting/script_model_factory.hpp); the direct sum is the oracle.
      *
      * V_t is a Wick exponential (xi0 * exp(...)) and therefore always
      * strictly positive for xi0 > 0: unlike Heston/Bates/SLV's CIR-type
@@ -133,10 +143,25 @@ namespace quantModeling
 
         /// See models/equity/bs_sim_model.hpp for why this exists.
         RoughBergomiSimModel(const RoughBergomiSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), xi0_(other.xi0_), eta_(other.eta_), rho_(other.rho_), H_(other.H_), n_steps_(other.n_steps_), xi_curve_(other.xi_curve_), steps_per_year_(other.steps_per_year_), event_step_(other.event_step_), xi_at_(other.xi_at_), timeline_(other.timeline_), defline_(other.defline_), dt_(other.dt_), alpha_(other.alpha_), l11_(other.l11_), l21_(other.l21_), l22_(other.l22_), dt_pow_alpha_(other.dt_pow_alpha_), sqrt_2alpha_plus_1_(other.sqrt_2alpha_plus_1_), b_pow_alpha_(other.b_pow_alpha_), compensator_(other.compensator_), sqrt_dt_(other.sqrt_dt_), half_dt_(other.half_dt_), sim_dim_(other.sim_dim_), carry_(other.carry_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), xi0_(other.xi0_), eta_(other.eta_), rho_(other.rho_), H_(other.H_), n_steps_(other.n_steps_), xi_curve_(other.xi_curve_), steps_per_year_(other.steps_per_year_), event_step_(other.event_step_), xi_at_(other.xi_at_), timeline_(other.timeline_), defline_(other.defline_), dt_(other.dt_), alpha_(other.alpha_), l11_(other.l11_), l21_(other.l21_), l22_(other.l22_), dt_pow_alpha_(other.dt_pow_alpha_), sqrt_2alpha_plus_1_(other.sqrt_2alpha_plus_1_), b_pow_alpha_(other.b_pow_alpha_), compensator_(other.compensator_), sqrt_dt_(other.sqrt_dt_), half_dt_(other.half_dt_), sim_dim_(other.sim_dim_), carry_(other.carry_), kernel_terms_(other.kernel_terms_), scheme_(other.scheme_), has_last_step_(other.has_last_step_)
         {
             set_param_pointers();
         }
+
+        /**
+         * @brief How the variance reads W1's past: 0, the hybrid scheme's
+         *        direct sum, O(n^2) a path; otherwise that many exponentials
+         *        of the kernel, O(n) a path (issue #949,
+         *        engines/mc/rough_kernel_factors.hpp). The same normals drive
+         *        both. Before init().
+         */
+        void set_kernel_terms(int terms)
+        {
+            if (terms < 0 || terms > kMaxKernelTerms)
+                throw InvalidInput("RoughBergomiSimModel: between 0 and 16 kernel terms");
+            kernel_terms_ = terms;
+        }
+        static constexpr int kMaxKernelTerms = 16;
 
         std::size_t n_underlyings() const override { return 1; }
 
@@ -152,7 +177,7 @@ namespace quantModeling
         void init(const TimeLine &product_timeline,
                   const std::vector<SampleDef> &defline) override
         {
-            refuse_bridge_survivals(defline, "RoughBergomiSimModel"); // lastStep*: write_sample
+            refuse_bridge_survivals(defline, "RoughBergomiSimModel");
             refuse_knock_outs(defline, "RoughBergomiSimModel");
             timeline_ = canonical_timeline(product_timeline);
             if (timeline_.empty())
@@ -207,6 +232,13 @@ namespace quantModeling
             compensator_.assign(n_steps_ + 1, 0.0);
             for (std::size_t i = 1; i <= n_steps_; ++i)
                 compensator_[i] = std::pow(static_cast<Real>(i) * dt_, 2.0 * alpha_ + 1.0);
+            has_last_step_ = mc::asks_last_step(defline_);
+            scheme_ = mc::RoughFactorScheme{};
+            if (kernel_terms_ > 0)
+            {
+                scheme_ = mc::rough_factor_scheme(H_, dt_, n_steps_, kernel_terms_);
+                compensator_ = scheme_.variance; // the scheme's own: E[V] = xi0
+            }
             sqrt_dt_ = std::sqrt(dt_);
             half_dt_ = 0.5 * dt_;
             if (carry_)
@@ -239,6 +271,7 @@ namespace quantModeling
             const T half_eta2 = 0.5 * eta_ * eta_;
             const T drift = (r_ - q_) * dt_;
             std::size_t next_event = 0;
+            T last_forward(0.0), last_variance(0.0);
 
             for (std::size_t i = 1; i <= n_steps_; ++i)
             {
@@ -250,6 +283,12 @@ namespace quantModeling
                 // the double-only engine; the hard, non-Markovian part is
                 // entirely in simulating V, not in this step).
                 const T dz_i = rho_ * dw1_i + rho_bar * (sqrt_dt_ * z2);
+                const bool event = next_event < event_step_.size() && event_step_[next_event] == i;
+                if (has_last_step_ && event) // given V: lognormal, forward S e^{(r - q) dt}, log-variance V dt
+                {
+                    last_forward = S * exp(carry_ ? T(drift + carry_->step_log_carry(i - 1, dt_)) : drift);
+                    last_variance = v_prev * dt_;
+                }
                 // v * (dt / 2): the same bits as 0.5 * v * dt (a halving is
                 // exact), one tape node instead of two.
                 if (carry_) // the curve's carry over the step, ln F(t_i) / F(t_i-1)
@@ -257,10 +296,10 @@ namespace quantModeling
                 else
                     S = S * exp(sqrt(v_prev) * dz_i - v_prev * half_dt_ + drift);
 
-                v_prev = variance_at(i, gaussians, driver, half_eta2);
+                v_prev = variance_at(i, driver, half_eta2);
 
                 while (next_event < event_step_.size() && event_step_[next_event] == i)
-                    write_sample(path, next_event++, S, v_prev);
+                    write_sample(path, next_event++, S, v_prev, last_forward, last_variance);
             }
         }
 
@@ -299,7 +338,7 @@ namespace quantModeling
                 vols = vols + vol;
                 // The variance beyond the last step is not read.
                 if (i < n_steps_)
-                    v = variance_at(i, gaussians, driver, half_eta2);
+                    v = variance_at(i, driver, half_eta2);
                 for (; next_event < event_step_.size() && event_step_[next_event] == i; ++next_event)
                 {
                     log_spot[next_event] = a;
@@ -319,14 +358,57 @@ namespace quantModeling
             return labels_;
         }
 
+        /// Rough Bergomi by its factors on the dated form's grid (issue #949).
+        bool describe_device(DeviceModel &d) const override
+        {
+            if constexpr (!std::is_same_v<T, Real>)
+                return false;
+            else
+            {
+                if (kernel_terms_ != DeviceModel::Roughness::kFactors || xi_curve_.xi.empty())
+                    return false; // the hybrid scheme reads the whole past
+                d = DeviceModel{};
+                d.kind = DeviceModel::Kind::RoughBergomi;
+                d.r = r_;
+                d.q = q_;
+                d.s0 = {s0_};
+                d.roughness = {xi0_, eta_, rho_, dt_, xi_at_, scheme_};
+                d.factors = d.stride = 3;
+                if (carry_)
+                    d.curve = carry_->tables().curve();
+                std::size_t e = 0;
+                for (std::size_t i = 1; i <= n_steps_; ++i)
+                {
+                    // The step, with the first event read at its end; another
+                    // one read there gets an entry of its own, without a draw.
+                    const bool event = e < event_step_.size() && event_step_[e] == i;
+                    d.t.push_back(event ? timeline_[e] : static_cast<Real>(i) * dt_);
+                    d.draws.push_back(1);
+                    d.event.push_back(event ? static_cast<int>(e++) : -1);
+                    if (carry_)
+                        d.step_carry.push_back(carry_->tables().step_rate(i - 1));
+                    for (; e < event_step_.size() && event_step_[e] == i; ++e)
+                    {
+                        d.t.push_back(timeline_[e]);
+                        d.draws.push_back(0);
+                        d.event.push_back(static_cast<int>(e));
+                        if (carry_)
+                            d.step_carry.push_back(0.0);
+                    }
+                }
+                return true;
+            }
+        }
+
         Real H() const { return H_; }
 
       private:
         /// What the variance reads of a path's gaussians, step by step from 1.
         struct VolterraDriver
         {
-            std::vector<Real> dW1; ///< W1's increments
-            std::vector<Real> far; ///< the far-field sums
+            std::vector<Real> dW1;      ///< W1's increments
+            std::vector<Real> far;      ///< the far-field sums (hybrid scheme)
+            std::vector<Real> volterra; ///< sqrt(2H) times the Volterra integral
         };
 
         /// The W1 increments are known before the path is stepped (each is
@@ -339,35 +421,62 @@ namespace quantModeling
         {
             thread_local VolterraDriver driver;
             driver.dW1.assign(n_steps_ + 1, 0.0);
-            driver.far.assign(n_steps_ + 1, 0.0);
+            driver.volterra.assign(n_steps_ + 1, 0.0);
             for (std::size_t i = 1; i <= n_steps_; ++i)
                 driver.dW1[i] = l11_ * gaussians[3 * (i - 1)];
+            if (kernel_terms_ > 0)
+            {
+                factor_volterra(gaussians, driver.volterra);
+                return driver;
+            }
+            driver.far.assign(n_steps_ + 1, 0.0);
             mc::far_field_sums(b_pow_alpha_.data(), driver.dW1.data(), n_steps_, driver.far.data());
+            for (std::size_t i = 1; i <= n_steps_; ++i)
+            {
+                const Real y_i = l21_ * gaussians[3 * (i - 1)] + l22_ * gaussians[3 * (i - 1) + 1];
+                driver.volterra[i] = sqrt_2alpha_plus_1_ * (y_i + dt_pow_alpha_ * driver.far[i]);
+            }
             return driver;
+        }
+
+        /// The same values by the factors (mc::RoughFactorScheme's step).
+        void factor_volterra(std::span<const double> gaussians, std::vector<Real> &volterra) const
+        {
+            std::array<Real, kMaxKernelTerms> y{};
+            const std::size_t terms = scheme_.terms();
+            for (std::size_t i = 1; i <= n_steps_; ++i)
+            {
+                const double z0 = gaussians[3 * (i - 1)], z1 = gaussians[3 * (i - 1) + 1];
+                Real value = scheme_.near0 * z0 + scheme_.near1 * z1;
+                for (std::size_t m = 0; m < terms; ++m)
+                {
+                    const Real p = scheme_.decay[m] * y[m];
+                    value += p;
+                    y[m] = p + (scheme_.gain0[m] * z0 + scheme_.gain1[m] * z1);
+                }
+                volterra[i] = value;
+            }
         }
 
         /// V_0: ξ0 flat, or the curve's first value.
         T initial_variance() const { return xi_curve_.xi.empty() ? xi0_ : T(xi_at_[0]); }
 
         /// V(t_i), i >= 1; `half_eta2` is eta^2 / 2, one node a path.
-        T variance_at(std::size_t i, std::span<const double> gaussians, const VolterraDriver &driver,
-                      const T &half_eta2) const
+        T variance_at(std::size_t i, const VolterraDriver &driver, const T &half_eta2) const
         {
             using std::exp;
-            const Real y_i = l21_ * gaussians[3 * (i - 1)] + l22_ * gaussians[3 * (i - 1) + 1];
-            const Real w_tilde_i = sqrt_2alpha_plus_1_ * (y_i + dt_pow_alpha_ * driver.far[i]);
-
             // The one place eta enters: rescaling an already-computed
             // real Volterra value into the next step's variance level.
             // The curve's ξ0(t_i) is market data, a double: multiplying
             // by it records no constant node on the tape.
-            const T wick = exp(eta_ * w_tilde_i - half_eta2 * compensator_[i]);
+            const T wick = exp(eta_ * driver.volterra[i] - half_eta2 * compensator_[i]);
             return xi_curve_.xi.empty() ? T(xi0_ * wick) : T(xi_at_[i] * wick);
         }
 
         /// Event e reads the path at its grid date; rates and forwards at the
         /// event's own date.
-        void write_sample(Scenario<T> &path, std::size_t e, const T &S, const T &v) const
+        void write_sample(Scenario<T> &path, std::size_t e, const T &S, const T &v, const T &last_forward,
+                          const T &last_variance) const
         {
             using std::exp;
             using std::sqrt;
@@ -375,13 +484,10 @@ namespace quantModeling
             Sample<T> &smp = path[e];
             smp.spots.assign(1, S);
             const SampleDef &def = defline_[e];
-            // lastStep*() (WP 27 §8 rung 1): this model has no closed form
-            // over its last step, so the slot is the payoff of the simulated
-            // spot -- an unbiased estimate of that expectation, the hard
-            // payoff the primitive replaces (issue #363: the library's
-            // digital reads lastStepDigital under every model).
-            if (!def.monitors.empty())
-                mc::fill_last_step(def, smp, S, T(0.0));
+            // lastStep*() (WP 27 §8 rung 1): the log-spot's step is Euler from
+            // V at its start, so the spot is lognormal given the path before it.
+            if (has_last_step_)
+                mc::fill_last_step(def, smp, last_forward, last_variance);
             if (def.inst_vol)
                 smp.inst_vol = sqrt(v);
             if (carry_)
@@ -425,6 +531,9 @@ namespace quantModeling
         Real sqrt_dt_ = 0.0, half_dt_ = 0.0;
         std::size_t sim_dim_ = 0;
         std::optional<ModelCurve<T>> carry_; ///< WP 32: r_, q_ are then shifts over it
+        int kernel_terms_ = 0;               ///< 0: the hybrid scheme
+        mc::RoughFactorScheme scheme_;
+        bool has_last_step_ = false;
 
         std::vector<T *> params_;
         std::vector<std::string> labels_;

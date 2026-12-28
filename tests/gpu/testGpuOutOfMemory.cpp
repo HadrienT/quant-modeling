@@ -159,6 +159,49 @@ namespace quantModeling
         EXPECT_EQ(fell_back.npv(), cpu.npv());
     }
 
+    // The two runs of a bias estimate go side by side on two cards. When the
+    // cards fail they start over on the CPU one after the other: together
+    // they would share the product's per-path buffers.
+    TEST_F(GpuOutOfMemoryTest, ABiasEstimateUnderAutoIsTheCpusOwn)
+    {
+        scripting::ScriptModelSpec spec;
+        spec.model = "local_vol";
+        spec.spot = 100.0;
+        spec.rate = 0.05;
+        spec.dividend = 0.02;
+        spec.K_grid = {50.0, 80.0, 100.0, 120.0, 200.0};
+        spec.T_grid = {0.0, 0.5, 2.0};
+        spec.sigma_loc_flat = {0.80, 0.70, 0.60, 0.45, 0.40, 0.35, 0.25, 0.24,
+                               0.22, 0.16, 0.15, 0.14, 0.10, 0.10, 0.10};
+        spec.max_dt = 1.0 / 12.0;
+        const ScriptedProduct<Real> product(kCall, kCtx);
+        PricingSettings s;
+        s.mc_paths = 8192;
+        s.mc_seed = 41;
+        s.mc_rng = RngKind::Philox;
+        s.mc_bias_estimate = true;
+        s.mc_device = ComputeDevice::Auto;
+        SimulationMCResult fell_back;
+        {
+            const OutOfMemory full;
+            auto model = scripting::make_script_model<Real>(spec);
+            fell_back = simulate_script(product, *model, s);
+            s.mc_device = ComputeDevice::Gpu;
+            auto refused = scripting::make_script_model<Real>(spec);
+            EXPECT_THROW(simulate_script(product, *refused, s), gpu::GpuUnavailable);
+        }
+        s.mc_device = ComputeDevice::Cpu;
+        auto model = scripting::make_script_model<Real>(spec);
+        const SimulationMCResult cpu = simulate_script(product, *model, s);
+        EXPECT_EQ(fell_back.device, "cpu");
+        EXPECT_TRUE(says(fell_back.diagnostics, "on the CPU: the GPU failed")) << fell_back.diagnostics;
+        EXPECT_FALSE(says(fell_back.diagnostics, "side by side")) << fell_back.diagnostics;
+        EXPECT_EQ(fell_back.npv(), cpu.npv());
+        ASSERT_TRUE(fell_back.discretisation_bias.has_value());
+        ASSERT_TRUE(cpu.discretisation_bias.has_value());
+        EXPECT_EQ(*fell_back.discretisation_bias, *cpu.discretisation_bias);
+    }
+
     TEST_F(GpuOutOfMemoryTest, AdjointRisksDeclineTheCardAndSayWhy)
     {
         const ScriptedProduct<Real> product(kCall, kCtx);

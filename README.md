@@ -92,9 +92,9 @@ read to the audit trail.
 - **Models and methods**: Black-Scholes, Heston, Bates, SABR, Dupire local
   vol, stochastic-local vol, rough Bergomi, Merton and Kou jumps, Hull-White
   / Vasicek / CIR, Garman-Kohlhagen — priced by closed forms, trees, PDE and
-  Monte Carlo (Heston QE, a rough Bergomi hybrid scheme, Longstaff-Schwartz,
-  multilevel quasi-Monte Carlo) with antithetic and control variates, Sobol
-  sequences and a Brownian bridge.
+  Monte Carlo (Heston QE, rough Bergomi by exponential factors,
+  Longstaff-Schwartz, multilevel quasi-Monte Carlo) with antithetic and
+  control variates, Sobol sequences and a Brownian bridge.
 - **A PDE stack**: Crank-Nicolson under local vol for early exercise,
   digitals and barriers (single and double, continuous and discrete), with
   proportional dividends as jumps on the market's ex-dates — the Pricing page's

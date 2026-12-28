@@ -257,6 +257,8 @@ namespace quantModeling::mc
                         heston_variance_step(in.heston, var, v_plus, sqrt_v_plus, sqdt, dt, z0, z1);
                         break;
                     }
+                    case DeviceModel::Kind::RoughBergomi: // the kernels compiled from the IR alone (script.cu)
+                        break;
                 }
                 ++d;
             }
