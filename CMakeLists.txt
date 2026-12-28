@@ -444,9 +444,9 @@ if(QM_BUILD_CLI)
   # Issue #374, the other leads (blueprint/wp/41-beyond-multilevel.md), studies:
   # Richardson weights on the levels; nested multilevel for a CVA; FP32 paths
   # corrected in FP64; interpolants along an exposure profile; Markovian rough
-  # Bergomi; a smoother SLV leverage.
+  # Bergomi; a smoother SLV leverage. #950: the multilevel run's first level.
   foreach(study IN ITEMS ml2r_study nested_mlmc_cva fp32_levels_study chebyshev_exposure_study
-                         markovian_rough_bergomi slv_leverage_smoothness)
+                         markovian_rough_bergomi slv_leverage_smoothness multilevel_first_level)
     add_executable(qm_${study} benchmarks/${study}.cpp)
     target_link_libraries(qm_${study} PRIVATE quantModeling)
     target_compile_options(qm_${study} PRIVATE
