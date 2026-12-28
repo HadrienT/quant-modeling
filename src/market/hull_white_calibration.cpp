@@ -14,6 +14,13 @@ namespace quantModeling
         constexpr Real kBp = 1e4;
         constexpr Real kMinA = 1e-4, kMaxA = 1.0, kMinSigma = 1e-5, kMaxSigma = 0.2;
 
+        /// Whether a fitted mean reversion is inside its bounds: at one of them
+        /// only σ follows the quotes.
+        bool inside_bounds(Real a)
+        {
+            return a > kMinA * (1.0 + 1e-6) && a < kMaxA * (1.0 - 1e-6);
+        }
+
         struct AtmSwaption
         {
             Swaption swaption;
@@ -139,6 +146,7 @@ namespace quantModeling
         const std::vector<Real> &p = out.report.params;
         out.mean_reversion = fixed_mean_reversion ? *fixed_mean_reversion : p[0];
         out.sigma = fixed_mean_reversion ? p[0] : p[1];
+        out.mean_reversion_free = !fixed_mean_reversion && inside_bounds(out.mean_reversion);
         const HullWhiteCurveModel model = objective.model(p);
         for (std::size_t i = 0; i < quotes.size(); ++i)
         {
@@ -184,7 +192,7 @@ namespace quantModeling
         };
 
         const Real a = model.mean_reversion(), sigma = model.sigma();
-        const bool a_free = !mean_reversion_fixed && a > kMinA * (1.0 + 1e-6) && a < kMaxA * (1.0 - 1e-6);
+        const bool a_free = !mean_reversion_fixed && inside_bounds(a);
         const std::size_t n_theta = a_free ? 2 : 1;
         const std::size_t n = quotes.size();
         const auto model_vols = [&](Real a_, Real sigma_, const DiscountCurve &c)

@@ -1,0 +1,298 @@
+# Bermudan swaptions under Hull-White: validation file
+
+| | |
+|---|---|
+| **Model** | One-factor Hull-White: a normal short rate that reverts to today's curve, two parameters fitted to European swaptions |
+| **Products** | Bermudan swaptions on a fixed swap in dollars (SOFR): the right to enter, on any yearly date, what is left of the swap |
+| **Tested on** | The USD market of 2026-09-30 kept in the repository, two trades at the money, and {{ history.days }} past days for the calibration |
+| **Code** | `quant-modeling`, library last changed in commit `{{ inputs.run.commit }}` |
+| **Unit** | Every price is in basis points of the swap's notional: 100 is 1 % |
+
+## 1. Decision
+
+| Use | Proposed | Why |
+|---|---|---|
+| Value **at the money**, swaps up to 10 years, on a day when every quoted vol is fitted within 10 bp | **accept under conditions** | two independent methods agree to {{ lattice.max_gap | .4f }}; what is left is model risk, held in reserve |
+| The same on **another day** | **refuse** | the quotes disagree with the model, and one of them moves the prices by up to {{ table quote_effect }}; {{ table good_share }} past days meet the condition |
+| Strikes **away from the money** | **refuse** | the quotes hold no smile: at 100 bp from the forward, an equally valid model is {{ table smile_at_100 }} away |
+| Swaps **over 10 years** | **indicative only** | the arithmetic is right up to 30 years, but the quotes stop at swaps of ten years and no reserve was measured beyond |
+| **Hedging** | **refuse** | the rate sensitivity depends by {{ table dv01_spread }} on whether vols follow the rates, which no hedge was tested to settle, and the site gives no vega by quote |
+
+| bp of notional | 6-year payer | 10-year receiver |
+|---|---:|---:|
+| Value on the test market | {{ inputs.trades.payer.bermudan | .1f }} | {{ inputs.trades.receiver.bermudan | .1f }} |
+| of which the choice of the date | {{ inputs.trades.payer.right_to_choose | .1f }} | {{ inputs.trades.receiver.right_to_choose | .1f }} |
+| Reserve for the holder (§11) | {{ reserve.payer.holder_reserve | .1f }} | {{ reserve.receiver.holder_reserve | .1f }} |
+| Reserve for the seller (§11) | {{ reserve.payer.seller_reserve | .1f }} | {{ reserve.receiver.seller_reserve | .1f }} |
+| Move for 1 bp more on every quoted vol (§8) | {{ greeks.payer.vega_all_quotes | .1f }} | {{ greeks.receiver.vega_all_quotes | .1f }} |
+
+The arithmetic is right. Two things are not under control: the quotes that enter the calibration, and the mean reversion,
+which European swaptions barely determine and on which the choice of the date depends.
+
+**Conditions of use**
+
+1. Read the fit before the price. Refuse the price when the worst quote is missed by more than 10 bp of vol. The site
+   prints that error as information and refuses nothing.
+2. Hold the reserve of §11.
+3. Stay at the money: no strike more than a few basis points from the forward.
+4. Correct for the contract's notice period and day count, which the pricing page names but does not price (§5): up to {{ table conventions_worst }} together.
+5. Run this file again for another currency. Only dollars were tested, on one curve.
+
+{{ table criteria_count }} criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
+above; the last one is about the tests themselves (§10).
+
+## 2. Scope
+
+**The 6-year payer.** One year from now, and every year after for five dates, the holder may enter a swap that ends in
+six years: they pay {{ inputs.trades.payer.strike | .3% }} a year and receive SOFR. They may enter once. The rate is today's forward rate
+for the swap of five years that starts in one year.
+
+**The 10-year receiver.** The same with a swap that ends in ten years, nine dates, and a holder who receives
+{{ inputs.trades.receiver.strike | .3% }} and pays SOFR.
+
+**Use:** the value and the risks of such a right, held or sold, without collateral or default.
+
+**Out of scope, and not tested here:** swaps whose notional changes, callable bonds, a fee paid on exercise, settlement in cash,
+currencies other than the dollar, the default of either party (the xVA has its own file).
+
+## 3. The model
+
+$$r(t) = f(0,t) + x(t),\qquad dx = (y(t) - a\,x)\,dt + \sigma\,dW,\qquad y(t) = \sigma^2\,\frac{1 - e^{-2at}}{2a}$$
+
+$f(0,t)$ is today's forward rate, so today's curve is given back whatever $a$ and $\sigma$. A discount bond seen from $t$ is
+
+$$P(t,T) = \frac{P(0,T)}{P(0,t)}\exp\!\left(-G\,x(t) - \tfrac12 G^2 y(t)\right),\qquad G = \frac{1 - e^{-a(T-t)}}{a}$$
+
+**Calibration.** $a$ (between 0.0001 and 1) and $\sigma$ minimise the sum of squared errors on the normal vols of at-the-money
+European swaptions, all with the same weight. On the test market, {{ inputs.vol_quotes }} vols give $a$ = {{ inputs.a | .4f }} and
+$\sigma$ = {{ inputs.sigma_bp | .1f }} bp a year.
+
+**Pricing.** A European has a closed form (Jamshidian). The Bermudan is solved backward from the last date on at least 401 equally spaced
+values of $x$: at each date, the larger of the swap and of the value of waiting. The point where the holder becomes indifferent is located and
+added. Between two points the value is a cubic that never crosses such a point, and the expectation to the previous date is exact for such a function.
+
+The site has a second route, the product `bermudan-swaption` of its script library: the same model, simulated on
+{{ script.paths | , }} paths, the decision to exercise estimated by regression (Longstaff and Schwartz).
+
+**What $a$ does.** With a high $a$ the rates of two distant dates are little related, so waiting is worth more. Two values of
+$a$ can give the same Europeans, with a $\sigma$ that changes in time, and disagree on the Bermudan. This is the heart of the file.
+
+## 4. Inputs
+
+| Input | Source | Observed? |
+|---|---|---|
+| Swap curve, {{ inputs.swap_quotes }} maturities | median rate of the swaps traded in the day and published by DTCC | yes |
+| Vols of European swaptions | median, over ten days, of the vols implied by the premiums DTCC publishes. A median may rest on three trades | **trades, not quotes**: those whose premium may be that of two options are left out |
+| Mean reversion $a$ | read off how the vol changes with the length of the swap | **indirectly**: no traded price isolates it |
+| Vols away from the money | none | **no** |
+
+The test market was built by the site on 2026-09-30, with the rules of that time. It holds {{ inputs.vol_quotes }} vols, none for an expiry
+over {{ inputs.vol_expiry_max | .0f }} years, so the Bermudans' later dates rest on the model alone. The past days of §6.5 use today's
+stricter rules (issue #887), which find {{ table vols_a_day }} vols a day; the vols of single days are not shown, because they are derived from DTCC's data.
+
+## 5. What the model leaves out
+
+| Omission | Size | How it is known |
+|---|---|---|
+| The mean reversion, and rates driven by more than one factor | the largest item at the money | §7, and the reserve of §11 |
+| The smile: vols that depend on the strike | {{ table smile_at_100 }} at 100 bp from the money | below |
+| The contract's own conventions | up to {{ table conventions_worst }} | below |
+| Bid-offer, cost of the hedge | **not measured** | DTCC publishes trades, not a bid and an offer |
+| Default of either party, collateral | **not measured here** | the xVA's own file |
+| Payment two days after each period, holidays | **not measured** | the pricing page counts whole years |
+
+**The smile.** A normal rate has a flat normal vol. The rival below has a lognormal rate, whose $\sigma(t)$ was chosen to give the
+model's own at-the-money Europeans back. The two agree at the money and nowhere else:
+
+{{ table smile }}
+
+Neither is the truth. The quotes do not say which is closer, so a strike away from the money has no price here. The site warns
+of it (issue #889).
+
+**The conventions.** The pricing page takes every year as exactly 1 and lets the holder decide on the very date of the swap. A contract
+asks for a notice, often of several days. Moves of the price:
+
+{{ table conventions }}
+
+The site shows a note with these two omissions (issue #890). The strike is the forward rate each time. SOFR swaps pay on actual days over 360, and the curve is built again on the same reading.
+
+## 6. Tests
+
+A second set of pricers was written from the published formulas, with no code in common with the library (`challenger.py`):
+the curve, the closed form, the Bermudan by finite differences under another probability measure than the library's lattice, the
+calibration by another optimiser, and the rivals of §7. {{ table criteria_count }} criteria pass.
+
+{{ table criteria_table }}
+
+The limits on the Europeans, the curve, the fit, the quotes and the conventions were written before the campaign, but after a first look at
+the fit of the test market and at the history of the fits. The limit on the smile was set with the results in view: read that row as a
+measure, not as a test. The limits on the Bermudans, on the limit cases and on the far markets were 0.25, 1, 0.05 and 1 in the first campaign. They
+were tightened to 0.01 after the lattice was repaired (§6.3), with its new results known.
+
+### 6.1 Curve and Europeans
+
+The two discount curves agree to the last digits of the machine. So do the closed forms, over ten strikes from 200 bp below the forward to
+200 bp above: the largest gap is under {{ table european_gap }}.
+
+### 6.2 Bermudans
+
+{{ table lattice }}
+
+The challenger's own grid counts as much as the library's here: a grid twice as fine moves it by {{ lattice.pde_grid_move | .4f }}.
+
+### 6.3 Longer swaps
+
+{{ table long }}
+
+**The first campaign failed here.** It measured a price up to 2.3 too high at 30 years, on commit `8e491e512c`: the lattice joined its points
+by straight lines, above a convex function. The same defect had been reported in issue #883. The library now draws cubics between the exercise
+boundaries, and the gap is gone. A copy of the library that reads the number of points from outside shows what is left, against the same challenger:
+
+{{ table lattice_points }}
+
+The site uses 401 points or more.
+
+### 6.4 Limit cases
+
+{{ table limit_cases }}
+
+With no vol at all, the right is worth the best of the forward swaps. Far in the money, the holder enters at once.
+
+### 6.5 The calibration
+
+The library finds the same two parameters as another optimiser, and finds known parameters again from vols made with them. What
+the model misses on the test market:
+
+{{ table fit }}
+
+The errors have a shape: the model is too high at short expiries and too low at two years. Two constants cannot bend.
+
+**Past days.** The site's calibration was run again on each day from {{ history.rows.0.date }} to 2026-12-24, on DTCC's public files, with
+the site's own code:
+
+{{ table history }}
+
+On {{ table good_share }} days every quote is fitted within 10 bp. On the others the worst quote is typically
+{{ history.ratio_of_bad | .2f }} times the model's vol and rests on {{ history.trades_of_bad | .0f }} trades (medians). Removing the worst quote of each day
+and fitting again measures how much one quote weighs: the 6-year payer moves by {{ history.payer.effect_of_worst.min | +.1f }} to
+{{ history.payer.effect_of_worst.max | +.1f }}, and the 10-year receiver by {{ history.receiver.effect_of_worst.min | +.1f }} to
+{{ history.receiver.effect_of_worst.max | +.1f }}. {{ table good_share_without }} days then pass the limit.
+
+**The first campaign was much worse**: 11 days of 61 passed, and one quote moved the prices by up to 26 and 32. The premium of two options was often read as
+one, which doubles a vol. The site now leaves out the trades whose premium is ambiguous, and any vol far from the level of the others (issue #887).
+
+The calibration itself has no such guard. One vol doubled at a time in the test market moves the two trades by {{ table bad_quote_range }}, and the
+solver reports a success each time. The site shows the fit error and refuses nothing.
+
+### 6.6 The simulated script
+
+{{ table script }}
+
+The mean is over {{ script.seeds }} runs. The dates are those of the script's calendar, so the prices are not those of §6.2. Its price is a lower bound in theory; the
+loss is within the noise here.
+
+## 7. Rival models
+
+Every rival gives back the model's own European for each exercise date, so that only the link between dates differs. Moves from the
+model:
+
+{{ table rivals }}
+
+- **Mean reversion.** It is the main risk. The past fits went from {{ history.a.min | .3f }} to {{ history.a.max | .3f }} in three months.
+- **Two factors.** With a second source of risk the rates of different maturities no longer move together. Fitted to the same quotes it does
+  better ({{ rivals.two_factor_fit.rmse | .1f }} bp of vol on average, against {{ calibration.rmse | .1f }}) and is lower on both trades. Its second
+  mean reversion stopped at the bound of the search, so the quotes do not determine it. The three sets chosen by hand are lower still: when
+  two factors are plausible, the model is too high.
+- **Lognormal short rate.** At the money it changes little. It is a rival for other strikes (§5).
+
+## 8. Greeks
+
+{{ table greeks }}
+
+**The site's figures are right for the question they answer**: the curve moves, $a$ and $\sigma$ do not. Its gamma agrees too: it is
+{{ greeks.payer.own.gamma | .3f }} on a price of {{ greeks.payer.npv | .0f }}.
+
+**The question has another answer.** When rates rise, do normal vols stay or rise with them? If they follow the rates, the
+sensitivity differs by {{ table dv01_spread }}. The site holds the vols, and says so. Which choice hedges
+better has to be tested on past days, and was not.
+
+**The site's vega moves $\sigma$, which nobody trades.** The hedge is made of European swaptions. The price's sensitivity to each
+quote, the model fitted again, is not on the site:
+
+{{ table vega_by_quote }}
+
+The weights come from the least squares, not from the trade: the 6-year payer is as sensitive to a one-year swap as to its own five-year
+one. A trader would hedge it with the Europeans of its own dates.
+
+## 9. Stress
+
+{{ table stress }}
+
+The two methods agree everywhere, negative rates included. The model does not break in a far market. What breaks is its input (§6.5).
+
+## 10. Mistakes planted on purpose
+
+Ten mistakes were written into a copy of the library, one switched on at a time, and the checks of §6 were run on each at the same
+limits. On the library as it is, {{ table planted_alarms }} comparisons give an alarm.
+
+{{ table planted }}
+
+{{ table planted_count }} are seen. The one that is not moves no price here by more than a hundredth: outside three standard deviations the lattice
+extends its last line, which is close to the true value. Mistakes 5 and 6 replace two of the first campaign that moved no price at all; the lattice
+has been rewritten since. The mistakes and the checks have the same author, which is the weak point of this section.
+
+## 11. Reserve
+
+The rule is the European one for prudent valuation (Regulation (EU) 2016/101, Article 11): among plausible alternatives, the value a firm is
+90 % confident to exit at. The reserve is the distance to it. The alternatives are the {{ reserve.alternatives }} rivals of §7, with equal weights;
+the 90 % point is the second worst.
+
+{{ table reserve }}
+
+**The weights are a judgement.** Most of the alternatives are lower than the model, so the holder needs more than the seller. The rivals
+were chosen by the author; no traded Bermudan was available to say which one the market uses. One known price of a Bermudan would be worth more
+than this whole section.
+
+**What the reserve does not cover:** the error on the vols (multiply the last line of §1's table by it), a quote that is wrong (§6.5), the smile,
+the conventions, the cost of hedging, default.
+
+## 12. Worst errors found
+
+In basis points of notional, largest first. All but the bad fit were found by the first campaign, on commit `8e491e512c`, and were repaired
+or flagged on the site before this one.
+
+| Error | Size | Now |
+|---|---:|---|
+| A strike away from the money priced without a smile | {{ table smile_at_100 }} at 100 bp | the site warns (issue #889); the error remains |
+| One wrong vol among the quotes, priced all the same | 26 and 32 on the two trades | ambiguous trades left out (issue #887); up to {{ table quote_effect }} |
+| A bad fit priced without a refusal | up to {{ table quote_effect }} on past days | condition 1 of §1 |
+| Notice period and day count left out | {{ table conventions_worst }} | the site says so (issue #890); the error remains |
+| Lattice too coarse for long swaps | 2.3 at 30 years | repaired (issue #883); {{ long.max_gap | .4f }} |
+
+The model risk itself, up to {{ table rivals_low }} on the 10-year receiver, is not an error: it is what no quote settles.
+
+## 13. Run it again
+
+```bash
+pip install . scipy                                             # the library, from the repository's root
+export PYTHONPATH=. OPENBLAS_NUM_THREADS=1
+python -m validation.bermudan_hull_white.run                    # every section, about five minutes on 4 cores
+python -m validation.bermudan_hull_white.run lattice            # one section
+python -m validation.bermudan_hull_white.planted build          # the copy with the planted mistakes
+python -m validation.bermudan_hull_white.planted                # and the checks on it, under a minute
+python -m validation.render                                     # writes the numbers into this document
+```
+
+Section `history` downloads DTCC's public files and reads them with the code of the `data-ingest` repository, expected next to this one
+(`QM_DATA_INGEST`). DTCC keeps the files for a limited time: later runs will find other days. `api/tests/test_validation_files.py` and `api/tests/test_validation_heston_bermudan.py` run in
+the continuous integration: they fail if this document no longer matches its results, or if the library no longer gives the prices recorded with
+them.
+
+## Sources
+
+- J. Hull and A. White, "Pricing interest-rate-derivative securities", *Review of Financial Studies* 3(4), 1990.
+- F. Jamshidian, "An exact bond option formula", *Journal of Finance* 44(1), 1989.
+- D. Brigo and F. Mercurio, *Interest Rate Models: Theory and Practice*, 2nd ed., Springer, 2006, chapters 3 and 4.
+- F. Black and P. Karasinski, "Bond and option pricing when short rates are lognormal", *Financial Analysts Journal* 47(4), 1991.
+- F. Longstaff and E. Schwartz, "Valuing American options by simulation", *Review of Financial Studies* 14(1), 2001.
+- Commission Delegated Regulation (EU) 2016/101 on prudent valuation, Article 11 and Annex.

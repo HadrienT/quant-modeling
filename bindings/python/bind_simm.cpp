@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -55,6 +56,66 @@ namespace
     // ── Parameters the caller holds ─────────────────────────────────────────
     // The layout of src/risk/simm_parameters/isda-simm-<version>.json, whose
     // checks are those of scripts/gen_simm_parameters.py.
+
+    enum class Figure
+    {
+        None,
+        Positive,   ///< a risk weight, a concentration threshold, a volatility ratio
+        Correlation ///< in [-1, 1]
+    };
+
+    /// What a key of the file holds, by its name.
+    Figure figure_of(const std::string &key)
+    {
+        const auto has = [&key](const char *part)
+        { return key.find(part) != std::string::npos; };
+        if (has("risk_weight") || has("concentration_threshold") || has("historical_volatility_ratio"))
+            return Figure::Positive;
+        return has("correlation") ? Figure::Correlation : Figure::None;
+    }
+
+    void check_figure(const py::handle &x, const std::string &name, Figure figure)
+    {
+        if (py::isinstance<py::sequence>(x) && !py::isinstance<py::str>(x))
+        {
+            std::size_t i = 0;
+            for (const py::handle &child : x)
+                check_figure(child, name + "[" + std::to_string(i++) + "]", figure);
+            return;
+        }
+        qm_::Real v = 0.0;
+        try
+        {
+            v = x.cast<qm_::Real>();
+        }
+        catch (const py::cast_error &)
+        {
+            throw qm_::InvalidInput("SIMM parameters: '" + name + "' is not a number");
+        }
+        const std::string got = ", not " + std::string(py::str(x));
+        if (figure == Figure::Positive && !(std::isfinite(v) && v > 0.0))
+            throw qm_::InvalidInput("SIMM parameters: '" + name + "' must be finite and > 0" + got);
+        if (figure == Figure::Correlation && !(v >= -1.0 && v <= 1.0))
+            throw qm_::InvalidInput("SIMM parameters: '" + name + "' must be a correlation, in [-1, 1]" + got);
+    }
+
+    /// Every figure of the file can be computed with: a threshold or a ratio
+    /// of 0 divides, a NaN goes through to the margin (#871). A figure's kind
+    /// is that of the nearest key above it that says one.
+    void check_figures(const py::dict &d, const std::string &path = {}, Figure inherited = Figure::None)
+    {
+        for (const auto &item : d)
+        {
+            const std::string key = py::str(item.first);
+            const std::string name = path.empty() ? key : path + "." + key;
+            const Figure own = figure_of(key), figure = own != Figure::None ? own : inherited;
+            if (py::isinstance<py::dict>(item.second))
+                check_figures(item.second.cast<py::dict>(), name, figure);
+            else if (own != Figure::None ||
+                     (figure != Figure::None && (key == "value" || key == "values" || key == "matrix")))
+                check_figure(item.second, name, figure);
+        }
+    }
 
     py::dict node(const py::dict &d, const char *key)
     {
@@ -143,6 +204,7 @@ namespace
     qm_::simm::ParameterSet parameters_from(const py::dict &d)
     {
         namespace simm = qm_::simm;
+        check_figures(d);
         const auto value = [](const py::dict &parent, const char *key)
         { return item<qm_::Real>(node(parent, key), "value"); };
         simm::ParameterSet out;

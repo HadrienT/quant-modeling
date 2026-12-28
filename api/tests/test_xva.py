@@ -176,6 +176,7 @@ def store(monkeypatch):
                 quotes,
                 vols,
                 trades,
+                hw["mean_reversion_free"],
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -1948,6 +1949,38 @@ def test_two_currencies_have_their_sensitivities_too():
     assert one["sa_cva"]["currencies"] == [] == one["second_factor"]
     assert one["sa_cva"]["capital_fx_delta"] == 0
     assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
+
+
+@pytest.mark.parametrize("at_bound", [False, True])
+def test_a_mean_reversion_at_its_bound_is_said_beside_the_sensitivities(
+    monkeypatch, at_bound
+):
+    if at_bound:  # vols that rise with the tenor ask for no mean reversion
+        rising = {
+            (0.5, 5): (0.0080, 14),
+            (1, 2): (0.0075, 7),
+            (1, 5): (0.0080, 31),
+            (2, 5): (0.0082, 9),
+            (2, 10): (0.0088, 5),
+            (5, 5): (0.0085, 3),
+        }
+        monkeypatch.setitem(globals(), "EUR_VOLS", rising)
+    body = sensitivities(portfolio="two_currencies")
+    said = [w for w in body["warnings"] if "limit of the range" in w]
+    # The dollar fit is inside its bounds: never named.
+    assert len(said) == at_bound and all("EUR mean reversion" in w for w in said)
+    rows = [q["cva"]["value"] for q in body["foreign_swaption_vols"]]
+    spread = (max(rows) - min(rows)) / abs(sum(rows) / len(rows))
+    assert (spread < 0.2) == at_bound
+
+
+def test_a_dollar_mean_reversion_at_its_bound_is_said_too(monkeypatch):
+    rising = [(1, 2, 0.0095), (1, 10, 0.0110), (5, 5, 0.0105), (5, 10, 0.0112)]
+    monkeypatch.setitem(globals(), "VOLS", rising)
+    body = sensitivities(portfolio="single_swap")
+    assert body["hull_white"]["mean_reversion"] == pytest.approx(1e-4)
+    said = [w for w in body["warnings"] if "limit of the range" in w]
+    assert len(said) == 1 and "The USD mean reversion (0.01%)" in said[0]
 
 
 def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
