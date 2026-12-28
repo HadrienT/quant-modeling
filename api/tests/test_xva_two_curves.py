@@ -12,8 +12,10 @@ from datetime import timedelta
 import pytest
 import quantmodeling as qm
 
-from api.app import db, swaption_market, xva_fx, xva_record
+from api.app import db, swaption_market, xva, xva_fx, xva_record
 from api.app.db import SwapRate
+from api.app.xva.demos import _Spec
+from api.app.xva_schemas import XvaRequest
 from api.tests.test_swaption_market import CURVE, DAY, PAR, trade
 from api.tests.test_xva import (  # noqa: F401 -- store is a fixture
     EUR_PAR,
@@ -80,26 +82,50 @@ def test_a_euribor_swap_longer_than_every_estr_swap_is_left_out(monkeypatch):
     _euribor_and_estr(monkeypatch, {DAY: OVERNIGHT[:-2]})  # up to 15 years
     r = xva_fx._foreign_rates(DAY, two_curves=True)
     assert [t for t, _ in r.quotes] == [1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0]
-    assert r.cut_at == 15.0
+    assert (r.discount_end, r.swaps_left_out) == (15.0, True)
     # Both to 30 years: nothing is left out.
     _euribor_and_estr(monkeypatch, {DAY: OVERNIGHT})
-    assert xva_fx._foreign_rates(DAY, two_curves=True).cut_at is None
+    r = xva_fx._foreign_rates(DAY, two_curves=True)
+    assert (r.discount_end, r.swaps_left_out) == (30.0, False)
+    assert xva_fx._foreign_rates(DAY).discount_end is None
 
 
-def test_a_trade_beyond_the_estr_curve_is_refused(monkeypatch):
+DOLLARS = _Spec("30Y in dollars", "swap", True, 30.0, 1e7, rate=0.05)
+EUROS = _Spec("10Y in euros", "swap", True, 10.0, 1e7, currency="EUR")
+SWAPTION = _Spec(
+    "5Y into 5Y in euros", "swaption", True, 5.0, 1e7, start=5.0, currency="EUR"
+)
+FORWARD = _Spec("10Y forward", "fx_forward", True, 10.0, 1e7)
+
+
+@pytest.mark.parametrize("left_out", [False, True])
+@pytest.mark.parametrize("trade_in_euros", [EUROS, SWAPTION, FORWARD])
+def test_a_trade_beyond_the_estr_curve_is_refused(
+    monkeypatch, trade_in_euros, left_out
+):
+    """All three end in ten years: one more than the last €STR swap is accepted.
+    Dollar trades do not count, whether Euribor swaps were left out or not."""
     market = xva_fx.market
+    state = {"end": 9.0}
 
     def cut(*args, **kwargs):
         m = market(*args, **kwargs)
-        return replace(m, rates=replace(m.rates, cut_at=7.0))
+        kept = replace(m.rates, discount_end=state["end"], swaps_left_out=left_out)
+        return replace(m, rates=kept)
 
     monkeypatch.setattr(xva_fx, "market", cut)
-    body = {"portfolio": "cross_currency", "paths": PATHS, **TWO}
-    r = client.post("/api/xva/netting-set", json=body)
-    assert r.status_code == 503 and "stop at 7 years" in r.json()["message"]
-    # Five years: covered, and the swaps left out are said.
-    said = run(portfolio="fx_forward", **TWO)["warnings"]
-    assert any("stop at 7 years" in w for w in said)
+
+    def compute():
+        return xva.compute(
+            XvaRequest(portfolio="ledger", paths=1000, **TWO),
+            book=lambda _: ("", "", [DOLLARS, trade_in_euros], [], None),
+        )
+
+    said = [w for w in compute().warnings if "stop at 9 years" in w]
+    assert len(said) == (1 if left_out else 0)
+    state["end"] = 8.99
+    with pytest.raises(xva.XvaUnavailable, match="runs to 10: there is no curve"):
+        compute()
 
 
 def test_a_swaption_is_discounted_on_the_overnight_curve_of_its_day():
@@ -198,10 +224,14 @@ def test_two_curves_are_recorded_and_replayed(store):  # noqa: F811
 
 
 def test_the_basis_is_the_gap_between_the_two_curves():
-    (off,) = run(portfolio="cross_currency_floating")["trades"]
+    one = run(portfolio="cross_currency_floating")
+    two = run(portfolio="cross_currency_floating", **TWO)
+    gap = "minus the gap between Euribor and €STR"
+    assert not any(gap in w for w in one["warnings"])
+    assert any(gap in w for w in two["warnings"])
+    (off,), (on,) = one["trades"], two["trades"]
     assert off["foreign_spread"] == pytest.approx(0.0, abs=1e-14)
     assert off["fixed_rate"] is None and off["foreign_rate"] is None
-    (on,) = run(portfolio="cross_currency_floating", **TWO)["trades"]
     # What makes the euro leg, Euribor plus the basis discounted on €STR, worth
     # its notional: written out here on the two curves.
     estr = qm.bootstrap_ois_curve(

@@ -88,9 +88,10 @@ class ForeignRates:
     projection: Optional[Tuple[List[float], List[float]]] = None
     #: Where the €STR curve comes from, with two curves.
     discount_label: Optional[str] = None
-    #: The last €STR tenor, when longer Euribor swaps had to be left out for want
-    #: of a curve to discount them on: nothing longer has a price.
-    cut_at: Optional[float] = None
+    #: The last €STR tenor, with two curves: nothing much longer has a price.
+    discount_end: Optional[float] = None
+    #: True when longer Euribor swaps were left out for want of a discount curve.
+    swaps_left_out: bool = False
 
     def index_curve(self) -> Tuple[List[float], List[float]]:
         """The curve the floating coupons are read on."""
@@ -260,14 +261,13 @@ def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
         )
     quotes = [(float(r.tenor_years), r.rate) for r in complete[as_of]]
     discounting = quotes
-    cut_at = None
+    discount_end, swaps_left_out = None, False
     if estr is not None:
         discounting = [(float(r.tenor_years), r.rate) for r in estr[as_of]]
         # A Euribor swap longer than every €STR swap has no discount curve.
-        last = discounting[-1][0]
-        if quotes[-1][0] > last + 1.0:
-            cut_at = last
-            quotes = [q for q in quotes if q[0] <= last + 1.0]
+        discount_end = discounting[-1][0]
+        swaps_left_out = quotes[-1][0] > discount_end + 1.0
+        quotes = [q for q in quotes if q[0] <= discount_end + 1.0]
     curve = qm.bootstrap_ois_curve([], discounting)
     t, d = list(curve["times"]), list(curve["discount_factors"])
     projection = (
@@ -301,7 +301,8 @@ def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
             if estr is not None
             else None
         ),
-        cut_at,
+        discount_end,
+        swaps_left_out,
     )
 
 

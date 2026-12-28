@@ -733,6 +733,18 @@ def test_euros_and_shares_are_simulated_together(euro_history):
     assert "add up" in both["capital"]["method_reason"]
 
 
+def test_the_sensitivities_of_a_portfolio_refuse_two_euro_curves():
+    r = client.post(
+        "/api/xva/portfolio/sensitivities",
+        json={
+            "portfolio": _pf(_forward()).model_dump(mode="json"),
+            "netting_set_id": "example-corporate-isda",
+            "euro_two_curves": True,
+        },
+    )
+    assert r.status_code == 422 and "one euro curve" in r.json()["message"]
+
+
 def test_two_euro_curves_hold_next_to_shares(euro_history):
     pf = _pf(_forward(), _option(100.0))
     off, on = ledger(pf), ledger(pf, euro_two_curves=True)

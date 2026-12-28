@@ -202,6 +202,7 @@ def store(monkeypatch):
                 hw["mean_reversion_free"],
                 index if two_curves else None,
                 "EUR €STR, from traded prices" if two_curves else None,
+                30.0 if two_curves else None,
             ),
             spot=1.1225,
             spot_as_of=as_of,

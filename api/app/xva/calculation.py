@@ -137,17 +137,18 @@ def _two_currency_market(
             correlations=correlations,
             two_curves=two_curves,
         )
-        cut_at = market.rates.cut_at
-        if cut_at is not None:
-            if longest > cut_at + 1.0 + 1e-9:
-                raise XvaUnavailable(
-                    f"The €STR swaps of {rates.as_of.isoformat()} stop at {cut_at:g} "
-                    f"years and a trade in euros runs to {longest:g}: there is no curve "
-                    "to discount it on. Ask for one euro curve, or for a shorter trade."
-                )
+        end = market.rates.discount_end
+        if end is not None and longest > end + 1.0 + 1e-9:
+            raise XvaUnavailable(
+                f"The €STR swaps of {rates.as_of.isoformat()} stop at {end:g} years and "
+                f"a trade in euros runs to {longest:g}: there is no curve to discount "
+                "it on. Ask for one euro curve, or for a shorter trade."
+            )
+        if market.rates.swaps_left_out:
             warnings.append(
-                f"The €STR swaps stop at {cut_at:g} years: the Euribor swaps more than "
-                "a year longer are left out of the euro curves."
+                f"The €STR swaps stop at {end:g} years: the Euribor swaps more than a "
+                "year longer, and the swaptions on them, are left out of the euro "
+                "curves and of the fit of the euro rate model."
             )
         if term_structure:
             market = market.with_term_structure(hull_white)

@@ -195,7 +195,7 @@ VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
 EURO_TWO_CURVES_DESCRIPTION = (
     "For a netting set with euros: €STR swaps give the curve that discounts euros "
     "and Euribor swaps the one that sets the floating coupons. False, the default: "
-    "the Euribor curve does both. The sensitivities refuse it"
+    "the Euribor curve does both. The sensitivities refuse it when there are euros"
 )
 
 

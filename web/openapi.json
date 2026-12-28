@@ -9126,7 +9126,7 @@
             "type": "string"
           },
           "euro_two_curves": {
-            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it",
+            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros",
             "title": "Euro Two Curves",
             "type": "boolean"
           },
@@ -19227,7 +19227,7 @@
             "type": "string"
           },
           "euro_two_curves": {
-            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it",
+            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros",
             "title": "Euro Two Curves",
             "type": "boolean"
           },

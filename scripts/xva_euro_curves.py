@@ -6,8 +6,8 @@ Off, the Euribor swap curve discounts and projects the euros. On, €STR swaps
 discount and Euribor swaps only set the coupons. Every trade is struck at the
 market in both cases, as on the page, so the trades themselves move a little: the
 forward exchange rate and the fixed euro coupon come from the discount curve.
-Same seed on both sides: the scenarios are the same, and the error of a difference
-is much smaller than the errors printed, which are those of each figure.
+Same seed on both sides, so the same random draws: the error of a difference is
+smaller than the errors printed, which are those of the figures under one curve.
 
 It prints aggregates only: adjustments, their differences and the number of days
 each curve is stored. No rate, volatility or exchange rate. Read only; it calls
@@ -63,22 +63,26 @@ def figures(r: XvaResponse) -> List[Tuple[str, float, Optional[float]]]:
     ]
 
 
+def compute(portfolio: str, today: date, paths: int, two: bool) -> XvaResponse:
+    request = XvaRequest(
+        portfolio=portfolio,
+        borrowing_spread=FUNDING_SPREAD,
+        lending_spread=FUNDING_SPREAD,
+        paths=paths,
+        device="cpu",
+        euro_two_curves=two,
+    )
+    return xva.compute(request, today)
+
+
 def compare(today: date, paths: int) -> None:
     for portfolio in PORTFOLIOS:
-        off, on = (
-            xva.compute(
-                XvaRequest(
-                    portfolio=portfolio,
-                    borrowing_spread=FUNDING_SPREAD,
-                    lending_spread=FUNDING_SPREAD,
-                    paths=paths,
-                    device="cpu",
-                    euro_two_curves=two,
-                ),
-                today,
-            )
-            for two in (False, True)
-        )
+        try:
+            off = compute(portfolio, today, paths, False)
+            on = compute(portfolio, today, paths, True)
+        except xva.XvaUnavailable as exc:
+            print(f"\n{portfolio}, {today}: {exc}")
+            continue
         print(f"\n{portfolio}, curves of {off.market.curve_as_of}, in USD")
         print(f"{'':10}{'one curve':>14}{'error':>9}{'two curves':>14}{'change':>12}")
         for (name, before, error), (_, after, _) in zip(
@@ -89,6 +93,9 @@ def compare(today: date, paths: int) -> None:
                 change += f"  ({(after / before - 1.0) * 100.0:+.1f} %)"
             shown = "" if error is None else f"{error:,.0f}"
             print(f"{name:10}{before:14,.0f}{shown:>9}{after:14,.0f}{change}")
+        for warning in on.warnings:
+            if warning not in off.warnings:
+                print(f"With two curves: {warning}")
 
 
 def main() -> None:
@@ -104,10 +111,7 @@ def main() -> None:
     args = parser.parse_args()
     stored_days(date.today() - timedelta(days=1000))
     for today in args.today:
-        try:
-            compare(today, args.paths)
-        except xva.XvaUnavailable as exc:
-            print(f"\n{today}: {exc}")
+        compare(today, args.paths)
 
 
 if __name__ == "__main__":

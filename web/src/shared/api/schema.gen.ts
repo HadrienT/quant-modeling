@@ -5554,7 +5554,7 @@ export interface components {
             device: "auto" | "cpu" | "gpu";
             /**
              * Euro Two Curves
-             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it
+             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros
              */
             euro_two_curves?: boolean;
             /**
@@ -9848,7 +9848,7 @@ export interface components {
             device: "auto" | "cpu" | "gpu";
             /**
              * Euro Two Curves
-             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it
+             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros
              */
             euro_two_curves?: boolean;
             /**
