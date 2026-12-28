@@ -4,6 +4,7 @@
 #include "quantModeling/engines/pde/pde_engine_1d.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
+#include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/instruments/rates/swap.hpp"
 #include "quantModeling/models/equity/black_scholes.hpp"
 #include "quantModeling/models/rates/smile_map.hpp"
@@ -522,6 +523,7 @@ namespace quantModeling
         EXPECT_THROW(make_smile_option(european(100.0, true, 2.0), m, smile), InvalidInput);
         EXPECT_THROW(make_smile_option(european(100.0, true, 1.0), m, nullptr), InvalidInput);
         EXPECT_THROW(make_smile_option(european(-1.0, true, 1.0), m, smile), InvalidInput);
+        EXPECT_THROW(make_smile_option(CrossCurrencyBasisSwap(1.0, 100.0, 100.0), m, smile), UnsupportedInstrument);
         for (const bool early : {false, true})
         {
             CrossCurrencyExposureEngine engine(m);

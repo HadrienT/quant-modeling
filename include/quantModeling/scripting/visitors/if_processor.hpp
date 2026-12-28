@@ -5,7 +5,9 @@
 #include "quantModeling/scripting/node.hpp"
 #include "quantModeling/scripting/visitor.hpp"
 
-#include <set>
+#include <algorithm>
+#include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace quantModeling::scripting
@@ -34,21 +36,30 @@ namespace quantModeling::scripting
         {
             visit_children(n); // nested ifs first
 
-            std::set<std::size_t> written;
+            std::vector<std::size_t> written;
             for (std::size_t k = 1; k < n.arguments.size(); ++k)
                 collect_assigned(*n.arguments[k], written);
-            n.affectedVars.assign(written.begin(), written.end());
+            if (!std::is_sorted(written.begin(), written.end()))
+                std::sort(written.begin(), written.end());
+            written.erase(std::unique(written.begin(), written.end()), written.end());
+            written.shrink_to_fit();
+            n.affectedVars = std::move(written);
         }
 
       private:
-        static void collect_assigned(const Node &node, std::set<std::size_t> &out)
+        static void collect_assigned(const Node &node, std::vector<std::size_t> &out)
         {
             if (dynamic_cast<const NodeAssign *>(&node) || dynamic_cast<const NodeControlPays *>(&node))
             {
                 const Node *assign = &node;
                 const auto &var =
                     static_cast<const NodeVar &>(*assign->arguments[0]);
-                out.insert(var.index);
+                out.push_back(var.index);
+                return;
+            }
+            if (const auto *nested = dynamic_cast<const NodeIf *>(&node)) // done already, visited first
+            {
+                out.insert(out.end(), nested->affectedVars.begin(), nested->affectedVars.end());
                 return;
             }
             for (const ExprTree &child : node.arguments)

@@ -2,7 +2,7 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/models/equity/sabr_pde_2d.hpp"
+#include "quantModeling/engines/pde/sabr_pde_2d.hpp"
 
 #include <cmath>
 #include <cstdio>

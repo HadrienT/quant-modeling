@@ -34,8 +34,8 @@
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/equity/rough_bergomi_sim_model.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/models/equity/sabr_pde.hpp"
-#include "quantModeling/models/equity/sabr_pde_2d.hpp"
+#include "quantModeling/engines/pde/sabr_pde.hpp"
+#include "quantModeling/engines/pde/sabr_pde_2d.hpp"
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
 #include "support/sabr_oracle.hpp"
 

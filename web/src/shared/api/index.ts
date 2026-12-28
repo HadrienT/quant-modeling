@@ -8,6 +8,7 @@ export * from "./portfolioValuation";
 export * from "./assistant";
 export * from "./credit";
 export * from "./xva";
+export * from "./frtb";
 export * from "./rates";
 export * from "./backtest";
 export * from "./researchFamilies";

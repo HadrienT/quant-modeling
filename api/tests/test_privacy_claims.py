@@ -33,6 +33,7 @@ NAMED = {
     "http.access": "each request to the API",
     "pricing.valuation": "each pricing",
     "xva.valuation": "each xVA run (with the trades of the portfolio it is run on)",
+    "frtb.capital": "each market risk capital",
     "backtest.run": "each backtest (with its script)",
     "assistant.chat": "a line for each assistant conversation",
     "data.fallback": "missing market data",

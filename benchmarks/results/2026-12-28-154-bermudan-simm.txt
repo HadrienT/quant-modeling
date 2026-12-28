@@ -1,0 +1,26 @@
+Issue #154, S1 and S2: qm_bermudan_simm_bench 5000 (benchmarks/bermudan_simm.cpp), one thread, on a
+machine that was compiling at the same time: the seconds are only an order of magnitude.
+
+5000 paths
+book                 margin          today      delta       vega  curvature         1y         3y       s
+payer swap 10y       regression     324897          0          0          0     319107     259465    0.33
+payer swap 10y       zero           497783     497783          0          0     455059     368484    1.01
+payer swap 10y       market         481654     481654          0          0     438903     353894    1.72
+payer swap 7y        regression     247891          0          0          0     234405     163804    0.17
+payer swap 7y        zero           371203     371203          0          0     326238     235073    0.63
+payer swap 7y        market         357334     357334          0          0     313555     225692    1.11
+swaption 1y x 9y     regression     140921          0          0          0     191368     175534    0.95
+swaption 1y x 9y     zero           327845     217606      50993      59246     286520     179410    2.13
+swaption 1y x 9y     market         321545     211306      50993      59246     276961     170902    2.73
+Bermudan 10y nc 1y   regression     112473          0          0          0     136252     146472    0.31
+Bermudan 10y nc 1y   zero           305434     181736      90033      33665     286582     237170    1.45
+Bermudan 10y nc 1y   market         301978     178280      90033      33665     280505     228151    2.08
+sold Bermudan        regression     112473          0          0          0     136252     146472    0.32
+sold Bermudan        zero           271769     181736      90033          0     252058     216890    1.66
+sold Bermudan        market         268313     178280      90033          0     245981     207871    2.68
+Bermudan less swap   regression      34823          0          0          0      72091      92656    0.79
+Bermudan less swap   zero           177165      53466      90033      33665     201632     175789    2.21
+Bermudan less swap   market         175762      52064      90033      33665     198753     170911    2.91
+10y less 5y swap     regression      10860          0          0          0      19815     101019    0.35
+10y less 5y swap     zero           126925     126925          0          0     121585     177230    1.21
+10y less 5y swap     market         136846     136846          0          0     127759     174134    1.86

@@ -43,7 +43,8 @@ observability belong in `~/quant-platform`, not here.
 
 Each pricing emits a `pricing.valuation` (`api/app/valuation.py`) that
 `POST /api/admin/replay/{id}` can replay (`api/app/replay.py`), as it does an
-`xva.valuation` (`api/app/xva_record.py`). The xVA of a portfolio's netting set
+`xva.valuation` (`api/app/xva_record.py`) and a `frtb.capital`
+(`api/app/frtb_record.py`). The xVA of a portfolio's netting set
 is not replayable: its portfolio is not recorded.
 
 ## The trial ledger's statements

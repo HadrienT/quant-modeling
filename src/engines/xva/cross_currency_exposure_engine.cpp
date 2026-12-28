@@ -489,8 +489,8 @@ namespace quantModeling
             std::vector<Real> deviation_;
         };
 
-        /// The instrument as its two streams of flows — or, for an option,
-        /// as its own future value.
+        /// The instrument as its two streams of flows — or, for an option or
+        /// a floating swap, as its own future value.
         class StreamBuilder final : public IInstrumentVisitor
         {
           public:
@@ -499,7 +499,7 @@ namespace quantModeling
                 : model_(model), smile_(std::move(smile)), settings_(settings) {}
 
             std::vector<Flow> domestic, foreign;
-            std::unique_ptr<CrossCurrencyFutureValue> option;
+            std::unique_ptr<CrossCurrencyFutureValue> own;
 
             /// An option on the exchange rate (or on the asset the foreign
             /// currency stands for), cash-settled, on `notional` units: a
@@ -510,14 +510,14 @@ namespace quantModeling
                     throw InvalidInput("two-currency engine: an option needs a payoff and an exercise");
                 if (o.exercise->type() != ExerciseType::European)
                 {
-                    option = make_early_exercise_option(o, model_, settings_, smile_);
+                    own = make_early_exercise_option(o, model_, settings_, smile_);
                     return;
                 }
                 if (o.exercise->dates().size() != 1)
                     throw InvalidInput("two-currency engine: a European option has one exercise date");
-                option = std::make_unique<SpotOption>(o.payoff->strike(), o.exercise->dates().front(),
-                                                      o.payoff->type() == OptionType::Call, o.notional,
-                                                      model_, smile_);
+                own = std::make_unique<SpotOption>(o.payoff->strike(), o.exercise->dates().front(),
+                                                   o.payoff->type() == OptionType::Call, o.notional,
+                                                   model_, smile_);
             }
 
             void visit(const DigitalOption &o) override
@@ -527,9 +527,9 @@ namespace quantModeling
                     throw InvalidInput("two-currency engine: a digital option needs a payoff and one exercise date");
                 if (o.payoff_type != DigitalPayoffType::CashOrNothing)
                     throw UnsupportedInstrument("two-currency engine: a digital option pays cash or nothing");
-                option = std::make_unique<SpotDigital>(o.payoff->strike(), o.exercise->dates().front(),
-                                                       o.payoff->type() == OptionType::Call,
-                                                       o.cash_amount * o.notional, model_, smile_);
+                own = std::make_unique<SpotDigital>(o.payoff->strike(), o.exercise->dates().front(),
+                                                    o.payoff->type() == OptionType::Call,
+                                                    o.cash_amount * o.notional, model_, smile_);
             }
 
             void visit(const FXForward &forward) override
@@ -571,6 +571,13 @@ namespace quantModeling
                 // The notionals come back at maturity.
                 foreign.push_back({swap.maturity, side * swap.foreign_notional});
                 domestic.push_back({swap.maturity, -side * swap.domestic_notional});
+            }
+
+            void visit(const CrossCurrencyBasisSwap &swap) override
+            {
+                if (smile_)
+                    throw UnsupportedInstrument("smile option: the instrument is not an option");
+                own = make_cross_currency_basis_swap(swap, model_);
             }
 
           private:
@@ -644,8 +651,8 @@ namespace quantModeling
     {
         StreamBuilder builder(model);
         instrument.accept(builder);
-        if (builder.option)
-            return std::move(builder.option);
+        if (builder.own)
+            return std::move(builder.own);
         return std::make_unique<CashflowStreams>(std::move(builder.domestic),
                                                  std::move(builder.foreign), model);
     }
@@ -658,9 +665,9 @@ namespace quantModeling
             throw InvalidInput("smile option: a smile is needed");
         StreamBuilder builder(model, std::move(smile), settings);
         instrument.accept(builder);
-        if (!builder.option)
+        if (!builder.own)
             throw UnsupportedInstrument("smile option: the instrument is not an option");
-        return std::move(builder.option);
+        return std::move(builder.own);
     }
 
     std::shared_ptr<const SmileMap> make_smile_map(const std::vector<SmileQuote> &quotes, Time expiry,
@@ -748,14 +755,16 @@ namespace quantModeling
         if (trades_.empty())
             throw InvalidInput("two-currency engine: no trade");
         Time horizon = 0.0;
-        std::vector<Time> events;
+        std::vector<Time> events, shape;
         for (const Trade &trade : trades_)
         {
             horizon = std::max(horizon, trade.value->maturity());
             const std::vector<Time> times = trade.value->event_times();
             events.insert(events.end(), times.begin(), times.end());
+            const std::vector<Time> bends = trade.value->shape_times();
+            shape.insert(shape.end(), bends.begin(), bends.end());
         }
-        return exposure_grid(horizon, events, settings);
+        return exposure_grid(horizon, events, settings, shape);
     }
 
     std::vector<Time> CrossCurrencyExposureEngine::simulated_dates(const std::vector<Time> &times) const
@@ -961,7 +970,7 @@ namespace quantModeling
                 if (trades_[k].value->reads_past())
                     throw InvalidInput("two-currency engine: trade " + std::to_string(k) + " is " +
                                        trades_[k].value->name() +
-                                       ", whose payoff depends on the past of its share; a jump at default is not "
+                                       ", whose payoff depends on the past of its share or of the exchange rate; a jump at default is not "
                                        "computed with it");
                 else if (trades_[k].value->follows_smile())
                     throw InvalidInput("two-currency engine: trade " + std::to_string(k) +
@@ -988,7 +997,8 @@ namespace quantModeling
                     options.push_back(k);
         const std::size_t cube = K * (settings.keep_cashflows ? 2 : 1) + 1;
         // The capital projection works on its own copy of the options' prices.
-        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + 2 * options.size();
+        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + 2 * options.size() +
+                                     (settings.rate_level_tenor ? 1 : 0);
         if (N > settings.memory_limit_bytes / sizeof(Real) / n / matrices)
             throw InvalidInput("two-currency engine: " + std::to_string(K) + " trades x " +
                                std::to_string(N) + " paths x " + std::to_string(n) +
@@ -1066,6 +1076,14 @@ namespace quantModeling
 
         out.paths = N;
         out.discount_weight.resize(N * n);
+        std::vector<RateLevel> rate_level;
+        if (settings.rate_level_tenor)
+        {
+            for (const Time t : out.times)
+                rate_level.emplace_back(domestic, t, *settings.rate_level_tenor);
+            out.rate_level_tenor = *settings.rate_level_tenor;
+            out.rate_level.resize(N * n);
+        }
         out.trade_values.assign(K, std::vector<Real>(N * n));
         if (settings.keep_cashflows)
             out.trade_cashflows.assign(K, std::vector<Real>(N * n));
@@ -1222,6 +1240,8 @@ namespace quantModeling
                 {
                     const std::size_t j = kept[i];
                     out.discount_weight[row + i] = weight_scale[j] * std::exp(G_domestic[j] * x_d[j]);
+                    if (!rate_level.empty())
+                        out.rate_level[row + i] = rate_level[i](x_d[j]);
                     if (!monitored)
                         continue;
                     kept_d[i] = x_d[j];
