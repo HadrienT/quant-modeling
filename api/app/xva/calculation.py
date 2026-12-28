@@ -840,18 +840,26 @@ def _equity_warnings(
                 f"forward as the option struck at {share.calibration_strike:g}."
             )
         elif len(_without_smile(share, specs)) > 1:
+            # Named when options of another expiry are on their smile.
+            which = (
+                ", ".join(s.description for s in _without_smile(share, specs))
+                + ": valued"
+                if share.option_smiles
+                else "the other options are valued"
+            )
             said.append(
                 f"{'The share' if alone else share.ticker} has one volatility in the "
                 "model, calibrated on the option "
                 f"struck at {share.calibration_strike:g} expiring in "
-                f"{share.calibration_expiry:.2f} years: the other options are valued "
+                f"{share.calibration_expiry:.2f} years. {which[0].upper()}{which[1:]} "
                 "at it, without the smile."
             )
         if jump and share.smile is not None and _without_smile(share, specs):
             said.append(
                 "A jump at default is computed with the volatility of the simulation "
                 f"for every option on {share.ticker}, not with its smile: the values "
-                "differ from those of the same netting set without the jump."
+                "and the exposures, those without the jump included, are not those of "
+                "the same netting set asked for without a jump."
             )
     flat = [s for share in equity.shares for s in _without_smile(share, specs)]
     beyond = [
@@ -865,6 +873,21 @@ def _equity_warnings(
             "share, where a digital, a barrier or a forward start also depends on the "
             "smile and on how it moves. The value here is not the position's mark on the "
             "Portfolio page."
+        )
+    if any(s.kind == "equity_script" for s in specs) and any(
+        share.option_smiles for share in equity.shares
+    ):
+        said.append(
+            "The options on a share are valued on its smile and the scripts are not: "
+            "an option that hedges a script leaves a residual here that the market "
+            "does not."
+        )
+    if any(share.option_smiles for share in equity.shares):
+        said.append(
+            "The options on a share have the volatility of its smile, and the forward "
+            "of the xVA's own rate curve and of one dividend yield. The Portfolio page "
+            "takes the forward of the option chain when there is one: its marks can "
+            "differ from the values here."
         )
     return said
 

@@ -5134,6 +5134,11 @@ One volatility is kept, and said in the warnings, for a share without an option 
 smile the library refuses, and for a script. The response lists the smiles (`market.equities[].option_smiles`) and the audit event holds
 their hash and says in its scheme that they were used. There is no switch back.
 
+**Limits on the site.** The forward stays the xVA's own (SOFR curve, one dividend yield), when the Portfolio page takes that of the option
+chain: the marks differ (0.7 to 2.6 % for 50 bp a year of carry). An option that hedges a script leaves a residual, one on the smile
+and the other not. The sensitivities take about twice as long: on 4 shared cores, 40 Americans on 2 shares and 10 expiries at 20,000
+paths go from 98 s to over the route's limit of 120 s (408); 24 options at the default 5,000 paths go from 5 s to 12 s.
+
 Before and after, on the netting sets of the site's demonstration portfolio « equity OTC » and on two made of the same options. The
 smiles are those the site showed for the 24 December 2026 snapshot; the rates, credit spreads and correlations are those of the tests, not the day's, so
 the differences are to be read, not the levels (dollars, 10,000 paths):

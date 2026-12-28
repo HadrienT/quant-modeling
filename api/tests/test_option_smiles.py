@@ -205,13 +205,40 @@ def test_the_vega_is_that_of_the_whole_smile(smiles):  # noqa: F811
     )
 
 
-def test_the_sensitivities_are_those_of_the_valuation(smiles):  # noqa: F811
+def test_the_sensitivities_are_those_of_the_valuation(
+    smiles, monkeypatch  # noqa: F811
+):
     pf = _pf(_option(100.0), _option(75.0, call=False, years=1), quantity=1000.0)
-    unilateral = risks(pf, paths=5000).json()["adjustments"]["cva_unilateral"]
-    body = ledger(pf, paths=5000)["adjustments"]
-    assert unilateral["value"] == pytest.approx(
-        body["cva_unilateral"], abs=4 * unilateral["error"]
+
+    def unilateral():
+        body = risks(pf, paths=5000).json()["adjustments"]["cva_unilateral"]
+        return body["value"], ledger(pf, paths=5000)["adjustments"]["cva_unilateral"]
+
+    on_the_smile, valued = unilateral()
+    flat, _ = without_smiles(monkeypatch, unilateral)
+    # The same paths: far closer than the smile moves them.
+    assert on_the_smile == pytest.approx(valued, rel=1e-3)
+    assert abs(on_the_smile / flat - 1.0) > 0.01
+
+
+def test_what_is_not_on_a_smile_is_said(monkeypatch):
+    """One expiry refused, the other accepted: the options are named."""
+    pf = _pf(
+        _option(100.0),
+        _option(90.0),
+        _option(80.0, call=False, years=1),
+        quantity=1000.0,
     )
+    steep = lambda K: 0.45 - 0.25 * math.tanh((K - 100.0) / 3.0)  # noqa: E731
+    _with_smile(monkeypatch, lambda K, T: steep(K) if T > 1.5 else 0.25)
+    body = ledger(pf)
+    (one,) = body["market"]["equities"][0]["option_smiles"]
+    assert one["expiry"] == pytest.approx(1.0, abs=0.02)
+    (said,) = [w for w in body["warnings"] if "without the smile" in w]
+    assert said.count("struck at") == 1 and "The other options" not in said
+    names = [t["description"] for t in body["trades"]]
+    assert names[0] in said and names[1] in said and names[2] not in said
+    assert any("the forward of the option chain" in w for w in body["warnings"])
 
 
 def test_the_record_holds_the_hash_of_the_smiles(smiles):  # noqa: F811
