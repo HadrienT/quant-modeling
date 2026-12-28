@@ -26,6 +26,9 @@ namespace quantModeling
     {
         Real mean_reversion = 0.0;
         Real sigma = 0.0;
+        /// False when a was fixed or the fit stopped at a bound of a: σ alone
+        /// then follows the quotes (hull_white_calibration_sensitivity).
+        bool mean_reversion_free = false;
         /// rmse and worst_residual in basis points of normal vol.
         calibration::CalibrationReport report;
         std::vector<Real> strikes;     ///< the ATM forward swap rate of each quote
