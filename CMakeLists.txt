@@ -190,17 +190,6 @@ target_sources(quantModeling
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
         src/market/calibration/levenberg_marquardt.cpp
-        src/instruments/equity/vanilla.cpp
-        src/instruments/equity/asian.cpp
-        src/instruments/equity/barrier.cpp
-        src/instruments/equity/future.cpp
-        src/instruments/equity/variance_swap.cpp
-        src/instruments/fx/forward.cpp
-        src/instruments/fx/option.cpp
-        src/instruments/commodity/forward.cpp
-        src/instruments/commodity/option.cpp
-        src/instruments/rates/zero_coupon_bond.cpp
-        src/instruments/rates/fixed_rate_bond.cpp
         src/models/equity/sabr.cpp
         src/engines/pde/sabr_pde.cpp
         src/engines/pde/sabr_pde_2d.cpp
@@ -218,14 +207,10 @@ target_sources(quantModeling
         src/engines/mc/sabr_path_distribution.cpp
         src/engines/mc/script_engine.cpp
         src/engines/mc/variance_risks_crn.cpp
-        src/models/rates/flat_rate.cpp
         src/models/rates/vasicek.cpp
         src/models/rates/gaussian_bond_option.cpp
         src/models/rates/cir.cpp
         src/models/rates/hull_white.cpp
-        src/instruments/rates/bond_option.cpp
-        src/instruments/rates/capfloor.cpp
-        src/instruments/rates/caplet.cpp
         src/engines/analytic/short_rate.cpp
         src/engines/analytic/variance_swap.cpp
         src/engines/analytic/fx.cpp
@@ -252,7 +237,6 @@ target_sources(quantModeling
         src/pricers/adapters/commodity_schwartz_smith.cpp
         src/engines/analytic/digital.cpp
         src/engines/analytic/multi_asset.cpp
-        src/instruments/equity/digital.cpp
         src/pricers/adapters/equity_digital.cpp
         src/utils/thread_pool.cpp
 )
