@@ -1102,21 +1102,31 @@ def _differentiated(
     return kept
 
 
+def _scenario_everywhere(req: XvaSensitivitiesRequest) -> bool:
+    """Whether every adjustment is under a wrong-way scenario: asked for, on a
+    parameter that is not zero."""
+    return req.wrong_way_everywhere and (
+        req.wrong_way_risk != 0.0 or req.own_wrong_way_risk != 0.0
+    )
+
+
 def _margin_differentiated(
-    req: XvaSensitivitiesRequest, specs: List[_Spec]
+    req: XvaSensitivitiesRequest, whole: List[_Spec]
 ) -> Optional[dict]:
     """The initial margin of the run, or None. The sensitivities are those of
-    the margin the valuation shows: where that one is SIMM on every path, which
-    is not differentiated, the regression has to be asked for by name."""
+    the margin the valuation shows, which is chosen on the `whole` netting set,
+    trades left out of the sensitivities included: where it is SIMM on every
+    path, which is not differentiated, the regression has to be asked for by
+    name."""
     if req.csa is None or not req.csa.initial_margin:
         return None
-    model, _ = _margin_model(req, specs)
+    model, _ = _margin_model(req, whole)
     if model != "regression":
         raise XvaInputError(
             "The initial margin of this netting set is ISDA SIMM on every path, "
-            "which is not differentiated. Ask for the regression model "
-            "(initial_margin_model `regression`): the adjustments are then those of "
-            "that margin."
+            "which is not differentiated. Choose the regression model in the margin "
+            "agreement (initial_margin_model `regression`): the adjustments are then "
+            "those of that margin."
         )
     return {
         "confidence": 0.99,
@@ -1127,19 +1137,21 @@ def _margin_differentiated(
 
 
 def _capital_differentiated(
-    req: XvaSensitivitiesRequest, specs: List[_Spec]
+    req: XvaSensitivitiesRequest, whole: List[_Spec], specs: List[_Spec]
 ) -> Optional[str]:
     """How the exposure at default of the KVA is measured, or None when no
-    capital is asked for; refuses what the library does not differentiate."""
+    capital is asked for; refuses what the library does not differentiate. The
+    method is the valuation's, chosen on the `whole` netting set; `specs` are
+    the trades differentiated."""
     if req.capital is None:
         return None
-    method, _ = _capital_method(req, specs)
+    method, _ = _capital_method(req, whole)
     if req.capital.stressed is not None or req.capital.future_ead == "path_by_path":
         raise XvaInputError(
             "The sensitivities of the KVA are computed neither with a stressed "
             "calibration nor with an exposure at default path by path."
         )
-    if method == "internal_model" and req.wrong_way_everywhere:
+    if method == "internal_model" and _scenario_everywhere(req):
         raise XvaInputError(
             "The KVA of the internal models method is not differentiated with every "
             "adjustment under wrong-way risk: use sa_ccr, or leave "
@@ -1167,7 +1179,7 @@ def _margin_capital_warnings(req: XvaSensitivitiesRequest, margin: bool) -> List
         said.append(
             "Initial margin: the regression of the margin is smoothed where its fitted "
             "variance nears zero, so the adjustments differ slightly from the "
-            "valuation's, by up to about half a percent in our tests. The errors of "
+            "valuation's, by up to about 2 % on 8,192 paths in our tests, more with fewer. The errors of "
             "the CVA's and the DVA's sensitivities to the volatilities come out too "
             "large, 1.4 to 6.5 times at 8,192 paths, more with fewer."
         )
@@ -1176,10 +1188,13 @@ def _margin_capital_warnings(req: XvaSensitivitiesRequest, margin: bool) -> List
                 "The initial margin given for today is held fixed: its own move with "
                 "the market is not in the sensitivities."
             )
-    if req.wrong_way_everywhere and req.wrong_way_risk != 0.0:
+    if _scenario_everywhere(req):
         said.append(
             "Every adjustment is under the wrong-way scenario, the unilateral CVA "
             "included: so is the SA-CVA capital computed from it."
+            if req.wrong_way_risk != 0.0
+            else "Every adjustment that reads the bank's own default is under its "
+            "wrong-way scenario; the unilateral CVA and the SA-CVA capital are not."
         )
     elif req.wrong_way_risk != 0.0:
         said.append(
@@ -1254,8 +1269,8 @@ def compute_sensitivities(
             "The sensitivities are computed under one euro curve: leave "
             "euro_two_curves out. They are then those of the adjustments without it."
         )
-    margin = _margin_differentiated(req, specs)
-    method = _capital_differentiated(req, specs)
+    margin = _margin_differentiated(req, whole)
+    method = _capital_differentiated(req, whole, specs)
     if req.own_wrong_way_risk != 0.0 and not req.wrong_way_everywhere:
         raise XvaInputError(_OWN_ALONE)
     counterparty, own = _parties(req, rates, warnings, today)
@@ -1525,7 +1540,10 @@ def compute_sensitivities(
             second is not None,
             term_structure=second is not None and req.volatility_term_structure,
             issuers=bool(counterparty.issuer or own.issuer),
-            held=margin is not None or capital is not None or req.wrong_way_risk != 0.0,
+            held=margin is not None
+            or capital is not None
+            or req.wrong_way_risk != 0.0
+            or req.own_wrong_way_risk != 0.0,
         ),
     )
 

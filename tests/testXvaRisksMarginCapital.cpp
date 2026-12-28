@@ -4,6 +4,7 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
+#include "quantModeling/risk/regulatory/sa_ccr_path.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/rng.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -748,4 +749,42 @@ namespace quantModeling
     }
 
     INSTANTIATE_TEST_SUITE_P(Cases, TwoFactorMarginCapitalRisks, ::testing::Bool());
+
+    namespace
+    {
+        /// A number and its derivative.
+        struct WithSlope
+        {
+            Real v = 0.0, d = 0.0;
+            WithSlope(Real value = 0.0, Real slope = 0.0)
+                : v(value), d(slope) {}
+            friend WithSlope operator+(WithSlope a, WithSlope b) { return {a.v + b.v, a.d + b.d}; }
+            friend WithSlope operator*(WithSlope a, WithSlope b) { return {a.v * b.v, a.d * b.v + a.v * b.d}; }
+            friend WithSlope operator/(WithSlope a, WithSlope b)
+            {
+                const Real q = a.v / b.v;
+                return {q, (a.d - q * b.d) / b.v};
+            }
+            friend bool operator<(WithSlope a, WithSlope b) { return a.v < b.v; }
+            friend WithSlope exp(WithSlope a) { return {std::exp(a.v), std::exp(a.v) * a.d}; }
+        };
+    } // namespace
+
+    // An option about to expire far out of the money: its add-on underflows,
+    // under a value well below the collateral. Slope 0 x inf before.
+    TEST(SaCcrMultiplier, HasASlopeOnAVanishingAddOnAndTheSameValue)
+    {
+        for (const Real add_on : {1e4, 1.0, 1e-50, 1e-140, 1e-153, 1e-200, 1e-300})
+        {
+            const WithSlope m = sa_ccr::multiplier_of(WithSlope(-1e5, 1.0), WithSlope(add_on, 1.0));
+            EXPECT_TRUE(std::isfinite(m.d)) << add_on;
+            EXPECT_EQ(m.v, 0.05 + 0.95 * std::exp(-1e5 / (1.9 * add_on))) << add_on;
+        }
+        // Around the switch to the floor, no bit moves.
+        for (Real x = 48.0; x < 52.0; x += 0.01)
+            EXPECT_EQ(sa_ccr::multiplier_of(-1.9 * x, 1.0),
+                      sa_ccr::multiplier_floor +
+                          (1.0 - sa_ccr::multiplier_floor) *
+                              std::exp(-1.9 * x / (2.0 * (1.0 - sa_ccr::multiplier_floor))));
+    }
 } // namespace quantModeling

@@ -506,7 +506,8 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
         "Not covered",
         [
             "Scripts, an initial margin that is SIMM on every path, a jump at the "
-            "counterparty's default, and a capital with a stressed calibration or an "
+            "counterparty's default, a hazard rate that follows the level of rates, "
+            "and a capital with a stressed calibration or an "
             "exposure at default path by path are not differentiated.",
         ],
     ),

@@ -165,10 +165,10 @@ def test_a_request_without_them_gets_what_it_did():
     assert "Margin, capital and wrong-way risk" not in titles
 
 
-def test_a_bermudan_has_the_margin_of_the_valuation_and_the_internal_model():
+def test_a_bermudan_has_them_by_the_internal_model():
     body = sensitivities(
         portfolio="bermudan",
-        csa={"initial_margin": True},  # auto: the regression, as in the valuation
+        csa=MARGIN,
         capital={"method": "internal_model"},
         **SPREADS,
     )
@@ -180,7 +180,7 @@ def test_a_bermudan_has_the_margin_of_the_valuation_and_the_internal_model():
 def test_two_currencies_have_them_too():
     body = sensitivities(
         portfolio="two_currencies",
-        csa=MARGIN,
+        csa={"initial_margin": True},  # auto: the regression, as in the valuation
         capital={"method": "internal_model"},
         **SPREADS,
     )
@@ -190,7 +190,10 @@ def test_two_currencies_have_them_too():
 
 
 def test_what_is_not_differentiated_is_refused_and_says_what_to_ask():
-    assert "initial_margin_model `regression`" in refused(csa={"initial_margin": True})
+    # auto: SIMM on every path.
+    for portfolio in ("single_swap", "bermudan"):
+        said = refused(portfolio=portfolio, csa={"initial_margin": True})
+        assert "initial_margin_model `regression`" in said
     internal = {"method": "internal_model"}
     assert "stressed" in refused(capital={**internal, "stressed": {"sigma": 0.02}})
     assert "path by path" in refused(capital={**internal, "future_ead": "path_by_path"})
@@ -199,3 +202,32 @@ def test_what_is_not_differentiated_is_refused_and_says_what_to_ask():
     )
     assert "`internal_model`" in refused(portfolio="bermudan", capital={})
     assert "wrong_way_everywhere" in refused(own_wrong_way_risk=5)
+
+
+@pytest.mark.parametrize("portfolio", ["bought_swaption", "sold_swaption"])
+def test_swaptions_alone_have_the_kva_of_the_standardised_approach(portfolio):
+    # About to expire out of the money, their add-on underflows: its slope was
+    # not a number.
+    request = {"portfolio": portfolio, "csa": MARGIN, "capital": {}, **SPREADS}
+    body = sensitivities(**request)
+    assert body["sa_cva"]["capital"] > 0.0
+    kva = body["adjustments"]["kva"]
+    expected = run(**request)["adjustments"]["kva"]
+    expected = expected["value"] if isinstance(expected, dict) else expected
+    assert expected < 0.0
+    # The margin is smoothed here: about 1.5 % on this book (WP 23).
+    assert kva["value"] == pytest.approx(expected, rel=0.025)
+
+
+def test_a_scenario_on_the_bank_alone_and_one_at_zero():
+    own = sensitivities(wrong_way_everywhere=True, own_wrong_way_risk=10, **SPREADS)
+    said = " ".join(own["warnings"])
+    assert "the unilateral CVA and the SA-CVA capital are not" in said
+    titles = [s["title"] for s in own["methodology"]]
+    assert "Margin, capital and wrong-way risk" in titles
+    plain = sensitivities(capital={"method": "internal_model"}, **SPREADS)
+    zero = sensitivities(
+        capital={"method": "internal_model"}, wrong_way_everywhere=True, **SPREADS
+    )
+    assert zero["adjustments"] == plain["adjustments"]
+    assert "wrong-way scenario" not in " ".join(zero["warnings"])
