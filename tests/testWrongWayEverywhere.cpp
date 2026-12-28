@@ -607,18 +607,21 @@ namespace quantModeling
     void errors_are_the_dispersion(std::size_t paths, int seeds, Real band)
     {
         const CrossCurrencyHullWhiteModel m = model();
-        for (const auto &[b, own_b, jump, collateral, future] :
-             {std::tuple{-0.08, 0.0, 0.0, false, FutureExposure::ExpectedProfile},
-              std::tuple{0.05, 0.08, 0.0, false, FutureExposure::ExpectedProfile},
-              std::tuple{-0.06, -0.06, 0.0, true, FutureExposure::ExpectedProfile},
-              std::tuple{0.0, 0.0, -0.25, true, FutureExposure::ExpectedProfile}})
+        for (const auto &[b, own_b, jump, collateral, hazard] :
+             {// A weak name: with a(t) taken as known the unilateral CVA's
+              // error is 1.8 times too small.
+              std::tuple{-0.1, 0.0, 0.0, false, 0.15}, std::tuple{-0.08, 0.0, 0.0, false, 0.0},
+              std::tuple{0.05, 0.08, 0.0, false, 0.0},
+              std::tuple{-0.06, -0.06, 0.0, true, 0.0},
+              std::tuple{0.0, 0.0, -0.25, true, 0.0}})
         {
             CrossCurrencyExposureEngine engine(m);
             add_book(engine);
             XvaInputs in = inputs(b, own_b, collateral);
             in.capital = capital(book_trades());
             in.capital->method = collateral ? ExposureMethod::InternalModel : ExposureMethod::SaCcr;
-            in.capital->future_exposure = future;
+            if (hazard > 0.0)
+                in.counterparty = CreditCurve(hazard);
             if (collateral)
             {
                 in.initial_margin = DimSettings{};
