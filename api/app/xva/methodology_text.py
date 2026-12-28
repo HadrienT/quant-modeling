@@ -875,6 +875,54 @@ def jump_explanation(jumps: Dict[str, float]) -> str:
     )
 
 
+_FLOATING_SWAP_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "The floating cross-currency swap",
+        [
+            "The two parties exchange notionals, pay each other the floating rate of "
+            "the currency they received, every quarter, and exchange the notionals "
+            "back at maturity. The spread on the euro leg is the basis. An overnight "
+            "rate is read as the rate of the quarter seen from its first day: the "
+            "value is the same up to that day.",
+            "With a notional reset, the dollar notional becomes the value of the euro "
+            "one at the start of every quarter, and the difference is paid. The dollar "
+            "leg is then a chain of three-month loans of an amount set by the exchange "
+            "rate, each worth, before it starts, a formula of the scenario: nothing "
+            "is regressed.",
+            "The basis is set so that the swap is worth zero in this model. With one "
+            "euro curve that is zero; with two, it is minus the gap between Euribor "
+            "and €STR, which is not a cross-currency basis. The market's own "
+            "cross-currency basis is in no free source, and is missing from the "
+            "forward exchange rate too. The quarterly Euribor coupons are read on the "
+            "curve of the traded swaps: the gap between three- and six-month Euribor "
+            "is not modelled. The regulatory add-on treats the swap as a foreign-exchange "
+            "trade up to its final exchange, whether its notional is reset or not.",
+            "Source: Gregory, The xVA Challenge, 4th ed., Wiley, 2020, on "
+            "mark-to-market cross-currency swaps.",
+        ],
+    ),
+]
+
+
+_TWO_CURVE_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Two euro curves",
+        [
+            "Overnight swaps on €STR give the curve that discounts euros; the "
+            "coupons are read on a second curve, built so that the traded Euribor "
+            "swaps, discounted on €STR, are worth zero. The forward exchange rate "
+            "uses the €STR curve. The volatility of each swaption trade and the "
+            "euro rate model are computed on the same two curves.",
+            "One rate is simulated: the gap between the two curves is the one of "
+            "today at every date of the future. The risk of that gap is not in the "
+            "exposure.",
+            "Source: Henrard, Interest Rate Modelling in the Multi-Curve Framework, "
+            "Palgrave Macmillan, 2014, on the deterministic basis.",
+        ],
+    ),
+]
+
+
 #: When the netting set holds both.
 _EURO_AND_SHARE_SECTIONS = [
     (
@@ -915,6 +963,8 @@ def methodology(
     jump: bool = False,
     term_structure: bool = False,
     issuers: bool = False,
+    two_curves: bool = False,
+    floating_swap: bool = False,
     rates_hazard: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`, `simm_rates`: the version of ISDA SIMM the margins were
@@ -922,6 +972,8 @@ def methodology(
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
+        + (_TWO_CURVE_SECTIONS if two_curves else [])
+        + (_FLOATING_SWAP_SECTIONS if floating_swap else [])
         + (_EQUITY_SECTIONS if equity else [])
         + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])

@@ -3295,6 +3295,11 @@ export interface components {
             curve_as_of: string;
             /** Curve Label */
             curve_label: string;
+            /**
+             * Discount Curve Label
+             * @description The curve that discounts, with `euro_two_curves`; none when the curve of `curve_label` does both
+             */
+            discount_curve_label?: string | null;
             /** Fx Volatilities */
             fx_volatilities: components["schemas"]["FxVolatilityPoint"][];
             /**
@@ -5548,6 +5553,11 @@ export interface components {
              */
             device: "auto" | "cpu" | "gpu";
             /**
+             * Euro Two Curves
+             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros
+             */
+            euro_two_curves?: boolean;
+            /**
              * Funding Detail
              * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
              */
@@ -5638,6 +5648,11 @@ export interface components {
             equity_buckets?: {
                 [key: string]: number;
             };
+            /**
+             * Euro Two Curves
+             * @description As in the valuation; refused here for a netting set with euros: the sensitivities are computed under one euro curve
+             */
+            euro_two_curves?: boolean;
             /**
              * Lending Spread
              * @default 0
@@ -9777,7 +9792,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            id: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /** Label */
             label: string;
             /** Lesson */
@@ -9843,6 +9858,11 @@ export interface components {
              */
             device: "auto" | "cpu" | "gpu";
             /**
+             * Euro Two Curves
+             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros
+             */
+            euro_two_curves?: boolean;
+            /**
              * Funding Detail
              * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
              */
@@ -9891,7 +9911,7 @@ export interface components {
              * @default single_swap
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /**
              * Recovery
              * @default 0.4
@@ -9998,7 +10018,7 @@ export interface components {
              * Portfolio
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /** Portfolio Label */
             portfolio_label: string;
             risk: components["schemas"]["ExposureProfileOut"] | null;
@@ -10066,6 +10086,11 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Euro Two Curves
+             * @description As in the valuation; refused here for a netting set with euros: the sensitivities are computed under one euro curve
+             */
+            euro_two_curves?: boolean;
+            /**
              * Lending Spread
              * @default 0
              */
@@ -10091,7 +10116,7 @@ export interface components {
              * @default single_swap
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /**
              * Recovery
              * @default 0.4
@@ -10170,7 +10195,7 @@ export interface components {
              * Portfolio
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /** Portfolio Label */
             portfolio_label: string;
             sa_cva: components["schemas"]["SaCvaOut"];
@@ -10231,6 +10256,11 @@ export interface components {
              * @description The foreign coupon of a cross-currency swap
              */
             foreign_rate?: number | null;
+            /**
+             * Foreign Spread
+             * @description The basis of a floating cross-currency swap: the spread over the foreign floating rate
+             */
+            foreign_spread?: number | null;
             /** Incremental Cva */
             incremental_cva: number;
             /**
@@ -10242,7 +10272,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "american_option" | "equity_digital" | "equity_script" | "cashflow";
+            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "cross_currency_basis_swap" | "equity_option" | "american_option" | "equity_digital" | "equity_script" | "cashflow";
             /**
              * Marginal Cva
              * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
@@ -10267,6 +10297,11 @@ export interface components {
              * @description -1 for a sold option
              */
             quantity: number;
+            /**
+             * Resets
+             * @description Of a floating cross-currency swap: true when its domestic notional is set back to the value of the foreign one every period
+             */
+            resets?: boolean | null;
             /**
              * Script
              * @description The text of a scripted trade
