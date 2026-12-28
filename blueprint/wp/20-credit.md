@@ -109,6 +109,9 @@ What to know before using them:
 
 ### In the xVA, turned off (#928, 2026-12-28)
 
+**Decided by the maintainer on 2026-12-28, on the table below: the page keeps the
+ratings.** Three of the thirteen banks had a curve on each of the ten days.
+
 With `QM_XVA_CDS=1` on the server, a request may name the counterparty or the bank
 (`counterparty_issuer`, `own_issuer`, and `issuer` of a portfolio's counterparty)
 among the thirteen banks of `api/app/xva/issuers.py`. Off, the default, a request
