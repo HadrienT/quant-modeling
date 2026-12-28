@@ -26,8 +26,9 @@ Choices, all made before the first run on the database:
 - **A contract of the book without a usable quote** is marked on the line through
   the vols of its two neighbours in strike, or at the nearest one beyond the last
   quote. The share of such marks is printed.
-- **A line whose expiry was rejected at either close** is left out of that day,
-  on both sides of the test. The share is printed.
+- **A line whose expiry is not usable at either close** (rejected by data-ingest, or
+  under five quotes) is left out of that day, on both sides of the test. The share
+  is printed. The vol factors of a day are drawn from the expiries of both closes.
 - **A day is a pair of consecutive sessions**, both stored; a pair belongs to the
   year of its second session. MAR32 reads the last 250 days, so the last 250 pairs
   of the year are kept; the number used, and the pairs missing, are printed.
@@ -82,6 +83,7 @@ FIRST_THETADATA_YEAR = 2024  # its first whole year; OptionsDX ends with 2023
 SPOT_DAYS = 45
 MAX_TTM = 2.6  # years read: the book's two, and the pillar beyond them
 LINES = 30
+MIN_DAYS = 200  # a year with fewer is shown, not judged
 
 
 # ── What a close holds ───────────────────────────────────────────────────────
@@ -106,6 +108,7 @@ class Day:
     date: date
     as_of: datetime
     expiries: dict[date, Expiry]
+    method: int = 0  # data-ingest's method version
     spot: float = 0.0
 
     def __post_init__(self) -> None:
@@ -121,7 +124,9 @@ def days_to(d: Day, e: date) -> int:
 
 
 def read_days(conn, source: str, start: date, end: date) -> tuple[list[date], dict]:
-    """The sessions of [start, end], and the closes stored for them."""
+    """The sessions of [start, end], and the closes stored for them. A strike off
+    the listed grid of 5 points is corrupt (data-ingest#124): sessions computed
+    before data-ingest flagged them may still pass the filter."""
     sessions = [
         r[0]
         for r in conn.execute(
@@ -130,13 +135,15 @@ def read_days(conn, source: str, start: date, end: date) -> tuple[list[date], di
             (start, end),
         )
     ]
-    at = dict(
-        conn.execute(
-            "SELECT date, valuation_time FROM options.chain_history_iv_loads "
+    at = {
+        d: (t, version)
+        for d, t, version in conn.execute(
+            "SELECT date, valuation_time, method_version "
+            "FROM options.chain_history_iv_loads "
             "WHERE source = %s AND ticker = %s AND date BETWEEN %s AND %s",
             (source, TICKER, start, end),
-        ).fetchall()
-    )
+        )
+    }
     terms: dict[date, list] = {}
     for d, *rest in conn.execute(
         "SELECT date, expiry, ttm, forward, discount "
@@ -156,7 +163,7 @@ def read_days(conn, source: str, start: date, end: date) -> tuple[list[date], di
             "SELECT expiry, strike, implied_vol, option_type = 'call', mid, "
             "(ask - bid) / 2 FROM options.chain_history_iv WHERE source = %s "
             "AND ticker = %s AND date = %s AND root = %s AND flags & 247 = 0 "
-            "AND ttm <= %s ORDER BY expiry, strike",
+            "AND mod(strike::numeric, 5) = 0 AND ttm <= %s ORDER BY expiry, strike",
             (source, TICKER, d, OPTION_ROOT, MAX_TTM),
         ):
             quotes.setdefault(e, []).append(rest)
@@ -175,7 +182,8 @@ def read_days(conn, source: str, start: date, end: date) -> tuple[list[date], di
                     q[:, 4],
                 )
         if expiries:
-            days[d] = Day(d, at[d].astimezone(timezone.utc), expiries)
+            closed_at, version = at[d]
+            days[d] = Day(d, closed_at.astimezone(timezone.utc), expiries, version)
     return sessions, days
 
 
@@ -191,11 +199,12 @@ def mark(x: Expiry, strike: float) -> tuple[float, int | None]:
     return float(np.interp(strike, x.strikes, x.vols)), None
 
 
-def factors(d: Day) -> dict:
-    """The study's factors: 17 strikes an expiry, evenly spread over 2.5
-    standard deviations at a vol of 20 %, here the nearest ones quoted."""
+def factors(d: Day, expiries: list[date]) -> dict | None:
+    """The study's factors on these expiries: 17 strikes each, evenly spread over
+    2.5 standard deviations at a vol of 20 %, here the nearest ones quoted. None
+    when no expiry has five of them."""
     slices = []
-    for e in sorted(d.expiries):
+    for e in expiries:
         x = d.expiries[e]
         if days_to(d, e) < 7:
             continue
@@ -203,8 +212,7 @@ def factors(d: Day) -> dict:
         step = 2.0 * width / 16
         logs = np.log(x.strikes / d.spot)
         nearest = {
-            int(np.argmin(np.abs(logs - g))): None
-            for g in np.linspace(-width, width, 17)
+            int(np.argmin(np.abs(logs - g))) for g in np.linspace(-width, width, 17)
         }
         keep = sorted(j for j in nearest if abs(logs[j]) <= width + 0.5 * step)
         if len(keep) >= 5:
@@ -216,7 +224,15 @@ def factors(d: Day) -> dict:
                     "vols": x.vols[keep].tolist(),
                 }
             )
-    return qm.smile_factor_curve(slices, PILLARS)
+    return qm.smile_factor_curve(slices, PILLARS) if slices else None
+
+
+def both_factors(a: Day, b: Day) -> tuple[dict | None, dict | None]:
+    """The factors of two closes on the expiries they share. An expiry rejected at
+    one of them would otherwise move the pillars it feeds, with no move of the
+    market."""
+    shared = [e for e in sorted(a.expiries) if e in b.expiries and days_to(b, e) >= 7]
+    return factors(a, shared), factors(b, shared)
 
 
 # ── The book ─────────────────────────────────────────────────────────────────
@@ -325,35 +341,53 @@ def check_prices(d: Day, lines: list[Line], priced: dict) -> None:
 @dataclass
 class Coverage:
     line_days: int = 0
-    left_out: int = 0  # expiry rejected at one of the closes
+    left_out: int = 0  # expiry not usable at one of the closes
     marks: int = 0
     filled: int = 0  # marked on the neighbours
 
 
-def pairs_of(sessions: list[date], days: dict, first: date) -> list[tuple]:
-    """(evening before, open, close) of the consecutive sessions stored, the
-    close on `first` or after. The evening before is for the late explain. A
-    pair without an expiry to hedge on, at both closes, cannot be explained: it
-    counts as missing."""
-    return [
-        (days[z], days[a], days[b])
-        for z, a, b in zip(sessions, sessions[1:], sessions[2:])
-        if b >= first
-        and z in days
-        and a in days
-        and b in days
-        and None not in hedge_expiries(days[a], days[b])
-    ]
+@dataclass
+class Pair:
+    """A day of P&L: its two closes, and their factors. `late` is the factors of
+    the evening before and of the open, for the explain that runs a day late."""
+
+    opened: Day
+    closed: Day
+    curves: tuple[dict, dict]
+    late: tuple[dict, dict]
+
+
+def pairs_of(
+    sessions: list[date], days: dict, first: date
+) -> tuple[list[Pair], list[date]]:
+    """The consecutive sessions stored, the close on `first` or after, and the
+    closes of the pairs missing: a session not stored (the evening before
+    counts), no expiry to hedge on at both closes, or no smile to draw factors
+    from."""
+    pairs, missing = [], [d for d in sessions[:2] if d >= first]
+    for z, a, b in zip(sessions, sessions[1:], sessions[2:]):
+        if b < first:
+            continue
+        if not all(d in days for d in (z, a, b)):
+            missing.append(b)
+            continue
+        curves, late = both_factors(days[a], days[b]), both_factors(days[z], days[a])
+        if None in (*hedge_expiries(days[a], days[b]), *curves, *late):
+            missing.append(b)
+            continue
+        pairs.append(Pair(days[a], days[b], curves, late))
+    return pairs, missing
 
 
 def run_book(
-    seed: list[int], pairs: list[tuple], curves: dict, lines: int = LINES
+    seed: list[int], pairs: list[Pair], lines: int = LINES
 ) -> tuple[dict[str, Series], Coverage]:
     """One book over the pairs, as `run_year` does on a simulated year."""
     rng = np.random.default_rng(seed)
     out, seen = {b: Series() for b in BOOKS}, Coverage()
     book, k = [], 0
-    for before, opened, closed in pairs:
+    for pair in pairs:
+        opened, closed = pair.opened, pair.closed
         book = [x for x in book if days_to(opened, x.expiry) > 10]
         while len(book) < lines:
             book.append(new_line(rng, k, opened))
@@ -389,9 +423,9 @@ def run_book(
             return {**c, "skew": zero, "curvature": zero}
 
         at_close = side(closed, every, future)
-        c0, c1 = curves[opened.date], curves[closed.date]
+        c0, c1 = pair.curves
         full = explain(c0, c1)
-        late = explain(curves[before.date], c0)
+        late = explain(*pair.late)
         no_smile = explain(flat(c0), flat(c1))
         greeks = qm.value_book(at_open)["positions"]
         check_prices(opened, every, greeks)
@@ -425,22 +459,24 @@ def run_book(
 
 def quote_errors(x: Expiry, spot: float) -> dict[float, tuple[float, float, float]]:
     """strike -> (error of its vol, vega, half-spread in vol), of the strikes
-    the books hold. The error is the vol less a parabola through the three
+    the books hold; the error is NaN where the quotes are too sparse for it. The error is the vol less a parabola through the three
     quotes on each side, over sqrt(1 + the sum of its squared weights): on a
     smooth smile with independent errors, it has their standard deviation."""
     k = np.log(x.strikes)
     n = len(k)
     out = {}
-    for i in range(3, n - 3):
+    # How far a smile is close to a parabola grows with the maturity, and so does
+    # the spacing of the strikes listed.
+    widest = max(0.10, 0.35 * math.sqrt(x.ttm))
+    for i in range(n):
         if not 0.80 <= x.strikes[i] / spot <= 1.15:
             continue
-        j = [i - 3, i - 2, i - 1, i + 1, i + 2, i + 3]
-        u = k[j] - k[i]
-        if u[-1] - u[0] > 0.10:  # too sparse for a parabola
-            continue
-        u = u / (u[-1] - u[0])
-        w = np.linalg.pinv(np.vander(u, 3, increasing=True))[0]
-        e = (x.vols[i] - w @ x.vols[j]) / math.sqrt(1.0 + w @ w)
+        e = math.nan
+        if 3 <= i < n - 3 and k[i + 3] - k[i - 3] <= widest:
+            j = [i - 3, i - 2, i - 1, i + 1, i + 2, i + 3]
+            u = (k[j] - k[i]) / (k[i + 3] - k[i - 3])
+            w = np.linalg.pinv(np.vander(u, 3, increasing=True))[0]
+            e = (x.vols[i] - w @ x.vols[j]) / math.sqrt(1.0 + w @ w)
         sd = x.vols[i] * math.sqrt(x.ttm)
         d1 = math.log(x.forward / x.strikes[i]) / sd + 0.5 * sd
         vega = (x.discount * x.forward * math.sqrt(x.ttm / (2 * math.pi))) * math.exp(
@@ -450,7 +486,7 @@ def quote_errors(x: Expiry, spot: float) -> dict[float, tuple[float, float, floa
     return out
 
 
-def mark_errors(pairs: list[tuple]) -> dict[str, float]:
+def mark_errors(pairs: list[Pair]) -> dict[str, float]:
     """In bp of vol, over the contracts within the books' range:
 
     - `daily`: the root mean square of the error's change from one close to the
@@ -462,11 +498,14 @@ def mark_errors(pairs: list[tuple]) -> dict[str, float]:
     - `typical`: a robust `daily`, 1.4826 x the median absolute change over
       sqrt(2), unweighted. Far below `daily`, a few bad quotes make the error.
     - `half_spread`: the median half-spread.
+    - `measured`: the share of the range's quotes that `daily` covers, by vega
+      squared; `measured_long`, the same beyond six months.
 
-    An error shared by neighbouring strikes is not seen: the real one can be
-    larger.
+    Not seen: an error shared by neighbouring strikes, in any of them, nor one
+    that lasts, in `daily`. NaN when no quote can be measured.
     """
     changes, weights, levels, level_weights, spreads = [], [], [], [], []
+    seen = {False: [0.0, 0.0], True: [0.0, 0.0]}  # beyond six months: measured, all
     cache: dict[tuple, dict] = {}
 
     def errors(d: Day, e: date) -> dict:
@@ -474,28 +513,41 @@ def mark_errors(pairs: list[tuple]) -> dict[str, float]:
             cache[(d.date, e)] = quote_errors(d.expiries[e], d.spot)
         return cache[(d.date, e)]
 
-    for _, a, b in pairs:
+    for a, b in ((p.opened, p.closed) for p in pairs):
         for e in a.expiries:
             if e not in b.expiries or not 10 < days_to(a, e) <= 730:
                 continue
             at_a, at_b = errors(a, e), errors(b, e)
             for strike, (err, vega, spread) in at_a.items():
-                levels.append(err)
-                level_weights.append(vega * vega)
                 spreads.append(spread)
-                if strike in at_b:
-                    changes.append(at_b[strike][0] - err)
+                change = at_b[strike][0] - err if strike in at_b else math.nan
+                tally = seen[days_to(a, e) > 182]
+                tally[1] += vega * vega
+                if math.isfinite(err):
+                    levels.append(err)
+                    level_weights.append(vega * vega)
+                if math.isfinite(change):
+                    changes.append(change)
                     weights.append(vega * vega)
+                    tally[0] += vega * vega
 
     def rms(v: list, w: list) -> float:
-        return math.sqrt(np.average(np.square(v), weights=w))
+        return math.sqrt(np.average(np.square(v), weights=w)) if v else math.nan
+
+    def median(v) -> float:
+        return float(np.median(v)) if len(v) else math.nan
+
+    def share(measured: float, every: float) -> float:
+        return measured / every if every else math.nan
 
     root2 = math.sqrt(2.0)
     return {
         "daily": 1e4 * rms(changes, weights) / root2,
         "level": 1e4 * rms(levels, level_weights),
-        "typical": 1e4 * 1.4826 * float(np.median(np.abs(changes))) / root2,
-        "half_spread": 1e4 * float(np.median(spreads)),
+        "typical": 1e4 * 1.4826 * median(np.abs(changes)) / root2,
+        "half_spread": 1e4 * median(spreads),
+        "measured": share(*np.add(seen[False], seen[True])),
+        "measured_long": share(*seen[True]),
         "quotes": len(changes),
     }
 
@@ -505,16 +557,14 @@ def mark_errors(pairs: list[tuple]) -> dict[str, float]:
 
 def study(sessions: list[date], days: dict, year: int, books: int) -> dict:
     first = date(year, 1, 1)
-    every = pairs_of(sessions, days, first)
+    every, missing = pairs_of(sessions, days, first)
     pairs = every[-DAYS:]
     if len(pairs) < 2:
         raise RuntimeError(f"{year}: no two consecutive sessions are stored")
-    used = {d.date: d for p in pairs for d in p}
-    curves = {k: factors(d) for k, d in used.items()}
     results = []
     seen = Coverage()
     for b in range(books):
-        series, c = run_book([year, b], pairs, curves)
+        series, c = run_book([year, b], pairs)
         for f in vars(seen):
             setattr(seen, f, getattr(seen, f) + getattr(c, f))
         summary = {}
@@ -541,7 +591,8 @@ def study(sessions: list[date], days: dict, year: int, books: int) -> dict:
     return {
         "year": year,
         "pairs": len(pairs),
-        "missing": sum(d >= first for d in sessions) - len(every),
+        "missing": [d.isoformat() for d in missing],
+        "methods": sorted({d.method for p in pairs for d in (p.opened, p.closed)}),
         "filled": seen.filled / seen.marks,
         "left_out": seen.left_out / seen.line_days,
         "mark_errors": mark_errors(pairs),
@@ -553,8 +604,7 @@ def source_of(year: int) -> str:
     return "thetadata" if year >= FIRST_THETADATA_YEAR else "optionsdx"
 
 
-def _job(args: tuple[int, int]) -> dict:
-    year, books = args
+def run_year(year: int, books: int) -> dict:
     sys.path.insert(0, str(ROOT / "api"))
     import psycopg
     from app import db
@@ -567,6 +617,14 @@ def _job(args: tuple[int, int]) -> dict:
             conn, source_of(year), date(year - 1, 12, 15), date(year, 12, 31)
         )
     return {"source": source_of(year), **study(sessions, days, year, books)}
+
+
+def _job(args: tuple[int, int]) -> dict:
+    """A year that fails says why and does not take the others with it."""
+    try:
+        return run_year(*args)
+    except Exception as exc:  # noqa: BLE001
+        return {"year": args[0], "error": f"{type(exc).__name__}: {exc}"}
 
 
 # ── The tables ───────────────────────────────────────────────────────────────
@@ -583,8 +641,11 @@ def meets(results: list[dict]) -> bool:
     )
 
 
-def report(years: list[dict]) -> str:
-    out = []
+def report(results: list[dict]) -> str:
+    out = [f"\n{r['year']} FAILED: {r['error']}" for r in results if "error" in r]
+    years = [r for r in results if "error" not in r]
+    if not years:
+        return "\n".join(out)
     head = HEAD.replace("Green years (95 %)", "Green books")
 
     def line(name: str, results: list[dict]) -> str:
@@ -594,18 +655,22 @@ def report(years: list[dict]) -> str:
     for b in BOOKS:
         out += [f"\n{b[0].upper() + b[1:]} book, year by year\n", head.format("Year")]
         out += [line(str(r["year"]), full(r, b)) for r in years]
-    ok = [r["year"] for r in years if meets(full(r, "delta-hedged"))]
-    missed = [str(r["year"]) for r in years if r["year"] not in ok]
+    judged = [r for r in years if r["pairs"] >= MIN_DAYS]
+    ok = [r["year"] for r in judged if meets(full(r, "delta-hedged"))]
+    missed = [str(r["year"]) for r in judged if r["year"] not in ok]
+    short = [str(r["year"]) for r in years if r not in judged]
     out.append(
         f"\nCriterion, medians of the delta-hedged books (correlation above "
         f"{MIN_CORRELATION}, distance below {MAX_DISTANCE}): met in {len(ok)} years of "
-        f"{len(years)}" + (f"; not in {', '.join(missed)}" if missed else "")
+        f"{len(judged)}"
+        + (f"; not in {', '.join(missed)}" if missed else "")
+        + (f"; not judged, under {MIN_DAYS} days: {', '.join(short)}" if short else "")
     )
     out += [
         "\nThe data of each year, and the error of its marks (bp of vol)\n",
-        "| Year | Source | Days used | Missing | Marks on neighbours | Lines left out | Daily "
-        "error | Its level | Typical | Half-spread | Unexplained / actual (sd), "
-        "delta-hedged | of which marks |\n" + "|---" * 12 + "|",
+        "| Year | Source | Days used | Missing | Marks on neighbours | Lines left out | Method "
+        "| Daily error | On (beyond 6 months) | Its level | Typical | Half-spread | Unexplained / actual (sd), "
+        "delta-hedged | of which marks |\n" + "|---" * 14 + "|",
     ]
     for r in years:
         m = r["mark_errors"]
@@ -615,19 +680,27 @@ def report(years: list[dict]) -> str:
             for k in ("unexplained_sd", "unexplained_marks_sd")
         ]
         out.append(
-            f"| {r['year']} | {r['source']} | {r['pairs']} | {r['missing']} "
+            f"| {r['year']} | {r['source']} | {r['pairs']} | {len(r['missing'])} "
             f"| {100 * r['filled']:.1f} % | {100 * r['left_out']:.1f} % "
-            f"| {m['daily']:.1f} | {m['level']:.1f} | {m['typical']:.1f} "
+            f"| {', '.join(map(str, r['methods']))} | {m['daily']:.1f} "
+            f"| {100 * m['measured']:.0f} % ({100 * m['measured_long']:.0f} %) "
+            f"| {m['level']:.1f} | {m['typical']:.1f} "
             f"| {m['half_spread']:.1f} | {100 * share[0]:.0f} % | {100 * share[1]:.0f} % |"
         )
+    out.append("\nCloses missing (a storm missing here flatters its year)\n")
     out += [
-        "\nBroken explains, delta-hedged book, every year and book\n",
+        f"- {r['year']}: {', '.join(r['missing'])}" for r in years if r["missing"]
+    ] or ["none"]
+    pooled = judged or years
+    out += [
+        "\nBroken explains, delta-hedged book, every year judged\n",
         head.format("Explain"),
     ]
-    for v in years[0]["books"][0]["delta-hedged"]["variants"]:
+    for v in pooled[0]["books"][0]["delta-hedged"]["variants"]:
         out.append(
             line(
-                v, [b["delta-hedged"]["variants"][v] for r in years for b in r["books"]]
+                v,
+                [b["delta-hedged"]["variants"][v] for r in pooled for b in r["books"]],
             )
         )
     out += [
@@ -637,7 +710,7 @@ def report(years: list[dict]) -> str:
     for t in TERMS:
         cells = (
             np.median(
-                [b[k]["term_sd"][t] / b[k]["sd"] for r in years for b in r["books"]]
+                [b[k]["term_sd"][t] / b[k]["sd"] for r in pooled for b in r["books"]]
             )
             for k in BOOKS
         )
@@ -656,10 +729,13 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4, choices=range(1, 5))
     ap.add_argument("--json", help="write every book's figures here (aggregates)")
     a = ap.parse_args()
+    years = []
     with ProcessPoolExecutor(a.workers) as pool:
-        years = list(pool.map(_job, [(y, a.books) for y in sorted(a.years)]))
-    if a.json:
-        Path(a.json).write_text(json.dumps(years))
+        for r in pool.map(_job, [(y, a.books) for y in sorted(a.years)]):
+            years.append(r)
+            print(f"{r['year']}: {r.get('error', 'done')}", file=sys.stderr, flush=True)
+            if a.json:  # what is done is kept, whatever comes next
+                Path(a.json).write_text(json.dumps(years))
     print(f"{a.books} books of {LINES} lines a year")
     print(report(years))
 

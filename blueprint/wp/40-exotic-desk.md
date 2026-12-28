@@ -196,7 +196,8 @@ Read only, four connections at most, aggregates only in the output.
 (MAR32's sample; all of them when fewer are stored): the year meets it when their median
 rank correlation is above 0.80 **and** their median distance is below 0.09. The books
 of a year share its market, so their spread says how much the choice of the book
-matters, not how sure the year's figure is. Simulated, 4 years of 100 failed with sound
+matters, not how sure the year's figure is. A year with under 200 days is shown, not
+judged. Simulated, 4 years of 100 failed with sound
 marks: one real year that fails is not yet a verdict on the marks, so the error of the
 marks is read beside it.
 
@@ -207,20 +208,24 @@ marks is read beside it.
 | Each expiry has its own rate and dividend yield, its forward and discount being the stored ones | one flat yield would misprice every other expiry, and the marks with it | the noise of parity is then *explained*, under `dividend`. The variant "no dividend moves" takes it out |
 | The spot is the median of F x DF within 45 days | ThetaData's quotes are of 17:15 New York, not of the 16:00 close | a few points of dividends are missing from it. The yields make up for them exactly |
 | A contract without a usable quote is marked between its neighbours in strike | the P&L of a day needs a mark at both closes | the share of such marks, printed: they are smoother than quotes, so they flatter the explain |
-| A line whose expiry was rejected at a close is left out of the day, on both sides | no forward, no mark | the share, printed, and the days missing altogether |
+| A line whose expiry is not usable at a close (rejected, or under five quotes) is left out of the day, on both sides | no forward, no mark | the share, printed, and the dates missing altogether: a storm that is missing flatters its year |
+| A day's vol factors are drawn from the expiries usable at both closes | an expiry rejected at one of them would move the pillars it feeds, with no move of the market | |
 
 **The error of the marks**, on the contracts the books can hold (80 % to 115 % of the
-spot, up to two years). For each quote, its vol less a parabola through its three
+spot, up to two years) **whose neighbours are close enough** to fit a parabola: the
+share covered is printed, by vega squared, and apart beyond six months. A low share
+means the figure says little about the long expiries, which carry most of the vega. For each quote, its vol less a parabola through its three
 neighbours on each side, scaled so that independent errors give their own standard
 deviation. The figure to set beside section 4's table is `Daily error`: the root mean
 square of its change from one close to the next, over $\sqrt 2$, weighted by vega squared
-as the P&L is. An error shared by neighbouring strikes moves the parabola too and **is not
-seen**: the real error can be larger. On made-up closes it finds 0, 10 and 40 bp to within 6 %
+as the P&L is. An error shared by neighbouring strikes moves the parabola too, and one that
+lasts for days does not change: **neither is seen**. On made-up closes it finds 0, 10 and 40 bp to within 6 %
 (`api/tests/test_pnl_explain_real.py`).
 
-**Checked on every run**: a contract valued at its stored vol gives its stored mid, to a
-cent plus 0.01 %, or the run stops. Times, forwards and discounts are thus those the vols
-were computed with.
+**Checked on every run**: at the open, a contract with a quote of its own type (call or
+put) valued at its stored vol gives its stored mid, to a cent plus 0.01 %, or its year
+fails, and says so. Times, forwards and discounts are thus those the vols were computed
+with.
 
 **Not covered**: weeklies (root SPXW), and expiries within ten days, which the book rolls
 out of.
