@@ -365,6 +365,7 @@ namespace quantModeling::scripting
         targets.resize(capacity);
         gains.resize(capacity);
         controls.resize(n_controls * capacity);
+        explained.resize(n_controls > 0 ? capacity : 0);
     }
 
     BlockedExerciseRegression::BlockedExerciseRegression(std::size_t n, int degree, std::size_t n_controls,
@@ -546,7 +547,8 @@ namespace quantModeling::scripting
         const Eigen::MatrixXd A = folded.topLeftCorner(t, t);
         const Eigen::VectorXd b = folded.col(t).head(t);
         scripting::solve(A, b, fit_);
-        fit_.beta.resize(T); // the controls have done their work
+        control_beta_.assign(fit_.beta.begin() + static_cast<std::ptrdiff_t>(T), fit_.beta.end());
+        fit_.beta.resize(T);
     }
 
     void BlockedExerciseRegression::gains(Block &block) const
@@ -566,6 +568,21 @@ namespace quantModeling::scripting
                 const double *__restrict column = phi + t * kLeaf;
                 for (std::size_t r = 0; r < count; ++r)
                     g[r] += beta * column[r];
+            }
+            if (n_controls_ == 0)
+                continue;
+            double *__restrict explained = block.explained.data() + first;
+            std::fill(explained, explained + count, 0.0);
+            for (std::size_t c = 0; c < n_controls_; ++c)
+            {
+                const double *__restrict control = block.controls.data() + c * block.stride + first;
+                for (std::size_t t = 0; t < control_terms_; ++t)
+                {
+                    const double beta = control_beta_[c * control_terms_ + t];
+                    const double *__restrict column = phi + t * kLeaf;
+                    for (std::size_t r = 0; r < count; ++r)
+                        explained[r] += beta * (control[r] * column[r]);
+                }
             }
         }
     }

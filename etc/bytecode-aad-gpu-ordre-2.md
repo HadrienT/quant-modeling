@@ -297,7 +297,7 @@ a V100.
 
 **Update (2026-12-19, issue #691): `vol()`.** The instruction `Vol` pushes the
 model's instantaneous volatility at the event (`Sample::inst_vol`), so that a
-script can hand it to the regression: `exercise(spot() / s0, vol())`. It is one
+script can hand it to the regression: `exercise(spot() / s0, sqrt(vol()))`. It is one
 more value the model writes in the sample, read by one more load, like `Fwd`.
 In the IR it is a load too (`ir::Op::Vol`), which `bind_to_path` replaces by
 the expression of the path's own state -- σ under Black-Scholes, the local-vol

@@ -1132,7 +1132,7 @@ void register_scripting(py::module_ &m)
           "recalibrated); given, the risks add 'mean_reversion' (a itself), last. "
           "model 'heston_hull_white': Heston (heston = {v0, kappa, theta, xi, rho}, the variance by QE "
           "whatever variance_scheme) under the same Hull-White rates, hull_white = {mean_reversion, sigma, "
-          "rho (equity-rates), rho_variance (variance-rates)}; prices only (greeks by bump), CPU only. "
+          "rho (equity-rates), rho_variance (variance-rates)}; prices only (greeks by bump), on the CPU or the GPU. "
           "forward_times / forwards / forward_dfs: the market's forward curve (blueprint/wp/32-forward-curve.md): "
           "black_scholes, local_vol, heston, slv and rough_bergomi on one underlying step on its carry and "
           "discount on its DF(t) (forward_dfs empty: on the flat `rate`), and `rate` and `dividend` are then "

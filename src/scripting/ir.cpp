@@ -196,6 +196,7 @@ namespace quantModeling::scripting::ir
                 case Op::Sqrt:
                 case Op::Abs:
                 case Op::Ncdf:
+                case Op::Floor:
                 case Op::InvNcdf:
                 case Op::Smooth:
                 case Op::Eq:
@@ -1001,6 +1002,8 @@ namespace quantModeling::scripting::ir
                     return "data";
                 case Op::Theta:
                     return "theta";
+                case Op::ThetaAt:
+                    return "theta_at";
                 case Op::Select:
                     return "select";
                 case Op::GridVol:
@@ -1059,6 +1062,8 @@ namespace quantModeling::scripting::ir
                     return "abs";
                 case Op::Ncdf:
                     return "ncdf";
+                case Op::Floor:
+                    return "floor";
                 case Op::InvNcdf:
                     return "invncdf";
                 case Op::Smooth:
