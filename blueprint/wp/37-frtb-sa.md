@@ -763,7 +763,7 @@ Its topic, `qm.audit.frtb.v1`, belongs to quant-platform's contract: HadrienT/qu
 
 In, under the five rule sets: credit spread risk of securitisations outside the correlation trading portfolio (`CSR_SEC_NON_CTP`) and inside it (`CSR_SEC_CTP`), delta, vega and curvature; the default risk of both; the banking book's risk weight of a tranche by its three approaches; an index as one name or through its constituents; the treatments of a fund. From given sensitivities, values and constituents, as lots 1 and 3.
 
-Out: which instruments belong to the correlation trading portfolio (MAR20.5; Art. 325(6) to (8)), the caller's; the prices and sensitivities of tranches; the internal assessment approach (CRE43, Art. 265); the look-through approach to a re-securitisation; non-performing exposures (CRE45, Art. 269a); SEC-IRBA for a mixed pool or for one of retail and wholesale exposures (CRE44.18, 44.19; Art. 259(2), (3)); single loan mortgage securitisations (UK Art. 260A, 262A); the US Standardized RWA of securitisations (§§ .42 to .44): the weight is that of the Expanded RWA calculation (§ .133). No route or page: the trial book of the page (§13) holds no securitisation.
+Out: which instruments belong to the correlation trading portfolio (MAR20.5; Art. 325(6) to (8)), the caller's; the prices and sensitivities of tranches; the internal assessment approach (CRE43, Art. 265); the look-through approach to a re-securitisation; non-performing exposures (CRE45, Art. 269a); SEC-IRBA for a mixed pool or for one of retail and wholesale exposures (CRE44.18, 44.19; Art. 259(2), (3)), and the UK's $p$ from the pool for the latter (Art. 261(1A)); single loan mortgage securitisations (UK Art. 260A, 262A); the US Standardized RWA of securitisations (§§ .42 to .44): the weight is that of the Expanded RWA calculation (§ .133). No route or page: the trial book of the page (§13) holds no securitisation.
 
 | Piece | Where |
 |---|---|
@@ -839,7 +839,7 @@ For default risk an index outside the correlation trading portfolio is looked th
 | | Basel (MAR21.35 to 21.37, 22.8) | CRR (Art. 104(8), 325j) | UK (Art. 325j) | US (§ .205(e)) |
 |---|---|---|---|---|
 | All constituents known | look-through | look-through | look-through | look-through |
-| Some known | none | from half of the value, 2027 to 2029, as a choice (Art. 495o(1)) | from half of the value | any part |
+| Some known | none | from half of the value, 2027 to 2029, as a choice (Art. 495o(1); one approach for all the positions in a fund, Art. 325j(3)) | from half of the value | any part |
 | Follows an index | as the index, difference under 1 % | the same | the same | as the index, no figure, if it cannot be looked through (§ .205(e)(3)) |
 | Mandate known, daily quotes | worst portfolio of the mandate, or a share of the other sector | the same | the same, or the weight a third party computes | either; the portfolio may be the latest quarterly disclosure |
 | As one share: default weight | 15 %, or by the mandate (22.8) | 15 % | 15 % | 50 % |
@@ -868,7 +868,7 @@ Whether a tranche is senior, simple or a re-securitisation, and which of the app
 
 **The second writing is by the author of the C++**, unlike those of lots 1, 3 and 5: an agreement says that the code does what its author understood, hence the reading below. It integrates the formula of the tranches numerically where the C++ has the closed form.
 
-**The independent reading** was made by an agent told not to open the second writing, the C++ tests or this section before it had read the texts. It found no wrong weight, correlation or table. It found, checked again in the texts and corrected here:
+**The independent reading** was made by an agent told not to open the second writing, the C++ tests or this section before it had read the texts. It found no wrong weight, correlation or table. What follows was checked again in the texts and corrected. The first three were errors, the maturity and the funds and re-securitisations were points it called arguable:
 
 - the 75 % of Basel applied to credit indices in the CRR and the UK, where the text has a majority: an index between 50 and 75 % investment grade weighed 5 % instead of 1.5 %;
 - the look-through of a correlation trading index refused in the US;
@@ -877,7 +877,9 @@ Whether a tranche is senior, simple or a re-securitisation, and which of the app
 - partial look-through imposed by the relief, which only allows it; a US fund treated as its index though it can be looked through; $W$ refused in a US re-securitisation;
 - nine wrong citations, and the limits of SEC-IRBA, which were not written.
 
-**Verified on the text by both readers**: every weight, correlation, table, floor and threshold of this section, for the five rule sets. **Not verified a second time**: the corrections above, made after that reading; the UK's credit qualities inside the correlation trading portfolio, read but not run; what is out of scope; and the two texts of "What will change".
+The corrections were then read against the texts by the same agent, which confirmed each of them. It had read this section by then, so that second pass was not blind.
+
+**Verified on the text by the second reader**: the tables, correlations, floors and thresholds of this section, topic by topic, for the five rule sets, the figures being compared by eye, and the citations. The equity indices of the CRR and the UK have no figure to verify (reading 7). **Not verified by it**: what is out of scope; and the two texts of "What will change".
 
 **Planted faults.** 47 single faults in the two new files, the parameters and the aggregation, with the C++ tests alone: 45 were caught. The two others, the hedge benefit ratio of a bucket whose charge is positive and the loss given default of a defaulted name in the US, now have a hand case. Ten more in what the independent reading changed: all caught.
 

@@ -43,7 +43,8 @@
  *  - not here: the internal ratings-based approach for a mixed pool, whose p
  *    rests on K_IRB and formula on K_POOL (CRE40.46, 44.19; Art. 259(3), (7)),
  *    or for a pool of retail and wholesale exposures, whose p is an average
- *    (CRE44.18, Art. 259(2));
+ *    (CRE44.18, Art. 259(2); so too for the UK's p from the pool,
+ *    Art. 261(1A));
  *  - an unrated junior tranche not under the next more senior rated one
  *    (CRE41.15);
  *  - the securitisations of non-performing loans (CRE45, Art. 269a, US
@@ -72,7 +73,8 @@ namespace quantModeling::frtb
         static constexpr Real absent = std::numeric_limits<Real>::quiet_NaN();
 
         /// Capital charge of the pool as if it had not been securitised, 8 % of
-        /// its average weight: K_SA, or K_IRB with the expected losses.
+        /// its average weight: K_SA, or K_IRB with the expected losses. In the UK
+        /// also K_SAE, without the exposures in default (Art. 261(2)(i)).
         Real capital_charge = 0.0;
         /// Standardised approach: W, the share in default (CRE41.6, 41.7). Of a
         /// pool of securitisations it is 0, but in the US that of its other
@@ -171,7 +173,8 @@ namespace quantModeling::frtb
         /// US: its loss given default multiplies the weight (reading 4).
         Seniority seniority = Seniority::Senior;
         /// As DefaultExposure::zero_weight (MAR22.7, Art. 325ad(1)(a) with
-        /// 325y(2), US § .210(b)(3)(iv)).
+        /// 325y(2)). In the US a sovereign, on the conditions of
+        /// § .210(b)(3)(iv), which are the caller's to check.
         bool zero_weight = false;
     };
 
