@@ -398,6 +398,49 @@ namespace quantModeling
         EXPECT_EQ(engine.simulate(settings).simm, pricing);
     }
 
+    TEST(SimmBermudan, TheTermsFollowTheValueWhereOnlyTheScenariosGo)
+    {
+        // States the pricing measure does not reach by the first right, soon,
+        // where the later ones are still worth much.
+        const HullWhiteCurveModel m(0.03, 0.01, curve(base_zero));
+        BermudanSwaption b = bermudan({"payer"}, 0.25);
+        b.exercise_times = {0.25, 5.0, 8.0};
+        const auto trade = make_hull_white_future_value(b, m);
+        std::vector<Time> grid = trade->event_times();
+        grid.push_back(0.2);
+        std::sort(grid.begin(), grid.end());
+        grid.erase(std::unique(grid.begin(), grid.end(), [](Time s, Time t)
+                               { return t - s < 1e-9; }),
+                   grid.end());
+        trade->bind(grid);
+        StateRange range;
+        for (const Time t : grid)
+        {
+            range.from.push_back(-0.18 * std::sqrt(t));
+            range.to.push_back(0.18 * std::sqrt(t));
+        }
+        trade->tabulate(range);
+        trade->prepare_sensitivities();
+        int options = 0;
+        // Never worth exercising, then anywhere in one step.
+        for (Real x = -0.17; x <= 0.17; x += 0.01)
+            for (std::size_t i = 0; i < grid.size(); ++i)
+            {
+                std::vector<Real> state(grid.size(), -0.05);
+                state[i] = x * std::sqrt(grid[i]);
+                std::vector<BondExposure> bonds;
+                std::vector<VolExposure> vols;
+                ASSERT_TRUE(trade->sensitivities_in(trade->path_regime(state.data(), i + 1), i, state.data(), bonds, vols));
+                Real sum = 0.0;
+                for (const BondExposure &e : bonds)
+                    sum += e.amount;
+                options += !vols.empty();
+                // 2e-6 of the notional.
+                EXPECT_NEAR(sum, trade->value(i, state.data()), 20.0) << x << " " << grid[i];
+            }
+        EXPECT_GT(options, 100);
+    }
+
     // ── S2: sensitivities to market rates ────────────────────────────────
 
     namespace
