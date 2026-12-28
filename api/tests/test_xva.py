@@ -1432,10 +1432,10 @@ def _expect_same_figures(got, want, path="response", rel=1e-9, abs=1e-6):
 
 def _expect_unmoved(got, want, body, plain):
     """Figures of `body` that its options leave as in `plain`: to the bit when
-    both responses read them off the paths by the same route. An option that
+    both responses come from the same device by the same route. An option that
     the card does not reduce sends its request to the cube, whose sums are the
     reduction's to the last bits only (#1012)."""
-    if body["evaluation"] == plain["evaluation"]:
+    if all(body[route] == plain[route] for route in ("device", "evaluation")):
         assert got == want
     else:
         _expect_same_figures(got, want, "figures", rel=1e-12, abs=1e-9)
@@ -2096,7 +2096,7 @@ def test_wrong_way_risk_in_every_adjustment_is_given_beside_the_others(store):
     for name in ("adjustments", "adjustments_uncollateralised"):
         a, w = body[name], body[name]["wrong_way"]
         # Nothing that was there moves.
-        assert {**a, "wrong_way": None} == plain[name]
+        _expect_unmoved({**a, "wrong_way": None}, plain[name], body, plain)
         assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
         assert w["fva"]["value"] == pytest.approx(
             w["fca"]["value"] + w["fba"]["value"], rel=1e-12
