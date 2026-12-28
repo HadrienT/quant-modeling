@@ -174,7 +174,7 @@ def _rate_fx_trade(
         dates = portfolio_rates.bermudan_exercises(spec, d)
         if not dates:
             return None, f"{name}: its last exercise date has passed."
-        # Valued by regression, on the exercise dates that are left.
+        # Valued on the exercise dates that are left.
         return (
             xva._Spec(
                 name,
@@ -525,28 +525,29 @@ def trades(
     return specs, said, [option for _, option in calibration.values()]
 
 
-#: The rate trades the engine values by regression (lot X4): on the dollar
-#: rate alone. The two-factor simulations (lots X10, X14) regress trades on a
-#: share, not these.
-_REGRESSION = ("bermudan", "script")
+#: The rate trades with a right or a script, which the engine values along the
+#: paths (on nodes of the state for a Bermudan, by regression for a script): on
+#: the dollar rate alone. The two-factor simulations (lots X10, X14) regress
+#: trades on a share, not these.
+_ONE_FACTOR = ("bermudan", "script")
 _SHARE_OPTIONS = ("equity_option", "american_option")
 
 
-def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
+def _without_one_factor(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
     """The netting set without what cannot be simulated with the rest, each left
     out and said: the rest is still valued, rather than refused as a whole
-    (#173). Next to a second currency or an option on a share, the rate trades
-    valued by regression go. Next to a digital or another product on a share
+    (#173). Next to a second currency or an option on a share, Bermudan
+    swaptions and scripts on the rate go. Next to a digital or another product on a share
     alone, they stay and it goes."""
     currency = xva._two_currencies(specs)
-    if not any(s.kind in _REGRESSION for s in specs):
+    if not any(s.kind in _ONE_FACTOR for s in specs):
         return specs
     if currency or any(s.kind in _SHARE_OPTIONS for s in specs):
-        out = _REGRESSION
+        out = _ONE_FACTOR
         factor = "a second currency" if currency else "a share"
         why = (
-            f"a rate trade valued by regression, which the simulation with {factor} "
-            "does not do"
+            "a Bermudan swaption or a script on the interest rate, which the "
+            f"simulation with {factor} does not value"
         )
     else:
         out = xva._EQUITY_KINDS
@@ -618,7 +619,7 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
             ]
         # Once the shares with a market are known: a share without one is no
         # reason to leave a Bermudan out.
-        specs = _without_regression(specs, said)
+        specs = _without_one_factor(specs, said)
         return (
             f"{party.name}: {netting_set.name}",
             "The trades of this portfolio under this netting set, with the life "

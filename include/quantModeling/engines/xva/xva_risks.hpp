@@ -67,9 +67,12 @@
  *    exercising is worth more than waiting: the exposure after the exercise
  *    is another trade's, so there the boundary's move does count.
  * XvaRisks::errors is then the error of the scenarios, the regression held.
+ * The engine values a Bermudan on nodes of the state (bermudan_nodes.hpp),
+ * which are not differentiated: add its regression to the engine for this
+ * run, make_future_value(bermudan, model, AmcSettings{}).
  *
  * Covered: trades with a closed form (swaps, European swaptions) and
- * Bermudan swaptions, under one curve, with or without variation margin. Not
+ * Bermudan swaptions by regression, under one curve, with or without variation margin. Not
  * covered: the other trades valued by regression (scripts, the regression
  * twins), initial margin, wrong-way risk, capital.
  */

@@ -842,8 +842,8 @@ class XvaResponse(BaseModel):
     market: XvaMarket
     paths: int
     pilot_paths: int = Field(
-        description="Independent paths the regressions (of a Bermudan, a script, "
-        "an American option) were fitted on; 0 when every trade has a closed form"
+        description="Independent paths the regressions (of a script, an American "
+        "option) were fitted on; 0 when no trade needs one"
     )
     seed: int
     device: Literal["cpu", "gpu"] = Field(

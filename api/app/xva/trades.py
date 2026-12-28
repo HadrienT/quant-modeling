@@ -479,8 +479,8 @@ def _two_currency_trades(
             )
         else:
             raise XvaInputError(
-                f"A {s.kind} is valued by regression, which the two-currency "
-                "simulation does not do: it takes swaps, European swaptions, FX "
+                f"A {s.kind} has no closed form, which the two-currency "
+                "simulation needs: it takes swaps, European swaptions, FX "
                 "forwards and cross-currency swaps."
             )
     return out

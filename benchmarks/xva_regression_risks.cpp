@@ -143,7 +143,7 @@ namespace
     {
         const HullWhiteCurveModel model = RateMarket{}.model();
         HullWhiteExposureEngine engine(model);
-        engine.add(b);
+        engine.add(make_future_value(b, model, AmcSettings{}));
         return engine.xva_risks(s, in, threads);
     }
 
@@ -359,7 +359,7 @@ namespace
                   {
                       const HullWhiteCurveModel model = RateMarket{}.model();
                       HullWhiteExposureEngine engine(model);
-                      engine.add(b);
+                      engine.add(make_future_value(b, model, AmcSettings{}));
                       return engine.xva_values(s, inputs()); }, [&]
                   { return bermudan_risks(b, s, inputs(), nullptr); });
         }

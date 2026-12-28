@@ -169,11 +169,12 @@ namespace quantModeling
 
     // #281 step 5: the fitted rule and the swaps it exercises into, as the
     // Bermudan itself evaluates them, settled either way.
-    TEST(ExposureProgram, ABermudanFittedOnItsPilotGivesItsOwnValuesAndCashFlows)
+    TEST(ExposureProgram, ABermudanOnNodesOrFittedGivesItsOwnValuesAndCashFlows)
     {
         const HullWhiteCurveModel m = model();
         HullWhiteExposureEngine engine(m);
         std::vector<std::unique_ptr<FutureValue>> trades;
+        // The physical one on nodes, the cash-settled one by regression.
         // A swap on each side: the entered swaps do not take the place of a
         // trade of the netting set.
         for (int copy = 0; copy < 2; ++copy)
@@ -190,7 +191,10 @@ namespace quantModeling
             };
             add(swap(m, 0.0, 4.0, true));
             add(physical);
-            add(cash);
+            if (copy == 0)
+                engine.add(cash);
+            else
+                trades.push_back(make_future_value(cash, m, AmcSettings{}));
             add(swap(m, 0.0, 7.0, false));
         }
         ExposureSimulationSettings s;
@@ -201,10 +205,13 @@ namespace quantModeling
         {
             trade->bind(pilot.times);
             EXPECT_TRUE(trade->has_program());
-            if (trade->needs_pilot())
+            if (!trade->closed_form())
             {
                 EXPECT_FALSE(trade->compile(program)); // not before the fit
-                trade->fit(pilot);
+                if (trade->needs_pilot())
+                    trade->fit(pilot);
+                else
+                    trade->tabulate({std::vector<Real>(pilot.dates(), -0.15), std::vector<Real>(pilot.dates(), 0.15)});
             }
             ASSERT_TRUE(trade->compile(program));
         }
@@ -327,7 +334,9 @@ namespace quantModeling
         const HullWhiteCurveModel m = model();
         const auto fill = [&](HullWhiteExposureEngine &engine)
         {
-            engine.add(BermudanSwaption{swap(m, 1.0, 5.0, true), {1.0, 2.0, 3.0}});
+            const BermudanSwaption b{swap(m, 1.0, 5.0, true), {1.0, 2.0, 3.0}};
+            engine.add(b);
+            engine.add(make_future_value(b, m, AmcSettings{}));
             engine.add(swap(m, 0.0, 4.0, false));
         };
         HullWhiteExposureEngine reused(m);

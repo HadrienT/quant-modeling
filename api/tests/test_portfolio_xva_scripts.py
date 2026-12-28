@@ -83,7 +83,9 @@ def test_next_to_a_second_currency_the_script_is_left_out_and_said():
     body = ledger(_pf(_script_swap(), _forward()))
     assert [t["kind"] for t in body["trades"]] == ["fx_forward"]
     assert any(
-        "valued by regression" in w and "second currency" in w and "Left out" in w
+        "a Bermudan swaption or a script" in w
+        and "second currency" in w
+        and "Left out" in w
         for w in body["warnings"]
     )
 
@@ -106,7 +108,7 @@ def test_next_to_a_second_currency_a_bermudan_is_left_out_too():
     )
     body = ledger(_pf(bermudan, _forward()))
     assert [t["kind"] for t in body["trades"]] == ["fx_forward"]
-    assert any("valued by regression" in w for w in body["warnings"])
+    assert any("a Bermudan swaption or a script" in w for w in body["warnings"])
 
 
 def test_a_script_is_left_out_of_the_sensitivities_and_said():

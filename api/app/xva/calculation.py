@@ -901,8 +901,8 @@ def _device_reason(requested: str, result: dict) -> str:
     if result["device"] == "gpu":
         cards = result["gpus"]
         return (
-            f"{_VALUED_BY_CARD[result['pilot_paths'] > 0]}: the paths were valued on "
-            f"{cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
+            "Every trade has a closed form or a value tabulated beforehand: the "
+            f"paths were valued on {cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
             "would have drawn."
         )
     if requested == "cpu":
@@ -1005,7 +1005,7 @@ def _regression_warnings(specs: List[_Spec]) -> List[str]:
     if not kinds:
         return []
     said = [
-        "Trades with early exercise are valued by regression, and the regression "
+        "Trades with early exercise are valued by regression here, and the regression "
         "is differentiated with the exercise dates of its own paths held: exact "
         "only as far as the exercise rule is the best one. The errors shown are "
         "those of the scenarios; they leave out the noise of the regression, and "

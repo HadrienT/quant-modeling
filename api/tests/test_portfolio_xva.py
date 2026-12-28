@@ -267,7 +267,7 @@ def test_a_cross_currency_swap_already_running_stays_in_the_netting_set():
     assert body["adjustments"]["cva"]["value"] < 0
 
 
-def test_a_bermudan_of_the_ledger_is_valued_by_regression():
+def test_a_bermudan_of_the_ledger_is_valued_without_a_pilot():
     bermudan = RateFxSpec(
         product="bermudan",
         currency="USD",
@@ -282,7 +282,7 @@ def test_a_bermudan_of_the_ledger_is_valued_by_regression():
     assert trade["kind"] == "bermudan" and trade["fixed_rate"] == 0.048
     assert 0.99 < trade["start"] < 1.01 and trade["tenor"] == 9
     # Bought: an asset until it is exercised.
-    assert trade["value_today"] > 0 and body["pilot_paths"] > 0
+    assert trade["value_today"] > 0 and body["pilot_paths"] == 0
     assert body["adjustments"]["cva"]["value"] < 0
     # Its regression is differentiated (X8-A1), its approximation said.
     r = risks(_pf(bermudan), paths=20_000)
@@ -773,7 +773,7 @@ def test_euros_and_shares_say_what_stays_refused(euro_history):
     )
     body = ledger(_pf(_forward(), bermudan, _option()))
     assert [t["kind"] for t in body["trades"]] == ["fx_forward", "equity_option"]
-    assert any("valued by regression" in w for w in body["warnings"])
+    assert any("a Bermudan swaption or a script" in w for w in body["warnings"])
 
 
 def test_an_american_stands_next_to_euros(euro_history):

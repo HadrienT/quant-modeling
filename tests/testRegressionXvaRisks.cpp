@@ -86,7 +86,7 @@ namespace quantModeling
 
         // ── One rate ─────────────────────────────────────────────────────
 
-        using RateBook = std::function<void(HullWhiteExposureEngine &)>;
+        using RateBook = std::function<void(HullWhiteExposureEngine &, const HullWhiteCurveModel &)>;
 
         BermudanSwaption bermudan(Time tenor, Real strike, bool payer, std::size_t rights, bool cash = false)
         {
@@ -98,13 +98,20 @@ namespace quantModeling
             return b;
         }
 
+        /// The regression, which the run differentiates, not the nodes the
+        /// engine values a Bermudan on.
+        std::unique_ptr<FutureValue> by_regression(const BermudanSwaption &b, const HullWhiteCurveModel &model)
+        {
+            return make_future_value(b, model, AmcSettings{});
+        }
+
         /// Bermudans bought and sold, one of them cash settled, with a swap and
         /// a European swaption.
-        void bermudans(HullWhiteExposureEngine &engine)
+        void bermudans(HullWhiteExposureEngine &engine, const HullWhiteCurveModel &model)
         {
-            engine.add(bermudan(6.0, 0.037, true, 4));
+            engine.add(by_regression(bermudan(6.0, 0.037, true, 4), model));
             engine.add(make_swap(0.0, 7.0, 0.036, 1, 2, 5e6, true));
-            engine.add(bermudan(5.0, 0.036, false, 3, true), -1.0);
+            engine.add(by_regression(bermudan(5.0, 0.036, false, 3, true), model), -1.0);
             engine.add(Swaption{make_swap(2.0, 4.0, 0.038, 1, 1, 6e6, false), 2.0});
         }
 
@@ -113,7 +120,7 @@ namespace quantModeling
         {
             const HullWhiteCurveModel model = rate(m);
             HullWhiteExposureEngine engine(model);
-            book(engine);
+            book(engine, model);
             return run(engine);
         }
 
@@ -387,8 +394,8 @@ namespace quantModeling
         const XvaRiskInputs in = inputs(false);
         const auto risks = [&](bool move)
         {
-            return on(m, [&](HullWhiteExposureEngine &engine)
-                      { engine.add(trade); }, [&](auto &engine)
+            return on(m, [&](HullWhiteExposureEngine &engine, const HullWhiteCurveModel &model)
+                      { engine.add(by_regression(trade, model)); }, [&](auto &engine)
                       {
                           XvaRiskInputs with = in;
                           with.move_regressions = move;
@@ -509,8 +516,8 @@ namespace quantModeling
                                   { return e.xva_values(settings(64, 2000), keeping(inputs(false))); });
         XvaRiskInputs in = inputs(false);
         in.regressions = kept.regressions;
-        const RateBook one = [](HullWhiteExposureEngine &e)
-        { e.add(bermudan(6.0, 0.037, true, 4)); };
+        const RateBook one = [](HullWhiteExposureEngine &e, const HullWhiteCurveModel &model)
+        { e.add(by_regression(bermudan(6.0, 0.037, true, 4), model)); };
         EXPECT_THROW(on(m, one, [&](auto &e)
                         { return e.xva_values(settings(64, 2000), in); }),
                      InvalidInput);

@@ -346,10 +346,12 @@ namespace
     /// accepted when no capital is asked for or the method needs none.
     /// `engine_index`, when given, receives the engine's index of each
     /// regulatory trade (#154 B5: where its option's underlying is).
+    /// `differentiated`: for xva_risks(), which goes through the regression of
+    /// a Bermudan, not through its nodes.
     void add_xva_trades(qm_::HullWhiteExposureEngine &engine, const py::list &trades,
                         const qm_::HullWhiteCurveModel &model, const qm_::DiscountCurve &curve,
                         bool scripts_have_capital, std::vector<qm_::sa_ccr::Trade> &regulatory_trades,
-                        std::vector<std::size_t> *engine_index = nullptr)
+                        std::vector<std::size_t> *engine_index = nullptr, bool differentiated = false)
     {
         const auto keep_index = [&](std::size_t k)
         {
@@ -412,8 +414,11 @@ namespace
                 last_exercise = exercise.back();
                 // Physically settled unless `cash_settled`: then the swap's
                 // value is paid on the exercise date (lot A4).
-                keep_index(engine.add(
-                    qm_::BermudanSwaption(swap, exercise, item_or<bool>(t, "cash_settled", false)), quantity));
+                const qm_::BermudanSwaption bermudan(swap, exercise, item_or<bool>(t, "cash_settled", false));
+                keep_index(engine.add(differentiated
+                                          ? qm_::make_future_value(bermudan, model, qm_::AmcSettings{})
+                                          : qm_::make_future_value(bermudan, model),
+                                      quantity));
             }
             regulatory_trades.push_back(sa_ccr_trade(kind, swap, expiry, last_exercise, quantity, curve));
         }
@@ -1530,7 +1535,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     std::optional<qm_::XvaMarketQuotes> foreign_quotes;
     std::string foreign_currency;
     if (foreign.is_none())
-        add_xva_trades(engine, trades, model, curve, true, regulatory_trades);
+        add_xva_trades(engine, trades, model, curve, true, regulatory_trades, nullptr, true);
     else
     {
         const py::dict f = foreign.cast<py::dict>();

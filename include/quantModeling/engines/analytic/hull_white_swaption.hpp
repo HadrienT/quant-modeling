@@ -88,6 +88,7 @@ namespace quantModeling
         /// for HullWhiteBermudanLattice::value() under other scenarios than
         /// the pricing measure's. 0: today's price needs no more.
         Real cover = 0.0;
+        int cover_points = 8001; ///< at most, for `cover`: beyond, the spacing opens
     };
 
     /**
@@ -111,6 +112,14 @@ namespace quantModeling
         /// What the rights strictly after `t` are worth at t given x(t): on
         /// an exercise date, the value of not exercising; 0 past the last.
         Real value(Time t, Real x) const;
+
+        /// The states the grid holds; beyond them value() reads the straight
+        /// line through its last two nodes.
+        std::pair<Real, Real> covered() const
+        {
+            return dates_.empty() ? std::pair{Real(0.0), Real(0.0)}
+                                  : std::pair{dates_.front().xs.front(), dates_.front().xs.back()};
+        }
 
       private:
         /// The value at an exercise date, deflated by P(., maturity), as a

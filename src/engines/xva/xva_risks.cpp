@@ -718,10 +718,16 @@ namespace quantModeling
         Fixed &f = run.fixed;
         ExposurePaths head;
         for (std::size_t k = 0; k < trades_.size(); ++k)
+        {
+            if (trades_[k].value->needs_range())
+                throw InvalidInput("xVA risks: trade " + std::to_string(k) +
+                                   " is tabulated on nodes of the state, which are not differentiated; add its "
+                                   "regression instead, make_future_value(bermudan, model, AmcSettings{})");
             if (trades_[k].value->needs_pilot() && !trades_[k].value->has_program())
                 throw InvalidInput("xVA risks: trade " + std::to_string(k) +
                                    " is valued by a regression of its cash flows; its sensitivities are not "
                                    "computed");
+        }
         const Dynamics dynamics = prepare(settings, head);
         const auto fitting = std::chrono::steady_clock::now();
         const std::size_t pilot = fit_regressions(settings, dynamics, head.times, 0);
