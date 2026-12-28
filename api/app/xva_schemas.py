@@ -195,7 +195,7 @@ VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
 EURO_TWO_CURVES_DESCRIPTION = (
     "For a netting set with euros: €STR swaps give the curve that discounts euros "
     "and Euribor swaps the one that sets the floating coupons. False, the default: "
-    "the Euribor curve does both. The sensitivities are always under one curve"
+    "the Euribor curve does both. The sensitivities refuse it"
 )
 
 
@@ -1008,6 +1008,12 @@ class XvaSensitivitiesRequest(BaseModel):
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="As in the valuation; refused here for a netting set with euros: "
+        "the sensitivities are computed under one euro curve",
     )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)

@@ -124,7 +124,9 @@ def _two_currency_market(
     warnings: List[str],
     correlations: Optional[xva_fx.Correlations] = None,
     two_curves: bool = False,
+    longest: float = 0.0,
 ) -> xva_fx.TwoCurrencyMarket:
+    """`longest`: the end of the last trade in euros or on the exchange rate."""
     hull_white = (rates.mean_reversion, rates.sigma)
     try:
         market = xva_fx.market(
@@ -135,6 +137,18 @@ def _two_currency_market(
             correlations=correlations,
             two_curves=two_curves,
         )
+        cut_at = market.rates.cut_at
+        if cut_at is not None:
+            if longest > cut_at + 1.0 + 1e-9:
+                raise XvaUnavailable(
+                    f"The €STR swaps of {rates.as_of.isoformat()} stop at {cut_at:g} "
+                    f"years and a trade in euros runs to {longest:g}: there is no curve "
+                    "to discount it on. Ask for one euro curve, or for a shorter trade."
+                )
+            warnings.append(
+                f"The €STR swaps stop at {cut_at:g} years: the Euribor swaps more than "
+                "a year longer are left out of the euro curves."
+            )
         if term_structure:
             market = market.with_term_structure(hull_white)
             warnings.extend(market.term_structure.warnings("EUR/USD"))
@@ -164,11 +178,20 @@ def _second_factors(
     share's volatility: the same volatility, whatever was left out since."""
     from .. import xva_equity  # which imports the portfolio modules
 
+    longest = max(
+        (
+            s.start + s.tenor
+            for s in specs
+            if s.kind in _FX_KINDS or s.currency != "USD"
+        ),
+        default=0.0,
+    )
+
     def euros(
         correlations: Optional[xva_fx.Correlations] = None,
     ) -> xva_fx.TwoCurrencyMarket:
         return _two_currency_market(
-            rates, term_structure, warnings, correlations, two_curves
+            rates, term_structure, warnings, correlations, two_curves, longest
         )
 
     currency = _two_currencies(specs)
@@ -240,6 +263,10 @@ _NO_MARKET_BASIS = (
     "The floating cross-currency swap is struck at the basis that makes it worth zero "
     "in this model, not at the one the market quotes: no freely published price gives "
     "that one, and the forward exchange rate comes from the two discount curves alone."
+)
+_BASIS_IS_THE_GAP = (
+    " With two euro curves it is minus the gap between Euribor and €STR, not a "
+    "cross-currency basis."
 )
 
 #: What `euro_two_curves` does to a netting set without euros.
@@ -580,7 +607,9 @@ def compute(
             "no freely published price implies them."
         )
         if any(s.kind == "cross_currency_basis_swap" for s in specs):
-            warnings.append(_NO_MARKET_BASIS)
+            warnings.append(
+                _NO_MARKET_BASIS + (_BASIS_IS_THE_GAP if req.euro_two_curves else "")
+            )
         longest = max(s.start + s.tenor for s in specs)
         if longest > foreign.calibration_expiry + 1e-9:
             warnings.append(
@@ -1125,6 +1154,11 @@ def compute_sensitivities(
             "The sensitivities cover variation margin; initial margin, which is a "
             "model of the margin fitted on the paths, is not differentiated."
         )
+    if req.euro_two_curves and _two_currencies(specs):
+        raise XvaInputError(
+            "The sensitivities are computed under one euro curve: leave "
+            "euro_two_curves out. They are then those of the adjustments without it."
+        )
     counterparty, own = _parties(req, rates, warnings, today)
     # Beside the interest rate: shares (lot X14) or a second currency (lot
     # X10). The run is then the two-factor one, at a fixed market volatility
@@ -1133,7 +1167,13 @@ def compute_sensitivities(
     names: List[str] = []
     buckets: List[Tuple[int, EquityBucketSource]] = []
     specs, equity, foreign, volatilities = _second_factors(
-        specs, rates, equity, warnings, req.volatility_term_structure, whole
+        specs,
+        rates,
+        equity,
+        warnings,
+        req.volatility_term_structure,
+        whole,
+        req.euro_two_curves,
     )
     if equity is not None:
         most, where = (

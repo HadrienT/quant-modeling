@@ -686,6 +686,12 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="As in the valuation; refused here for a netting set with euros: "
+        "the sensitivities are computed under one euro curve",
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -716,6 +722,7 @@ def compute_sensitivities(
         sector=party.sector,
         equity_buckets=req.equity_buckets,
         volatility_term_structure=req.volatility_term_structure,
+        euro_two_curves=req.euro_two_curves,
         paths=req.paths,
         seed=req.seed,
     )

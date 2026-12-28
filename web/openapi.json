@@ -9126,7 +9126,7 @@
             "type": "string"
           },
           "euro_two_curves": {
-            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities are always under one curve",
+            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it",
             "title": "Euro Two Curves",
             "type": "boolean"
           },
@@ -9257,6 +9257,11 @@
             "description": "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12",
             "title": "Equity Buckets",
             "type": "object"
+          },
+          "euro_two_curves": {
+            "description": "As in the valuation; refused here for a netting set with euros: the sensitivities are computed under one euro curve",
+            "title": "Euro Two Curves",
+            "type": "boolean"
           },
           "lending_spread": {
             "default": 0.0,
@@ -19222,7 +19227,7 @@
             "type": "string"
           },
           "euro_two_curves": {
-            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities are always under one curve",
+            "description": "For a netting set with euros: \u20acSTR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it",
             "title": "Euro Two Curves",
             "type": "boolean"
           },
@@ -19702,6 +19707,11 @@
             "description": "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12",
             "title": "Equity Buckets",
             "type": "object"
+          },
+          "euro_two_curves": {
+            "description": "As in the valuation; refused here for a netting set with euros: the sensitivities are computed under one euro curve",
+            "title": "Euro Two Curves",
+            "type": "boolean"
           },
           "lending_spread": {
             "default": 0.0,

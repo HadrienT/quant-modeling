@@ -848,10 +848,13 @@ _FLOATING_SWAP_SECTIONS: List[Tuple[str, List[str]]] = [
             "leg is then a chain of three-month loans of an amount set by the exchange "
             "rate, each worth, before it starts, a formula of the scenario: nothing "
             "is regressed.",
-            "The basis shown is the one at which the swap is worth zero in this model. "
-            "The market's own cross-currency basis, a few to a few tens of basis "
-            "points, is in no free source and is missing from the forward exchange "
-            "rate too. The regulatory add-on treats the swap as a foreign-exchange "
+            "The basis is set so that the swap is worth zero in this model. With one "
+            "euro curve that is zero; with two, it is minus the gap between Euribor "
+            "and €STR, which is not a cross-currency basis. The market's own "
+            "cross-currency basis is in no free source, and is missing from the "
+            "forward exchange rate too. The quarterly Euribor coupons are read on the "
+            "curve of the traded swaps: the gap between three- and six-month Euribor "
+            "is not modelled. The regulatory add-on treats the swap as a foreign-exchange "
             "trade up to its final exchange, whether its notional is reset or not.",
             "Source: Gregory, The xVA Challenge, 4th ed., Wiley, 2020, on "
             "mark-to-market cross-currency swaps.",

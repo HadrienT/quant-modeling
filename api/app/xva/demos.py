@@ -294,8 +294,9 @@ PORTFOLIOS: Dict[str, Tuple[str, str, List[_Spec]]] = {
     ),
     "cross_currency_resets": (
         "The same swap, its notional reset every quarter",
-        "The swap banks trade between themselves: each quarter the dollar notional "
-        "is set back to the value of the euro one, and the difference is paid. The "
+        "The way banks trade it between themselves (there on overnight rates, not on "
+        "Euribor): each quarter the dollar notional is set back to the value of the "
+        "euro one, and the difference is paid. The "
         "exchange rate then moves the value over one quarter instead of ten years, "
         "and the exposure and the CVA are divided by about ten without any "
         "collateral agreement.",

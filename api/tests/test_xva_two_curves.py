@@ -6,6 +6,7 @@ test_xva: the €STR swaps are 20 bp below the Euribor ones.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -79,6 +80,26 @@ def test_a_euribor_swap_longer_than_every_estr_swap_is_left_out(monkeypatch):
     _euribor_and_estr(monkeypatch, {DAY: OVERNIGHT[:-2]})  # up to 15 years
     r = xva_fx._foreign_rates(DAY, two_curves=True)
     assert [t for t, _ in r.quotes] == [1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0]
+    assert r.cut_at == 15.0
+    # Both to 30 years: nothing is left out.
+    _euribor_and_estr(monkeypatch, {DAY: OVERNIGHT})
+    assert xva_fx._foreign_rates(DAY, two_curves=True).cut_at is None
+
+
+def test_a_trade_beyond_the_estr_curve_is_refused(monkeypatch):
+    market = xva_fx.market
+
+    def cut(*args, **kwargs):
+        m = market(*args, **kwargs)
+        return replace(m, rates=replace(m.rates, cut_at=7.0))
+
+    monkeypatch.setattr(xva_fx, "market", cut)
+    body = {"portfolio": "cross_currency", "paths": PATHS, **TWO}
+    r = client.post("/api/xva/netting-set", json=body)
+    assert r.status_code == 503 and "stop at 7 years" in r.json()["message"]
+    # Five years: covered, and the swaps left out are said.
+    said = run(portfolio="fx_forward", **TWO)["warnings"]
+    assert any("stop at 7 years" in w for w in said)
 
 
 def test_a_swaption_is_discounted_on_the_overnight_curve_of_its_day():
@@ -88,6 +109,10 @@ def test_a_swaption_is_discounted_on_the_overnight_curve_of_its_day():
     # The day without an overnight curve gives nothing.
     assert [(p.expiry, p.tenor) for p in grid.points] == [(1.0, 5)]
     assert grid.rejected == {"no swap curve that day": 4}
+    # A swaption whose swap ends beyond the overnight curve is left out.
+    short = {DAY: OVERNIGHT[:5]}  # up to 7 years
+    far = swaption_market.atm_normal_vols([trade(1.0, 10)] * 4, {DAY: CURVE}, short)
+    assert far.points == [] and far.rejected == {"no swap curve that day": 4}
     # The premium is paid at expiry: one more discount factor over the annuity's
     # own. Lower discounting: both rise, the volatility read off falls by the
     # annuity's rise alone.
@@ -210,6 +235,12 @@ def test_resetting_the_notional_removes_most_of_the_exposure():
     assert 0.05 < ratio < 0.2
     # The same trade for the standardised approach, which does not see the reset.
     assert reset["capital"]["method"] == "sa_ccr"
+    fixed = run(portfolio="cross_currency")
+    assert (
+        reset["capital"]["ead_today"]
+        == pytest.approx(constant["capital"]["ead_today"], rel=1e-9)
+        == pytest.approx(fixed["capital"]["ead_today"], rel=1e-9)
+    )
     assert any("not at the one the market quotes" in w for w in reset["warnings"])
     assert "The floating cross-currency swap" in [
         s["title"] for s in reset["methodology"]
@@ -228,6 +259,15 @@ def test_the_sensitivities_take_a_constant_notional_and_refuse_a_reset():
     assert r.status_code == 422 and "whose notional is reset" in r.json()["message"]
 
 
+def test_the_sensitivities_refuse_two_curves():
+    body = {"portfolio": "two_currencies", "paths": PATHS, **TWO}
+    r = client.post("/api/xva/sensitivities", json=body)
+    assert r.status_code == 422 and "one euro curve" in r.json()["message"]
+    # Without euros the option means nothing, and that is said.
+    said = sensitivities(portfolio="single_swap", **TWO)["warnings"]
+    assert any("euro_two_curves changes nothing" in w for w in said)
+
+
 def test_a_jump_at_default_is_refused_with_a_reset():
     body = {"jump_at_default": {"EUR": -0.2}, "paths": PATHS}
     r = client.post(
@@ -241,7 +281,7 @@ def test_a_jump_at_default_is_refused_with_a_reset():
 # ── The binding ──────────────────────────────────────────────────────────────
 
 
-def _netting_set(trades, **foreign):
+def _netting_set(trades, capital=None, **foreign):
     curve = [1.0, 30.0], [math.exp(-0.04), math.exp(-1.2)]
     second = {
         "discount_times": [1.0, 30.0],
@@ -254,7 +294,14 @@ def _netting_set(trades, **foreign):
     }
     hazard = [30.0], [0.02]
     return qm.xva_netting_set(
-        *curve, (0.04, 0.01), trades, hazard, hazard, foreign=second, paths=1000
+        *curve,
+        (0.04, 0.01),
+        trades,
+        hazard,
+        hazard,
+        foreign=second,
+        paths=1000,
+        capital=capital,
     )
 
 
@@ -268,6 +315,14 @@ def test_the_binding_refuses_what_it_cannot_read():
     assert _netting_set([swap])["trade_values_today"][0] == pytest.approx(
         0.0, abs=1e-12
     )
+    # Sold against bought: nothing is left for the capital either.
+    back = {**swap, "receive_foreign": False, "resets": True}
+    capital = {"pd": 0.01, "lgd": 0.6}
+    alone, netted = (
+        _netting_set(trades, capital=capital)["capital"]["ead_today"]
+        for trades in ([swap], [swap, back])
+    )
+    assert netted < 0.2 * alone
     with pytest.raises(RuntimeError, match="foreign_index"):
         _netting_set([{**swap, "foreign_index": "euribor"}])
     with pytest.raises(RuntimeError, match="its times and its factors"):

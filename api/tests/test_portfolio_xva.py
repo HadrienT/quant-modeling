@@ -733,6 +733,14 @@ def test_euros_and_shares_are_simulated_together(euro_history):
     assert "add up" in both["capital"]["method_reason"]
 
 
+def test_two_euro_curves_hold_next_to_shares(euro_history):
+    pf = _pf(_forward(), _option(100.0))
+    off, on = ledger(pf), ledger(pf, euro_two_curves=True)
+    assert "€STR" in on["market"]["foreign"]["discount_curve_label"]
+    assert on["trades"][0]["value_today"] > off["trades"][0]["value_today"]
+    assert on["trades"][1]["value_today"] == off["trades"][1]["value_today"]
+
+
 def test_two_euro_curves_reach_a_netting_set_of_the_portfolio():
     pf = _pf(_forward())
     off, on = ledger(pf), ledger(pf, euro_two_curves=True)
