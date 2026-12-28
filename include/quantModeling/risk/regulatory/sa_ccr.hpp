@@ -32,7 +32,7 @@ namespace quantModeling::sa_ccr
      * Annex 4a (CRE99.20 onwards) to the unit.
      *
      * Not covered, because the library has no such product: CDO tranches
-     * (CRE52.41), the digital-option collar (CRE52.42), netting sets under
+     * (CRE52.41), netting sets under
      * several margin agreements (CRE52.74-76).
      */
 
@@ -109,7 +109,16 @@ namespace quantModeling::sa_ccr
         /// lambda of CRE52.40 FAQ: shift added to P and K when rates may be
         /// negative. Zero otherwise.
         Real shift = 0.0;
+        /// > 0 for a digital option paying this cash (CRE52.42): the option
+        /// is the collar of two European ones of the same type struck at
+        /// 0.95 K and 1.05 K that pays it outside them. The trade's notional
+        /// is then price × digital_units().
+        Real digital_payoff = 0.0;
     };
+
+    /// The units of each leg of a digital option's collar: payoff / (0.10 K),
+    /// which reproduces the payoff exactly outside the two strikes.
+    Real digital_units(Real payoff, Real strike);
 
     /// CRE52.45-47, CRE52.73: basis and volatility transactions sit in their
     /// own hedging sets, with the supervisory factor × 0.5 and × 5.
@@ -223,7 +232,13 @@ namespace quantModeling::sa_ccr
     ///   call bought +Φ(d),  call sold -Φ(d),
     ///   put bought  -Φ(-d), put sold  +Φ(-d),
     ///   d = (ln((P + λ)/(K + λ)) + σ² T / 2) / (σ sqrt(T)).
+    /// For a digital option, the sum of its collar's two (CRE52.42): a call
+    /// bought is +Φ(d(0.95 K)) - Φ(d(1.05 K)), a put bought the opposite.
     Real supervisory_delta(const Trade &trade);
+
+    /// D = delta × d × MF. That of a digital option is capped in absolute
+    /// value by the ratio of its payoff to the supervisory factor (CRE52.42).
+    Real effective_notional(const Trade &trade, Real maturity_factor);
 
     /// MF = sqrt(min(M, 1 year) / 1 year), M floored at ten business days
     /// (CRE52.48).

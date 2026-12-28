@@ -168,12 +168,17 @@ namespace quantModeling
             RateSide side;
             side.a_at = side.sigma_at = P;
             for (std::size_t j = 0; j < P; ++j)
+            {
+                // A share's yield is a "foreign" curve too: not this currency's.
+                if (j < risks.assets.size() && risks.assets[j][0] != 0)
+                    continue;
                 if (risks.factors[j] == which.zero)
                     side.zero_at.push_back(j);
                 else if (risks.factors[j] == which.mean_reversion)
                     side.a_at = j;
                 else if (risks.factors[j] == which.sigma)
                     side.sigma_at = j;
+            }
             if (side.zero_at.size() != K || K == 0 || side.a_at == P || side.sigma_at == P)
                 throw InvalidInput("xVA market risks: these risks are not those of this model's curve");
 
@@ -633,7 +638,7 @@ namespace quantModeling
     sa_cva::FxSensitivity sa_cva_fx_sensitivity(const XvaRisks &risks, std::string currency)
     {
         const auto spots = relative_spot_risks(risks);
-        if (spots.size() != 1)
+        if (spots.size() != 1 && !risks.currency_and_shares)
             throw InvalidInput("SA-CVA: a run with several assets has no exchange rate");
         sa_cva::FxSensitivity fx;
         fx.currency = std::move(currency);
@@ -645,7 +650,9 @@ namespace quantModeling
     std::vector<sa_cva::EquitySensitivity> sa_cva_equity_sensitivities(const XvaRisks &risks,
                                                                        const std::vector<int> &buckets)
     {
-        const auto spots = relative_spot_risks(risks);
+        auto spots = relative_spot_risks(risks);
+        if (risks.currency_and_shares)
+            spots.erase(spots.begin()); // the exchange rate
         if (buckets.size() != spots.size())
             throw InvalidInput("SA-CVA: give one equity bucket per asset");
         std::vector<sa_cva::EquitySensitivity> out(spots.size());

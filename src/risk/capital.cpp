@@ -217,6 +217,8 @@ namespace quantModeling
             const auto [default_one, cva_one] = internal_model_rates(s.in, 1.0);
             const Real default_slope = (internal_model_rates(s.in, 5.0).first - default_one) / 4.0;
             Real ead_sum = 0.0, default_sum = 0.0, cva_sum = 0.0;
+            const bool keep = !out.discounted_capital_paths.empty();
+            std::vector<Real> capital(keep ? N : 0);
             for (std::size_t p = 0; p < N; ++p)
             {
                 const Real m = first_year[p] > 0.0
@@ -224,10 +226,17 @@ namespace quantModeling
                                    : 1.0;
                 const Real ead = s.weight(p, i) * internal_model_alpha * area[p] / horizon;
                 ead_sum += ead;
-                default_sum += ead * (default_one + default_slope * (std::min(m, 5.0) - 1.0));
-                cva_sum += ead * cva_one * m;
+                const Real default_charge = ead * (default_one + default_slope * (std::min(m, 5.0) - 1.0));
+                const Real cva_charge = ead * cva_one * m;
+                default_sum += default_charge;
+                cva_sum += cva_charge;
+                if (keep)
+                    capital[p] = default_charge + cva_charge;
             }
             const Real count = static_cast<Real>(N);
+            if (keep)
+                for (std::size_t p = 0; p < N; ++p)
+                    out.discounted_capital_paths[p * n + i] = capital[p];
             out.expected_ead[i] = ead_sum / count / s.cube.discount[i];
             out.discounted_default_capital[i] = default_sum / count;
             out.discounted_cva_capital[i] = cva_sum / count;
@@ -317,6 +326,8 @@ namespace quantModeling
             aged.option->exercise = trade.option->exercise - t;
             if (aged.option->exercise <= kTimeEps)
             {
+                if (trade.option->digital_payoff != 0.0)
+                    return std::nullopt; // an amount of cash, no underlying
                 // Past its last exercise date: the underlying, held in the
                 // direction the option gave (a bought call or a sold put
                 // rises with the risk factor).
@@ -357,8 +368,9 @@ namespace quantModeling
         std::optional<sa_ccr::Trade> aged = aged_trade(trade, t);
         if (!(state.underlying + o.shift > 0.0))
         {
-            // ln((P + λ)/(K + λ)) -> -∞: Φ(d) -> 0 and Φ(-d) -> 1 (CRE52.40).
-            if (call)
+            // ln((P + λ)/(K + λ)) -> -∞: Φ(d) -> 0 and Φ(-d) -> 1 (CRE52.40);
+            // a digital put's two legs cancel.
+            if (call || o.digital_payoff != 0.0)
                 return std::nullopt;
             aged->option.reset();
             aged->long_primary_risk_factor = !bought; // a bought put: delta -1
@@ -449,7 +461,23 @@ namespace quantModeling
                 std::max(cube.trade_values_today[0] - (margin_received != nullptr ? margin_received->today : 0.0),
                          0.0);
             if (!path_by_path)
-                return internal_model_capital(cube.times, cube.discount, ee, batch_ee, exposure_today, in);
+            {
+                CapitalProfile expected = internal_model_capital(cube.times, cube.discount, ee, batch_ee, exposure_today, in);
+                if (in.keep_paths)
+                {
+                    std::vector<Real> scale(n, 0.0);
+                    for (std::size_t p = 0; p < N; ++p)
+                        for (std::size_t i = 0; i < n; ++i)
+                            scale[i] += cube.discount_weight[p * n + i];
+                    for (std::size_t i = 0; i < n; ++i)
+                        scale[i] = expected.discounted_capital[i] * static_cast<Real>(N) / scale[i];
+                    expected.discounted_capital_paths.resize(N * n);
+                    for (std::size_t p = 0; p < N; ++p)
+                        for (std::size_t i = 0; i < n; ++i)
+                            expected.discounted_capital_paths[p * n + i] = cube.discount_weight[p * n + i] * scale[i];
+                }
+                return expected;
+            }
 
             // Today every path is in the same state: the conditional
             // expectations are the profile, and today's figures the same.
@@ -457,6 +485,8 @@ namespace quantModeling
             expected_profile.future_exposure = FutureExposure::ExpectedProfile;
             CapitalProfile out =
                 internal_model_capital(cube.times, cube.discount, ee, {}, exposure_today, expected_profile);
+            if (in.keep_paths)
+                out.discounted_capital_paths.assign(N * n, 0.0);
             path_by_path_capital({cube, in, margin_received, 0, N}, out, pool);
             // The errors with a regression of its own on each batch: they hold
             // the noise of the fits.
@@ -482,6 +512,8 @@ namespace quantModeling
         }
 
         CapitalProfile out = empty_profile(cube.times);
+        if (in.keep_paths)
+            out.discounted_capital_paths.resize(N * n);
         sa_ccr_capital_today(out, in, cube.trade_values_today[0],
                              margin_received != nullptr ? margin_received->today : 0.0);
 
@@ -555,6 +587,8 @@ namespace quantModeling
                     cube.discount_weight[p * n + i] * path_ead(in, cube.trade_values[0][p * n + i], held, c);
                 sum += discounted;
                 sum2 += discounted * discounted;
+                if (in.keep_paths)
+                    out.discounted_capital_paths[p * n + i] = (c.default_rate + c.cva_rate) * discounted;
             }
             const Real count = static_cast<Real>(N);
             const Real discounted_ead = sum / count;
@@ -661,6 +695,8 @@ namespace quantModeling
         {
             const sa_ccr::Trade &trade = in.trades[k];
             const bool rates = trade.subclass == sa_ccr::SubClass::InterestRate;
+            if (trade.option && trade.option->digital_payoff != 0.0)
+                throw InvalidInput("capital projection: a digital option is not on a path table");
             if (on_path[k] >= 0)
             {
                 if (!trade.option)

@@ -133,6 +133,14 @@ namespace quantModeling
                                 const ExposurePaths *closeout = nullptr);
 
     /**
+     * @brief The same scenarios with a single trade worth nothing: a netting
+     *        set without a trade. Its CSA still stands, so an independent
+     *        amount the bank posted (< 0) leaves it an exposure of its own
+     *        under collateralise() (#903).
+     */
+    ExposurePaths without_trades(const ExposurePaths &paths);
+
+    /**
      * @brief E[D(t) C(t - MPoR)] on the reporting dates: the discounted
      *        expected collateral the bank holds (> 0) or has posted (< 0),
      *        variation margin and independent amount. What ColVA integrates

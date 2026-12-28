@@ -29,6 +29,8 @@ export function EquityMarketsTable({
 	correlations: XvaEquityCorrelation[];
 }) {
 	const first = markets[0]!;
+	// The netting set also holds trades in euros or on the exchange rate.
+	const euros = Boolean(first.correlation_fx);
 	return (
 		<section className="flex min-w-0 flex-col gap-2 rounded-md border border-hairline bg-surface p-3">
 			<h2 className="text-sm font-semibold text-ink">
@@ -50,6 +52,12 @@ export function EquityMarketsTable({
 							<th className={HEAD}>Its volatility</th>
 							<th className={HEAD}>In the model</th>
 							<th className={HEAD}>Correlation with the rate</th>
+							{euros && (
+								<>
+									<th className={HEAD}>With the euro rate</th>
+									<th className={HEAD}>With the euro in dollars</th>
+								</>
+							)}
 						</tr>
 					</thead>
 					<tbody>
@@ -76,6 +84,12 @@ export function EquityMarketsTable({
 								</td>
 								<td className={CELL}>{pct(m.spot_volatility, 1)}</td>
 								<Interval estimate={m.correlation} />
+								{m.correlation_foreign_rate && m.correlation_fx && (
+									<>
+										<Interval estimate={m.correlation_foreign_rate} />
+										<Interval estimate={m.correlation_fx} />
+									</>
+								)}
 							</tr>
 						))}
 					</tbody>

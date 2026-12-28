@@ -276,6 +276,22 @@ namespace quantModeling
         return collateral;
     }
 
+    ExposurePaths without_trades(const ExposurePaths &paths)
+    {
+        const std::vector<Real> nothing(paths.paths * paths.dates(), 0.0);
+        ExposurePaths out;
+        out.measure = paths.measure;
+        out.times = paths.times;
+        out.discount = paths.discount;
+        out.paths = paths.paths;
+        out.discount_weight = paths.discount_weight;
+        out.trade_values = {nothing};
+        out.trade_values_today = {0.0};
+        if (!paths.trade_cashflows.empty())
+            out.trade_cashflows = {nothing};
+        return out;
+    }
+
     std::vector<Real> discounted_expected_collateral(const ExposurePaths &paths, const Csa &csa,
                                                      const std::vector<std::size_t> &trades)
     {

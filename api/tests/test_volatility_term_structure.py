@@ -13,13 +13,17 @@ from api.app import portfolio_models, spot_volatility, vol_smile, xva_fx
 from api.app.util import norm_cdf
 from api.tests.test_portfolio_xva import (  # noqa: F401 — fixtures
     AS_OF,
+    _forward,
     _option,
     _pf,
+    _swap,
+    euro_history,
     ledger,
     post,
     risks,
     shares,
 )
+from api.tests.test_portfolio_xva_shares import _book, _pf_of
 from api.tests.test_xva import PATHS, client, run, store  # noqa: F401
 
 #: A volatility that rises, and one that falls, with the expiry.
@@ -55,8 +59,8 @@ def fx_vols(monkeypatch, store):  # noqa: F811
     original = xva_fx.market
     state = {"vols": dict(RISING), "straddles": 40}
 
-    def market(*args):
-        m = original(*args)
+    def market(*args, **more):
+        m = original(*args, **more)
         points = [
             xva_fx.FxVolatility(t, v, v, v, state["straddles"], v)
             for t, v in state["vols"].items()
@@ -337,3 +341,159 @@ def test_the_stressed_calibration_is_refused_as_without_the_option(fx_vols):
     on = client.post("/api/xva/netting-set", json={**body, **ON})
     assert (on.status_code, on.json()) == (off.status_code, off.json())
     assert on.status_code == 422
+
+
+# ── Beside the other lots: euros and shares, regressions, scripts ────────────
+
+
+def _euros_and_shares(*options):
+    pf = _pf(_swap(0.047), _forward(), *options)
+    for t in pf.transactions[2:]:
+        t.quantity = 20_000.0
+    return pf
+
+
+def test_euros_and_shares_each_have_their_term_structure(
+    euro_history, smiles, fx_vols  # noqa: F811
+):
+    pf = _euros_and_shares(_option(100.0), _option(98.0, underlying="BBB", years=1))
+    off, on = ledger(pf), ledger(pf, **ON)
+    foreign, equities = on["market"]["foreign"], on["market"]["equities"]
+    assert [p["expiry"] for p in foreign["volatility_term_structure"]] == list(RISING)
+    for points in [foreign["volatility_term_structure"]] + [
+        e["volatility_term_structure"] for e in equities
+    ]:
+        assert len(points) >= 4
+        for p in points:
+            assert p["model"] == pytest.approx(p["market"], abs=1e-10)
+    # The correlations are the same sample's, and the euro keeps its value.
+    for key in ("correlation", "correlation_foreign_rate", "correlation_fx"):
+        assert [e[key] for e in equities] == [e[key] for e in off["market"]["equities"]]
+    for t, u in zip(on["trades"][:2], off["trades"][:2], strict=True):
+        assert t["value_today"] == u["value_today"]
+    assert on["trades"][1]["standalone_cva"] != off["trades"][1]["standalone_cva"]
+    assert on["trades"][0]["standalone_cva"] == off["trades"][0]["standalone_cva"]
+    # The options are what they are without the euros.
+    apart = ledger(
+        _pf(_option(100.0), _option(98.0, underlying="BBB", years=1), quantity=2e4),
+        **ON,
+    )
+    for t, u in zip(on["trades"][2:], apart["trades"], strict=True):
+        assert t["value_today"] == pytest.approx(u["value_today"], rel=1e-3)
+    # With what the other lots add to a run.
+    more = ledger(
+        pf,
+        **ON,
+        jump_at_default={"EUR": -0.2, "AAA": -0.4},
+        wrong_way_everywhere=True,
+        funding_detail=True,
+    )
+    assert more["adjustments"]["wrong_way"] and more["adjustments"]["funding"]
+    assert more["trades"][0]["value_today"] == on["trades"][0]["value_today"]
+
+
+def test_the_sensitivities_of_euros_and_shares_have_a_row_per_expiry(
+    euro_history, smiles, fx_vols  # noqa: F811
+):
+    pf = _euros_and_shares(_option(100.0), _option(98.0, underlying="BBB", years=1))
+    r = risks(pf, **ON)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    vegas = {}
+    for name in ("EUR/USD", "AAA", "BBB"):
+        rows = [
+            q
+            for q in body["second_factor"]
+            if q["label"].startswith(f"market volatility of {name} at ")
+        ]
+        assert len(rows) >= 4 and len({q["label"] for q in rows}) == len(rows)
+        vegas[name] = sum(q["level"] * q["cva_unilateral"]["value"] for q in rows)
+    (euro,) = body["sa_cva"]["currencies"]
+    assert euro["fx_vega"] == pytest.approx(vegas["EUR/USD"], rel=1e-9)
+    for e, name in zip(body["sa_cva"]["equities"], ("AAA", "BBB"), strict=True):
+        assert e["vega"] == pytest.approx(vegas[name], rel=1e-9)
+        assert e["vega"] < 0
+
+
+def test_an_american_has_a_sensitivity_to_the_volatility_of_each_expiry(
+    euro_history, smiles, fx_vols  # noqa: F811
+):
+    american = _option(110.0, call=False, product="american_vanilla")
+    for pf in (_pf(american, quantity=20_000.0), _euros_and_shares(american)):
+        r = risks(pf, **ON)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        rows = [
+            q
+            for q in body["second_factor"]
+            if q["label"].startswith("market volatility of AAA at ")
+        ]
+        assert len(rows) >= 4
+        assert all(q["cva_unilateral"]["value"] != 0.0 for q in rows)
+        (e,) = body["sa_cva"]["equities"]
+        assert e["vega"] == pytest.approx(
+            sum(q["level"] * q["cva_unilateral"]["value"] for q in rows), rel=1e-9
+        )
+        assert any("early exercise" in w for w in body["warnings"])
+
+
+def test_a_digital_and_a_script_read_the_volatility_of_each_period(smiles):
+    """A barrier never reached is the European of its own expiry, a digital the
+    slope of the Europeans at the volatility of its expiry."""
+    call = _book("european-call", {"strike": 1.0}, start=AS_OF)
+    far = _book("up-and-out-call", {"strike": 1.0, "barrier": 50.0}, start=AS_OF)
+    digital = _book("digital-call", {"strike": 1.02, "payout": 1.0})
+    (alone,) = ledger(_pf_of(digital))["trades"]
+    assert alone["kind"] == "equity_digital"
+    beside = [
+        _option(alone["fixed_rate"] + h, expiry=digital.expiry) for h in (-0.05, 0.05)
+    ]
+    pf = _pf_of(call, far, digital, *beside, _option(100.0, years=2), quantity=1000.0)
+    off, on = ledger(pf), ledger(pf, **ON)
+    for body in (off, on):
+        european, barrier, digit, low, high, _ = body["trades"]
+        assert barrier["kind"] == "equity_script"
+        assert barrier["value_today"] == pytest.approx(
+            european["value_today"], abs=4 * barrier["value_today_error"]
+        )
+        assert digit["value_today"] == pytest.approx(
+            (low["value_today"] - high["value_today"]) / 0.1, rel=1e-4
+        )
+    # A year is dearer than the longest option says.
+    assert on["trades"][0]["value_today"] > 1.02 * off["trades"][0]["value_today"]
+    assert on["trades"][5]["value_today"] == pytest.approx(
+        off["trades"][5]["value_today"], rel=1e-9
+    )
+    # What they are refused is refused by the same name.
+    r = post(_pf_of(far), jump_at_default={"AAA": -0.4}, **ON)
+    assert r.status_code == 422 and "script" in r.json()["message"]
+    r = risks(_pf_of(far), **ON)
+    assert r.status_code == 422 and "a script on a share" in r.text
+
+
+def test_a_digital_and_a_script_stand_next_to_euros(
+    euro_history, smiles, fx_vols  # noqa: F811
+):
+    far = _book("up-and-out-call", {"strike": 1.0, "barrier": 50.0}, start=AS_OF)
+    call = _book("european-call", {"strike": 1.0}, start=AS_OF)
+    digital = _book("digital-call", {"strike": 1.02, "payout": 1.0})
+    trades = (_forward(), call, far, digital, _option(100.0, years=2))
+    pf = _pf_of(*trades, quantity=1000.0)
+    alone = ledger(_pf_of(*trades[1:], quantity=1000.0), **ON)["trades"]
+    body = ledger(pf, **ON)
+    assert [t["kind"] for t in body["trades"]] == [
+        "fx_forward",
+        "equity_option",
+        "equity_script",
+        "equity_digital",
+        "equity_option",
+    ]
+    assert body["market"]["foreign"]["volatility_term_structure"]
+    # The correlation of the share with the rate rests on other weeks here.
+    for t, u in zip(body["trades"][1:], alone, strict=True):
+        error = math.hypot(t["value_today_error"] or 0, u["value_today_error"] or 0)
+        assert t["value_today"] == pytest.approx(
+            u["value_today"], rel=1e-3, abs=4 * error
+        )
+    said = risks(pf, **ON).json()["warnings"]
+    assert sum("Left out of these sensitivities" in w for w in said) == 2

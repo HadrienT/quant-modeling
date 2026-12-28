@@ -37,10 +37,19 @@ from ..xva_schemas import (
     XvaTrade,
 )
 from . import sa_cva
-from .base import NOTIONAL, XvaInputError, XvaUnavailable, _BUSINESS_DAYS, _FX_KINDS
+from .base import (
+    NOTIONAL,
+    XvaInputError,
+    XvaUnavailable,
+    _BUSINESS_DAYS,
+    _EQUITY_KINDS,
+    _FX_KINDS,
+    _NOT_DIFFERENTIATED,
+)
 from .demos import PORTFOLIOS, _Spec
 from .market import _Rates, _credit, _historical, _rates_market
 from .trades import (
+    Volatility,
     _adjustments,
     _asset_trades,
     _calibrated_shares,
@@ -99,17 +108,78 @@ def _netting_set(
 
 
 def _two_currency_market(
-    rates: _Rates, term_structure: bool, warnings: List[str]
+    rates: _Rates,
+    term_structure: bool,
+    warnings: List[str],
+    correlations: Optional[xva_fx.Correlations] = None,
 ) -> xva_fx.TwoCurrencyMarket:
     hull_white = (rates.mean_reversion, rates.sigma)
     try:
-        market = xva_fx.market(rates.as_of, rates.times, rates.dfs, hull_white)
+        market = xva_fx.market(
+            rates.as_of, rates.times, rates.dfs, hull_white, correlations=correlations
+        )
         if term_structure:
             market = market.with_term_structure(hull_white)
             warnings.extend(market.term_structure.warnings("EUR/USD"))
         return market
     except xva_fx.TwoCurrencyUnavailable as exc:
         raise XvaUnavailable(str(exc)) from exc
+
+
+def _second_factors(
+    specs: List[_Spec],
+    rates: _Rates,
+    equity: Optional["EquityMarkets"],
+    warnings: List[str],
+    term_structure: bool = False,
+) -> Tuple[
+    List[_Spec],
+    Optional["EquityMarkets"],
+    Optional[xva_fx.TwoCurrencyMarket],
+    List[Volatility],
+]:
+    """What is simulated beside the dollar rate: the trades that can be, the
+    shares with their volatilities in the model, and the second currency. Next
+    to a second currency, every correlation is that of one sample."""
+    from .. import xva_equity  # which imports the portfolio modules
+
+    def euros(
+        correlations: Optional[xva_fx.Correlations] = None,
+    ) -> xva_fx.TwoCurrencyMarket:
+        return _two_currency_market(rates, term_structure, warnings, correlations)
+
+    currency = _two_currencies(specs)
+    if not _has_asset(specs):
+        if term_structure and not currency:
+            warnings.append(_NO_SPOT)
+        return specs, None, euros() if currency else None, []
+    if equity is None:
+        raise XvaInputError("An equity option needs the market of its share.")
+    if not currency:
+        specs, equity, volatilities = _calibrated_shares(
+            specs, rates, equity, warnings, term_structure
+        )
+        return specs, equity, None, volatilities
+    try:
+        shares, correlations = xva_equity.beside_currency(equity, rates.as_of)
+        kept, shares, volatilities = _calibrated_shares(
+            specs, rates, shares, warnings, term_structure
+        )
+    except xva_fx.TwoCurrencyUnavailable as exc:
+        raise XvaUnavailable(str(exc)) from exc
+    except (xva_equity.EquityUnavailable, XvaUnavailable) as exc:
+        # The trades in euros do not need the shares.
+        warnings.append(
+            f"The equity options are left out of this netting set, for want of a "
+            f"model of their shares next to the euro: {exc}."
+        )
+        return (
+            [s for s in specs if s.kind not in _EQUITY_KINDS],
+            None,
+            euros(),
+            [],
+        )
+    return kept, shares, euros(correlations), volatilities
 
 
 def _csa_argument(req: Union[XvaRequest, XvaSensitivitiesRequest]) -> Optional[dict]:
@@ -177,6 +247,40 @@ def _check_jump(req: XvaRequest, names: List[str], specs: List[_Spec]) -> None:
             "A jump at default is not computed with an American option: its exercise "
             "depends on the past of its share, before the jump."
         )
+    scripts = [s.description for s in specs if s.kind == "equity_script"]
+    if scripts:
+        raise XvaInputError(
+            f"A jump at default is not computed with {', '.join(scripts)}: the payoff "
+            "of a script depends on the past of its share, before the jump."
+        )
+
+
+_GRID_EXERCISE = (
+    "An option exercisable on any day is exercised here on the dates of the "
+    "simulation: every week for a month, every month to two years, every quarter "
+    "beyond. It is worth a little less than its price on the Pricing page, and its "
+    "exposure ends a little later."
+)
+
+
+def _check_wrong_way_everywhere(req: XvaRequest) -> None:
+    """Refuses what the adjustments under wrong-way risk are not computed with."""
+    if req.own_wrong_way_risk != 0.0:
+        if not req.wrong_way_everywhere:
+            raise XvaInputError(
+                "own_wrong_way_risk is read by the adjustments under wrong-way risk "
+                "alone: ask for wrong_way_everywhere."
+            )
+        if req.jump_at_default:
+            raise XvaInputError(
+                "jump_at_default and own_wrong_way_risk are two scenarios: ask for "
+                "one at a time."
+            )
+    if req.wrong_way_everywhere and req.capital.stressed is not None:
+        raise XvaInputError(
+            "The adjustments under wrong-way risk are not computed with a stressed "
+            "calibration of the exposure model: leave one of the two out."
+        )
 
 
 def compute(
@@ -184,6 +288,7 @@ def compute(
 ) -> XvaResponse:
     started = time.perf_counter()
     warnings: List[str] = []
+    _check_wrong_way_everywhere(req)
     rates = _rates_market(today)
     label, lesson, specs, equity = _netting_set(req, book, rates, warnings)
     if req.scripts and _two_currencies(specs):
@@ -202,41 +307,30 @@ def compute(
         )
     counterparty = _credit(req.counterparty_rating, req.recovery, rates, warnings)
     own = _credit(req.own_rating, req.recovery, rates, warnings)
-    foreign: Optional[xva_fx.TwoCurrencyMarket] = None
     historical: Optional[HistoricalDynamics] = None
-    asset_argument: Optional[dict] = None
-    if _has_asset(specs):
-        if equity is None:
-            raise XvaInputError("An equity option needs the market of its share.")
-        if req.device == "gpu":
-            raise XvaInputError(
-                "The simulation of a share with the interest rate runs on the CPU: "
-                "ask for `auto` or `cpu`."
-            )
-        specs, equity, volatilities = _calibrated_shares(
-            specs, rates, equity, warnings, req.volatility_term_structure
+    if req.device == "gpu" and (_has_asset(specs) or _two_currencies(specs)):
+        raise XvaInputError(
+            "The simulation of a share with the interest rate runs on the CPU: "
+            "ask for `auto` or `cpu`."
+            if _has_asset(specs)
+            else "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
         )
-        trades, asset_argument = _asset_trades(specs, rates, equity, volatilities)
-    elif _two_currencies(specs):
-        if req.device == "gpu":
-            raise XvaInputError(
-                "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
-            )
-        foreign = _two_currency_market(rates, req.volatility_term_structure, warnings)
-        trades = _two_currency_trades(specs, rates, foreign)
+    specs, equity, foreign, volatilities = _second_factors(
+        specs, rates, equity, warnings, req.volatility_term_structure
+    )
+    second: Optional[dict] = None  # what is simulated beside the dollar rate
+    if equity is not None:
+        trades, second = _asset_trades(specs, rates, equity, volatilities, foreign)
+    elif foreign is not None:
+        trades, second = _two_currency_trades(specs, rates, foreign), foreign.argument()
     else:
         historical = _historical(req)
         trades = _trades(specs, rates)
-        if req.volatility_term_structure:
-            warnings.append(_NO_SPOT)
 
     _check_jump(
         req,
-        (
-            [xva_fx.FOREIGN]
-            if foreign is not None
-            else equity.tickers if equity is not None and asset_argument else []
-        ),
+        ([xva_fx.FOREIGN] if foreign is not None else [])
+        + (equity.tickers if equity is not None else []),
         specs,
     )
     csa = _csa_argument(req)
@@ -267,44 +361,53 @@ def compute(
         (rates.mean_reversion, stress[0]) if stress is not None else None,
     )
     cancellation.check()  # after the market reads and calibrations (#358)
-    result = qm.xva_netting_set(
-        rates.times,
-        rates.dfs,
-        (rates.mean_reversion, rates.sigma),
-        trades,
-        (horizon, [counterparty.hazard]),
-        (horizon, [own.hazard]),
-        lgd,
-        lgd,
-        csa,
-        req.borrowing_spread,
-        req.lending_spread,
-        (
-            (historical.mean_reversion, historical.long_run_rate, historical.sigma)
-            if historical is not None
-            else None
-        ),
-        req.paths,
-        req.seed,
-        req.pfe_confidence,
-        initial_margin=margin,
-        collateral_spread=req.csa.collateral_rate_spread if req.csa else 0.0,
-        capital=capital,
-        # Per unit of currency in the library; per reference notional here.
-        wrong_way_b=req.wrong_way_risk / NOTIONAL,
-        device=req.device,
-        foreign=(foreign.argument() if foreign is not None else asset_argument),
-        jump_at_default=req.jump_at_default,
-    )
-    if equity is not None and asset_argument is not None:
+    try:
+        result = qm.xva_netting_set(
+            rates.times,
+            rates.dfs,
+            (rates.mean_reversion, rates.sigma),
+            trades,
+            (horizon, [counterparty.hazard]),
+            (horizon, [own.hazard]),
+            lgd,
+            lgd,
+            csa,
+            req.borrowing_spread,
+            req.lending_spread,
+            (
+                (historical.mean_reversion, historical.long_run_rate, historical.sigma)
+                if historical is not None
+                else None
+            ),
+            req.paths,
+            req.seed,
+            req.pfe_confidence,
+            initial_margin=margin,
+            collateral_spread=req.csa.collateral_rate_spread if req.csa else 0.0,
+            capital=capital,
+            # Per unit of currency in the library; per reference notional here.
+            wrong_way_b=req.wrong_way_risk / NOTIONAL,
+            device=req.device,
+            foreign=second,
+            jump_at_default=req.jump_at_default,
+            wrong_way_everywhere=req.wrong_way_everywhere,
+            own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
+            funding_detail=req.funding_detail,
+        )
+    except RuntimeError as exc:
+        fitted = sum(s.kind in ("american_option", "equity_script") for s in specs)
+        if "over the memory limit" not in str(exc) or not fitted:
+            raise
+        raise XvaInputError(
+            f"This netting set holds {fitted} trades on shares valued by regression, "
+            "each on 20,000 paths or more beside those of the exposure: together they "
+            "need more memory than one computation may take. Split it, remove some of "
+            "them, or ask for fewer paths."
+        ) from exc
+    if equity is not None:
         warnings.extend(_equity_warnings(equity, specs))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
-            warnings.append(
-                "An option exercisable on any day is exercised here on the dates of "
-                "the simulation: every week for a month, every month to two years, "
-                "every quarter beyond. It is worth a little less than its price on "
-                "the Pricing page, and its exposure ends a little later."
-            )
+            warnings.append(_GRID_EXERCISE)
 
     stressed = _stressed_out(result, rates, *stress) if stress is not None else None
     if stressed is not None:
@@ -375,6 +478,11 @@ def compute(
                 start=None if spec.script is not None else spec.start,
                 tenor=None if spec.script is not None else spec.tenor,
                 script=trade.get("script"),
+                fixings=(
+                    {d: closes[0] for d, closes in spec.fixings.items()}
+                    if spec.fixings
+                    else None
+                ),
                 maturity=spec.start + spec.tenor,
                 value_today=value,
                 value_today_error=value_error or None,
@@ -406,7 +514,7 @@ def compute(
             "The real-world measure is estimated here for one interest rate. With a "
             "share it would take its expected return as well, which no data pins "
             "down: the profiles are those of the pricing measure."
-            if asset_argument is not None
+            if equity is not None
             else (
                 None
                 if foreign is None
@@ -491,9 +599,7 @@ def compute(
             default_rate=default_rate,
             foreign=_foreign_market(foreign) if foreign is not None else None,
             equities=(
-                _equity_markets(equity, asset_argument["assets"])
-                if equity is not None and asset_argument is not None
-                else []
+                _equity_markets(equity, volatilities) if equity is not None else []
             ),
             equity_correlations=(
                 [
@@ -521,10 +627,10 @@ def compute(
         methodology=methodology(
             req.simm_version,
             two_currencies=foreign is not None,
-            equity=asset_argument is not None,
+            equity=equity is not None,
             jump=bool(req.jump_at_default),
             term_structure=req.volatility_term_structure
-            and (foreign is not None or asset_argument is not None),
+            and (foreign is not None or equity is not None),
         ),
     )
 
@@ -543,6 +649,15 @@ def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
             "freely published price implies them."
         )
     ]
+    if equity.with_currency:
+        said.append(
+            f"{'Its' if alone else 'Their'} correlations with the euro rate and with "
+            "the exchange rate are estimated in the same way. Every correlation of "
+            f"this netting set rests on the same {equity.with_currency[0].fx.weeks} "
+            "weeks, those all the series have: they may differ slightly from those "
+            "of a netting set with the euro alone, or with the "
+            f"{'share' if alone else 'shares'} alone."
+        )
     for share in equity.shares:
         if share.volatility_proxied:
             said.append(
@@ -569,6 +684,14 @@ def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
                 f"{share.calibration_expiry:.2f} years: the other options are valued "
                 "at it, without the smile."
             )
+    beyond = [s.description for s in specs if s.kind in _ON_THE_SMILE]
+    if beyond:
+        said.append(
+            f"{', '.join(beyond)}: valued with one volatility for the whole life of the "
+            "share, where a digital, a barrier or a forward start also depends on the "
+            "smile and on how it moves. The value here is not the position's mark on the "
+            "Portfolio page."
+        )
     return said
 
 
@@ -576,8 +699,11 @@ def _correlation_estimate(e: xva_fx.Estimate) -> CorrelationEstimate:
     return CorrelationEstimate(value=e.value, low=e.low, high=e.high, weeks=e.weeks)
 
 
-def _equity_markets(equity: "EquityMarkets", assets: List[dict]) -> List[EquityMarket]:
-    """The shares for the response; `assets`: what the library was given."""
+def _equity_markets(
+    equity: "EquityMarkets", volatilities: List[Volatility]
+) -> List[EquityMarket]:
+    """The shares for the response, with their volatilities in the model."""
+    with_currency = {c.ticker: c for c in equity.with_currency}
     return [
         EquityMarket(
             ticker=share.ticker,
@@ -591,17 +717,27 @@ def _equity_markets(equity: "EquityMarkets", assets: List[dict]) -> List[EquityM
             calibration_strike=share.calibration_strike,
             calibration_expiry=share.calibration_expiry,
             spot_volatility=(
-                given["volatility"]
-                if share.term_structure is None
-                else share.term_structure.average
+                share.term_structure.average
+                if share.term_structure is not None
+                else volatility
             ),
             volatility_term_structure=_term_structure(share.term_structure),
             correlation=_correlation_estimate(share.correlation),
             correlation_series=[xva_fx.USD_RATE_SERIES, f"{share.ticker} closes"],
             correlation_start=share.correlation_start,
             correlation_end=share.correlation_end,
+            correlation_foreign_rate=(
+                _correlation_estimate(with_currency[share.ticker].foreign_rate)
+                if with_currency
+                else None
+            ),
+            correlation_fx=(
+                _correlation_estimate(with_currency[share.ticker].fx)
+                if with_currency
+                else None
+            ),
         )
-        for share, given in zip(equity.shares, assets, strict=True)
+        for share, volatility in zip(equity.shares, volatilities, strict=True)
     ]
 
 
@@ -647,6 +783,9 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
     )
 
 
+#: The trades whose price depends on more of the smile than one volatility.
+_ON_THE_SMILE = ("equity_digital", "equity_script")
+
 #: What lets a card value the trades, without and with one fitted on a pilot.
 _VALUED_BY_CARD = {
     False: "Every trade has a closed form",
@@ -691,15 +830,104 @@ _SPREAD_TENORS = (0.5, 1.0, 3.0, 5.0, 10.0)
 #: years and a CSA, 20 shares take about 0.4 GB a thread, and the production
 #: container has 2 GB (measured on 2026-12-27, WP 23 §14.19).
 _MAX_SHARES_DIFFERENTIATED = 20
-#: One adjoint pass over shares at a time: three of them, one per computing
-#: slot (compute_slots.py), would not fit in the container together.
+#: The same next to a second currency, whose trades come on top: with 10 shares
+#: the process grows by 0.8 GB, 1.2 GB with options of six to ten years; with 20
+#: by 1.6 and 2.5 GB (measured on 2026-12-28, WP 23, "A second currency and
+#: shares in one netting set").
+_MAX_SHARES_BESIDE_CURRENCY = 10
+#: One adjoint pass over shares, or through regressions, at a time: three of
+#: them, one per computing slot (compute_slots.py), would not fit in the
+#: container together.
 _SHARES_ADJOINT = threading.Lock()
+#: The exchange rate, as the library names it next to shares.
+_PAIR = f"{xva_fx.FOREIGN}/{xva_fx.DOMESTIC}"
 
 
-def _with_article(kind: str) -> str:
-    """A kind of trade as a sentence names it."""
-    name = "American option" if kind == "american_option" else kind.replace("_", " ")
-    return f"{'an' if name[0] in 'Aae' else 'a'} {name}"
+#: The kinds whose value on a path is a formula, and those valued by a
+#: regression that is differentiated (WP 23 §20, X8-A1). A script is not.
+_FORMULA = frozenset(
+    {
+        "swap",
+        "swaption",
+        "fx_forward",
+        "cross_currency_swap",
+        "equity_option",
+        "cashflow",
+    }
+)
+_REGRESSION_DIFFERENTIATED = frozenset({"bermudan", "american_option"})
+
+
+def _differentiated(
+    specs: List[_Spec], book: Optional[Book], warnings: List[str]
+) -> List[_Spec]:
+    """The trades the sensitivities cover. A portfolio's netting set leaves the
+    others out and says so; with nothing left, or on the xVA page, it is a
+    refusal."""
+    covered = _FORMULA | _REGRESSION_DIFFERENTIATED
+    kept = [s for s in specs if s.kind in covered]
+    left_out = [s for s in specs if s.kind not in covered]
+    if not kept or (left_out and book is None):
+        raise XvaInputError(
+            "The sensitivities are computed for swaps, European and Bermudan "
+            "swaptions, FX forwards, cross-currency swaps and European and "
+            "American equity options. "
+            + (
+                "This portfolio is made of scripts, valued by a regression of "
+                "their cash flows, which is not differentiated."
+                if book is None
+                else (
+                    "This netting set holds "
+                    + (
+                        " and ".join(
+                            _NOT_DIFFERENTIATED[kind].removesuffix(
+                                " is not differentiated here"
+                            )
+                            for kind in dict.fromkeys(s.kind for s in left_out)
+                        )
+                        or "no such trade"
+                    )
+                    + "."
+                )
+            )
+        )
+    for s in left_out:
+        warnings.append(
+            f"{s.description}: {_NOT_DIFFERENTIATED[s.kind]}. Left out of these "
+            "sensitivities and of the SA-CVA, though it is in the valuation."
+        )
+    return kept
+
+
+def _regression_warnings(specs: List[_Spec]) -> List[str]:
+    """How the sensitivities of trades valued by regression are approximated,
+    with the biases measured in WP 23 (X8-A1)."""
+    kinds = {s.kind for s in specs} & _REGRESSION_DIFFERENTIATED
+    if not kinds:
+        return []
+    said = [
+        "Trades with early exercise are valued by regression, and the regression "
+        "is differentiated with the exercise dates of its own paths held: exact "
+        "only as far as the exercise rule is the best one. The errors shown are "
+        "those of the scenarios; they leave out the noise of the regression, and "
+        "the true error was up to 1.7 times larger on some quotes in our tests."
+    ]
+    if "bermudan" in kinds:
+        said.append(
+            "Bermudan swaptions: against an exact lattice, the sensitivities of the "
+            "CVA were within 2 %, and those of a bought option's DVA, a fortieth of "
+            "its CVA, within about 12 %."
+        )
+    if "american_option" in kinds:
+        said.append(
+            "American options: against an exact calculation, the sensitivities of "
+            "the CVA to the share's volatility, the rate and the dividend yield were "
+            "within about 2 %. The one to the share's price is a difference of two "
+            "large terms, and was up to 12 % off."
+        )
+        if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
+            said.append(_GRID_EXERCISE)
+    return said
 
 
 def compute_sensitivities(
@@ -715,41 +943,7 @@ def compute_sensitivities(
     warnings: List[str] = []
     rates = _rates_market(today)
     label, _, specs, equity = _netting_set(req, book, rates, warnings)
-    closed = {
-        "swap",
-        "swaption",
-        "fx_forward",
-        "cross_currency_swap",
-        "equity_option",
-        "cashflow",
-    }
-    if book is not None and any(s.kind in closed for s in specs):
-        # The rest of a portfolio's netting set keeps its sensitivities.
-        for s in specs:
-            if s.kind == "american_option":
-                warnings.append(
-                    f"{s.description}: an American option, valued by regression, has "
-                    "no formula to differentiate. Left out of these sensitivities "
-                    "and of the SA-CVA, though it is in the valuation."
-                )
-        specs = [s for s in specs if s.kind != "american_option"]
-    by_regression = sorted({s.kind for s in specs} - closed)
-    if not specs or by_regression:
-        raise XvaInputError(
-            "The sensitivities are computed for trades whose value on a path is a "
-            "formula that can be differentiated: swaps, European swaptions, FX "
-            "forwards, cross-currency swaps and European equity options. "
-            + (
-                f"This portfolio holds {_with_article(by_regression[0])}, valued by "
-                "regression."
-                if by_regression
-                else (
-                    "This netting set holds no such trade."
-                    if book is not None
-                    else "This portfolio is made of scripts, valued by regression."
-                )
-            )
-        )
+    specs = _differentiated(specs, book, warnings)
     if req.csa is not None and req.csa.initial_margin:
         raise XvaInputError(
             "The sensitivities cover variation margin; initial margin, which is a "
@@ -761,25 +955,30 @@ def compute_sensitivities(
     # X10). The run is then the two-factor one, at a fixed market volatility
     # of each share or of the exchange rate.
     second: Optional[dict] = None
-    second_name = ""
+    names: List[str] = []
     buckets: List[Tuple[int, EquityBucketSource]] = []
-    foreign: Optional[xva_fx.TwoCurrencyMarket] = None
-    if _has_asset(specs):
-        if equity is None:
-            raise XvaInputError("An equity option needs the market of its share.")
-        specs, equity, volatilities = _calibrated_shares(
-            specs, rates, equity, warnings, req.volatility_term_structure
-        )
-        if len(equity.shares) > _MAX_SHARES_DIFFERENTIATED:
-            raise XvaInputError(
-                "The sensitivities are computed for at most "
-                f"{_MAX_SHARES_DIFFERENTIATED} shares in one netting set, for want "
-                f"of memory: this one has options on {len(equity.shares)}."
+    specs, equity, foreign, volatilities = _second_factors(
+        specs, rates, equity, warnings, req.volatility_term_structure
+    )
+    if equity is not None:
+        most, where = (
+            (_MAX_SHARES_DIFFERENTIATED, "in one netting set")
+            if foreign is None
+            else (
+                _MAX_SHARES_BESIDE_CURRENCY,
+                "next to trades in euros or on the exchange rate",
             )
-        trades, argument = _asset_trades(specs, rates, equity, volatilities)
-        second_name = ", ".join(equity.tickers)
+        )
+        if len(equity.shares) > most:
+            raise XvaInputError(
+                f"The sensitivities are computed for at most {most} shares {where}, "
+                f"for want of memory: this netting set has options on "
+                f"{len(equity.shares)}."
+            )
+        trades, second = _asset_trades(specs, rates, equity, volatilities, foreign)
+        names = equity.tickers
         # The volatility in the model is calibrated in the run, to the market's.
-        for given, share in zip(argument["assets"], equity.shares, strict=True):
+        for given, share in zip(second["assets"], equity.shares, strict=True):
             del given["volatility"]
             if share.term_structure is not None:
                 given["market_volatilities"] = share.term_structure.quotes
@@ -788,19 +987,20 @@ def compute_sensitivities(
             given["volatility_expiry"] = share.calibration_expiry
         # The equity class of SA-CVA needs a bucket for each share.
         buckets = sa_cva.equity_buckets(equity.tickers, req.equity_buckets)
-        for given, (bucket, _) in zip(argument["assets"], buckets, strict=True):
+        for given, (bucket, _) in zip(second["assets"], buckets, strict=True):
             given["sa_cva_bucket"] = bucket
-        second = argument
-    elif _two_currencies(specs):
-        foreign = _two_currency_market(rates, req.volatility_term_structure, warnings)
-        trades = _two_currency_trades(specs, rates, foreign)
-        second_name = "EUR/USD"
+    elif foreign is not None:
+        trades, second = _two_currency_trades(specs, rates, foreign), foreign.argument()
+    else:
+        trades = _trades(specs, rates)
+    if second is not None and foreign is not None:
+        names = [_PAIR, *names]
         quoted = min(
             foreign.fx_volatilities,
             key=lambda v: abs(v.expiry - foreign.calibration_expiry),
         )
         second = {
-            **foreign.argument(),
+            **second,
             "market_volatility": quoted.market,
             "volatility_expiry": quoted.expiry,
             # The euro side's own quotes: its sensitivities are to them.
@@ -811,17 +1011,15 @@ def compute_sensitivities(
         if foreign.term_structure is not None:
             del second["market_volatility"], second["volatility_expiry"]
             second["market_volatilities"] = foreign.term_structure.quotes
-    else:
-        trades = _trades(specs, rates)
-        if req.volatility_term_structure:
-            warnings.append(_NO_SPOT)
+    second_name = ", ".join(names)
     csa = _csa_argument(req)
     lgd = 1.0 - req.recovery
     horizon = [max(s.start + s.tenor for s in specs)]
     investment_grade = counterparty.rating in _INVESTMENT_GRADE
+    regressed = any(s.kind in _REGRESSION_DIFFERENTIATED for s in specs)
     try:
         result = _run_sensitivities(
-            req, rates, trades, counterparty, own, horizon, lgd, csa, second
+            req, rates, trades, counterparty, own, horizon, lgd, csa, second, regressed
         )
     except RuntimeError as exc:
         if second is None:
@@ -843,6 +1041,7 @@ def compute_sensitivities(
         tickers = equity.tickers if equity is not None and buckets else []
         warnings.extend(sa_cva.bucket_warnings(tickers, buckets, req.equity_buckets))
 
+    warnings.extend(_regression_warnings(specs))
     warnings.append(
         "Counterparty and own credit curves are rating proxies built from bond "
         "spreads (ICE BofA indices), not CDS quotes of a name: the same spread is "
@@ -874,11 +1073,16 @@ def compute_sensitivities(
     def said(row: dict) -> str:
         """The label of a row of the second factor for a reader: the model
         calls a share a foreign currency."""
-        # The share of the row, or the two of a correlation between shares.
+        # The share or the exchange rate of the row, or the two of a
+        # correlation between them.
         name = " and ".join(row["assets"]) or second_name
         relabel = {
             "foreign zero rate, flat curve": f"dividend yield of {name}",
-            "spot": f"price of {name}" if row["assets"] else f"{name} spot",
+            "spot": (
+                f"price of {name}"
+                if row["assets"] and name != _PAIR
+                else f"{name} spot"
+            ),
             "market volatility of the spot": f"market volatility of {name}"
             # One per expiry when the volatility changes with time.
             + (f" at {spot_volatility.years(row['tenor'])}" if row["tenor"] else ""),
@@ -966,7 +1170,7 @@ def compute_sensitivities(
 
 
 def _run_sensitivities(
-    req, rates, trades, counterparty, own, horizon, lgd, csa, second
+    req, rates, trades, counterparty, own, horizon, lgd, csa, second, regressed
 ) -> dict:
     cancellation.check()  # after the market reads and calibrations (#358)
 
@@ -991,24 +1195,25 @@ def _run_sensitivities(
             foreign=second,
         )
 
-    if second is None or "assets" not in second:
-        return run()
-    while not _SHARES_ADJOINT.acquire(timeout=0.5):
+    shares = second is not None and "assets" in second
+    alone = shares or regressed
+    while alone and not _SHARES_ADJOINT.acquire(timeout=0.5):
         cancellation.check()
     try:
         return run()
     except RuntimeError as exc:
-        # The tape's own ceiling (aad/blocklist.hpp): many options, or long
-        # ones, on fewer shares than the limit above.
+        # The tape's own ceiling (aad/blocklist.hpp).
         if "memory ceiling exceeded" not in str(exc):
             raise
         raise XvaInputError(
             "The sensitivities of this netting set need more memory than one "
-            "computation may take: it holds too many share options, or too long "
-            "ones. Split it, or remove some trades."
+            "computation may take: it holds too many "
+            f"{'share options' if shares else 'trades'}, or too long ones. Split "
+            "it, or remove some trades."
         ) from exc
     finally:
-        _SHARES_ADJOINT.release()
+        if alone:
+            _SHARES_ADJOINT.release()
 
 
 def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
@@ -1086,6 +1291,11 @@ def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
         + _foreign_inputs(m.foreign)
         + [i for e in m.equities for i in _equity_inputs(e)]
         + [
+            (f"fixings:{t.underlying}", "db:prices", max(t.fixings), t.fixings)
+            for t in response.trades
+            if t.fixings
+        ]
+        + [
             (
                 f"correlation:{c.first}:{c.second}",
                 "db:prices",
@@ -1116,23 +1326,38 @@ def _term_structure_input(
 
 def _equity_inputs(e: EquityMarket) -> List[Tuple[str, str, str, object]]:
     as_of = e.spot_as_of.isoformat()
-    return [
-        (f"spot:{e.ticker}", "db:prices", as_of, e.spot),
-        (f"dividend_yield:{e.ticker}", "db:prices", as_of, e.dividend_yield),
-        (
-            f"volatility:{e.ticker}",
-            "db:options" if not e.volatility_proxied else "db:prices",
-            as_of,
-            [e.market_volatility, e.calibration_strike, e.calibration_expiry],
-        ),
-        (
-            f"correlation:{xva_fx.USD_RATE_SERIES}:{e.ticker}",
-            "db:fred+prices",
-            e.correlation_end.isoformat(),
-            e.correlation.value,
-        ),
-    ] + _term_structure_input(
-        e.ticker, "db:options", as_of, e.volatility_term_structure
+    return (
+        [
+            (f"spot:{e.ticker}", "db:prices", as_of, e.spot),
+            (f"dividend_yield:{e.ticker}", "db:prices", as_of, e.dividend_yield),
+            (
+                f"volatility:{e.ticker}",
+                "db:options" if not e.volatility_proxied else "db:prices",
+                as_of,
+                [e.market_volatility, e.calibration_strike, e.calibration_expiry],
+            ),
+            (
+                f"correlation:{xva_fx.USD_RATE_SERIES}:{e.ticker}",
+                "db:fred+prices",
+                e.correlation_end.isoformat(),
+                e.correlation.value,
+            ),
+        ]
+        + (
+            [
+                (
+                    f"correlations:EUR_EURUSD:{e.ticker}",
+                    "db:macro.intl_rates,fx.ecb_reference_rates,prices",
+                    e.correlation_end.isoformat(),
+                    [e.correlation_foreign_rate.value, e.correlation_fx.value],
+                )
+            ]
+            if e.correlation_foreign_rate is not None and e.correlation_fx is not None
+            else []
+        )
+        + _term_structure_input(
+            e.ticker, "db:options", as_of, e.volatility_term_structure
+        )
     )
 
 
