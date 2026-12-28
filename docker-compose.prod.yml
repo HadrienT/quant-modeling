@@ -50,6 +50,10 @@ services:
       # The implied-vol surface the local vol is built from (WP 30 E2): eSSVI,
       # free of static arbitrage, on spaced pillars (E4). Rollback: svi in .env.
       - QM_VOL_SURFACE=${QM_VOL_SURFACE:-essvi}
+      # Credit curves of named issuers from their traded CDS in the xVA (#928).
+      # Off: every curve is a rating's. It changes figures of the site, so it is
+      # the maintainer's to turn on (1 in .env).
+      - QM_XVA_CDS=${QM_XVA_CDS:-0}
       # GPU script kernels compiled once and kept on the data volume: a
       # restart or a deployment reads them back instead of compiling, and the
       # warm-up at start rebuilds those a new kernel made stale (WP 27 L1b).

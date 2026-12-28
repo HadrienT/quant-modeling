@@ -190,10 +190,26 @@ VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
 )
 
 
+ISSUER_DESCRIPTION = (
+    "A named issuer, whose credit curve is then built from its traded CDS (keys: "
+    "`ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. "
+    "Refused unless the server turned these curves on. None: the curve of the "
+    "rating"
+)
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
     own_rating: Rating = "A"
+    counterparty_issuer: Optional[str] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        description=ISSUER_DESCRIPTION,
+    )
+    own_issuer: Optional[str] = Field(
+        default_factory=lambda: None, description=ISSUER_DESCRIPTION
+    )
     recovery: float = Field(default=0.4, ge=0.0, le=0.9)
     csa: Optional[CsaInput] = Field(
         default=None, description="None for an uncollateralised netting set"
@@ -606,11 +622,37 @@ class CapitalOut(BaseModel):
     )
 
 
+class CdsQuoteOut(BaseModel):
+    maturity: date
+    spread: float = Field(description="Median quoted spread of the trades")
+    trades: int
+    last_trade: date
+
+
 class CreditInput(BaseModel):
+    """The credit curve of one party: one hazard rate from its rating's spread,
+    or, for a named issuer, a curve from its traded CDS."""
+
     rating: str
-    spread: float
-    hazard: float
+    spread: float = Field(description="Par spread of a five-year CDS")
+    hazard: float = Field(
+        description="Mean hazard rate over five years; at every date for a rating"
+    )
     as_of: date
+    source: Literal["rating", "cds"] = "rating"
+    issuer: Optional[str] = None
+    not_cds: Optional[str] = Field(
+        default=None,
+        description="Why a named issuer is given its rating's spread",
+    )
+    times: Optional[List[float]] = Field(
+        default=None,
+        description="With source cds: the end, in years, of each period of the "
+        "piecewise-constant hazard rate. The last one, a hundred years, is the rate "
+        "held after the last quote: the mean up to there",
+    )
+    hazards: Optional[List[float]] = None
+    quotes: List[CdsQuoteOut] = Field(default_factory=list)
 
 
 class HullWhiteInput(BaseModel):
@@ -912,6 +954,14 @@ class XvaSensitivitiesRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
     own_rating: Rating = "A"
+    counterparty_issuer: Optional[str] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        description=ISSUER_DESCRIPTION,
+    )
+    own_issuer: Optional[str] = Field(
+        default_factory=lambda: None, description=ISSUER_DESCRIPTION
+    )
     recovery: float = Field(default=0.4, ge=0.0, le=0.9)
     csa: Optional[CsaInput] = Field(
         default=None, description="None for an uncollateralised netting set"

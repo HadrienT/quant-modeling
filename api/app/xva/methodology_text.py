@@ -599,14 +599,40 @@ _TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
 
 
 def sensitivities_methodology(
-    two_factors: bool = False, term_structure: bool = False
+    two_factors: bool = False, term_structure: bool = False, issuers: bool = False
 ) -> List[MethodologySection]:
     sections = (
         _SENSITIVITY_SECTIONS
         + (_TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
+        + (_ISSUER_SECTIONS if issuers else [])
     )
     return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
+
+
+_ISSUER_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Named issuers",
+        [
+            "CDS quotes by name are not free, but the trades are published by DTCC "
+            "under the SEC's dissemination rule. For a named issuer the hazard rate "
+            "is a step function of time that reprices, at each maturity traded at "
+            "least twice in the last two weeks, the standard contract at the median "
+            "quoted spread of those trades. After the last maturity, five years for "
+            "most, it is held at its mean up to there, which keeps the spread flat: "
+            "nothing traded says more. Spreads mostly rise with maturity, so the CVA "
+            "of a longer netting set is rather too small.",
+            "An issuer whose trades give no such curve that day keeps the spread of "
+            "its rating, and the notes under the result say so. European banks are "
+            "all in that case: their trades are published as an amount that two "
+            "spreads explain, one on each side of the coupon, and no source says "
+            "which. A rating's spread comes from bonds and holds a liquidity premium, "
+            "so a CVA on it does not compare with one on CDS.",
+            "The rating still sets what the regulation reads from it: the "
+            "probability of default and the risk weight of the capital.",
+        ],
+    ),
+]
 
 
 _TWO_CURRENCY_SECTIONS: List[Tuple[str, List[str]]] = [
@@ -828,6 +854,7 @@ def methodology(
     equity: bool = False,
     jump: bool = False,
     term_structure: bool = False,
+    issuers: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
@@ -837,6 +864,7 @@ def methodology(
         + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
+        + (_ISSUER_SECTIONS if issuers else [])
     )
     return [
         MethodologySection(

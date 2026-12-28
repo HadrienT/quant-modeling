@@ -18,6 +18,7 @@ if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modul
 from ..xva_schemas import (
     AdjustmentRisks,
     CorrelationEstimate,
+    CreditInput,
     EquityCorrelation,
     EquityMarket,
     EquityBucketSource,
@@ -49,7 +50,15 @@ from .base import (
     _NOT_DIFFERENTIATED,
 )
 from .demos import PORTFOLIOS, _Spec
-from .market import _Rates, _credit, _historical, _rates_market
+from .market import (
+    _Rates,
+    _credit_warning,
+    _hazard_curve,
+    _historical,
+    _party,
+    _rates_market,
+    _spreads,
+)
 from .trades import (
     Volatility,
     _adjustments,
@@ -379,9 +388,28 @@ def _check_wrong_way_everywhere(req: XvaRequest) -> None:
 _UNFITTED = re.compile(r"trade (\d+): (.+)", re.DOTALL)
 
 
+def _parties(
+    req: Union[XvaRequest, XvaSensitivitiesRequest],
+    rates: _Rates,
+    warnings: List[str],
+    today: Optional[date],
+) -> Tuple[CreditInput, CreditInput]:
+    """The credit curves of the counterparty and of the bank."""
+    given = (req.recovery, rates, warnings, today)
+    return (
+        _party(req.counterparty_rating, req.counterparty_issuer, *given),
+        _party(req.own_rating, req.own_issuer, *given),
+    )
+
+
 def compute(
-    req: XvaRequest, today: Optional[date] = None, book: Optional[Book] = None
+    req: XvaRequest,
+    today: Optional[date] = None,
+    book: Optional[Book] = None,
+    credit_curves: Optional[Tuple[CreditInput, CreditInput]] = None,
 ) -> XvaResponse:
+    """`credit_curves`: those of the counterparty and of the bank when they are
+    not to be read from the store (the replay of a run on CDS)."""
     started = time.perf_counter()
     warnings: List[str] = []
     _check_wrong_way_everywhere(req)
@@ -402,8 +430,7 @@ def compute(
             else "The portfolio `custom` is made of the scripts of the request: give "
             "at least one."
         )
-    counterparty = _credit(req.counterparty_rating, req.recovery, rates, warnings)
-    own = _credit(req.own_rating, req.recovery, rates, warnings)
+    counterparty, own = credit_curves or _parties(req, rates, warnings, today)
     historical: Optional[HistoricalDynamics] = None
     if req.device == "gpu" and (_has_asset(specs) or _two_currencies(specs)):
         raise XvaInputError(
@@ -465,8 +492,8 @@ def compute(
                 rates.dfs,
                 (rates.mean_reversion, rates.sigma),
                 trades,
-                (horizon, [counterparty.hazard]),
-                (horizon, [own.hazard]),
+                _hazard_curve(counterparty, horizon),
+                _hazard_curve(own, horizon),
                 lgd,
                 lgd,
                 csa,
@@ -530,10 +557,7 @@ def compute(
                 f"in number; these trades run to {longest:g} years, where it is an "
                 "extrapolation."
             )
-    warnings.append(
-        "Counterparty and own credit curves are rating proxies built from bond "
-        "spreads (ICE BofA indices), not CDS quotes of a name."
-    )
+    warnings.append(_credit_warning(counterparty, own) + ".")
     if (
         historical is not None
         and historical.estimated_mean_reversion is not None
@@ -734,6 +758,7 @@ def compute(
             jump=bool(req.jump_at_default),
             term_structure=req.volatility_term_structure
             and (foreign is not None or equity is not None),
+            issuers=bool(counterparty.issuer or own.issuer),
         ),
     )
 
@@ -1061,8 +1086,7 @@ def compute_sensitivities(
             "The sensitivities cover variation margin; initial margin, which is a "
             "model of the margin fitted on the paths, is not differentiated."
         )
-    counterparty = _credit(req.counterparty_rating, req.recovery, rates, warnings)
-    own = _credit(req.own_rating, req.recovery, rates, warnings)
+    counterparty, own = _parties(req, rates, warnings, today)
     # Beside the interest rate: shares (lot X14) or a second currency (lot
     # X10). The run is then the two-factor one, at a fixed market volatility
     # of each share or of the exchange rate.
@@ -1164,9 +1188,14 @@ def compute_sensitivities(
     ]
 
     warnings.append(
-        "Counterparty and own credit curves are rating proxies built from bond "
-        "spreads (ICE BofA indices), not CDS quotes of a name: the same spread is "
-        "used at every tenor."
+        _credit_warning(counterparty, own)
+        + (
+            ": the same spread is used at every tenor."
+            if counterparty.source == "rating"
+            and counterparty.issuer is None
+            and own.issuer is None
+            else "."
+        )
     )
     if req.csa is not None and req.csa.minimum_transfer_amount > 0:
         warnings.append(
@@ -1286,6 +1315,7 @@ def compute_sensitivities(
         methodology=sensitivities_methodology(
             second is not None,
             term_structure=second is not None and req.volatility_term_structure,
+            issuers=bool(counterparty.issuer or own.issuer),
         ),
     )
 
@@ -1300,9 +1330,8 @@ def _run_sensitivities(
             rates.quotes,
             rates.vols,
             trades,
-            # One spread per rating: the same at every tenor.
-            [(t, counterparty.spread) for t in _SPREAD_TENORS],
-            (horizon, [own.hazard]),
+            _spreads(counterparty, _SPREAD_TENORS, rates, req.recovery),
+            _hazard_curve(own, horizon),
             req.recovery,
             lgd,
             lgd,
@@ -1330,6 +1359,22 @@ def _run_sensitivities(
             f"{'share options' if shares else 'trades'}, or too long ones. Split "
             "it, or remove some trades."
         ) from exc
+
+
+def _credit_input(c: CreditInput) -> Tuple[str, str, str, object]:
+    if c.source == "cds":
+        return (
+            f"cds_curve:{c.issuer}",
+            "db:credit.dtcc_cds_trades",
+            c.as_of.isoformat(),
+            [c.times, c.hazards],
+        )
+    return (
+        f"credit_spread:{c.rating}",
+        "db:macro.fred_series",
+        c.as_of.isoformat(),
+        c.spread,
+    )
 
 
 def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
@@ -1375,18 +1420,8 @@ def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
                 m.curve_as_of.isoformat(),
                 [m.hull_white.mean_reversion, m.hull_white.sigma],
             ),
-            (
-                f"credit_spread:{m.counterparty.rating}",
-                "db:macro.fred_series",
-                m.counterparty.as_of.isoformat(),
-                m.counterparty.spread,
-            ),
-            (
-                f"credit_spread:{m.own.rating}",
-                "db:macro.fred_series",
-                m.own.as_of.isoformat(),
-                m.own.spread,
-            ),
+            _credit_input(m.counterparty),
+            _credit_input(m.own),
         ]
         + (
             [
