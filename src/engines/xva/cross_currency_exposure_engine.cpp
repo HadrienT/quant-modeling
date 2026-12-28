@@ -868,7 +868,8 @@ namespace quantModeling
                     options.push_back(k);
         const std::size_t cube = K * (settings.keep_cashflows ? 2 : 1) + 1;
         // The capital projection works on its own copy of the options' prices.
-        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + 2 * options.size();
+        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + 2 * options.size() +
+                                     (settings.rate_level_tenor ? 1 : 0);
         if (N > settings.memory_limit_bytes / sizeof(Real) / n / matrices)
             throw InvalidInput("two-currency engine: " + std::to_string(K) + " trades x " +
                                std::to_string(N) + " paths x " + std::to_string(n) +
@@ -946,6 +947,14 @@ namespace quantModeling
 
         out.paths = N;
         out.discount_weight.resize(N * n);
+        std::vector<RateLevel> rate_level;
+        if (settings.rate_level_tenor)
+        {
+            for (const Time t : out.times)
+                rate_level.emplace_back(domestic, t, *settings.rate_level_tenor);
+            out.rate_level_tenor = *settings.rate_level_tenor;
+            out.rate_level.resize(N * n);
+        }
         out.trade_values.assign(K, std::vector<Real>(N * n));
         if (settings.keep_cashflows)
             out.trade_cashflows.assign(K, std::vector<Real>(N * n));
@@ -1102,6 +1111,8 @@ namespace quantModeling
                 {
                     const std::size_t j = kept[i];
                     out.discount_weight[row + i] = weight_scale[j] * std::exp(G_domestic[j] * x_d[j]);
+                    if (!rate_level.empty())
+                        out.rate_level[row + i] = rate_level[i](x_d[j]);
                     if (!monitored)
                         continue;
                     kept_d[i] = x_d[j];

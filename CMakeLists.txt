@@ -401,6 +401,9 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #154 C2: the CVA under a hazard that follows the level of rates.
+  add_executable(qm_wrong_way_rates_study benchmarks/wrong_way_rates_study.cpp)
+  target_link_libraries(qm_wrong_way_rates_study PRIVATE quantModeling)
   # SIMM per path of a Bermudan, to zero and to market rates (#154 S1, S2).
   add_executable(qm_bermudan_simm_bench benchmarks/bermudan_simm.cpp)
   target_link_libraries(qm_bermudan_simm_bench PRIVATE quantModeling)
@@ -716,6 +719,7 @@ if(QM_BUILD_TESTS)
     tests/testCapitalUnderlyingPaths.cpp
     tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp
+    tests/testWrongWayRates.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
     tests/testSimmBermudan.cpp
