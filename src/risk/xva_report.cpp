@@ -1224,6 +1224,9 @@ namespace quantModeling
                                        "curve than the counterparty's");
         }
 
+        if (in.leverage && !in.capital)
+            throw InvalidInput("xVA report: the leverage ratio reads the trades of the capital inputs, which are "
+                               "missing");
         if (!std::isfinite(in.own_wrong_way_b))
             throw InvalidInput("xVA report: the bank's own wrong-way parameter must be finite");
         if (in.own_wrong_way_b != 0.0 && !in.wrong_way_everywhere)
@@ -1467,6 +1470,14 @@ namespace quantModeling
             report.kva_error = capital.cost.error;
             if (stressed != nullptr || in.capital->future_exposure == FutureExposure::PathByPath)
                 report.capital_comparison = std::move(capital.comparison);
+        }
+
+        if (in.leverage)
+        {
+            const ExposurePaths on_the_day = in.csa ? cash_margined(paths, *in.csa, trades) : variation_only;
+            report.leverage = projected_leverage(
+                on_the_day, on_dates(*in.capital, paths.times, on_the_day.times, N), *in.leverage,
+                running_cost_weights(on_the_day.times, in.counterparty, in.own, in.cost_of_capital));
         }
 
         report.cva_rule_of_thumb = cva_rule_of_thumb(report.exposure, in);
