@@ -516,8 +516,8 @@ namespace quantModeling
                                   { return e.xva_values(settings(64, 2000), keeping(inputs(false))); });
         XvaRiskInputs in = inputs(false);
         in.regressions = kept.regressions;
-        const RateBook one = [](HullWhiteExposureEngine &e, const HullWhiteCurveModel &model)
-        { e.add(by_regression(bermudan(6.0, 0.037, true, 4), model)); };
+        const RateBook one = [](HullWhiteExposureEngine &e, const HullWhiteCurveModel &rates)
+        { e.add(by_regression(bermudan(6.0, 0.037, true, 4), rates)); };
         EXPECT_THROW(on(m, one, [&](auto &e)
                         { return e.xva_values(settings(64, 2000), in); }),
                      InvalidInput);
