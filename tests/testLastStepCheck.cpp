@@ -91,6 +91,11 @@ namespace quantModeling
                  // c + c is another multiple of the expectation than c
                  kLast + "    c = lastStepCall(100)\n    if spot() < 105 then c = c + c endIf\n    pays c\n",
                  kLast + "    if spot() < 105 and 1 = 1 then pays lastStepCall(100) endIf\n",
+                 // its sign, or its place in a difference, set by the test
+                 kLast + "    c = lastStepCall(100)\n    if spot() < 105 then c = -c endIf\n    pays c\n",
+                 kLast + "    p = lastStepDigital(100)\n    if spot() < 105 then p = 1 - p endIf\n    pays p\n",
+                 kLast + "    c = lastStepCall(100)\n    d = 0 - c\n"
+                         "    if spot() < 105 then e = c else e = d endIf\n    pays e\n",
                  // under two ifs, the outer one on the spot
                  kFirst + "    n = 1\n" + kLast +
                      "    if spot() < 105 then if n = 1 then pays lastStepCall(100) endIf endIf\n",
@@ -166,6 +171,20 @@ namespace quantModeling
             const auto a = price(first + "    " + smooth + "\n"), b = price(first + "    " + hard + "\n");
             EXPECT_NEAR(a.npv(), b.npv(), 4.0 * std::hypot(a.std_error(), b.std_error())) << smooth;
         }
+    }
+
+    // The check keeps one entry a date: a balance that earns interest, over
+    // many dates, takes no longer to follow than another script.
+    TEST(LastStepCheck, ABalanceOverManyDatesIsFollowedInNoTime)
+    {
+        std::string src = "2024-06-04\n    c = 0\n    n = 1\n";
+        for (int year = 2025; year < 2031; ++year)
+            for (int month = 1; month <= 12; ++month)
+                src += std::to_string(year) + (month < 10 ? "-0" : "-") + std::to_string(month) +
+                       "-15\n    c = c + lastStepCall(100)\n    c = c + 0.01 * c\n"
+                       "    if n = 1 then c = 1.01 * c endIf\n";
+        EXPECT_EQ(refusal(src + "2031-06-03\n    pays c\n"), "");
+        EXPECT_NE(refusal(src + "2031-06-03\n    pays c * spot()\n"), "");
     }
 
     // A past date's lastStep*() is the payoff on a known fixing (WP 36).

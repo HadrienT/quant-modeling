@@ -34,8 +34,9 @@
  * included, each as a sum: the lastStep*() it contains, each with the last date
  * whose spot its factor depends on, and the rest. What an `if` leaves alone
  * keeps its factor: after `if spot() > 110 then c = c + 5 endIf`, the
- * lastStep*() in c is still multiplied by what it was. A misuse is refused
- * where it is paid, not in a variable no payment reads.
+ * lastStep*() in c is still multiplied by what it was. A factor that moves with
+ * the date's spot is refused where the product is paid, the other misuses where
+ * they are written.
  *
  * It reads the structure only, never the numbers. So it also refuses a few
  * scripts whose price is right: max(lastStepCall(K), 0), min(lastStepDigital(K),
@@ -104,9 +105,13 @@ namespace quantModeling::scripting
         // ── linear: the expectation goes through ──────────────────────────
 
         void visit(const NodeAdd &n) override { value_ = sum(n); }
-        void visit(const NodeSub &n) override { value_ = sum(n); }
+        void visit(const NodeSub &n) override
+        {
+            const Value a = eval(*n.arguments[0]);
+            value_ = sum(a, times(eval(*n.arguments[1]), -1));
+        }
         void visit(const NodeUplus &n) override { value_ = sum(n); }
-        void visit(const NodeUminus &n) override { value_ = sum(n); }
+        void visit(const NodeUminus &n) override { value_ = times(eval(*n.arguments[0]), -1); }
         void visit(const NodeMult &n) override { value_ = product(eval(*n.arguments[0]), eval(*n.arguments[1])); }
         void visit(const NodeDiv &n) override
         {
@@ -180,16 +185,18 @@ namespace quantModeling::scripting
         }
 
       private:
-        /// A lastStep*() in a value, times a factor.
+        /// What a value holds of one date's lastStep*(): a sum of them, each
+        /// times a factor. Two with the same id are the same amount; whatever
+        /// changes the amount, its sign included, gives it a new id.
         struct Expectation
         {
-            std::size_t id;      ///< of this lastStep*() with this factor
-            std::ptrdiff_t date; ///< the date it is taken at
-            std::ptrdiff_t spot; ///< the last date whose spot the factor depends on, -1: none
+            std::size_t id;
+            std::ptrdiff_t date;
+            std::ptrdiff_t spot; ///< the last date whose spot a factor depends on, -1: none
             const char *function;
         };
 
-        /// A sum of lastStep*(), by increasing id, and of a rest without any.
+        /// One expectation a date, by increasing date, and a rest without any.
         struct Value
         {
             std::ptrdiff_t spot = -1; ///< the last date whose spot the rest depends on, -1: none
@@ -237,22 +244,20 @@ namespace quantModeling::scripting
             return all_known ? std::optional(!any) : std::nullopt;
         }
 
-        /// Walks two values' expectations together: `both` where they share
-        /// one, `alone` for the others.
+        /// Walks two values' expectations together, date by date: `both` where
+        /// the two have one, `alone` for the others.
         template <class Both, class Alone>
         static std::vector<Expectation> merge(const Value &a, const Value &b, Both both, Alone alone)
         {
             std::vector<Expectation> out;
             auto i = a.expectations.begin(), j = b.expectations.begin();
             while (i != a.expectations.end() || j != b.expectations.end())
-                if (j == b.expectations.end() || (i != a.expectations.end() && i->id < j->id))
+                if (j == b.expectations.end() || (i != a.expectations.end() && i->date < j->date))
                     out.push_back(alone(*i++));
-                else if (i == a.expectations.end() || j->id < i->id)
+                else if (i == a.expectations.end() || j->date < i->date)
                     out.push_back(alone(*j++));
                 else
-                    out.push_back(both(*i)), ++i, ++j;
-            std::sort(out.begin(), out.end(), [](const Expectation &x, const Expectation &y)
-                      { return x.id < y.id; });
+                    out.push_back(both(*i++, *j++));
             return out;
         }
 
@@ -264,14 +269,22 @@ namespace quantModeling::scripting
             return e;
         }
 
+        /// The value times an amount without expectation that depends on `spot`.
+        Value times(Value v, std::ptrdiff_t spot)
+        {
+            v.spot = std::max(v.spot, spot);
+            for (Expectation &e : v.expectations)
+                e = times(e, spot);
+            return v;
+        }
+
         Value sum(const Value &a, const Value &b)
         {
-            // c + c is not c: one term, with another factor.
-            return {std::max(a.spot, b.spot), merge(
-                                                  a, b, [&](const Expectation &e)
-                                                  { return times(e, -1); },
-                                                  [](const Expectation &e)
-                                                  { return e; })};
+            const auto both = [&](const Expectation &x, const Expectation &y)
+            { return times(x, y.spot); };
+            const auto alone = [](const Expectation &x)
+            { return x; };
+            return {std::max(a.spot, b.spot), merge(a, b, both, alone)};
         }
 
         Value sum(const Node &n)
@@ -285,23 +298,18 @@ namespace quantModeling::scripting
         /// 1{test} a + (1 - 1{test}) b: what the two share is not multiplied.
         Value choose(std::ptrdiff_t test, const Value &a, const Value &b)
         {
-            return {std::max({test, a.spot, b.spot}), merge(
-                                                          a, b, [](const Expectation &e)
-                                                          { return e; },
-                                                          [&](const Expectation &e)
-                                                          { return times(e, test); })};
+            const auto both = [&](const Expectation &x, const Expectation &y)
+            { return x.id == y.id ? x : times(x, std::max(y.spot, test)); };
+            const auto alone = [&](const Expectation &x)
+            { return times(x, test); };
+            return {std::max({test, a.spot, b.spot}), merge(a, b, both, alone)};
         }
 
         Value product(const Value &a, const Value &b)
         {
             if (!a.expectations.empty() && !b.expectations.empty())
                 refuse_product(a.expectations.front(), "is multiplied by another lastStep*()");
-            Value v{std::max(a.spot, b.spot)};
-            for (const Expectation &e : a.expectations)
-                v.expectations.push_back(times(e, b.spot));
-            for (const Expectation &e : b.expectations)
-                v.expectations.push_back(times(e, a.spot));
-            return v;
+            return a.expectations.empty() ? times(b, a.spot) : times(a, b.spot);
         }
 
         /// Each factor must be known before the step of its expectation.
