@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-26). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12). Securitisations, look-through and any route or page remain (§8); the issue is #816. |
+| **Status** | *In progress* (2026-12-27). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Securitisations and look-through remain (§8); the issue is #816. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -165,7 +165,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 2. **Sensitivities from trades.** Delivered, §10.
 3. **Default risk charge of non-securitisations** (MAR22; Art. 325v to 325y) and **residual risk add-on** (MAR23; Art. 325u). Delivered, §11.
 4. **Securitisations**: the two sensitivity classes and their default risk, which need the banking book's securitisation framework first; look-through of indices and funds.
-5. **UK and US rule sets**, as data: delivered, §12. Then the route, the page and the audit event: to do.
+5. **UK and US rule sets**, as data: delivered, §12. **The route, the audit event and the page**: delivered, §13.
 
 ## 9. Acceptance criteria
 
@@ -200,6 +200,12 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Independent second reading of the same texts, by an agent that saw neither the C++ nor the first reading | met: the two agree on every figure; the differences are of reading and are listed (§12) |
 | The figures of the other rule sets do not change | met: the tests of Basel and the CRR and the EBA's comparison pass unchanged |
 | A published figure to compare with | none exists for these two texts |
+
+| Lot 5, route and page | |
+|---|---|
+| The capital of a trial portfolio is shown under the five texts | met on a synthetic store (`frtb.integration.test.tsx`, and the page looked at in both themes at 1440 and 390 px); **not yet seen on the production data** |
+| It is replayed to the same figures, after newer data has arrived | met (`test_frtb_page.py`), on that store and an in-memory audit trail |
+| The page is hidden from visitors until the admin panel shows it | met (`test_site_pages.py`); presentation only, the API routes stay open |
 
 ## 10. Lot 2: sensitivities from the trades
 
@@ -704,3 +710,39 @@ The two implementations agreed at the first run. On 8,000 random portfolios (4,0
 This proves that the figures are those of the texts, not that the readings are the supervisors': no bank's charge under either text is published.
 
 **Planted faults.** 33 single faults in the parameters of the two rule sets, with the C++ tests alone: 30 were caught. The three others, a tenor correlation of the US commodity indices, the refusal of the vega option and a date, are covered by the Python tests, and the first by a C++ test since.
+
+## 13. Lot 5: the route, the audit event and the page
+
+| Piece | Where |
+|---|---|
+| `GET /api/frtb/portfolios`, `POST /api/frtb/capital` | `api/app/routers/frtb.py`, `frtb_schemas.py` |
+| Trial portfolios: `desk`, `rates`, `credit`, `equity` | `api/app/frtb_book.py` |
+| Market data, from the stored tables only | `api/app/frtb_market.py` |
+| The capital under the five rule sets | `api/app/frtb_capital.py` |
+| Event `frtb.capital` and its replay | `api/app/frtb_record.py`, `POST /api/admin/replay/{id}` |
+| Page `/frtb` | `web/src/features/frtb/` |
+
+**Trial portfolios, not a visitor's.** The books are written in the code: the request is a name and a day, which is enough to replay it, and no visitor's position enters the audit trail. Swaps, a swaption, a bond, credit default swaps, shares, American calls and a currency forward, all vanilla: the residual risk add-on is zero by construction.
+
+**One answer holds the five texts**, so changing the text on the page runs nothing and leaves no second event.
+
+### Choices
+
+1. **US dollars are the reporting currency under every text**, so that the figures can be compared. A European bank reports in euros and would also carry currency risk on the dollar trades.
+2. **The issuers are not companies.** "An industrial company rated BBB" has, at every maturity, the spread of the ICE BofA index of its rating, and a recovery of 40 %: the store has no curve per issuer.
+3. **Microsoft is rated AAA**, S&P's and Moody's rating read in the press on 27 December 2026. A constant of `frtb_book.py`, to be revised there.
+4. **Without an option chain within four days**, the realised volatility stands for the implied one; it is a warning, and the input is marked as a proxy. A chain that is there but cannot be read or calibrated is an error, not a reason to take the proxy.
+5. **Age of the data**: an input older than 7 days is a warning, older than 10 days a refusal. No fallback to another source, and a stored value the library refuses is an error too.
+6. **The EU relief is computed whatever the day**, and the page says when it applies. Its options on the maturities of the default risk charge (Art. 495q) are not taken.
+
+### The event and its replay
+
+The event holds the request with its day, the date and the hash of each input, and the charges under each text; no market value, no trade. The replay reads each input **at its recorded date**, so new days in the store change nothing, and says what differs: a revised input (`drifted_inputs`), another build (`drifted_code`), or a different result (`not_reproduced`).
+
+The volatility of the share has three things to pin: the chain that was **calibrated**, which may be older than the last one stored; the Treasury rate its surface was built on, an input of its own; and whether it was the implied or the realised one, which are two inputs under two names. An independent review found that a first version pinned none of the three and could report a revision that had not happened.
+
+Its topic, `qm.audit.frtb.v1`, belongs to quant-platform's contract: HadrienT/quant-platform#36, **to be deployed there first**. Until then the events wait in the spool.
+
+### Hidden from visitors
+
+`site_pages.py` hides `/frtb` as long as no administrator has saved the list of pages, or a list saved before the page existed says nothing of it. The panel sends the pages it lists, so that one opened before a page was delivered cannot show it by omission. The admin panel shows it. The accounts of `QM_ADMIN_USERS` always see it.

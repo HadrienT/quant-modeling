@@ -64,6 +64,11 @@ export const queryKeys = {
 			["xva", "sensitivities", request] as const,
 	},
 
+	frtb: {
+		portfolios: () => ["frtb", "portfolios"] as const,
+		capital: (request: unknown) => ["frtb", "capital", request] as const,
+	},
+
 	rates: {
 		quotes: (setId: string) => ["rates", "quotes", setId] as const,
 		curves: (quotes: unknown) => ["rates", "curves", quotes] as const,
