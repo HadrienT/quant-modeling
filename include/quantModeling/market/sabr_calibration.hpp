@@ -37,7 +37,7 @@ namespace quantModeling
      * every Levenberg-Marquardt iteration cost as much as an entire slice
      * calibration does today with the closed form. This means a calibrated
      * fit is not itself guaranteed arbitrage-free; feed its parameters to
-     * market/sabr_pde.hpp when that matters.
+     * engines/pde/sabr_pde.hpp when that matters.
      */
     class SABRSliceObjective final : public calibration::ObjectiveFunction
     {

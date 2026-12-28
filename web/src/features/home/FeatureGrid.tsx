@@ -9,6 +9,7 @@ import {
 	EyeOff,
 	History,
 	Layers,
+	Scale,
 	ShieldAlert,
 	Waves,
 	type LucideIcon,
@@ -24,6 +25,7 @@ type Feature = {
 		| "/market"
 		| "/credit"
 		| "/xva"
+		| "/frtb"
 		| "/simulation"
 		| "/portfolio"
 		| "/backtest"
@@ -63,6 +65,12 @@ const FEATURES: Feature[] = [
 		title: "xVA",
 		icon: ShieldAlert,
 		text: "The counterparty risk of a netting set of rate trades: simulated exposure, CVA, DVA, FVA, margin and capital, with their sensitivities by adjoint differentiation.",
+	},
+	{
+		to: "/frtb",
+		title: "FRTB",
+		icon: Scale,
+		text: "The market risk capital of a trial portfolio under the standardised approach of Basel, the EU, the UK and the US, charge by charge.",
 	},
 	{
 		to: "/visualize",

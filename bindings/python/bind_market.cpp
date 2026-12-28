@@ -12,7 +12,7 @@
 #include "quantModeling/market/heston_calibration.hpp"
 #include "quantModeling/market/sabr_calibration.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/models/equity/sabr_pde_2d.hpp"
+#include "quantModeling/engines/pde/sabr_pde_2d.hpp"
 #include "quantModeling/market/slv_calibration.hpp"
 #include "quantModeling/market/superbucket.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
@@ -969,7 +969,7 @@ void register_market(py::module_ &m)
           "Levenberg-Marquardt multi-start. cancel: as calibrate_heston's.");
 
     // SABR's smile two ways (issue #632): Hagan 2002's expansion and the
-    // model's own 2D PDE (models/equity/sabr_pde_2d.hpp), which converges
+    // model's own 2D PDE (engines/pde/sabr_pde_2d.hpp), which converges
     // at any maturity and vol-of-vol, so that the Simulation page shows
     // where the expansion breaks down. One PDE solve per (maturity, strike)
     // pair; the solves are independent and run on `threads` threads (the

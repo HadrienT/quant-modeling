@@ -1192,5 +1192,5 @@ void register_scripting(py::module_ &m)
           py::arg("forward"), py::arg("alpha"), py::arg("beta"), py::arg("rho"), py::arg("nu"),
           py::arg("ttm"), py::arg("n_steps") = 100, py::arg("n_paths") = 30, py::arg("seed") = 1,
           "Simulate illustrative SABR paths via Euler discretisation -- for a display chart, "
-          "not pricing (see market/sabr_pde.hpp for arbitrage-free pricing).");
+          "not pricing (see engines/pde/sabr_pde.hpp for arbitrage-free pricing).");
 }
