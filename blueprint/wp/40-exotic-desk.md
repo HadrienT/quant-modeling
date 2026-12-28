@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Next: section 6 (#929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Next: what its unexplained is made of (section 9, script ready, not run), then section 6 (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -172,10 +172,11 @@ to three numbers per pillar. More greeks would not help; better marks would.
 1. ~~Run the test of section 7 on the real closes of S&P 500 options, year by year,
    2018, 2020 and 2022 included. **If it fails, repair the marks before anything
    exotic.**~~ Done on 2026-12-28, passed: section 8.
-2. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
+2. Tell what the unexplained is made of, quote errors or moves of the surface: section 9.
+3. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
-3. The report on the site every evening, with the unexplained in full view.
+4. The report on the site every evening, with the unexplained in full view.
 
 ## 7. The test on real closes: what is fixed before the run
 
@@ -292,3 +293,51 @@ are fitted, they add noise.
 would have given is unknown. 12 % of the lines are left out in 2015 and 7 % in 2020, for an
 expiry not usable at one of the two closes (the output does not say in which weeks); 1 % to 10 % of the marks are taken between
 neighbours, which flatters the explain.
+
+## 9. The unexplained: what is fixed before the run
+
+Section 8 leaves one question: is the unexplained an error of the quotes, or a move of the
+surface that the factors do not follow? The first calls for better marks, the second for better
+factors, and the ladder of section 6 waits for the answer (decided by the maintainer on 2026-12-28).
+`scripts/pnl_unexplained_real.py` answers on the same closes, filters and books. This section was
+written before it met the database.
+
+**The measure.** Let u be a contract's vol less the vol the factors give it, and U the sum of
+vega × u over the book. An error drawn afresh at each close is gone the next day; a move stays. With
+V(h) the mean square of the change of U over h days, contracts and weights held:
+
+    transitory share = (h V(1) − V(h)) / ((h − 1) V(1))
+
+It is 1 for errors and 0 for moves that stay. It also sees an error that neighbouring strikes, or
+a whole expiry, share, which the error of section 7 does not.
+
+**Where the gap is**, in three parts that sum to it, each with its share of the variance and its
+transitory share: `maturity` (five constant maturities against each expiry's own parabola), `strike` (the
+parabola against a smoothed smile), `local` (the smoothed smile against the contract's own vol).
+
+**Would it repair the explain?** The test of section 7 again, explained with each expiry's parabola,
+then with the smoothed smile, and with the contracts marked on the smoothed smile.
+
+**The reading**, on the delta- and vega-hedged book (the one that fails), median book of each year, median of the
+17 years, over two days:
+
+- transitory share of 2/3 or more: **mostly errors of the quotes**; the marks are repaired first;
+- 1/3 or less: **mostly real moves**; factors are added, in the part with the largest share;
+- between the two: **both**, and the parts say which goes where.
+
+The same share by ranks (no single day weighs on it) and over five days is read the same way. If
+one of them falls in another band, the answer is called fragile, whatever it is. The delta-hedged book is
+shown, not judged. "Repaired" means that the thresholds of section 7 are met by the median book in a majority of the
+years.
+
+**What it cannot tell.** An error that lasts weeks looks like a move, and a real move undone the next day
+like an error. Only contracts quoted at every close of the window are followed; the output gives their
+share of the vega. One year alone is imprecise: with independent days, the share over two days has a standard error of
+0.09 (errors) to 0.13 (moves), so the years are read together. Marking on a smoothed smile removes
+part of the actual P&L as well as part of the unexplained: it shows what the marks are worth, not that the
+smoothed ones are right.
+
+**Checked on markets made for it** (`api/tests/test_pnl_unexplained_real.py`): independent errors on every
+quote, errors an expiry shares, and lasting moves of each expiry are each named correctly, in the right part, on both
+books and on all three figures; the explain on the study's own factors gives back the figures of
+`pnl_explain_real.py`.
