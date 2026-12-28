@@ -281,6 +281,48 @@ namespace quantModeling
         EXPECT_LT(chi2, 42.3); // the 99.9 % quantile of chi2(18)
     }
 
+    // A leverage so steep that ln S jumps, and goes down, along the line: roots
+    // that fall on a jump, and roots missed. The value stays unbiased.
+    TEST(PreintegrationSlv, ASteepLeverageLeavesThePriceUnbiased)
+    {
+        const std::vector<Real> K{10.0, 90.0, 95.0, 100.0, 105.0, 110.0, 300.0}, times{0.5, 1.0};
+        std::vector<Real> L;
+        for (const double l : {2.5, 2.5, 1.7, 1.0, 1.6, 0.3, 0.3})
+            L.insert(L.end(), times.size(), l);
+        for (const std::size_t i : {0u, 1u, 3u})
+        {
+            const ScriptedProduct<Real> p = product(kProducts[i].script);
+            SLVSimModel<Real> m(kSpy[0], kSpy[1], kSpy[2], kSpy[3], kSpy[4], kSpy[5], kSpy[6], kSpy[7], K, times, L, kWeek);
+            ASSERT_TRUE(preintegrates_on_line(p, m));
+            LinePreintegrator<Real> pre(p, m, nullptr);
+            Scenario<Real> path;
+            allocate_scenario(path, p.defline(), 1);
+            Moments gap;
+            for (std::uint64_t k = 0; k < 40000; ++k)
+            {
+                const std::vector<double> z = draws(m.sim_dim(), 21, k);
+                gap.add(pre(z) - hard_payoff(p, m, as_generated(z), path));
+            }
+            EXPECT_GT(pre.missed(), 0) << kProducts[i].name;
+            EXPECT_LT(std::fabs(gap.mean()), 3.0 * gap.std_error()) << kProducts[i].name << " " << gap.mean();
+        }
+    }
+
+    // A payment worth 0 today keeps its risks (testPreintegrationAutocalls.cpp).
+    TEST(PreintegrationSlv, APaymentWorthZeroTodayKeepsItsRisks)
+    {
+        const std::string script = "2027-01-01\n    if spot() > 90 then pays spot() * (1 - df(2028-01-01)) endIf\n";
+        const auto run = [&](double rate)
+        {
+            std::vector<double> q{100.0, rate, 0.02, 0.04, 3.0, 0.04, 0.3, kRho};
+            SLVSimModel<Number> m = slv<Number>(true, q);
+            return simulate_aad(product<Number>(script), m, 256, 5, first_aad_payoff, RngKind::Philox);
+        };
+        const double bump = (run(1e-5).price - run(-1e-5).price) / 2e-5;
+        EXPECT_GT(bump, 10.0);
+        EXPECT_NEAR(run(0.0).risks[1], bump, 1e-4 * bump);
+    }
+
     // With a leverage straight in the spot the path does not jump in the
     // parameters: the adjoint is the derivative of the preintegrated price.
     TEST(PreintegrationSlv, TheAdjointIsTheBumpOfThePreintegratedPrice)

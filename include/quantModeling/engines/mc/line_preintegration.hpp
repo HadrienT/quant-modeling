@@ -5,6 +5,7 @@
 #include "quantModeling/core/smoothing_plan.hpp"
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/engines/mc/numerical_smoothing.hpp"
+#include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/equity/last_step.hpp"
 #include "quantModeling/models/simulation_model.hpp"
@@ -37,12 +38,15 @@
  *  1. *Roots*, one per level, one per side of a set of barriers for all its
  *     dates, by a bracketed Newton on plain doubles, as PathSmoother
  *     (numerical_smoothing.hpp). The path at the root is then run once in T,
- *     and one more Newton step from it,
+ *     and one Newton step from it,
  *
- *         y* = y - (ln S(y) - ln L) / (d ln S / dy),
+ *         y* = y - (ln S(y) - [ln S(y)]) / (d ln S / dy),
  *
- *     the slope a plain number, carries the implicit function theorem's
- *     dy* / dtheta = -(d ln S / dtheta) / (d ln S / dy).
+ *     the slope and the bracket plain numbers, carries the implicit function
+ *     theorem's dy* / dtheta = -(d ln S / dtheta) / (d ln S / dy) and leaves
+ *     the root where the search put it. Not ln L in the bracket: where ln S
+ *     jumps over the level (a path that crosses a strike node) what is left
+ *     of the gap would move the root, and bias the value.
  *  2. *Pieces.* Constant ones weigh N(b) - N(a): the tape differentiates the
  *     limits, which is where the jumps are, and records no path. The others
  *     take Gauss-Legendre in u = N(y), each node a path in T, with the
@@ -70,8 +74,8 @@ namespace quantModeling
       public:
         /// |y| beyond which no root is searched: a Gaussian mass below 2e-33.
         static constexpr double kMaxY = 12.0;
-        /// The Newton step that ends a search; the convergence is quadratic
-        /// and one more step follows, in T.
+        /// The Newton step that ends a search, taken too: the convergence is
+        /// quadratic, so the root is far closer than this.
         static constexpr double kTolerance = 1e-5;
         /// Gauss-Legendre nodes a piece. Each is a path on the tape: on SPY's
         /// up-and-out 1, 2, 4 and 8 give the delta the same variance within
@@ -133,7 +137,7 @@ namespace quantModeling
                 const std::vector<std::size_t> &events = alive ? plan_.active_events : all_events_;
                 if (const std::optional<T> p = constant(value(m), a, b, events))
                 {
-                    if (value(*p) != 0.0)
+                    if (!Preintegrator<T>::nothing(*p))
                         sum = sum + *p * m;
                     if (here)
                         own = p;
@@ -237,7 +241,8 @@ namespace quantModeling
             return r;
         }
 
-        /// The path at the root in T, and Newton's step from it.
+        /// The path at the root in T, and Newton's step from it: the root's
+        /// derivatives, its value unchanged.
         void add_cut(const Root &r)
         {
             if (!r.at)
@@ -248,7 +253,8 @@ namespace quantModeling
             {
                 model_.spots_on_line(line_, y, {spot_.data(), r.at->event + 1});
                 ++recorded_;
-                y = y - (log(spot_[r.at->event]) - std::log(r.at->level)) / r.slope;
+                const T at_root = log(spot_[r.at->event]);
+                y = y - (at_root - value(at_root)) / r.slope;
             }
             cuts_.push_back({r.y, y});
         }
@@ -328,7 +334,9 @@ namespace quantModeling
         static double y_at(double u, double v) { return u <= 0.5 ? inverse_normal_cdf(u) : -inverse_normal_cdf(v); }
 
         /// What the piece pays if that is a constant: the plan says so, or it
-        /// says that the piece is affine in one spot and two points agree.
+        /// says that the piece is affine in one spot and two points agree --
+        /// under AAD on nothing at all, for a coefficient worth 0 today may
+        /// have a derivative.
         std::optional<T> constant(double m, const Cut *a, const Cut *b, const std::vector<std::size_t> &events)
         {
             const double below = a ? norm_cdf(a->at) : 0.0, beyond = b ? norm_cdf(-b->at) : 0.0;
@@ -338,8 +346,10 @@ namespace quantModeling
                 return at(0.5);
             if (!plan_.affine_payments)
                 return std::nullopt;
-            const T p = at(0.25);
-            return value(p) == value(at(0.75)) ? std::optional<T>(p) : std::nullopt;
+            const T p = at(0.25), q = at(0.75);
+            const bool same = std::is_same_v<T, Real> ? value(p) == value(q)
+                                                      : Preintegrator<T>::nothing(p) && Preintegrator<T>::nothing(q);
+            return same ? std::optional<T>(p) : std::nullopt;
         }
 
         /// Gauss-Legendre in u = N(y), and its correction.
