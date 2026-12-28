@@ -1,4 +1,4 @@
-"""The xVA figures of the site for a Bermudan, on the test market of
+"""The xVA figures of the site for a Bermudan and a script, on the test market of
 api/tests/test_xva.py: run at two commits to compare them (issue #946,
 blueprint/wp/23-xva.md section 14.31).
 
@@ -6,8 +6,10 @@ blueprint/wp/23-xva.md section 14.31).
     PYTHONPATH=. python benchmarks/xva_bermudan_figures.py --against before.json
 
 Needs the `quantmodeling` module of the commit measured, and pytest (the test
-market is a fixture). Three cases: the "bermudan" and "cancellable" demo netting
-sets without a CSA, the first again under a CSA whose cash flows are withheld;
+market is a fixture). Seven cases: the "bermudan" and "cancellable" demo netting
+sets without a CSA, the first again under a CSA whose cash flows are withheld,
+and a swap written as a script, then the native swap, without and with it
+(issue #956);
 10 000 paths, three seeds each. No figure of a real market.
 """
 
@@ -24,6 +26,10 @@ CASES = {
     "bermudan": {"portfolio": "bermudan"},
     "cancellable": {"portfolio": "cancellable"},
     "bermudan, CSA": {"portfolio": "bermudan", "csa": CSA},
+    "swap as a script": {"portfolio": "scripted_swap"},
+    "swap as a script, CSA": {"portfolio": "scripted_swap", "csa": CSA},
+    "native swap": {"portfolio": "single_swap"},
+    "native swap, CSA": {"portfolio": "single_swap", "csa": CSA},
 }
 SEEDS = (42, 7, 2026)
 

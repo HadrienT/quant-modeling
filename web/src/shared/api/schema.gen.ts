@@ -2097,6 +2097,26 @@ export interface components {
             /** Times */
             times: number[];
         };
+        /** CdsQuoteOut */
+        CdsQuoteOut: {
+            /**
+             * Last Trade
+             * Format: date
+             */
+            last_trade: string;
+            /**
+             * Maturity
+             * Format: date
+             */
+            maturity: string;
+            /**
+             * Spread
+             * @description Median quoted spread of the trades
+             */
+            spread: number;
+            /** Trades */
+            trades: number;
+        };
         /** ChatMessage */
         ChatMessage: {
             /** Content */
@@ -2332,6 +2352,11 @@ export interface components {
         "Counterparty-Input": {
             /** Id */
             id: string;
+            /**
+             * Issuer
+             * @description A named issuer, whose curve comes from its traded CDS where the server takes them (xva/issuers.py); None: the rating's
+             */
+            issuer?: string | null;
             /** Name */
             name: string;
             /** Netting Sets */
@@ -2363,6 +2388,11 @@ export interface components {
         "Counterparty-Output": {
             /** Id */
             id: string;
+            /**
+             * Issuer
+             * @description A named issuer, whose curve comes from its traded CDS where the server takes them (xva/issuers.py); None: the rating's
+             */
+            issuer?: string | null;
             /** Name */
             name: string;
             /** Netting Sets */
@@ -2385,19 +2415,51 @@ export interface components {
              */
             sector: "sovereign" | "local_government" | "financial" | "basic_materials_energy_industrials" | "consumer_transport_administrative" | "technology_telecommunications" | "health_care_utilities_professional" | "other";
         };
-        /** CreditInput */
+        /**
+         * CreditInput
+         * @description The credit curve of one party: one hazard rate from its rating's spread,
+         *     or, for a named issuer, a curve from its traded CDS.
+         */
         CreditInput: {
             /**
              * As Of
              * Format: date
              */
             as_of: string;
-            /** Hazard */
+            /**
+             * Hazard
+             * @description Mean hazard rate over five years; at every date for a rating
+             */
             hazard: number;
+            /** Hazards */
+            hazards?: number[] | null;
+            /** Issuer */
+            issuer?: string | null;
+            /**
+             * Not Cds
+             * @description Why a named issuer is given its rating's spread
+             */
+            not_cds?: string | null;
+            /** Quotes */
+            quotes?: components["schemas"]["CdsQuoteOut"][];
             /** Rating */
             rating: string;
-            /** Spread */
+            /**
+             * Source
+             * @default rating
+             * @enum {string}
+             */
+            source: "rating" | "cds";
+            /**
+             * Spread
+             * @description Par spread of a five-year CDS
+             */
             spread: number;
+            /**
+             * Times
+             * @description With source cds: the end, in years, of each period of the piecewise-constant hazard rate. The last one, a hundred years, is the rate held after the last quote: the mean up to there
+             */
+            times?: number[] | null;
         };
         /** CreditSpreadsResponse */
         CreditSpreadsResponse: {
@@ -5505,6 +5567,11 @@ export interface components {
             /** Netting Set Id */
             netting_set_id: string;
             /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
+            /**
              * Own Rating
              * @default A
              * @enum {string}
@@ -5573,6 +5640,11 @@ export interface components {
             lending_spread: number;
             /** Netting Set Id */
             netting_set_id: string;
+            /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
             /**
              * Own Rating
              * @default A
@@ -9740,6 +9812,11 @@ export interface components {
             borrowing_spread: number;
             capital?: components["schemas"]["CapitalInput"];
             /**
+             * Counterparty Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            counterparty_issuer?: string | null;
+            /**
              * Counterparty Rating
              * @default BBB
              * @enum {string}
@@ -9772,6 +9849,11 @@ export interface components {
              * @default 0
              */
             lending_spread: number;
+            /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
             /**
              * Own Rating
              * @default A
@@ -9941,6 +10023,11 @@ export interface components {
              */
             borrowing_spread: number;
             /**
+             * Counterparty Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            counterparty_issuer?: string | null;
+            /**
              * Counterparty Rating
              * @default BBB
              * @enum {string}
@@ -9960,6 +10047,11 @@ export interface components {
              * @default 0
              */
             lending_spread: number;
+            /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
             /**
              * Own Rating
              * @default A

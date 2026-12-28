@@ -7,7 +7,7 @@
 | **Model** | One-factor Hull-White rates, a deterministic hazard rate for each party, Monte Carlo exposure |
 | **Products** | Netting sets of dollar interest rate swaps and swaptions facing one counterparty, with or without daily collateral |
 | **Tested on** | SOFR swaps and swaptions traded and published by DTCC, market of 2026-12-24; rating-average credit spreads of 2026-12-23 |
-| **Code** | `quant-modeling`, library last changed in commit `3a761fa997` |
+| **Code** | `quant-modeling`, library last changed in commit `3a761fa997`; the Bermudans of §6.6 were run again at `f451b7cba3`, which changed how they are valued |
 | **Unit** | Dollars, seen from the bank, for trades of 10 million unless stated. A CVA is a cost, so it is negative; "+3 %" on a CVA means a larger cost |
 
 ## 1. Decision
