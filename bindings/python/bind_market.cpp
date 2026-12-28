@@ -151,6 +151,17 @@ static py::dict rough_bergomi_iv_errors_impl(const std::vector<std::tuple<double
 // data-ingest's Postgres or a live yfinance fetch), returning a grid in
 // exactly the K_grid/T_grid/sigma_loc_flat shape LocalVolInput above expects.
 
+static quantModeling::SurfaceModel surface_model_of(const std::string &name, const char *caller)
+{
+    if (name == "svi")
+        return quantModeling::SurfaceModel::SVI;
+    if (name == "essvi")
+        return quantModeling::SurfaceModel::ESSVI;
+    if (name == "andreasen_huge")
+        return quantModeling::SurfaceModel::AndreasenHuge;
+    throw std::invalid_argument(std::string(caller) + ": surface_model is 'svi', 'essvi' or 'andreasen_huge'");
+}
+
 static py::dict calibrate_vol_surface_impl(
     std::vector<quantModeling::RawOptionQuote> quotes,
     quantModeling::Real spot, quantModeling::Real rate, quantModeling::Real dividend,
@@ -158,19 +169,20 @@ static py::dict calibrate_vol_surface_impl(
     std::size_t n_strikes, std::size_t n_maturities, std::size_t min_quotes_per_slice,
     const quantModeling::CleaningParams &cleaning_params, const std::string &surface_model,
     double essvi_forward_smoothing, double essvi_min_forward_vol, const std::vector<double> &forward_times,
-    const std::vector<double> &forwards, const std::vector<double> &forward_dfs, double essvi_grid_k_min)
+    const std::vector<double> &forwards, const std::vector<double> &forward_dfs, double essvi_grid_k_min,
+    double ah_smoothing)
 {
     const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
     quantModeling::ESSVICalibrationSettings essvi;
     essvi.forward_smoothing = essvi_forward_smoothing;
     essvi.min_forward_vol = essvi_min_forward_vol;
-    if (surface_model != "svi" && surface_model != "essvi")
-        throw std::invalid_argument("calibrate_vol_surface: surface_model is 'svi' or 'essvi'");
+    quantModeling::AndreasenHugeSettings andreasen_huge;
+    andreasen_huge.smoothing = ah_smoothing;
+    const quantModeling::SurfaceModel model = surface_model_of(surface_model, "calibrate_vol_surface");
     const auto result = quantModeling::calibrate_vol_surface(
         std::move(quotes), spot, rate, dividend, k_min, k_max, n_strikes, n_maturities,
         min_quotes_per_slice, cleaning_params, {}, {}, {},
-        surface_model == "essvi" ? quantModeling::SurfaceModel::ESSVI : quantModeling::SurfaceModel::SVI, essvi,
-        curve ? &*curve : nullptr, essvi_grid_k_min);
+        model, essvi, curve ? &*curve : nullptr, essvi_grid_k_min, andreasen_huge);
 
     py::list slices;
     for (const auto &s : result.slices)
@@ -197,6 +209,12 @@ static py::dict calibrate_vol_surface_impl(
         for (const auto &q : s.quotes)
             quotes.append(py::make_tuple(q.log_moneyness, q.market_iv, q.weight));
         sd["quotes"] = quotes;
+        if (!s.levels.empty())
+        {
+            // The local vol fitted on the interval that ends at ttm.
+            sd["level_nodes"] = s.level_nodes;
+            sd["levels"] = s.levels;
+        }
         slices.append(sd);
     }
 
@@ -226,6 +244,7 @@ static py::dict calibrate_vol_surface_impl(
     out["surface_model"] = surface_model;
     out["essvi_forward_smoothing"] = essvi_forward_smoothing;
     out["essvi_min_forward_vol"] = essvi_min_forward_vol;
+    out["ah_smoothing"] = ah_smoothing;
     return out;
 }
 
@@ -450,12 +469,12 @@ static py::dict dupire_superbucket_impl(const py::list &slices_py, double spot, 
                                         const std::string &surface_model, double essvi_forward_smoothing,
                                         double essvi_min_forward_vol, const std::vector<double> &forward_times,
                                         const std::vector<double> &forwards,
-                                        const std::vector<double> &forward_dfs)
+                                        const std::vector<double> &forward_dfs, double ah_smoothing)
 {
     using namespace quantModeling;
     const auto curve = forward_curve_of(spot, rate, forward_times, forwards, forward_dfs);
-    if (surface_model != "svi" && surface_model != "essvi")
-        throw std::invalid_argument("dupire_superbucket: surface_model is 'svi' or 'essvi'");
+    const SurfaceModel model = surface_model_of(surface_model, "dupire_superbucket");
+    std::vector<AndreasenHugeSlice> ah_slices;
     std::vector<SVISliceCalibration> slices;
     std::vector<std::vector<SVISliceQuote>> quotes;
     std::vector<Real> ttms;
@@ -464,6 +483,26 @@ static py::dict dupire_superbucket_impl(const py::list &slices_py, double spot, 
     for (const py::handle h : slices_py)
     {
         const py::dict d = py::reinterpret_borrow<py::dict>(h);
+        if (model == SurfaceModel::AndreasenHuge)
+        {
+            // The expiries the local vol was fitted to, with their levels:
+            // nothing is recalibrated.
+            if (!d["in_calibration"].cast<bool>())
+                continue;
+            AndreasenHugeSlice s;
+            s.ttm = d["ttm"].cast<double>();
+            s.nodes = d["level_nodes"].cast<std::vector<double>>();
+            s.levels = d["levels"].cast<std::vector<double>>();
+            ah_slices.push_back(std::move(s));
+            std::vector<SVISliceQuote> q;
+            for (const py::handle t : d["quotes"].cast<py::list>())
+            {
+                const auto [k, iv, w] = t.cast<std::tuple<double, double, double>>();
+                q.push_back({k, iv, w});
+            }
+            quotes.push_back(std::move(q));
+            continue;
+        }
         if (surface_model == "essvi")
         {
             // Every slice the eSSVI calibration read, in its order.
@@ -506,7 +545,16 @@ static py::dict dupire_superbucket_impl(const py::list &slices_py, double spot, 
         quotes.push_back(std::move(q));
     }
     SuperbucketResult r;
-    if (surface_model == "essvi")
+    if (model == SurfaceModel::AndreasenHuge)
+    {
+        AndreasenHugeSettings settings;
+        settings.smoothing = ah_smoothing;
+        py::gil_scoped_release release;
+        r = andreasen_huge_superbucket(quotes, AndreasenHugeSurface(std::move(ah_slices)), settings, spot, rate,
+                                       dividend, k_min, k_max, n_strikes, n_maturities, dV_dsigma_loc,
+                                       curve ? &*curve : nullptr);
+    }
+    else if (surface_model == "essvi")
     {
         ESSVICalibrationSettings settings;
         settings.forward_smoothing = essvi_forward_smoothing;
@@ -780,6 +828,7 @@ void register_market(py::module_ &m)
           py::arg("surface_model") = "svi", py::arg("essvi_forward_smoothing") = 0.1,
           py::arg("essvi_min_forward_vol") = 0.05, py::arg("forward_times") = std::vector<double>{},
           py::arg("forwards") = std::vector<double>{}, py::arg("forward_dfs") = std::vector<double>{},
+          py::arg("ah_smoothing") = quantModeling::AndreasenHugeSettings{}.smoothing,
           "dV / d(each quoted implied vol) from dV/dsigma_loc (the local-vol AAD "
           "risks, K-major): through Dupire on an AAD tape, then through each SVI "
           "fit by the implicit function theorem (market/superbucket.hpp, lot 17h). "
@@ -787,7 +836,9 @@ void register_market(py::module_ &m)
           "surface_model and the eSSVI settings are the calibration's (its result "
           "carries them). With 'essvi', every slice of the eSSVI calibration gets "
           "rows, and the calibration is checked to give the reported slices back "
-          "(market/superbucket.hpp, essvi_superbucket; WP 30 E3).");
+          "(market/superbucket.hpp, essvi_superbucket; WP 30 E3). With "
+          "'andreasen_huge', the fitted expiries' quotes, from their reported "
+          "levels; n_maturities is then the number of columns of the grid.");
     m.def("calibrate_heston", &calibrate_heston_impl, py::arg("strikes"),
           py::arg("ttms"), py::arg("implied_vols"), py::arg("spot"), py::arg("rate"),
           py::arg("dividend"), py::arg("hull_white") = std::map<std::string, double>{},
@@ -899,13 +950,16 @@ void register_market(py::module_ &m)
           py::arg("forward_times") = std::vector<double>{}, py::arg("forwards") = std::vector<double>{},
           py::arg("forward_dfs") = std::vector<double>{},
           py::arg("essvi_grid_k_min") = quantModeling::kESSVIGridKMin,
+          py::arg("ah_smoothing") = quantModeling::AndreasenHugeSettings{}.smoothing,
           "Clean raw option quotes, calibrate one SVI slice per maturity, and build the "
           "Dupire local-vol grid (K_grid/T_grid/sigma_loc_flat) that the local_vol script model consumes. "
           "Raises RuntimeError (InvalidInput) if fewer than 2 maturities have enough clean quotes. "
           "forward_times / forwards / forward_dfs: the market's forward curve (WP 32), at whose "
           "forwards the grid's strikes are placed, K = F(T) e^k; empty: the flat spot e^{(rate - dividend) T}. "
           "essvi_grid_k_min: under 'essvi', how far down in log-moneyness the grid is carried below the lowest "
-          "quoted strike, at the same spacing (K_grid then has more than n_strikes nodes).");
+          "quoted strike, at the same spacing (K_grid then has more than n_strikes nodes). "
+          "surface_model: 'svi', 'essvi' or 'andreasen_huge' (market/andreasen_huge.hpp), whose grid has at "
+          "least n_strikes strikes and n_maturities maturities; ah_smoothing: its levels' smoothing.");
 
     // ── LocalVolSurface sub-struct ─────────────────────────────────────────────────────────────
     m.def("calibrate_sabr_slice", &calibrate_sabr_slice_impl,

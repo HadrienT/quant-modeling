@@ -1,7 +1,8 @@
 """Heston under Hull-White rates (model='heston_hull_white', issue 616):
 Heston's five parameters fitted to the stored surface given the Hull-White
 rates and the two rates correlations, the script then priced by the C++
-model models/hybrid/heston_hull_white_sim_model.hpp (CPU, QE variance).
+model models/hybrid/heston_hull_white_sim_model.hpp (QE variance; on
+the GPU too, on the same paths, issue 751).
 
 The fit is calibrate_heston's (the same SVI targets as stochastic_vol.py,
 Levenberg-Marquardt on COS prices) with each quote priced by the model's own

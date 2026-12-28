@@ -32,6 +32,12 @@
  * root is not a level known today, and the script is refused. The knock-outs
  * (knockOutAbove / Below) and the lastStep*() expectations give their own
  * levels: the smoothing prices the payoffs they stand for.
+ *
+ * A knock-out's rebate, R (w_before - w_after) (knock_outs.hpp), is paid
+ * between the first knock-out over the dates before its own and the first over
+ * those up to it: one root more a date. The analytic preintegration (issue
+ * #747), whose roots are closed forms, takes it; the numerical smoothing
+ * refuses it.
  */
 
 namespace quantModeling::scripting
@@ -48,29 +54,18 @@ namespace quantModeling::scripting
 
         /// `baseline`: the variables after the historical fixings (empty
         /// without any). The knock-outs' levels are resolved already.
-        /// `max_roots`: beyond, the script is refused.
         static SmoothingPlan plan(const std::vector<Event> &future, const std::vector<double> &baseline,
-                                  std::size_t n_vars, std::size_t max_roots = kMaxRoots)
+                                  std::size_t n_vars)
         {
-            SmoothingPlanner p(baseline, n_vars);
-            p.max_roots_ = max_roots;
-            std::vector<std::size_t> active;
-            for (p.event_ = 0; p.event_ < future.size(); ++p.event_)
-            {
-                bool more_than_knock_outs = false;
-                for (const ExprTree &statement : future[p.event_].statements)
-                    if (statement)
-                    {
-                        statement->accept(p);
-                        more_than_knock_outs =
-                            more_than_knock_outs || knock_out_detail::statement_weight(statement) == nullptr;
-                    }
-                if (more_than_knock_outs)
-                    active.push_back(p.event_);
-            }
-            SmoothingPlan out = p.finish();
-            out.active_events = std::move(active);
-            return out;
+            return plan(future, baseline, n_vars, kMaxRoots, false);
+        }
+
+        /// The analytic preintegration's (engines/mc/preintegration.hpp):
+        /// refused beyond `max_roots`, and a knock-out may pay a rebate.
+        static SmoothingPlan plan(const std::vector<Event> &future, const std::vector<double> &baseline,
+                                  std::size_t n_vars, std::size_t max_roots)
+        {
+            return plan(future, baseline, n_vars, max_roots, true);
         }
 
         void visit(const NodeConst &n) override { value_ = number(n.value); }
@@ -79,7 +74,11 @@ namespace quantModeling::scripting
         {
             // the weight before a knock-out, written for its rebate alone
             if (n.name == NodeStepQuantity::kKnockOutBeforeVariable)
-                refuse("a knock-out's rebate is paid at the date it is hit, one jump per date");
+            {
+                if (!rebates_allowed_)
+                    refuse("a knock-out's rebate is paid at the date it is hit, one jump per date");
+                rebate_events_.insert(event_);
+            }
             value_ = n.index < vars_.size() ? vars_[n.index] : number(0.0);
         }
         void visit(const NodeSpot &n) override
@@ -207,9 +206,13 @@ namespace quantModeling::scripting
             {
                 affine_payments_ = affine_payments_ && (!linear_event_ || *linear_event_ == v.event);
                 linear_event_ = v.event;
+                linear_events_.insert(v.event);
             }
             else
+            {
                 affine_payments_ = affine_payments_ && v.is_step();
+                linear_payments_ = linear_payments_ && v.is_step();
+            }
             payment_events_.insert(event_);
         }
         void visit(const NodeControlPays &) override { refuse("controlPays is a control of the unsmoothed paths"); }
@@ -230,6 +233,31 @@ namespace quantModeling::scripting
         }
 
       private:
+        static SmoothingPlan plan(const std::vector<Event> &future, const std::vector<double> &baseline,
+                                  std::size_t n_vars, std::size_t max_roots, bool rebates)
+        {
+            SmoothingPlanner p(baseline, n_vars);
+            p.max_roots_ = max_roots;
+            p.rebates_allowed_ = rebates;
+            std::vector<std::size_t> active;
+            for (p.event_ = 0; p.event_ < future.size(); ++p.event_)
+            {
+                bool more_than_knock_outs = false;
+                for (const ExprTree &statement : future[p.event_].statements)
+                    if (statement)
+                    {
+                        statement->accept(p);
+                        more_than_knock_outs =
+                            more_than_knock_outs || knock_out_detail::statement_weight(statement) == nullptr;
+                    }
+                if (more_than_knock_outs)
+                    active.push_back(p.event_);
+            }
+            SmoothingPlan out = p.finish();
+            out.active_events = std::move(active);
+            return out;
+        }
+
         enum class Kind
         {
             Number, ///< c0, known today
@@ -352,24 +380,37 @@ namespace quantModeling::scripting
             {
                 // Knock-outs are recorded in date order.
                 const std::size_t first = knock_outs_.front().first.event;
-                out.zero_once_knocked_out = !payment_events_.empty() && *payment_events_.begin() >= first;
-                for (const std::size_t e : payment_events_)
+                // A rebate of the first date is paid once knocked out.
+                out.zero_once_knocked_out = !payment_events_.empty() && *payment_events_.begin() >= first &&
+                                            !rebate_events_.contains(first);
+                // The barriers on the dates before `end`, as a set of its own
+                // when the previous one has fewer.
+                const auto add_set = [&](std::size_t end)
                 {
                     KnockOutSet set;
                     std::size_t n = 0;
                     for (const auto &[barrier, above] : knock_outs_)
-                        if (barrier.event <= e)
+                        if (barrier.event < end)
                         {
                             (above ? set.above : set.below).push_back(barrier);
                             ++n;
                         }
                     if (n == in_previous)
-                        continue;
+                        return;
                     in_previous = n;
                     roots += (set.above.empty() ? 0 : 1) + (set.below.empty() ? 0 : 1);
                     out.knock_outs.push_back(std::move(set));
+                };
+                for (const std::size_t e : payment_events_)
+                {
+                    if (rebate_events_.contains(e))
+                        add_set(e); // the weight before the date
+                    add_set(e + 1);
                 }
             }
+            out.rebates = !rebate_events_.empty();
+            if (out.rebates && linear_payments_)
+                out.linear_events.assign(linear_events_.begin(), linear_events_.end());
             out.thresholds = std::move(thresholds_);
             if (roots > max_roots_)
                 refuse(std::to_string(roots) + " roots a path, over the " + std::to_string(max_roots_) +
@@ -392,6 +433,10 @@ namespace quantModeling::scripting
         bool constant_payments_ = true;
         bool affine_payments_ = true;
         std::optional<std::size_t> linear_event_; ///< the event the affine payments read
+        bool linear_payments_ = true;             ///< each constant or affine in one event's spot
+        std::set<std::size_t> linear_events_;     ///< those events
+        bool rebates_allowed_ = false;
+        std::set<std::size_t> rebate_events_; ///< where a knock-out pays a rebate
         std::size_t max_roots_ = kMaxRoots;
     };
 

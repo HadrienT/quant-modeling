@@ -727,7 +727,9 @@ namespace quantModeling::gpu
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's
             // factors, as the CPU model computes them.
-            if (risk || data.event_rows.empty() || v.n_steps == 0 || req.model->curve)
+            // Under Heston-Hull-White, the bonds' exponents (#751).
+            if (risk || data.event_rows.empty() || v.n_steps == 0 || req.model->curve ||
+                req.model->kind == DeviceModel::Kind::HestonHullWhite)
                 u.event_rows = mem.put(data.event_rows); // times and maturities: the blocks take their exp
             else
             {
@@ -785,14 +787,14 @@ namespace quantModeling::gpu
         {
             switch (kernel)
             {
-            case PathKernel::Tangent:
-                return KernelKind::Tangent;
-            case PathKernel::Adjoint:
-                return KernelKind::Adjoint;
-            case PathKernel::Vibrato:
-                return KernelKind::Vibrato;
-            default:
-                return KernelKind::Price;
+                case PathKernel::Tangent:
+                    return KernelKind::Tangent;
+                case PathKernel::Adjoint:
+                    return KernelKind::Adjoint;
+                case PathKernel::Vibrato:
+                    return KernelKind::Vibrato;
+                default:
+                    return KernelKind::Price;
             }
         }
 
@@ -855,6 +857,11 @@ namespace quantModeling::gpu
                     throw InvalidInput("GPU: local vol on several underlyings needs the kernels compiled from the "
                                        "IR, and they are not available here (" +
                                        why + ")");
+                // So is Heston-Hull-White (#751).
+                if (req.model->kind == DeviceModel::Kind::HestonHullWhite)
+                    throw InvalidInput("GPU: Heston-Hull-White needs the kernels compiled from the IR, and they are "
+                                       "not available here (" +
+                                       why + ")");
                 out.note = "interpreted bytecode (" + why + ")";
                 return out;
             };
@@ -904,7 +911,8 @@ namespace quantModeling::gpu
                                     req.program->has_monitor && req.sobol != nullptr &&
                                     req.model->half_share.empty() &&
                                     (kernel == PathKernel::Price || kernel == PathKernel::Adjoint);
-                std::string note = cached ? "already compiled" : built->from_disk ? "in the kernel cache" : "compiled";
+                std::string note = cached ? "already compiled" : built->from_disk ? "in the kernel cache"
+                                                                                  : "compiled";
                 if (coarse)
                 {
                     const scripting::CudaSource half = scripting::cuda_path_source(
@@ -1061,6 +1069,7 @@ namespace quantModeling::gpu
                              controlled ? "qm_script_controlled"
                              : req.model->kind == DeviceModel::Kind::SLV ||
                                      req.model->kind == DeviceModel::Kind::Heston ||
+                                     req.model->kind == DeviceModel::Kind::HestonHullWhite ||
                                      (req.model->kind == DeviceModel::Kind::BlackScholes && req.sobol != nullptr)
                                  ? "qm_script_plain_r64"
                                  : "qm_script_plain");

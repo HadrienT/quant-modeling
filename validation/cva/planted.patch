@@ -1,0 +1,212 @@
+diff --git a/src/engines/xva/exposure_engine.cpp b/src/engines/xva/exposure_engine.cpp
+index ecabc0c..c7ab9d5 100644
+--- a/src/engines/xva/exposure_engine.cpp
++++ b/src/engines/xva/exposure_engine.cpp
+@@ -17,6 +17,18 @@
+ #include <string>
+ #include <tuple>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The mistake switched on by the environment (validation/cva/planted.py).
++    bool planted(int k)
++    {
++        static const int on = std::getenv("QM_PLANTED") ? std::atoi(std::getenv("QM_PLANTED")) : 0;
++        return on == k;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+     namespace
+@@ -511,9 +523,11 @@ namespace quantModeling
+             const Time t = out.times[i];
+             const auto tr = model_.transition(previous, t, horizon);
+             q_decay[i] = tr.decay;
+-            q_drift[i] = tr.drift;
++            q_drift[i] = planted(4) ? 0.0 : tr.drift;
+             q_sd[i] = std::sqrt(tr.variance);
+             q_G[i] = model_.G(t, horizon);
++            if (planted(2))
++                q_G[i] = 0.0;
+             q_scale[i] = model_.discount().discount(t) * std::exp(0.5 * q_G[i] * q_G[i] * model_.y(t));
+             previous = t;
+         }
+diff --git a/src/engines/xva/hull_white_future_value.cpp b/src/engines/xva/hull_white_future_value.cpp
+index 4fbfe09..d683935 100644
+--- a/src/engines/xva/hull_white_future_value.cpp
++++ b/src/engines/xva/hull_white_future_value.cpp
+@@ -8,6 +8,18 @@
+ #include <cmath>
+ #include <string>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The mistake switched on by the environment (validation/cva/planted.py).
++    bool planted(int k)
++    {
++        static const int on = std::getenv("QM_PLANTED") ? std::atoi(std::getenv("QM_PLANTED")) : 0;
++        return on == k;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+     namespace
+@@ -376,7 +388,7 @@ namespace quantModeling
+             {
+                 const Real G = model_.G(t, T);
+                 return {coefficient * model_.discount().discount(T) / model_.discount().discount(t) *
+-                            std::exp(-0.5 * G * G * model_.y(t)),
++                            std::exp(planted(3) ? 0.0 : -0.5 * G * G * model_.y(t)),
+                         G, T, coefficient, t};
+             }
+ 
+@@ -411,7 +423,7 @@ namespace quantModeling
+ 
+             static Real coupon_amount(const FloatingCoupon &c, const Real *state)
+             {
+-                const Real x = c.fixing == kFixedToday ? 0.0 : state[c.fixing];
++                const Real x = c.fixing == kFixedToday || planted(5) ? 0.0 : state[c.fixing];
+                 return c.scale * (c.B * std::exp(c.g * x) + c.constant);
+             }
+ 
+@@ -459,7 +471,9 @@ namespace quantModeling
+             Real value(std::size_t i, const Real *state) const override
+             {
+                 if (i < expiry_index_)
+-                    return hull_white_european_swaption(region_, model_, times_[i], state[i]);
++                    return hull_white_european_swaption(region_, model_, planted(9) ? 0.0 : times_[i], state[i]);
++                if (planted(6) && i > expiry_index_)
++                    return 0.0;
+                 const Real at_expiry = underlying_.value(expiry_index_, state);
+                 if (!(at_expiry > 0.0))
+                     return 0.0;
+diff --git a/src/risk/collateral.cpp b/src/risk/collateral.cpp
+index dc7ef1a..7bff3ba 100644
+--- a/src/risk/collateral.cpp
++++ b/src/risk/collateral.cpp
+@@ -5,6 +5,18 @@
+ #include <numeric>
+ #include <string>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The mistake switched on by the environment (validation/cva/planted.py).
++    bool planted(int k)
++    {
++        static const int on = std::getenv("QM_PLANTED") ? std::atoi(std::getenv("QM_PLANTED")) : 0;
++        return on == k;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+     namespace
+@@ -91,6 +103,8 @@ namespace quantModeling
+                 "grid; simulate with grid.margin_period_of_risk equal to the CSA's");
+         CollateralPlan plan;
+         plan.terms = CollateralTerms::of(csa);
++        if (planted(7))
++            std::swap(plan.terms.threshold_counterparty, plan.terms.threshold_bank);
+         plan.cashflows = cashflows;
+         plan.lagged.resize(n);
+         // The dates at which a margin call is observed: the lagged dates.
+diff --git a/src/risk/wrong_way_risk.cpp b/src/risk/wrong_way_risk.cpp
+index d8958a3..ebe2d4b 100644
+--- a/src/risk/wrong_way_risk.cpp
++++ b/src/risk/wrong_way_risk.cpp
+@@ -6,6 +6,18 @@
+ #include <numeric>
+ #include <string>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The mistake switched on by the environment (validation/cva/planted.py).
++    bool planted(int k)
++    {
++        static const int on = std::getenv("QM_PLANTED") ? std::atoi(std::getenv("QM_PLANTED")) : 0;
++        return on == k;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+     PathwiseSurvival wrong_way_survival(const ExposurePaths &paths,
+@@ -63,7 +75,7 @@ namespace quantModeling
+                 for (const std::size_t k : set)
+                     v += paths.trade_values[k][p * n + i];
+                 tilt[p] = b * v;
+-                alive[p] = paths.discount_weight[p * n + i] * previous[p];
++                alive[p] = paths.discount_weight[p * n + i] * (planted(8) ? 1.0 : previous[p]);
+                 top = std::max(top, tilt[p]);
+             }
+             for (std::size_t p = 0; p < N; ++p)
+diff --git a/src/risk/xva_report.cpp b/src/risk/xva_report.cpp
+index ef94b0c..cc57412 100644
+--- a/src/risk/xva_report.cpp
++++ b/src/risk/xva_report.cpp
+@@ -12,6 +12,18 @@
+ #include <optional>
+ #include <utility>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The mistake switched on by the environment (validation/cva/planted.py).
++    bool planted(int k)
++    {
++        static const int on = std::getenv("QM_PLANTED") ? std::atoi(std::getenv("QM_PLANTED")) : 0;
++        return on == k;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+     namespace
+@@ -140,21 +152,25 @@ namespace quantModeling
+             Real c = 0.0, c2 = 0.0, d = 0.0, d2 = 0.0;
+             for (std::size_t p = 0; p < N; ++p)
+             {
+-                Real loss = 0.0, gain = 0.0;
++                Real loss = 0.0, gain = 0.0, squares = 0.0;
+                 for (std::size_t i = 0; i < n; ++i)
+                 {
+                     const Real v = cube.discount_weight[p * n + i] * cube.trade_values[0][p * n + i];
+                     loss += std::max(v, 0.0) * pd_counterparty[i];
++                    const Real term = in.lgd_counterparty * std::max(v, 0.0) * pd_counterparty[i];
++                    squares += term * term;
+                     gain += std::min(v, 0.0) * pd_own[i];
+                 }
+                 loss *= -in.lgd_counterparty;
+                 gain *= -in.lgd_own;
+                 c += loss;
+-                c2 += loss * loss;
++                c2 += planted(10) ? squares : loss * loss;
+                 d += gain;
+                 d2 += gain * gain;
+             }
+             cva = estimate_from_sums(c, c2, N);
++            if (planted(10))
++                cva.error = std::sqrt(c2) / static_cast<Real>(N);
+             dva = estimate_from_sums(d, d2, N);
+         }
+ 
+@@ -523,7 +539,7 @@ namespace quantModeling
+         Time previous = 0.0;
+         for (std::size_t i = 0; i < times.size(); ++i)
+         {
+-            weights[i] = other.survival(previous) *
++            weights[i] = (planted(1) ? 1.0 : other.survival(previous)) *
+                          (defaulter.survival(previous) - defaulter.survival(times[i]));
+             previous = times[i];
+         }

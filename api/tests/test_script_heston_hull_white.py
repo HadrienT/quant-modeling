@@ -9,6 +9,7 @@ import math
 from datetime import date
 
 import pytest
+import quantmodeling as qm
 
 from app import heston_hull_white, market_snapshot, pricing_service, rates, xva_equity
 from app.schemas import ScriptRequest
@@ -16,6 +17,7 @@ from app.schemas import ScriptRequest
 from test_script_model_choice import SNAP, _market  # noqa: E402 (tests dir on sys.path)
 
 ZERO = 0.03
+HAS_GPU = bool(qm.gpu_devices())
 CALL = "2028-09-11\n    pays max(spot() - 100, 0)\n"
 
 
@@ -441,3 +443,19 @@ def test_no_approximation_warning_in_the_regime_it_was_for(store):
     assert not {"feller_rates_approximation", "rho_variance_approximation"} & set(
         _codes(r)
     )
+
+
+@pytest.mark.skipif(HAS_GPU, reason="a server without a GPU")
+def test_a_request_that_names_no_device_falls_back_to_the_cpu(store):
+    r = pricing_service.price_script(_req())
+    assert r.device == "cpu"
+    assert pricing_service._device(_req(), "heston_hull_white") == "auto"
+
+
+@pytest.mark.skipif(not HAS_GPU, reason="needs a GPU")
+def test_a_request_that_names_no_device_runs_on_the_gpu_at_the_cpus_price(store):
+    r = pricing_service.price_script(_req())
+    cpu = pricing_service.price_script(_req(device="cpu"))
+    assert (r.device, cpu.device) == ("gpu", "cpu")
+    assert r.npv == pytest.approx(cpu.npv, rel=1e-9)
+    assert r.mc_std_error == pytest.approx(cpu.mc_std_error, rel=1e-6)

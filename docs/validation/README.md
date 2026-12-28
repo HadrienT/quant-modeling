@@ -8,6 +8,7 @@ refuse the model from the file alone.
 | [autocall-slv.md](autocall-slv.md) | Heston stochastic local volatility | Athena and phoenix autocalls on one equity index or ETF |
 | [heston.md](heston.md) | Heston | European options, down-and-in put, forward-start call and capped cliquet on one equity index or ETF |
 | [bermudan-hull-white.md](bermudan-hull-white.md) | One-factor Hull-White | Bermudan swaptions in dollars |
+| [cva.md](cva.md) | One-factor Hull-White exposure, deterministic hazard rates | CVA and DVA of a netting set of dollar swaps and swaptions, with or without collateral |
 
 ## What a file holds, in this order
 

@@ -149,8 +149,8 @@ def _device(req, model: str) -> str:
     server has one ("auto") for a multilevel price, which the GPU returns
     several times faster within the same error (WP 26 §10), and for its
     AAD greeks under local vol, where they are multilevel too (§10.2), and
-    for Heston and SLV, which the CPUs cannot price in time; the CPU for
-    every other run. A request for second-order greeks goes to the
+    for Heston, SLV and Heston-Hull-White, which the CPUs cannot price in
+    time; the CPU for every other run. A request for second-order greeks goes to the
     GPU too: the bump on the adjoint runs only there, and on the CPU the
     box the user ticked would come back empty."""
     if req.device is not None:
@@ -164,7 +164,9 @@ def _device(req, model: str) -> str:
     # model or a script without a compiled kernel, a server without a GPU)
     # and says so in the diagnostics; early exercise runs there since WP 26
     # §16.
-    if model in ("heston", "slv"):
+    # Heston-Hull-White (#751): 50k paths of a 5-year call took 1.7 s on two of
+    # the server's cores and 13 ms on its GPU, on the same draws.
+    if model in ("heston", "slv", "heston_hull_white"):
         return "auto"
     multilevel = _multilevel(req, model)["mlmc_eps"] > 0.0 or (
         _multilevel(req, model)["mlmc_rel_eps"] > 0.0
@@ -3248,7 +3250,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
             f"Chosen by hand. Heston fitted under Hull-White rates (a = {a:.4g}, "
             f"sigma = {sigma * 1e4:.1f}bp) on the {label}, rho_S,r = {rho_sr:.2f}, "
             f"rho_v,r = {rho_vr:.2f}: implied-vol RMSE {fit.iv_rmse * 100:.2f} "
-            f"vol points ({fit.iv_worst * 100:.2f} at worst). CPU only."
+            f"vol points ({fit.iv_worst * 100:.2f} at worst)."
         )
     extra = {
         "warnings": warnings,
@@ -3262,7 +3264,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
 def _rho_spot_rate_risk(run, market, hw_params, fit, extra, result, req) -> Dict:
     """The price at rho_{S,r} -/+ 0.2 and at the historical estimate's 95 %
     interval bounds (heston_hull_white.rho_scenarios): common random numbers,
-    Heston re-fitted at each correlation. CPU, like the model."""
+    Heston re-fitted at each correlation, on the request's device."""
     from . import heston_hull_white
 
     start = time.perf_counter()

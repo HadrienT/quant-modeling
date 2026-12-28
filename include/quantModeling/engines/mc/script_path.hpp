@@ -234,6 +234,8 @@ namespace quantModeling::mc
                                 slv_step(v.grid, v.heston, rk, v.q, S[0], var, ts, dt, z0, z1);
                         }
                         break;
+                    case DeviceModel::Kind::HestonHullWhite: // the IR's step alone (script_gpu_unsupported)
+                        break;
                     case DeviceModel::Kind::Heston:
                     {
                         const double z0 = draws.draw(d, 0, sign);

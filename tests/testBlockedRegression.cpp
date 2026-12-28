@@ -122,6 +122,49 @@ namespace quantModeling
             ASSERT_EQ(blocks[p / 1500].gains[p % 1500], r.gain(&d.rows[p * 2], 2)) << p;
     }
 
+    /// Controls: the basis's fit leaves them out, gains() gives their part
+    /// row by row (the exercise rule's hedge, issue #782).
+    TEST(BlockedRegression, GivesTheControlsPartApart)
+    {
+        Data d = sample(6000, 2);
+        std::mt19937_64 gen(5);
+        std::normal_distribution<double> z;
+        std::vector<double> basis(d.size()), hedge(d.size()), moves(2 * d.size());
+        for (std::size_t p = 0; p < d.size(); ++p)
+        {
+            const double x = d.rows[2 * p], v = d.rows[2 * p + 1];
+            const double a = moves[2 * p] = z(gen), b = moves[2 * p + 1] = z(gen);
+            basis[p] = 1.0 - x + 0.5 * x * v * v;
+            hedge[p] = (0.3 - x) * a + (0.1 + 0.2 * v) * b;
+            d.targets[p] = basis[p] + hedge[p];
+        }
+        constexpr std::size_t kRows = 1500;
+        std::vector<Block> blocks = cut(d, kRows);
+        BlockedExerciseRegression r(2, 3, 2, 1);
+        for (std::size_t b = 0; b < blocks.size(); ++b)
+        {
+            const std::vector<double> regressors = blocks[b].regressors, targets = blocks[b].targets;
+            const std::size_t rows = blocks[b].rows;
+            blocks[b].reset(2, kRows, 2);
+            blocks[b].rows = rows, blocks[b].regressors = regressors, blocks[b].targets = targets;
+            for (std::size_t row = 0; row < rows; ++row)
+                for (std::size_t c = 0; c < 2; ++c)
+                    blocks[b].controls[c * kRows + row] = moves[2 * (b * kRows + row) + c];
+            r.moments(blocks[b]);
+        }
+        r.standardise(blocks);
+        for (Block &b : blocks)
+            r.reduce(b);
+        r.solve(blocks);
+        for (Block &b : blocks)
+            r.gains(b);
+        for (std::size_t p = 0; p < d.size(); ++p)
+        {
+            ASSERT_NEAR(blocks[p / kRows].gains[p % kRows], basis[p], 1e-10) << p;
+            ASSERT_NEAR(blocks[p / kRows].explained[p % kRows], hedge[p], 1e-10) << p;
+        }
+    }
+
     /// Regressors that say nothing new are dropped, as in the whole matrix:
     /// the coefficients stay of the targets' size instead of cancelling
     /// giants (issue #228).

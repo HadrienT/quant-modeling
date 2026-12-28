@@ -163,6 +163,7 @@ target_sources(quantModeling
         src/market/svi.cpp
         src/market/svi_calibration.cpp
         src/market/svi_surface.cpp
+        src/market/andreasen_huge.cpp
         src/market/essvi.cpp
         src/market/essvi_superbucket.cpp
         src/market/dupire_from_svi.cpp
@@ -441,6 +442,20 @@ if(QM_BUILD_CLI)
   # against the hard payoff and the conditioned knock-outs, a study (WP 26).
   add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
   target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
+  # Issue #374, the other leads (blueprint/wp/41-beyond-multilevel.md), studies:
+  # Richardson weights on the levels; nested multilevel for a CVA; FP32 paths
+  # corrected in FP64; interpolants along an exposure profile; Markovian rough
+  # Bergomi; a smoother SLV leverage.
+  foreach(study IN ITEMS ml2r_study nested_mlmc_cva fp32_levels_study chebyshev_exposure_study
+                         markovian_rough_bergomi slv_leverage_smoothness)
+    add_executable(qm_${study} benchmarks/${study}.cpp)
+    target_link_libraries(qm_${study} PRIVATE quantModeling)
+    target_compile_options(qm_${study} PRIVATE
+      $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>)
+  endforeach()
+  # Its vectorised loops hold selects that GCC only vectorises without traps.
+  target_compile_options(qm_fp32_levels_study PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-trapping-math>)
   # Issue #748: the library's numerically smoothed levels against the
   # conditioned writings on the same draws (variances, beta, cost).
   add_executable(qm_mlmc_numerical_smoothing_bench benchmarks/mlmc_numerical_smoothing.cpp)
@@ -449,6 +464,20 @@ if(QM_BUILD_CLI)
   # against today's writings (bias, delta's variance, price, time a path).
   add_executable(qm_preintegration_bench benchmarks/preintegration.cpp)
   target_link_libraries(qm_preintegration_bench PRIVATE quantModeling)
+  # The same under Bates, where jumps refuse the conditioned writings.
+  add_executable(qm_preintegration_bates_bench benchmarks/preintegration_bates.cpp)
+  target_link_libraries(qm_preintegration_bates_bench PRIVATE quantModeling)
+  # Issue #747: the same preintegration under rough Bergomi, against the
+  # smoothed thresholds at the site's widths.
+  add_executable(qm_preintegration_rough_bench benchmarks/preintegration_rough.cpp)
+  target_link_libraries(qm_preintegration_rough_bench PRIVATE quantModeling)
+  # Issue #747: the library's autocalls against the page's greeks route.
+  add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
+  target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
+  # Issue #747, SLV: numerical smoothing along W_perp where the leverage reads
+  # the spot, price, delta and gamma against the site's routes (a study).
+  add_executable(qm_slv_numerical_smoothing benchmarks/slv_numerical_smoothing.cpp)
+  target_link_libraries(qm_slv_numerical_smoothing PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -540,6 +569,10 @@ if(QM_BUILD_TESTS)
     tests/testNumericalSmoothing.cpp
     tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
+    tests/testPreintegrationBates.cpp
+    tests/testPreintegrationRoughBergomi.cpp
+    tests/testPreintegrationAutocalls.cpp
+    tests/testPreintegrationSlv.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -564,6 +597,7 @@ if(QM_BUILD_TESTS)
     tests/testSimModelClone.cpp
     tests/testBarrierMonitoring.cpp
     tests/testLastStep.cpp
+    tests/testAndreasenHuge.cpp
     tests/testESSVI.cpp
     tests/testESSVISuperbucket.cpp
     tests/testKnockOut.cpp
@@ -679,6 +713,7 @@ if(QM_BUILD_TESTS)
     tests/testHestonHullWhite.cpp
     tests/testHestonHullWhiteH1.cpp
     tests/testHestonHullWhiteExact.cpp
+    tests/testHestonHullWhiteIr.cpp
     tests/testHestonHullWhiteRefusal.cpp
     tests/testHybridCurveAdjoints.cpp
     tests/testHybridCarryCurve.cpp
@@ -779,6 +814,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuScripts.cpp
       tests/gpu/testGpuForward.cpp
       tests/gpu/testGpuVol.cpp
+      tests/gpu/testGpuHestonHullWhite.cpp
       tests/gpu/testGpuForwardCurve.cpp
       tests/gpu/testGpuScriptJit.cpp
       tests/gpu/testGpuParallelUnits.cpp
@@ -836,6 +872,9 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # WP 33 lot G: a strip of strikes by the 2D ADI PDE, CPU against GPU.
   add_executable(qm_gpu_pde_adi_bench benchmarks/gpu_pde_adi.cpp)
   target_link_libraries(qm_gpu_pde_adi_bench PRIVATE quantModeling)
+  # Issue #751: Heston-Hull-White, CPU against GPU.
+  add_executable(qm_heston_hull_white_gpu_bench benchmarks/heston_hull_white_gpu.cpp)
+  target_link_libraries(qm_heston_hull_white_gpu_bench PRIVATE quantModeling)
   # Issue #600: the /simulation page's SABR distribution, CPU against GPU.
   add_executable(qm_sabr_distribution_bench benchmarks/sabr_distribution.cpp)
   target_link_libraries(qm_sabr_distribution_bench PRIVATE quantModeling)

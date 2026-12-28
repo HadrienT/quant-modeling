@@ -18,7 +18,7 @@
 // QM_LSM_FIT_ONLY=1: time the fits and price nothing. QM_LSM_GROUPS=1: also
 // fit the groups' rules of the greeks' errors, as a page request does.
 // QM_LSM_MODEL=slv: SLV, a skewed leverage on that Heston (default heston).
-// QM_LSM_CONTROL=0: the regressions without their martingale control.
+// QM_LSM_CONTROL=0: the regressions without their hedge (LsmSettings::martingale_control).
 // QM_LSM_STRIKE (default 1): the strike over the spot.
 // QM_LSM_VOL_ONLY=1: skip the rows of the spot alone.
 
@@ -149,8 +149,8 @@ int main(int argc, char **argv)
     const ComputeDevice device = argc > 5 && std::string(argv[5]) == "cpu" ? ComputeDevice::Cpu : ComputeDevice::Gpu;
     const bool pde = argc <= 6 || std::atoi(argv[6]) != 0;
     const std::string s_only = "spot() / 688.57";
-    // argv[7]: the regressors of the second rule (default "spot() / 688.57, vol()").
-    const std::string with_vol = argc > 7 ? std::string(argv[7]) : s_only + ", vol()";
+    // argv[7]: the regressors of the second rule (default "spot() / 688.57, sqrt(vol())").
+    const std::string with_vol = argc > 7 ? std::string(argv[7]) : s_only + ", sqrt(vol())";
 
     const auto reference = [&](const std::string &tenor, int nx, int nv, int nt)
     {
@@ -271,7 +271,7 @@ int main(int argc, char **argv)
                             sq += std::pow(r.replicates[b] - eu.replicates[b] - mean, 2);
                         const double se = B > 1 ? std::sqrt(sq / static_cast<double>(B * (B - 1))) : 0.0;
                         std::printf("%-6s %-9s %3d %7d %4d %10.4f %10.4f %8.4f %8.4f %9.2f %9.2f  %s\n", tenor,
-                                    vol ? "S, vol()" : "S", rep.degree, pilot, seed, r.npv(), r.npv() - eu.npv(), se,
+                                    vol ? "S, vol" : "S", rep.degree, pilot, seed, r.npv(), r.npv() - eu.npv(), se,
                                     rep.dates[rep.dates.size() / 2].exercised, pilot_cpu, wall.count(), r.device.c_str());
                         std::fflush(stdout);
                     }
