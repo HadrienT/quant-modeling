@@ -9,6 +9,7 @@
 #include "quantModeling/engines/xva/script_future_value.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/scripting/script_error.hpp"
+#include "support/rate_scripts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -487,9 +488,9 @@ namespace quantModeling
         // and without the controls the regression estimates the same thing,
         // here against a pilot ten times larger without them. Their mean gap
         // over the paths, at the worst date, is what a control whose mean is
-        // not zero would show. The option's only event is the last date of
-        // the grid, where the discount factor is known: there is nothing to
-        // control with, and the two fits are the same bits.
+        // not zero would show. The option pays on the last date of the grid
+        // only, where the discount factor is known and the state is the
+        // control (#978): it is held to its closed form.
         const HullWhiteCurveModel m = model();
         std::string cap;
         for (int k = 1; k <= 6; ++k)
@@ -526,8 +527,47 @@ namespace quantModeling
             SCOPED_TRACE(historical ? "historical" : "pricing");
             const ExposurePaths large = run(cap, false, 400000, historical);
             EXPECT_LT(worst_mean_gap(run(cap, true, 40000, historical), large), 0.01 * large.trade_values_today[0]);
-            EXPECT_EQ(run(option, true, 20000, historical).trade_values[0],
-                      run(option, false, 20000, historical).trade_values[0]);
+            HullWhiteExposureEngine engine(m);
+            engine.add(std::make_unique<testing_support::BondOption>(m, 5.0, 10.0, 0.8, 1));
+            ExposureSimulationSettings s = settings(2000);
+            if (historical)
+                s.historical = HistoricalRateDynamics{0.3, 0.025, 0.008};
+            const ExposurePaths exact = engine.simulate(s);
+            EXPECT_LT(worst_mean_gap(run(option, true, 40000, historical), exact), 0.01 * exact.trade_values_today[0]);
+        }
+    }
+
+    TEST(ExposureScript, UnderACsaTheEepeOfAnOptionPaidOnTheLastDateIsItsClosedForms)
+    {
+        // The discount factor to the last date of the grid is known under the
+        // engine's measure: no bond controls what is paid there, and the EEPE
+        // was 11 to 41 % too high on these seeds (#978;
+        // `script_regression_bias terminal`).
+        const HullWhiteCurveModel m = model();
+        const Real strike = 0.818731;
+        const std::string script =
+            year(5) + "\n    pays 100 * max(" + std::to_string(strike) + " - df(" + year(10) + "), 0)\n";
+        const auto eepe = [&](std::unique_ptr<FutureValue> trade, std::uint64_t seed)
+        {
+            ExposureSimulationSettings s = settings(5000);
+            s.seed = seed;
+            s.pilot_paths = 40000;
+            s.grid.margin_period_of_risk = Csa{}.margin_period_of_risk;
+            s.historical = HistoricalRateDynamics{0.3, 0.025, 0.008};
+            HullWhiteExposureEngine engine(m);
+            engine.add(std::move(trade));
+            CollateralSettings withheld;
+            withheld.cashflows = MarginPeriodCashflows::Withheld;
+            return exposure_statistics(collateralise(engine.simulate(s), Csa{}, {}, withheld)).eepe;
+        };
+        for (const std::uint64_t seed : {1u, 3u, 4u})
+        {
+            SCOPED_TRACE(seed);
+            ScriptExposureSettings plain;
+            plain.bond_controls = false;
+            const Real exact = eepe(std::make_unique<testing_support::BondOption>(m, 5.0, 10.0, strike, -1), seed);
+            EXPECT_NEAR(eepe(make_script_future_value(script, ctx(), m), seed), exact, 0.01 * exact);
+            EXPECT_GT(eepe(make_script_future_value(script, ctx(), m, plain), seed), 1.08 * exact);
         }
     }
 

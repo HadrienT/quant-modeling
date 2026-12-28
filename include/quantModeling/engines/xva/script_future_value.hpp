@@ -57,14 +57,18 @@ namespace quantModeling
         bool bucket_on_variable = false;
         /**
          * @brief Take off the flows a path goes on to pay what bonds explain
-         *        of them, before they are regressed (#956).
+         *        of them, before they are regressed (#956, #978).
          *
          * For an event date T still to come, C = D(T)/D(t) − P(t, T; x(t))
          * has no expectation given the state at t, nor have C² less its own
          * and C times anything known at t: a combination of them, fitted by
          * least squares, takes noise off the target and leaves what it
          * estimates (Glasserman 2003, §4.1). That is nearly all the noise of a
-         * swap, and part of an option's. Under a CSA the exposure is the
+         * swap, and part of an option's. For the last date of the grid,
+         * whose discount factor is known under the engine's measure, C is
+         * x(T) − E[x(T) | x(t)] instead, and calls on x(T) less their
+         * Gaussian expectation come with it: nearly all the noise of an
+         * option paid on that date (#978). Under a CSA the exposure is the
          * difference of two values ten days apart, which that noise inflated.
          */
         bool bond_controls = true;
