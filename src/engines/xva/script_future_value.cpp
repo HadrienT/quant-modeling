@@ -7,6 +7,7 @@
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/models/hybrid/hull_white_equity_sim_model.hpp"
 #include "quantModeling/utils/philox.hpp"
+#include "quantModeling/utils/stats.hpp"
 
 #include <Eigen/Dense>
 
@@ -129,9 +130,10 @@ namespace quantModeling
             {
                 const std::size_t width = 1 + variables_;
                 const std::size_t kept = fits_.size() + events_.size() * columns();
-                const std::size_t controls = bond_controls_ ? 2 * std::min(events_.size(), kMaxControls / 3) : 0;
+                const std::size_t controls =
+                    bond_controls_ ? 2 * std::min(events_.size() + kCallPairs, kMaxControls / 3) : 0;
                 const std::size_t sampled = sensitivities_ ? std::min(paths, settings_.sensitivity_paths) : 0;
-                const std::size_t fitted = paths * (kept + 1 + 2 * (width + 1 + controls)) * sizeof(Real) +
+                const std::size_t fitted = paths * (kept + 1 + 2 * (width + 2 + controls)) * sizeof(Real) +
                                            regression_memory(paths, width, regression_);
                 if (!sensitivities_)
                     return fitted;
@@ -197,8 +199,13 @@ namespace quantModeling
                 struct Points
                 {
                     std::vector<Real> rows, targets, controls;
+                    std::vector<std::size_t> paths;
                 };
                 std::vector<Real> key;
+                // From this grid date on, only the last date still pays.
+                std::size_t only_last = n - 1;
+                while (only_last > 0 && (only_last == n - 1 || !pays_on(flows, n, only_last)))
+                    --only_last;
                 const std::vector<Real> slopes = bond_controls_ ? weight_slopes(pilot) : std::vector<Real>{};
                 for (std::size_t i = n; i-- > 0;)
                 {
@@ -214,7 +221,9 @@ namespace quantModeling
                     if (e == kNone || e + 1 < E)
                     {
                         const std::size_t width = 1 + f.numbers.size();
-                        const std::vector<Bond> bonds = controls_at(pilot, slopes, i, e == kNone ? 0 : e + 1, width);
+                        std::vector<Control> held =
+                            bond_controls_ ? controls_at(pilot, slopes, i >= only_last, i, e == kNone ? 0 : e + 1, width)
+                                           : std::vector<Control>{};
                         std::vector<std::pair<std::vector<Real>, Points>> by_regime;
                         for (std::size_t p = 0; p < N; ++p)
                         {
@@ -240,18 +249,23 @@ namespace quantModeling
                                 sample.rows.push_back(x);
                             const Real *deflator = pilot.deflator_row(p);
                             sample.targets.push_back(future[p] / deflator[i]);
-                            for (const Bond &b : bonds)
-                            {
-                                const Real bond = b.scale * std::exp(b.slope * x), c = deflator[b.date] / deflator[i] - bond;
-                                sample.controls.push_back(c);
-                                sample.controls.push_back(c * c - bond * bond * b.spread);
-                            }
+                            sample.paths.push_back(p);
                         }
                         if (sensitivities_)
                             fit_sensitivities(pilot, i, variables);
                         for (auto &[regime, sample] : by_regime)
                         {
-                            take_off_controls(sample.rows, width, sample.controls, bonds.size(), sample.targets);
+                            set_strikes(pilot, sample.paths, held);
+                            sample.controls.reserve(2 * held.size() * sample.paths.size());
+                            for (const std::size_t p : sample.paths)
+                                for (const Control &control : held)
+                                {
+                                    const auto [c, square] =
+                                        control.at(pilot.state_row(p)[i], pilot.state_row(p), pilot.deflator_row(p), i);
+                                    sample.controls.push_back(c);
+                                    sample.controls.push_back(square);
+                                }
+                            take_off_controls(sample.rows, width, sample.controls, held.size(), sample.targets);
                             f.values.emplace_back(regime, BucketedRegression::fit(sample.rows, width,
                                                                                   sample.targets,
                                                                                   regression_));
@@ -390,6 +404,8 @@ namespace quantModeling
             /// The standard deviation, relative to itself, below which a
             /// discount factor is taken as known.
             static constexpr Real kLeastMove = 1e-6;
+            /// Pairs of calls on the state at the last date of the grid.
+            static constexpr std::size_t kCallPairs = 4;
 
             /// What the regression sees of a path's past: the script's
             /// variables and, for a script with exercise() or call(), whether
@@ -581,13 +597,50 @@ namespace quantModeling
                 return mean;
             }
 
-            /// The bond paying one on grid date `date`, seen from an earlier
-            /// date in state x: scale exp(slope x). `spread`: e^v − 1, v the
-            /// variance of the logarithm of the discount factor to `date`.
-            struct Bond
+            /**
+             * What a later grid date T says of a path, less what is expected
+             * of it from an earlier date t in state x.
+             *
+             * Bond: the discount factor to T, expected to be P(t, T; x) =
+             * scale exp(slope x), of variance P² spread. State: x(T) itself,
+             * expected to be scale + slope x, of variance spread. Calls: two
+             * payments max(x(T) − strike, 0), whose expectations are Bachelier's.
+             */
+            struct Control
             {
+                enum class Of
+                {
+                    Bond,
+                    State,
+                    Calls
+                };
+                Of of;
                 std::size_t date;
                 Real scale, slope, spread;
+                std::array<Real, 2> strikes{};
+
+                /// The gap C and C² less its expectation, or the gaps of the
+                /// two calls, on a path at grid date i.
+                std::pair<Real, Real> at(Real x, const Real *state, const Real *deflator, std::size_t i) const
+                {
+                    if (of == Of::Calls)
+                    {
+                        const Real mean = scale + slope * x, sd = std::sqrt(spread);
+                        const auto gap = [&](Real strike)
+                        {
+                            const Real d = (mean - strike) / sd;
+                            return std::max(state[date] - strike, 0.0) - sd * (d * norm_cdf(d) + norm_pdf(d));
+                        };
+                        return {gap(strikes[0]), gap(strikes[1])};
+                    }
+                    if (of == Of::State)
+                    {
+                        const Real c = state[date] - (scale + slope * x);
+                        return {c, c * c - spread};
+                    }
+                    const Real bond = scale * std::exp(slope * x), c = deflator[date] / deflator[i] - bond;
+                    return {c, c * c - bond * bond * spread};
+                }
             };
 
             /// The discount weight of the pilot is exp(a + G x) at each date:
@@ -611,32 +664,91 @@ namespace quantModeling
                 return slopes;
             }
 
-            /**
-             * Bonds to the events from `first` on, seen from grid date i: all
-             * of them, or as many as kMaxControls columns hold, spread over
-             * them, the last included.
-             *
-             * Under the engine's measure the discount factor to the last date
-             * of the grid is known: a bond that pays there controls nothing,
-             * and what is computed of it is rounding, whose mean is not zero.
-             * A bond whose discount factor moves by less than kLeastMove is
-             * left out.
-             */
-            std::vector<Bond> controls_at(const PilotPaths &pilot, const std::vector<Real> &slopes, std::size_t i,
-                                          std::size_t first, std::size_t width) const
+            /// Whether a path is paid anything on grid date i.
+            static bool pays_on(const std::vector<Real> &flows, std::size_t dates, std::size_t i)
             {
-                std::vector<Bond> all;
+                for (std::size_t at = i; at < flows.size(); at += dates)
+                    if (flows[at] != 0.0)
+                        return true;
+                return false;
+            }
+
+            /**
+             * The strikes of the calls among `controls`: quantiles of the
+             * state at the last date over the paths of the regime that is
+             * fitted, the middles of equal shares. A regime may hold one side
+             * of the states only (a barrier crossed): a strike no path of it
+             * passes would leave of the call its expectation alone, a function
+             * of the state at t, which would be taken off the value.
+             */
+            static void set_strikes(const PilotPaths &pilot, const std::vector<std::size_t> &paths,
+                                    std::vector<Control> &controls)
+            {
+                std::vector<Real> last;
+                std::size_t k = 0;
+                for (Control &control : controls)
+                    if (control.of == Control::Of::Calls)
+                        for (Real &strike : control.strikes)
+                        {
+                            if (last.empty())
+                            {
+                                for (const std::size_t p : paths)
+                                    last.push_back(pilot.state_row(p)[control.date]);
+                                std::sort(last.begin(), last.end());
+                            }
+                            strike = last[(2 * k++ + 1) * last.size() / (4 * kCallPairs)];
+                        }
+            }
+
+            /**
+             * Controls on the events from `first` on, seen from grid date i:
+             * all of them, or as many as kMaxControls columns hold, spread
+             * over them, the last included.
+             *
+             * The bond to each event, but for the last date of the grid: the
+             * engine draws the pilot under that date's forward measure, where
+             * its discount factor is known. That bond controls nothing, and
+             * what is computed of it is rounding, whose mean is not zero. The
+             * state at that date takes its place (#978), with calls on it, whose
+             * strikes set_strikes() gives: its law given the state at t is
+             * Gaussian under the same measure, and a payoff read off that state alone
+             * is close to a fixed combination of calls (Carr & Madan 1998), so
+             * that an option paid then keeps little noise. They come `with_calls`,
+             * once nothing is paid before: next to earlier flows they took nothing
+             * off that was measured, for half as much time again. A bond whose
+             * discount factor moves by less than kLeastMove is left out.
+             */
+            std::vector<Control> controls_at(const PilotPaths &pilot, const std::vector<Real> &slopes,
+                                             bool with_calls, std::size_t i,
+                                             std::size_t first, std::size_t width) const
+            {
+                const std::size_t most = kMaxControls / (2 + width);
+                std::vector<Control> all, last;
                 for (std::size_t e = first; e < slopes.size(); ++e)
                 {
                     const std::size_t date = event_date_[e];
                     const Time t = pilot.times[i], T = pilot.times[date];
-                    const Real spread = std::expm1(slopes[e] * slopes[e] * model_.transition(t, T, T).variance);
+                    const HullWhiteCurveModel::Transition move = model_.transition(t, T, T);
+                    if (date + 1 == pilot.dates())
+                    {
+                        if (!(move.variance > 0.0))
+                            continue;
+                        if (with_calls && kCallPairs < most)
+                            last.assign(kCallPairs, {Control::Of::Calls, date, move.drift, move.decay, move.variance});
+                        last.push_back({Control::Of::State, date, move.drift, move.decay, move.variance});
+                        continue;
+                    }
+                    const Real spread = std::expm1(slopes[e] * slopes[e] * move.variance);
                     if (!(spread > kLeastMove * kLeastMove))
                         continue;
                     const Real at_zero = model_.zcb(t, T, 0.0);
-                    all.push_back({date, at_zero, std::log(model_.zcb(t, T, 1.0) / at_zero), spread});
+                    all.push_back({Control::Of::Bond, date, at_zero, std::log(model_.zcb(t, T, 1.0) / at_zero), spread});
                 }
-                return spread_over(all, kMaxControls / (2 + width));
+                // The last date's come first in the count: earlier events that
+                // pay nothing would otherwise leave no column for the calls.
+                all = spread_over(all, most - last.size());
+                all.insert(all.end(), last.begin(), last.end());
+                return all;
             }
 
             /// `n` of the elements at most, spread over them, the last included.
