@@ -23,11 +23,11 @@
  "balanced_wrong_way": -28906.965432463556,
  "balanced_wrong_way_dva": 2757.7539936205485,
  "balanced_wrong_way_error": 684.5284729866513,
- "bermudan": -36678.02495934102,
- "bermudan_dva": 903.0965647628815,
- "bermudan_error": 501.8228659388417,
+ "bermudan": -36738.57345783673,
+ "bermudan_dva": 911.3189500277904,
+ "bermudan_error": 501.2068140833431,
  "run": {
-  "commit": "3a761fa997",
-  "seconds": 4
+  "commit": "f451b7cba3",
+  "seconds": 3
  }
 }

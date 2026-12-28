@@ -83,7 +83,9 @@ def test_next_to_a_second_currency_the_script_is_left_out_and_said():
     body = ledger(_pf(_script_swap(), _forward()))
     assert [t["kind"] for t in body["trades"]] == ["fx_forward"]
     assert any(
-        "a Bermudan or a script" in w and "second currency" in w and "Left out" in w
+        "a Bermudan swaption or a script" in w
+        and "second currency" in w
+        and "Left out" in w
         for w in body["warnings"]
     )
 

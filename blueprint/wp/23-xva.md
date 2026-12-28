@@ -4022,6 +4022,11 @@ on six seeds. American options on a share do not: their regression carries only 
 premium over the European, and their margined EEPE is within 0.4 % of a backward
 integration.
 
+**The CVA's validation file agrees** (`docs/validation/cva.md` §6.6, its Bermudan cases
+run again): against its challenger, which shares no code with the library, the gap goes
+from 0.05 % to 0.04 % on the CVA of the Bermudan and from 0.10 % to 0.04 % on the
+cancellable swap's, and from 0.43 % to 0.39 % and 0.70 % to 0.12 % on their DVA. Without a CSA.
+
 **The sensitivities keep the regression** (§14.26): they differentiate its
 coefficients through the least squares, and the nodes have no such derivative yet.
 The binding of the sensitivities adds a Bermudan as
