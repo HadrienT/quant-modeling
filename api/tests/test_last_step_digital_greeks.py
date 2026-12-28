@@ -1,8 +1,7 @@
 """lastStepDigital's greeks where they fail (#372): under Heston and SLV
-whose variance breaks Feller they have infinite variance, under rough
-Bergomi they read zero. A user script there gets no greeks and a warning;
-a library digital takes them from the threshold smoothed at its measured
-eps, its price staying lastStepDigital's. The native module prices for real;
+whose variance breaks Feller they have infinite variance. A user script
+there gets no greeks and a warning; a library digital takes them from the
+threshold smoothed at its measured eps, its price staying lastStepDigital's. The native module prices for real;
 the database is the synthetic surface of test_script_model_choice."""
 
 import pytest
@@ -108,3 +107,33 @@ def test_a_user_script_on_last_step_digital_under_heston_gets_no_greeks(
     assert "last_step_digital_greeks_withheld" in {w.code for w in r.warnings}
     assert not r.risks and r.greeks.delta is None
     assert r.npv > 0
+
+
+def test_rough_bergomis_last_step_is_blacks():
+    """Since #949: a delta of the digital's size, where the threshold itself
+    read zero, and nothing withheld in the name of Heston's Feller condition."""
+    import quantmodeling as qm
+
+    r = qm.price_script(
+        "2027-03-04\n    pays 100 * lastStepDigital(100)\n",
+        100.0,
+        0.037,
+        0.011,
+        0.2,
+        "2026-12-04",
+        model="rough_bergomi",
+        rough_bergomi={"H": 0.1, "eta": 1.9, "rho": -0.75},
+        xi_times=[0.08, 0.25, 1.0],
+        xi_values=[0.031, 0.036, 0.042],
+        n_paths=16000,
+        seed=3,
+        sampler="sobol",
+        rng="philox",
+        greeks_method="aad",
+        device="cpu",
+    )
+    risks = {x["label"]: x for x in r["risks"]}
+    assert 4.0 < risks["spot"]["value"] < 5.5
+    assert risks["spot"]["std_error"] < 0.2
+    assert risks["eta"]["value"] > 2.0
+    assert "last_step_digital_greeks_withheld" not in {w["code"] for w in r["warnings"]}

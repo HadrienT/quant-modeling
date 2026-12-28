@@ -12,13 +12,12 @@
 # The payout's probability over the model's last step into the expiry,
 # given the path before it (lastStepDigital): the same price as the
 # threshold, a smaller error, and smooth greeks with no fuzzy smoothing
-# (Giles & Szpruch 2012, section 3.5). Under a model with no closed form over its
-# last step (rough Bergomi) it is the threshold itself.
+# (Giles & Szpruch 2012, section 3.5).
 #
-# Its greeks under Heston, SLV and rough Bergomi come from a second run on
-# the threshold smoothed over the strike +- eps s0 (greeks: last-step, #372):
-# there the last step's volatility comes near zero (Feller broken) or the
-# slot is the threshold, and lastStepDigital's own greeks fail.
+# Its greeks under Heston and SLV come from a second run on the threshold
+# smoothed over the strike +- eps s0 (greeks: last-step, #372): there the
+# last step's volatility comes near zero (Feller broken), and
+# lastStepDigital's own greeks fail.
 
 2027-01-04
     strike = 1.0

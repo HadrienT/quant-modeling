@@ -59,8 +59,8 @@ namespace quantModeling::scripting
         /// today, ISimulationModel::monitors_barriers).
         bool barrier_monitoring = false;
         /// The script reads a lastStep* expectation. Every model of the
-        /// Price page takes it -- Black-Scholes, local vol, Heston and SLV
-        /// by Black's formula over their last step, rough Bergomi and
+        /// Price page takes it -- Black-Scholes, local vol, Heston, SLV and
+        /// rough Bergomi by Black's formula over their last step,
         /// Hull-White as the payoff itself (issue #363) -- so it does not
         /// steer the model's choice.
         bool last_step = false;
