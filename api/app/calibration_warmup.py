@@ -19,7 +19,7 @@ import logging
 import os
 import threading
 from datetime import date, timedelta
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from . import db, market_snapshot, stochastic_vol
 from .logging_utils import LOGGER_NAME
@@ -30,6 +30,9 @@ INTERVAL_SECONDS = 30 * 60
 #: A ticker counts as tracked if it has a snapshot this recent.
 TRACKED_WITHIN_DAYS = 7
 
+#: The tickers without any stored close already reported (warm_once).
+_without_close: Set[str] = set()
+
 _log = logging.getLogger(LOGGER_NAME)
 _stop = threading.Event()
 _thread: Optional[threading.Thread] = None
@@ -37,7 +40,12 @@ _thread: Optional[threading.Thread] = None
 
 def warm_once(today: date) -> List[Tuple[str, float, str]]:
     """Calibrate (or find stored) every tracked ticker's latest surface at
-    each remembered rate. Returns (ticker, rate, outcome) per pair."""
+    each remembered rate. Returns (ticker, rate, outcome) per pair.
+
+    A ticker with no close under its own name has no spot to calibrate at
+    (^SPX and ^XSP: data-ingest stores the index as ^GSPC). The next pass
+    cannot do better, so it is reported once per process, not every
+    INTERVAL_SECONDS (issue #984)."""
     done: List[Tuple[str, float, str]] = []
     chain_iv = market_snapshot.option_data() == "chain_iv"
     for ticker in db.options_chain_tickers(today - timedelta(days=TRACKED_WITHIN_DAYS)):
@@ -49,6 +57,15 @@ def warm_once(today: date) -> List[Tuple[str, float, str]]:
             if _stop.is_set():
                 return done
             try:
+                if (
+                    market_snapshot.read_store(db.price_on_or_before, ticker, today)
+                    is None
+                ):
+                    if ticker not in _without_close:
+                        _without_close.add(ticker)
+                        done.append((ticker, rate or 0.0, "left out: no stored close"))
+                    break
+                _without_close.discard(ticker)
                 market = market_snapshot.local_vol_market(
                     ticker, rate, today, _library_horizon() if chain_iv else None
                 )

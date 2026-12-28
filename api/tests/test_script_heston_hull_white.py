@@ -593,3 +593,34 @@ def test_the_greeks_come_from_the_cpu_beside_a_gpu_price(store):
     cpu = pricing_service.price_script(_req(greeks_method="aad", device="cpu"))
     assert r.device == "gpu"
     assert [x.value for x in r.risks] == [x.value for x in cpu.risks]
+
+
+@pytest.mark.parametrize(
+    "product", ["digital-call", "up-and-out-call", "double-no-touch"]
+)
+def test_the_library_jumps_are_priced_with_smoothed_greeks(store, product):
+    """#975: the digital's own greeks read zero under this model, and the
+    knock-outs were refused by its simulation."""
+    from app.schemas import ScriptedProductRequest
+
+    def price(greeks):
+        return pricing_service.price_scripted_product(
+            ScriptedProductRequest(
+                product=product,
+                model="heston_hull_white",
+                ticker="TEST",
+                rate=ZERO,
+                valuation_date=SNAP,
+                n_paths=20_000,
+                seed=3,
+                greeks_method=greeks,
+                hull_white={"sigma": 0.01, "rho": 0.2, "rho_variance": -0.1},
+            )
+        )
+
+    r, plain = price("aad"), price("none")
+    assert r.npv > 0 and r.npv == plain.npv
+    assert "greeks from a second run on the threshold" in r.diagnostics
+    assert "greeks_hard_threshold" not in _codes(r)
+    v0 = next(x for x in r.risks if x.label.endswith("v0"))
+    assert v0.value != 0.0 and v0.std_error > 0

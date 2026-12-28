@@ -743,19 +743,23 @@ __all__ = [
 ]
 
 
+#: The models with no closed form over a step: a lastStepDigital there is the
+#: simulated spot's own jump, whose path-by-path derivative is zero, and
+#: `fuzzy`, which smooths comparisons, does not reach it.
+HARD_LAST_STEP_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
+
 #: The models under which lastStepDigital's adjoint greeks fail (#372).
 #: Heston and SLV: the probability over the last step divides by that step's
 #: volatility, sqrt(v), which a calibrated variance that breaks Feller brings
 #: near zero, so the greeks have infinite variance (SPY: a delta of 0.39 +-
-#: 0.23 then 0.18 +- 0.02, against 0.25 to 0.27 smoothed). Rough Bergomi: no
-#: closed form over a step, the slot is the threshold itself and the delta
-#: reads zero.
-LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi")
+#: 0.23 then 0.18 +- 0.02, against 0.25 to 0.27 smoothed). The models of
+#: HARD_LAST_STEP_MODELS: the delta reads zero (#975).
+LAST_STEP_FALLBACK_MODELS = ("heston", "slv", *HARD_LAST_STEP_MODELS)
 
 #: The models that cannot condition their step on a knock-out (#369):
 #: their step into a date is not lognormal given the path. A library
 #: product on knockOutAbove / Below is priced on the thresholds there.
-KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white")
+KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
 
 
 #: The library's greeks modes (Template.greeks).

@@ -641,6 +641,12 @@ def _local_vol_market(
 
     spot_row = read_store(db.price_on_or_before, ticker, snap)
     if spot_row is None or (snap - spot_row[0]).days > MAX_SPOT_GAP_DAYS:
+        if spot_row is None and ticker.startswith("^"):
+            raise MarketDataUnavailable(
+                f"no close is stored under '{ticker}': the option chains of this "
+                "index are stored, its level is not under that name, so it "
+                "cannot be priced here (#984)."
+            )
         have = f"latest is {spot_row[0].isoformat()}" if spot_row else "none stored"
         raise MarketDataUnavailable(
             f"no close for '{ticker}' within {MAX_SPOT_GAP_DAYS} days of the "

@@ -79,6 +79,7 @@ def test_the_warm_up_calibrates_the_new_snapshot_at_the_remembered_rates(
     stochastic_vol.calibrate(_market(rate=0.04))
     fits.clear()
     stochastic_vol._cache.clear()
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST", "NEW"))
     # A new snapshot lands: a different surface for the same ticker.
     monkeypatch.setattr(db, "options_chain_tickers", lambda since: ["TEST", "NEW"])
 
@@ -96,8 +97,34 @@ def test_the_warm_up_calibrates_the_new_snapshot_at_the_remembered_rates(
     assert fits == [("TEST", 0.04)]
 
 
+def _closes(*tickers):
+    return lambda ticker, day: (day, 100.0) if ticker in tickers else None
+
+
+def test_a_ticker_without_any_close_is_reported_once(fits, monkeypatch):
+    """#984: ^SPX has chains and no close under its name. A pass leaves it
+    out, says so the first time only, and still warms the others; a close
+    that is stored later is used."""
+    monkeypatch.setenv(market_snapshot.OPTION_DATA_ENV, "chain_iv")
+    monkeypatch.setattr(calibration_warmup, "_without_close", set())
+    monkeypatch.setattr(db, "options_chain_tickers", lambda since: ["^SPX", "TEST"])
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST"))
+    monkeypatch.setattr(
+        market_snapshot, "local_vol_market", lambda t, r, *a: _market(t, 0.05)
+    )
+    ready = ("TEST", 0.05, f"ready for {SNAP.isoformat()}")
+    assert calibration_warmup.warm_once(SNAP) == [
+        ("^SPX", 0.0, "left out: no stored close"),
+        ready,
+    ]
+    assert calibration_warmup.warm_once(SNAP) == [ready]
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST", "^SPX"))
+    assert [t for t, _, _ in calibration_warmup.warm_once(SNAP)] == ["^SPX", "TEST"]
+
+
 def test_the_warm_up_reports_a_ticker_it_cannot_calibrate(fits, monkeypatch):
     stochastic_vol.calibrate(_market(rate=0.03))
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST"))
     monkeypatch.setattr(db, "options_chain_tickers", lambda since: ["TEST"])
 
     def unavailable(ticker, rate, today, horizon=None):
@@ -122,6 +149,7 @@ def test_under_chain_iv_the_warm_up_calibrates_the_pages_market(fits, monkeypatc
 
     monkeypatch.setenv(market_snapshot.OPTION_DATA_ENV, "chain_iv")
     monkeypatch.setattr(db, "options_chain_tickers", lambda since: ["TEST"])
+    monkeypatch.setattr(db, "price_on_or_before", _closes("TEST"))
     asked = []
 
     def local_vol_market(ticker, rate, today, horizon=None):
