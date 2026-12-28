@@ -1640,7 +1640,7 @@ export interface components {
             /** Colva Error */
             colva_error: number;
             cva: components["schemas"]["Estimate"];
-            /** @description CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk is set */
+            /** @description CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk or jump_at_default is set */
             cva_independent: components["schemas"]["Estimate"];
             /**
              * Cva Rule Of Thumb
@@ -1938,6 +1938,12 @@ export interface components {
              */
             cost_of_capital: number;
             /**
+             * Future Ead
+             * @description Internal models method only: the exposure at default of a future date. expected_profile, the default: the Effective EPE of the profile expected today, the same in every scenario. path_by_path: the one the bank would compute then, from where each scenario is, by regression
+             * @enum {string}
+             */
+            future_ead?: "expected_profile" | "path_by_path";
+            /**
              * Lgd
              * @description Regulatory loss given default; unset takes the foundation approach's 45 % for a financial counterparty, 40 % otherwise
              */
@@ -1961,6 +1967,8 @@ export interface components {
              * @enum {string}
              */
             sector: "sovereign" | "local_government" | "financial" | "basic_materials_energy_industrials" | "consumer_transport_administrative" | "technology_telecommunications" | "health_care_utilities_professional" | "other";
+            /** @description Internal models method only: also compute the capital under a stressed calibration and hold the larger (CRE53.7). None, the default, does not */
+            stressed?: components["schemas"]["StressedCalibrationInput"] | null;
         };
         /**
          * CapitalOut
@@ -1996,8 +2004,17 @@ export interface components {
              * @description Monte-Carlo standard error of E[EAD(t)] at each date: path by path under SA-CCR, by batch means under the internal models method
              */
             expected_ead_error: number[];
+            /**
+             * Future Ead
+             * @description How the EAD of a future date was taken; None under SA-CCR, whose EAD is path by path
+             */
+            future_ead?: ("expected_profile" | "path_by_path") | null;
             /** Investment Grade */
             investment_grade: boolean;
+            /** @description With future_ead path_by_path: what the dispersion of the future capital adds to the KVA, with the error of the paired difference */
+            kva_dispersion?: components["schemas"]["Estimate"] | null;
+            /** @description With future_ead path_by_path: the KVA the expected profile gives */
+            kva_expected_profile?: components["schemas"]["Estimate"] | null;
             /** Lgd */
             lgd: number;
             /**
@@ -2034,6 +2051,8 @@ export interface components {
             pd_source: "historical" | "entered";
             /** Sector */
             sector: string;
+            /** @description Both calibrations, when a stressed one was asked for */
+            stressed?: components["schemas"]["StressedCapitalOut"] | null;
             /** Times */
             times: number[];
         };
@@ -4288,6 +4307,31 @@ export interface components {
             spec: components["schemas"]["EquitySpec"] | components["schemas"]["DerivativeSpec"] | components["schemas"]["RateFxSpec"] | components["schemas"]["ScriptSpec"];
         };
         /**
+         * JumpAtDefaultOut
+         * @description The scenario of the request's `jump_at_default`. `adjustments.cva`, the
+         *     trades' CVA and the exposure here are with the jump; `adjustments.dva` is on
+         *     the scenarios where the counterparty is alive; `adjustments.cva_independent`
+         *     and every other figure of the response are without it.
+         */
+        JumpAtDefaultOut: {
+            /**
+             * Explanation
+             * @description What the scenario assumes, in plain terms
+             */
+            explanation: string;
+            /** @description The exposure given that the counterparty defaults at each date: the trades after the jump, the collateral called before it */
+            exposure: components["schemas"]["PricingExposure"];
+            /** @description The same without the CSA (CSA only) */
+            exposure_uncollateralised: components["schemas"]["PricingExposure"] | null;
+            /**
+             * Jumps
+             * @description Relative move at default, by name
+             */
+            jumps: {
+                [key: string]: number;
+            };
+        };
+        /**
          * KernelEntry
          * @description One GPU kernel a script's pricing runs.
          */
@@ -5160,6 +5204,13 @@ export interface components {
              */
             device: "auto" | "cpu" | "gpu";
             /**
+             * Jump At Default
+             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
+             */
+            jump_at_default?: {
+                [key: string]: number;
+            };
+            /**
              * Lending Spread
              * @default 0
              */
@@ -5206,6 +5257,13 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
+            /**
+             * Equity Buckets
+             * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
+             */
+            equity_buckets?: {
+                [key: string]: number;
+            };
             /**
              * Lending Spread
              * @default 0
@@ -6710,15 +6768,83 @@ export interface components {
             ttm: number;
         };
         /**
+         * SaCvaCurrency
+         * @description A currency other than the dollar: its bucket of the interest-rate class
+         *     and that of the FX class (MAR50.54, 50.59).
+         */
+        SaCvaCurrency: {
+            /** Currency */
+            currency: string;
+            /**
+             * Fx Delta
+             * @description Sensitivity to a relative shift of the exchange rate, per unit
+             */
+            fx_delta: number;
+            /** Fx Delta Risk Weight */
+            fx_delta_risk_weight: number;
+            /**
+             * Fx Vega
+             * @description Sensitivity to a relative shift of its volatility, per unit
+             */
+            fx_vega: number;
+            /** Fx Vega Risk Weight */
+            fx_vega_risk_weight: number;
+            /**
+             * Interest Rate Delta
+             * @description Sensitivity to the risk-free yield of each tenor, per unit
+             */
+            interest_rate_delta: number[];
+            /** Interest Rate Vega */
+            interest_rate_vega: number;
+        };
+        /**
+         * SaCvaEquity
+         * @description A share and its bucket of the equity class (MAR50.70).
+         */
+        SaCvaEquity: {
+            /** Bucket */
+            bucket: number;
+            /**
+             * Bucket Source
+             * @description `given` by the request, `index` for a qualified index, `unassigned` for a share whose sector is not known: bucket 11
+             * @enum {string}
+             */
+            bucket_source: "given" | "index" | "unassigned";
+            /**
+             * Delta
+             * @description Sensitivity to a relative shift of the price, per unit
+             */
+            delta: number;
+            /** Delta Risk Weight */
+            delta_risk_weight: number;
+            /** Name */
+            name: string;
+            /**
+             * Vega
+             * @description Sensitivity to a relative shift of the volatility, per unit
+             */
+            vega: number;
+            /** Vega Risk Weight */
+            vega_risk_weight: number;
+        };
+        /**
          * SaCvaOut
          * @description The standardised approach for CVA risk (MAR50), from the sensitivities
-         *     of the unilateral CVA.
+         *     of the unilateral CVA. The reporting currency is the dollar.
          */
         SaCvaOut: {
             /** Capital */
             capital: number;
             /** Capital Credit Spread Delta */
             capital_credit_spread_delta: number;
+            /** Capital Equity Delta */
+            capital_equity_delta: number;
+            /** Capital Equity Vega */
+            capital_equity_vega: number;
+            /** Capital Fx Delta */
+            capital_fx_delta: number;
+            /** Capital Fx Vega */
+            capital_fx_vega: number;
             /** Capital Interest Rate Delta */
             capital_interest_rate_delta: number;
             /** Capital Interest Rate Vega */
@@ -6729,6 +6855,16 @@ export interface components {
             credit_spread_risk_weight: number;
             /** Credit Spread Tenors */
             credit_spread_tenors: number[];
+            /**
+             * Currencies
+             * @description The second currency of the netting set, if any
+             */
+            currencies: components["schemas"]["SaCvaCurrency"][];
+            /**
+             * Equities
+             * @description The shares of the netting set, if any
+             */
+            equities: components["schemas"]["SaCvaEquity"][];
             /**
              * Interest Rate Delta
              * @description Sensitivity to the risk-free yield of each tenor, per unit
@@ -8189,6 +8325,116 @@ export interface components {
             /** Vol Shift */
             vol_shift: number;
         };
+        /**
+         * StressWindow
+         * @description The three years the stressed volatility was estimated on.
+         */
+        StressWindow: {
+            /**
+             * Average Spread
+             * @description Over the window, a decimal
+             */
+            average_spread: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * History Start
+             * Format: date
+             */
+            history_start: string;
+            /**
+             * Long Run Spread
+             * @description Over the whole history, a decimal
+             */
+            long_run_spread: number;
+            /** Observations */
+            observations: number;
+            /**
+             * Recent Sigma
+             * @description Volatility of the same series over the latest three years: what the stressed one compares with, both being realised
+             */
+            recent_sigma: number;
+            /** Series */
+            series: string;
+            /**
+             * Spread Series
+             * @description What says that credit was stressed
+             */
+            spread_series: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /**
+         * StressedCalibrationInput
+         * @description The stressed calibration of the internal models method (CRE53.7): the
+         *     capital is then the larger of the one under the current volatility of the
+         *     interest rate and the one under this one.
+         */
+        StressedCalibrationInput: {
+            /**
+             * Sigma
+             * @description Hull-White volatility of the stress period, absolute and per square root of a year; unset takes the realised volatility of the most volatile three years on record during which credit spreads were above their average
+             */
+            sigma?: number | null;
+        };
+        /**
+         * StressedCapitalOut
+         * @description Capital under the current and the stressed calibration, side by side.
+         */
+        StressedCapitalOut: {
+            /** Current Sigma */
+            current_sigma: number;
+            /** Default Capital Today Current */
+            default_capital_today_current: number;
+            /** Default Capital Today Stressed */
+            default_capital_today_stressed: number;
+            /** Ead Today Current */
+            ead_today_current: number;
+            /** Ead Today Stressed */
+            ead_today_stressed: number;
+            /** @description KVA under the current calibration alone */
+            kva_current: components["schemas"]["Estimate"];
+            /** @description KVA under the stressed calibration alone */
+            kva_stressed: components["schemas"]["Estimate"];
+            /**
+             * Mean Reversion
+             * @description The same under both calibrations
+             */
+            mean_reversion: number;
+            /**
+             * Retained Today
+             * @enum {string}
+             */
+            retained_today: "current" | "stressed";
+            /**
+             * Sigma
+             * @description Stressed Hull-White volatility
+             */
+            sigma: number;
+            /**
+             * Sigma Reason
+             * @description Where it comes from, in plain terms
+             */
+            sigma_reason: string;
+            /**
+             * Sigma Source
+             * @enum {string}
+             */
+            sigma_source: "historical" | "entered";
+            /**
+             * Stressed Dates
+             * @description Whether each date's capital is the stressed calibration's
+             */
+            stressed_dates: boolean[];
+            /** @description None when the request gave the volatility */
+            window: components["schemas"]["StressWindow"] | null;
+        };
         /** StructuralInputsResponse */
         StructuralInputsResponse: {
             /**
@@ -9148,6 +9394,13 @@ export interface components {
             device: "auto" | "cpu" | "gpu";
             historical?: components["schemas"]["HistoricalInput"];
             /**
+             * Jump At Default
+             * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
+             */
+            jump_at_default?: {
+                [key: string]: number;
+            };
+            /**
              * Lending Spread
              * @default 0
              */
@@ -9240,6 +9493,8 @@ export interface components {
              */
             gpus: number;
             initial_margin: components["schemas"]["InitialMarginOut"] | null;
+            /** @description None unless the request asks for the scenario */
+            jump_at_default?: components["schemas"]["JumpAtDefaultOut"] | null;
             /** Lesson */
             lesson: string;
             market: components["schemas"]["XvaMarket"];
@@ -9249,7 +9504,7 @@ export interface components {
             paths: number;
             /**
              * Pilot Paths
-             * @description Independent paths the regression of a Bermudan was fitted on; 0 when every trade has a closed form
+             * @description Independent paths the regressions (of a Bermudan, a script, an American option) were fitted on; 0 when every trade has a closed form
              */
             pilot_paths: number;
             /**
@@ -9311,6 +9566,13 @@ export interface components {
             counterparty_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
             /** @description None for an uncollateralised netting set */
             csa?: components["schemas"]["CsaInput"] | null;
+            /**
+             * Equity Buckets
+             * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
+             */
+            equity_buckets?: {
+                [key: string]: number;
+            };
             /**
              * Lending Spread
              * @default 0
@@ -9409,10 +9671,7 @@ export interface components {
             portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
             /** Portfolio Label */
             portfolio_label: string;
-            /** @description None with a second currency or a share: see `sa_cva_unavailable` */
-            sa_cva: components["schemas"]["SaCvaOut"] | null;
-            /** Sa Cva Unavailable */
-            sa_cva_unavailable?: string | null;
+            sa_cva: components["schemas"]["SaCvaOut"];
             /**
              * Second Factor
              * @description With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations
@@ -9449,6 +9708,11 @@ export interface components {
             /** Description */
             description: string;
             /**
+             * Exercise Times
+             * @description Years to each exercise date of an American option that has its own dates; none when it is exercisable on any day, taken on the dates of the simulation
+             */
+            exercise_times?: number[] | null;
+            /**
              * Fixed Rate
              * @description The fixed rate of a swap; the delivery rate of an FX forward, in domestic units per foreign unit; the domestic coupon of a cross-currency swap
              */
@@ -9469,7 +9733,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "cashflow";
+            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "american_option" | "cashflow";
             /**
              * Marginal Cva
              * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
@@ -9522,7 +9786,7 @@ export interface components {
             value_today: number;
             /**
              * Value Today Error
-             * @description Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice
+             * @description Monte-Carlo standard error of the value today of a scripted trade or of an American option, which are simulated; none for a value in closed form or on a lattice
              */
             value_today_error: number | null;
         };

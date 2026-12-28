@@ -800,6 +800,8 @@ namespace quantModeling
             throw InvalidInput("two-currency engine: no trade");
         if (settings.paths == 0)
             throw InvalidInput("two-currency engine: the number of paths must be > 0");
+        if (settings.jump_at_default)
+            throw InvalidInput("xVA risks: the sensitivities do not cover a jump at default");
         if (settings.historical)
             throw InvalidInput("xVA risks: adjustments are prices and need the pricing measure");
         if (!(inputs.lgd_counterparty >= 0.0 && inputs.lgd_counterparty <= 1.0) ||
@@ -814,6 +816,13 @@ namespace quantModeling
             inputs.csa->validate();
             settings.grid.margin_period_of_risk = inputs.csa->margin_period_of_risk;
         }
+
+        for (std::size_t k = 0; k < trades_.size(); ++k)
+            if (trades_[k].value->needs_pilot())
+                throw InvalidInput("two-currency xVA risks: trade " + std::to_string(k) + " is " +
+                                   trades_[k].value->name() +
+                                   ", valued by regression: it has no formula on a path to "
+                                   "differentiate, and its sensitivities are not computed");
 
         Fixed &f = run.fixed;
         f.times = grid(settings.grid);

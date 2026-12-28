@@ -7,8 +7,17 @@
 
 namespace quantModeling
 {
+    std::string reduction_obstacle(const XvaInputs &in)
+    {
+        if (in.capital && in.capital->future_exposure == FutureExposure::PathByPath)
+            return "the exposure at default of each path is fitted on the values of every path";
+        return {};
+    }
+
     NettingSetRequest netting_set_request(const XvaInputs &in, bool option_underlying)
     {
+        if (const std::string why = reduction_obstacle(in); !why.empty())
+            throw InvalidInput("xVA report on a reduction: " + why);
         if (in.initial_margin && !in.csa)
             throw InvalidInput("xVA report: initial margin needs a collateral agreement");
         if (!(in.lgd_counterparty >= 0.0 && in.lgd_counterparty <= 1.0) ||
@@ -137,6 +146,9 @@ namespace quantModeling
                                         const ExposureSimulationSettings &settings, const XvaInputs &in)
     {
         ReducedXvaReport out;
+        out.reason = reduction_obstacle(in);
+        if (!out.reason.empty())
+            return out;
         NettingSetRequest request = netting_set_request(in, settings.option_underlying);
         request.device_only = true;
         // The request says which margin comes from SIMM; `settings`, which

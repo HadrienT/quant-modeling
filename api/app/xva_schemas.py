@@ -5,7 +5,7 @@ the cash-flow sign convention: a cost to the bank is negative."""
 from __future__ import annotations
 
 from datetime import date
-from typing import List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -106,6 +106,25 @@ class ScriptTradeInput(BaseModel):
     label: str = Field(default="Scripted trade", min_length=1, max_length=80)
 
 
+class StressedCalibrationInput(BaseModel):
+    """The stressed calibration of the internal models method (CRE53.7): the
+    capital is then the larger of the one under the current volatility of the
+    interest rate and the one under this one."""
+
+    sigma: Optional[float] = Field(
+        default=None,
+        gt=0,
+        le=0.05,
+        description="Hull-White volatility of the stress period, absolute and "
+        "per square root of a year; unset takes the realised volatility of the "
+        "most volatile three years on record during which credit spreads were "
+        "above their average",
+    )
+
+
+FutureEad = Literal["expected_profile", "path_by_path"]
+
+
 class CapitalInput(BaseModel):
     """What the regulatory capital of the netting set depends on, besides its
     exposure, and what that capital costs."""
@@ -125,6 +144,21 @@ class CapitalInput(BaseModel):
         "standardised approach, from a supervisory description of each trade. "
         "internal_model: 1.4 × the Effective EPE of the simulation, which needs "
         "no description. auto: sa_ccr unless a trade is a script, which has none",
+    )
+    stressed: Optional[StressedCalibrationInput] = Field(
+        default=None,
+        description="Internal models method only: also compute the capital under "
+        "a stressed calibration and hold the larger (CRE53.7). None, the "
+        "default, does not",
+    )
+    future_ead: FutureEad = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: "expected_profile",
+        description="Internal models method only: the exposure at default of a "
+        "future date. expected_profile, the default: the Effective EPE of the "
+        "profile expected today, the same in every scenario. path_by_path: the "
+        "one the bank would compute then, from where each scenario is, by "
+        "regression",
     )
     pd: Optional[float] = Field(
         default=None,
@@ -173,6 +207,15 @@ class XvaRequest(BaseModel):
         "0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard "
         "rises by about 65 % when the value rises by 5 % of the reference notional",
     )
+    jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=dict,
+        description="Wrong-way risk by a jump, for a netting set with euros or "
+        "shares: what the counterparty's default does to the euro ('EUR') or to a "
+        "share (its ticker), as a relative move, right after the last margin call. "
+        "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
+        "left out does not move. Not together with wrong_way_risk",
+    )
     historical: HistoricalInput = Field(default_factory=HistoricalInput)
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -206,6 +249,7 @@ class XvaTrade(BaseModel):
         "fx_forward",
         "cross_currency_swap",
         "equity_option",
+        "american_option",
         "cashflow",
     ]
     currency: str = Field(
@@ -215,6 +259,12 @@ class XvaTrade(BaseModel):
     quantity: float = Field(description="-1 for a sold option")
     underlying: Optional[str] = Field(
         default=None, description="The share an equity option is on"
+    )
+    exercise_times: Optional[List[float]] = Field(
+        default=None,
+        description="Years to each exercise date of an American option that has "
+        "its own dates; none when it is exercisable on any day, taken on the "
+        "dates of the simulation",
     )
     #: The terms of a swap or a swaption; a script has only its text.
     payer: Optional[bool]
@@ -237,8 +287,8 @@ class XvaTrade(BaseModel):
     value_today: float
     value_today_error: Optional[float] = Field(
         description="Monte-Carlo standard error of the value today of a scripted "
-        "trade, which is simulated; none for a value in closed form or on a "
-        "lattice"
+        "trade or of an American option, which are simulated; none for a value in "
+        "closed form or on a lattice"
     )
     standalone_cva: float
     incremental_cva: float
@@ -303,7 +353,7 @@ class Adjustments(BaseModel):
     dva: Estimate
     cva_independent: Estimate = Field(
         description="CVA with the counterparty's default independent of the "
-        "exposure; equal to cva unless wrong_way_risk is set"
+        "exposure; equal to cva unless wrong_way_risk or jump_at_default is set"
     )
     dva_independent: Estimate
     cva_unilateral: float
@@ -379,6 +429,48 @@ class InitialMarginOut(BaseModel):
     )
 
 
+class StressWindow(BaseModel):
+    """The three years the stressed volatility was estimated on."""
+
+    series: str
+    start: date
+    end: date
+    observations: int
+    spread_series: str = Field(description="What says that credit was stressed")
+    average_spread: float = Field(description="Over the window, a decimal")
+    long_run_spread: float = Field(description="Over the whole history, a decimal")
+    history_start: date
+    recent_sigma: float = Field(
+        description="Volatility of the same series over the latest three years: "
+        "what the stressed one compares with, both being realised"
+    )
+
+
+class StressedCapitalOut(BaseModel):
+    """Capital under the current and the stressed calibration, side by side."""
+
+    sigma: float = Field(description="Stressed Hull-White volatility")
+    sigma_source: Literal["historical", "entered"]
+    sigma_reason: str = Field(description="Where it comes from, in plain terms")
+    current_sigma: float
+    mean_reversion: float = Field(description="The same under both calibrations")
+    window: Optional[StressWindow] = Field(
+        description="None when the request gave the volatility"
+    )
+    retained_today: Literal["current", "stressed"]
+    stressed_dates: List[bool] = Field(
+        description="Whether each date's capital is the stressed calibration's"
+    )
+    ead_today_current: float
+    ead_today_stressed: float
+    default_capital_today_current: float
+    default_capital_today_stressed: float
+    kva_current: Estimate = Field(description="KVA under the current calibration alone")
+    kva_stressed: Estimate = Field(
+        description="KVA under the stressed calibration alone"
+    )
+
+
 class CapitalOut(BaseModel):
     """Regulatory capital of the netting set: today's, and projected."""
 
@@ -409,6 +501,24 @@ class CapitalOut(BaseModel):
     investment_grade: bool
     margined: bool = Field(description="The netting set is under a margin agreement")
     cost_of_capital: float
+    future_ead: Optional[FutureEad] = Field(
+        default=None,
+        description="How the EAD of a future date was taken; None under SA-CCR, "
+        "whose EAD is path by path",
+    )
+    kva_expected_profile: Optional[Estimate] = Field(
+        default=None,
+        description="With future_ead path_by_path: the KVA the expected profile gives",
+    )
+    kva_dispersion: Optional[Estimate] = Field(
+        default=None,
+        description="With future_ead path_by_path: what the dispersion of the "
+        "future capital adds to the KVA, with the error of the paired difference",
+    )
+    stressed: Optional[StressedCapitalOut] = Field(
+        default=None,
+        description="Both calibrations, when a stressed one was asked for",
+    )
 
 
 class CreditInput(BaseModel):
@@ -560,6 +670,23 @@ class XvaMarket(BaseModel):
     default_rate: Optional[HistoricalDefaultRate] = None
 
 
+class JumpAtDefaultOut(BaseModel):
+    """The scenario of the request's `jump_at_default`. `adjustments.cva`, the
+    trades' CVA and the exposure here are with the jump; `adjustments.dva` is on
+    the scenarios where the counterparty is alive; `adjustments.cva_independent`
+    and every other figure of the response are without it."""
+
+    jumps: Dict[str, float] = Field(description="Relative move at default, by name")
+    explanation: str = Field(description="What the scenario assumes, in plain terms")
+    exposure: PricingExposure = Field(
+        description="The exposure given that the counterparty defaults at each "
+        "date: the trades after the jump, the collateral called before it"
+    )
+    exposure_uncollateralised: Optional[PricingExposure] = Field(
+        description="The same without the CSA (CSA only)"
+    )
+
+
 class XvaResponse(BaseModel):
     portfolio: PortfolioId
     portfolio_label: str
@@ -582,14 +709,17 @@ class XvaResponse(BaseModel):
     risk_unavailable: Optional[str] = None
     adjustments: Adjustments
     adjustments_uncollateralised: Optional[Adjustments]
+    jump_at_default: Optional[JumpAtDefaultOut] = Field(
+        default=None, description="None unless the request asks for the scenario"
+    )
     initial_margin: Optional[InitialMarginOut]
     capital: CapitalOut
     capital_uncollateralised: Optional[CapitalOut]
     market: XvaMarket
     paths: int
     pilot_paths: int = Field(
-        description="Independent paths the regression of a Bermudan was fitted "
-        "on; 0 when every trade has a closed form"
+        description="Independent paths the regressions (of a Bermudan, a script, "
+        "an American option) were fitted on; 0 when every trade has a closed form"
     )
     seed: int
     device: Literal["cpu", "gpu"] = Field(
@@ -637,6 +767,19 @@ class XvaPortfoliosResponse(BaseModel):
 # ── Sensitivities (lot X8) ───────────────────────────────────────────────────
 
 
+#: By ticker, the bucket of Table 11 of MAR50.70.
+EquityBuckets = Dict[str, Annotated[int, Field(ge=1, le=13)]]
+
+EQUITY_BUCKETS_DESCRIPTION = (
+    "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large "
+    "caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 "
+    "small caps; 11 other sector; 12 and 13 qualified indices. A share left out is "
+    "in bucket 11, the S&P 500 in bucket 12"
+)
+
+EquityBucketSource = Literal["given", "index", "unassigned"]
+
+
 class XvaSensitivitiesRequest(BaseModel):
     """The netting set whose CVA, DVA and FVA are differentiated to every
     market quote. Swaps and European swaptions, with or without variation
@@ -653,6 +796,9 @@ class XvaSensitivitiesRequest(BaseModel):
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     sector: Sector = Field(
         default="other", description="The counterparty's sector, for SA-CVA"
+    )
+    equity_buckets: EquityBuckets = Field(
+        default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -694,9 +840,47 @@ class SensitivityAdjustments(BaseModel):
     cva_unilateral: Estimate
 
 
+class SaCvaCurrency(BaseModel):
+    """A currency other than the dollar: its bucket of the interest-rate class
+    and that of the FX class (MAR50.54, 50.59)."""
+
+    currency: str
+    interest_rate_delta: List[float] = Field(
+        description="Sensitivity to the risk-free yield of each tenor, per unit"
+    )
+    interest_rate_vega: float
+    fx_delta: float = Field(
+        description="Sensitivity to a relative shift of the exchange rate, per unit"
+    )
+    fx_vega: float = Field(
+        description="Sensitivity to a relative shift of its volatility, per unit"
+    )
+    fx_delta_risk_weight: float
+    fx_vega_risk_weight: float
+
+
+class SaCvaEquity(BaseModel):
+    """A share and its bucket of the equity class (MAR50.70)."""
+
+    name: str
+    bucket: int
+    bucket_source: EquityBucketSource = Field(
+        description="`given` by the request, `index` for a qualified index, "
+        "`unassigned` for a share whose sector is not known: bucket 11"
+    )
+    delta: float = Field(
+        description="Sensitivity to a relative shift of the price, per unit"
+    )
+    vega: float = Field(
+        description="Sensitivity to a relative shift of the volatility, per unit"
+    )
+    delta_risk_weight: float
+    vega_risk_weight: float
+
+
 class SaCvaOut(BaseModel):
     """The standardised approach for CVA risk (MAR50), from the sensitivities
-    of the unilateral CVA."""
+    of the unilateral CVA. The reporting currency is the dollar."""
 
     interest_rate_tenors: List[float]
     interest_rate_delta: List[float] = Field(
@@ -712,6 +896,16 @@ class SaCvaOut(BaseModel):
     capital_interest_rate_delta: float
     capital_interest_rate_vega: float
     capital_credit_spread_delta: float
+    currencies: List[SaCvaCurrency] = Field(
+        description="The second currency of the netting set, if any"
+    )
+    equities: List[SaCvaEquity] = Field(
+        description="The shares of the netting set, if any"
+    )
+    capital_fx_delta: float
+    capital_fx_vega: float
+    capital_equity_delta: float
+    capital_equity_vega: float
     capital: float
     sector: str
     investment_grade: bool
@@ -746,10 +940,7 @@ class XvaSensitivitiesResponse(BaseModel):
     )
     #: To what the model is written in.
     model_risks: List[AdjustmentRisks]
-    sa_cva: Optional[SaCvaOut] = Field(
-        description="None with a second currency or a share: see `sa_cva_unavailable`"
-    )
-    sa_cva_unavailable: Optional[str] = None
+    sa_cva: SaCvaOut
     hull_white: HullWhiteInput
     market_as_of: date
     paths: int

@@ -158,13 +158,7 @@ export function SensitivitiesPanel({
 				risks={data.second_factor ?? []}
 				adjustment={adjustment}
 			/>
-			{data.sa_cva ? (
-				<SaCvaTable sa={data.sa_cva} />
-			) : (
-				<p className="rounded-sm border border-hairline bg-surface p-3 text-sm leading-relaxed text-ink-secondary">
-					{data.sa_cva_unavailable}
-				</p>
-			)}
+			<SaCvaTable sa={data.sa_cva} />
 			<Methodology
 				id={id}
 				title="How the sensitivities are computed"

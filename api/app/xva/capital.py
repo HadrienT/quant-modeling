@@ -12,11 +12,15 @@ if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modul
 from ..xva_schemas import (
     CapitalOut,
     CreditInput,
+    Estimate,
     HistoricalDefaultRate,
+    StressedCapitalOut,
+    StressWindow,
     XvaRequest,
 )
 from .base import XvaInputError, XvaUnavailable
 from .demos import _Spec
+from .market import _Rates, _stress_window
 from .trades import _has_asset, _two_currencies
 
 
@@ -164,11 +168,94 @@ def _capital_method(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
     )
 
 
+def _stressed_calibration(
+    req: XvaRequest, specs: List[_Spec], method: str, rates: _Rates
+) -> Optional[Tuple[float, Optional[StressWindow]]]:
+    """The stressed volatility of the exposure model and the window it was
+    estimated on, or None when the request asks for no stressed calibration;
+    refuses the options that belong to the other method."""
+    c = req.capital
+    if method != "internal_model" and (
+        c.stressed is not None or c.future_ead != "expected_profile"
+    ):
+        raise XvaInputError(
+            "The stressed calibration (CRE53.7) and the exposure at default path by "
+            "path are options of the internal models method; this netting set's "
+            "capital is by the standardised approach. Ask for the method "
+            "`internal_model`."
+        )
+    if c.stressed is None:
+        return None
+    if _has_asset(specs) or _two_currencies(specs):
+        raise XvaInputError(
+            "The stressed calibration covers the interest rate of one currency: "
+            "with a share or a second currency, the stressed volatility of its "
+            "price and the stressed correlations would be needed as well."
+        )
+    if c.stressed.sigma is not None:
+        return c.stressed.sigma, None
+    return _stress_window()
+
+
+def _stressed_out(
+    r: dict, rates: _Rates, sigma: float, window: Optional[StressWindow]
+) -> StressedCapitalOut:
+    both, k = r["capital_comparison"], r["capital"]
+    if window is None:
+        reason = "The stressed volatility given in the request."
+    else:
+        reason = (
+            f"Realised volatility of {window.series} from {window.start.isoformat()} to "
+            f"{window.end.isoformat()}, the most volatile three years on record since "
+            f"{window.history_start.isoformat()} during which the credit spread "
+            f"{window.spread_series} was above its average "
+            f"({100.0 * window.average_spread:.2f} % against "
+            f"{100.0 * window.long_run_spread:.2f} %)."
+        )
+    return StressedCapitalOut(
+        sigma=sigma,
+        sigma_source="entered" if window is None else "historical",
+        sigma_reason=reason,
+        current_sigma=rates.sigma,
+        mean_reversion=rates.mean_reversion,
+        window=window,
+        retained_today="stressed" if k["stressed_today"] else "current",
+        stressed_dates=k["stressed"],
+        ead_today_current=both["current"]["ead_today"],
+        ead_today_stressed=both["stressed"]["ead_today"],
+        default_capital_today_current=both["current"]["default_capital_today"],
+        default_capital_today_stressed=both["stressed"]["default_capital_today"],
+        kva_current=both["kva_current"],
+        kva_stressed=both["kva_stressed"],
+    )
+
+
+def _stressed_warnings(stressed: StressedCapitalOut) -> List[str]:
+    """What the comparison rests on."""
+    said = []
+    if stressed.window is not None:
+        said.append(
+            "The stressed volatility is realised, estimated on past rates, while the "
+            "current one is implied from traded swaptions. CRE53.51 asks for both to "
+            "be used consistently: the stored swaption prices do not reach back to a "
+            "stress period. Over the latest three years the realised volatility of "
+            f"the same series is {1e4 * stressed.window.recent_sigma:.0f} bp."
+        )
+    if stressed.sigma <= stressed.current_sigma:
+        said.append(
+            f"The stressed volatility, {1e4 * stressed.sigma:.0f} bp, is not above the "
+            f"current one, {1e4 * stressed.current_sigma:.0f} bp: the stressed "
+            "calibration does not raise the capital."
+        )
+    return said
+
+
 def _capital_inputs(
     req: XvaRequest,
     counterparty: CreditInput,
     default_rate: Optional[HistoricalDefaultRate],
     method: str,
+    stressed_hull_white: Optional[Tuple[float, float]] = None,
 ) -> dict:
     """What the capital projection takes: the counterparty's regulatory
     parameters and the cost of capital."""
@@ -184,6 +271,8 @@ def _capital_inputs(
         "sector": c.sector,
         "investment_grade": counterparty.rating in _INVESTMENT_GRADE,
         "cost_of_capital": c.cost_of_capital,
+        "future_ead": c.future_ead,
+        "stressed_hull_white": stressed_hull_white,
     }
 
 
@@ -210,8 +299,15 @@ def _capital(
     default_rate: Optional[HistoricalDefaultRate],
     margined: bool,
     method_reason: str,
+    stressed: Optional[StressedCapitalOut] = None,
 ) -> CapitalOut:
     k = r["capital"]
+    by_path = inputs["future_ead"] == "path_by_path"
+    comparison = r["capital_comparison"] or {}
+
+    def when_by_path(name: str) -> Optional[Estimate]:
+        return Estimate(**comparison[name]) if by_path else None
+
     return CapitalOut(
         method=inputs["method"],
         method_reason=method_reason,
@@ -230,4 +326,10 @@ def _capital(
         investment_grade=inputs["investment_grade"],
         margined=margined,
         cost_of_capital=inputs["cost_of_capital"],
+        future_ead=(
+            inputs["future_ead"] if inputs["method"] == "internal_model" else None
+        ),
+        kva_expected_profile=when_by_path("kva_expected_profile"),
+        kva_dispersion=when_by_path("kva_dispersion"),
+        stressed=stressed,
     )

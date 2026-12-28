@@ -246,6 +246,132 @@ namespace quantModeling
             }
         }
 
+        /// The path along W_perp (#747): given the variance's draws the
+        /// variance path is fixed, and the log-spot a function of y alone.
+        /// Euler, the scheme of every risk run; QE is refused.
+        bool prepare_log_spot_line() override
+        {
+            using std::sqrt;
+            line_steps_.clear();
+            const bool qe = std::is_same_v<T, Real> && scheme_ == mc::VarianceScheme::QE;
+            if (qe || !(std::fabs(to_double(rho_)) < 1.0) || sim_timeline_.empty())
+                return false;
+            Time t_prev = 0.0;
+            for (std::size_t i = 0; i < sim_timeline_.size(); ++i)
+            {
+                const Time t = sim_timeline_[i], dt = t - t_prev;
+                t_prev = t;
+                // leverage_staircase's column at the step's end
+                const Time tc = std::clamp(t, T_grid_.front(), T_grid_.back());
+                const int j = mc::lower_index(T_grid_.data(), static_cast<int>(T_grid_.size()), tc);
+                const T drift = ((carry_ ? carry_->step_rate(i, r_) : r_) - q_) * dt;
+                line_steps_.push_back({dt, std::sqrt(dt), std::sqrt(dt / sim_timeline_.back()), drift, to_double(drift),
+                                       static_cast<std::size_t>(j > 0 ? j - 1 : 0)});
+            }
+            rho_perp_ = sqrt(1.0 - rho_ * rho_);
+            // The nodes' values, a time column contiguous: the root searches
+            // walk the path several times.
+            const std::size_t nK = K_grid_.size(), nT = T_grid_.size();
+            leverage_values_.resize(nK * nT);
+            for (std::size_t i = 0; i < nK; ++i)
+                for (std::size_t j = 0; j < nT; ++j)
+                    leverage_values_[j * nK + i] = to_double(leverage_[i * nT + j]);
+            return true;
+        }
+
+        /// A step's gaussians are W_perp's, then W_v's.
+        void set_log_spot_line(std::span<const double> gaussians, LogSpotLine<T> &line) const override
+        {
+            using std::exp;
+            using std::max;
+            using std::sqrt;
+            const std::size_t n = line_steps_.size();
+            line.steps.resize(n), line.values.resize(n), line.base.resize(n);
+            line.y = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                line.y += line_steps_[i].direction * gaussians[2 * i];
+            T v = v0_;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const LineStep &s = line_steps_[i];
+                const double z_v = gaussians[2 * i + 1];
+                line.base[i] = gaussians[2 * i] - line.y * s.direction;
+                const T v_plus = max(v, mc::variance_floor());
+                const T sqrt_v_plus = sqrt(v_plus);
+                typename LogSpotLine<T>::template Step<T> &c = line.steps[i];
+                c.half_var = v_plus * (0.5 * s.dt);
+                c.shock = rho_ * sqrt_v_plus * (s.sqdt * z_v);
+                c.perp = rho_perp_ * sqrt_v_plus * s.sqdt;
+                // slv_corrected_leverage's e per unit of S dL/dS
+                const T vq = max(v, 0.0);
+                const T m = theta_ + (vq - theta_) * exp(-kappa_ * s.dt);
+                const T vbar = max(0.5 * (vq + m), 1e-14);
+                const T w = (0.5 * vq * s.dt + kappa_ * (theta_ - vq) * (s.dt * s.dt / 6.0)) * (1.0 / vbar);
+                c.covariance = 2.0 * rho_ * xi_ * w;
+                line.values[i] = {to_double(c.half_var), to_double(c.shock), to_double(c.perp), to_double(c.covariance)};
+                v = v + kappa_ * (theta_ - v_plus) * s.dt + xi_ * sqrt_v_plus * (s.sqdt * z_v);
+            }
+        }
+
+        void spots_on_line(const LogSpotLine<T> &line, const T &y, std::span<T> spot) const override
+        {
+            using std::exp;
+            using std::max;
+            using std::sqrt;
+            const mc::GridView<T> g = leverage_grid();
+            T S = s0_;
+            int hint = -1;
+            std::size_t done = 0;
+            for (std::size_t i = 0; i < line_steps_.size() && done < spot.size(); ++i)
+            {
+                const LineStep &s = line_steps_[i];
+                const auto &c = line.steps[i];
+                int i0, i1;
+                const T w = g.strike_weight(S, i0, i1, &hint);
+                const T &l0 = g.at(i0, static_cast<int>(s.column)), &l1 = g.at(i1, static_cast<int>(s.column));
+                const T raw = (1.0 - w) * l0 + w * l1;
+                T L = max(raw, 1e-4);
+                if (leverage_moves(to_double(raw), to_double(S)))
+                    L = L * sqrt(max(1.0 + (l1 - l0) * (1.0 / (K_grid_[i1] - K_grid_[i0])) * S * c.covariance, 1e-4));
+                S = S * exp(s.drift - L * L * c.half_var + L * (c.shock + c.perp * (line.base[i] + y * s.direction)));
+                if (event_index_of_step_[i] >= 0)
+                    spot[done++] = S;
+            }
+        }
+
+        void log_spot_on_line(const LogSpotLine<T> &line, double y, std::span<double> log_spot,
+                              std::span<double> slope) const override
+        {
+            const int nK = static_cast<int>(K_grid_.size());
+            const mc::GridView<double> g{K_grid_.data(), nK, nullptr, 0, nullptr};
+            double S = to_double(s0_), dx = 0.0; // dx = d ln S / dy
+            int hint = -1;
+            std::size_t done = 0;
+            for (std::size_t i = 0; i < line_steps_.size() && done < log_spot.size(); ++i)
+            {
+                const LineStep &s = line_steps_[i];
+                const auto &c = line.values[i];
+                int i0, i1;
+                const double w = g.strike_weight(S, i0, i1, &hint);
+                const double *column = leverage_values_.data() + s.column * static_cast<std::size_t>(nK);
+                const double l0 = column[i0], l1 = column[i1];
+                const double raw = (1.0 - w) * l0 + w * l1;
+                double L = std::max(raw, 1e-4), dL = 0.0; // dL: in ln S
+                if (leverage_moves(raw, S))
+                {
+                    const double rise = (l1 - l0) * (1.0 / (K_grid_[i1] - K_grid_[i0])) * S;
+                    const double one = 1.0 + rise * c.covariance, root = std::sqrt(std::max(one, 1e-4));
+                    dL = rise * root + (one > 1e-4 ? 0.5 * L * rise * c.covariance / root : 0.0);
+                    L *= root;
+                }
+                const double shock = c.shock + c.perp * (line.base[i] + y * s.direction);
+                dx += dL * dx * (shock - 2.0 * L * c.half_var) + L * c.perp * s.direction;
+                S = S * std::exp(s.drift_value - L * L * c.half_var + L * shock);
+                if (event_index_of_step_[i] >= 0)
+                    log_spot[done] = std::log(S), slope[done++] = dx;
+            }
+        }
+
         std::unique_ptr<ISimulationModel<T>> clone() const override
         {
             return std::make_unique<SLVSimModel<T>>(*this);
@@ -314,6 +440,13 @@ namespace quantModeling
       private:
         static constexpr double kVarianceFloor = 1e-10;
 
+        /// Whether the leverage has a slope in the spot (leverage_staircase_slope):
+        /// inside the strikes and above its floor.
+        bool leverage_moves(double leverage, double S) const
+        {
+            return leverage > 1e-4 && S >= K_grid_.front() && S <= K_grid_.back();
+        }
+
         mc::GridView<T> leverage_grid() const
         {
             return {K_grid_.data(), static_cast<int>(K_grid_.size()), T_grid_.data(),
@@ -365,6 +498,19 @@ namespace quantModeling
         std::size_t sim_dim_ = 0;
         bool has_last_step_ = false; ///< the defline asks for a lastStep*() expectation
         bool has_knock_out_ = false; ///< the defline has a knock-out (#369)
+
+        // prepare_log_spot_line()'s, for the init() before it (#747): not
+        // copied, a clone prepares its own.
+        struct LineStep
+        {
+            double dt, sqdt, direction; ///< direction: sqrt(dt / T)
+            T drift;
+            double drift_value;
+            std::size_t column; ///< the leverage's, in time
+        };
+        std::vector<LineStep> line_steps_;
+        std::vector<double> leverage_values_; ///< column-major
+        T rho_perp_{};
 
         std::vector<T *> params_;
         LazyLabels labels_;

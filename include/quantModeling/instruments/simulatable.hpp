@@ -108,8 +108,9 @@ namespace quantModeling
          * @brief The same, when the product opts into the analytic
          *        preintegration of its plain runs, prices and adjoint risks
          *        (engines/mc/preintegration.hpp, issue #747). The engines
-         *        read it when the model has an affine log-spot, and run as
-         *        without it otherwise.
+         *        read it when the model has an affine log-spot, simulate_aad
+         *        also when it has a log_spot_line (line_preintegration.hpp,
+         *        SLV), and run as without it otherwise.
          */
         virtual const SmoothingPlan *preintegration_plan() const { return nullptr; }
 

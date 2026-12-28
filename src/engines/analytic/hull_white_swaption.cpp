@@ -273,11 +273,13 @@ namespace quantModeling
                                             0.0, 0.0);
     }
 
-    Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
-                                      const HullWhiteLatticeSettings &settings)
+    HullWhiteBermudanLattice::HullWhiteBermudanLattice(const BermudanSwaption &bermudan,
+                                                       const HullWhiteCurveModel &model,
+                                                       const HullWhiteLatticeSettings &settings)
+        : model_(model), maturity_(bermudan.swap.maturity())
     {
         const InterestRateSwap &swap = bermudan.swap;
-        const Time TN = swap.maturity();
+        const Time TN = maturity_;
         std::vector<Time> ex;
         for (const Time t : bermudan.exercise_times)
         {
@@ -289,7 +291,7 @@ namespace quantModeling
                 ex.push_back(t);
         }
         if (ex.empty())
-            return 0.0;
+            return;
         if (settings.grid_points < 3 || settings.grid_points % 2 == 0)
             throw InvalidInput("Bermudan swaption: grid_points must be odd and >= 3");
 
@@ -312,6 +314,21 @@ namespace quantModeling
             hi = std::max(hi, law.drift + model.G(t, TN) * law.variance +
                                   settings.grid_std_devs * std::sqrt(law.variance));
         }
+        // States asked for beyond those the pricing measure reaches: a wider
+        // grid with as many points per unit of x.
+        std::size_t points = static_cast<std::size_t>(settings.grid_points);
+        if (!(settings.cover >= 0.0) || !std::isfinite(settings.cover))
+            throw InvalidInput("Bermudan swaption: the states to cover must be finite and >= 0");
+        if (settings.cover > 0.0)
+        {
+            const Real width = hi - lo;
+            lo = std::min(lo, -settings.cover);
+            hi = std::max(hi, settings.cover);
+            const Real wanted = static_cast<Real>(points) * (hi - lo) / width;
+            if (!(wanted <= 20000.0))
+                throw InvalidInput("Bermudan swaption: the states to cover are too far from the pricing measure's");
+            points = 2 * static_cast<std::size_t>(std::ceil(0.5 * wanted)) + 1;
+        }
         // The bonds deflated by P(., T_N) move like e^{G x}: a cell where that
         // changes by more than a quarter is too wide for a cubic (0.1 % on 30
         // years at 500 bp of vol, nonsense at a = -10 %).
@@ -319,7 +336,7 @@ namespace quantModeling
         if (!(needed <= 4000.0))
             throw InvalidInput("Hull-White Bermudan: no reasonable lattice holds this mean reversion, volatility and "
                                "maturity");
-        const std::size_t n = std::max(static_cast<std::size_t>(settings.grid_points),
+        const std::size_t n = std::max(points,
                                        2 * static_cast<std::size_t>(std::ceil(needed / 2.0)) + 1);
         std::vector<Real> xs(n);
         for (std::size_t j = 0; j < n; ++j)
@@ -391,7 +408,9 @@ namespace quantModeling
                 next.kinks.push_back(lx.size() - 1);
             layer = std::move(next);
             cells = cell_polynomials(layer);
+            dates_[i] = {ex[i], layer.xs, layer.us, cells};
         };
+        dates_.resize(ex.size());
 
         build_layer(ex.size() - 1, [](Real)
                     { return Real(0.0); });
@@ -405,11 +424,30 @@ namespace quantModeling
                         { return expect_piecewise_cubic(above.xs, above.us, above_cells, tr.decay * x + tr.drift, s, growth); });
         }
         const auto first = model.transition(0.0, ex.front(), TN);
-        const Real value = model.discount().discount(TN) *
-                           expect_piecewise_cubic(layer.xs, layer.us, cells, first.drift, std::sqrt(first.variance), model.G(ex.front(), TN));
+        today_ = model.discount().discount(TN) *
+                 expect_piecewise_cubic(layer.xs, layer.us, cells, first.drift, std::sqrt(first.variance), model.G(ex.front(), TN));
         // Far out of the money the interpolation can leave -1e-15, which an
         // option is not worth.
-        return std::max(value, 0.0);
+        today_ = std::max(today_, 0.0);
+    }
+
+    Real HullWhiteBermudanLattice::value(Time t, Real x) const
+    {
+        const auto next = std::find_if(dates_.begin(), dates_.end(), [t](const Date &d)
+                                       { return d.time > t + kTimeEps; });
+        if (next == dates_.end())
+            return 0.0;
+        const auto tr = model_.transition(t, next->time, maturity_);
+        return std::max(model_.zcb(t, maturity_, x) *
+                            expect_piecewise_cubic(next->xs, next->us, next->cells, tr.decay * x + tr.drift,
+                                                   std::sqrt(tr.variance), model_.G(next->time, maturity_)),
+                        0.0);
+    }
+
+    Real hull_white_bermudan_swaption(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
+                                      const HullWhiteLatticeSettings &settings)
+    {
+        return HullWhiteBermudanLattice(bermudan, model, settings).today();
     }
 
     void HullWhiteSwaptionEngine::visit(const InterestRateSwap &swap)

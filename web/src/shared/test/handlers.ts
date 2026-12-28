@@ -125,7 +125,7 @@ export const handlers = [
 			portfolio_label:
 				"Northgate Bank (dealer): ISDA with CSA: variation margin",
 			warnings: [
-				"Trade 2: an option that is american vanilla is left out of this netting set.",
+				"Trade 2: an option that is digital is left out of this netting set.",
 			],
 			market: {
 				...xva.single_swap.market,
@@ -157,10 +157,24 @@ export const handlers = [
 		HttpResponse.json({
 			...xva.sensitivities,
 			portfolio: "ledger",
-			// A netting set with a share: its own sensitivities, and no SA-CVA.
-			sa_cva: null,
-			sa_cva_unavailable:
-				"SA-CVA is not reported: this netting set also moves with a share.",
+			// A netting set with a share: its own sensitivities, and the equity
+			// class of SA-CVA.
+			sa_cva: {
+				...xva.sensitivities.sa_cva,
+				equities: [
+					{
+						name: "^FCHI",
+						bucket: 11,
+						bucket_source: "unassigned",
+						delta: -20000,
+						vega: -30000,
+						delta_risk_weight: 0.7,
+						vega_risk_weight: 1,
+					},
+				],
+				capital_equity_delta: 14000,
+				capital_equity_vega: 30000,
+			},
 			second_factor: [
 				{
 					...xva.sensitivities.swap_rates[0],

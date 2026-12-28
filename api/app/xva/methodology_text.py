@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, List, Tuple
+from typing import TYPE_CHECKING, Dict, List, Tuple
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     pass
@@ -234,12 +234,28 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "years for the default charge and not for the CVA charge, whose "
             "supervisory discount it replaces (MAR50.15). It needs no description "
             "of the trades, so it is the method of a netting set that holds a "
-            "script; on swaps it can be asked for, to compare. Three things a "
-            "bank's approved model does are not done here: the exposure of a "
-            "future date is the one expected today, not the one the bank would "
-            "compute in each scenario; the profile comes from the pricing "
-            "simulation, which the rule allows; and the stressed calibration the "
-            "rule adds (CRE53.7) is not run.",
+            "script; on swaps it can be asked for, to compare. The profile comes "
+            "from the pricing simulation, which the rule allows. Two things a bank's "
+            "approved model does are options here, off by default.",
+            "The stressed calibration (CRE53.7): the capital is the larger of the one "
+            "under the current volatility of the rate and the one under the "
+            "volatility of a stress period, on the same draws. The default-risk "
+            "charge decides, date by date, and the CVA charge follows with the same "
+            "exposure. The rule compares the whole portfolio of the bank; here it is "
+            "this netting set. The stress period is the most volatile three years of "
+            "the three-month Treasury rate during which the spread of Baa corporate "
+            "bonds over the ten-year Treasury was above its average (CRE53.51); its "
+            "volatility is realised, whereas the current one is implied from "
+            "swaptions.",
+            "The exposure at default path by path: by default the exposure of a "
+            "future date is the one expected today, the same in every scenario. "
+            "Asked for path by path, the expected exposures of the year after each "
+            "date are regressed on where each scenario is then, and their running "
+            "maximum taken in each scenario: what the bank would compute there. A "
+            "scenario that is high keeps its exposure as a floor for its whole "
+            "year, so the expected exposure at default is higher than with the "
+            "expected profile; the default-risk charge need not be, its five-year "
+            "cap on the maturity then applying in each scenario.",
             "KVA = −Σ E[D × capital](t) × survival of both parties × cost of capital "
             "× Δt (Green, Kenyon & Dennis, 2014). A European option's supervisory "
             "delta (CRE52.40) is taken on each path at that path's underlying "
@@ -430,8 +446,8 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
         [
             "The standardised approach for CVA risk (Basel framework, MAR50.42 to "
             "50.77) computes capital from sensitivities of the regulatory CVA — "
-            "the unilateral one, without the bank's own default. Three risk "
-            "classes matter for interest-rate trades in one currency: the delta "
+            "the unilateral one, without the bank's own default. Three sets of "
+            "factors matter for interest-rate trades in one currency: the delta "
             "to the risk-free yield at 1, 2, 5, 10 and 30 years; the vega, to a "
             "relative shift of every volatility; the delta to the counterparty's "
             "credit spread at 6 months, 1, 3, 5 and 10 years. Each sensitivity is "
@@ -497,9 +513,32 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "volatilities its rate model is calibrated on. A quote moves alone, and "
             "the euro curve, the euro rate model and the exchange rate's volatility "
             "in the model follow it.",
-            "SA-CVA is not reported for such a netting set: the capital would have "
-            "to add the foreign-exchange or equity risk class to the interest rate "
-            "and credit spread ones, and a figure without it would understate it.",
+        ],
+    ),
+    (
+        "SA-CVA with a second currency or a share",
+        [
+            "The dollar is the reporting currency. The euro has its own bucket of "
+            "the interest-rate class: the same five tenors and risk weights, a "
+            "correlation of 50 % with the dollar's (MAR50.54 to 50.58). The exchange "
+            "rate adds the foreign-exchange class: a relative shift of the spot at a "
+            "risk weight of 11 %, one of its volatility at 100 % (MAR50.59 to 50.62).",
+            "A share adds the equity class (MAR50.70 to 50.73): a relative shift of "
+            "the price of every name of its bucket, and one of their volatilities. The "
+            "bucket depends on the size, region and sector of the issuer, which the "
+            "store does not hold: without one in the request a share goes to the "
+            "other-sector bucket, as the text asks for an issuer that cannot be "
+            "assigned, at the highest delta risk weight, 70 %. Only the S&P 500 is "
+            "taken as a qualified index (bucket 12) without being told. A fund on an "
+            "index is a share until the request says otherwise. The names of a bucket "
+            "move together, so a gain on one offsets a loss on another in full; the "
+            "correlation of two buckets is 15 % among 1 to 10, 45 % between them and an "
+            "index, and nil with the other sector (MAR50.71).",
+            "Each shift is relative and of a market quantity: the volatility moved is "
+            "the market's, and the model has one per share and one for the exchange "
+            "rate, so that moving it is moving all of them. The text has no risk factor "
+            "for a dividend yield or a correlation: their sensitivities are shown but "
+            "are not in the capital.",
         ],
     ),
 ]
@@ -589,6 +628,19 @@ _EQUITY_SECTIONS = [
             "today. A bought option is an asset until it expires, pays its "
             "intrinsic value then, and is nothing after; a sold one is a negative "
             "quantity. Options are settled in cash, each on one share.",
+            "An American option has no such formula. It is the European one plus the "
+            "right to exercise early, and only that right is estimated by "
+            "regression: on independent pilot paths, what exercising is worth above "
+            "the European is regressed at each date on the share's price and on the "
+            "interest rate, which together make the scenario (Longstaff & Schwartz, "
+            "Valuing American Options by Simulation, Review of Financial Studies, "
+            "2001). Each scenario then carries its exercise state: the holder "
+            "exercises when the payoff is worth more than waiting, the payoff is "
+            "paid, and the exposure is zero from then on. The exercise dates are "
+            "those of the simulation — every week for a month, every month to two "
+            "years, every quarter beyond — or the option's own when it has fewer. "
+            "The supervisory add-on of the capital takes its latest exercise date, "
+            "and stops on the scenarios that have exercised.",
             "A netting set may hold options on several shares. Each share has its "
             "own price, volatility and dividend yield under the one interest rate, "
             "and every pair of them is correlated: options on shares that move "
@@ -609,7 +661,7 @@ _EQUITY_SECTIONS = [
             "is taken on the weeks all the series have, so that together they are "
             "those of one sample. The dividend yield is the stored trailing yield, "
             "held constant.",
-            "The shares stand next to dollar swaps and European swaptions. American, "
+            "The shares stand next to dollar swaps and European swaptions. "
             "Asian, barrier, digital and lookback options, trades in euros and "
             "options on a share whose market is not stored are left out, and the "
             "warnings say so. As with two currencies: on the CPU, under the pricing "
@@ -619,14 +671,68 @@ _EQUITY_SECTIONS = [
 ]
 
 
+_JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "A jump at the counterparty's default",
+        [
+            "Under a collateral agreement the exposure is what the netting set gains "
+            "in ten days, not what it is worth, and it is no larger where the value "
+            "is high: a default probability that rises with the value changes almost "
+            "nothing. The wrong-way risk of a collateralised position is a move "
+            "caused by the default itself: the currency of the counterparty's "
+            "country, or a share tied to it, falls as it defaults.",
+            "Here, when the counterparty defaults, the exchange rate or the share is "
+            "multiplied by 1 + J right after the last margin call. The close-out "
+            "value is the netting set revalued at that price, against the collateral "
+            "called before; so are the cash flows of the margin period that were not "
+            "exchanged. Only the counterparty's default is concerned: the bank's own "
+            "moves no price.",
+            "A price that falls at default has to earn more until then, or the "
+            "forward would no longer be the market's: before the default its drift "
+            "carries −J × the counterparty's hazard rate. That rate is a known "
+            "function of time, so the correction is exact: the scenarios are "
+            "multiplied by S(t)^J, S the survival curve. The DVA, "
+            "read where the counterparty is alive, changes by that drift alone.",
+            "J is a scenario. Quanto CDS spreads — the same name, protection paid in "
+            "two currencies — would imply one: the hazard rates under the two "
+            "currencies' measures are in the ratio 1 + J. No free source is stored. "
+            "Two approximations: the volatility stays the one calibrated without a "
+            "jump, although the jump would explain part of it, and options are "
+            "valued at that volatility, before the default as after. The exposure "
+            "profile, the unilateral CVA, funding, margin and capital are without "
+            "the jump.",
+            "Source: Brigo, Pede & Petrelli, Multi currency credit default swaps, "
+            "arXiv:1512.07256, §1.4, for the drift and the ratio of the hazard rates.",
+        ],
+    ),
+]
+
+
+def jump_explanation(jumps: Dict[str, float]) -> str:
+    """What the scenario `jump_at_default` assumes, for the response."""
+    moves = ", ".join(
+        f"{name} {'loses' if j < 0 else 'gains'} {100.0 * abs(j):.3g} %"
+        for name, j in jumps.items()
+    )
+    return (
+        f"When the counterparty defaults, {moves}, after the last margin call. "
+        "Until then the price drifts the other way, so that forwards stay the "
+        "market's. A scenario, not an estimate."
+    )
+
+
 def methodology(
-    simm_version: str, two_currencies: bool = False, equity: bool = False
+    simm_version: str,
+    two_currencies: bool = False,
+    equity: bool = False,
+    jump: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
+        + (_JUMP_SECTIONS if jump else [])
     )
     return [
         MethodologySection(
