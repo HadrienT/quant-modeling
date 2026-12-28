@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import math
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 
-from api.app import db, product_templates
+from api.app import db, portfolio_models, product_templates
 from api.app import portfolio_scripts as ps
 from api.app import xva_record
-from api.app.portfolio_schemas import add_years
+from api.app.portfolio_schemas import ScriptSpec, add_years
+from api.app.xva import calculation
 from api.app.xva_schemas import XvaRequest, XvaResponse
 from api.tests.test_portfolio_xva import (  # noqa: F401 — fixture `shares`
     SHARE,
@@ -212,21 +214,17 @@ def test_every_product_on_one_share_is_simulated_or_left_out_by_name(start):
     assert len(slugs) > 30 and CHOICES < set(slugs)
     specs = [_book(slug, start=start) for slug in slugs]
     live = [s for s in specs if s.expiry > AS_OF]
-    if start == AS_OF:
-        # All of them at once are more than one computation may hold.
-        r = post(_pf_of(*live), paths=1000)
-        assert r.status_code == 422 and "Split it" in r.json()["message"]
+    # More of them than one pilot holds: they are fitted in several.
+    body = ledger(_pf_of(*live), paths=1000)
     said, kept = [], set()
-    for half in (0, 1):
-        body = ledger(_pf_of(*live[half::2]), paths=1000)
-        for k, spec in enumerate(live[half::2]):
-            said += [
-                spec.product + w.removeprefix(f"Trade {k}")
-                for w in body["warnings"]
-                if w.startswith(f"Trade {k}:") and "eft out" in w
-            ]
-            if f"Trade {k}" in {t["description"] for t in body["trades"]}:
-                kept.add(spec.product)
+    for k, spec in enumerate(live):
+        said += [
+            spec.product + w.removeprefix(f"Trade {k}")
+            for w in body["warnings"]
+            if w.startswith(f"Trade {k}:") and "eft out" in w
+        ]
+        if f"Trade {k}" in {t["description"] for t in body["trades"]}:
+            kept.add(spec.product)
     for spec in live:
         name = spec.product
         if spec.product in CHOICES:
@@ -275,3 +273,133 @@ def test_initial_margin_and_wrong_way_risk_take_them():
     assert (
         wrong["adjustments"]["cva"]["value"] < plain["adjustments"]["cva"]["value"] < 0
     )
+
+
+# ── What is left out, and for what ───────────────────────────────────────────
+
+
+def _bermudan():
+    return _swap(0.045, start=add_years(AS_OF, 1), years=5).model_copy(
+        update={"product": "bermudan"}
+    )
+
+
+def _without_market(monkeypatch, *tickers):
+    stale = AS_OF - timedelta(days=30)
+    monkeypatch.setattr(
+        db,
+        "price_history",
+        lambda t, since: [
+            c for c in SHARE(t, since) if t not in tickers or c[0] <= stale
+        ],
+    )
+
+
+def test_a_share_without_a_market_does_not_take_the_swaps_with_it(monkeypatch):
+    alone = ledger(_pf(_swap(0.047)))
+    _without_market(monkeypatch, "AAA")
+    body = ledger(_pf_of(_swap(0.047), _book("digital-call")))
+    assert body["adjustments"] == alone["adjustments"]
+    assert any("No close of AAA" in w for w in body["warnings"])
+    # Nothing else to value: the reason is the answer.
+    r = post(_pf_of(_book("digital-call")))
+    assert r.status_code == 503 and "No close of AAA" in r.text
+
+
+def test_a_note_does_not_take_the_place_of_a_bermudan(monkeypatch):
+    alone = ledger(_pf(_bermudan()))
+    digital = _book("digital-call")
+    body = ledger(_pf_of(_bermudan(), digital))
+    assert body["adjustments"] == alone["adjustments"]
+    assert any(w.startswith("Trade 1: a product on a share") for w in body["warnings"])
+    # An option on a share does, as it did, unless its share has no market.
+    both = ledger(_pf_of(_bermudan(), digital, _option(100.0)))
+    assert [t["description"] for t in both["trades"]] == ["Trade 1", "Trade 2"]
+    _without_market(monkeypatch, "AAA")
+    left = ledger(_pf_of(_bermudan(), digital, _option(100.0)))
+    assert left["adjustments"] == alone["adjustments"]
+
+
+def test_a_note_does_not_change_what_an_option_beside_it_is_worth(monkeypatch):
+    """The share's volatility is that of the longest option, not of the note."""
+    read = []
+
+    def smile(option, params, as_of, md, strike, expiry):
+        read.append((strike, expiry))
+        source = SimpleNamespace(status="calibrated", source="a smile")
+        return 0.15 + 0.05 * expiry, source, None, None
+
+    monkeypatch.setattr(portfolio_models, "_asset_vol", smile)
+    option, note = _option(100.0, years=1), _book("athena-autocall", start=AS_OF)
+    assert note.expiry > option.expiry
+    alone = ledger(_pf(option))["trades"][0]["value_today"]
+    beside = ledger(_pf_of(option, note))
+    assert beside["trades"][0]["value_today"] == alone
+    assert len(set(read)) == 1
+
+
+def test_a_jump_leaves_the_scripts_out_of_a_netting_set_with_others():
+    digital, average = _book("digital-call"), _book("asian-call")
+    jump = {"jump_at_default": {"AAA": -0.4}}
+    body = ledger(_pf_of(digital, average), **jump)
+    assert body["adjustments"] == ledger(_pf_of(digital), **jump)["adjustments"]
+    assert any(w.startswith("Trade 1: a jump at default") for w in body["warnings"])
+
+
+def test_shares_of_trades_left_out_are_not_differentiated(monkeypatch):
+    monkeypatch.setattr(calculation, "_MAX_SHARES_DIFFERENTIATED", 1)
+    pf = _pf_of(_option(100.0), _book("asian-call", underlying="BBB"))
+    r = risks(pf)
+    assert r.status_code == 200, r.text
+    assert {q["label"] for q in r.json()["second_factor"]} == {
+        q["label"] for q in risks(_pf(_option(100.0))).json()["second_factor"]
+    }
+
+
+#: Remembers the spots of seven dates, more than a regression takes.
+def _seven_strikes() -> ScriptSpec:
+    dates = [AS_OF + timedelta(days=60 * k) for k in range(1, 9)]
+    lines = [f"{d.isoformat()}\n    s{k} = spot()" for k, d in enumerate(dates[:7])]
+    paid = " + ".join(f"max(spot() - s{k}, 0)" for k in range(7))
+    lines.append(f"{dates[-1].isoformat()}\n    pays {paid}\n")
+    return ScriptSpec(
+        product="custom",
+        script="\n".join(lines),
+        underlying="AAA",
+        start=dates[0],
+        expiry=dates[-1],
+    )
+
+
+def test_a_script_that_remembers_too_much_is_left_out_by_name():
+    pf = _pf_of(_option(100.0), _seven_strikes(), _swap(0.047))
+    body = ledger(pf)
+    assert [t["description"] for t in body["trades"]] == ["Trade 2", "Trade 0"]
+    assert any(
+        w.startswith("Trade 1:") and "remembers 7 numbers" in w and "Left out" in w
+        for w in body["warnings"]
+    )
+    r = post(_pf_of(_seven_strikes()))
+    assert r.status_code == 422 and "remembers 7 numbers" in r.text
+
+
+def test_large_valuations_wait_for_one_another(monkeypatch):
+    held, valued = [], calculation.qm.xva_netting_set
+
+    def watched(*args, **kwargs):
+        held.append(calculation._LARGE_RUN.locked())
+        return valued(*args, **kwargs)
+
+    monkeypatch.setattr(calculation.qm, "xva_netting_set", watched)
+    ledger(_pf(_option(100.0)))
+    ledger(_pf_of(_book("asian-call")))
+    ledger(_pf(_swap(0.047)), funding_detail=True)
+    monkeypatch.setattr(calculation, "_LARGE_BOOK", 1000)
+    ledger(_pf(_option(100.0)))
+    assert held == [False, True, True, True] and not calculation._LARGE_RUN.locked()
+
+
+@pytest.mark.parametrize("asked", ["wrong_way_everywhere", "funding_detail"])
+def test_the_detailed_figures_take_fewer_paths(asked):
+    r = post(_pf(_swap(0.047)), paths=50_000, **{asked: True})
+    assert r.status_code == 422 and "20,000 paths at most" in r.text

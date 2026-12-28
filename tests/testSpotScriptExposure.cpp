@@ -467,6 +467,35 @@ namespace quantModeling
                     4.0 * std::hypot(alone.trade_values_today_error[0], beside.trade_values_today_error[0]));
     }
 
+    TEST(SpotScriptExposure, MoreTradesThanOnePilotHoldsAreFittedInSeveralOnesToTheSameValues)
+    {
+        const CrossCurrencyHullWhiteModel m = share(0.03, 0.01);
+        const auto run = [&](std::size_t trades, std::size_t limit)
+        {
+            CrossCurrencyExposureEngine engine(m);
+            for (std::size_t k = 0; k < trades; ++k)
+                engine.add(script(up_and_out(7, 364, 90.0 + 5.0 * static_cast<Real>(k), 150.0), m));
+            ExposureSimulationSettings s = settings(500);
+            s.memory_limit_bytes = limit;
+            return engine.simulate(s);
+        };
+        // What one trade needs, to the MiB: too little for six on one pilot.
+        std::size_t limit = std::size_t{1} << 20;
+        for (;; limit += std::size_t{1} << 20)
+            try
+            {
+                run(1, limit);
+                break;
+            }
+            catch (const InvalidInput &e)
+            {
+                ASSERT_NE(std::string(e.what()).find("trade 0: the pilot"), std::string::npos) << e.what();
+            }
+        const ExposurePaths together = run(6, std::size_t{4} << 30), apart = run(6, limit);
+        EXPECT_EQ(together.trade_values, apart.trade_values);
+        EXPECT_EQ(together.trade_values_today, apart.trade_values_today);
+    }
+
     TEST(SpotScriptExposure, WhatTheEngineCannotDoIsRefusedByName)
     {
         const CrossCurrencyHullWhiteModel m = share(0.03, 0.01);

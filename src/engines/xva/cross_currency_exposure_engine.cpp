@@ -663,118 +663,141 @@ namespace quantModeling
         std::size_t used = 0;
         for (std::size_t k = 0; k < assets(); ++k)
         {
-            std::vector<CrossCurrencyFutureValue *> fitted;
+            std::vector<std::size_t> all; // the trades of this asset to fit
             Time last = 0.0;
-            for (const Trade &trade : trades_)
-                if (trade.asset == k && trade.value->needs_pilot())
+            for (std::size_t j = 0; j < trades_.size(); ++j)
+                if (trades_[j].asset == k && trades_[j].value->needs_pilot())
                 {
-                    fitted.push_back(trade.value.get());
-                    last = std::max(last, trade.value->maturity());
+                    all.push_back(j);
+                    last = std::max(last, trades_[j].value->maturity());
                 }
-            if (fitted.empty())
-                continue;
 
-            CrossCurrencyPilot pilot;
-            pilot.paths = used = HullWhiteExposureEngine::pilot_paths(settings);
-            const std::size_t N = pilot.paths;
-            pilot.times.assign(times.begin(), std::upper_bound(times.begin(), times.end(), last + kTimeEps));
-            const std::size_t n = pilot.dates();
-            std::size_t working = 0;
-            for (const CrossCurrencyFutureValue *trade : fitted)
-                working = std::max(working, trade->fit_memory(N));
-            std::size_t held = 4 * N * n * sizeof(Real);
-            for (const CrossCurrencyFutureValue *trade : fitted)
-                held += trade->pilot_memory(N);
-            const std::size_t needed = held + working;
-            if (needed > settings.memory_limit_bytes)
-                throw InvalidInput("two-currency engine: the pilot of " + std::to_string(N) + " paths x " +
-                                   std::to_string(n) + " dates and a regression fitted on it need " +
-                                   std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
-                                   std::to_string(settings.memory_limit_bytes >> 20) +
-                                   " MiB; reduce the paths or raise memory_limit_bytes");
-
-            // The transitions of this asset alone, to the horizon of the
-            // whole netting set: the numeraire of the run.
-            const CrossCurrencyHullWhiteModel &model = asset(k);
-            const HullWhiteCurveModel &domestic = model.domestic();
-            const Time horizon = times.back();
-            // Every date simulated, of which the pilot keeps the exposure
-            // dates: kept[i] is the place of the i-th.
-            const std::vector<Time> drawn(simulated.begin(),
-                                          std::upper_bound(simulated.begin(), simulated.end(), last + kTimeEps));
-            const std::vector<std::size_t> kept = places(pilot.times, drawn);
-            std::vector<CrossCurrencyHullWhiteModel::Transition> steps;
-            std::vector<Real> weight(n), G(n);
-            for (std::size_t j = 0; j < drawn.size(); ++j)
-                steps.push_back(model.transition(j == 0 ? 0.0 : drawn[j - 1], drawn[j], horizon));
-            for (std::size_t i = 0; i < n; ++i)
+            // As many trades on one pilot as the memory holds, then the same
+            // paths again for the next ones: a fit reads its own trade and the
+            // paths, so the grouping changes no figure.
+            for (std::size_t from_trade = 0; from_trade < all.size();)
             {
-                const Time t = pilot.times[i];
-                G[i] = domestic.G(t, horizon);
-                weight[i] = domestic.discount().discount(t) * std::exp(0.5 * G[i] * G[i] * domestic.y(t));
-            }
-            for (CrossCurrencyFutureValue *trade : fitted)
-                trade->start_pilot(N);
-            for (std::vector<Real> *matrix : {&pilot.domestic, &pilot.foreign, &pilot.spot, &pilot.deflator})
-                matrix->resize(N * n);
-            // Streams the run never draws: those of the seed's complement.
-            const std::uint64_t seed = ~settings.seed;
-            const auto draw = [&](std::size_t first, std::size_t end)
-            {
-                PhiloxGaussianSource draw_d(seed);
-                PhiloxGaussianSource draw_f(seed ^ xva_streams::of_asset(xva_streams::kForeignStream, k));
-                PhiloxGaussianSource draw_s(seed ^ xva_streams::of_asset(xva_streams::kFxStream, k));
-                std::vector<Real> domestic_row(drawn.size()), foreign_row(drawn.size()), spot_row(drawn.size());
-                const CrossCurrencyPath path{domestic_row.data(), foreign_row.data(), spot_row.data()};
-                for (std::size_t p = first; p < end; ++p)
+                CrossCurrencyPilot pilot;
+                pilot.paths = used = HullWhiteExposureEngine::pilot_paths(settings);
+                const std::size_t N = pilot.paths;
+                pilot.times.assign(times.begin(), std::upper_bound(times.begin(), times.end(), last + kTimeEps));
+                const std::size_t n = pilot.dates();
+                std::size_t held = 4 * N * n * sizeof(Real), working = 0;
+                std::vector<std::size_t> fitted;
+                for (; from_trade < all.size(); ++from_trade)
                 {
-                    draw_d.set_path(p);
-                    draw_f.set_path(p);
-                    draw_s.set_path(p);
-                    Real d = 0.0, f = 0.0, z = 0.0;
-                    for (std::size_t j = 0; j < drawn.size(); ++j)
+                    const CrossCurrencyFutureValue &trade = *trades_[all[from_trade]].value;
+                    const std::size_t with = held + trade.pilot_memory(N);
+                    const std::size_t needed = with + std::max(working, trade.fit_memory(N));
+                    if (needed > settings.memory_limit_bytes)
                     {
-                        const CrossCurrencyHullWhiteModel::Transition &step = steps[j];
-                        const Real z0 = draw_d.next(), z1 = draw_f.next(), z2 = draw_s.next();
-                        d = step.decay[0] * d + step.drift[0] + step.cholesky[0][0] * z0;
-                        f = step.decay[1] * f + step.drift[1] + step.cholesky[1][0] * z0 +
-                            step.cholesky[1][1] * z1;
-                        z += step.drift[2] + step.cholesky[2][0] * z0 + step.cholesky[2][1] * z1 +
-                             step.cholesky[2][2] * z2;
-                        domestic_row[j] = d;
-                        foreign_row[j] = f;
-                        spot_row[j] = model.spot_at(drawn[j], horizon, d, f, z);
+                        if (!fitted.empty())
+                            break;
+                        throw InvalidInput("trade " + std::to_string(all[from_trade]) + ": the pilot of " +
+                                           std::to_string(N) + " paths x " + std::to_string(n) +
+                                           " dates and the regression fitted on it need " +
+                                           std::to_string((needed >> 20) + 1) + " MiB, over the memory limit of " +
+                                           std::to_string(settings.memory_limit_bytes >> 20) +
+                                           " MiB; reduce the paths or raise memory_limit_bytes");
                     }
-                    for (std::size_t i = 0; i < n; ++i)
-                    {
-                        const std::size_t at = p * n + i, j = kept[i];
-                        pilot.domestic[at] = domestic_row[j];
-                        pilot.foreign[at] = foreign_row[j];
-                        pilot.spot[at] = spot_row[j];
-                        pilot.deflator[at] = weight[i] * std::exp(G[i] * domestic_row[j]);
-                    }
-                    for (CrossCurrencyFutureValue *trade : fitted)
-                        trade->observe_pilot(p, path);
+                    held = with;
+                    working = std::max(working, trade.fit_memory(N));
+                    fitted.push_back(all[from_trade]);
                 }
-                return true;
-            };
-            run_in_chunks(pool, N, kChunk, draw);
-            // The trades are fitted side by side, as many at once as the
-            // memory left holds. Each fit is its own trade's: neither that
-            // number nor the threads change it.
-            const std::size_t at_once =
-                std::max<std::size_t>(1, (settings.memory_limit_bytes - held) / std::max<std::size_t>(1, working));
-            for (std::size_t from = 0; from < fitted.size();)
-            {
-                const std::size_t wave = std::min(at_once, fitted.size() - from);
-                run_in_chunks(pool, wave, 1,
-                              [&](std::size_t first, std::size_t end)
-                              {
-                                  for (std::size_t j = first; j < end; ++j)
-                                      fitted[from + j]->fit(pilot);
-                                  return true;
-                              });
-                from += wave;
+
+                // The transitions of this asset alone, to the horizon of the
+                // whole netting set: the numeraire of the run.
+                const CrossCurrencyHullWhiteModel &model = asset(k);
+                const HullWhiteCurveModel &domestic = model.domestic();
+                const Time horizon = times.back();
+                // Every date simulated, of which the pilot keeps the exposure
+                // dates: kept[i] is the place of the i-th.
+                const std::vector<Time> drawn(simulated.begin(),
+                                              std::upper_bound(simulated.begin(), simulated.end(), last + kTimeEps));
+                const std::vector<std::size_t> kept = places(pilot.times, drawn);
+                std::vector<CrossCurrencyHullWhiteModel::Transition> steps;
+                std::vector<Real> weight(n), G(n);
+                for (std::size_t j = 0; j < drawn.size(); ++j)
+                    steps.push_back(model.transition(j == 0 ? 0.0 : drawn[j - 1], drawn[j], horizon));
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const Time t = pilot.times[i];
+                    G[i] = domestic.G(t, horizon);
+                    weight[i] = domestic.discount().discount(t) * std::exp(0.5 * G[i] * G[i] * domestic.y(t));
+                }
+                for (const std::size_t j : fitted)
+                    trades_[j].value->start_pilot(N);
+                for (std::vector<Real> *matrix : {&pilot.domestic, &pilot.foreign, &pilot.spot, &pilot.deflator})
+                    matrix->resize(N * n);
+                // Streams the run never draws: those of the seed's complement.
+                const std::uint64_t seed = ~settings.seed;
+                const auto draw = [&](std::size_t first, std::size_t end)
+                {
+                    PhiloxGaussianSource draw_d(seed);
+                    PhiloxGaussianSource draw_f(seed ^ xva_streams::of_asset(xva_streams::kForeignStream, k));
+                    PhiloxGaussianSource draw_s(seed ^ xva_streams::of_asset(xva_streams::kFxStream, k));
+                    std::vector<Real> domestic_row(drawn.size()), foreign_row(drawn.size()), spot_row(drawn.size());
+                    const CrossCurrencyPath path{domestic_row.data(), foreign_row.data(), spot_row.data()};
+                    for (std::size_t p = first; p < end; ++p)
+                    {
+                        draw_d.set_path(p);
+                        draw_f.set_path(p);
+                        draw_s.set_path(p);
+                        Real d = 0.0, f = 0.0, z = 0.0;
+                        for (std::size_t j = 0; j < drawn.size(); ++j)
+                        {
+                            const CrossCurrencyHullWhiteModel::Transition &step = steps[j];
+                            const Real z0 = draw_d.next(), z1 = draw_f.next(), z2 = draw_s.next();
+                            d = step.decay[0] * d + step.drift[0] + step.cholesky[0][0] * z0;
+                            f = step.decay[1] * f + step.drift[1] + step.cholesky[1][0] * z0 +
+                                step.cholesky[1][1] * z1;
+                            z += step.drift[2] + step.cholesky[2][0] * z0 + step.cholesky[2][1] * z1 +
+                                 step.cholesky[2][2] * z2;
+                            domestic_row[j] = d;
+                            foreign_row[j] = f;
+                            spot_row[j] = model.spot_at(drawn[j], horizon, d, f, z);
+                        }
+                        for (std::size_t i = 0; i < n; ++i)
+                        {
+                            const std::size_t at = p * n + i, j = kept[i];
+                            pilot.domestic[at] = domestic_row[j];
+                            pilot.foreign[at] = foreign_row[j];
+                            pilot.spot[at] = spot_row[j];
+                            pilot.deflator[at] = weight[i] * std::exp(G[i] * domestic_row[j]);
+                        }
+                        for (const std::size_t j : fitted)
+                            trades_[j].value->observe_pilot(p, path);
+                    }
+                    return true;
+                };
+                run_in_chunks(pool, N, kChunk, draw);
+                // The trades are fitted side by side, as many at once as the
+                // memory left holds. Each fit is its own trade's: neither that
+                // number nor the threads change it.
+                const std::size_t at_once =
+                    std::max<std::size_t>(1, (settings.memory_limit_bytes - held) / std::max<std::size_t>(1, working));
+                for (std::size_t from = 0; from < fitted.size();)
+                {
+                    const std::size_t wave = std::min(at_once, fitted.size() - from);
+                    run_in_chunks(pool, wave, 1,
+                                  [&](std::size_t first, std::size_t end)
+                                  {
+                                      for (std::size_t j = first; j < end; ++j)
+                                      {
+                                          const std::size_t trade = fitted[from + j];
+                                          try
+                                          {
+                                              trades_[trade].value->fit(pilot);
+                                          }
+                                          catch (const InvalidInput &e)
+                                          {
+                                              throw InvalidInput("trade " + std::to_string(trade) + ": " + e.what());
+                                          }
+                                      }
+                                      return true;
+                                  });
+                    from += wave;
+                }
             }
         }
         return used;
@@ -833,7 +856,8 @@ namespace quantModeling
                 if (trades_[k].value->has_underlying_price())
                     options.push_back(k);
         const std::size_t cube = K * (settings.keep_cashflows ? 2 : 1) + 1;
-        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + options.size();
+        // The capital projection works on its own copy of the options' prices.
+        const std::size_t matrices = (jumps ? 3 : 1) * cube + (scenarios ? 2 + A : 0) + 2 * options.size();
         if (N > settings.memory_limit_bytes / sizeof(Real) / n / matrices)
             throw InvalidInput("two-currency engine: " + std::to_string(K) + " trades x " +
                                std::to_string(N) + " paths x " + std::to_string(n) +

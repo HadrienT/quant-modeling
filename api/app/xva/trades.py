@@ -229,14 +229,14 @@ def _calibrated_shares(
     rates: _Rates,
     equity: "EquityMarkets",
     warnings: List[str],
-    term_structure: bool = False,
+    expiries: Optional[Dict[str, List[float]]] = None,
 ) -> Tuple[List[_Spec], "EquityMarkets", List[Volatility]]:
     """The volatility of each share in the model: the one that gives the
     option it is calibrated on its market Black volatility, once the interest
-    rate's own moves are counted in the forward's. With `term_structure`, one
-    per period, fitted at several expiries of its smile (kept in the share's
-    `term_structure`); a share without a smile keeps one volatility. A share without such a
-    volatility leaves the netting set with its options, and is said in the
+    rate's own moves are counted in the forward's. With `expiries`, those of the
+    options on each share, one per period, fitted at several expiries of its
+    smile (kept in the share's `term_structure`); a share without a smile keeps
+    one volatility. A share without such a volatility leaves the netting set with its options, and is said in the
     warnings; an error when no share remains."""
     volatilities: Dict[str, Volatility] = {}
     shares: Dict[str, "AssetMarket"] = {}
@@ -244,20 +244,18 @@ def _calibrated_shares(
     for share in equity.shares:
         shares[share.ticker] = share
         try:
-            if term_structure and share.smile is not None:
+            if expiries is not None and share.smile is not None:
                 fitted = spot_volatility.fit(
                     (rates.mean_reversion, rates.sigma),
                     (rates.mean_reversion, 1e-10),
                     (0.0, share.correlation.value, 0.0),
-                    share.volatility_quotes(
-                        [s.tenor for s in specs if s.underlying == share.ticker]
-                    ),
+                    share.volatility_quotes(expiries.get(share.ticker, [])),
                 )
                 warnings.extend(fitted.warnings(share.ticker))
                 shares[share.ticker] = replace(share, term_structure=fitted)
                 volatilities[share.ticker] = fitted.periods
                 continue
-            if term_structure:
+            if expiries is not None:
                 warnings.append(
                     f"No option chain is stored for {share.ticker}: its volatility "
                     "has no term structure, and stays constant."

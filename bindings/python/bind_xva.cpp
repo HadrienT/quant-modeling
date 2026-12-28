@@ -844,10 +844,12 @@ namespace
     /// (CapitalInputs::option_underlying, #154 B5), from the engine's cube;
     /// empty for a linear trade, and for a Bermudan (its trade in the engine
     /// keeps no underlying), which keeps today's moneyness. A European
-    /// option ends exercised exactly where it ends in the money.
+    /// option ends exercised exactly where it ends in the money. Taken out of
+    /// the cube, which nothing else reads them from: a large book of options
+    /// holds as many numbers in them as in its values.
     std::vector<std::optional<qm_::OptionUnderlyingPaths>>
     option_underlying_paths(const std::vector<qm_::sa_ccr::Trade> &trades,
-                            const std::vector<std::size_t> &engine_index, const qm_::ExposurePaths &cube)
+                            const std::vector<std::size_t> &engine_index, qm_::ExposurePaths &cube)
     {
         std::vector<std::optional<qm_::OptionUnderlyingPaths>> out(trades.size());
         if (engine_index.size() != trades.size())
@@ -858,7 +860,7 @@ namespace
             if (!trades[j].option || k >= cube.option_underlying.size() || cube.option_underlying[k].empty())
                 continue;
             qm_::OptionUnderlyingPaths u;
-            u.values = cube.option_underlying[k];
+            u.values = std::move(cube.option_underlying[k]);
             u.exercise_by_moneyness = true;
             if (k < cube.option_exercised_at.size())
                 u.exercised_at = cube.option_exercised_at[k];
@@ -1279,7 +1281,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         };
         const auto on_the_cube = [&]
         {
-            const qm_::ExposurePaths cube =
+            qm_::ExposurePaths cube =
                 two_currency_engine ? two_currency_engine->simulate(settings, workers > 0 ? &pool : nullptr)
                                     : engine.simulate(settings, workers > 0 ? &pool : nullptr);
             values_today = cube.trade_values_today;

@@ -481,7 +481,9 @@ def trades(
 ) -> Tuple[List[xva._Spec], List[str], List[DerivativeSpec]]:
     """The trades held on `d` under a netting set, as the engine takes them,
     what had to be left out, and, for each share its trades are on, the
-    option the share's volatility is calibrated on: the longest one."""
+    option the share's volatility is calibrated on: the longest European or
+    American, or, without any, the product that ends last (a note beside an
+    option does not change what the option is worth)."""
     held = portfolio_ledger.holdings(pf, d)
     # The fixing of a coupon in progress is read on the curve of its reset.
     history = history or portfolio_rates.RatesHistory()
@@ -511,41 +513,53 @@ def trades(
         if note:
             said.append(note)
     if not options:
-        return _without_regression(specs, said), said, []
+        return specs, said, []
     # In the order the shares are first met in the portfolio.
-    calibration: Dict[str, DerivativeSpec] = {}
-    for _, option in options:
-        longest = calibration.get(option.underlying)
-        if longest is None or option.expiry > longest.expiry:
-            calibration[option.underlying] = option
+    calibration: Dict[str, Tuple[Tuple[bool, date], DerivativeSpec]] = {}
+    for spec, option in options:
+        rank = (spec.kind in _SHARE_OPTIONS, option.expiry)
+        best = calibration.get(option.underlying)
+        if best is None or rank > best[0]:
+            calibration[option.underlying] = (rank, option)
     specs = specs + [s for s, _ in options]
-    return _without_regression(specs, said), said, list(calibration.values())
+    return specs, said, [option for _, option in calibration.values()]
 
 
 #: The rate trades the engine values by regression (lot X4): on the dollar
 #: rate alone. The two-factor simulations (lots X10, X14) regress trades on a
 #: share, not these.
 _REGRESSION = ("bermudan", "script")
+_SHARE_OPTIONS = ("equity_option", "american_option")
 
 
 def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
-    """The netting set without its trades valued by regression when it has a
-    second factor (a second currency or a share), each left out and said: the
-    rest of the netting set is still valued, rather than refused as a whole
-    (#173)."""
-    second = xva._two_currencies(specs) or any(
-        s.kind in xva._EQUITY_KINDS for s in specs
-    )
-    if not second:
+    """The netting set without what cannot be simulated with the rest, each left
+    out and said: the rest is still valued, rather than refused as a whole
+    (#173). Next to a second currency or an option on a share, the rate trades
+    valued by regression go. Next to a digital or another product on a share
+    alone, they stay and it goes."""
+    currency = xva._two_currencies(specs)
+    if not any(s.kind in _REGRESSION for s in specs):
         return specs
-    factor = "a second currency" if xva._two_currencies(specs) else "a share"
-    for s in specs:
-        if s.kind in _REGRESSION:
-            said.append(
-                f"{s.description}: a rate trade valued by regression, which the "
-                f"simulation with {factor} does not do. Left out of this netting set."
-            )
-    return [s for s in specs if s.kind not in _REGRESSION]
+    if currency or any(s.kind in _SHARE_OPTIONS for s in specs):
+        out = _REGRESSION
+        factor = "a second currency" if currency else "a share"
+        why = (
+            f"a rate trade valued by regression, which the simulation with {factor} "
+            "does not do"
+        )
+    else:
+        out = xva._EQUITY_KINDS
+        why = (
+            "a product on a share, not simulated next to a Bermudan swaption or a "
+            "script on the interest rate"
+        )
+    said.extend(
+        f"{s.description}: {why}. Left out of this netting set."
+        for s in specs
+        if s.kind in out
+    )
+    return [s for s in specs if s.kind not in out]
 
 
 def request(req: PortfolioXvaRequest) -> XvaRequest:
@@ -590,11 +604,11 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
                 equity, missing = xva_equity.markets(calibration, as_of)
                 said.extend(missing)
             except xva_equity.EquityUnavailable as exc:
-                if not xva._two_currencies(specs):
+                if all(s.kind in xva._EQUITY_KINDS for s in specs):
                     raise xva.XvaUnavailable(str(exc)) from exc
-                # The trades in euros do not need the shares.
+                # The other trades do not need the shares.
                 said.append(
-                    f"The equity options are left out of this netting set: {exc}."
+                    f"The trades on shares are left out of this netting set: {exc}."
                 )
             tickers = equity.tickers if equity is not None else []
             specs = [
@@ -602,6 +616,9 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
                 for s in specs
                 if s.kind not in xva._EQUITY_KINDS or s.underlying in tickers
             ]
+        # Once the shares with a market are known: a share without one is no
+        # reason to leave a Bermudan out.
+        specs = _without_regression(specs, said)
         return (
             f"{party.name}: {netting_set.name}",
             "The trades of this portfolio under this netting set, with the life "

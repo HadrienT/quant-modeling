@@ -471,6 +471,19 @@ def test_a_digital_and_a_script_read_the_volatility_of_each_period(smiles):
     assert r.status_code == 422 and "a script on a share" in r.text
 
 
+def test_the_sensitivities_are_on_the_volatility_of_the_valuation(smiles):
+    """What they leave out still sets a period of the share's volatility."""
+    pf = _pf_of(_option(100.0, years=2), _book("digital-call"), quantity=1000.0)
+    share = ledger(pf, **ON)["market"]["equities"][0]
+    points = [(p["expiry"], p["market"]) for p in share["volatility_term_structure"]]
+    rows = [
+        (q["expiry"], q["level"])
+        for q in risks(pf, **ON).json()["second_factor"]
+        if q["label"].startswith("market volatility of AAA at ")
+    ]
+    assert rows == points and len(points) > 3
+
+
 def test_a_digital_and_a_script_stand_next_to_euros(
     euro_history, smiles, fx_vols  # noqa: F811
 ):

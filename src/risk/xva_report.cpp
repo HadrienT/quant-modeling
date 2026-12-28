@@ -334,31 +334,39 @@ namespace quantModeling
         CapitalInputs batch_of(const CapitalInputs &capital, std::size_t dates, std::size_t first,
                                std::size_t count)
         {
-            CapitalInputs out = capital;
+            CapitalInputs out;
+            static_cast<CapitalTerms &>(out) = capital;
             if (const std::vector<Real> &v = capital.value_before_collateral; !v.empty())
                 out.value_before_collateral.assign(v.begin() + static_cast<std::ptrdiff_t>(first * dates),
                                                    v.begin() + static_cast<std::ptrdiff_t>((first + count) * dates));
-            for (std::optional<OptionUnderlyingPaths> &u : out.option_underlying)
-                if (u && u->values.size() >= (first + count) * dates)
+            for (const std::optional<OptionUnderlyingPaths> &u : capital.option_underlying)
+            {
+                std::optional<OptionUnderlyingPaths> &rows = out.option_underlying.emplace_back();
+                if (!u || u->values.size() < (first + count) * dates)
                 {
-                    u->values.assign(u->values.begin() + static_cast<std::ptrdiff_t>(first * dates),
-                                     u->values.begin() +
-                                         static_cast<std::ptrdiff_t>((first + count) * dates));
-                    if (u->exercised_at.size() >= first + count)
-                        u->exercised_at.assign(
-                            u->exercised_at.begin() + static_cast<std::ptrdiff_t>(first),
-                            u->exercised_at.begin() + static_cast<std::ptrdiff_t>(first + count));
+                    rows = u;
+                    continue;
                 }
+                rows.emplace();
+                rows->exercise_by_moneyness = u->exercise_by_moneyness;
+                rows->values.assign(u->values.begin() + static_cast<std::ptrdiff_t>(first * dates),
+                                    u->values.begin() + static_cast<std::ptrdiff_t>((first + count) * dates));
+                if (u->exercised_at.size() >= first + count)
+                    rows->exercised_at.assign(
+                        u->exercised_at.begin() + static_cast<std::ptrdiff_t>(first),
+                        u->exercised_at.begin() + static_cast<std::ptrdiff_t>(first + count));
+                else
+                    rows->exercised_at = u->exercised_at;
+            }
             return out;
         }
 
         /// Each option's underlying (#154 B5) on the reporting dates `dates`
         /// of a netting set's cube, read off the simulation grid `grid`
         /// (a collateralised cube leaves the margin period's dates out).
-        CapitalInputs on_dates(const CapitalInputs &capital, const std::vector<Time> &grid,
+        CapitalInputs on_dates(CapitalInputs out, const std::vector<Time> &grid,
                                const std::vector<Time> &dates, std::size_t paths)
         {
-            CapitalInputs out = capital;
             if (dates == grid)
                 return out;
             std::vector<std::size_t> column;
@@ -1384,7 +1392,7 @@ namespace quantModeling
                 CapitalInputs c = *in.capital;
                 if (state_before_collateral && c.value_before_collateral.empty())
                     c.value_before_collateral = netted_values(simulated, trades);
-                return on_dates(c, paths.times, variation_only.times, N);
+                return on_dates(std::move(c), paths.times, variation_only.times, N);
             };
             std::optional<CapitalCase> current;
             current.emplace(CapitalCase{variation_only, inputs_on(paths), margin ? &margin->received : nullptr});
@@ -1439,7 +1447,7 @@ namespace quantModeling
                 }
                 if (state_before_collateral)
                     c.value_before_collateral = netted_values(*called_on, trades);
-                const CapitalCase alive{variation_alive, on_dates(c, paths.times, variation_alive.times, N),
+                const CapitalCase alive{variation_alive, on_dates(std::move(c), paths.times, variation_alive.times, N),
                                         alive_margin ? &alive_margin->received : nullptr};
                 report.wrong_way->kva = capital_costs(alive, nullptr, cost, pool).cost;
             }

@@ -781,8 +781,13 @@ def test_an_american_stands_next_to_euros(euro_history):
         alone["value_today"], rel=1e-3, abs=4 * error
     )
     # No jump at default with it; its sensitivities go through its regression.
-    r = post(_pf(_forward(), american), jump_at_default={"EUR": -0.2})
-    assert r.status_code == 422 and "American" in r.json()["message"]
+    jumped = ledger(_pf(_forward(), american), jump_at_default={"EUR": -0.2})
+    assert [t["kind"] for t in jumped["trades"]] == ["fx_forward"]
+    assert any("jump" in w and "American" in w for w in jumped["warnings"])
+    assert (
+        jumped["adjustments"]
+        == ledger(_pf(_forward()), jump_at_default={"EUR": -0.2})["adjustments"]
+    )
     r = risks(_pf(_forward(), american)).json()
     assert not any("Left out" in w for w in r["warnings"])
     assert any(w.startswith("American options:") for w in r["warnings"])
@@ -812,7 +817,7 @@ def test_without_a_model_of_the_shares_the_euros_are_still_valued(
     for body, why in ((unknown, "No close of AAA"), (short, "common weeks")):
         assert [t["kind"] for t in body["trades"]] == ["fx_forward"]
         assert body["market"]["equities"] == []
-        assert any("options are left out" in w and why in w for w in body["warnings"])
+        assert any("on shares are left out" in w and why in w for w in body["warnings"])
         assert body["adjustments"] == alone["adjustments"]
 
 
@@ -1136,7 +1141,7 @@ def test_the_share_sensitivities_run_one_at_a_time_and_say_when_they_do_not_fit(
     held = []
 
     def too_large(*args, **kwargs):
-        held.append(calculation._SHARES_ADJOINT.locked())
+        held.append(calculation._LARGE_RUN.locked())
         raise RuntimeError("aad::blocklist: memory ceiling exceeded (1 blocks)")
 
     monkeypatch.setattr(calculation.qm, "xva_sensitivities", too_large)
@@ -1146,7 +1151,7 @@ def test_the_share_sensitivities_run_one_at_a_time_and_say_when_they_do_not_fit(
     # Held during the run, given back after its failure; for a regression too.
     r = client.post("/api/xva/sensitivities", json={"portfolio": "bermudan"})
     assert r.status_code == 422 and "too many trades" in r.text
-    assert held == [True, True] and not calculation._SHARES_ADJOINT.locked()
+    assert held == [True, True] and not calculation._LARGE_RUN.locked()
 
 
 def test_a_book_of_options_too_large_for_the_container_is_refused():

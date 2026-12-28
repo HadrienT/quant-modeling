@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
@@ -132,6 +134,7 @@ def _second_factors(
     equity: Optional["EquityMarkets"],
     warnings: List[str],
     term_structure: bool = False,
+    whole: Optional[List[_Spec]] = None,
 ) -> Tuple[
     List[_Spec],
     Optional["EquityMarkets"],
@@ -140,7 +143,9 @@ def _second_factors(
 ]:
     """What is simulated beside the dollar rate: the trades that can be, the
     shares with their volatilities in the model, and the second currency. Next
-    to a second currency, every correlation is that of one sample."""
+    to a second currency, every correlation is that of one sample. `whole`: the
+    netting set `specs` was taken from, whose expiries set the periods of a
+    share's volatility: the same volatility, whatever was left out since."""
     from .. import xva_equity  # which imports the portfolio modules
 
     def euros(
@@ -155,22 +160,32 @@ def _second_factors(
         return specs, None, euros() if currency else None, []
     if equity is None:
         raise XvaInputError("An equity option needs the market of its share.")
+    # A share all of whose trades were left out is not simulated.
+    traded = [t for t in equity.tickers if any(s.underlying == t for s in specs)]
+    if traded != equity.tickers:
+        equity = equity.only(traded)
+    expiries: Optional[Dict[str, List[float]]] = None
+    if term_structure:
+        expiries = {}
+        for s in whole if whole is not None else specs:
+            if s.kind in _EQUITY_KINDS:
+                expiries.setdefault(s.underlying, []).append(s.tenor)
     if not currency:
         specs, equity, volatilities = _calibrated_shares(
-            specs, rates, equity, warnings, term_structure
+            specs, rates, equity, warnings, expiries
         )
         return specs, equity, None, volatilities
     try:
         shares, correlations = xva_equity.beside_currency(equity, rates.as_of)
         kept, shares, volatilities = _calibrated_shares(
-            specs, rates, shares, warnings, term_structure
+            specs, rates, shares, warnings, expiries
         )
     except xva_fx.TwoCurrencyUnavailable as exc:
         raise XvaUnavailable(str(exc)) from exc
     except (xva_equity.EquityUnavailable, XvaUnavailable) as exc:
         # The trades in euros do not need the shares.
         warnings.append(
-            f"The equity options are left out of this netting set, for want of a "
+            f"The trades on shares are left out of this netting set, for want of a "
             f"model of their shares next to the euro: {exc}."
         )
         return (
@@ -255,6 +270,32 @@ def _check_jump(req: XvaRequest, names: List[str], specs: List[_Spec]) -> None:
         )
 
 
+#: The trades on a share whose payment depends on its past, before a jump.
+_READS_PAST = {
+    "american_option": "an American option, whose exercise depends on the past of "
+    "its share",
+    "equity_script": "a script on a share, whose payoff depends on its past",
+}
+
+
+def _jumping(
+    req: XvaRequest, specs: List[_Spec], book: Optional[Book], warnings: List[str]
+) -> List[_Spec]:
+    """The trades a jump at default is computed with. A portfolio's netting set
+    leaves the others out and says so; with nothing left, or on the xVA page,
+    _check_jump refuses them."""
+    kept = [s for s in specs if s.kind not in _READS_PAST]
+    if not req.jump_at_default or book is None or not kept:
+        return specs
+    warnings.extend(
+        f"{s.description}: a jump at default is not computed with "
+        f"{_READS_PAST[s.kind]}. Left out of this netting set."
+        for s in specs
+        if s.kind in _READS_PAST
+    )
+    return kept
+
+
 _GRID_EXERCISE = (
     "An option exercisable on any day is exercised here on the dates of the "
     "simulation: every week for a month, every month to two years, every quarter "
@@ -263,8 +304,49 @@ _GRID_EXERCISE = (
 )
 
 
+#: One run that may take most of the container's memory at a time: an adjoint
+#: pass over shares or through regressions, and the valuations of _is_large.
+#: Three of them, one per computing slot (compute_slots.py), would not fit
+#: together.
+_LARGE_RUN = threading.Lock()
+#: Trades next to a second factor, times paths, above which a valuation waits
+#: its turn.
+_LARGE_BOOK = 100_000
+#: The most paths with wrong_way_everywhere or funding_detail, which keep
+#: several more numbers per path and date: 0.8 GB at 20,000 (WP 23, §14.28).
+_MAX_PATHS_DETAILED = 20_000
+
+
+def _is_large(req: XvaRequest, specs: List[_Spec], second: Optional[dict]) -> bool:
+    if req.wrong_way_everywhere or req.funding_detail:
+        return True
+    return second is not None and (
+        any(s.kind in _READS_PAST for s in specs)
+        or len(specs) * req.paths > _LARGE_BOOK
+    )
+
+
+@contextmanager
+def _in_turn(large: bool) -> Iterator[None]:
+    """Waits for the other large runs, unless the request is cancelled."""
+    while large and not _LARGE_RUN.acquire(timeout=0.5):
+        cancellation.check()
+    try:
+        yield
+    finally:
+        if large:
+            _LARGE_RUN.release()
+
+
 def _check_wrong_way_everywhere(req: XvaRequest) -> None:
     """Refuses what the adjustments under wrong-way risk are not computed with."""
+    if (
+        req.wrong_way_everywhere or req.funding_detail
+    ) and req.paths > _MAX_PATHS_DETAILED:
+        raise XvaInputError(
+            "wrong_way_everywhere and funding_detail keep more numbers per path than "
+            f"the other figures: ask for {_MAX_PATHS_DETAILED:,} paths at most."
+        )
     if req.own_wrong_way_risk != 0.0:
         if not req.wrong_way_everywhere:
             raise XvaInputError(
@@ -283,8 +365,46 @@ def _check_wrong_way_everywhere(req: XvaRequest) -> None:
         )
 
 
+class _NotFitted(XvaInputError):
+    """A trade the engine cannot fit its regression to."""
+
+    def __init__(self, spec: _Spec, reason: str) -> None:
+        super().__init__(f"{spec.description}: {reason}.")
+        self.spec = spec
+
+
+#: What the engine says of a trade it cannot fit: its place in the netting set.
+_UNFITTED = re.compile(r"trade (\d+): (.+)", re.DOTALL)
+
+
+def _without(book: Book, exc: _NotFitted) -> Book:
+    """The netting set of `book` without a trade, which it says."""
+
+    def rest(as_of: date):
+        label, lesson, specs, said, equity = book(as_of)
+        kept = [s for s in specs if s != exc.spec]
+        return label, lesson, kept, [*said, f"{exc} Left out."], equity
+
+    return rest
+
+
 def compute(
     req: XvaRequest, today: Optional[date] = None, book: Optional[Book] = None
+) -> XvaResponse:
+    """Exposure and xVA of a netting set. A trade of a portfolio the engine
+    cannot fit, which only the simulation tells, is left out and said: the
+    others are valued without it."""
+    while True:
+        try:
+            return _computed(req, today, book)
+        except _NotFitted as exc:
+            if book is None:
+                raise
+            book = _without(book, exc)
+
+
+def _computed(
+    req: XvaRequest, today: Optional[date], book: Optional[Book]
 ) -> XvaResponse:
     started = time.perf_counter()
     warnings: List[str] = []
@@ -296,7 +416,8 @@ def compute(
             "A scripted trade is valued by regression, which the two-currency "
             "simulation does not do: add scripts to a portfolio in dollars."
         )
-    specs = specs + _script_specs(req, rates)
+    whole = specs + _script_specs(req, rates)
+    specs = _jumping(req, whole, book, warnings)
     if not specs:
         raise XvaInputError(
             "This netting set holds no trade the exposure engine can simulate."
@@ -316,7 +437,7 @@ def compute(
             else "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
         )
     specs, equity, foreign, volatilities = _second_factors(
-        specs, rates, equity, warnings, req.volatility_term_structure
+        specs, rates, equity, warnings, req.volatility_term_structure, whole
     )
     second: Optional[dict] = None  # what is simulated beside the dollar rate
     if equity is not None:
@@ -362,48 +483,48 @@ def compute(
     )
     cancellation.check()  # after the market reads and calibrations (#358)
     try:
-        result = qm.xva_netting_set(
-            rates.times,
-            rates.dfs,
-            (rates.mean_reversion, rates.sigma),
-            trades,
-            (horizon, [counterparty.hazard]),
-            (horizon, [own.hazard]),
-            lgd,
-            lgd,
-            csa,
-            req.borrowing_spread,
-            req.lending_spread,
-            (
-                (historical.mean_reversion, historical.long_run_rate, historical.sigma)
-                if historical is not None
-                else None
-            ),
-            req.paths,
-            req.seed,
-            req.pfe_confidence,
-            initial_margin=margin,
-            collateral_spread=req.csa.collateral_rate_spread if req.csa else 0.0,
-            capital=capital,
-            # Per unit of currency in the library; per reference notional here.
-            wrong_way_b=req.wrong_way_risk / NOTIONAL,
-            device=req.device,
-            foreign=second,
-            jump_at_default=req.jump_at_default,
-            wrong_way_everywhere=req.wrong_way_everywhere,
-            own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
-            funding_detail=req.funding_detail,
-        )
+        with _in_turn(_is_large(req, specs, second)):
+            result = qm.xva_netting_set(
+                rates.times,
+                rates.dfs,
+                (rates.mean_reversion, rates.sigma),
+                trades,
+                (horizon, [counterparty.hazard]),
+                (horizon, [own.hazard]),
+                lgd,
+                lgd,
+                csa,
+                req.borrowing_spread,
+                req.lending_spread,
+                (
+                    (
+                        historical.mean_reversion,
+                        historical.long_run_rate,
+                        historical.sigma,
+                    )
+                    if historical is not None
+                    else None
+                ),
+                req.paths,
+                req.seed,
+                req.pfe_confidence,
+                initial_margin=margin,
+                collateral_spread=req.csa.collateral_rate_spread if req.csa else 0.0,
+                capital=capital,
+                # Per unit of currency in the library; per reference notional here.
+                wrong_way_b=req.wrong_way_risk / NOTIONAL,
+                device=req.device,
+                foreign=second,
+                jump_at_default=req.jump_at_default,
+                wrong_way_everywhere=req.wrong_way_everywhere,
+                own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
+                funding_detail=req.funding_detail,
+            )
     except RuntimeError as exc:
-        fitted = sum(s.kind in ("american_option", "equity_script") for s in specs)
-        if "over the memory limit" not in str(exc) or not fitted:
+        unfitted = _UNFITTED.match(str(exc))
+        if unfitted is None:
             raise
-        raise XvaInputError(
-            f"This netting set holds {fitted} trades on shares valued by regression, "
-            "each on 20,000 paths or more beside those of the exposure: together they "
-            "need more memory than one computation may take. Split it, remove some of "
-            "them, or ask for fewer paths."
-        ) from exc
+        raise _NotFitted(specs[int(unfitted[1])], unfitted[2]) from exc
     if equity is not None:
         warnings.extend(_equity_warnings(equity, specs))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
@@ -835,10 +956,6 @@ _MAX_SHARES_DIFFERENTIATED = 20
 #: by 1.6 and 2.5 GB (measured on 2026-12-28, WP 23, "A second currency and
 #: shares in one netting set").
 _MAX_SHARES_BESIDE_CURRENCY = 10
-#: One adjoint pass over shares, or through regressions, at a time: three of
-#: them, one per computing slot (compute_slots.py), would not fit in the
-#: container together.
-_SHARES_ADJOINT = threading.Lock()
 #: The exchange rate, as the library names it next to shares.
 _PAIR = f"{xva_fx.FOREIGN}/{xva_fx.DOMESTIC}"
 
@@ -942,8 +1059,8 @@ def compute_sensitivities(
     started = time.perf_counter()
     warnings: List[str] = []
     rates = _rates_market(today)
-    label, _, specs, equity = _netting_set(req, book, rates, warnings)
-    specs = _differentiated(specs, book, warnings)
+    label, _, whole, equity = _netting_set(req, book, rates, warnings)
+    specs = _differentiated(whole, book, warnings)
     if req.csa is not None and req.csa.initial_margin:
         raise XvaInputError(
             "The sensitivities cover variation margin; initial margin, which is a "
@@ -958,7 +1075,7 @@ def compute_sensitivities(
     names: List[str] = []
     buckets: List[Tuple[int, EquityBucketSource]] = []
     specs, equity, foreign, volatilities = _second_factors(
-        specs, rates, equity, warnings, req.volatility_term_structure
+        specs, rates, equity, warnings, req.volatility_term_structure, whole
     )
     if equity is not None:
         most, where = (
@@ -1196,11 +1313,9 @@ def _run_sensitivities(
         )
 
     shares = second is not None and "assets" in second
-    alone = shares or regressed
-    while alone and not _SHARES_ADJOINT.acquire(timeout=0.5):
-        cancellation.check()
     try:
-        return run()
+        with _in_turn(shares or regressed):
+            return run()
     except RuntimeError as exc:
         # The tape's own ceiling (aad/blocklist.hpp).
         if "memory ceiling exceeded" not in str(exc):
@@ -1211,9 +1326,6 @@ def _run_sensitivities(
             f"{'share options' if shares else 'trades'}, or too long ones. Split "
             "it, or remove some trades."
         ) from exc
-    finally:
-        if alone:
-            _SHARES_ADJOINT.release()
 
 
 def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:

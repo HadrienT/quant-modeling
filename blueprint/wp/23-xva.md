@@ -3437,7 +3437,18 @@ With options of six to ten years the sensitivities take 1.24 GB for 10 shares an
 request at a time. **An open point, not of this lot:** the same trades without the
 forward take 2.2 GB in the valuation of 50 shares, and 1.4 to 2.3 GB in the
 sensitivities of 20. The bounds of §14.19 count the cube and the tapes, not all the
-process holds, and do not keep it under the 2 GB of the production container.
+process holds.
+
+**The valuation's memory, brought down after the review of these lots.** Each of the
+batches the capital's error is read from copied every path of every option before
+keeping its own rows, and the cube kept a second copy of the options' prices. A batch
+now copies its rows alone and the prices are moved out of the cube: with SA-CCR and
+10 000 paths, 50 options on 50 shares take 0.56 GB instead of 1.37, and 0.26 instead
+of 0.53 for eight under a CSA, with the same figures to the bit. The engine's limit now
+counts the copy that remains, so 50 such options under a CSA, which took 3.07 GB, are
+refused. A valuation with more than 100 000 trades times paths next to a second factor,
+or with trades on a share valued by regression, waits for the other large runs
+(`_LARGE_RUN`): one at a time, as the sensitivities.
 
 **Left out:** a third currency; a share in euros; the options on EUR/USD, which the
 engine takes but the binding and the API do not; one volatility per share and for
@@ -3526,7 +3537,7 @@ value, 20Y 2.48 against 0.59, American put 2Y 0.95 against 0.26: about four valu
 **Memory**, process peak on two threads (production has two cores and 2 GB), under a CSA, 1 000
 paths: 20 Bermudans of 30 years 1.5 GB (0.87 GB for their valuation alone), 10 of them 0.9 GB; 20
 American options of 10 years on 20 shares 1.35 GB. So one adjoint over shares *or* through
-regressions at a time (`_SHARES_ADJOINT`); the replay's set-up is held to a quarter of the
+regressions at a time (`_LARGE_RUN`); the replay's set-up is held to a quarter of the
 engine's limit, lowered to 1 GB; past it, or past the tape's ceiling, a 422 says to split the
 netting set. Those 20-trade cases take 73 s to 85 s: at more paths the 120 s limit of a request answers
 first (408).
@@ -3609,18 +3620,21 @@ the response says why. No delta is made up for them.
 |---|---|
 | several shares, swaps, European, American options | together, on the same paths |
 | variation margin, initial margin (by regression), `wrong_way_risk` | supported |
-| jump at default (§14.23) | a digital is supported; a script is refused by name (its payoff depends on the share before the jump) |
+| jump at default (§14.23) | a digital is supported; a script is not (its payoff depends on the share before the jump): left out by name when other trades remain, as an American option is, refused otherwise |
 | sensitivities and SA-CVA | both left out with a warning, the rest of the netting set keeps its own |
 | stressed calibration (§14.22), GPU | refused with any share, as before |
 | a second currency (§14.25) | digitals and scripts simulated next to the euro, on the share's own paths |
-| Bermudans and SOFR scripts next to a share | left out, as before |
+| Bermudans and SOFR scripts next to a share | left out next to an option on a share, as before; next to these products alone they stay, and the products are left out, as before this lot |
+| a share without a price of the day | its trades are left out, the others valued (§14.16 refused the netting set when no share remained) |
 
 **One volatility** (one per period since §14.30, as an option). The share is lognormal with the volatility of one option, that of the
-longest trade on it, read at its strike (or at the level it started from). A digital is a slope of
+longest European or American option on it, read at its strike; without any, that of the product that
+ends last, at its strike or at the level it started from. A digital is a slope of
 the smile, a barrier or a cliquet depends on how the smile moves: the value today in
 the netting set is not the position's mark on the Portfolio page, which has the
-smile, and the response warns so. When a product is the longest trade on
-its share, the volatility of the options beside it is calibrated at its expiry.
+smile, and the response warns so. A product longer than the
+options beside it does not move what they are worth; it is itself valued at their volatility, which
+the response names with its expiry.
 
 **Checked** (`testSpotScriptExposure.cpp`, `test_portfolio_xva_shares.py`), $S = 100$,
 volatility 25 %, 80 000 pilot paths, against prices that owe nothing to the simulation:
@@ -3641,10 +3655,11 @@ American, a swap, two shares, CSA, initial margin, jump, capital).
 
 **Cost**, 10 000 paths, 4 threads: a daily barrier takes 1.3 s at one year and 4.8 s at five,
 2.2 s and 6.4 s under a CSA; 0.2 GB. At 50 000 paths, the most the API
-takes, a five-year daily barrier under a CSA takes 34 s and 0.8 GB. The pilots of all the
-trades are held together, under the engine's limit of 1 GiB: five such barriers fit at 10 000
-paths, four do not at 50 000, nor do the library's products all at once at 1 000 (half of them do).
-The answer is then a 422 that says to split the netting set or to ask for fewer paths.
+takes, a five-year daily barrier under a CSA takes 34 s and 0.8 GB. As many trades as fit in
+the engine's limit of 1 GiB are fitted on one pilot, then the next ones on the same paths drawn
+again: the grouping changes no figure. A trade that does not fit alone, or a script that remembers
+more numbers at one date than a regression takes (six, next to a dollar rate and a known dividend), is left
+out by name and the others are valued.
 
 **Left out**: `exercise()`, `call()` and `vol()` in a script on a share; several underlyings and
 quantos (M8); the smile; sensitivities, of the digital too; a jump at default with a
@@ -3714,7 +3729,8 @@ moves FCA, MVA and KVA by about 1 % or less. The jump is another matter there: t
 from −61 to −119 256, since neither margin covers it, and the KVA from −1 641 to −1 929.
 ColVA, a small difference of two signs, moves the most (143 ± 59 to 778 ± 60 on the swap).
 Three trades under CSA, margin and SA-CCR, 20 000 paths, three threads, both hazards:
-11.8 to 17.2 s, 727 to 809 MiB.
+11.8 to 17.2 s, 727 to 809 MiB. The API therefore takes 20 000 paths at most with
+`wrong_way_everywhere` or `funding_detail`, one such run at a time.
 
 **Checked** (`testWrongWayEverywhere.cpp`, `test_xva.py`): $b = b_I = 0$ and $J = 0$ give
 the independent figures to the bit, and $b = 10^{-10}$ to $10^{-8}$ relative; an FX forward
