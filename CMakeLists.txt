@@ -190,8 +190,8 @@ target_sources(quantModeling
         src/instruments/rates/zero_coupon_bond.cpp
         src/instruments/rates/fixed_rate_bond.cpp
         src/models/equity/sabr.cpp
-        src/models/equity/sabr_pde.cpp
-        src/models/equity/sabr_pde_2d.cpp
+        src/engines/pde/sabr_pde.cpp
+        src/engines/pde/sabr_pde_2d.cpp
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
         src/engines/analytic/heston_hull_white_h1.cpp

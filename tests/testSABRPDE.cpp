@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "quantModeling/models/equity/sabr_pde.hpp"
+#include "quantModeling/engines/pde/sabr_pde.hpp"
 
 #include <cmath>
 #include <vector>
