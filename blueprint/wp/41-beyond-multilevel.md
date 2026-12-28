@@ -735,9 +735,20 @@ The calibration test accepts 5e-3, 5e-2 and 2e-2, and `rough_vol.py` records a f
 - The difference is against the hybrid scheme, itself up to 1.1 bp from the exact law (table (b), at 520 steps): the 1.00 bp at 200 steps mixes the two errors, and is not MS-4's own.
 - An FFT of the history was not tried on the card, and the times leave out the payoffs' reduction, the same for both.
 
-**(h) The port** (#949). The script engine prices rough Bergomi with six factors (`engines/mc/rough_kernel_factors.hpp`), on the CPU and in the script's IR, from which the card's kernels and their adjoint are generated. Six rather than four because the page goes beyond a year: the fitted kernel's largest relative error at H = 0.1 is 3.3e-4 at 365 daily steps, 9.7e-4 at 1,095, 2.4e-3 at 3,650. The compensator is the scheme's own variance, so E[V] = ξ0 whatever the fit. The hybrid scheme stays in the class (`set_kernel_terms(0)`) as the oracle, and in the surface calibration.
+**(h) The port** (#949). The script engine prices rough Bergomi with six factors (`engines/mc/rough_kernel_factors.hpp`), on the CPU and in the script's IR, from which the card's kernels and their adjoint are generated. Six rather than four because the page goes beyond a year: the fitted kernel's relative L2 error at H = 0.1 is 3.3e-4 at 365 daily steps, 9.7e-4 at 1,095, 2.4e-3 at 3,650 (the largest pointwise error, at a lag of one step, is about five times that). The compensator is the scheme's own variance, so E[V] = ξ0 whatever the fit. The hybrid scheme stays in the class (`set_kernel_terms(0)`) as the oracle, and in the surface calibration.
 
-The last step before a payoff date is now integrated by Black's formula, for both schemes: a digital that ends the script has a delta, eta and rho without smoothing (a three-month digital: delta 4.81 against 4.70 with a 3 % ramp, eta 4.35 against 2.07: the ramp's bias).
+The last step before a payoff date is now integrated by Black's formula, for both schemes: a digital that ends the script has an unbiased delta, eta and rho without smoothing, where they read zero before. The library's digitals keep their second run, on the threshold smoothed over 3 % of the spot: it is two to four times less noisy, and nearly unbiased at the default maturity. One run of 50,000 Sobol paths, with the standard deviation over 16 seeds (8 at three years; `benchmarks/results/2026-12-28-949-digital-greeks.txt`):
+
+| Maturity | Greek | Last step | Smoothed at 3 % |
+|---|---|---|---|
+| 3 months | delta | 4.830 ± 0.060 | 4.831 ± 0.032 |
+| 3 months | eta | 4.28 ± 0.16 | 3.64 ± 0.07 |
+| 1 year | delta | 2.081 ± 0.050 | 2.110 ± 0.027 |
+| 1 year | eta | 5.33 ± 0.38 | 5.26 ± 0.13 |
+| 3 years | delta | 0.999 ± 0.031 | 1.007 ± 0.015 |
+| 3 years | eta | 6.70 ± 0.55 | 6.33 ± 0.15 |
+
+A script that tests the spot on the date of a `lastStep*()` changes its price: the expectation over the step is multiplied by an indicator of the same step, as already under the other models. `if spot() < 105 then pays lastStepCall(100)` at three months gives 0.786 where the payoff gives 0.760 (± 0.006). No library product does this.
 
 What a request of the site becomes, 32,768 Sobol paths on a four-core machine without a card (`benchmarks/gpu_rough_script.cpp`, raw output in `benchmarks/results/2026-12-28-949-rough-script-cpu.txt`), spot 100:
 

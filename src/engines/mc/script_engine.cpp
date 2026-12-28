@@ -819,6 +819,12 @@ namespace quantModeling
             res.diagnostics += mc::importance_note(drift, plain_se, is_se);
             return res;
         };
+        const auto on_cpu = [&](const char *reason, const std::exception &e)
+        {
+            SimulationMCResult res = simulate<Real>(product, model, settings, pool);
+            res.diagnostics += std::string(" (on the CPU: ") + reason + e.what() + ")";
+            return res;
+        };
         try
         {
             return on_gpu();
@@ -831,9 +837,16 @@ namespace quantModeling
             // the card would have given. Gpu keeps the error (#485).
             if (explicit_gpu)
                 throw;
-            SimulationMCResult res = simulate<Real>(product, model, settings, pool);
-            res.diagnostics += std::string(" (on the CPU: the GPU failed: ") + e.what() + ")";
-            return res;
+            return on_cpu("the GPU failed: ", e);
+        }
+        catch (const InvalidInput &e)
+        {
+            // What only the compiled kernels cover (rough Bergomi, several
+            // underlyings under local vol), when their compilation fails. A
+            // request wrong in itself is refused by the CPU too.
+            if (explicit_gpu)
+                throw;
+            return on_cpu("not on the GPU: ", e);
         }
     }
 

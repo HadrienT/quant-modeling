@@ -7,8 +7,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
+#include <mutex>
 #include <numeric>
+#include <tuple>
+#include <utility>
 
 namespace quantModeling::mc
 {
@@ -158,6 +162,38 @@ namespace quantModeling::mc
         return out;
     }
 
+    namespace
+    {
+        /// The fit takes 10 to 30 ms and a request asks for the same one
+        /// several times (a bumped run, a group of exercise dates): the last
+        /// few are kept, for every thread.
+        RoughKernelFactors cached_fit(Real H, std::size_t n_steps, int terms)
+        {
+            using Key = std::tuple<Real, std::size_t, int>;
+            constexpr std::size_t kKept = 32;
+            static std::mutex mutex;
+            static std::deque<std::pair<Key, RoughKernelFactors>> kept;
+            const Key key{H, n_steps, terms};
+            const auto find = [&]
+            { return std::find_if(kept.begin(), kept.end(), [&](const auto &k)
+                                  { return k.first == key; }); };
+            {
+                const std::lock_guard lock(mutex);
+                if (const auto it = find(); it != kept.end())
+                    return it->second;
+            }
+            RoughKernelFactors fit = fit_rough_kernel(H, n_steps, terms);
+            const std::lock_guard lock(mutex);
+            if (find() == kept.end())
+            {
+                if (kept.size() == kKept)
+                    kept.pop_front();
+                kept.emplace_back(key, fit);
+            }
+            return fit;
+        }
+    } // namespace
+
     RoughFactorScheme rough_factor_scheme(Real H, Real dt, std::size_t n_steps, int terms)
     {
         if (!(dt > 0.0) || n_steps == 0)
@@ -165,7 +201,7 @@ namespace quantModeling::mc
         // The far kernel is read on [1, n_steps] steps: a grid of a few steps
         // needs no more exponentials than it has lags.
         const int used = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(std::max(terms, 0)), n_steps - 1));
-        const RoughKernelFactors far = fit_rough_kernel(H, n_steps, std::max(used, 1));
+        const RoughKernelFactors far = cached_fit(H, n_steps, std::max(used, 1));
 
         const Real alpha = H - 0.5, root_dt = std::sqrt(dt), scale = std::sqrt(2.0 * H);
         // (W1's increment, the latest step's Volterra integral): the hybrid

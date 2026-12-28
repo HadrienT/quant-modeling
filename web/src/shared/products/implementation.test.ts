@@ -63,11 +63,11 @@ describe("How it is implemented", () => {
 				.find((l) => l.label === "Greeks")!.text;
 			expect(greeks, slug).toMatch(/\[@gilesSzpruch\]/);
 			expect(greeks, slug).toMatch(
-				/Black-Scholes, local volatility and rough Bergomi the greeks are that probability's own pathwise derivatives/,
+				/Black-Scholes and local volatility the greeks are that probability's own pathwise derivatives/,
 			);
 			// the smoothed second run, only under api/app's LAST_STEP_FALLBACK_MODELS
 			expect(greeks, slug).toMatch(
-				/Under Heston and stochastic-local volatility .* second run on the threshold smoothed over a half-width of 3 % of the initial level/,
+				/Under Heston, stochastic-local volatility and rough Bergomi .* second run on the threshold smoothed over a half-width of 3 % of the initial level/,
 			);
 			expect(greeks, slug).not.toMatch(/comparisons are smoothed|Vibrato/);
 			expect(
