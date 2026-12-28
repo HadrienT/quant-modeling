@@ -135,6 +135,29 @@ namespace quantModeling
         return variance;
     }
 
+    Real CrossCurrencyHullWhiteModel::late_payment_convexity(Time t, Time fixing, Time payment) const
+    {
+        if (!(t >= 0.0) || !(fixing >= t) || !(payment >= fixing))
+            throw InvalidInput("CrossCurrencyHullWhiteModel: need 0 <= t <= fixing <= payment");
+        if (fixing - t < 1e-14)
+            return 0.0;
+        const Real sd = domestic_.sigma(), sf = foreign_.sigma();
+        // In pieces of at most a year, as fx_implied_volatility.
+        const int pieces = static_cast<int>(std::ceil(fixing - t));
+        Real covariance = 0.0;
+        for (int k = 0; k < pieces; ++k)
+            covariance += integrate(fx_volatility_, t + (fixing - t) * k / pieces,
+                                    t + (fixing - t) * (k + 1) / pieces,
+                                    [&](Time u, Real ss)
+                                    {
+                                        const Real G = domestic_.G(u, fixing);
+                                        return sd * (domestic_.G(u, payment) - G) *
+                                               (rho_.domestic_fx * ss -
+                                                rho_.domestic_foreign * sf * foreign_.G(u, fixing) + sd * G);
+                                    });
+        return -covariance;
+    }
+
     CrossCurrencyHullWhiteModel::Transition
     CrossCurrencyHullWhiteModel::transition(Time s, Time t, Time numeraire_maturity) const
     {

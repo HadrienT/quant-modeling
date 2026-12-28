@@ -6,12 +6,23 @@ clarity first, no attention to speed. "MAR21.x" is the Basel text, "Art. 325x" t
 "UK 325x" is PRA2026/1, Market Risk: Advanced Standardised Approach (CRR) Part, Article 325x
 ("UK 325bd(8)": Internal Model Approach (CRR) Part); "US .209(b)" is section __.209(b) of the
 US final rule of 10 December 2026. Blueprint WP 37 §12 lists the differences.
-Scope: GIRR, CSR non-securitisation, equity, commodity, FX.
+Scope: GIRR, CSR non-securitisation, equity, commodity, FX; and the two CSR securitisation
+classes, added later by the author of the C++ from the same texts (WP 37 §14): a second
+writing of these two, not a second reader.
 """
 
 from math import exp, sqrt
 
-CLASSES = ("GIRR", "CSR_NON_SEC", "EQUITY", "COMMODITY", "FX")
+CLASSES = (
+    "GIRR",
+    "CSR_NON_SEC",
+    "EQUITY",
+    "COMMODITY",
+    "FX",
+    "CSR_SEC_NON_CTP",
+    "CSR_SEC_CTP",
+)
+CREDIT = ("CSR_NON_SEC", "CSR_SEC_NON_CTP", "CSR_SEC_CTP")
 MEASURES = ("DELTA", "VEGA", "CURVATURE")
 SCENARIOS = ("LOW", "MEDIUM", "HIGH")
 
@@ -227,6 +238,41 @@ CSR_INDICES = {
     "US": ("19", "20"),
 }
 
+# --- CSR securitisation, correlation trading portfolio: bucket -> risk weight in % --------
+# MAR21.59 Table 6; Art. 325ak Table 6; UK 325ak Table 6 (Basel's); US .209(b)(3)(ii) Table 5.
+# Sectors and qualities are those of the non-securitisations (MAR21.58, 21.61; Art. 325al).
+CTP_WEIGHTS = {
+    "BASEL": (4, 4, 8, 5, 4, 3, 2, 6, 13, 13, 16, 10, 12, 12, 12, 13),
+    "EU": (4, 4, 4, 8, 5, 4, 3, 2, 3, 6, 13, 13, 16, 10, 12, 12, 12, 13),
+    "UK": (4, 4, 8, 5, 4, 3, 2, 6, 13, 13, 16, 10, 12, 12, 12, 13),
+    "US": (4, 4, 8, 5, 4, 3, 2, 13, 13, 16, 10, 12, 12, 12, 16, 13),
+}
+# US Table 5: no covered bonds, speculative grade from 8, sub-speculative sovereigns 15, other 16
+US_CTP_BUCKETS = [(s, True) for s in range(7)] + [(s, False) for s in range(7)]
+US_CTP_BUCKETS += [(0, False), (8, None)]
+CTP_BUCKETS = {
+    r: {
+        str(i + 1): (
+            w / 100,
+            *(US_CTP_BUCKETS[i] if r == "US" else CSR_BUCKETS[r][str(i + 1)][1:]),
+        )
+        for i, w in enumerate(weights)
+    }
+    for r, weights in CTP_WEIGHTS.items()
+}
+# --- CSR securitisation, others: bucket -> risk weight in % --------------------------------
+# MAR21.64 Table 8, then x 1.25 (21.65) and x 1.75 (21.66), and 21.67; Art. 325am Table 7,
+# UK 325am Table 7 (the products, written out); US .209(b)(4)(ii) Table 7 (rounded).
+SENIOR = (0.9, 1.5, 2.0, 2.0, 0.8, 1.2, 1.2, 1.4)
+BY_PRODUCT = SENIOR + tuple(m * w for m in (1.25, 1.75) for w in SENIOR) + (3.5,)
+TRANCHE_WEIGHTS = {r: BY_PRODUCT for r in ("BASEL", "EU", "UK")}
+TRANCHE_WEIGHTS["US"] = (
+    *(0.90, 1.50, 2.00, 2.00, 0.80, 1.20, 1.20, 1.40),
+    *(1.13, 1.88, 2.50, 2.50, 1.00, 1.50, 1.50, 1.75),
+    *(1.58, 2.63, 3.50, 3.50, 1.40, 2.10, 2.10, 2.45),
+    3.50,
+)
+
 # --- Equity: bucket -> (spot risk weight, repo risk weight, correlation between names) ---
 # Weights: MAR21.77 Table 10, Art. 325ap(1) Table 8, UK 325ap(1) Table 8, US .209(b)(5)(ii)
 # Table 8. Correlations: MAR21.78(2), 325aq(2), UK 325aq(2), US .209(b)(5)(iii)(A)(2). All the
@@ -380,7 +426,7 @@ def risk_factors(p, r):
             return [((factor, "" if one else name, None), 1.0)]
         if factor == "XCCY" and name in ("USD", "EUR"):  # MAR21.8(3), Art. 325l(6)
             return [((factor, name, None), 1.0)]
-    elif cls == "CSR_NON_SEC" and factor in ("BOND", "CDS"):
+    elif cls in CREDIT and factor in ("BOND", "CDS"):
         # Two curves: also UK 325m(1), US .209(b)(2)(iii)(A)(3)
         curve = name if r == "EU" and EU_ONE_CURVE_PER_ISSUER else factor
         return [((name, t, curve), x) for t, x in map_to_tenors(p["tenor"], CSR_TENORS)]
@@ -409,6 +455,10 @@ def risk_weight(cls, measure, bucket, key, r, reporting, best):
         if r == "EU" and not liquid:
             liquid = erm_band(bucket) is not None  # Art. 325bd(5a)
         return rw / sqrt(2) if liquid else rw
+    if cls == "CSR_SEC_CTP":
+        return CTP_BUCKETS[r][bucket][0]
+    if cls == "CSR_SEC_NON_CTP":
+        return TRANCHE_WEIGHTS[r][int(bucket) - 1] / 100
     if cls == "CSR_NON_SEC":
         if (bucket, key[0]) in best:
             return CSR_BEST[r][1]
@@ -439,6 +489,10 @@ def name_rho(cls, bucket, same_name, r):
     """Correlation between two issuers or commodities of a bucket."""
     if same_name:
         return 1.0
+    if cls == "CSR_SEC_CTP":  # MAR21.60, Art. 325al
+        return 0.35
+    if cls == "CSR_SEC_NON_CTP":  # MAR21.68(1), Art. 325an(1), US .209(b)(4)(iii)
+        return 0.40
     if cls == "CSR_NON_SEC":  # MAR21.54(1), MAR21.55(1), Art. 325ai(1)
         return 0.80 if bucket in CSR_INDICES[r] else 0.35
     if cls == "EQUITY":
@@ -473,6 +527,10 @@ def delta_rho(cls, bucket, k, l, r, relief):
         i, j = sorted((GIRR_TENORS.index(k[2]), GIRR_TENORS.index(l[2])))
         return curve * GIRR_TENOR_RHO[i][j - i] / 100
     rho = name_rho(cls, bucket, k[0] == l[0], r)
+    if cls == "CSR_SEC_CTP":  # MAR21.60, Art. 325al, US .209(b)(3)(iii): 99.00 %
+        return rho * (1.0 if k[1] == l[1] else 0.65) * (1.0 if k[2] == l[2] else 0.99)
+    if cls == "CSR_SEC_NON_CTP":  # MAR21.68, Art. 325an(1)
+        return rho * (1.0 if k[1] == l[1] else 0.80) * (1.0 if k[2] == l[2] else 0.999)
     if cls == "CSR_NON_SEC":  # MAR21.54, 21.55, Art. 325ai(1)
         return rho * (1.0 if k[1] == l[1] else 0.65) * (1.0 if k[2] == l[2] else 0.999)
     if cls == "EQUITY":  # MAR21.78, Art. 325aq
@@ -516,8 +574,11 @@ def gamma(cls, b, c, r):
             if band is not None and band < 0.15:
                 return 0.80  # Art. 325ag(2)
         return 0.50  # MAR21.50, Art. 325ag(1), UK 325ag(1), US .209(b)(1)(vi)
-    if cls == "CSR_NON_SEC":
-        (_, sb, ib), (_, sc, ic) = (CSR_BUCKETS[r][x] for x in (b, c))
+    if cls == "CSR_SEC_NON_CTP":  # MAR21.70, Art. 325ao(1), US .209(b)(4)(iv)
+        return 0.0
+    if cls in CREDIT:  # CTP: MAR21.61, Art. 325al, US .209(b)(3)(iv)
+        table = CSR_BUCKETS if cls == "CSR_NON_SEC" else CTP_BUCKETS
+        (_, sb, ib), (_, sc, ic) = (table[r][x] for x in (b, c))
         if r == "EU" and not EU_BUCKET_9_IS_INVESTMENT_GRADE:
             ib, ic = (None if x == "9" else q for x, q in ((b, ib), (c, ic)))
         i, j = sorted((sb, sc))
@@ -616,6 +677,8 @@ def check_bucket(p, r, reporting):
         raise ValueError("no FX risk on the reporting currency")
     known = {
         "CSR_NON_SEC": CSR_BUCKETS[r],
+        "CSR_SEC_CTP": CTP_BUCKETS[r],
+        "CSR_SEC_NON_CTP": {str(i + 1) for i in range(25)},
         "EQUITY": EQUITY_BUCKETS,
         "COMMODITY": COMMODITY_TABLES[r],
     }
@@ -648,7 +711,7 @@ def sbm(positions: list[dict], rules: str, reporting_currency: str) -> dict:
                 # 325o(4), US .208(b)(3), (f)(3)
                 continue
             # One factor per currency, issuer or commodity: MAR21.8(5)(a), 21.9(3), 21.13(3)
-            key = p["name"] if cls in ("CSR_NON_SEC", "EQUITY", "COMMODITY") else ""
+            key = p["name"] if cls in (*CREDIT, "EQUITY", "COMMODITY") else ""
             if cls == "GIRR" and r == "US":
                 # One factor per curve, US .208(b)(3), or per currency, US .209(d)(1). One
                 # factor per currency whatever the curves in the others (UK 325l(9)).
@@ -675,6 +738,8 @@ def sbm(positions: list[dict], rules: str, reporting_currency: str) -> dict:
     for (cls, measure), buckets in net.items():
         others = {
             "CSR_NON_SEC": CSR_OTHER[r],
+            "CSR_SEC_CTP": "18" if r == "EU" else "16",
+            "CSR_SEC_NON_CTP": "25",  # MAR21.69, Art. 325an(2)
             "EQUITY": "11",
         }.get(cls)
         if measure != "CURVATURE":
@@ -700,7 +765,13 @@ def sbm(positions: list[dict], rules: str, reporting_currency: str) -> dict:
                 return scenario(g**2 if measure == "CURVATURE" else g, s)
 
             charge = curvature_charge if measure == "CURVATURE" else linear_charge
-            scenarios[s][cls][measure] = charge(buckets, rho, gam, others)
+            parts = [buckets]
+            if cls == "CSR_SEC_NON_CTP" and r != "US":
+                # MAR21.71, Art. 325ao(2), UK 325ao(2): a simple sum with bucket 25. Said
+                # of delta; READING: of vega and curvature too.
+                parts = [{b: x for b, x in buckets.items() if b != others}]
+                parts.append({b: x for b, x in buckets.items() if b == others})
+            scenarios[s][cls][measure] = sum(charge(x, rho, gam, others) for x in parts)
 
     # MAR21.7, Art. 325h(3)-(4), UK 325h(3)-(4), US .206(a)(6); multiplier: 2026/1221, Art. 495s(1)
     totals = {s: sum(sum(m.values()) for m in scenarios[s].values()) for s in SCENARIOS}

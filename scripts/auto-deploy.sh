@@ -10,19 +10,25 @@
 #
 # One tick:
 #   1. nothing new on origin/main, or that commit already failed  → exit
-#   2. its GitHub checks are still running                         → exit, next tick
-#   3. a check failed                                              → remember it, exit
+#   2. a check failed                                              → remember it, exit
+#   3. checks still running                                        → exit, next tick,
+#      unless the commit is a merge whose content its pull request already passed
+#      them all with (tested_in_pull_request below): then no need to wait
 #   4. fast-forward, run scripts/deploy.sh (build, restart, health gate)
 #   5. on failure: back to the previous commit, deploy.sh again, exit 1
 #
 # A commit that failed is not retried; push a fix and the new commit is tried.
 # Each attempt is recorded as a GitHub deployment (repository → Deployments).
+# Checks named in AUTODEPLOY_IGNORE (space separated) are neither waited for nor
+# read: publish-image pushes an image to the registry that no deploy uses, since
+# deploy.sh builds its own.
 # This file is the same in every repository that deploys this way.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BRANCH="${AUTODEPLOY_BRANCH:-main}"
 DEPLOY="${AUTODEPLOY_CMD:-scripts/deploy.sh}"
+IGNORE="${AUTODEPLOY_IGNORE-publish-image}"
 STATE="$(git rev-parse --absolute-git-dir)"
 FAILED_FILE="$STATE/autodeploy-failed"
 
@@ -58,8 +64,45 @@ fi
 
 # ── CI gate ──────────────────────────────────────────────────────────────────
 repo="$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')"
-checks="$(gh api "repos/$repo/commits/$target/check-runs?per_page=100" \
-  --jq '.check_runs[] | "\(.status) \(.conclusion) \(.name)"' 2>/dev/null)" || {
+# The checks of a commit, one "<status> <conclusion> <name>" per line, without
+# the ignored ones. Fails when GitHub does not answer.
+checks_of() {
+  local all
+  all="$(gh api "repos/$repo/commits/$1/check-runs?per_page=100" \
+    --jq '.check_runs[] | "\(.status) \(.conclusion) \(.name)"' 2>/dev/null)" || return 1
+  awk -v ignore="$IGNORE" '
+    BEGIN { n = split(ignore, names, " "); for (i = 1; i <= n; i++) skip[names[i]] = 1 }
+    { name = $0; sub(/^[^ ]+ [^ ]+ /, "", name); if (name != "" && !(name in skip)) print }
+  ' <<<"$all"
+}
+
+# Did the pull request merged by commit $1 already pass the checks listed in $2,
+# on exactly this content? Only when all of these hold:
+#   - $1 is a merge of two parents, main then the pull request's head;
+#   - the head contains that main, so a pull request to main ran its CI on the
+#     head's own content (GitHub tests the head merged into its base). One
+#     retargeted from another branch may not have: push to it before merging;
+#   - the merge has the same git tree as the head: not one byte differs;
+#   - every check run of the head is a success, re-runs and duplicates included
+#     (skipped is not enough), and every check that $1 lists is among them.
+# Anything else, an error included, is a no: the caller then waits for $1's CI.
+tested_in_pull_request() {
+  local parents main head done_there name
+  read -r -a parents <<<"$(git rev-list --parents -n 1 "$1")"
+  [[ ${#parents[@]} -eq 3 ]] || return 1
+  main="${parents[1]}"
+  head="${parents[2]}"
+  git merge-base --is-ancestor "$main" "$head" || return 1
+  [[ "$(git rev-parse "$1^{tree}")" == "$(git rev-parse "$head^{tree}")" ]] || return 1
+  done_there="$(checks_of "$head")" || return 1
+  [[ -n "$done_there" ]] || return 1
+  if grep -qv '^completed success ' <<<"$done_there"; then return 1; fi
+  while read -r _ _ name; do
+    grep -qxF "completed success $name" <<<"$done_there" || return 1
+  done <<<"$2"
+}
+
+checks="$(checks_of "$target")" || {
   log "GitHub unreachable, next tick"
   exit 0
 }
@@ -67,16 +110,19 @@ if [[ -z "$checks" ]]; then
   log "$(short "$target"): no CI run yet"
   exit 0
 fi
-if grep -qv '^completed ' <<<"$checks"; then
-  log "$(short "$target"): CI still running"
-  exit 0
-fi
-bad="$(grep -Ev '^completed (success|skipped|neutral) ' <<<"$checks" || true)"
+bad="$(grep '^completed ' <<<"$checks" | grep -Ev '^completed (success|skipped|neutral) ' || true)"
 if [[ -n "$bad" ]]; then
   echo "$target" >"$FAILED_FILE"
   log "$(short "$target"): CI failed, not deploying:"
   log "$bad"
   exit 0
+fi
+if grep -qv '^completed ' <<<"$checks"; then
+  if ! tested_in_pull_request "$target" "$checks"; then
+    log "$(short "$target"): CI still running"
+    exit 0
+  fi
+  log "$(short "$target"): same content as its pull request, whose CI is green"
 fi
 
 # ── Deploy, and roll back if it fails ────────────────────────────────────────
