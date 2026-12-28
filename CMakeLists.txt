@@ -408,6 +408,9 @@ if(QM_BUILD_CLI)
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
   target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
+  # Issue #880: a frozen market with the local-vol grid the library makes now.
+  add_executable(qm_slv_regrid benchmarks/slv_regrid.cpp)
+  target_link_libraries(qm_slv_regrid PRIVATE quantModeling)
   # Issue #681: the PDE leverage read by the forward density, the backward
   # 2D PDE and the Monte Carlo, against Black-Scholes or local vol.
   add_executable(qm_slv_pde_vs_mc benchmarks/slv_pde_vs_mc.cpp)
@@ -452,6 +455,16 @@ if(QM_BUILD_CLI)
   # against today's writings (bias, delta's variance, price, time a path).
   add_executable(qm_preintegration_bench benchmarks/preintegration.cpp)
   target_link_libraries(qm_preintegration_bench PRIVATE quantModeling)
+  # The same under Bates, where jumps refuse the conditioned writings.
+  add_executable(qm_preintegration_bates_bench benchmarks/preintegration_bates.cpp)
+  target_link_libraries(qm_preintegration_bates_bench PRIVATE quantModeling)
+  # Issue #747: the same preintegration under rough Bergomi, against the
+  # smoothed thresholds at the site's widths.
+  add_executable(qm_preintegration_rough_bench benchmarks/preintegration_rough.cpp)
+  target_link_libraries(qm_preintegration_rough_bench PRIVATE quantModeling)
+  # Issue #747: the library's autocalls against the page's greeks route.
+  add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
+  target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -543,6 +556,9 @@ if(QM_BUILD_TESTS)
     tests/testNumericalSmoothing.cpp
     tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
+    tests/testPreintegrationBates.cpp
+    tests/testPreintegrationRoughBergomi.cpp
+    tests/testPreintegrationAutocalls.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp

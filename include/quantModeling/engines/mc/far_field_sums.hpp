@@ -17,7 +17,8 @@ namespace quantModeling::mc
      * kLanes consecutive i are carried together: at a given k their terms
      * read contiguous dW1 entries and the chains are independent, which the
      * compiler vectorises without reassociating any sum. The bits are those
-     * of the plain double loop.
+     * of the plain double loop as long as multiply-adds are not fused, which
+     * the build's flags see to on x86-64 (CMakeLists.txt).
      *
      * Measured 2026-11-16 in RoughBergomiSimModel (server, one thread, a
      * one-year path on the daily grid, with the compensator table):

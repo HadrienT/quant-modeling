@@ -276,9 +276,8 @@ namespace quantModeling
     {
         LocalVolSimModel<Real> lv(100.0, 0.05, 0.02, {50.0, 100.0, 200.0}, {0.0, 2.0},
                                   {0.4, 0.4, 0.25, 0.25, 0.15, 0.15}, 1.0 / 12.0);
-        BatesSimModel<Real> jumps(100.0, 0.05, 0.02, 0.04, 1.5, 0.04, 0.8, -0.7, 0.3, -0.1, 0.1, 1.0 / 12.0);
         BatesSimModel<Real> no_own_part = heston({100.0, 0.05, 0.02, 0.04, 1.5, 0.04, 0.8, -1.0}, 1.0 / 12.0);
-        for (ISimulationModel<Real> *m : std::vector<ISimulationModel<Real> *>{&lv, &jumps, &no_own_part})
+        for (ISimulationModel<Real> *m : std::vector<ISimulationModel<Real> *>{&lv, &no_own_part})
         {
             const SimulationMCResult a = simulate(product(kDigital), *m, cpu(2000)),
                                      b = simulate(product(kDigital, false), *m, cpu(2000));

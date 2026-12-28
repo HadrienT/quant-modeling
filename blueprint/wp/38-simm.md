@@ -295,7 +295,9 @@ their tests. The margin stays here. What the protocol fixes, in short:
   2026-12-22): their figures are transcribed in the private quant-research. The
   calculation stays here: `simm_margin(..., parameters)` takes a version's figures
   from the caller, in the layout of `src/risk/simm_parameters/`, with the checks of
-  `gen_simm_parameters.py`. A risk class left out of the file is refused if a row
+  `gen_simm_parameters.py`: the shape of every table and, since #871, every figure
+  by its name (weights, thresholds and volatility ratios finite and > 0,
+  correlations in [-1, 1]). A risk class left out of the file is refused if a row
   asks for it. Given 2.9+2606 this way, the margins are the library's to the bit on
   both sides (`api/tests/test_simm_margin.py`).
 - **Data**: what the database holds, 1,668 to 1,752 dates per book. Dollar swaps are

@@ -1,0 +1,184 @@
+{
+ "rows": [
+  {
+   "note": "athena",
+   "label": "every implied vol x 1.5",
+   "pde": 921.1296711845441,
+   "pde_grid_move": -0.12113934373257962,
+   "price": 920.9754494035344,
+   "se": 0.23282247336998868,
+   "gap": -0.15422178100970996,
+   "clamped_mass": 1.8713276551055613e-08,
+   "served": true
+  },
+  {
+   "note": "athena",
+   "label": "every implied vol x 0.6",
+   "pde": 1005.0470788965273,
+   "pde_grid_move": 0.01239784230517671,
+   "price": 1005.0561549852155,
+   "se": 0.07433673745727078,
+   "gap": 0.009076088688175332,
+   "clamped_mass": 1.6661460453658032e-09,
+   "served": true
+  },
+  {
+   "note": "athena",
+   "label": "vol of vol 3 (Feller ratio 0.05)",
+   "pde": 964.7915043426531,
+   "pde_grid_move": 0.29869909663045746,
+   "price": 956.7617423924639,
+   "se": 0.17814804075890595,
+   "gap": -8.02976195018914,
+   "clamped_mass": 0.056565154776111404,
+   "served": false
+  },
+  {
+   "note": "athena",
+   "label": "correlation -0.95",
+   "pde": 971.7015219012162,
+   "pde_grid_move": -0.02577100801954657,
+   "price": 971.841671295198,
+   "se": 0.13170382542367934,
+   "gap": 0.14014939398180104,
+   "clamped_mass": 0.0001911247293584922,
+   "served": true
+  },
+  {
+   "note": "athena",
+   "label": "spot down 30 %, local vol held",
+   "pde": 843.5653096536529,
+   "pde_grid_move": -0.3443504535515558,
+   "price": 843.8164188053142,
+   "se": 0.25387015842255156,
+   "gap": 0.2511091516613533,
+   "clamped_mass": 0.08898959654124658,
+   "served": false
+  },
+  {
+   "note": "athena",
+   "label": "spot up 20 %, local vol held",
+   "pde": 990.660473706285,
+   "pde_grid_move": -0.04182830148602079,
+   "price": 990.5037763061762,
+   "se": 0.11642537540573993,
+   "gap": -0.15669740010878286,
+   "clamped_mass": 0.005922596819233937,
+   "served": false
+  },
+  {
+   "note": "athena",
+   "label": "first date in one week",
+   "pde": 1053.7526518238863,
+   "pde_grid_move": 0.2811376473330256,
+   "price": 1053.7839559854797,
+   "se": 0.13251529522881186,
+   "gap": 0.031304161593425306,
+   "clamped_mass": 8.070861241547368e-09,
+   "served": true
+  },
+  {
+   "note": "athena",
+   "label": "first date tomorrow",
+   "pde": 1054.933033939232,
+   "pde_grid_move": 0.8711773125078253,
+   "price": 1055.092686385483,
+   "se": 0.12840313477565948,
+   "gap": 0.15965244625090236,
+   "clamped_mass": 8.070861241547368e-09,
+   "served": true
+  },
+  {
+   "note": "phoenix",
+   "label": "every implied vol x 1.5",
+   "pde": 966.6087442310832,
+   "pde_grid_move": -0.11246375023097244,
+   "price": 966.5989092980208,
+   "se": 0.23588788547154638,
+   "gap": -0.009834933062393247,
+   "clamped_mass": 1.8713276551055613e-08,
+   "served": true
+  },
+  {
+   "note": "phoenix",
+   "label": "every implied vol x 0.6",
+   "pde": 1036.8270967658348,
+   "pde_grid_move": 0.006380881265386051,
+   "price": 1036.7961470881964,
+   "se": 0.04974880840592679,
+   "gap": -0.030949677638318462,
+   "clamped_mass": 1.6661460453658032e-09,
+   "served": true
+  },
+  {
+   "note": "phoenix",
+   "label": "vol of vol 3 (Feller ratio 0.05)",
+   "pde": 1013.170615420621,
+   "pde_grid_move": 0.029224478338392146,
+   "price": 1012.6209721047522,
+   "se": 0.10147783057658505,
+   "gap": -0.5496433158687068,
+   "clamped_mass": 0.056565154776111404,
+   "served": false
+  },
+  {
+   "note": "phoenix",
+   "label": "correlation -0.95",
+   "pde": 1011.6689681116083,
+   "pde_grid_move": -0.010947789297574673,
+   "price": 1011.5566265497432,
+   "se": 0.11516916007153556,
+   "gap": -0.11234156186503697,
+   "clamped_mass": 0.0001911247293584922,
+   "served": true
+  },
+  {
+   "note": "phoenix",
+   "label": "spot down 30 %, local vol held",
+   "pde": 899.0763504494234,
+   "pde_grid_move": -0.3415843652063586,
+   "price": 899.2523025425855,
+   "se": 0.2377841603234739,
+   "gap": 0.17595209316209548,
+   "clamped_mass": 0.08898959654124658,
+   "served": false
+  },
+  {
+   "note": "phoenix",
+   "label": "spot up 20 %, local vol held",
+   "pde": 1040.3464749838126,
+   "pde_grid_move": 0.06933255533681404,
+   "price": 1040.4770976217562,
+   "se": 0.08471769004928024,
+   "gap": 0.13062263794358842,
+   "clamped_mass": 0.005922596819233937,
+   "served": false
+  },
+  {
+   "note": "phoenix",
+   "label": "first date in one week",
+   "pde": 1050.5932913336874,
+   "pde_grid_move": -0.05708477666485123,
+   "price": 1050.617048958975,
+   "se": 0.0760933837870243,
+   "gap": 0.023757625287544215,
+   "clamped_mass": 8.070861241547368e-09,
+   "served": true
+  },
+  {
+   "note": "phoenix",
+   "label": "first date tomorrow",
+   "pde": 1053.5780344449606,
+   "pde_grid_move": -0.379585168435824,
+   "price": 1053.5252717399107,
+   "se": 0.06174649949630525,
+   "gap": -0.05276270504987224,
+   "clamped_mass": 8.070861241547368e-09,
+   "served": true
+  }
+ ],
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 1565
+ }
+}

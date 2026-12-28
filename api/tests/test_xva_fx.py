@@ -64,6 +64,7 @@ def store(monkeypatch):
             quotes=[],
             vols=[],
             vol_trades=[],
+            mean_reversion_free=True,
         ),
     )
     monkeypatch.setattr(

@@ -229,37 +229,21 @@ namespace quantModeling
             using std::max;
             using std::sqrt;
 
-            // The W1 increments are known before the path is stepped (each is
-            // its own gaussian times l11), so every far-field sum is computed
-            // first, several at once (far_field_sums), each in its original
-            // order: identical bits, without the serial dependency of one
-            // sum's additions on the step loop.
-            thread_local std::vector<Real> dW1, far;
-            dW1.assign(n_steps_ + 1, 0.0);
-            far.assign(n_steps_ + 1, 0.0);
-            for (std::size_t i = 1; i <= n_steps_; ++i)
-                dW1[i] = l11_ * gaussians[3 * (i - 1)];
-            mc::far_field_sums(b_pow_alpha_.data(), dW1.data(), n_steps_, far.data());
+            const VolterraDriver &driver = volterra_driver(gaussians);
 
             T S = s0_;
-            // V_0: ξ0 flat, or the curve's first value.
-            T v_prev = xi_curve_.xi.empty() ? xi0_ : T(xi_at_[0]);
+            T v_prev = initial_variance();
             // Per path, not per step: on the AAD tape each is one node rather
             // than one a step.
             const T rho_bar = sqrt(max(1.0 - rho_ * rho_, 0.0));
             const T half_eta2 = 0.5 * eta_ * eta_;
             const T drift = (r_ - q_) * dt_;
             std::size_t next_event = 0;
-            std::size_t g = 0;
 
             for (std::size_t i = 1; i <= n_steps_; ++i)
             {
-                const double z_a = gaussians[g++];
-                const double z_b = gaussians[g++];
-                const double z2 = gaussians[g++];
-
-                const Real dw1_i = dW1[i];
-                const Real y_i = l21_ * z_a + l22_ * z_b;
+                const double z2 = gaussians[3 * (i - 1) + 2];
+                const Real dw1_i = driver.dW1[i];
 
                 // Advance S over [t_{i-1}, t_i] using v_prev = V(t_{i-1})
                 // (left-point Euler on the log-price -- same convention as
@@ -273,17 +257,54 @@ namespace quantModeling
                 else
                     S = S * exp(sqrt(v_prev) * dz_i - v_prev * half_dt_ + drift);
 
-                const Real w_tilde_i = sqrt_2alpha_plus_1_ * (y_i + dt_pow_alpha_ * far[i]);
-
-                // The one place eta enters: rescaling an already-computed
-                // real Volterra value into the next step's variance level.
-                // The curve's ξ0(t_i) is market data, a double: multiplying
-                // by it records no constant node on the tape.
-                const T wick = exp(eta_ * w_tilde_i - half_eta2 * compensator_[i]);
-                v_prev = xi_curve_.xi.empty() ? T(xi0_ * wick) : T(xi_at_[i] * wick);
+                v_prev = variance_at(i, gaussians, driver, half_eta2);
 
                 while (next_event < event_step_.size() && event_step_[next_event] == i)
                     write_sample(path, next_event++, S, v_prev);
+            }
+        }
+
+        /// The variance reads W1 and the Volterra integral's own draw, never
+        /// z2, the spot's: given them ln S is affine in W2 (|rho| < 1).
+        bool prepare_affine_log_spot() override { return std::fabs(to_double(rho_)) < 1.0; }
+
+        /// generate_path()'s own path: a step's third gaussian is W2's there
+        /// too, so the draws need no other reading. On the uniform grid
+        /// y = sum z2 / sqrt(n) and c(t_i) = rho_bar sum sqrt(V) dt / sqrt(T).
+        void affine_log_spot(std::span<const double> gaussians, std::span<T> log_spot, std::span<T> slope,
+                             double &y) const override
+        {
+            using std::log;
+            using std::sqrt;
+            const VolterraDriver &driver = volterra_driver(gaussians);
+            const double direction = 1.0 / std::sqrt(static_cast<double>(n_steps_));
+            y = 0.0;
+            for (std::size_t i = 1; i <= n_steps_; ++i)
+                y += direction * gaussians[3 * (i - 1) + 2];
+
+            const T rho_bar = sqrt(1.0 - rho_ * rho_);
+            const T half_eta2 = 0.5 * eta_ * eta_;
+            const T drift = (r_ - q_) * dt_;
+            T a = log(s0_), vols(0.0), v = initial_variance();
+            std::size_t next_event = 0;
+            for (std::size_t i = 1; i <= n_steps_; ++i)
+            {
+                const double own = sqrt_dt_ * (gaussians[3 * (i - 1) + 2] - y * direction);
+                const T vol = sqrt(v);
+                const T dz = rho_ * driver.dW1[i] + rho_bar * own;
+                if (carry_)
+                    a = a + vol * dz - v * half_dt_ + (drift + carry_->step_log_carry(i - 1, dt_));
+                else
+                    a = a + vol * dz - v * half_dt_ + drift;
+                vols = vols + vol;
+                // The variance beyond the last step is not read.
+                if (i < n_steps_)
+                    v = variance_at(i, gaussians, driver, half_eta2);
+                for (; next_event < event_step_.size() && event_step_[next_event] == i; ++next_event)
+                {
+                    log_spot[next_event] = a;
+                    slope[next_event] = rho_bar * vols * (sqrt_dt_ * direction);
+                }
             }
         }
 
@@ -301,6 +322,49 @@ namespace quantModeling
         Real H() const { return H_; }
 
       private:
+        /// What the variance reads of a path's gaussians, step by step from 1.
+        struct VolterraDriver
+        {
+            std::vector<Real> dW1; ///< W1's increments
+            std::vector<Real> far; ///< the far-field sums
+        };
+
+        /// The W1 increments are known before the path is stepped (each is
+        /// its own gaussian times l11), so every far-field sum is computed
+        /// first, several at once (far_field_sums), each in its original
+        /// order: identical bits, without the serial dependency of one
+        /// sum's additions on the step loop. The calling thread's buffer,
+        /// valid until its next path.
+        const VolterraDriver &volterra_driver(std::span<const double> gaussians) const
+        {
+            thread_local VolterraDriver driver;
+            driver.dW1.assign(n_steps_ + 1, 0.0);
+            driver.far.assign(n_steps_ + 1, 0.0);
+            for (std::size_t i = 1; i <= n_steps_; ++i)
+                driver.dW1[i] = l11_ * gaussians[3 * (i - 1)];
+            mc::far_field_sums(b_pow_alpha_.data(), driver.dW1.data(), n_steps_, driver.far.data());
+            return driver;
+        }
+
+        /// V_0: ξ0 flat, or the curve's first value.
+        T initial_variance() const { return xi_curve_.xi.empty() ? xi0_ : T(xi_at_[0]); }
+
+        /// V(t_i), i >= 1; `half_eta2` is eta^2 / 2, one node a path.
+        T variance_at(std::size_t i, std::span<const double> gaussians, const VolterraDriver &driver,
+                      const T &half_eta2) const
+        {
+            using std::exp;
+            const Real y_i = l21_ * gaussians[3 * (i - 1)] + l22_ * gaussians[3 * (i - 1) + 1];
+            const Real w_tilde_i = sqrt_2alpha_plus_1_ * (y_i + dt_pow_alpha_ * driver.far[i]);
+
+            // The one place eta enters: rescaling an already-computed
+            // real Volterra value into the next step's variance level.
+            // The curve's ξ0(t_i) is market data, a double: multiplying
+            // by it records no constant node on the tape.
+            const T wick = exp(eta_ * w_tilde_i - half_eta2 * compensator_[i]);
+            return xi_curve_.xi.empty() ? T(xi0_ * wick) : T(xi_at_[i] * wick);
+        }
+
         /// Event e reads the path at its grid date; rates and forwards at the
         /// event's own date.
         void write_sample(Scenario<T> &path, std::size_t e, const T &S, const T &v) const

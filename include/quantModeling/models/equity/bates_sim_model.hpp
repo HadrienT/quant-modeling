@@ -75,6 +75,12 @@ namespace quantModeling
      * aad::max, which records a real (if kinked) subgradient, the same way
      * a local-vol grid lookup's clamped edges do.
      *
+     * Given the variance's draws and the jumps, ln S is affine in the spot's
+     * own Brownian motion, so a script's digitals and knock-outs can be
+     * integrated along it (prepare_affine_log_spot, issue #747), with jumps
+     * too, where init() refuses knockOut*() and lastStep*() with jumps: the
+     * integral needs no lognormal last step.
+     *
      * With a ForwardCurve (set_forward_curve, WP 32 F2), every step's rate
      * argument is the curve's carry rate over it plus r, and discounting
      * reads its DF(t) (curve_carry.hpp): r and q become parallel shifts.
@@ -123,10 +129,16 @@ namespace quantModeling
         void init(const TimeLine &product_timeline,
                   const std::vector<SampleDef> &defline) override
         {
+            // The constructor's rule again, for a parameter bumped in place: a
+            // negative intensity has a compensator and no jumps.
+            if (to_double(lambda_) < 0.0)
+                throw InvalidInput("BatesSimModel: lambda must be >= 0");
             refuse_bridge_survivals(defline, "BatesSimModel");
             has_last_step_ = mc::asks_last_step(defline);
             // Knock-outs (#369): the spot's step conditioned on survival,
-            // lognormal given the variance -- Heston's, not with jumps.
+            // lognormal given the variance -- Heston's, not with jumps, which
+            // only the preintegration takes (preintegrates() inits on the
+            // hard defline, without monitors).
             has_knock_out_ = mc::check_knock_outs(defline, "BatesSimModel");
             if (has_knock_out_ && !(to_double(lambda_) == 0.0))
                 refuse_knock_outs(defline, "BatesSimModel with jumps");
@@ -161,15 +173,14 @@ namespace quantModeling
             return true;
         }
 
-        /// Heston (no jumps): W_spot = rho W_v + sqrt(1 - rho^2) W_perp, and
-        /// the variance does not see W_perp, so ln S is affine in it. The
-        /// jumps are independent of W_perp too: Bates is a later lot of #747.
+        /// W_spot = rho W_v + sqrt(1 - rho^2) W_perp, and neither the variance
+        /// nor the jumps see W_perp, so ln S is affine in it.
         bool prepare_affine_log_spot() override
         {
             using std::exp;
             using std::sqrt;
             direction_.clear();
-            if (!(to_double(lambda_) == 0.0) || !(std::fabs(to_double(rho_)) < 1.0) || sim_timeline_.empty())
+            if (!(std::fabs(to_double(rho_)) < 1.0) || sim_timeline_.empty())
                 return false;
             Time t_prev = 0.0;
             for (const Time t : sim_timeline_)
@@ -184,7 +195,10 @@ namespace quantModeling
 
         /// A step's gaussians: Euler reads W_perp's from the first and W_v's
         /// from the second; QE, as generate_path(), the variance's from the
-        /// first and the spot's own from the second.
+        /// first and the spot's own from the second. The jumps are
+        /// generate_path()'s, from the third and the fourth, and so is their
+        /// score (add_path_score): it does not depend on y, so the integral
+        /// of payoff times score is the score times the integral.
         void affine_log_spot(std::span<const double> gaussians, std::span<T> log_spot, std::span<T> slope,
                              double &y) const override
         {
@@ -199,6 +213,9 @@ namespace quantModeling
                 y += direction_[i] * gaussians[4 * i + own];
             const mc::HestonParamsT<T> hp{v0_, kappa_, theta_, xi_, rho_};
             T a = log(s0_), c(0.0), v = v0_;
+            const bool jumps = to_double(lambda_) > 0.0;
+            path_jumps_ = 0.0;
+            path_time_ = 0.0;
             Time t_prev = 0.0;
             for (std::size_t i = 0; i < n; ++i)
             {
@@ -228,6 +245,15 @@ namespace quantModeling
                     // heston_variance_step on W_v itself: rho z + sqrt(1 - rho^2) z' = z_v
                     v = v + kappa_ * (theta_ - v_plus) * dt + xi_ * sqrt_v_plus * (sqdt * z_v);
                 }
+                path_time_ += dt;
+                if (jumps)
+                    if (const int n_jumps = sample_poisson(norm_cdf(gaussians[4 * i + 2]), to_double(lambda_) * dt);
+                        n_jumps > 0)
+                    {
+                        const double count = static_cast<double>(n_jumps);
+                        path_jumps_ += count;
+                        a = a + (count * jump_mean_ + std::sqrt(count) * jump_vol_ * gaussians[4 * i + 3]);
+                    }
                 if (const std::ptrdiff_t event = event_index_of_step_[i]; event >= 0)
                 {
                     log_spot[static_cast<std::size_t>(event)] = a;
@@ -491,8 +517,8 @@ namespace quantModeling
                 carry_->append_parameters(params_, labels_);
         }
 
-        // The last generate_path()'s jump count and simulated time, for
-        // add_path_score() (per path, not part of the model's state).
+        // The last path's jump count and simulated time (generate_path() or
+        // affine_log_spot()), for add_path_score() (per path, not part of the model's state).
         mutable double path_jumps_ = 0.0;
         mutable double path_time_ = 0.0;
         T s0_{}, r_{}, q_{}, v0_{}, kappa_{}, theta_{}, xi_{}, rho_{}, lambda_{},

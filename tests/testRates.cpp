@@ -411,6 +411,7 @@ namespace quantModeling
         const HullWhiteCalibration c = calibrate_hull_white(ois, proj, quotes);
         EXPECT_TRUE(c.report.converged);
         EXPECT_NEAR(c.mean_reversion, 0.045, 1e-6);
+        EXPECT_TRUE(c.mean_reversion_free);
         EXPECT_NEAR(c.sigma, 0.0105, 1e-8);
         EXPECT_LT(c.report.rmse, 1e-4); // bp
     }
@@ -424,7 +425,25 @@ namespace quantModeling
             quotes.push_back({e, 10.0 - e, hull_white_atm_normal_vol(truth, e, 10.0 - e)});
         const HullWhiteCalibration c = calibrate_hull_white(ois, ois, quotes, 1, 4, 0.02);
         EXPECT_DOUBLE_EQ(c.mean_reversion, 0.02);
+        EXPECT_FALSE(c.mean_reversion_free);
         EXPECT_NEAR(c.sigma, 0.009, 1e-8);
+    }
+
+    TEST(HullWhiteCalibration, AFitStoppedAtTheBoundSaysThatOnlySigmaFollowsTheQuotes)
+    {
+        // Vols that rise with the tenor ask for a negative mean reversion.
+        const DiscountCurve ois = ois_curve();
+        const HullWhiteCurveModel truth(-0.02, 0.009, ois);
+        std::vector<SwaptionVolQuote> quotes;
+        for (const Time e : {1.0, 5.0})
+            for (const Time t : {2.0, 10.0})
+                quotes.push_back({e, t, hull_white_atm_normal_vol(truth, e, t)});
+        const HullWhiteCalibration c = calibrate_hull_white(ois, ois, quotes);
+        EXPECT_NEAR(c.mean_reversion, 1e-4, 1e-9);
+        EXPECT_FALSE(c.mean_reversion_free);
+        // The same verdict as the sensitivities of the fit.
+        const HullWhiteCurveModel fitted(c.mean_reversion, c.sigma, ois);
+        EXPECT_FALSE(hull_white_calibration_sensitivity(fitted, quotes, 1, 4, false).mean_reversion_free);
     }
 
 } // namespace quantModeling
