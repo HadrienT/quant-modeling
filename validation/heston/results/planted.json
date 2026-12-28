@@ -1,0 +1,1826 @@
+{
+ "limits": {
+  "formula": 0.001,
+  "random": 1.0,
+  "recovery": 0.001,
+  "fit": 0.01,
+  "forward": 0.0,
+  "exotics": 0.3,
+  "coarse": 0.5
+ },
+ "mistakes": [
+  {
+   "mistake": 0,
+   "label": "none",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 9.162059999567873e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.0004649096186175039,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 0.12955770446803427,
+     "limit": 0.5617571991864548,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 1,
+   "label": "formula: today's variance used as the long-run one",
+   "seen_by": [
+    "exotics",
+    "fit",
+    "formula",
+    "random",
+    "recovery"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -0.0037686153626736996,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -0.7854882104692571,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -0.0002487395043809183,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -0.18898397350665164,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -2.891967388867009,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -0.05755502381403091,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -2.348597845730069,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -9.071840564638336,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -5.037995685388371,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -4.732366965570577,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": -13.273980845513393,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": -15.30266496034448,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 2723.314658905327,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 1.0836091170498392,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 2.192375903258177,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": -8.942282859676354,
+     "limit": 0.5617571991864548,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 2,
+   "label": "formula: first term of the series not halved",
+   "seen_by": [
+    "exotics",
+    "fit",
+    "formula",
+    "random",
+    "recovery"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": 123.56857348658673,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": 258.2042706845997,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": 363.3374964499019,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": 216.89068470705718,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": 357.9084893571632,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": 459.22970666503596,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": 274.7443199215289,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": 414.0776757650882,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": 510.13552416972203,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": 274.72413490397156,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 407.72467913272203,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 498.6312327388367,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 38220.30217551521,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 0.9983333333333333,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": NaN,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 414.20723347005026,
+     "limit": 0.5617571991864548,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 3,
+   "label": "formula: series cut too close to the centre",
+   "seen_by": [
+    "formula",
+    "random",
+    "recovery"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -0.019610157886290835,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -0.02157482357063145,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -0.0017028558818104392,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -0.048168388255703576,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -0.0491919359447337,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -0.049322138942478805,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -0.041881994439108894,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -0.042894458571680616,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -0.04325859911856256,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -0.022816189556579047,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": -0.02340347952713273,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": -0.023647391940734508,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 6.691882566545812,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 0.0033327970412824204,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.0011110616540224716,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 0.08666324639030876,
+     "limit": 0.5617571991864548,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 4,
+   "label": "formula: number of terms never increased",
+   "seen_by": [
+    "exotics",
+    "fit",
+    "formula",
+    "random",
+    "recovery"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": NaN,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -0.0062418550232905545,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 0.010155213839937005,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": -0.018213934169509116,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": Infinity,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 0.007278894054807417,
+     "limit": 0.001,
+     "seen": true
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.7414459582829107,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": NaN,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 5,
+   "label": "calibration: every error divided by the first quote's vega",
+   "seen_by": [
+    "fit"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 6.56243948071733e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.12721276818015487,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 0.12955770446803427,
+     "limit": 0.5617571991864548,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 6,
+   "label": "calibration: first screening of the starting points cut to two iterations",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 2.4336765935828453e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.00046492810237852567,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16930282018745402,
+     "limit": 0.6890566086468479,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.45343708889220125,
+     "limit": 1.5665050420855615,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -0.05606734985438777,
+     "limit": 0.6078973728986572,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 0.06204393171026368,
+     "limit": 0.7052076511342437,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 0.12955770446803427,
+     "limit": 0.5617571991864548,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.185088983789214,
+     "limit": 0.6285469874125993,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 0.0930157241584908,
+     "limit": 0.4352511369834429,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 7,
+   "label": "simulation: variance's atom at zero forgotten in the martingale correction",
+   "seen_by": [
+    "coarse",
+    "exotics",
+    "forward"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 9.162059999567873e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.0004649096186175039,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 198.75417165292663,
+     "limit": 1.0382571013645836,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 442.82663553364637,
+     "limit": 2.4941633076191847,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": -4.205895459839756,
+     "limit": 0.617246981977755,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": -30.58684181787489,
+     "limit": 0.644467789924621,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 8.667561112759032,
+     "limit": 0.47852172635402285,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 142.9184195502135,
+     "limit": 0.8540779303189934,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 19.379403832552555,
+     "limit": 0.4208201668001076,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 8,
+   "label": "simulation: factor 2 lost in the variance of the variance",
+   "seen_by": [
+    "coarse",
+    "exotics"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 9.162059999567873e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.0004649096186175039,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.16265659124553622,
+     "limit": 0.8784668532880198,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.5485447658068097,
+     "limit": 1.569155799140466,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": 1.7595007654053596,
+     "limit": 0.6458778882326339,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 3.4863160790862935,
+     "limit": 0.7519311736204255,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 0.22789414133404762,
+     "limit": 0.6033700366542425,
+     "seen": false
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 0.7895913100309429,
+     "limit": 0.7386478454104997,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 1.9550805097622117,
+     "limit": 0.4335287240451886,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 9,
+   "label": "simulation: first step's carry used at every step",
+   "seen_by": [
+    "coarse",
+    "exotics",
+    "forward"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 9.162059999567873e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.0004649096186175039,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 10.50839008244236,
+     "limit": 0.6962677059404121,
+     "seen": true
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 17.830174369573342,
+     "limit": 1.594316650331362,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": 0.6977039811278143,
+     "limit": 0.6058806671367907,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 5.608744385769313,
+     "limit": 0.7035077168894341,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": 1.2015244878785722,
+     "limit": 0.5472192607031483,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 6.16423336893061,
+     "limit": 0.6350771562827984,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": 2.05231027444097,
+     "limit": 0.433321535183794,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 10,
+   "label": "simulation: spot's own noise not reduced by the correlation",
+   "seen_by": [
+    "coarse",
+    "exotics"
+   ],
+   "rows": [
+    {
+     "check": "formula",
+     "what": "call 70% at 0.083 y",
+     "gap": -7.537437340943143e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.083 y",
+     "gap": -7.565503779005667e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.083 y",
+     "gap": -7.465609771009629e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 0.25 y",
+     "gap": -1.544094629934989e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 0.25 y",
+     "gap": -1.5429151289936271e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 0.25 y",
+     "gap": -1.5437494338410573e-09,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 1 y",
+     "gap": -4.939124664815608e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 1 y",
+     "gap": -4.939550990457064e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 1 y",
+     "gap": -4.93846741278503e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 70% at 2 y",
+     "gap": -2.1714186004828662e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 100% at 2 y",
+     "gap": 3.470290721452329e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "formula",
+     "what": "call 120% at 2 y",
+     "gap": 4.0677861079529976e-10,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "random",
+     "what": "200 random sets, worst",
+     "gap": 0.0002294903217943144,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "recovery",
+     "what": "known parameters",
+     "gap": 9.162059999567873e-11,
+     "limit": 0.001,
+     "seen": false
+    },
+    {
+     "check": "fit",
+     "what": "error on the market, vol points",
+     "gap": 0.0004649096186175039,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 1 y",
+     "gap": 0.18970480578070692,
+     "limit": 0.8818291424841249,
+     "seen": false
+    },
+    {
+     "check": "forward",
+     "what": "S at 2 y",
+     "gap": 0.5528395032534945,
+     "limit": 2.199959101960671,
+     "seen": false
+    },
+    {
+     "check": "coarse",
+     "what": "put 70% at 1 y, 12 steps",
+     "gap": 5.411779489225168,
+     "limit": 0.6140995775421079,
+     "seen": true
+    },
+    {
+     "check": "coarse",
+     "what": "put 100% at 1 y, 12 steps",
+     "gap": 17.057376395192037,
+     "limit": 0.7648117577808526,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "put",
+     "gap": -1.720248032947751,
+     "limit": 0.6360813783100215,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "forward",
+     "gap": 14.959067473322392,
+     "limit": 0.7705856825352337,
+     "seen": true
+    },
+    {
+     "check": "exotics",
+     "what": "cliquet",
+     "gap": -3.5678487248823814,
+     "limit": 0.432260940772923,
+     "seen": true
+    }
+   ]
+  }
+ ],
+ "run": {
+  "commit": "74016fcb7e",
+  "seconds": 0
+ }
+}
