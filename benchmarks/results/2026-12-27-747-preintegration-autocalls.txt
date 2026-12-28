@@ -1,0 +1,249 @@
+Issue #747, autocalls under the analytic preintegration (branch claude/747-autocalls), 2026-12-27.
+Cloud container, Intel(R) Xeon(R) Processor, 4 cores, shared machine (load average about 1.5), no GPU, commit c6b11ab.
+qm_preintegration_autocalls_bench <mode> api/app/product_library <law> <steps> <paths> [<seeds or repeats>] [<threads>]
+
+== time: black-scholes, 0 steps a year, 4096 paths
+us a path, one thread, the fastest of 5 interleaved runs of 4096 paths
+phoenix-autocall  price: written     0.63 pre     5.26 ratio  8.33 | adjoint: site     2.96 pre    19.45 ratio  6.57
+athena-autocall   price: written     0.14 pre     1.34 ratio  9.56 | adjoint: site     0.75 pre     4.66 ratio  6.18
+
+== time: study, 64 steps a year, 4096 paths
+us a path, one thread, the fastest of 5 interleaved runs of 4096 paths
+phoenix-autocall  price: written     9.14 pre    12.05 ratio  1.32 | adjoint: site    25.14 pre    44.64 ratio  1.78
+athena-autocall   price: written    12.64 pre    11.32 ratio  0.90 | adjoint: site    35.57 pre    42.38 ratio  1.19
+
+== time: spy, 64 steps a year, 4096 paths
+us a path, one thread, the fastest of 5 interleaved runs of 4096 paths
+phoenix-autocall  price: written     9.16 pre    11.80 ratio  1.29 | adjoint: site    25.09 pre    44.18 ratio  1.76
+athena-autocall   price: written    12.78 pre    11.32 ratio  0.89 | adjoint: site    35.47 pre    42.29 ratio  1.19
+
+== time: study, 252 steps a year, 2048 paths
+us a path, one thread, the fastest of 5 interleaved runs of 2048 paths
+phoenix-autocall  price: written    35.61 pre    33.34 ratio  0.94 | adjoint: site    93.94 pre   121.57 ratio  1.29
+athena-autocall   price: written    51.85 pre    43.25 ratio  0.83 | adjoint: site   139.71 pre   157.86 ratio  1.13
+
+== time: spy, 252 steps a year, 2048 paths
+us a path, one thread, the fastest of 5 interleaved runs of 2048 paths
+phoenix-autocall  price: written    35.96 pre    32.97 ratio  0.92 | adjoint: site    94.35 pre   121.79 ratio  1.29
+athena-autocall   price: written    52.43 pre    43.24 ratio  0.82 | adjoint: site   140.10 pre   158.43 ratio  1.13
+
+== path: black-scholes, 0 steps a year, 400000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1032.542    0.061      1468 |   -0.0861   0.0050      10.19      13.1   0.0001
+phoenix-autocall  site     |  1032.543    0.061      1466 |    0.0008   0.0054      11.52     13.61   0.0002
+phoenix-autocall  pre      |  1032.626    0.025       249 |   -0.0045   0.0018      1.326     3.291   0.0000
+athena-autocall   written  |   962.410    0.228     20818 |    0.2412   0.0016      1.036     17.56   0.0001
+athena-autocall   site     |   963.080    0.217     18754 |    3.6618   0.0147       86.3        13   0.0003
+athena-autocall   pre      |   962.826    0.047       865 |    3.6694   0.0024      2.222     3.441   0.0000
+
+== path: spy, 252 steps a year, 100000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1015.003    0.371     13745 | 362229.4394 367378.2354   1.35e+16  9.98e+04   0.9990
+phoenix-autocall  site     |  1015.033    0.372     13824 |   -0.1852   0.0486      236.2       262   0.0078
+phoenix-autocall  pre      |  1015.579    0.296      8769 |   -0.1974   0.0212      44.85     202.3   0.0123
+athena-autocall   written  |   975.994    0.497     24660 |    0.1803   0.0026     0.6805     23.65   0.0004
+athena-autocall   site     |   976.410    0.480     23029 |    2.4370   0.0299      89.12     34.65   0.0020
+athena-autocall   pre      |   976.539    0.417     17429 |    2.4634   0.0202      40.91     100.1   0.0065
+
+== path: spy, 64 steps a year, 400000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1014.796    0.185     13647 |    9.3815   5.0803  1.032e+07 2.207e+05   0.7189
+phoenix-autocall  site     |  1014.750    0.188     14113 |   -0.1233   0.0251      252.3     278.5   0.0025
+phoenix-autocall  pre      |  1014.907    0.152      9257 |   -0.1448   0.0113      50.68     458.7   0.0173
+athena-autocall   written  |   975.733    0.248     24676 |    0.1782   0.0013      0.674     24.06   0.0001
+athena-autocall   site     |   976.006    0.240     23072 |    2.4756   0.0149      88.99     33.06   0.0005
+athena-autocall   pre      |   975.603    0.212     17936 |    2.5035   0.0105       44.4     124.7   0.0050
+
+== path: study, 252 steps a year, 100000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1012.975    0.391     15297 |    4.3193   4.8676  2.369e+06 2.655e+04   0.4391
+phoenix-autocall  site     |  1012.988    0.393     15454 |    0.0369   0.0520      270.2     241.3   0.0081
+phoenix-autocall  pre      |  1013.422    0.295      8703 |   -0.1067   0.0184      33.86     181.2   0.0178
+athena-autocall   written  |   974.267    0.515     26522 |    0.1815   0.0026     0.6751      23.7   0.0004
+athena-autocall   site     |   974.568    0.499     24870 |    2.5080   0.0307      94.35     33.05   0.0016
+athena-autocall   pre      |   974.513    0.417     17394 |    2.4526   0.0185      34.19     111.4   0.0109
+
+== path: study, 64 steps a year, 400000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1012.929    0.194     15005 |    0.3902   1.5458  9.557e+05 2.731e+05   0.8159
+phoenix-autocall  site     |  1012.956    0.197     15593 |   -0.1195   0.0249      247.7     278.9   0.0021
+phoenix-autocall  pre      |  1013.145    0.149      8898 |   -0.0822   0.0095       36.2     198.8   0.0059
+athena-autocall   written  |   973.784    0.258     26702 |    0.1819   0.0013     0.6754     23.56   0.0001
+athena-autocall   site     |   974.148    0.250     25081 |    2.4398   0.0149      88.73     33.63   0.0006
+athena-autocall   pre      |   973.936    0.210     17642 |    2.4683   0.0093      34.83     90.96   0.0019
+
+== site: black-scholes, 0 steps a year, 50000 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+phoenix-autocall
+  price       1032.6     0.009 |      1032.6    0.0011 |     0.0039 +- 0.0023   z    1.7,   0.4 run errors |     72.3
+  delta   -0.0051846    0.0019 |  -0.0055336   0.00049 |    0.00035 +- 0.00058  z    0.6,   0.2 run errors |     15.8
+  gamma    -0.092692    0.0011 |   -0.092806   0.00046 |    0.00011 +- 0.00032  z    0.4,   0.1 run errors |      5.2
+athena-autocall
+  price       963.37     0.025 |      962.79    0.0023 |       0.58 +- 0.0058   z  100.0,  23.5 run errors |    114.3
+  delta       3.6497    0.0083 |       3.672   0.00043 |     -0.022 +- 0.0022   z  -10.0,  -2.7 run errors |    370.6
+  gamma     -0.16085    0.0061 |    -0.15928   0.00049 |    -0.0016 +- 0.0014   z   -1.1,  -0.3 run errors |    150.3
+
+== site: spy, 252 steps a year, 16384 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+phoenix-autocall
+  price       1015.2      0.65 |        1015      0.48 |       0.15 +- 0.19     z    0.8,   0.2 run errors |      1.8
+  delta      -0.1704      0.12 |    -0.17478     0.052 |     0.0044 +- 0.028    z    0.2,   0.0 run errors |      5.6
+  gamma      0.13406     0.083 |    0.097105     0.022 |      0.037 +- 0.014    z    2.7,   0.4 run errors |     13.8
+athena-autocall
+  price       976.43      0.79 |      976.49      0.63 |     -0.059 +- 0.27     z   -0.2,  -0.1 run errors |      1.6
+  delta        2.447     0.066 |      2.4789     0.045 |     -0.032 +- 0.02     z   -1.6,  -0.5 run errors |      2.2
+  gamma     -0.19934     0.023 |     -0.1991     0.014 |   -0.00024 +- 0.006    z   -0.0,  -0.0 run errors |      2.6
+
+== site: spy, 64 steps a year, 50000 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+phoenix-autocall
+  price       1014.8      0.32 |      1014.7      0.24 |      0.058 +- 0.089    z    0.7,   0.2 run errors |      1.7
+  delta     -0.11259     0.057 |    -0.14434     0.025 |      0.032 +- 0.011    z    2.8,   0.6 run errors |      5.1
+  gamma      0.08096     0.045 |     0.08824     0.012 |    -0.0073 +- 0.012    z   -0.6,  -0.2 run errors |     14.8
+athena-autocall
+  price       975.76      0.38 |      975.49      0.32 |       0.28 +- 0.16     z    1.8,   0.7 run errors |      1.4
+  delta       2.4846     0.036 |      2.5078     0.024 |     -0.023 +- 0.016    z   -1.5,  -0.6 run errors |      2.3
+  gamma     -0.18901     0.012 |    -0.19985     0.008 |      0.011 +- 0.0032   z    3.4,   0.9 run errors |      2.1
+
+== site: study, 252 steps a year, 16384 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+phoenix-autocall
+  price       1013.3      0.55 |      1013.2      0.34 |      0.071 +- 0.13     z    0.5,   0.1 run errors |      2.6
+  delta      -0.1184      0.13 |   -0.085139     0.041 |     -0.033 +- 0.032    z   -1.0,  -0.3 run errors |     10.6
+  gamma     0.085529     0.082 |    0.088919     0.017 |    -0.0034 +- 0.019    z   -0.2,  -0.0 run errors |     22.6
+athena-autocall
+  price       974.29      0.69 |      974.05      0.52 |       0.24 +- 0.18     z    1.3,   0.3 run errors |      1.8
+  delta       2.4483     0.072 |      2.4721     0.042 |     -0.024 +- 0.018    z   -1.3,  -0.3 run errors |      2.9
+  gamma     -0.19089     0.025 |    -0.18634     0.013 |    -0.0045 +- 0.0087   z   -0.5,  -0.2 run errors |      3.7
+
+== site: study, 64 steps a year, 50000 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+phoenix-autocall
+  price       1013.1      0.29 |        1013      0.16 |      0.029 +- 0.078    z    0.4,   0.1 run errors |      3.4
+  delta    -0.071718      0.06 |   -0.075651     0.019 |     0.0039 +- 0.018    z    0.2,   0.1 run errors |      9.5
+  gamma     0.080189     0.044 |    0.087526    0.0092 |    -0.0073 +- 0.013    z   -0.6,  -0.2 run errors |     23.2
+athena-autocall
+  price       974.04      0.32 |      973.58      0.22 |       0.46 +- 0.053    z    8.8,   1.4 run errors |      2.2
+  delta       2.4559     0.035 |      2.4881      0.02 |     -0.032 +- 0.0088   z   -3.6,  -0.9 run errors |      3.1
+  gamma     -0.18823     0.012 |    -0.19001    0.0061 |     0.0018 +- 0.003    z    0.6,   0.2 run errors |      3.8
+
+== cost against the dates: the library's phoenix on schedule(), Heston SPY, kMaxPreintegrationRoots lifted to 4000 in a throwaway copy
+   semi: every 6 months, q: every 3, m: every month; plan counts the roots at most
+#### semi2y
+== time: spy, 64 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 5 dates, 10 roots at most
+plan: 5 dates, 10 roots at most
+phoenix-autocall  price: written     9.59 pre    13.92 ratio  1.45 | adjoint: site    27.18 pre    50.20 ratio  1.85
+== path: spy, 64 steps a year, 40000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1023.974    0.606     14682 |    3.9614   7.2641  2.111e+06 3.099e+04   0.8755
+phoenix-autocall  site     |  1023.953    0.615     15128 |   -1.2381   0.0826      273.1     211.9   0.0192
+plan: 5 dates, 10 roots at most
+phoenix-autocall  pre      |  1024.677    0.481      9249 |   -1.1309   0.0364      53.01     183.9   0.0337
+#### semi4y
+== time: spy, 64 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 9 dates, 18 roots at most
+plan: 9 dates, 18 roots at most
+phoenix-autocall  price: written    18.80 pre    27.35 ratio  1.45 | adjoint: site    52.77 pre    96.65 ratio  1.83
+== path: spy, 64 steps a year, 40000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1027.256    0.676     18279 | 29564.6424 23957.9602  2.296e+13 3.265e+04   0.8979
+phoenix-autocall  site     |  1027.177    0.686     18832 |   -1.4088   0.1027      422.2     168.4   0.0186
+plan: 9 dates, 18 roots at most
+phoenix-autocall  pre      |  1027.117    0.556     12345 |   -1.2821   0.0509      103.6     161.5   0.0309
+#### q2y
+== time: spy, 64 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 9 dates, 18 roots at most
+plan: 9 dates, 18 roots at most
+phoenix-autocall  price: written    10.23 pre    21.99 ratio  2.15 | adjoint: site    28.87 pre    76.36 ratio  2.65
+== path: spy, 64 steps a year, 40000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1068.666    0.669     17905 |   -6.7645   5.0041  1.002e+06      3843   0.1523
+phoenix-autocall  site     |  1068.558    0.686     18833 |   -5.2009   0.1299      674.8      75.1   0.0157
+plan: 9 dates, 18 roots at most
+phoenix-autocall  pre      |  1069.329    0.538     11597 |   -5.2382   0.0738      218.1     90.76   0.0247
+#### q3y
+== time: spy, 64 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 13 dates, 26 roots at most
+plan: 13 dates, 26 roots at most
+phoenix-autocall  price: written    15.23 pre    34.75 ratio  2.28 | adjoint: site    42.29 pre   120.81 ratio  2.86
+== path: spy, 64 steps a year, 40000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1077.207    0.766     23441 | -1506.6348 1088.6142   4.74e+10 3.511e+04   0.9358
+phoenix-autocall  site     |  1077.070    0.784     24613 |   -5.8486   0.1569      984.5     58.05   0.0100
+plan: 13 dates, 26 roots at most
+phoenix-autocall  pre      |  1077.343    0.632     15967 |   -6.0875   0.0942        355     87.46   0.0220
+#### q5y
+== time: spy, 64 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 21 dates, 42 roots at most
+plan: 21 dates, 42 roots at most
+phoenix-autocall  price: written    25.18 pre    61.60 ratio  2.45 | adjoint: site    70.61 pre   209.29 ratio  2.96
+== path: spy, 64 steps a year, 40000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1089.710    0.918     33727 | -350757.7571 497771.1924  9.911e+15 3.462e+04   0.9294
+phoenix-autocall  site     |  1089.588    0.939     35303 |   -7.1470   0.1908       1456     60.26   0.0070
+plan: 21 dates, 42 roots at most
+phoenix-autocall  pre      |  1089.000    0.770     23701 |   -7.2553   0.1267      641.7     138.8   0.0219
+#### m3y
+== time: spy, 64 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 37 dates, 74 roots at most
+plan: 37 dates, 74 roots at most
+phoenix-autocall  price: written    18.94 pre   144.73 ratio  7.64 | adjoint: site    52.23 pre   488.74 ratio  9.36
+== path: spy, 64 steps a year, 40000 paths
+product           route    |     price    error  variance |     delta    error   variance  kurtosis  largest
+phoenix-autocall  written  |  1203.818    1.697    115210 | -827280.0930 818876.2345  2.682e+16 3.983e+04   0.9979
+phoenix-autocall  site     |  1200.611    1.841    135536 |  -27.0798   0.5048  1.019e+04      57.6   0.0089
+plan: 37 dates, 74 roots at most
+phoenix-autocall  pre      |  1203.323    1.605    103046 |  -27.9542   0.3936       6196     317.9   0.0631
+#### BS semi2y
+== time: black-scholes, 0 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 5 dates, 10 roots at most
+plan: 5 dates, 10 roots at most
+phoenix-autocall  price: written     0.77 pre     7.03 ratio  9.16 | adjoint: site     3.57 pre    25.14 ratio  7.03
+#### BS q5y
+== time: black-scholes, 0 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 21 dates, 42 roots at most
+plan: 21 dates, 42 roots at most
+phoenix-autocall  price: written     2.91 pre    42.97 ratio 14.74 | adjoint: site    13.48 pre   138.62 ratio 10.28
+#### BS m3y
+== time: black-scholes, 0 steps a year, 2048 paths
+us a path, one thread, the fastest of 3 interleaved runs of 2048 paths
+plan: 37 dates, 74 roots at most
+plan: 37 dates, 74 roots at most
+phoenix-autocall  price: written     5.04 pre   112.96 ratio 22.43 | adjoint: site    23.42 pre   371.94 ratio 15.88
+-- site mode, 16384 paths, 8 seeds
+#### q2y
+
+== site: spy, 64 steps a year, 16384 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+plan: 9 dates, 18 roots at most
+phoenix-autocall
+  price         1069      0.78 |      1069.4      0.62 |      -0.41 +- 0.41     z   -1.0,  -0.5 run errors |      1.6
+  delta       -5.062      0.17 |     -5.2011      0.11 |       0.14 +- 0.062    z    2.2,   0.8 run errors |      2.6
+  gamma       1.1057      0.14 |      1.1176     0.066 |     -0.012 +- 0.041    z   -0.3,  -0.1 run errors |      4.6
+#### q3y
+
+== site: spy, 64 steps a year, 16384 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+plan: 13 dates, 26 roots at most
+phoenix-autocall
+  price       1077.1      0.91 |      1077.8      0.79 |      -0.73 +- 0.32     z   -2.2,  -0.8 run errors |      1.3
+  delta      -5.9511      0.26 |     -6.0893      0.14 |       0.14 +- 0.11     z    1.3,   0.5 run errors |      3.3
+  gamma       1.1634      0.16 |         1.2     0.088 |     -0.037 +- 0.11     z   -0.3,  -0.2 run errors |      3.5
+#### q5y
+
+== site: spy, 64 steps a year, 16384 paths
+                site     error |         pre     error | site - pre, paired | variance ratio
+plan: 21 dates, 42 roots at most
+phoenix-autocall
+  price       1089.5       1.3 |      1089.4       1.1 |      0.089 +- 0.58     z    0.2,   0.1 run errors |      1.4
+  delta      -7.0256      0.32 |     -7.1546       0.2 |       0.13 +- 0.21     z    0.6,   0.4 run errors |      2.7
+  gamma       1.2624      0.21 |      1.4412      0.13 |      -0.18 +- 0.066    z   -2.7,  -0.8 run errors |      2.8

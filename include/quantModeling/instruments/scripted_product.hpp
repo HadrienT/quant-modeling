@@ -162,9 +162,11 @@ namespace quantModeling
         /// see the jumps, with no smoothing width. The hard script: knock-outs
         /// and lastStep*() stand for their thresholds. A script outside the
         /// planner's rules (preintegration_refusal() says why), a model whose
-        /// log-spot is not affine (local vol, SLV) and the other engines
-        /// (GPU, multilevel) price as without it. Second order: see
-        /// simulate_aad_second_order. CPU only.
+        /// log-spot is not affine (local vol) and the other engines
+        /// (GPU, multilevel) price as without it. Under SLV simulate_aad()
+        /// alone reads it, the roots found by Newton
+        /// (engines/mc/line_preintegration.hpp): a price run gains nothing
+        /// there. Second order: see simulate_aad_second_order. CPU only.
         bool preintegration = false;
         /// A historical event holding exercise() or call() is a right that
         /// was not used: the holder (or the issuer) would have booked the

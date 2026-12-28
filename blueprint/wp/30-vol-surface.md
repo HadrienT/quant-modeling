@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *Done*. E1 (the eSSVI surface, its Dupire grid, the binding's `surface_model="essvi"`), E3 (market vega through the eSSVI calibration), E4 (the surface and its local vol on spaced pillars, §5.1) and E2 (`QM_VOL_SURFACE`, production on eSSVI) done on 2026-11-26, after WP 31 cleaned the quotes. Issue #381. The grid's strikes below the lowest quote (#880): §5.2 |
+| **Status** | *Done*. E1 (the eSSVI surface, its Dupire grid, the binding's `surface_model="essvi"`), E3 (market vega through the eSSVI calibration), E4 (the surface and its local vol on spaced pillars, §5.1) and E2 (`QM_VOL_SURFACE`, production on eSSVI) done on 2026-11-26, after WP 31 cleaned the quotes. Issue #381. The grid's strikes below the lowest quote (#880): §5.2. A third surface, Andreasen-Huge without its gamma spike (#917), off by default: §7 |
 | **Depends on** | WP 08 (stored option chains, quote cleaning), WP 16 (the local-vol and SLV script models that read the grid) |
 | **Issue** | #381 |
 
@@ -251,3 +251,52 @@ The displayed surfaces still start at the lowest quoted strike.
   surface*, 2022 (arXiv:2204.00312).
 
 All but Hendriks & Martini are in the knowledge base.
+
+## 7. Andreasen-Huge without the spike (#917, off by default)
+
+`surface_model="andreasen_huge"` (`QM_VOL_SURFACE=andreasen_huge`), `market/andreasen_huge.hpp`. **Production stays on
+eSSVI**: the maintainer's decision on #478 and #479. This surface is in the library so that it can be measured on whole
+products.
+
+**The spike.** Andreasen & Huge (*Volatility interpolation*, Risk, March 2011) step the normalised calls from one
+expiry to the next by one implicit step of the forward equation, with a volatility `theta(x)` fitted to the quotes.
+From the payoff, that step gives a Laplace density, and Dupire on it gives, with a flat `theta`, `x = ln(K/F)` and
+`a = sqrt(2 / (theta^2 T))`:
+
+    sigma_loc^2(T, x) = theta^2 (1 + a |x|) / 2
+
+a V at the spot, on a flat market with exact quotes. The gamma of a one-year call on a 0.25 % bump is then about 1.8
+times the one on a 4 % bump.
+
+**The fix.** Each interval is solved to convergence: Crank-Nicolson, 30 steps graded in `t^2` from the payoff (the first
+four as two implicit halves), then 8 per interval, on `dx` = 0.0025. The fitted `theta_i(x)` is then the local vol
+itself, constant in `T` between two expiries, and no Dupire quotient is taken. It is positive, so the surface is free of
+static arbitrage.
+
+**The fit**, expiry after expiry: levels at quantiles of the quoted strikes (one per five quotes, 3 to 12), linear in
+`x`, flat past the end nodes; least squares on price errors over vegas, plus 0.2 times the second differences of the log
+levels. The expiries are at least 25 % apart, from 0.01y, and the longest is always there.
+
+**The grid** covers every node of every expiry, at most 1 % of log-moneyness apart, with at least three columns per
+interval: it may be larger than the 100 x 50 asked for. The slices still report their own SVI fits, which the vanilla
+marks and Heston read, from 0.05y as elsewhere: under this surface those marks and the local vol both follow the quotes,
+but they are not one surface.
+
+**Vega by quote** (`andreasen_huge_superbucket`): from `dV/dsigma_loc` straight to the levels, then last expiry to
+first, each fit by the implicit function theorem (Hessian and cross derivatives by central differences of the fit's
+adjoint gradient) and the forward equation's adjoint, which carries an expiry's risk to the ones before it. Tested
+against moving a quote and recalibrating.
+
+Measured with the Python prototype of #917 (`research_notes/` at commit 89627ca, not on `main`) on 15 real chains (5 tickers, 3 dates), median error in bp of implied vol:
+
+| | Fit | Strikes left out | Expiries left out | Short expiries |
+|---|---:|---:|---:|---:|
+| eSSVI | 152 | 149 | 81 | 133 |
+| Andreasen-Huge, one step (smoothing 0.5) | 42 | 41 | 50 | 48 |
+| Andreasen-Huge, converged (smoothing 0.2) | 27 | 28 | 50 | 43 |
+
+Gamma on 0.25 % over gamma on 4 %, one-year at-the-money call, converged: SPY 0.93, TSLA 0.99, NVDA 0.99. A smoothing
+of 0.1 fits a little closer and gives 0.86 on SPY.
+
+**Not measured yet**: the C++ surface on real chains, exotic prices, the SLV leverage on this grid, the vega by quote on
+real chains, and the pages' response times.

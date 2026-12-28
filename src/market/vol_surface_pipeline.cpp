@@ -83,7 +83,8 @@ namespace quantModeling
         const DupireFromSVIParams &dupire_params,
         const SurfaceSliceSelection &selection,
         SurfaceModel surface_model,
-        const ESSVICalibrationSettings &essvi, const ForwardCurve *forwards, Real essvi_grid_k_min)
+        const ESSVICalibrationSettings &essvi, const ForwardCurve *forwards, Real essvi_grid_k_min,
+        const AndreasenHugeSettings &andreasen_huge)
     {
         RawVolSurface raw_surface(std::move(raw_quotes), spot, rate, dividend, cleaning_params);
 
@@ -223,6 +224,58 @@ namespace quantModeling
             result.k_min = k_min;
             result.k_max = k_max;
             result.quoted_k_min = quoted_k_min;
+            return result;
+        }
+
+        if (surface_model == SurfaceModel::AndreasenHuge)
+        {
+            std::vector<std::vector<SVISliceQuote>> all, fitted;
+            std::vector<Real> ttms;
+            for (const VolSurfaceSliceReport &r : reports)
+                all.push_back(r.quotes);
+            const std::vector<bool> keep = andreasen_huge_expiries(all, maturities, andreasen_huge);
+            std::vector<std::size_t> idx;
+            for (std::size_t i = 0; i < keep.size(); ++i)
+                if (keep[i])
+                {
+                    idx.push_back(i);
+                    fitted.push_back(std::move(all[i]));
+                    ttms.push_back(maturities[i]);
+                }
+            if (idx.empty())
+                throw InvalidInput("calibrate_vol_surface: no maturity has enough quotes for an Andreasen-Huge fit");
+            const AndreasenHugeSurface surface = calibrate_andreasen_huge(fitted, ttms, andreasen_huge);
+            Real quoted_k_min = std::numeric_limits<Real>::infinity();
+            for (std::size_t s = 0; s < idx.size(); ++s)
+            {
+                VolSurfaceSliceReport &r = reports[idx[s]];
+                const AndreasenHugeSlice &fit = surface.slices()[s];
+                r.in_calibration = true;
+                r.in_surface = r.ttm >= selection.min_ttm;
+                r.rmse = fit.rmse;
+                r.worst_residual = fit.worst_residual;
+                r.iterations = fit.iterations;
+                r.converged = fit.converged;
+                r.level_nodes = fit.nodes;
+                r.levels = fit.levels;
+                quoted_k_min = std::min(quoted_k_min, r.band.lo);
+            }
+            const ForwardCurve fwd = forwards ? *forwards : ForwardCurve::flat(spot, rate, dividend);
+            const std::vector<Real> T_grid = andreasen_huge_maturities(surface, n_maturities);
+            const AndreasenHugeRange range = andreasen_huge_grid_range(surface, fwd, T_grid);
+            const auto cells = static_cast<std::size_t>(std::ceil((range.k_max - range.k_min) / kAndreasenHugeGridStep));
+            GridLocalVol grid = build_local_vol_grid(surface, fwd, range.k_min, range.k_max,
+                                                     std::max(n_strikes, cells + 1), T_grid);
+            VolSurfacePipelineResult result;
+            result.cleaning_stats = raw_surface.stats();
+            result.slices = std::move(reports);
+            result.calendar_arbitrage_free = std::move(calendar_ok);
+            result.K_grid = grid.K_grid();
+            result.T_grid = grid.T_grid();
+            result.sigma_loc = grid.sigma_loc();
+            result.k_min = range.k_min;
+            result.k_max = range.k_max;
+            result.quoted_k_min = std::max(quoted_k_min, range.k_min);
             return result;
         }
 

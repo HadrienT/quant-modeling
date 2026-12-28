@@ -164,6 +164,7 @@ target_sources(quantModeling
         src/market/svi.cpp
         src/market/svi_calibration.cpp
         src/market/svi_surface.cpp
+        src/market/andreasen_huge.cpp
         src/market/essvi.cpp
         src/market/essvi_superbucket.cpp
         src/market/dupire_from_svi.cpp
@@ -455,6 +456,20 @@ if(QM_BUILD_CLI)
   # against today's writings (bias, delta's variance, price, time a path).
   add_executable(qm_preintegration_bench benchmarks/preintegration.cpp)
   target_link_libraries(qm_preintegration_bench PRIVATE quantModeling)
+  # The same under Bates, where jumps refuse the conditioned writings.
+  add_executable(qm_preintegration_bates_bench benchmarks/preintegration_bates.cpp)
+  target_link_libraries(qm_preintegration_bates_bench PRIVATE quantModeling)
+  # Issue #747: the same preintegration under rough Bergomi, against the
+  # smoothed thresholds at the site's widths.
+  add_executable(qm_preintegration_rough_bench benchmarks/preintegration_rough.cpp)
+  target_link_libraries(qm_preintegration_rough_bench PRIVATE quantModeling)
+  # Issue #747: the library's autocalls against the page's greeks route.
+  add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
+  target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
+  # Issue #747, SLV: numerical smoothing along W_perp where the leverage reads
+  # the spot, price, delta and gamma against the site's routes (a study).
+  add_executable(qm_slv_numerical_smoothing benchmarks/slv_numerical_smoothing.cpp)
+  target_link_libraries(qm_slv_numerical_smoothing PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -546,6 +561,10 @@ if(QM_BUILD_TESTS)
     tests/testNumericalSmoothing.cpp
     tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
+    tests/testPreintegrationBates.cpp
+    tests/testPreintegrationRoughBergomi.cpp
+    tests/testPreintegrationAutocalls.cpp
+    tests/testPreintegrationSlv.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -570,6 +589,7 @@ if(QM_BUILD_TESTS)
     tests/testSimModelClone.cpp
     tests/testBarrierMonitoring.cpp
     tests/testLastStep.cpp
+    tests/testAndreasenHuge.cpp
     tests/testESSVI.cpp
     tests/testESSVISuperbucket.cpp
     tests/testKnockOut.cpp

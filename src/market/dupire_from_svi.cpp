@@ -97,21 +97,18 @@ namespace quantModeling
         return source;
     }
 
-    template <class Surface>
-    std::vector<Real> maturities_t(const Surface &surface, std::size_t n_maturities)
+    std::vector<Real> local_vol_maturities(const std::vector<Real> &ends, std::size_t n_maturities)
     {
         // Segments [0, T_1], [T_1, T_2], ... of the surface; dw/dT jumps at
         // each T_i, and a column straddling one would blend two segments.
-        std::vector<Real> ends;
-        for (const auto &s : surface.slices())
-            ends.push_back(s.ttm);
+        const Real ttm_max = ends.back();
         const std::size_t n_seg = ends.size();
         std::vector<Real> T_grid;
         if (n_maturities < 2 * n_seg)
         {
             // Too few columns to give every segment its two edges: equal steps.
             for (std::size_t j = 0; j < n_maturities; ++j)
-                T_grid.push_back(surface.ttm_max() * static_cast<Real>(j + 1) / static_cast<Real>(n_maturities));
+                T_grid.push_back(ttm_max * static_cast<Real>(j + 1) / static_cast<Real>(n_maturities));
             return T_grid;
         }
 
@@ -122,7 +119,7 @@ namespace quantModeling
         std::size_t given = 0;
         for (std::size_t s = 0; s < n_seg; ++s)
         {
-            const Real share = static_cast<Real>(spare) * (ends[s] - (s ? ends[s - 1] : 0.0)) / surface.ttm_max();
+            const Real share = static_cast<Real>(spare) * (ends[s] - (s ? ends[s - 1] : 0.0)) / ttm_max;
             const auto whole = static_cast<std::size_t>(share);
             count[s] += whole;
             given += whole;
@@ -149,6 +146,15 @@ namespace quantModeling
             }
         }
         return T_grid;
+    }
+
+    template <class Surface>
+    std::vector<Real> maturities_t(const Surface &surface, std::size_t n_maturities)
+    {
+        std::vector<Real> ends;
+        for (const auto &s : surface.slices())
+            ends.push_back(s.ttm);
+        return local_vol_maturities(ends, n_maturities);
     }
 
     QuotedBand quoted_band(const std::vector<SVISliceQuote> &quotes, Real k_min, Real k_max)

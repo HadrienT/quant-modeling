@@ -49,6 +49,20 @@ WORKERS = 8
 _LVOL = re.compile(r"^lvol\[(\d+),(\d+)\]$")
 
 
+#: How the local vols' risks went back to the quotes, by surface.
+_CALIBRATION_METHOD = {
+    "svi": "; through Dupire on a tape, then each SVI fit by the implicit "
+    "function theorem (Gauss-Newton).",
+    "essvi": "; through Dupire on a tape, then the eSSVI calibration by the "
+    "implicit function theorem: each slice's fit under its active arbitrage "
+    "bounds, the at-the-money term structure, the at-the-money estimates "
+    "(exact Hessians).",
+    "andreasen_huge": "; through the Andreasen-Huge calibration, last expiry "
+    "to first: each fit by the implicit function theorem (exact Hessian), then "
+    "the forward equation's adjoint.",
+}
+
+
 def _dV_dsigma(risks: List[Dict], n_maturities: int, size: int) -> List[float]:
     out = [0.0] * size
     for r in risks:
@@ -194,6 +208,7 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
             surface_model=m.surface_model,
             essvi_forward_smoothing=m.essvi_forward_smoothing,
             essvi_min_forward_vol=m.essvi_min_forward_vol,
+            ah_smoothing=m.ah_smoothing,
             **m.curve_kwargs(),  # the grid's strikes at the curve's forwards
         )
         return priced["npv"], bucket["quotes"], priced.get("device", "cpu")
@@ -213,14 +228,7 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
         f"Local vol calibrated from the stored chain; adjoint Monte-Carlo on "
         f"{BATCHES} batches of {per_batch:,} paths"
         + (" (per-path adjoint on the GPU)" if device == "gpu" else "")
-        + "; through Dupire on a tape, then "
-        + (
-            "the eSSVI calibration by the implicit function theorem: each "
-            "slice's fit under its active arbitrage bounds, the at-the-money "
-            "term structure, the at-the-money estimates (exact Hessians)."
-            if m.surface_model == "essvi"
-            else "each SVI fit by the implicit function theorem (Gauss-Newton)."
-        ),
+        + _CALIBRATION_METHOD[m.surface_model],
         device,
         model="local_vol",
         notes=notes,

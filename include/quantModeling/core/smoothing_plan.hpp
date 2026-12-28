@@ -64,6 +64,14 @@ namespace quantModeling
         /// The events that do more than knock out: where no barrier is hit
         /// the others leave the script's state as it was, and need not run.
         std::vector<std::size_t> active_events;
+        /// A knock-out pays a rebate at the date it is hit. `knock_outs` then
+        /// has, for each of those dates, the barriers strictly before it too:
+        /// the rebate is paid between the two sets' limits. Nothing is paid
+        /// after the date of the knock-out.
+        bool rebates = false;
+        /// With rebates: every payment is constant or affine in the spot of
+        /// one of these events, each its own (empty: it is not so).
+        std::vector<std::size_t> linear_events;
     };
 
 } // namespace quantModeling
