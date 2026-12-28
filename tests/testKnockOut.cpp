@@ -334,11 +334,15 @@ namespace quantModeling
             EXPECT_NEAR(p.defline()[0].monitors[0].level, expected, 1e-10) << level;
         }
         for (const std::string level : {"120 * smooth(1, 2)", "120 * df(2026-06-03)", "fwd(2026-06-03)", "120 * vol()",
-                                        "1.2 * spot()", "120 * lastStepDigital(100)"})
+                                        "1.2 * spot()"})
             EXPECT_TRUE(ScriptedProduct<Real>("2025-06-03\n    knockOutAbove(" + level + ")\n    pays 1\n", ctx())
                             .analysis()
                             .knock_outs_on_thresholds)
                 << level;
+        // An expectation over the step cannot be compared with the spot (#959).
+        EXPECT_THROW(ScriptedProduct<Real>("2025-06-03\n    knockOutAbove(120 * lastStepDigital(100))\n    pays 1\n",
+                                           ctx()),
+                     InvalidInput);
     }
 
     // One date: E[(S - K)+ 1{S < H}] = C(K) - C(H) - (H - K) D(H).
