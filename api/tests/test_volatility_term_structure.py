@@ -300,3 +300,40 @@ def test_the_binding_refuses_two_ways_to_say_it():
     assert spot_volatility.years(0.25) == "3 months"
     assert spot_volatility.years(1.0) == "1 year"
     assert spot_volatility.years(1.25) == "1.25 years"
+
+
+def test_with_several_shares_a_margin_and_a_wrong_way_hazard(smiles, fx_vols):
+    pf = _pf(
+        _option(100.0),
+        _option(100.0, underlying="BBB", years=1),
+        netting_set="example-dealer-im",
+        quantity=1000.0,
+    )
+    r = post(pf, netting_set="example-dealer-im", **ON)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["initial_margin"] is not None
+    assert all(e["volatility_term_structure"] for e in body["market"]["equities"])
+    # The euros, with a margin and with a hazard that follows the exposure.
+    for more in (
+        {"csa": {"initial_margin": True}},
+        {"wrong_way_risk": 5.0},
+        {"jump_at_default": {"EUR": -0.2}},
+    ):
+        off = run(portfolio="cross_currency", **more)
+        on = run(portfolio="cross_currency", **more, **ON)
+        assert on["market"]["foreign"]["volatility_term_structure"]
+        assert on["adjustments"]["cva"] != off["adjustments"]["cva"]
+        assert on["value_today"] == off["value_today"]
+
+
+def test_the_stressed_calibration_is_refused_as_without_the_option(fx_vols):
+    body = {
+        "portfolio": "cross_currency",
+        "paths": PATHS,
+        "capital": {"method": "internal_model", "stressed": {}},
+    }
+    off = client.post("/api/xva/netting-set", json=body)
+    on = client.post("/api/xva/netting-set", json={**body, **ON})
+    assert (on.status_code, on.json()) == (off.status_code, off.json())
+    assert on.status_code == 422
