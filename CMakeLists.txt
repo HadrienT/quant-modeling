@@ -114,6 +114,7 @@ target_sources(quantModeling
         src/market/cheyette_sv_calibration.cpp
         src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
+        src/models/rates/smile_map.cpp
         src/models/rates/multi_asset_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
@@ -401,6 +402,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
   target_link_libraries(qm_xva_regression_risks_bench PRIVATE quantModeling)
   target_include_directories(qm_xva_regression_risks_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # The smile between the options on a share (#173, blueprint/wp/23-xva.md):
+  # one volatility, each option at its own, and the map of the smile.
+  add_executable(qm_xva_smile_options benchmarks/xva_smile_options.cpp)
+  target_link_libraries(qm_xva_smile_options PRIVATE quantModeling)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
@@ -688,6 +693,7 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
+    tests/testSmileOptions.cpp
     tests/testSpotVolatilityTermStructure.cpp
     tests/testCurrencyAndShares.cpp
     tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp

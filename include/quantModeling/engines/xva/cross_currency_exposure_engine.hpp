@@ -9,6 +9,7 @@
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/models/rates/cross_currency_hull_white.hpp"
 #include "quantModeling/models/rates/multi_asset_hull_white.hpp"
+#include "quantModeling/models/rates/smile_map.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/bucketed_regression.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -43,6 +44,9 @@ namespace quantModeling
                 Time expiry;
                 bool call;
                 Real notional; ///< in units of the foreign currency (or of the asset)
+                /// The share it is written on, as a function of the simulated
+                /// one; nullptr when it is the simulated one.
+                std::shared_ptr<const SmileMap> smile = nullptr;
             };
             /// An option on the spot that can be exercised early, fitted: the
             /// European of `terms` and what the regressions add to it
@@ -179,6 +183,9 @@ namespace quantModeling
 
         /// Whether that price is the path's spot, and moves with it.
         virtual bool underlying_is_the_spot() const { return false; }
+        /// Whether it is written on a function of the spot that gives it the
+        /// market's smile (make_smile_option).
+        virtual bool follows_smile() const { return false; }
 
         // ── Valuation by regression (lot X4) ────────────────────────────
 
@@ -276,11 +283,42 @@ namespace quantModeling
      * (value_today_error()); an American worth more exercised at once is
      * worth its payoff.
      *
+     * @param smile the share it is written on (make_smile_option), or none.
      * @throws InvalidInput on terms that are not an option.
      */
     std::unique_ptr<CrossCurrencyFutureValue>
     make_early_exercise_option(const VanillaOption &option, const CrossCurrencyHullWhiteModel &model,
-                               const AmcSettings &settings = {});
+                               const AmcSettings &settings = {}, std::shared_ptr<const SmileMap> smile = nullptr);
+
+    /**
+     * @brief An option on the spot at its own implied volatility, whatever the
+     *        volatility the spot is simulated with: a `VanillaOption`, European
+     *        or exercised early, or a cash-or-nothing `DigitalOption`, written
+     *        on the share `smile` makes of the simulated one (SmileMap).
+     *
+     * A European is a strip of closed forms on every path. An option exercised
+     * early pays, at a date t, on the share seen from its last date,
+     * SmileMap::expected_forward() P_d(t, T) / P_f(t, T): its premium is
+     * regressed as in make_early_exercise_option(). A digital is struck where
+     * the share crosses its strike, so its value has the slope of the smile.
+     * Their underlying price (CRE52.40) is that share.
+     *
+     * The options of one expiry must share one map, or a spread of them could
+     * leave the bounds of its payoff.
+     *
+     * A jump at default is refused by the engine: the map is that of a share
+     * without a jump.
+     *
+     * @throws InvalidInput unless `smile` is given, with the expiry of the option.
+     * @throws UnsupportedInstrument for anything else than an option.
+     */
+    std::unique_ptr<CrossCurrencyFutureValue>
+    make_smile_option(const Instrument &instrument, const CrossCurrencyHullWhiteModel &model,
+                      std::shared_ptr<const SmileMap> smile, const AmcSettings &settings = {});
+
+    /// The map of the smile `quotes` at `expiry` for the options of `model`.
+    std::shared_ptr<const SmileMap> make_smile_map(const std::vector<SmileQuote> &quotes, Time expiry,
+                                                   const CrossCurrencyHullWhiteModel &model);
 
     /// A trade of one currency, valued on that currency's rate by the
     /// one-currency engine's own future value. A foreign one is converted at

@@ -4630,3 +4630,76 @@ One standard error is 0.1 to 0.7 % of the CVA. The DVA moves by less than 2.5 %.
 **Tests.** `WrongWayRisk.TheCdsOfEveryPeriodIsRepricedWhateverB`, `TheQuotedCdsIsRepricedUnderWrongWayRisk` (both fail with the old rule and with the risky bond), `AHazardIsFoundOnShortPeriodsForAGoodName` (fails with the risky bond).
 
 **Records already in the audit trail.** An `xva.valuation` recorded under a wrong-way scenario holds the old CVA; its replay says so. A record without one is not concerned.
+
+### The smile between the options on a share (#173, 2026-12-28)
+
+**Status: in the library, not on the site.** No request uses it yet: the API and the site's
+figures before and after are the next lot, after #966 and #968.
+
+A share has one volatility in the simulation (§14.16), the one that reprices one of its
+options. Every other option on it is worth something else than its market price from day one.
+
+**What was rejected: revaluing each option at its own volatility on the paths there are.** Today's
+value is then right, and the exposure is not: the share still ends where the one volatility
+sends it, so the value leaks away. The mean of the discounted 1Y put 80, bought next to the 2Y call 100
+that sets the volatility (index smile below), should be the same at every date:
+
+| | today | 3M | 6M | 9M | 1Y |
+|---|---|---|---|---|---|
+| one volatility | 0.643 | 0.643 | 0.636 | 0.630 | 0.626 |
+| each option at its own | 1.888 | 1.570 | 1.240 | 0.923 | 0.626 |
+| the map below | 1.888 | 1.890 | 1.870 | 1.850 | 1.837 |
+
+(20 000 paths: the standard error of the map's last column is about 3 %.) Simulating one share per option at
+its own volatility would keep the means, but a call spread could then be worth more than its width.
+
+**What is done** (`models/rates/smile_map.hpp`). For one expiry $T$, let $G$ send each quantile of the
+simulated $S(T)$ to the same quantile of the market's law, which the smile gives
+(Breeden & Litzenberger 1978). The options of that expiry are written on $G(S(T))$. It is the functional
+of a Markov-functional model (Hunt, Kennedy & Pelsser 2000) whose driver is the share already simulated.
+
+- **Every strike is worth its own volatility**, to 0.8 basis point of volatility within two standard
+  deviations, for the smiles tested from one month to five years.
+- $G$ is linear by piece (about 44), so an option is a **strip of options on the simulated share**: Black's
+  formula on every path, a true conditional expectation, hence a martingale. On every path a call
+  spread stays within its bounds and call − put = forward.
+- A **digital** is struck at $G^{-1}(K)$: it has the slope of the smile (probability to 0.25 %).
+- An **American** pays on the share its last date sees, $E[G(S(T)) \mid F_t]\,P_d(t,T)/P_f(t,T)$; its premium is
+  regressed as in §14.21. With the same volatility at every strike this share is the lognormal one of that
+  volatility at every date, and the price the finite-difference one: 19.190 ± 0.005 against 19.197, simulated at 20 %, quoted at 35 %.
+- On a path a strip is read on a cubic in $\ln F(t,T)$, one per date, within $10^{-5} F$ times the deviation left of it.
+- **The simulation's own volatility no longer prices a European.** It still says how fast the smile's
+  law is reached: `volatility_term_structure` (§14.30) keeps its use.
+
+**Sensitivities.** $G$ is kept over the forward, so the smile moves with it at fixed moneyness. The quote the
+share is calibrated on moves every volatility in about the same proportion, and $G$ is rescaled so that a
+forward has no vega. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
+Americans, with and without a CSA.
+
+**Measured** (`benchmarks/xva_smile_options.cpp`, 20 000 paths, results in
+`benchmarks/results/2026-12-28-173-smile-options.txt`), a counterparty at 2 % of hazard, one unit of a share at 100, index smile
+(17 % at the money at one year, 38 % at a strike of 50):
+
+| Netting set | value today | CVA, no margin | CVA, daily margin |
+|---|---|---|---|
+| 2Y call 100 | 12.29 → 12.29 | −0.288 → −0.288 | −0.0209 → −0.0177 |
+| 2Y call 100 and 1Y put 80 | 12.93 → 14.18 | −0.296 → −0.310 | −0.0203 → −0.0171 |
+| 1Y put spread, +100 −80 | 5.22 → 3.93 | −0.061 → −0.046 | −0.0057 → −0.0050 |
+| 1Y +110 call −90 put | 1.78 → 0.17 | −0.035 → −0.032 | −0.0078 → −0.0105 |
+| 2Y call 110, sold 3M put 90 | 6.82 → 6.01 | −0.166 → −0.165 | −0.0145 → −0.0144 |
+| American puts, 2Y 100 and 1Y 80 | 8.84 → 9.90 | −0.116 → −0.127 | −0.0100 → −0.0136 |
+
+The PFE has the smile's tails: the 97.5 % peak of the 2Y call goes from 69 to 53, that of the margined risk reversal
+from 15 to 37, at the settlement of a put whose 97.5 % payoff is now that. Time: 1.2 to 1.7 times that of one volatility.
+
+**Limits.**
+
+- **Two expiries see two shares**, equal today. On a path the share of the 2Y options and that of the 1Y ones are
+  0.6 % of the spot apart after three months (rms, index), 1.2 % after six, 3.0 % after a year; on a stock 0.6, 1.5 and 4.2 %.
+  In the far lower wing the gap is larger. Netting between expiries is therefore approximate; within one it is exact.
+- Before the expiry the law of the share is the map's, not the smile's of that date. Against a local-volatility simulation of the same smiles
+  (`benchmarks/xva_smile_local_vol.py`): at 0.2 year the 2.5 % quantile of the index is 82 % of the forward instead of 77 %, at 0.8 year
+  58 % instead of 55 %; the 2.5 % and 97.5 % quantiles of a move over 0.04 year are within 1.0 % of the spot at every date, index and stock.
+- A smile with a butterfly arbitrage is refused, or cut where it starts when that is beyond two standard deviations.
+- Below the last strike read (a probability of 1e-4 when the smile goes that far) the share is linear and can fall under zero.
+- Not with a jump at default (§14.23), refused; scripts on a share (§14.27) keep one volatility.

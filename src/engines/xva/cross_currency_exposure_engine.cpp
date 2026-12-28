@@ -202,6 +202,93 @@ namespace quantModeling
         }
 
         /**
+         * The spot a payoff at `expiry` is written on: the simulated one, or
+         * the share a SmileMap makes of it, whose forward today and scale are
+         * those of the model.
+         */
+        class PayoffSpot
+        {
+          public:
+            PayoffSpot(std::shared_ptr<const SmileMap> smile, Time expiry, const CrossCurrencyHullWhiteModel &model)
+                : smile_(std::move(smile)), expiry_(expiry), model_(model)
+            {
+                if (!smile_)
+                    return;
+                if (std::abs(smile_->expiry() - expiry_) > 1e-8)
+                    throw InvalidInput("smile option: the smile is at another expiry than the option");
+                forward_today_ = model_.forward_fx(expiry_);
+                scale_ = smile_->scale(std::sqrt(model_.forward_variance(0.0, expiry_))).value;
+            }
+
+            const std::shared_ptr<const SmileMap> &smile() const { return smile_; }
+
+            /// Before any path: the dates before the expiry, the deviation the
+            /// forward still has to accumulate at each, and the option struck at
+            /// `strike` that option() is asked for (none for a digital).
+            void bind(const std::vector<Time> &times, const std::vector<Real> &deviation, const Real *strike, bool call)
+            {
+                times_ = times;
+                forwards_.clear();
+                options_.clear();
+                if (!smile_)
+                    return;
+                const Real total = model_.forward_variance(0.0, expiry_);
+                const auto curve = [&](Real left, const auto &f)
+                {
+                    // Where F(t, T) is on nearly every path.
+                    const Real moved = std::sqrt(std::max(total - left * left, 0.0));
+                    return SmileCurve(f, forward_today_, 6.0 * moved + left, left);
+                };
+                for (const Real v : deviation)
+                {
+                    forwards_.push_back(curve(v, [map = smile_, v, today = forward_today_, scale = scale_](Real F)
+                                              { return map->expected_forward(F, v, today, scale); }));
+                    if (strike != nullptr)
+                        options_.push_back(
+                            curve(v, [map = smile_, v, today = forward_today_, scale = scale_, K = *strike, call](Real F)
+                                  { return map->option(F, v, today, scale, K, call); }));
+                }
+            }
+
+            /// The option's undiscounted value today, given the simulated
+            /// forward.
+            Real option(Real forward, Real strike, Real deviation, bool call) const
+            {
+                return smile_ ? smile_->option(forward, deviation, forward_today_, scale_, strike, call).value
+                              : black(forward, strike, deviation, call);
+            }
+            /// The same at the i-th date bound, for the option bound.
+            Real option_at(std::size_t i, Real forward) const { return options_[i](forward); }
+
+            /// The spot of the payoff at the i-th date bound, or at the expiry
+            /// when i is their number, when the simulated one is `spot`.
+            Real at(std::size_t i, Real spot, Real x_domestic, Real x_foreign) const
+            {
+                if (!smile_ || i > times_.size())
+                    return spot;
+                if (i == times_.size())
+                    return smile_->expected_forward(spot, 0.0, forward_today_, scale_).value;
+                const Real carry =
+                    model_.foreign().zcb(times_[i], expiry_, x_foreign) / model_.domestic().zcb(times_[i], expiry_, x_domestic);
+                return forwards_[i](spot * carry) / carry;
+            }
+            /// The simulated spot at the expiry for which that of the payoff
+            /// is `strike`.
+            Real simulated_strike(Real strike) const
+            {
+                return smile_ ? smile_->simulated_strike(strike, forward_today_, scale_) : strike;
+            }
+
+          private:
+            std::shared_ptr<const SmileMap> smile_;
+            Time expiry_;
+            const CrossCurrencyHullWhiteModel &model_;
+            Real forward_today_ = 0.0, scale_ = 1.0;
+            std::vector<Time> times_;
+            std::vector<SmileCurve> forwards_, options_; ///< per date
+        };
+
+        /**
          * A European option on the exchange rate, settled in cash in
          * domestic currency, **bought** — an option on an asset when the
          * "foreign currency" is one (make_asset_model). At t < T,
@@ -218,8 +305,8 @@ namespace quantModeling
         {
           public:
             SpotOption(Real strike, Time expiry, bool call, Real notional,
-                       const CrossCurrencyHullWhiteModel &model)
-                : strike_(strike), expiry_(expiry), call_(call), notional_(notional), model_(model)
+                       const CrossCurrencyHullWhiteModel &model, std::shared_ptr<const SmileMap> smile = nullptr)
+                : strike_(strike), expiry_(expiry), call_(call), notional_(notional), model_(model), underlying_(std::move(smile), expiry, model)
             {
                 if (!(strike_ > 0.0) || !std::isfinite(strike_))
                     throw InvalidInput("spot option: the strike must be finite and > 0");
@@ -235,8 +322,8 @@ namespace quantModeling
             Real value_today() const override
             {
                 return notional_ * model_.domestic().discount().discount(expiry_) *
-                       black(model_.forward_fx(expiry_), strike_,
-                             std::sqrt(model_.forward_variance(0.0, expiry_)), call_);
+                       underlying_.option(model_.forward_fx(expiry_), strike_,
+                                          std::sqrt(model_.forward_variance(0.0, expiry_)), call_);
             }
 
             void bind(const std::vector<Time> &grid) override
@@ -249,27 +336,32 @@ namespace quantModeling
                 deviation_.clear();
                 for (const Time t : times_)
                     deviation_.push_back(std::sqrt(model_.forward_variance(t, expiry_)));
+                underlying_.bind(times_, deviation_, &strike_, call_);
             }
 
             /// CRE52.40: the spot (the asset's price, or the exchange rate).
+            /// Up to the expiry; the share of the smile when there is one.
             bool has_underlying_price() const override { return true; }
             Real underlying_price(std::size_t i, const CrossCurrencyPath &path) const override
             {
-                return path.spot[i];
+                return underlying_.at(i, path.spot[i], path.domestic[i], path.foreign[i]);
             }
             Real underlying_price_today() const override { return model_.spot(); }
             bool underlying_is_the_spot() const override { return true; }
+            bool follows_smile() const override { return underlying_.smile() != nullptr; }
 
             void evaluate_path(const CrossCurrencyPath &path, std::size_t dates, Real *values,
                                Real *cashflows) const override
             {
                 const std::size_t alive = std::min(dates, expiry_index_);
+                const bool smile = follows_smile();
                 for (std::size_t i = 0; i < alive; ++i)
                 {
                     const Real domestic = model_.domestic().zcb(times_[i], expiry_, path.domestic[i]);
                     const Real foreign = model_.foreign().zcb(times_[i], expiry_, path.foreign[i]);
                     values[i] = notional_ * domestic *
-                                black(path.spot[i] * foreign / domestic, strike_, deviation_[i], call_);
+                                (smile ? underlying_.option_at(i, path.spot[i] * foreign / domestic)
+                                       : black(path.spot[i] * foreign / domestic, strike_, deviation_[i], call_));
                 }
                 for (std::size_t i = alive; i < dates; ++i)
                     values[i] = 0.0;
@@ -279,7 +371,7 @@ namespace quantModeling
                     cashflows[i] = 0.0;
                 if (expiry_index_ < dates)
                 {
-                    const Real spot = path.spot[expiry_index_];
+                    const Real spot = underlying_price(expiry_index_, path);
                     cashflows[expiry_index_] =
                         notional_ * std::max(call_ ? spot - strike_ : strike_ - spot, 0.0);
                 }
@@ -287,7 +379,7 @@ namespace quantModeling
 
             bool describe(xva::TwoFactorTerms &terms) const override
             {
-                terms.options.push_back({strike_, expiry_, call_, notional_});
+                terms.options.push_back({strike_, expiry_, call_, notional_, underlying_.smile()});
                 return true;
             }
 
@@ -297,6 +389,7 @@ namespace quantModeling
             bool call_;
             Real notional_;
             const CrossCurrencyHullWhiteModel &model_;
+            PayoffSpot underlying_;
             std::size_t expiry_index_ = 0;
             std::vector<Time> times_;
             std::vector<Real> deviation_;
@@ -311,8 +404,9 @@ namespace quantModeling
         class SpotDigital final : public CrossCurrencyFutureValue
         {
           public:
-            SpotDigital(Real strike, Time expiry, bool call, Real cash, const CrossCurrencyHullWhiteModel &model)
-                : strike_(strike), expiry_(expiry), call_(call), cash_(cash), model_(model)
+            SpotDigital(Real strike, Time expiry, bool call, Real cash, const CrossCurrencyHullWhiteModel &model,
+                        std::shared_ptr<const SmileMap> smile = nullptr)
+                : strike_(strike), expiry_(expiry), call_(call), cash_(cash), model_(model), underlying_(std::move(smile), expiry, model)
             {
                 if (!(strike_ > 0.0) || !std::isfinite(strike_))
                     throw InvalidInput("digital option: the strike must be finite and > 0");
@@ -320,6 +414,9 @@ namespace quantModeling
                     throw InvalidInput("digital option: the expiry must be in the future");
                 if (!std::isfinite(cash_))
                     throw InvalidInput("digital option: the cash amount must be finite");
+                strike_ = underlying_.simulated_strike(strike);
+                if (!(strike_ > 0.0))
+                    throw InvalidInput("digital option: the smile leaves no share under its strike");
             }
 
             std::string name() const override { return "a digital option"; }
@@ -340,14 +437,16 @@ namespace quantModeling
                 deviation_.clear();
                 for (const Time t : times_)
                     deviation_.push_back(std::sqrt(model_.forward_variance(t, expiry_)));
+                underlying_.bind(times_, deviation_, nullptr, call_);
             }
 
             /// CRE52.42: the current value of the underlying.
             bool has_underlying_price() const override { return true; }
             bool underlying_is_the_spot() const override { return true; }
+            bool follows_smile() const override { return underlying_.smile() != nullptr; }
             Real underlying_price(std::size_t i, const CrossCurrencyPath &path) const override
             {
-                return path.spot[i];
+                return underlying_.at(i, path.spot[i], path.domestic[i], path.foreign[i]);
             }
             Real underlying_price_today() const override { return model_.spot(); }
 
@@ -380,11 +479,12 @@ namespace quantModeling
                 return norm_cdf(call_ ? d2 : -d2);
             }
 
-            Real strike_;
+            Real strike_; ///< of the simulated spot
             Time expiry_;
             bool call_;
             Real cash_;
             const CrossCurrencyHullWhiteModel &model_;
+            PayoffSpot underlying_;
             std::vector<Time> times_; ///< the dates before the expiry
             std::vector<Real> deviation_;
         };
@@ -394,8 +494,9 @@ namespace quantModeling
         class StreamBuilder final : public IInstrumentVisitor
         {
           public:
-            explicit StreamBuilder(const CrossCurrencyHullWhiteModel &model)
-                : model_(model) {}
+            explicit StreamBuilder(const CrossCurrencyHullWhiteModel &model,
+                                   std::shared_ptr<const SmileMap> smile = nullptr, const AmcSettings &settings = {})
+                : model_(model), smile_(std::move(smile)), settings_(settings) {}
 
             std::vector<Flow> domestic, foreign;
             std::unique_ptr<CrossCurrencyFutureValue> option;
@@ -409,14 +510,14 @@ namespace quantModeling
                     throw InvalidInput("two-currency engine: an option needs a payoff and an exercise");
                 if (o.exercise->type() != ExerciseType::European)
                 {
-                    option = make_early_exercise_option(o, model_);
+                    option = make_early_exercise_option(o, model_, settings_, smile_);
                     return;
                 }
                 if (o.exercise->dates().size() != 1)
                     throw InvalidInput("two-currency engine: a European option has one exercise date");
                 option = std::make_unique<SpotOption>(o.payoff->strike(), o.exercise->dates().front(),
                                                       o.payoff->type() == OptionType::Call, o.notional,
-                                                      model_);
+                                                      model_, smile_);
             }
 
             void visit(const DigitalOption &o) override
@@ -428,7 +529,7 @@ namespace quantModeling
                     throw UnsupportedInstrument("two-currency engine: a digital option pays cash or nothing");
                 option = std::make_unique<SpotDigital>(o.payoff->strike(), o.exercise->dates().front(),
                                                        o.payoff->type() == OptionType::Call,
-                                                       o.cash_amount * o.notional, model_);
+                                                       o.cash_amount * o.notional, model_, smile_);
             }
 
             void visit(const FXForward &forward) override
@@ -474,6 +575,8 @@ namespace quantModeling
 
           private:
             const CrossCurrencyHullWhiteModel &model_;
+            std::shared_ptr<const SmileMap> smile_;
+            AmcSettings settings_;
         };
 
         /// A trade of one currency: the one-currency future value, read on
@@ -545,6 +648,26 @@ namespace quantModeling
             return std::move(builder.option);
         return std::make_unique<CashflowStreams>(std::move(builder.domestic),
                                                  std::move(builder.foreign), model);
+    }
+
+    std::unique_ptr<CrossCurrencyFutureValue>
+    make_smile_option(const Instrument &instrument, const CrossCurrencyHullWhiteModel &model,
+                      std::shared_ptr<const SmileMap> smile, const AmcSettings &settings)
+    {
+        if (!smile)
+            throw InvalidInput("smile option: a smile is needed");
+        StreamBuilder builder(model, std::move(smile), settings);
+        instrument.accept(builder);
+        if (!builder.option)
+            throw UnsupportedInstrument("smile option: the instrument is not an option");
+        return std::move(builder.option);
+    }
+
+    std::shared_ptr<const SmileMap> make_smile_map(const std::vector<SmileQuote> &quotes, Time expiry,
+                                                   const CrossCurrencyHullWhiteModel &model)
+    {
+        return std::make_shared<const SmileMap>(quotes, model.forward_fx(expiry), expiry,
+                                                std::sqrt(model.forward_variance(0.0, expiry)));
     }
 
     std::unique_ptr<CrossCurrencyFutureValue> in_domestic_currency(std::unique_ptr<FutureValue> trade)
@@ -840,6 +963,10 @@ namespace quantModeling
                                        trades_[k].value->name() +
                                        ", whose payoff depends on the past of its share; a jump at default is not "
                                        "computed with it");
+                else if (trades_[k].value->follows_smile())
+                    throw InvalidInput("two-currency engine: trade " + std::to_string(k) +
+                                       " is valued on the smile, which is that of a share without a jump; a jump at "
+                                       "default is not computed with it");
                 else if (trades_[k].value->early_exercise())
                     throw InvalidInput("two-currency engine: trade " + std::to_string(k) +
                                        " is an American option, whose exercise depends on the past of its share; "
