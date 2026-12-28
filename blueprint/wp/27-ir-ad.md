@@ -1466,11 +1466,11 @@ under Black-Scholes, gave 2.89 where the payoff is worth 0.45 (the issue's
 numbers).
 
 `scripting/visitors/last_step_check.hpp` now follows each value of the script,
-through variables and `if`s: the last date whose spot it depends on, and the
-first date whose `lastStep*()` it contains. `ScriptedProduct` refuses, under
-every model, with the date and the payoff to write instead:
+through variables and `if`s, as a sum: each `lastStep*()` it contains, with the
+last date whose spot its factor depends on, and the rest. `ScriptedProduct`
+refuses, under every model, with the date and the payoff to write instead:
 
-- an expectation multiplied by (or paid, or assigned, under a condition on)
+- the payment of an expectation multiplied by, or under a condition on,
   the spot of its date or of a later one: a test, `vol()`, `fwd()`, a
   knock-out conditioned or as its threshold, a bridge survival, an exercise;
 - the product of two expectations: E[f] E[g] is not E[f g];
@@ -1478,7 +1478,10 @@ every model, with the date and the payoff to write instead:
   comparison, a divisor), or a strike that reads the date's spot.
 
 Sums, and products with amounts known before the date, are what the library
-writes (the phoenix's last date); they are untouched. The check errs on one
-side: `max(lastStepCall(K), 0)`, whose price is right, is refused too. Two test
-scripts multiplied a survival by a `lastStepCall` of the same date, to compare
-engines with each other; they now add them.
+writes (the phoenix's last date); they are untouched. So is an expectation that
+an `if` on the spot leaves alone, `if spot() > 110 then c = c + 5 endIf`. The
+check reads the structure, not the numbers, and refuses some scripts whose
+price is right: `max(lastStepCall(K), 0)`, `min(lastStepDigital(K), 1)`, the
+same `lastStep*()` written in both branches of an `if`. Two test scripts
+multiplied a survival by a `lastStepCall` of the same date, to compare engines
+with each other; they now add them.

@@ -88,6 +88,9 @@ namespace quantModeling
                          "    if in = 1 then pays lastStepCall(100) endIf\n",
                  kLast + "    c = lastStepCall(100)\n    if spot() >= 105 then c = 0 endIf\n    pays c\n",
                  kLast + "    c = 0\n    if spot() < 105 then c = lastStepCall(100) endIf\n    pays c\n",
+                 // c + c is another multiple of the expectation than c
+                 kLast + "    c = lastStepCall(100)\n    if spot() < 105 then c = c + c endIf\n    pays c\n",
+                 kLast + "    if spot() < 105 and 1 = 1 then pays lastStepCall(100) endIf\n",
                  // under two ifs, the outer one on the spot
                  kFirst + "    n = 1\n" + kLast +
                      "    if spot() < 105 then if n = 1 then pays lastStepCall(100) endIf endIf\n",
@@ -145,6 +148,16 @@ namespace quantModeling
                  // the date's spot beside the expectation, not times it
                  {"if spot() > 110 then pays 3 endIf\n    pays spot() - lastStepCall(100)",
                   "if spot() > 110 then pays 3 endIf\n    pays spot() - max(spot() - 100, 0)"},
+                 // an `if` on the spot that leaves the expectation alone (a
+                 // running total), or that sets a variable already paid
+                 {"c = lastStepCall(100)\n    if spot() > 110 then c = c + 5 endIf\n    pays c",
+                  "c = max(spot() - 100, 0)\n    if spot() > 110 then c = c + 5 endIf\n    pays c"},
+                 {"c = lastStepCall(100)\n    pays c\n    if spot() > 110 then c = 5\n    pays c endIf",
+                  "pays max(spot() - 100, 0)\n    if spot() > 110 then pays 5 endIf"},
+                 // a branch never run, a test decided by its constant half
+                 {"pays lastStepCall(100)\n    if 1 = 0 then pays spot() * lastStepCall(100) endIf",
+                  "pays max(spot() - 100, 0)"},
+                 {"if spot() > 105 or 1 = 1 then pays lastStepCall(100) endIf", "pays max(spot() - 100, 0)"},
                  // a test folded to a constant tests nothing
                  {"if spot() > 0 - 1 then pays lastStepCall(100) endIf", "pays max(spot() - 100, 0)"},
              })

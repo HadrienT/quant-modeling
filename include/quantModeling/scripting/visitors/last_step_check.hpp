@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,8 +31,15 @@
  * that is not linear, g(E[f | F]) not being E[g(f) | F].
  *
  * The check follows the values through the script, variables and `if`s
- * included: for each, the last date whose spot it depends on, and the first
- * date whose lastStep*() it contains. It reads the structure only, so it does
+ * included, each as a sum: the lastStep*() it contains, each with the last date
+ * whose spot its factor depends on, and the rest. What an `if` leaves alone
+ * keeps its factor: after `if spot() > 110 then c = c + 5 endIf`, the
+ * lastStep*() in c is still multiplied by what it was. A misuse is refused
+ * where it is paid, not in a variable no payment reads.
+ *
+ * It reads the structure only, never the numbers. So it also refuses a few
+ * scripts whose price is right: max(lastStepCall(K), 0), min(lastStepDigital(K),
+ * 1), or the same lastStep*() written in both branches of an `if`. And it does
  * not depend on the model: under those that hand over the payoff itself
  * (rough Bergomi, Hull-White) such a script would be right, but a script means
  * one product whatever the model.
@@ -69,9 +76,9 @@ namespace quantModeling::scripting
         void visit(const NodeDf &) override { value_ = {}; }
         void visit(const NodeYf &) override { value_ = {}; }
         void visit(const NodeVar &n) override { value_ = vars_[n.index]; }
-        void visit(const NodeSpot &) override { value_ = {today()}; }
-        void visit(const NodeFwd &) override { value_ = {today()}; }
-        void visit(const NodeVol &) override { value_ = {today()}; }
+        void visit(const NodeSpot &) override { value_ = {today(), {}}; }
+        void visit(const NodeFwd &) override { value_ = {today(), {}}; }
+        void visit(const NodeVol &) override { value_ = {today(), {}}; }
 
         void visit(const NodeStepQuantity &n) override
         {
@@ -79,20 +86,19 @@ namespace quantModeling::scripting
             // knock-out's weight stands for a test on the date's spot.
             if (n.kind == StepQuantity::Survival || n.kind == StepQuantity::KnockOut)
             {
-                value_ = {today()};
+                value_ = {today(), {}};
                 return;
             }
             if (n.computed_strike())
             {
                 const Value strike = eval(*n.arguments[0]);
-                refuse_expectation(strike);
+                refuse_expectations(strike);
                 if (strike.spot >= today())
                     throw InvalidInput("the strike of " + call(n.function(), today()) +
                                        " reads the spot of that date: it must be known before the date");
             }
-            // Known given the path before the step, hence with the spots of
-            // the dates before.
-            value_ = {today() - 1, today(), n.function()};
+            value_ = {};
+            value_.expectations.push_back({next_id_++, today(), -1, n.function()});
         }
 
         // ── linear: the expectation goes through ──────────────────────────
@@ -105,7 +111,7 @@ namespace quantModeling::scripting
         void visit(const NodeDiv &n) override
         {
             const Value a = eval(*n.arguments[0]), b = eval(*n.arguments[1]);
-            refuse_expectation(b);
+            refuse_expectations(b);
             value_ = product(a, b);
         }
 
@@ -131,13 +137,14 @@ namespace quantModeling::scripting
         void visit(const NodeNot &n) override { value_ = sum(n); }
 
         /// A decision taken at the date. A lastStep*() among its regressors is
-        /// harmless: any function of the path is a valid exercise rule.
+        /// allowed: any function of the path gives a valid exercise rule, though
+        /// one that does not see the date's spot may be a poor one.
         void visit(const NodeExercise &n) override
         {
             for (const ExprTree &r : n.arguments)
                 if (r)
                     eval(*r);
-            value_ = {today()};
+            value_ = {today(), {}};
         }
 
         // ── statements ────────────────────────────────────────────────────
@@ -146,39 +153,47 @@ namespace quantModeling::scripting
         {
             vars_[static_cast<const NodeVar &>(*n.arguments[0]).index] = eval(*n.arguments[1]);
         }
-        void visit(const NodePays &n) override { product(condition_, eval(*n.arguments[0])); }
-        void visit(const NodeControlPays &n) override { product(condition_, eval(*n.arguments[1])); }
+        void visit(const NodePays &n) override { pay(eval(*n.arguments[0])); }
+        void visit(const NodeControlPays &n) override { pay(eval(*n.arguments[1])); }
 
         void visit(const NodeIf &n) override
         {
-            const Value outer = condition_;
-            const Value test = eval(*n.arguments[0]);
-            condition_.spot = std::max(outer.spot, test.spot);
+            // A test folded to a constant leaves one branch, run always.
+            if (const std::optional<bool> known = constant(*n.arguments[0]))
+            {
+                run(n, *known);
+                return;
+            }
+            const std::ptrdiff_t outer = condition_;
+            const std::ptrdiff_t test = eval(*n.arguments[0]).spot;
+            condition_ = std::max(outer, test);
 
             const std::vector<Value> before = vars_;
-            for (std::size_t k = 1; k < n.firstElse; ++k)
-                n.arguments[k]->accept(*this);
+            run(n, true);
             const std::vector<Value> then = vars_;
             vars_ = before;
-            for (std::size_t k = n.firstElse; k < n.arguments.size(); ++k)
-                n.arguments[k]->accept(*this);
+            run(n, false);
             condition_ = outer;
 
-            // 1{test} x_then + (1 - 1{test}) x_else.
             for (const std::size_t v : n.affectedVars)
-                vars_[v] = sum(product(test, then[v]), product(test, vars_[v]));
+                vars_[v] = choose(test, then[v], vars_[v]);
         }
 
       private:
-        static constexpr std::ptrdiff_t kNever = std::numeric_limits<std::ptrdiff_t>::max();
+        /// A lastStep*() in a value, times a factor.
+        struct Expectation
+        {
+            std::size_t id;      ///< of this lastStep*() with this factor
+            std::ptrdiff_t date; ///< the date it is taken at
+            std::ptrdiff_t spot; ///< the last date whose spot the factor depends on, -1: none
+            const char *function;
+        };
 
+        /// A sum of lastStep*(), by increasing id, and of a rest without any.
         struct Value
         {
-            std::ptrdiff_t spot = -1;          ///< the last date whose spot it depends on, -1: none
-            std::ptrdiff_t last_step = kNever; ///< the first date whose lastStep*() it contains
-            const char *function = "";         ///< that lastStep*()
-
-            bool expectation() const { return last_step != kNever; }
+            std::ptrdiff_t spot = -1; ///< the last date whose spot the rest depends on, -1: none
+            std::vector<Expectation> expectations{};
         };
 
         std::ptrdiff_t today() const { return static_cast<std::ptrdiff_t>(dates_.size()) - 1; }
@@ -189,10 +204,74 @@ namespace quantModeling::scripting
             return value_;
         }
 
-        static Value sum(const Value &a, const Value &b)
+        void run(const NodeIf &n, bool then)
         {
-            const Value &first = b.last_step < a.last_step ? b : a;
-            return {std::max(a.spot, b.spot), first.last_step, first.function};
+            const std::size_t first = then ? 1 : n.firstElse, last = then ? n.firstElse : n.arguments.size();
+            for (std::size_t k = first; k < last; ++k)
+                n.arguments[k]->accept(*this);
+        }
+
+        /// The value of a condition that ConstCondProcessor or DomainProcessor
+        /// folded, through and / or / not.
+        static std::optional<bool> constant(const Node &n)
+        {
+            if (const auto *c = dynamic_cast<const NodeComparison *>(&n))
+                return c->alwaysTrue ? std::optional(true) : c->alwaysFalse ? std::optional(false)
+                                                                            : std::nullopt;
+            if (dynamic_cast<const NodeNot *>(&n))
+            {
+                const std::optional<bool> c = constant(*n.arguments[0]);
+                return c ? std::optional(!*c) : std::nullopt;
+            }
+            const bool any = dynamic_cast<const NodeOr *>(&n) != nullptr;
+            if (!any && !dynamic_cast<const NodeAnd *>(&n))
+                return std::nullopt;
+            bool all_known = true;
+            for (const ExprTree &child : n.arguments)
+            {
+                const std::optional<bool> c = constant(*child);
+                if (c == any) // true decides an `or`, false an `and`
+                    return any;
+                all_known = all_known && c.has_value();
+            }
+            return all_known ? std::optional(!any) : std::nullopt;
+        }
+
+        /// Walks two values' expectations together: `both` where they share
+        /// one, `alone` for the others.
+        template <class Both, class Alone>
+        static std::vector<Expectation> merge(const Value &a, const Value &b, Both both, Alone alone)
+        {
+            std::vector<Expectation> out;
+            auto i = a.expectations.begin(), j = b.expectations.begin();
+            while (i != a.expectations.end() || j != b.expectations.end())
+                if (j == b.expectations.end() || (i != a.expectations.end() && i->id < j->id))
+                    out.push_back(alone(*i++));
+                else if (i == a.expectations.end() || j->id < i->id)
+                    out.push_back(alone(*j++));
+                else
+                    out.push_back(both(*i)), ++i, ++j;
+            std::sort(out.begin(), out.end(), [](const Expectation &x, const Expectation &y)
+                      { return x.id < y.id; });
+            return out;
+        }
+
+        /// The expectation with another factor, which also depends on `spot`.
+        Expectation times(Expectation e, std::ptrdiff_t spot)
+        {
+            e.id = next_id_++;
+            e.spot = std::max(e.spot, spot);
+            return e;
+        }
+
+        Value sum(const Value &a, const Value &b)
+        {
+            // c + c is not c: one term, with another factor.
+            return {std::max(a.spot, b.spot), merge(
+                                                  a, b, [&](const Expectation &e)
+                                                  { return times(e, -1); },
+                                                  [](const Expectation &e)
+                                                  { return e; })};
         }
 
         Value sum(const Node &n)
@@ -203,17 +282,43 @@ namespace quantModeling::scripting
             return v;
         }
 
-        Value product(const Value &a, const Value &b) const
+        /// 1{test} a + (1 - 1{test}) b: what the two share is not multiplied.
+        Value choose(std::ptrdiff_t test, const Value &a, const Value &b)
         {
-            refuse_dependence(a, b);
-            refuse_dependence(b, a);
-            return sum(a, b);
+            return {std::max({test, a.spot, b.spot}), merge(
+                                                          a, b, [](const Expectation &e)
+                                                          { return e; },
+                                                          [&](const Expectation &e)
+                                                          { return times(e, test); })};
+        }
+
+        Value product(const Value &a, const Value &b)
+        {
+            if (!a.expectations.empty() && !b.expectations.empty())
+                refuse_product(a.expectations.front(), "is multiplied by another lastStep*()");
+            Value v{std::max(a.spot, b.spot)};
+            for (const Expectation &e : a.expectations)
+                v.expectations.push_back(times(e, b.spot));
+            for (const Expectation &e : b.expectations)
+                v.expectations.push_back(times(e, a.spot));
+            return v;
+        }
+
+        /// Each factor must be known before the step of its expectation.
+        void pay(const Value &v) const
+        {
+            for (const Expectation &e : v.expectations)
+                if (const std::ptrdiff_t spot = std::max(e.spot, condition_); spot >= e.date)
+                    refuse_product(e, "is multiplied by, or paid under a condition on, a quantity that depends on the "
+                                      "spot of " +
+                                          dates_[static_cast<std::size_t>(spot)].to_iso() +
+                                          " (a test on spot(), a knock-out, a survival, an exercise)");
         }
 
         Value nonlinear(const Node &n)
         {
             const Value v = sum(n);
-            refuse_expectation(v);
+            refuse_expectations(v);
             return v;
         }
 
@@ -237,38 +342,31 @@ namespace quantModeling::scripting
             return "`if spot() > K then ... endIf` for lastStepDigital(K)";
         }
 
-        /// `x` multiplies the expectation in `e`: it must be known before the
-        /// step, and be no expectation itself (E[f] E[g] is not E[f g]).
-        void refuse_dependence(const Value &e, const Value &x) const
+        [[noreturn]] void refuse_product(const Expectation &e, const std::string &why) const
         {
-            if (!e.expectation() || (x.spot < e.last_step && !x.expectation()))
-                return;
-            const std::string why =
-                x.expectation()
-                    ? "is multiplied by another lastStep*()"
-                    : "is multiplied by, or paid under a condition on, a quantity that depends on the spot of " +
-                          dates_[static_cast<std::size_t>(x.spot)].to_iso() +
-                          " (a test on spot(), a knock-out, a survival, an exercise)";
-            throw InvalidInput(call(e.function, e.last_step) + " " + why +
+            throw InvalidInput(call(e.function, e.date) + " " + why +
                                ": it is an expectation over the step into its date, the two move together and "
                                "the price would be wrong. Write the payoff itself: " +
                                payoff(e.function));
         }
 
-        void refuse_expectation(const Value &v) const
+        void refuse_expectations(const Value &v) const
         {
-            if (v.expectation())
-                throw InvalidInput(call(v.function, v.last_step) +
-                                   " is tested, or enters a function such as max(): it is an expectation over the "
-                                   "step into its date, which can only be added, and multiplied or divided by amounts "
-                                   "known before the date. Write the payoff itself: " +
-                                   payoff(v.function));
+            if (v.expectations.empty())
+                return;
+            const Expectation &e = v.expectations.front();
+            throw InvalidInput(call(e.function, e.date) +
+                               " is tested, or enters a function such as max(): it is an expectation over the "
+                               "step into its date, which can only be added, and multiplied or divided by amounts "
+                               "known before the date. Write the payoff itself: " +
+                               payoff(e.function));
         }
 
-        std::vector<Date> dates_; ///< the dates met so far
-        std::vector<Value> vars_; ///< by variable slot
-        Value value_;             ///< of the expression just visited
-        Value condition_;         ///< of the enclosing ifs
+        std::vector<Date> dates_;       ///< the dates met so far
+        std::vector<Value> vars_;       ///< by variable slot
+        Value value_;                   ///< of the expression just visited
+        std::ptrdiff_t condition_ = -1; ///< the last date whose spot the enclosing ifs depend on
+        std::size_t next_id_ = 0;
     };
 
 } // namespace quantModeling::scripting
