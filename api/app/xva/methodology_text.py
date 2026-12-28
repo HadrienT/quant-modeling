@@ -275,8 +275,15 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "exercise date it is carried as its underlying where it ended in the "
             "money and is gone where it did not. A Bermudan keeps today's "
             "moneyness and, after its last exercise date, is carried as its "
-            "underlying swap. Market-risk capital of the hedges and the leverage "
-            "ratio are not included.",
+            "underlying swap. The market-risk capital of the hedges is not included.",
+            "The leverage ratio is the other requirement, computed when it is asked "
+            "for: Tier 1 capital of a fixed share, 3 % in the Basel text (LEV20.7), "
+            "of an exposure that ignores risk — 1.4 × (the value less the cash "
+            "variation margin of the day, floored at zero, + the SA-CCR add-on "
+            "with a multiplier of one). Initial margin takes nothing off it, and "
+            "the variation margin is assumed to be cash that meets LEV30.24. A bank "
+            "holds the larger of the two requirements for all its business: the "
+            "costs are compared, never added.",
         ],
     ),
     (
@@ -467,8 +474,16 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "classes add up. The text allows the sensitivities to be computed by "
             "adjoint differentiation (MAR50.47, FAQ 1).",
             "The swap-rate sensitivities are spread over the five prescribed "
-            "tenors by linear interpolation. No hedge is recognised, and the "
-            "multiplier is the default of 1.",
+            "tenors by linear interpolation. The multiplier is the default of 1.",
+            "The capital is that of an unhedged CVA; next to it, when asked for, "
+            "that of the CVA with hedges offsetting a share of each sensitivity, "
+            "tenor by tenor. Hedges net against the CVA and leave a disallowance, "
+            "1 % of the sum of their squared weighted sensitivities (MAR50.53). "
+            "Under the basic approach only credit default swaps are eligible "
+            "(MAR50.18): the hedges of rates, currency and shares then carry "
+            "market-risk capital (MAR50.11), given here by the FRTB standardised "
+            "approach for a trading book that holds nothing else, a vega at an "
+            "expiry of one year and without curvature.",
         ],
     ),
     (
