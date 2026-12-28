@@ -204,3 +204,16 @@ phoenix 2y, semi-annual
     level 3  -0.1751 +- 0.0517   sum 999.8980
     level 4  -0.0274 +- 0.0287   sum 999.8706
     level 5  -0.0294 +- 0.0188   sum 999.8413
+
+# Finest level of every seed at the 0.2 % target, CPU (4 threads), the GPU's 1,024 starting points a replicate
+# (simulate_mlqmc, rel_eps 2e-3, seeds 1..24 then 1..16; 'n x points per level'). The runs above print seed 1's levels only.
+vanilla 1y ATM 252: mean 69.0077 median draws 8.618e+07  multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 0.732218, beta 2.26251, gamma 1
+     24 x 1024 1024 1024 
+vanilla 1y ATM 52: mean 68.9716 median draws 4.470e+07  multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..3, points per replicate 1024 1024 1024 1024; alpha 0.720297, beta 1.48948, gamma 1
+     11 x 1024 1024 1024 
+     13 x 1024 1024 1024 1024 
+digital 1y ATM, lastStepDigital 252: mean 64.8545 median draws 8.618e+07  multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 0.801996, gamma 1
+     16 x 1024 1024 1024 
+digital 1y ATM, lastStepDigital 52: mean 64.8589 median draws 2.032e+07  multilevel QMC (time step, Sobol digital shift, 32 replicates), levels 0..2, points per replicate 1024 1024 1024; alpha 1, beta 0.350947, gamma 1
+     13 x 1024 1024 1024 
+      3 x 1024 1024 2048 
