@@ -417,11 +417,13 @@ def _job(args: tuple[int, int]) -> dict:
 # ── The reading ──────────────────────────────────────────────────────────────
 
 
+def within(m: dict) -> bool:
+    return m["correlation"] > MIN_CORRELATION and m["distance"] < MAX_DISTANCE
+
+
 def met(r: dict, book: str, explain: str) -> bool:
-    c, d = (
-        un.median(r["books"], book, explain, k) for k in ("correlation", "distance")
-    )
-    return c > MIN_CORRELATION and d < MAX_DISTANCE
+    keys = ("correlation", "distance")
+    return within({k: un.median(r["books"], book, explain, k) for k in keys})
 
 
 def verdict(years: list[dict]) -> str:
@@ -472,7 +474,8 @@ def report(results: list[dict]) -> str:
                 [met(r, b, e) for r in judged if r["year"] in half]
                 for half in (CHOSEN_ON, JUDGED_ON)
             ]
-            green = [x[b][e]["zone"] == "green" for r in judged for x in r["books"]]
+            # By the thresholds: `pla_test` names a zone on exactly 250 days only.
+            green = [within(x[b][e]) for r in judged for x in r["books"]]
             out.append(
                 f"| {e} | {c:.3f} | {d:.3f} | {100 * u:.0f} % | "
                 + " | ".join(f"{sum(h)} of {len(h)}" for h in halves)

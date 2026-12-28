@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Next: more factors across the strikes (section 11, script ready, not run), then section 6 (#929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12). Next: section 6 (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -174,7 +174,8 @@ to three numbers per pillar. More greeks would not help; better marks would.
    exotic.**~~ Done on 2026-12-28, passed: section 8.
 2. ~~Tell what the unexplained is made of, quote errors or moves of the surface.~~ Done on 2026-12-28: both,
    section 10.
-3. Follow the shape of the smile with a few more factors: section 11.
+3. ~~Follow the shape of the smile with a few more factors.~~ Done on 2026-12-28: a large gain, the rule missed by one
+   year, section 12. The maintainer decides whether the ladder starts on them.
 4. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
@@ -378,7 +379,7 @@ strikes can.
 - The smoothed smile follows nearly every quote: its pass is partly by construction. It is a ceiling, not a set
   of factors a desk could follow. Whether a few more factors come close is not known.
 - In 2021 the smoothed smile leaves more unexplained than the factors do (sd of 1.76 times the actual P&L against 0.86 on
-  the vega-hedged book), with good ranks (0.826): a few days weigh on it. Not looked into.
+  the vega-hedged book), with good ranks (0.826): two days weigh on it (section 12).
 - A part of the transitory share between the strikes may come from the fit rather than from the quotes: the
   parabola is drawn through the 17 nearest strikes of each day, which change. The run does not separate the two.
 - What section 9 says it cannot tell stays true: an error that lasts weeks counts as a move.
@@ -420,3 +421,39 @@ squares that the five worst days make, and their dates.
 **Checked on markets made for it** (`api/tests/test_pnl_smile_nodes_real.py`): humps that come and go between the
 strikes are followed, independent errors are not, leaving a quote out is the fit without it, the base explain is that of
 `pnl_explain_real.py`, and the vol terms are the library's.
+
+## 12. More factors: the rule is not met, by one year
+
+One run, on 2026-12-28, with nothing changed in section 11 or in the script
+(`benchmarks/results/2026-12-28-929-pnl-smile-nodes-real.txt`; the count of green books was wrong in the first print
+and is computed again from the run's figures).
+
+**Verdict: not repaired.** The rule chose 7 nodes on the odd years (one missed, 2015). On the even years they miss two, 2014 and
+2020, where one was allowed. The delta- and vega-hedged book:
+
+| Explain | Rank correlation, median | Unexplained / actual (sd) | Years met, odd | even | Green books |
+|---|---|---|---|---|---|
+| base | 0.704 | 70 % | 1 of 8 | 2 of 9 | 49 of 340 |
+| 3, all | 0.767 | 57 % | 2 of 8 | 3 of 9 | 87 of 340 |
+| 5 nodes | 0.813 | 54 % | 4 of 8 | 5 of 9 | 149 of 340 |
+| **7 nodes** | 0.853 | 43 % | 7 of 8 | 7 of 9 | 242 of 340 |
+| 9 nodes | 0.876 | 36 % | 7 of 8 | 8 of 9 | 268 of 340 |
+| smooth | 0.883 | 38 % | 7 of 8 | 8 of 9 | 289 of 340 |
+
+On the delta-hedged book, 7 nodes bring the unexplained from 31 % to 14 % and every year passes, with 336 green books
+of 340 against 286.
+
+**What it says**
+- The shape of the smile between the strikes was a large part of the unexplained, and a few factors follow it: with a
+  contract's own quote left out, so not by construction.
+- 9 nodes would have passed on the even years. Taking them now would be choosing on the years meant to judge: a lead for data
+  not seen yet, not a result.
+- In 2014 and 2015 the smoothed smile fails as well, so more nodes are not the answer there. In 2014 section 10's
+  transitory share is the highest of all years (1.06): errors of the quotes. 2015 is mixed (0.66).
+- In 2020 7 nodes miss by little (0.777 and 0.086); their worst days are those of March.
+
+**2021.** The factors have no problem there. It is the smoothed smile that breaks down, on 26 and 29 November 2021:
+99 % of its unexplained's sum of squares, and 19,000 % of the actual P&L's sd. A likely cause is a hole in the quotes: the local parabola then
+reaches a strike from one side only, which on made-up closes puts it several vol points off. Not
+verified on those two days. Section 10 reads `smooth` through medians over the years, which one year hardly moves, but its
+row for 2021 is worth nothing where `smooth` is concerned.

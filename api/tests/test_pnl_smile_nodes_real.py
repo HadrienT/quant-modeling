@@ -174,6 +174,21 @@ def years(passing):
     ]
 
 
+def test_the_green_books_are_counted_by_the_thresholds():
+    """Whatever the days of the year: `pla_test` names a zone on 250 of them only."""
+    some = years(lambda e, y: e == "7 nodes" and y != 2015)
+    for r in some:
+        x = r["books"][0]
+        for m in (m for b in sm.HEDGED for m in x[b].values()):
+            m.update(zone=None, unexplained=0.3, worst=0.2)
+        x["without"] = 0.0
+        dates = {e: [("2020-01-02", 1)] for e in sm.EXPLAINS}
+        r["dates"] = {b: dates for b in sm.HEDGED}
+    text = sm.report(some)
+    assert "| 0.900 | 0.050 | 30 % | 7 of 8 | 9 of 9 | 16 of 17 |" in text
+    assert "| 0.700 | 0.050 | 30 % | 0 of 8 | 0 of 9 | 0 of 17 |" in text
+
+
 def test_the_rule():
     assert "Chosen on the odd years: 5 nodes." in sm.verdict(
         years(lambda e, y: e != "3, all")
