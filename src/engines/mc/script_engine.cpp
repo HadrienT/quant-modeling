@@ -939,8 +939,13 @@ namespace quantModeling
         // On a forward curve every model takes the adjoint, which gives the
         // risks per pillar (WP 32); the tangent would need a pass per pillar.
         const bool on_curve = dm.curve.has_value();
+        // A preintegrated payoff under Heston takes the adjoint: its pieces
+        // cost the tangent more than its steps save (phoenix 21.4 ms against
+        // 47.0, double knock-out call 48.3 against 90.7, no library product
+        // slower; 262,144 paths, one V100, 2026-12-28, WP 26 § #747).
         const bool adjoint = !vibrato && (dm.kind == DeviceModel::Kind::LocalVol ||
-                                          dm.kind == DeviceModel::Kind::SLV || (on_curve && dm.n_assets == 1));
+                                          dm.kind == DeviceModel::Kind::SLV || (on_curve && dm.n_assets == 1) ||
+                                          (pre && dm.kind == DeviceModel::Kind::Heston));
         if (adjoint && on_curve)
             dm.curve_pillars = pillar_count(dm);
         const int dirs = !vibrato                                     ? mc::dual_directions(dm.kind, dm.n_assets)
@@ -1014,6 +1019,14 @@ namespace quantModeling
                 {
                     const auto to = labels_of_device(r.risks.size(), n_labels, device_scalars(product, dm),
                                                      static_cast<std::size_t>(dm.curve_pillars));
+                    r.risks = rows_to_labels(r.risks, to, n_labels);
+                    r.risk_std_errors = rows_to_labels(r.risk_std_errors, to, n_labels);
+                    r.replicate_risks = rows_to_labels(r.replicate_risks, to, n_labels);
+                }
+                else if (r.risks.size() < n_labels) // 0 for what the kernel does not differentiate, as the tangent's
+                {
+                    std::vector<std::size_t> to(r.risks.size());
+                    std::iota(to.begin(), to.end(), std::size_t{0});
                     r.risks = rows_to_labels(r.risks, to, n_labels);
                     r.risk_std_errors = rows_to_labels(r.risk_std_errors, to, n_labels);
                     r.replicate_risks = rows_to_labels(r.replicate_risks, to, n_labels);

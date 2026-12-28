@@ -97,8 +97,9 @@ namespace quantModeling
             }
     }
 
-    /// The tangent kernel on a flat rate; on a forward curve the adjoint
-    /// kernel, the curve's pillars among its risks.
+    /// The tangent kernel under Black-Scholes on a flat rate, the adjoint's
+    /// under Heston; on a forward curve the adjoint's, the curve's pillars
+    /// among its risks.
     TEST_F(GpuPreintegrationTest, RisksAreTheTapes)
     {
         for (const Case &c : cases())
@@ -138,6 +139,8 @@ namespace quantModeling
         const AADSimulResults one = run(1), all = run(0);
         EXPECT_EQ(one.price, all.price);
         EXPECT_EQ(one.risks, all.risks);
+        // every label in every replicate: what the bumps of the adjoint pair up
+        EXPECT_EQ(one.replicate_risks.size(), one.risks.size() * static_cast<std::size_t>(kAadRqmcReplicates));
         const auto t = make<Number>(Law::Euler, false);
         expect_same_risks(one,
                           simulate_aad(product<Number>(script), *t, 1 << 16, 23, first_aad_payoff, RngKind::Philox,

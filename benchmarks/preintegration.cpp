@@ -21,7 +21,7 @@
 //                           kernels generated from the IR, each route as the
 //                           page runs it, then the preintegrated one
 //   gpu-time <dir> <paths> <repeats>        those runs' times, one card, and
-//                           the preintegrated risks by the adjoint's kernel
+//                           the preintegrated risks by the tangent's kernel
 //   tangent <paths>         gamma by adjoint over tangent against the bump of
 //                           the adjoint, on scripts with one level date
 //
@@ -628,7 +628,8 @@ namespace
 
     // ── the same on the GPU ─────────────────────────────────────────────────
 
-    /// The page's greeks: the tangent kernel, Sobol replicates.
+    /// The engine's risks on Sobol replicates: the tangent kernel for the
+    /// page's smoothed greeks, the adjoint's when preintegrated.
     qm::AADSimulResults gpu_risks(const qm::ScriptedProduct<Real> &p, const Law &l, double spot, int paths,
                                   std::uint64_t seed, int cards)
     {
@@ -649,9 +650,9 @@ namespace
         s.mc_gpus = cards;
         return qm::simulate_script(p, m, s);
     }
-    /// The preintegrated risks by the adjoint's kernel (the engine takes the
-    /// tangent's on a flat rate): its delta.
-    double gpu_adjoint_delta(const qm::ScriptedProduct<Real> &p, const Law &l, int paths, std::uint64_t seed)
+    /// The preintegrated risks by the tangent's kernel, which the engine does
+    /// not take under Heston.
+    void gpu_tangent_risks(const qm::ScriptedProduct<Real> &p, const Law &l, int paths, std::uint64_t seed)
     {
         namespace ir = qm::scripting::ir;
         auto m = site_model<Real>(l);
@@ -680,7 +681,7 @@ namespace
         const qm::mc::SobolTables tables =
             qm::mc::sobol_tables(m.sim_dim(), seed, qm::kAadRqmcReplicates, m.brownian_layout(), true);
         req.sobol = &tables;
-        return qm::gpu::simulate_script_adjoint(req).risks.at(0);
+        (void)qm::gpu::simulate_script_duals(req);
     }
 
     /// The scripts of `dir` the kernels preintegrate; the others, and why.
@@ -754,7 +755,7 @@ namespace
     {
         std::printf("ms a run of %d paths, %s, one card, kernels compiled, the fastest of %d interleaved runs\n"
                     "%-24s %9s %9s %6s %9s | %9s %9s %6s\n",
-                    paths, qm::gpu::device_name(0).c_str(), repeats, "product", "greeks", "pre", "ratio", "adjoint",
+                    paths, qm::gpu::device_name(0).c_str(), repeats, "product", "greeks", "pre", "ratio", "tangent",
                     "price", "pre", "ratio");
         const Law &l = kSiteLaw;
         for (const SiteScript &s : gpu_site_scripts(dir, false))
@@ -766,7 +767,7 @@ namespace
                                                              [&]
                                                              { (void)gpu_risks(pre, l, kSiteSpot, paths, 1, 1); },
                                                              [&]
-                                                             { (void)gpu_adjoint_delta(pre, l, paths, 1); },
+                                                             { gpu_tangent_risks(pre, l, paths, 1); },
                                                              [&]
                                                              { (void)gpu_price(priced, l, paths, 1, 1); },
                                                              [&]
