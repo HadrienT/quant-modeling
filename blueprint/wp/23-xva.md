@@ -3855,10 +3855,10 @@ that does not exercise its choice has a list of one; $m$ is the one of the two t
 sign of $C$ calls for. The last factor, which `colva` does not have, makes the adjustment
 the change of rate from $r$ to $r + m$: without it a collateral whose curve is that of the
 trades costs its convexity, and the option is worth 2 % too much in the example below (5 % for a
-collateral constant over ten years at the same volatility).
+collateral constant over ten years at the same volatility and a forward spread of zero, 3 % at −10 bp).
 The spreads are Hull-White processes,
 correlated, each fitted to its forward curve ($E[e^{-\int s_k}]$ is the curve's), drawn by
-their exact transition; a period between two dates reads the mean of its forwards. The ColVA draws one path of spreads per path of the cube.
+their exact transition; the periods are cut where a forward jumps. The ColVA draws one path of spreads per path of the cube.
 
 **Where.** `risk/collateral_choice.hpp`: `CollateralChoice`, `collateral_from_curves()`,
 `collateral_choice_curve()`, `cheapest_to_deliver_colva()`; `XvaInputs::collateral_choice`
@@ -3891,7 +3891,8 @@ example, not calibrated**: `data-ingest` has no cross-currency basis curve to fi
 expected spread is the maximum of two Gaussians (closed form); the discount factor is a
 backward quadrature; the ColVA of a constant collateral, and of an FX forward far in the
 money, is that quadrature; a collateral whose curve is the trades' costs nothing; a jump of
-a forward costs what it lasts, on the grid or off it; at small spreads the ColVA of an FX
+a forward costs what it lasts, on the grid or off it, a change of the best collateral
+included; at small spreads the ColVA of an FX
 forward is Black's formula times the closed-form maxima; one more collateral costs who holds and pays who posts; the two sides mirror each
 other; the errors against the dispersion of seeds. Mutations: without the convexity, the
 decay, the correlation, or with the two lists exchanged, tests fail.

@@ -222,19 +222,42 @@ namespace quantModeling
         EXPECT_LT(choice.discount[1].value, 0.95);
     }
 
-    /// A collateral of 1 on given dates, no rate and no default.
-    static CollateralChoiceCost constant_cost(const CollateralChoice &c, const std::vector<Time> &times, std::size_t paths)
+    /// A collateral of `values` on given dates, no rate and no default.
+    static CollateralChoiceCost cost_of(const CollateralChoice &c, const std::vector<Time> &times,
+                                        const std::vector<Real> &values, std::size_t paths)
     {
         ExposurePaths cube;
         cube.times = times;
         cube.discount.assign(times.size(), 1.0);
         cube.paths = paths;
         cube.discount_weight.assign(paths * times.size(), 1.0);
-        cube.trade_values = {std::vector<Real>(paths * times.size(), 1.0)};
-        cube.trade_values_today = {1.0};
+        cube.trade_values.resize(1);
+        for (std::size_t p = 0; p < paths; ++p)
+            cube.trade_values[0].insert(cube.trade_values[0].end(), values.begin(), values.end());
+        cube.trade_values_today = {values[0]};
         Csa csa;
         csa.margin_period_of_risk = 0.0;
         return cheapest_to_deliver_colva(cube, csa, {}, CreditCurve(0.0), CreditCurve(0.0), c);
+    }
+
+    static CollateralChoiceCost constant_cost(const CollateralChoice &c, const std::vector<Time> &times,
+                                              std::size_t paths)
+    {
+        return cost_of(c, times, std::vector<Real>(times.size(), 1.0), paths);
+    }
+
+    /// Where a forward jumps between two dates, the collateral is on the line
+    /// that joins them: 1.6 at 1.3, from 1 to 3.
+    TEST(CollateralChoice, TheCollateralIsOnALineBetweenTwoDates)
+    {
+        const Real e = 1e-6; // no discounting to speak of
+        CollateralChoice c;
+        c.assets = {flat(0.0)};
+        c.assets[0].until = {1.3};
+        c.assets[0].forward_spreads = {e, -e};
+        const Real exact = -e * (1.0 + 0.3 * 1.3 - 0.7 * 2.3);
+        EXPECT_NEAR(cost_of(c, {1.0, 2.0}, {1.0, 3.0}, 2).colva.value, exact, 1e-11);
+        EXPECT_NEAR(cost_of(c, {1.0, 2.0}, {-1.0, -3.0}, 2).colva.value, -exact, 1e-11);
     }
 
     /// The jump of a forward stays at its date, on the grid or off it.
@@ -254,6 +277,24 @@ namespace quantModeling
                 EXPECT_NEAR(cost.colva.value, std::expm1(-0.0100 * jump), 1e-15) << jump << " " << step;
                 EXPECT_EQ(cost.time_value.value, 0.0);
             }
+    }
+
+    /// The best collateral changes between two dates.
+    TEST(CollateralChoice, TheBestCollateralMayChangeBetweenTwoDates)
+    {
+        CollateralChoice c;
+        c.assets = {flat(0.0), flat(0.0)};
+        for (const std::size_t k : {0u, 1u})
+        {
+            c.assets[k].until = {2.625};
+            c.assets[k].forward_spreads = {k == 0 ? 0.0100 : -0.0100, k == 0 ? -0.0100 : 0.0100};
+        }
+        std::vector<Time> times;
+        for (int i = 1; i <= 20; ++i)
+            times.push_back(0.25 * i);
+        const CollateralChoiceCost cost = constant_cost(c, times, 2);
+        EXPECT_NEAR(cost.colva.value, std::expm1(-0.0100 * 5.0), 1e-14);
+        EXPECT_NEAR(cost.intrinsic.value, std::expm1(-0.0100 * 5.0), 1e-14);
     }
 
     /// The change of rate, by the ColVA and by the discount factor.
@@ -444,7 +485,7 @@ namespace quantModeling
         one_factor.assets = {flat(0.0, 0.889, 0.0022), flat(0.0, 0.891, 0.0012), flat(0.0, 0.787, 0.0012),
                              flat(0.0, 0.243, 0.0063)};
         one_factor.correlation.assign(16, 1.0);
-        for (const Time t : {0.04, 0.25, 1.0, 5.0})
+        for (const Time t : {0.16, 0.161, 0.163, 0.165})
             EXPECT_NO_THROW(constant_cost(one_factor, {t}, 2)) << t;
 
         EXPECT_THROW(collateral_choice_curve(three(), {}), InvalidInput);
