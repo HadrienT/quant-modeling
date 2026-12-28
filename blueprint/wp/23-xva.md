@@ -4816,7 +4816,7 @@ The regression reads the model's own volatility, SIMM ISDA's stress weights, and
 
 **Cost.** Building the tables, one thread, 300 dates: 0.15 s with yearly rights on 9 years and 0.5 s with quarterly ones; 2.4 s on 29 years and 860 dates.
 
-**Limits.** On the CPU: the kernel has no such tables, so under `ComputeDevice::Auto` a SIMM run with a Bermudan goes to the CPU and says so, and `Gpu` refuses it. The tables are not counted in `memory_limit_bytes`. One Bermudan of 29 years with quarterly rights on 860 dates takes about 256 MB. A margin only anchored on today's SIMM reads no path: with a Bermudan it now runs on the card, where it was refused. A Bermudan regressed on a pilot (`AmcSettings`) and a script are still refused. No figure of the site moves: the API still sends a netting set with a Bermudan to the regression margin.
+**Limits.** On the CPU: the kernel has no such tables, so under `ComputeDevice::Auto` a SIMM run with a Bermudan goes to the CPU and says so, and `Gpu` refuses it. The tables are not counted in `memory_limit_bytes`. One Bermudan of 29 years with quarterly rights on 860 dates takes about 256 MB. A margin only anchored on today's SIMM reads no path: with a Bermudan it now runs on the card, where it was refused. A Bermudan regressed on a pilot (`AmcSettings`) and a script are still refused. The API and the site: § "#154 S1 and S2 — in the API" below.
 
 ### § #154 S2 — SIMM on sensitivities to market rates (2026-12-28)
 
@@ -4846,7 +4846,7 @@ The methodology's margin is about 3 % lower on an outright swap at this level of
 
 **The defaults move**, by Hadrien's decision of 2026-12-28 on the figures below: under an initial margin, `initial_margin_model: "auto"` gives SIMM to a netting set with a Bermudan (it gave the regression model), and `simm_rates` is `"market"` (SIMM was to zero rates). The regression model and zero rates can still be asked for. A script keeps the regression model. The response names the rates used (`initial_margin.simm_today.rates`), and the methodology text says which they are.
 
-**On the CPU.** SIMM to market rates has no kernel: a margined netting set that ran on the card now runs on the CPU, and the response says so. On 4 CPU cores: 3.8 s for the Bermudan and 8.5 s for the directional book, 20,000 paths, the most the page offers.
+**On the CPU.** SIMM to market rates has no kernel: a margined netting set that ran on the card now runs on the CPU, and the response says so; a request that names `device: "gpu"` is refused unless it asks for `simm_rates: "zero"`, or for the regression model. On 4 CPU cores: 3.8 s for the Bermudan and 8.5 s for the directional book, 20,000 paths, the most the page offers.
 
 **Replay.** `simm_rates` is part of the recorded request. A run recorded before the field existed replays to zero rates, and with the regression model where `auto` chose it for a Bermudan.
 

@@ -9832,7 +9832,7 @@ export interface components {
             csa?: components["schemas"]["CsaInput"] | null;
             /**
              * Device
-             * @description Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back
+             * @description Where the paths are valued. auto: the GPU when the server has one, no trade is a script and the margin is not SIMM to market rates or with a Bermudan, the CPU otherwise; the response says which and why. gpu refuses to fall back
              * @default auto
              * @enum {string}
              */

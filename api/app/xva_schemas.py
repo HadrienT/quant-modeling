@@ -277,7 +277,8 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and no trade is a script, the CPU otherwise; the "
+        "has one, no trade is a script and the margin is not SIMM to market "
+        "rates or with a Bermudan, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
     )
     simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
