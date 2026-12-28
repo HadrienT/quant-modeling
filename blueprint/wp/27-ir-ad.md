@@ -1482,6 +1482,6 @@ writes (the phoenix's last date); they are untouched. So is an expectation that
 an `if` on the spot leaves alone, `if spot() > 110 then c = c + 5 endIf`. The
 check reads the structure, not the numbers, and refuses some scripts whose
 price is right: `max(lastStepCall(K), 0)`, `min(lastStepDigital(K), 1)`, the
-same `lastStep*()` written in both branches of an `if`. Two test scripts
+same amount written out in both branches of an `if`. Two test scripts
 multiplied a survival by a `lastStepCall` of the same date, to compare engines
 with each other; they now add them.
