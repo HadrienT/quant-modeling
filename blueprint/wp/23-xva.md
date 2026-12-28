@@ -4508,7 +4508,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression. **Not opened by X8-A1** (2026-12-27): that lot gives the derivative of an average to today's quotes; SIMM needs, on each path and date, the derivative of the trade's value to that date's curve. **Bermudans done (2026-12-28, § #154 S1 below), in the library**; scripts remain |
+| S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression. **Not opened by X8-A1** (2026-12-27): that lot gives the derivative of an average to today's quotes; SIMM needs, on each path and date, the derivative of the trade's value to that date's curve. **Done (2026-12-28)**: Bermudans (§ #154 S1 below), then scripts on rates (§ #154 S1, scripts) |
 | S2 | Sensibilités aux **taux de marché** (jacobienne taux zéro → taux de swap) | la méthodologie le demande (§22) ; l'écart est faible sur une courbe lisse mais non nul. **Done as an option of the library (2026-12-28, § #154 S2 below)**; the default of the site since the same day |
 | S3 | Plusieurs devises et sous-courbes, inflation, base de change ; les autres classes de risque | la SIMM codée est celle d'un netting set de taux dans une devise |
 | S4 | Parts de chaque transaction sous SIMM par chemin | aujourd'hui calculées avec la régression recalée sur la SIMM |
@@ -5024,6 +5024,46 @@ The methodology's margin is about 3 % lower on an outright swap at this level of
 | Directional book | SIMM, market rates | 1,539,266 | 1,539,266 | -36,723 | -11.1 | 12.7 | -13,378 | 4.2 |
 
 Under SIMM a netting set with a Bermudan receives 2.3 to 2.5 times the margin of the regression model, and posts 2.1 to 2.2 times it: ISDA's weights are those of a period of stress. The MVA rises by about 43 %, the KVA falls by 41 % (21 % on the cancellable swap), and the CVA, already small under a margin, almost disappears. The run takes 20 to 30 % longer. Market rates take 1 to 5 % off the margin.
+
+### § #154 S1, scripts — SIMM on every path with a script (2026-12-28)
+
+**The method.** One adjoint pass of the script per pilot path (`src/engines/xva/script_sensitivities.hpp`), then a regression of its sensitivities on what its value is regressed on. The script reads the curve at its events only, through df(e, T). Move ln P(t, T) by q(T) with the state's draws held: ln df(e, T) moves by q(T) − q(e), and the discounting of a flow paid at e by q(e). With Π = Σ D_j flow_j and A(e, T) = ∂Π/∂ln df(e, T), the bond to M carries, seen from t,
+
+  Σ_{j>t} D_j flow_j 1{t_j = M} + Σ_{e>t} Σ_T A(e, T) (1{T = M} − 1{e = M}), over D(t).
+
+One pass serves every date t. The amounts are put on SIMM's twelve vertices before the regression: 12 targets for the delta and 12 for the vega, on the same design matrix.
+
+**The volatility.** A relative move of σ between two events moves the state and its variance at the second, and both are carried to the later ones by the model's linear dynamics; their adjoints come from the same pass. That gives a sensitivity per interval, taken to expiries as a Bermudan's. The noise of the interval, its square and its product with the state it starts from have no expectation: they are control variates, without which a swap would show a vega.
+
+**A payoff that jumps.** A pathwise derivative does not see a condition turn: the missing term is E[δ(gap) gap′ (what the path pays if it holds − if not)]. On a path whose gap (lhs − rhs) is within a width h of 0, the script runs again with that comparison turned, and the difference, times a kernel in place of δ, weighs the gap in the adjoint pass (`scripting/branching_evaluator.hpp`). h is 0.2 of the gap's standard deviation over the paths (`ScriptExposureSettings::sensitivity_smoothing`), or the distance to the nearest 16 % of them (those not exactly on the threshold) when it is less, so the units a script is written in do not matter. A threshold written several times in an event, in the same units, is crossed once. A floored variable (`v = max(x, 0)`, then `if v > 0`) stays on its threshold on one side, where its derivative is zero: the other side carries the whole kernel. No value lies between the two branches: a flag is the 0 or 1 it is for the rest of the path. A first version used the fuzzy evaluator; a review found that a flag set to a degree of 0.6 stayed so at every later date, and that its fixed width missed a digital written on a large amount. An exercise decision is held, as for a Bermudan.
+
+**Against the native trades** (`tests/testSimmScript.cpp`; 10 M, 1 to 6 years, 2,000 paths; margin of today):
+
+| Trade | Native | Script |
+|---|---|---|
+| Swap | 277,323 | 277,408 |
+| Swaption | 205,682 | 205,100 |
+| Bermudan | 191,354 | 189,912 |
+
+On the paths the swap's margin is within 0.3 % of today's (root mean square) at every date but the fixings, where the script has read its coupon and the native swap still holds it as floating; the averages of the swaption and of the Bermudan are within 2 %. On one path the Bermudan's gap is larger: 0.7 to 1.8 % of today's margin up to nine months, up to 8 % around the rights, the noise and the pieces of a regression. A digital has the delta by vertex and the vega of its closed form, and its margin a year later on the paths; a claim knocked in by a past condition has exactly nothing on the paths where it failed, and the margin of the bonds left within 3 % on the others, whatever the units; two caplets put their vegas on their own expiries; a target redemption has the total delta (3 %) and vega (5 %) of its bumped price.
+
+**Cost.** The simulation takes 2.5 times longer: 0.4 to 1.0 s on the scripts above, one thread. A script with many events pays more: 20.7 s against 5.7 s for a monthly cap of 10 years (2,000 paths, 20,000 pilot paths, one thread). A run without a margin on the same engine pays nothing for it. The paths' derivatives count in the memory limit.
+
+In the API, the 10-year swap written as a script (5,000 paths, 4 cores) takes 7.2 s under SIMM and 3.7 s under the regression model.
+
+**A coupon being fixed.** A script that starts today has its first coupon as a number, the instrument as a rate until its fixing: on the site's 10-year swap demo, today's margin is 422,848 as a script and 467,508 as an instrument. From the fixing on, the expected margins agree within 0.6 % and the MVA within 0.1 %.
+
+**The site** does not move: `auto` still gives the regression model to a netting set with a script. `initial_margin_model: "simm"`, refused until now, is computed.
+
+**Limits.**
+
+- just before a fixing the kernel is wide against what is left to move: on a digital, the average margin is within 2 % until a month before and 5 % the day before, but the margin of one path near the threshold is not reliable in the last weeks (reviewer's measure);
+- thresholds of one event closer to each other than the kernel's width are each crossed alone: + 5 % on the delta of an `else if` ladder of 10 bp rungs, under 1 % from 25 bp on, but + 47 % for three thresholds 1 bp apart joined by `and`, or for one threshold written three times in different units; a payoff with a kink at its own condition (`if v > 0 then pays max(v, 0)`) has a delta 3 % too large;
+- a condition on a floored variable has a kernel on one side only: on a digital, the average margin is 2 to 3 % low and the error on one path about twice that of the same digital without the floor (reviewer's measure); testing the variable before its floor avoids it;
+- a threshold tested in one event both on a variable and on the same variable floored there (`if x > 0 and max(x, 0) > 0`) can lose half of its jump; a condition whose gap is a far constant on more than about five paths in six has a kernel too wide, and a wrong sensitivity;
+- a condition that guards an amount with no value on its other side (`if x > 0 then y = sqrt(x)`) is refused by name; `sqrt(max(x, 0))` is accepted;
+- a regime of the script that none of the first 20,000 pilot paths is in has no sensitivity;
+- a script on a share (`spot_script_future_value.hpp`) has no SIMM: the margin computed here is that of interest rates.
 
 ### #154 M4 and M6: the float-for-float cross-currency swap, and two curves in euros (2026-12-28)
 

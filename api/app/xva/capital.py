@@ -27,11 +27,10 @@ from .trades import _has_asset, _two_currencies
 def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
     """The model of the initial margin, and why. SIMM needs the sensitivities
     of every trade in every scenario: closed forms for swaps and European
-    swaptions, tables for a Bermudan (#154 S1); a script has none."""
+    swaptions, tables for a Bermudan, a regression for a script, which takes
+    SIMM when asked by name (#154 S1)."""
     asked = req.csa.initial_margin_model
-    no_formula = sorted(
-        {s.kind for s in specs} - {"swap", "swaption", "cashflow", "bermudan"}
-    )
+    scripted = any(s.kind == "script" for s in specs)
     if req.csa.initial_margin_today is not None:
         if asked == "simm":
             raise XvaInputError(
@@ -69,18 +68,12 @@ def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
             "curve, so the margin is modelled instead: the 99 % quantile of the move "
             "of the value over ten days, fitted on the simulated paths."
         )
-    if no_formula:
-        if asked == "simm":
-            raise XvaInputError(
-                "SIMM on every path needs the sensitivities of each trade in each "
-                f"scenario; a {no_formula[0]} has no formula that gives them. "
-                "Use the regression model for this portfolio."
-            )
+    if scripted and asked != "simm":
         return "regression", (
-            f"This portfolio holds a {no_formula[0]}, which has no formula for "
-            "its sensitivity to each point of the curve in each scenario, which SIMM "
-            "needs. The margin is modelled instead: the 99 % quantile of the move of "
-            "the value over ten days, fitted on the simulated paths."
+            "This portfolio holds a script. The margin is modelled: the 99 % "
+            "quantile of the move of the value over ten days, fitted on the "
+            "simulated paths. ISDA SIMM can be asked for by name: its sensitivities "
+            "are then estimated by regression, like the value of the script."
         )
     return "simm", (
         "Chosen by hand."

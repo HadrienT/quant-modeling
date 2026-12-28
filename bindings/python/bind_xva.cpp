@@ -1817,7 +1817,7 @@ void register_xva(py::module_ &m)
           "simm_version, one of simm_versions(); simm_rates 'zero' | 'market', what SIMM's delta is a "
           "sensitivity to) "
           "projects the margin both parties post and gives the MVA — by regression, or as ISDA SIMM "
-          "from the sensitivities of each path (swaps, European and Bermudan swaptions; the Bermudans and simm_rates 'market' on the CPU); "
+          "from the sensitivities of each path (swaps, European and Bermudan swaptions, scripts; Bermudans, scripts and simm_rates 'market' on the CPU); "
           "collateral_spread (what the CSA pays over the discount rate) the ColVA; capital (a dict: pd, lgd, "
           "sector, investment_grade, large_financial, cost_of_capital, method 'sa_ccr' | "
           "'internal_model') the IRB and BA-CVA capital and the KVA, on an exposure at default "

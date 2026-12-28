@@ -1102,6 +1102,34 @@ namespace quantModeling
             }
         }
 
+        /// replay() through an evaluator of the caller's, which the script's
+        /// variables, fixings and exercise rule are set on first (prepare()).
+        void replay(const Scenario<T> &path, std::vector<T> &cumulative, scripting::Evaluator<T> &evaluator) const
+        {
+            cumulative.resize(events_.size());
+            evaluator.initialize();
+            for (std::size_t i = 0; i < events_.size(); ++i)
+            {
+                run_event(path, i, evaluator);
+                cumulative[i] = evaluator.payoff();
+            }
+        }
+        /// The evaluator reads this product's exercise rule: it must not
+        /// outlive it.
+        void prepare(scripting::Evaluator<T> &evaluator) const
+        {
+            evaluator.set_variable_count(variable_names_.size());
+            if (!baseline_.empty())
+            {
+                std::vector<double> values;
+                for (const T &v : baseline_)
+                    values.push_back(to_double(v));
+                evaluator.set_baseline(std::move(values));
+            }
+            if (policy_set_)
+                evaluator.set_exercise_policy(&policy_);
+        }
+
       private:
         T run_tree(const Scenario<T> &path) const { return run_tree(path, *evaluator_); }
 

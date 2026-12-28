@@ -53,9 +53,9 @@ class CsaInput(BaseModel):
     initial_margin_model: Literal["auto", "simm", "regression"] = Field(
         default="auto",
         description="simm: ISDA SIMM from the sensitivities of each scenario "
-        "(swaps, European and Bermudan swaptions). regression: a model of the "
-        "margin, fitted on the simulated values. auto: SIMM when every trade can "
-        "give its sensitivities, the regression otherwise",
+        "(swaps, European and Bermudan swaptions, scripts). regression: a model of the "
+        "margin, fitted on the simulated values. auto: the "
+        "regression when a trade is a script, SIMM otherwise",
     )
     initial_margin_today: Optional[float] = Field(
         default=None,
