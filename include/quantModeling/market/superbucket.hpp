@@ -2,6 +2,7 @@
 #define MARKET_SUPERBUCKET_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/market/andreasen_huge.hpp"
 #include "quantModeling/market/dupire_from_svi.hpp"
 #include "quantModeling/market/essvi.hpp"
 #include "quantModeling/market/svi_calibration.hpp"
@@ -100,6 +101,23 @@ namespace quantModeling
                                         const std::vector<Real> &dV_dsigma_loc,
                                         const DupireFromSVIParams &params = {},
                                         const ForwardCurve *forwards = nullptr);
+
+    /**
+     * @brief The superbucket of a local-vol price whose grid an Andreasen-Huge
+     *        surface built (#917, blueprint/wp/30-vol-surface.md §7).
+     *
+     * `surface` is the calibration's, `quotes` and `settings` what it was
+     * fitted to and with; `k_min`, `k_max`, `n_strikes` and `n_maturities`
+     * the grid's. The grid reads the levels linearly, so dV/dsigma_loc goes
+     * straight to them, and andreasen_huge_quote_vegas takes them to the
+     * quotes: no Dupire, no tape.
+     */
+    SuperbucketResult andreasen_huge_superbucket(const std::vector<std::vector<SVISliceQuote>> &quotes,
+                                                 const AndreasenHugeSurface &surface,
+                                                 const AndreasenHugeSettings &settings, Real spot, Real rate,
+                                                 Real dividend, Real k_min, Real k_max, std::size_t n_strikes,
+                                                 std::size_t n_maturities, const std::vector<Real> &dV_dsigma_loc,
+                                                 const ForwardCurve *forwards = nullptr);
 
 } // namespace quantModeling
 

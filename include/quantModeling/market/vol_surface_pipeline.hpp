@@ -2,6 +2,7 @@
 #define MARKET_VOL_SURFACE_PIPELINE_HPP
 
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/market/andreasen_huge.hpp"
 #include "quantModeling/market/calibration/levenberg_marquardt.hpp"
 #include "quantModeling/market/dupire_from_svi.hpp"
 #include "quantModeling/market/essvi.hpp"
@@ -32,10 +33,18 @@ namespace quantModeling
         /// built from (see select_surface_slices). A slice left out is still
         /// calibrated and reported, for display and for Heston's fit.
         bool in_surface = false;
-        /// eSSVI only: the slice was one of calibrate_essvi_slices' inputs
-        /// (past min_ttm). Its quotes moved the term structure even when it
-        /// is not in the surface, so the superbucket reads them.
+        /// eSSVI: the slice was one of calibrate_essvi_slices' inputs (past
+        /// min_ttm). Its quotes moved the term structure even when it is not
+        /// in the surface, so the superbucket reads them. Andreasen-Huge: the
+        /// slice is one of the expiries the local vol was fitted to.
         bool in_calibration = false;
+        /// Andreasen-Huge only, on the slices in_calibration: the local vol's
+        /// nodes in log-moneyness and its levels on the interval that ends at
+        /// ttm (AndreasenHugeSlice). `rmse`, `worst_residual`, `iterations`
+        /// and `converged` are then that fit's, while `params` stay the
+        /// slice's own SVI fit, a formula for the smile where one is read.
+        std::vector<Real> level_nodes;
+        std::vector<Real> levels;
         /// The cleaned quotes the slice was fitted to (log-moneyness, implied
         /// vol, weight): the market the superbucket differentiates against.
         std::vector<SVISliceQuote> quotes;
@@ -98,7 +107,19 @@ namespace quantModeling
         /// is free of static arbitrage, and its local vol is computed on the
         /// whole grid (no band: its wings are arbitrage-free too).
         ESSVI,
+        /// Local vols fitted to the quotes through the forward equation,
+        /// expiry after expiry (market/andreasen_huge.hpp, #917): closer to
+        /// the quotes than eSSVI, free of static arbitrage, no Dupire. The
+        /// grid takes the strikes and the maturities its levels need, at
+        /// least n_strikes and n_maturities of them; `in_surface` marks the
+        /// expiries past SurfaceSliceSelection::min_ttm, for what reads the
+        /// SVI fits.
+        AndreasenHuge,
     };
+
+    /// The widest step of the strikes' log-moneyness on an Andreasen-Huge
+    /// grid: the one its gamma was measured on without a spike (#917).
+    inline constexpr Real kAndreasenHugeGridStep = 0.01;
 
     /// Which calibrated slices the local-vol surface is built from.
     struct SurfaceSliceSelection
@@ -187,7 +208,8 @@ namespace quantModeling
         SurfaceModel surface_model = SurfaceModel::SVI,
         const ESSVICalibrationSettings &essvi = {},
         const ForwardCurve *forwards = nullptr,
-        Real essvi_grid_k_min = kESSVIGridKMin);
+        Real essvi_grid_k_min = kESSVIGridKMin,
+        const AndreasenHugeSettings &andreasen_huge = {});
 
 } // namespace quantModeling
 

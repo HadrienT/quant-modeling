@@ -372,13 +372,16 @@ def test_the_surface_switch_defaults_to_productions_and_refuses_an_unknown_value
         ms.vol_surface()
 
 
-def test_essvi_is_asked_of_the_calibration_and_is_its_own_surface(store, monkeypatch):
+@pytest.mark.parametrize("surface", ["essvi", "andreasen_huge"])
+def test_a_surface_is_asked_of_the_calibration_and_is_its_own(
+    store, monkeypatch, surface
+):
     monkeypatch.setenv(ms.VOL_SURFACE_ENV, "svi")
     ms.local_vol_market("SPY", 0.04, SNAP)
     assert "surface_model" not in store["kwargs"][-1]  # the SVI call unchanged
-    monkeypatch.setenv(ms.VOL_SURFACE_ENV, "essvi")
+    monkeypatch.setenv(ms.VOL_SURFACE_ENV, surface)
     ms.local_vol_market("SPY", 0.04, SNAP)
-    assert store["kwargs"][-1]["surface_model"] == "essvi"
+    assert store["kwargs"][-1]["surface_model"] == surface
     assert len(store["calls"]) == 2  # a new surface, not the cached SVI one
 
 

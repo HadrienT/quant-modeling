@@ -162,6 +162,7 @@ target_sources(quantModeling
         src/market/svi.cpp
         src/market/svi_calibration.cpp
         src/market/svi_surface.cpp
+        src/market/andreasen_huge.cpp
         src/market/essvi.cpp
         src/market/essvi_superbucket.cpp
         src/market/dupire_from_svi.cpp
@@ -581,6 +582,7 @@ if(QM_BUILD_TESTS)
     tests/testSimModelClone.cpp
     tests/testBarrierMonitoring.cpp
     tests/testLastStep.cpp
+    tests/testAndreasenHuge.cpp
     tests/testESSVI.cpp
     tests/testESSVISuperbucket.cpp
     tests/testKnockOut.cpp

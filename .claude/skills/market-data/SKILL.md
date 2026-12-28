@@ -53,7 +53,9 @@ flat rate stays `-ln DF / T`; a rate **shown** to a user is
 ## Implied-vol surface: `QM_VOL_SURFACE`
 
 `essvi` (WP 30 E2, E4) in production and, since #762, the code's default; `svi`
-is the rollback and what the tests about SVI set themselves. With no variable
+is the rollback and what the tests about SVI set themselves. `andreasen_huge`
+(#917, WP 30 §7: local vols fitted to the quotes through the forward equation)
+is there to be measured; nothing serves it. With no variable
 set, a dev run is therefore on legacy + eSSVI, production's documented rollback.
 A benchmark that reads the market calls `benchmarks/market_settings.py`, which
 takes production's settings unless the environment says otherwise, and prints
