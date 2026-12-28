@@ -5019,7 +5019,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 
 ## § #747. The analytic preintegration in the library: digitals and daily knock-outs, CPU (2026-12-21)
 
-**Status: opt-in, CPU, read by nothing on the site. Done: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps (one subsection each, below). Not done: the GPU, the binding and the API (issue #747).** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. What this first lot left is listed at its end.
+**Status: opt-in, CPU, read by nothing on the site. Done: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps, rough Bergomi (one subsection each, below). Not done: the GPU, the binding and the API (issue #747).** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. What this first lot left is listed at its end.
 
 **The method** is § #374 lead 1's. Given everything a path draws except y = W_⊥(T) / √T, ln S(t) = A(t) + c(t) y, with c(t) = √(1 − ρ²) Σ √v⁺ Δt / √T (σ t / √T under Black-Scholes). A level L has one root, (ln L − A) / c, and a barrier side the first of its dates' roots. The payoff is integrated over y between the roots (`engines/mc/preintegration.hpp`, conditional Monte Carlo: Glasserman 2003 §7.2.3; Bayer, Ben Hammouda & Tempone, `arxiv-2111.01874` §2.2).
 
@@ -5076,7 +5076,7 @@ Outputs: `benchmarks/results/2026-12-21-747-preintegration.txt`. Run again: `qm_
 
 **What the later lots need.**
 - *Bates*: done, below.
-- *Rough Bergomi.* The same virtual on its model: A and c from the simulated variance, whose driver must be kept apart from W_⊥.
+- *Rough Bergomi*: done, below.
 - *Autocalls.* A hand-written one on flags already works (memory coupon included, tested). The library's athena works when it starts today, as the Pricing page starts it (s0 is then known); a forward start does not. The phoenix is refused: its rebates read `#knockout_before`.
 - *SLV.* The leverage depends on S, so ln S is not affine: Newton at a frozen variance path, on the prototype first.
 - *GPU.* A and c accumulated in the Heston kernel, the roots and closed forms per path, the script run twice a piece; CPU = GPU within `cpu_gpu_tolerance.hpp`.
@@ -5163,3 +5163,28 @@ SPY's fit with λ = 0.5 a year, jump mean −0.1, jump vol 0.15; daily monitorin
 - *Found on the way.* A root beyond |y| = 37.6 made the adjoint of a payoff integrated by nodes NaN (1 / pdf overflows; 4 paths in 200,000 with these jumps, none seen without): the integration now stops at 37. A bump that takes the intensity below 0 (the bumped second order at λ = 0) is refused: it gave a wrong row.
 
 Outputs: `benchmarks/results/2026-12-27-747-preintegration-bates.txt`. Run again: `qm_preintegration_bates_bench`. Tests: `PreintegrationBates.*`.
+
+### Rough Bergomi (2026-12-27)
+
+The variance reads W1 and the Volterra draw only, so ln S is affine in W_⊥ and the method applies unchanged. The variance has no floor here, so unlike Heston's every risk's adjoint is finite: over a million paths a product, every one read was (spot, η, ρ; ξ0 on the digital).
+
+A calibrated-type set (flat forward variance 0.04, H 0.1, η 1.9, ρ −0.9; r 5 %, q 2 %), 252 steps a year, one year, barriers 80 / 130. 16 paired seeds × 62,500 paths; time: the adjoint, one thread; container, Intel Xeon, 4 cores, no GPU. Widths in % of the spot, the site's in bold.
+
+| Product | Writing | Delta | Variance | Kurtosis | Its bias, paired | µs a path |
+|---|---|---|---|---|---|---|
+| digital | preintegrated | 1.8944 ± 0.0024 | 5.57 | 3.6 | | 29.6 |
+| | **3 %** | 1.8954 | 26.5 | 6.5 | +0.001 ± 0.005 | 31.9 |
+| up-and-out | preintegrated | 0.5100 ± 0.0006 | 0.321 | 9.2 | | 35.2 |
+| | **1 %** | 0.4928 | 7.52 | 414 | −0.017 ± 0.003 | 53.4 |
+| | 3 % | 0.4342 | 4.86 | 155 | −0.076 ± 0.002 | 53.4 |
+| double no-touch | preintegrated | 0.4843 ± 0.0035 | 12.2 | 28 | | 34.7 |
+| | **0.5 %** | 0.4699 | 243 | 229 | −0.014 ± 0.015 | 71.6 |
+| | 1 % | 0.4366 | 158 | 173 | −0.048 ± 0.012 | 71.9 |
+
+- *Against #747's criteria*, all met: the hard script's integral to 1e-10, no bias found on the price (24 comparisons judged together), the adjoint is the bump at 1e-6 in every parameter, delta's kurtosis below 50, no path dearer than the smoothed adjoint's. η's kurtosis reaches 53 on the no-touch.
+- *The width's bias disappears.* Against a ±1 bump of the hard script's price, the site's width is off by −0.0163 ± 0.0009 on the up-and-out and −0.015 ± 0.004 on the no-touch; the preintegrated delta by +0.0005 ± 0.0017 and +0.009 ± 0.009. The width also moves η's risk on the up-and-out by 17 %.
+- *η and ρ*: variance ÷4.5 to 38 and ÷5 to 32.
+- *The price* gains 1.3 to 1.5 in variance.
+- *Not measured*: the library's own scripts on the page's grid. ξ0 is a parameter in the flat, single-date form only.
+
+Outputs: `benchmarks/results/2026-12-27-747-preintegration-rough.txt`. Run again: `qm_preintegration_rough_bench greeks 62500 16`, `price 50000 16`, `time 32768 5`. Tests: `PreintegrationRoughBergomi.*`.
