@@ -351,6 +351,31 @@ namespace quantModeling
             }
     }
 
+    // On a forward curve the pillars' shifts are risks too. Shifting them all
+    // by the same amount is shifting the rate, or the dividend yield.
+    TEST(PreintegrationRoughBergomi, ThePillarsRisksOfACurveSumToTheRatesRisks)
+    {
+        for (const Named &n : kProducts)
+        {
+            RoughBergomiSimModel<Number> m = dated_model<Number>(kParams);
+            ASSERT_TRUE(m.set_forward_curve(curve()));
+            const AADSimulResults r =
+                simulate_aad(product<Number>(n.script), m, 1024, 747, first_aad_payoff, RngKind::Philox);
+            ASSERT_NE(r.diagnostics.find("analytic preintegration"), std::string::npos) << r.diagnostics;
+            double zero = 0.0, dividend = 0.0;
+            int pillars = 0;
+            for (std::size_t j = 0; j < r.risks.size(); ++j)
+                if (r.risk_labels[j].starts_with("zero["))
+                    zero += r.risks[j], ++pillars;
+                else if (r.risk_labels[j].starts_with("div_yield["))
+                    dividend += r.risks[j];
+            EXPECT_GT(pillars, 1);
+            EXPECT_NE(r.risks[2], 0.0) << n.name;
+            EXPECT_NEAR(zero, r.risks[1], 1e-9 * std::max(1.0, std::fabs(r.risks[1]))) << n.name;
+            EXPECT_NEAR(dividend, r.risks[2], 1e-9 * std::max(1.0, std::fabs(r.risks[2]))) << n.name;
+        }
+    }
+
     // Path by path, at the calibrated type of parameters on the daily grid:
     // finite in every parameter, and no path that holds the delta's variance.
     TEST(PreintegrationRoughBergomi, EveryPathwiseRiskIsFiniteAndTheDeltasKurtosisBounded)
