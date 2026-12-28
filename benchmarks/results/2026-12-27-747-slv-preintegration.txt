@@ -65,3 +65,35 @@ digital                                    value        se    run se less the re
             smoothed                     1.66219   0.00318   0.00637   0.00000+-0.00000    114.3     10.81      3.58
             bump 0.01 of its price       1.66276   0.00309   0.00619   0.00057+-0.00033    203.5     11.46      2.13
             bump 0.0025 of its price     1.66155   0.00323   0.00646  -0.00064+-0.00100    203.2     10.51      1.96
+
+== 2026-12-28, after the review's corrections: library $F reps=1 (one seed: no error on a gap, printed -nan) ==
+The figures over 6 and 4 seeds above predate them; the corrections move the values by less than 5e-5 on this market. Times: these.
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); library, 4096 points x 1 replicates, seed 1, tol 1e-6, 4 nodes
+digital     simulate, today, QE        price   64.82446 +-  0.08713     103.1 us a path
+digital     simulate, today, Euler     price   64.81109 +-  0.12923      85.5 us a path
+digital     delta width 0.029       1.65967 +-     -nan  a run's error  0.02606  gap  -0.00720 +-     -nan    245.8 us a path  var gain      1.0  var*time      1.0
+digital     delta preintegrated     1.66687 +-     -nan  a run's error  0.00709  gap   0.00000 +-     -nan    335.2 us a path  var gain     13.5  var*time      9.9
+            [simulate_aad (adjoint) + Sobol RQMC (16 batches) + Brownian bridge + preintegration, roots by Newton]
+digital     gamma width 0.029      -0.14100 +-     -nan  a run's error  0.01105  gap   0.00709 +-     -nan    490.5 us a path  var gain      1.0  var*time      1.0
+digital     gamma preintegrated    -0.14809 +-     -nan  a run's error  0.00141  gap   0.00000 +-     -nan    666.3 us a path  var gain     61.3  var*time     45.2
+            [simulate_aad (adjoint) + Sobol RQMC (16 batches) + Brownian bridge + preintegration, roots by Newton]
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); library, 4096 points x 1 replicates, seed 1, tol 1e-6, 4 nodes
+no-touch    simulate, today, QE        price   63.96372 +-  0.07834      81.9 us a path
+no-touch    simulate, today, Euler     price   64.23324 +-  0.11600      79.1 us a path
+no-touch    delta width 0.01       -1.73479 +-     -nan  a run's error  0.07906  gap  -0.31529 +-     -nan    182.8 us a path  var gain      1.0  var*time      1.0
+no-touch    delta width 0.005      -1.50416 +-     -nan  a run's error  0.08841  gap  -0.08467 +-     -nan    182.8 us a path  var gain      0.8  var*time      0.8
+no-touch    delta preintegrated    -1.41949 +-     -nan  a run's error  0.01550  gap   0.00000 +-     -nan    281.1 us a path  var gain     26.0  var*time     16.9
+            [simulate_aad (adjoint) + Sobol RQMC (16 batches) + Brownian bridge + preintegration, roots by Newton]
+no-touch    gamma width 0.01       -1.04046 +-     -nan  a run's error  0.04891  gap  -0.12400 +-     -nan    366.3 us a path  var gain      1.0  var*time      1.0
+no-touch    gamma width 0.005      -0.94350 +-     -nan  a run's error  0.08195  gap  -0.02703 +-     -nan    363.4 us a path  var gain      0.4  var*time      0.4
+no-touch    gamma preintegrated    -0.91647 +-     -nan  a run's error  0.00392  gap   0.00000 +-     -nan    561.7 us a path  var gain    155.5  var*time    101.4
+            [simulate_aad (adjoint) + Sobol RQMC (16 batches) + Brownian bridge + preintegration, roots by Newton]
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); library, 4096 points x 1 replicates, seed 1, tol 1e-6, 4 nodes
+up-and-out  simulate, today, QE        price   57.01136 +-  0.18514     152.8 us a path
+up-and-out  simulate, today, Euler     price   57.04489 +-  0.22257     147.2 us a path
+up-and-out  delta width 0.01        2.98245 +-     -nan  a run's error  0.09162  gap  -0.10996 +-     -nan    363.7 us a path  var gain      1.0  var*time      1.0
+up-and-out  delta preintegrated     3.09240 +-     -nan  a run's error  0.01077  gap   0.00000 +-     -nan   1242.1 us a path  var gain     72.3  var*time     21.2
+            [simulate_aad (adjoint) + Sobol RQMC (16 batches) + Brownian bridge + preintegration, roots by Newton]
+up-and-out  gamma width 0.01       -0.21587 +-     -nan  a run's error  0.06200  gap   0.04727 +-     -nan    726.2 us a path  var gain      1.0  var*time      1.0
+up-and-out  gamma preintegrated    -0.26314 +-     -nan  a run's error  0.00353  gap   0.00000 +-     -nan   2481.1 us a path  var gain    308.8  var*time     90.4
+            [simulate_aad (adjoint) + Sobol RQMC (16 batches) + Brownian bridge + preintegration, roots by Newton]
