@@ -2,7 +2,8 @@
 
 **Off by default.** `QM_XVA_CDS=1` turns it on for a server; without it a request
 that names an issuer is refused, and every curve is a rating's, as before. The
-switch exists because the site's figures would change with it.
+switch alone moves no figure of the site: it lets a request name an issuer, which
+the front end does not do.
 
 With it on, a request may name the counterparty or the bank among `ISSUERS`. Its
 curve is then the one `issuer_credit.py` builds from the CDS trades DTCC
@@ -30,6 +31,7 @@ WP 20, last section.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import threading
@@ -42,6 +44,8 @@ import quantmodeling as qm
 from .. import db, issuer_credit, rates_derivatives
 from ..xva_schemas import CdsQuoteOut, CreditInput
 from .base import XvaInputError
+
+logger = logging.getLogger(__name__)
 
 #: Days of messages read behind a curve: its window of trades, and enough before
 #: it for a correction to find its trade and for a UPI to be given its issuer.
@@ -110,14 +114,16 @@ def find(key: str) -> Issuer:
 # ── The trades of the day ────────────────────────────────────────────────────
 
 _lock = threading.Lock()
-_last: Optional[Tuple[date, issuer_credit.TradeBook, issuer_credit.SwapCurves]] = None
+_Days = Tuple[date, Optional[date]]
+_last: Optional[Tuple[_Days, issuer_credit.TradeBook, issuer_credit.SwapCurves]] = None
 
 
 def _market(
     today: date,
 ) -> Tuple[issuer_credit.TradeBook, issuer_credit.SwapCurves]:
     """The trades and the swap curves of the last day stored. One day is kept:
-    reading them takes seconds, and they change once a day."""
+    reading them takes seconds, and they change once a day. The two sources are
+    loaded apart, so a new day of either is a new entry."""
     global _last
     as_of = db.table_last_date("credit.dtcc_cds_trades", "report_date")
     if as_of is None or (today - as_of).days > MAX_AGE_DAYS:
@@ -126,11 +132,12 @@ def _market(
             if as_of is None
             else f"The latest CDS trades in the store are from {as_of.isoformat()}"
         )
+    days = (as_of, db.table_last_date("rates.dtcc_swap_rates", "date"))
     with _lock:
-        if _last is None or _last[0] != as_of:
+        if _last is None or _last[0] != days:
             since = as_of - timedelta(days=MESSAGE_DAYS)
             _last = (
-                as_of,
+                days,
                 issuer_credit.TradeBook(db.dtcc_cds_messages(since, as_of), as_of),
                 issuer_credit.SwapCurves(
                     db.dtcc_swap_curves(rates_derivatives.SOFR_SWAP, since)
@@ -148,9 +155,18 @@ def cds_curve(
         raise issuer_credit.IssuerCurveUnavailable(REFERENCE_MISSING)
     book, curves = _market(today or date.today())
     with _lock:  # SwapCurves builds its curves when asked for
-        c = issuer_credit.issuer_curve(
-            book, curves, issuer.red_entity, recovery=recovery
-        )
+        try:
+            c = issuer_credit.issuer_curve(
+                book, curves, issuer.red_entity, recovery=recovery
+            )
+        except issuer_credit.IssuerCurveUnavailable as exc:
+            # The details, by entity code, are for the log; this is for a reader.
+            logger.info("no CDS curve for %s: %s", issuer.name, exc)
+            raise issuer_credit.IssuerCurveUnavailable(
+                f"The CDS trades of {issuer.name} published up to "
+                f"{book.as_of.isoformat()} give no curve: too few of them, or their "
+                "spread cannot be told from the amount"
+            ) from exc
         discount = curves.on(c.discount_as_of)
     last = (c.quotes[-1].maturity - c.as_of).days / 365.0
     if last < MIN_LAST_YEARS:

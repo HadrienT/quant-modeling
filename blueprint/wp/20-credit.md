@@ -122,8 +122,11 @@ that names one is refused and no figure changes. The front end does not offer it
   UBS), for want of a `reference`. The rating's spread, the only candidate in the
   store, does not serve: at 80 bp it is too near the 100 bp coupon to choose a side,
   and gave no curve in USD on any of ten days.
-- The audit event holds both curves when one is built from CDS, and a replay runs on
-  them.
+- The audit event holds both curves when an issuer is named, and a replay runs on them.
+- To settle before turning it on: the response gives the curve and the median spread at
+  each maturity, and DTCC's terms do not clearly allow publishing its prices.
+- The sensitivities build the curve again from five tenors: their CVA was 0.2 to 0.3 %
+  from the full run's on usual curves, 2 % on the steeper one of the tests.
 
 **After the last quote the spread is held flat**, not the last hazard rate. Measured on
 the ten weekdays up to 24 December 2026, on the CVA of a ten-year swap against the

@@ -93,6 +93,7 @@ def test_the_simulation_runs_on_the_curve_of_the_trades(trades):
     assert "CDS trades published by DTCC" in " ".join(named["warnings"])
     assert "not on one scale" in " ".join(named["warnings"])
     assert "Named issuers" in [s["title"] for s in named["methodology"]]
+    assert "Credit curves" not in [s["title"] for s in named["methodology"]]
     assert "Named issuers" not in [s["title"] for s in flat["methodology"]]
 
 
@@ -147,13 +148,13 @@ def test_an_issuer_without_a_usable_curve_says_why(trades, monkeypatch):
 
     # No trade of another bank.
     other = run(counterparty_issuer="citigroup")["market"]["counterparty"]
-    assert "No senior corporate USD CDS" in other["not_cds"]
+    assert "CDS trades of Citigroup" in other["not_cds"]
     # A curve that stops at three years would be held flat to the tenth.
     short = [replace(cds.published(cds.M3), red_entity=JPM) for _ in range(2)]
     trades[:] = short
     assert "3.1 years left" in reason()
     trades[:] = []
-    assert "No senior corporate USD CDS" in reason()
+    assert "CDS trades of JPMorgan Chase" in reason()
     monkeypatch.setattr(issuers, "MAX_AGE_DAYS", 5)
     monkeypatch.setattr(
         db, "table_last_date", lambda table, column: cds.DAY - timedelta(days=4000)
@@ -172,6 +173,19 @@ def test_a_day_of_trades_is_read_once(trades, monkeypatch):
     for _ in range(2):
         run(counterparty_issuer="jpmorgan_chase", own_issuer="citigroup")
     assert reads == [cds.DAY]
+
+
+def test_swap_curves_that_land_after_the_trades_are_read(trades, monkeypatch):
+    monkeypatch.setattr(db, "dtcc_swap_curves", lambda product, since: {})
+    body = {"counterparty_issuer": "jpmorgan_chase"}
+    assert run(**body)["market"]["counterparty"]["source"] == "rating"
+    monkeypatch.setattr(db, "dtcc_swap_curves", lambda product, since: cds.SWAPS)
+    monkeypatch.setattr(
+        db,
+        "table_last_date",
+        lambda table, column: cds.DAY + timedelta(days="swap" in table),
+    )
+    assert run(**body)["market"]["counterparty"]["source"] == "cds"
 
 
 def test_the_sensitivities_take_the_spreads_of_the_curve(trades):
@@ -209,6 +223,20 @@ def test_a_run_on_cds_replays_on_its_own_curves(store, trades, monkeypatch):
     result = xva_record.replay(event)
     assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
     assert result.differences == [] and result.replayed == result.recorded
+
+
+def test_a_run_that_fell_back_on_the_rating_replays_on_it(store, trades, monkeypatch):
+    """Its bank has a curve since, or the switch is off: the run had neither."""
+    rows = list(trades)
+    trades.clear()
+    event = _recorded(store, counterparty_issuer="jpmorgan_chase")
+    trades += rows
+    monkeypatch.setattr(issuers, "_last", None)
+    again = xva_record.replay(event)
+    assert again.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+    monkeypatch.delenv("QM_XVA_CDS")
+    again = xva_record.replay(event)
+    assert again.outcome == valuation_replay.ReplayOutcome.REPRODUCED
 
 
 def test_a_portfolios_counterparty_can_be_a_named_issuer(trades):

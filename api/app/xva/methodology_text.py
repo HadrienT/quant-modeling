@@ -622,8 +622,10 @@ _ISSUER_SECTIONS: List[Tuple[str, List[str]]] = [
             "most, it is held at its mean up to there, which keeps the spread flat: "
             "nothing traded says more. Spreads mostly rise with maturity, so the CVA "
             "of a longer netting set is rather too small.",
-            "An issuer whose trades give no such curve that day keeps the spread of "
-            "its rating, and the notes under the result say so. European banks are "
+            "A party that is not named, or whose trades give no such curve that day, "
+            "has the spread of its rating: the option-adjusted spread of the ICE BofA "
+            "US corporate index (FRED), as the hazard rate that reprices a five-year "
+            "CDS at it. The notes under the result say which each has. European banks are "
             "all in that case: their trades are published as an amount that two "
             "spreads explain, one on each side of the coupon, and no source says "
             "which. A rating's spread comes from bonds and holds a liquidity premium, "
@@ -872,6 +874,8 @@ def methodology(
             paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
         )
         for t, p in sections
+        # "Named issuers" says what holds then, the rating's curve included.
+        if not (issuers and t == "Credit curves")
     ]
 
 
