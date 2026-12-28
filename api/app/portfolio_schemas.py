@@ -314,6 +314,12 @@ class Counterparty(BaseModel):
     id: str
     name: str = Field(min_length=1, max_length=80)
     rating: Rating = "BBB"
+    issuer: Optional[str] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        description="A named issuer, whose curve comes from its traded CDS where "
+        "the server takes them (xva/issuers.py); None: the rating's",
+    )
     sector: Sector = "other"
     recovery: float = Field(default=0.4, ge=0.0, le=0.9)
     netting_sets: List[NettingSet] = Field(default_factory=list, max_length=10)

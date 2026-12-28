@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace quantModeling::scripting
@@ -105,18 +106,76 @@ namespace quantModeling::scripting
 
     namespace detail
     {
-        inline bool is_spot_derived(const Node &n, const std::vector<char> &tainted)
+        /// Which variables a property reaches: from the seeds, along "is
+        /// computed from". One pass over the script builds the graph and one
+        /// over the graph answers; repeating the pass over the script until
+        /// nothing changes takes as many passes as the longest chain written
+        /// in reverse order (`a = b`, `b = c`...), a minute for 13 kB (issue
+        /// #967). An `if` is a node of its own: what it assigns reads it, and
+        /// it reads its condition and the `if` around it.
+        class Reach
         {
-            if (dynamic_cast<const NodeSpot *>(&n) || dynamic_cast<const NodeStepQuantity *>(&n) ||
-                dynamic_cast<const NodeFwd *>(&n) || dynamic_cast<const NodeVol *>(&n))
-                return true;
-            if (const auto *v = dynamic_cast<const NodeVar *>(&n))
-                return v->index < tainted.size() && tainted[v->index];
-            for (const ExprTree &c : n.arguments)
-                if (c && is_spot_derived(*c, tainted))
-                    return true;
-            return false;
-        }
+          public:
+            static constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+
+            std::size_t add_if(std::size_t around)
+            {
+                const std::size_t node = 2 * ifs_++ + 1;
+                if (around != none)
+                    edge(around, node);
+                return node;
+            }
+            static std::size_t variable(std::size_t index) { return 2 * index; }
+            void edge(std::size_t from, std::size_t to)
+            {
+                edges_.emplace_back(from, to);
+                size_ = std::max({size_, from + 1, to + 1});
+            }
+            void seed(std::size_t node)
+            {
+                seeds_.push_back(node);
+                size_ = std::max(size_, node + 1);
+            }
+
+            void run()
+            {
+                std::vector<std::size_t> first(size_ + 1, 0), to(edges_.size());
+                for (const auto &e : edges_)
+                    ++first[e.first + 1];
+                for (std::size_t i = 1; i <= size_; ++i)
+                    first[i] += first[i - 1];
+                std::vector<std::size_t> next(first.begin(), first.end());
+                for (const auto &e : edges_)
+                    to[next[e.first]++] = e.second;
+
+                reached_.assign(size_, 0);
+                std::vector<std::size_t> stack;
+                const auto reach = [&](std::size_t node)
+                {
+                    if (!reached_[node])
+                    {
+                        reached_[node] = 1;
+                        stack.push_back(node);
+                    }
+                };
+                for (const std::size_t node : seeds_)
+                    reach(node);
+                while (!stack.empty())
+                {
+                    const std::size_t node = stack.back();
+                    stack.pop_back();
+                    for (std::size_t k = first[node]; k < first[node + 1]; ++k)
+                        reach(to[k]);
+                }
+            }
+            bool reached(std::size_t node) const { return node < reached_.size() && reached_[node]; }
+
+          private:
+            std::vector<std::pair<std::size_t, std::size_t>> edges_;
+            std::vector<std::size_t> seeds_;
+            std::vector<char> reached_;
+            std::size_t ifs_ = 0, size_ = 0;
+        };
 
         struct Analyzer
         {
@@ -124,7 +183,7 @@ namespace quantModeling::scripting
 
             std::vector<char> tainted;
             std::vector<std::size_t> first_assign;
-            bool changed = false;
+            Reach spot; ///< spot-derived information
             ScriptAnalysis out;
 
             void grow(std::size_t idx)
@@ -136,16 +195,29 @@ namespace quantModeling::scripting
                 }
             }
 
-            // Pass 1 (to a fixpoint): which variables carry spot-derived
-            // information. A variable assigned inside an `if` whose
-            // condition is spot-derived is tainted even when the assigned
-            // value is a constant -- that is exactly how a knock-in flag
-            // (`if spot() < 70 then ki = 1`) records the path.
-            void taint(const Node &n, bool control, std::size_t event)
+            // `node` reads what the expression reads.
+            void reads(const Node &n, std::size_t node)
+            {
+                if (dynamic_cast<const NodeSpot *>(&n) || dynamic_cast<const NodeStepQuantity *>(&n) ||
+                    dynamic_cast<const NodeFwd *>(&n) || dynamic_cast<const NodeVol *>(&n))
+                    return spot.seed(node);
+                if (const auto *v = dynamic_cast<const NodeVar *>(&n))
+                    return spot.edge(Reach::variable(v->index), node);
+                for (const ExprTree &c : n.arguments)
+                    if (c)
+                        reads(*c, node);
+            }
+
+            // Pass 1: which variables carry spot-derived information. A
+            // variable assigned inside an `if` whose condition is
+            // spot-derived is tainted even when the assigned value is a
+            // constant -- that is exactly how a knock-in flag (`if spot() <
+            // 70 then ki = 1`) records the path.
+            void taint(const Node &n, std::size_t around, std::size_t event)
             {
                 if (dynamic_cast<const NodeCollect *>(&n))
                 {
-                    taint(*n.arguments[0], control, event);
+                    taint(*n.arguments[0], around, event);
                 }
                 else if (dynamic_cast<const NodeAssign *>(&n))
                 {
@@ -153,24 +225,29 @@ namespace quantModeling::scripting
                     grow(var.index);
                     if (first_assign[var.index] == none)
                         first_assign[var.index] = event;
-                    if (!tainted[var.index] &&
-                        (control || is_spot_derived(*n.arguments[1], tainted)))
-                    {
-                        tainted[var.index] = 1;
-                        changed = true;
-                    }
+                    if (around != none)
+                        spot.edge(around, Reach::variable(var.index));
+                    reads(*n.arguments[1], Reach::variable(var.index));
                 }
                 else if (dynamic_cast<const NodeIf *>(&n))
                 {
-                    const bool ct =
-                        control || is_spot_derived(*n.arguments[0], tainted);
+                    const std::size_t self = spot.add_if(around);
+                    reads(*n.arguments[0], self);
                     for (std::size_t k = 1; k < n.arguments.size(); ++k)
-                        taint(*n.arguments[k], ct, event);
+                        taint(*n.arguments[k], self, event);
                 }
             }
+            void settle()
+            {
+                spot.run();
+                for (std::size_t v = 0; v < tainted.size(); ++v)
+                    tainted[v] = spot.reached(Reach::variable(v));
+            }
 
-            // Pass 2: read the flags off every expression.
-            void inspect(const Node &n, std::size_t event, bool is_assign_target = false)
+            // Pass 2: read the flags off every expression. Returns whether
+            // the subtree carries spot-derived information, so that a nested
+            // max() or min() is read once, not once per level.
+            bool inspect(const Node &n, std::size_t event, bool is_assign_target = false)
             {
                 if (const auto *v = dynamic_cast<const NodeVar *>(&n))
                 {
@@ -178,14 +255,8 @@ namespace quantModeling::scripting
                         tainted[v->index] && first_assign[v->index] != none &&
                         first_assign[v->index] < event)
                         out.path_dependent = true;
-                    return;
+                    return v->index < tainted.size() && tainted[v->index];
                 }
-
-                const bool nonlinear_op =
-                    dynamic_cast<const NodeMax *>(&n) || dynamic_cast<const NodeMin *>(&n) ||
-                    dynamic_cast<const NodeAbs *>(&n) || dynamic_cast<const NodeSmooth *>(&n);
-                if (nonlinear_op && is_spot_derived(n, tainted))
-                    out.nonlinear_in_spot = true;
 
                 // A bridge survival is a barrier on the whole path between two
                 // dates: a threshold, path-dependent by construction. A
@@ -204,7 +275,7 @@ namespace quantModeling::scripting
                     {
                         out.knock_out = out.path_dependent = out.nonlinear_in_spot = true;
                         out.spot_threshold_test = true;
-                        return;
+                        return true;
                     }
                     const bool survival = s->kind == StepQuantity::Survival;
                     (survival ? out.barrier_monitoring : out.last_step) = true;
@@ -215,27 +286,40 @@ namespace quantModeling::scripting
                         out.last_step_digital = true;
                     if (survival)
                         out.path_dependent = true;
-                    // A strike the script computes from a fixing (strike * s0):
-                    // the payoff reads the path at two dates.
-                    if (s->computed_strike() && is_spot_derived(*s->arguments[0], tainted))
-                        out.path_dependent = true;
                 }
+
+                const bool assign = dynamic_cast<const NodeAssign *>(&n) != nullptr;
+                bool derived = dynamic_cast<const NodeSpot *>(&n) || dynamic_cast<const NodeFwd *>(&n) ||
+                               dynamic_cast<const NodeVol *>(&n);
+                for (std::size_t k = 0; k < n.arguments.size(); ++k)
+                    if (n.arguments[k])
+                        derived = inspect(*n.arguments[k], event, assign && k == 0) || derived;
+
+                if (dynamic_cast<const NodeStepQuantity *>(&n))
+                {
+                    // A strike the script computes from a fixing (strike *
+                    // s0): the payoff reads the path at two dates.
+                    out.path_dependent = out.path_dependent || derived;
+                    return true;
+                }
+
+                const bool nonlinear_op =
+                    dynamic_cast<const NodeMax *>(&n) || dynamic_cast<const NodeMin *>(&n) ||
+                    dynamic_cast<const NodeAbs *>(&n) || dynamic_cast<const NodeSmooth *>(&n);
+                if (nonlinear_op && derived)
+                    out.nonlinear_in_spot = true;
 
                 if (const auto *cmp = dynamic_cast<const NodeComparison *>(&n))
                 {
                     if (!cmp->alwaysTrue && !cmp->alwaysFalse &&
-                        is_spot_derived(n, tainted))
+                        derived)
                     {
                         out.nonlinear_in_spot = true;
                         if (!cmp->discrete)
                             out.spot_threshold_test = out.spot_comparison = true;
                     }
                 }
-
-                const bool assign = dynamic_cast<const NodeAssign *>(&n) != nullptr;
-                for (std::size_t k = 0; k < n.arguments.size(); ++k)
-                    if (n.arguments[k])
-                        inspect(*n.arguments[k], event, assign && k == 0);
+                return derived;
             }
         };
         /// The variables a fuzzy `if` assigns inside its own discrete test
@@ -244,7 +328,7 @@ namespace quantModeling::scripting
         {
             std::vector<char> blurred; // may hold a value between its domain's
             std::vector<char> found;
-            bool changed = false;
+            Reach interior; ///< a degree or a value between two of its domain's
 
             void grow(std::size_t idx)
             {
@@ -261,66 +345,72 @@ namespace quantModeling::scripting
                 return !c.alwaysTrue && !c.alwaysFalse && c.discrete && c.discrete_eps > 0.0;
             }
 
-            bool reads_blurred(const Node &n) const
+            // `node` reads the variables of the expression.
+            void reads(const Node &n, std::size_t node)
             {
                 if (const auto *v = dynamic_cast<const NodeVar *>(&n))
-                    return v->index < blurred.size() && blurred[v->index];
+                    interior.edge(Reach::variable(v->index), node);
                 for (const ExprTree &c : n.arguments)
-                    if (c && reads_blurred(*c))
-                        return true;
-                return false;
+                    if (c)
+                        reads(*c, node);
             }
 
-            /// The condition's degree is always 0 or 1 in fuzzy mode, as
-            /// FuzzyEvaluator computes it: exercise() / call() are crisp
+            /// When a condition's degree is not always 0 or 1 in fuzzy mode,
+            /// as FuzzyEvaluator computes it: exercise() / call() are crisp
             /// decisions; a folded comparison is a constant; a discrete one
             /// interpolates, so it is crisp only on variables that are; any
             /// other comparison is smoothed (its eps is the run's width).
-            bool crisp(const Node &n) const
+            void degree(const Node &n, std::size_t node)
             {
                 if (dynamic_cast<const NodeExercise *>(&n))
-                    return true;
+                    return;
                 if (const auto *c = dynamic_cast<const NodeComparison *>(&n))
                 {
                     if (c->alwaysTrue || c->alwaysFalse)
-                        return true;
+                        return;
                     if (!c->discrete)
-                        return false;
-                    return !interpolated(*c) || !reads_blurred(n);
+                        interior.seed(node);
+                    else if (interpolated(*c))
+                        reads(n, node);
+                    return;
                 }
                 for (const ExprTree &c : n.arguments)
-                    if (c && !crisp(*c))
-                        return false;
-                return true;
+                    if (c)
+                        degree(*c, node);
             }
 
-            // To a fixpoint over the future events: a variable is blurred
-            // once an assignment to it sits under a condition with an
-            // interior degree (the `if` blends it) or reads a blurred value.
-            void blur(const Node &n, bool under_interior)
+            // Over the future events: a variable is blurred once an
+            // assignment to it sits under a condition with an interior
+            // degree (the `if` blends it) or reads a blurred value.
+            void blur(const Node &n, std::size_t around)
             {
                 if (dynamic_cast<const NodeAssign *>(&n))
                 {
                     const auto &var = static_cast<const NodeVar &>(*n.arguments[0]);
                     grow(var.index);
-                    if (!blurred[var.index] && (under_interior || reads_blurred(*n.arguments[1])))
-                    {
-                        blurred[var.index] = 1;
-                        changed = true;
-                    }
+                    if (around != Reach::none)
+                        interior.edge(around, Reach::variable(var.index));
+                    reads(*n.arguments[1], Reach::variable(var.index));
                     return;
                 }
                 if (dynamic_cast<const NodeIf *>(&n))
                 {
-                    const bool interior = under_interior || !crisp(*n.arguments[0]);
+                    const std::size_t self = interior.add_if(around);
+                    degree(*n.arguments[0], self);
                     for (std::size_t k = 1; k < n.arguments.size(); ++k)
                         if (n.arguments[k])
-                            blur(*n.arguments[k], interior);
+                            blur(*n.arguments[k], self);
                     return;
                 }
                 for (const ExprTree &c : n.arguments)
                     if (c)
-                        blur(*c, under_interior);
+                        blur(*c, around);
+            }
+            void settle()
+            {
+                interior.run();
+                for (std::size_t v = 0; v < blurred.size(); ++v)
+                    blurred[v] = interior.reached(Reach::variable(v));
             }
 
             static void assigned(const Node &n, std::vector<std::size_t> &out)
@@ -362,12 +452,15 @@ namespace quantModeling::scripting
                 {
                     std::vector<std::size_t> in_test, written;
                     tested(*n.arguments[0], in_test);
-                    for (std::size_t k = 1; k < n.arguments.size(); ++k)
+                    std::erase_if(in_test, [&](std::size_t v)
+                                  { return v >= found.size() || !blurred[v]; });
+                    for (std::size_t k = 1; k < n.arguments.size() && !in_test.empty(); ++k)
                         if (n.arguments[k])
                             assigned(*n.arguments[k], written);
+                    std::sort(written.begin(), written.end());
                     for (std::size_t v : in_test)
-                        if (v < found.size() && blurred[v] &&
-                            std::find(written.begin(), written.end(), v) != written.end())
+                        if (
+                            std::binary_search(written.begin(), written.end(), v))
                             found[v] = 1;
                 }
                 for (const ExprTree &c : n.arguments)
@@ -392,14 +485,11 @@ namespace quantModeling::scripting
     {
         detail::Analyzer a;
         const std::size_t first = std::min(n_historical, events.size());
-        do
-        {
-            a.changed = false;
-            for (std::size_t e = first; e < events.size(); ++e)
-                for (const ExprTree &s : events[e].statements)
-                    if (s)
-                        a.taint(*s, false, e);
-        } while (a.changed);
+        for (std::size_t e = first; e < events.size(); ++e)
+            for (const ExprTree &s : events[e].statements)
+                if (s)
+                    a.taint(*s, detail::Reach::none, e);
+        a.settle();
 
         for (std::size_t e = first; e < events.size(); ++e)
             for (const ExprTree &s : events[e].statements)
@@ -409,14 +499,11 @@ namespace quantModeling::scripting
         // A historical event is replayed by the hard evaluator: it sets a
         // variable to a hard value, and its tests blend nothing.
         detail::FuzzyFlagScan f;
-        do
-        {
-            f.changed = false;
-            for (std::size_t e = first; e < events.size(); ++e)
-                for (const ExprTree &s : events[e].statements)
-                    if (s)
-                        f.blur(*s, false);
-        } while (f.changed);
+        for (std::size_t e = first; e < events.size(); ++e)
+            for (const ExprTree &s : events[e].statements)
+                if (s)
+                    f.blur(*s, detail::Reach::none);
+        f.settle();
         for (std::size_t e = first; e < events.size(); ++e)
             for (const ExprTree &s : events[e].statements)
                 if (s)

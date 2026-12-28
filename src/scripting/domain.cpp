@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace quantModeling::scripting
@@ -16,6 +17,11 @@ namespace quantModeling::scripting
             if (x == 0.0 || y == 0.0)
                 return 0.0;
             return x * y;
+        }
+
+        bool before(const Domain::Interval &a, const Domain::Interval &b)
+        {
+            return a.lo < b.lo || (a.lo == b.lo && a.hi < b.hi);
         }
     } // namespace
 
@@ -63,15 +69,24 @@ namespace quantModeling::scripting
         return closed(-kInf, kInf);
     }
 
+    Domain Domain::hull() const
+    {
+        // The parts are sorted and apart.
+        return parts_.empty() ? Domain{} : closed(parts_.front().lo, parts_.back().hi);
+    }
+
     // ── normalisation ────────────────────────────────────────────────────────
 
     void Domain::normalise()
     {
-        if (parts_.size() < 2)
+        // Sorted and apart already: the usual case, and a daily counter's
+        // domain has thousands of values (issue #967).
+        if (std::adjacent_find(parts_.begin(), parts_.end(),
+                               [](const Interval &a, const Interval &b)
+                               { return b.lo <= a.hi; }) == parts_.end())
             return;
-        std::sort(parts_.begin(), parts_.end(),
-                  [](const Interval &a, const Interval &b)
-                  { return a.lo < b.lo || (a.lo == b.lo && a.hi < b.hi); });
+        if (!std::is_sorted(parts_.begin(), parts_.end(), before))
+            std::sort(parts_.begin(), parts_.end(), before);
         std::vector<Interval> merged;
         merged.push_back(parts_.front());
         for (std::size_t i = 1; i < parts_.size(); ++i)
@@ -89,10 +104,7 @@ namespace quantModeling::scripting
     void Domain::add_interval(Interval iv)
     {
         if (iv.lo <= iv.hi)
-        {
             parts_.push_back(iv);
-            normalise();
-        }
     }
 
     // ── predicates ───────────────────────────────────────────────────────────
@@ -160,9 +172,9 @@ namespace quantModeling::scripting
     Domain Domain::operator-() const
     {
         Domain d;
-        for (const Interval &iv : parts_)
-            d.parts_.push_back({-iv.hi, -iv.lo});
-        d.normalise();
+        d.parts_.reserve(parts_.size());
+        for (auto iv = parts_.rbegin(); iv != parts_.rend(); ++iv) // stays sorted
+            d.parts_.push_back({-iv->hi, -iv->lo});
         return d;
     }
 
@@ -172,6 +184,7 @@ namespace quantModeling::scripting
         for (const Interval &a : parts_)
             for (const Interval &b : other.parts_)
                 d.add_interval({a.lo + b.lo, a.hi + b.hi});
+        d.normalise();
         return d;
     }
 
@@ -193,6 +206,7 @@ namespace quantModeling::scripting
                 d.add_interval({std::min({c1, c2, c3, c4}),
                                 std::max({c1, c2, c3, c4})});
             }
+        d.normalise();
         return d;
     }
 
@@ -209,9 +223,10 @@ namespace quantModeling::scripting
 
     Domain domain_union(const Domain &a, const Domain &b)
     {
-        Domain d = a;
-        for (const Domain::Interval &iv : b.parts_)
-            d.parts_.push_back(iv);
+        Domain d; // both are sorted: merged, not sorted again
+        d.parts_.reserve(a.parts_.size() + b.parts_.size());
+        std::merge(a.parts_.begin(), a.parts_.end(), b.parts_.begin(), b.parts_.end(), std::back_inserter(d.parts_),
+                   before);
         d.normalise();
         return d;
     }
@@ -223,6 +238,7 @@ namespace quantModeling::scripting
             for (const Domain::Interval &y : b.parts_)
                 d.add_interval(
                     {std::min(x.lo, y.lo), std::min(x.hi, y.hi)});
+        d.normalise();
         return d;
     }
 
@@ -233,6 +249,7 @@ namespace quantModeling::scripting
             for (const Domain::Interval &y : b.parts_)
                 d.add_interval(
                     {std::max(x.lo, y.lo), std::max(x.hi, y.hi)});
+        d.normalise();
         return d;
     }
 
@@ -248,6 +265,7 @@ namespace quantModeling::scripting
             else
                 d.add_interval({0.0, std::max(-iv.lo, iv.hi)});
         }
+        d.normalise();
         return d;
     }
 
@@ -256,6 +274,7 @@ namespace quantModeling::scripting
         Domain d;
         for (const Domain::Interval &iv : a.parts_)
             d.add_interval({std::exp(iv.lo), std::exp(iv.hi)});
+        d.normalise();
         return d;
     }
 
@@ -266,6 +285,7 @@ namespace quantModeling::scripting
         Domain d;
         for (const Domain::Interval &iv : a.parts_)
             d.add_interval({std::log(iv.lo), std::log(iv.hi)});
+        d.normalise();
         return d;
     }
 
@@ -276,6 +296,7 @@ namespace quantModeling::scripting
         Domain d;
         for (const Domain::Interval &iv : a.parts_)
             d.add_interval({std::sqrt(iv.lo), std::sqrt(iv.hi)});
+        d.normalise();
         return d;
     }
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done. Issuer curves from traded CDS added on 2026-12-27 (last section): a library function, on no page and in no xVA yet. |
+| **Status** | Done. Issuer curves from traded CDS added on 2026-12-27 (last section): a library function; the xVA can take these curves since 2026-12-28, turned off (`QM_XVA_CDS`), and they are on no page. |
 | **Dépend de** | chantier 0 de la [roadmap](../../etc/roadmap.md) (bootstrap de courbe), [08](08-market-data.md) (page market, onglet rates) |
 | **Débloque** | chantier 4c–4d (exposition, CVA) : la courbe de survie de la contrepartie |
 | **Branches** | `feat/credit-curves` (ici), `feat/credit-and-sec-fundamentals` (`~/data-ingest`) |
@@ -61,8 +61,9 @@ docstring gives the rules. The bindings `qm.bootstrap_standard_cds_curve`,
 `value_standard_cds`, `standard_cds_quoted_spread` and
 `standard_cds_points_upfront` expose the dated contracts the library already had.
 
-**Not connected to the site.** The xVA page keeps its rating proxies: using these
-curves would change its figures, which is a decision of its own.
+**Not on the site.** The xVA page keeps its rating proxies: using these
+curves would change its figures, which is a decision of its own. The version that
+uses them exists, turned off: "In the xVA" below.
 
 DTCC publishes an amount without its sign, so a trade says "69 bp or 131 bp". It
 is used only when its own published spread, the absence of a second reading, the
@@ -105,3 +106,55 @@ What to know before using them:
   converted at a 25 % recovery, not 40 %, and the files do not say which. The calendars
   of other currencies are not written.
 - Distressed names are poorly served: a spread above 5,000 bp is refused.
+
+### In the xVA, turned off (#928, 2026-12-28)
+
+**Decided by the maintainer on 2026-12-28, on the table below: the page keeps the
+ratings.** Three of the thirteen banks had a curve on each of the ten days.
+
+With `QM_XVA_CDS=1` on the server, a request may name the counterparty or the bank
+(`counterparty_issuer`, `own_issuer`, and `issuer` of a portfolio's counterparty)
+among the thirteen banks of `api/app/xva/issuers.py`. Off, the default, a request
+that names one is refused and no figure changes. The front end does not offer it.
+
+- The simulation takes the curve; the sensitivities take its par spreads at 6
+  months, 1, 3, 5 and 10 years. The rating still sets the regulatory parameters.
+- An issuer without a curve that reaches four years keeps its rating's spread, and
+  the response says why (`not_cds`). **All seven European banks are there**
+  (Barclays, BNP Paribas, Crédit Agricole, Deutsche Bank, HSBC, Société Générale,
+  UBS), for want of a `reference`. The rating's spread, the only candidate in the
+  store, does not serve: at 80 bp it is too near the 100 bp coupon to choose a side,
+  and gave no curve in USD on any of ten days.
+- The audit event holds both curves when an issuer is named, and a replay runs on them.
+- To settle before turning it on: the response gives the curve and the median spread at
+  each maturity, and DTCC's terms do not clearly allow publishing its prices.
+- The sensitivities build the curve again from five tenors: their CVA was 0.2 to 0.3 %
+  from the full run's on usual curves, 2 % on the steeper one of the tests.
+
+**After the last quote the spread is held flat**, not the last hazard rate. Measured on
+the ten weekdays up to 24 December 2026, on the CVA of a ten-year swap against the
+one of an A rating: held at the last hazard rate, Goldman Sachs went from +14 % to
+-13 % in a day with a five-year spread that moved by a basis point, because the trades
+at 1 and 4.5 years left the window; held at the mean, from -8 % to -13 %. The level is then
+too low for a long netting set. Eleven curves, of a few issuers, that also had a quote
+past six and a half years: the flat spread was below it by 16 to 29 % (medians by
+number of quotes).
+
+**Against the ratings** (`benchmarks/xva_issuer_curves.py`, the page's default terms, an A
+for every bank, public files, not the production database):
+
+| CVA of the page's ten-year swap, 24 Dec 2026 | Change from the A rating | Same, over the ten weekdays to that day | Days without a usable curve |
+|---|---|---|---|
+| JPMorgan Chase | -38 % | -40 to -37 % | 0 |
+| Goldman Sachs | -12 % | -13 to -8 % | 0 |
+| Citigroup | -6 % | -10 to -6 % | 0 |
+| Bank of America | on its rating | -11 % | 3 |
+| Morgan Stanley | on its rating | -10 to -5 % | 1 |
+| Wells Fargo | on its rating | -17 to -15 % | 4 |
+| The seven European banks | on their rating | none | 10 |
+
+The DVA moves by the same shares when the bank is the named one. Two banks of one rating
+then differ by their method first: a US bank that loses its curve for a day sees its
+CVA jump by the amount above, and a European bank stays dearer than a US one because
+a bond spread holds a liquidity premium. Not tried: the table as stored in production,
+and a rating other than A.

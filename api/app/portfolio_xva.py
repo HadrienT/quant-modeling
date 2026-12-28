@@ -51,6 +51,7 @@ from .xva_schemas import (
     XvaResponse,
     EQUITY_BUCKETS_DESCRIPTION,
     EquityBuckets,
+    ISSUER_DESCRIPTION,
     VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
@@ -65,6 +66,9 @@ class PortfolioXvaRequest(BaseModel):
     portfolio: Portfolio
     netting_set_id: str
     own_rating: Rating = "A"
+    own_issuer: Optional[str] = Field(
+        default_factory=lambda: None, description=ISSUER_DESCRIPTION
+    )
     borrowing_spread: float = Field(default=0.0, ge=0, le=0.1)
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     cost_of_capital: float = Field(default=0.10, ge=0, le=0.5)
@@ -576,6 +580,8 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         portfolio="ledger",
         counterparty_rating=party.rating,
         own_rating=req.own_rating,
+        counterparty_issuer=party.issuer,
+        own_issuer=req.own_issuer,
         recovery=party.recovery,
         csa=netting_set.csa,
         borrowing_spread=req.borrowing_spread,
@@ -660,6 +666,9 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
     portfolio: Portfolio
     netting_set_id: str
     own_rating: Rating = "A"
+    own_issuer: Optional[str] = Field(
+        default_factory=lambda: None, description=ISSUER_DESCRIPTION
+    )
     borrowing_spread: float = Field(default=0.0, ge=0, le=0.1)
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     equity_buckets: EquityBuckets = Field(
@@ -691,6 +700,8 @@ def compute_sensitivities(
         portfolio="ledger",
         counterparty_rating=party.rating,
         own_rating=req.own_rating,
+        counterparty_issuer=party.issuer,
+        own_issuer=req.own_issuer,
         recovery=party.recovery,
         csa=netting_set.csa,
         borrowing_spread=req.borrowing_spread,

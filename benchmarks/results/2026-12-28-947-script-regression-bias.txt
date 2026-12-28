@@ -1,0 +1,40 @@
+$ qm_script_regression_bias check 4 4000000
+4 buckets of degree 2 (default)
+  engine, by regression  -0.04608 +- 0.00006
+  certificate: bias      +0.00030 +- 0.00004, truncation 0.00001, levels 7 to 12, 1.5e+07 paths, 19.2 CPU s
+  corrected              -0.04638 +- 0.00008
+one straight line
+  engine, by regression  -0.04834 +- 0.00005
+  certificate: bias      -0.00188 +- 0.00011, truncation 0.00003, levels 2 to 10, 4.9e+06 paths, 7.7 CPU s
+  corrected              -0.04646 +- 0.00012
+nested, K = 64           -0.04633 +- 0.00004
+nested, K = 256          -0.04632 +- 0.00008
+
+$ qm_script_regression_bias bias 1 40000 6
+40000 pilot paths, 6 seeds; bias in % of the CVA's size, > 0 when the CVA is too small
+script             regression                 |      CVA |     bias +- 95 %  spread |  fit s
+swap               4 buckets (default)        |  -0.2750 |    +0.20    0.22    0.31 |   0.84
+swap               16 buckets                 |  -0.2758 |    +0.13    0.22    0.27 |   0.82
+swap               4 buckets on the variable  |  -0.2751 |    +0.21    0.22    0.30 |   0.84
+swap               4 buckets, pilot x 4       |  -0.2748 |    +0.22    0.22    0.21 |   3.83
+swap               16 buckets, pilot x 4      |  -0.2753 |    +0.19    0.22    0.25 |   3.89
+ratchet            4 buckets (default)        |  -0.0460 |    +1.21    0.22    0.54 |   0.65
+ratchet            16 buckets                 |  -0.0460 |    +0.93    0.22    0.61 |   0.64
+ratchet            4 buckets on the variable  |  -0.0456 |    +1.16    0.24    0.74 |   0.63
+ratchet            4 buckets, pilot x 4       |  -0.0459 |    +1.33    0.22    0.26 |   2.95
+ratchet            16 buckets, pilot x 4      |  -0.0460 |    +1.18    0.21    0.31 |   2.96
+target redemption  4 buckets (default)        |  -0.0437 |    +0.28    0.38    0.31 |   1.01
+target redemption  16 buckets                 |  -0.0438 |    +0.20    0.38    0.18 |   1.00
+target redemption  4 buckets on the variable  |  -0.0428 |    +2.63    0.44    0.34 |   1.00
+target redemption  4 buckets, pilot x 4       |  -0.0438 |    +0.31    0.38    0.40 |   4.67
+target redemption  16 buckets, pilot x 4      |  -0.0436 |    +0.36    0.37    0.15 |   4.63
+average call       4 buckets (default)        |  -0.2900 |    -0.43    0.21    0.17 |   0.95
+average call       16 buckets                 |  -0.2905 |    -0.37    0.21    0.00 |   0.93
+average call       4 buckets on the variable  |  -0.2878 |    +0.41    0.22    0.26 |   0.94
+average call       4 buckets, pilot x 4       |  -0.2899 |    -0.39    0.22    0.20 |   4.33
+average call       16 buckets, pilot x 4      |  -0.2900 |    -0.38    0.22    0.17 |   4.33
+bermudan           4 buckets (default)        |  -0.0461 |    -0.40    0.36    0.89 |   1.00
+bermudan           16 buckets                 |  -0.0462 |    -0.58    0.38    0.82 |   1.02
+bermudan           4 buckets on the variable  |  -0.0462 |    -0.46    0.37    0.65 |   0.99
+bermudan           4 buckets, pilot x 4       |  -0.0459 |    -0.08    0.36    0.10 |   4.56
+bermudan           16 buckets, pilot x 4      |  -0.0459 |    -0.17    0.36    0.16 |   4.73

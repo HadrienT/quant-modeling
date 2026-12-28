@@ -748,7 +748,7 @@ The last step before a payoff date is now integrated by Black's formula, for bot
 | 3 years | delta | 0.999 ± 0.031 | 1.007 ± 0.015 |
 | 3 years | eta | 6.70 ± 0.55 | 6.33 ± 0.15 |
 
-A script that tests the spot on the date of a `lastStep*()` changes its price: the expectation over the step is multiplied by an indicator of the same step, as already under the other models. `if spot() < 105 then pays lastStepCall(100)` at three months gives 0.786 where the payoff gives 0.760 (± 0.006). No library product does this.
+A script that tests the spot on the date of a `lastStep*()` multiplies the expectation over the step by an indicator of the same step: `if spot() < 105 then pays lastStepCall(100)` at three months gave 0.786 where the payoff gives 0.760 (± 0.006). Such a script is refused since #959, under every model.
 
 What a request of the site becomes, 32,768 Sobol paths on a four-core machine without a card (`benchmarks/gpu_rough_script.cpp`, raw output in `benchmarks/results/2026-12-28-949-rough-script-cpu.txt`), spot 100:
 

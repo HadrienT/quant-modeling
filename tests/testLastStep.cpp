@@ -195,7 +195,7 @@ namespace quantModeling
     TEST(LastStep, TreeBytecodeAndBatchAgreeToTheBit)
     {
         const std::string src = "2024-09-03\n    a = lastStepDigital(105)\n" + kMid +
-                                "2025-06-03\n    pays a * lastStepCall(100) + lastStepPut(90) + survivalAbove(70) + "
+                                "2025-06-03\n    pays a + lastStepCall(100) + lastStepPut(90) + survivalAbove(70) + "
                                 "lastStepDigital(1.1 * x) + lastStepCall(0.9 * x)\n";
         ScriptSettings tree;
         tree.bytecode = false;
@@ -401,7 +401,7 @@ namespace quantModeling
 
         // A bridge survival is compiled too (WP 27 §14.12), but not under a
         // stochastic variance.
-        ScriptedProduct<Real> bridge("2025-06-03\n    pays survivalAbove(80) * lastStepCall(100)\n", kCtx);
+        ScriptedProduct<Real> bridge("2025-06-03\n    pays survivalAbove(80) + lastStepCall(100)\n", kCtx);
         DeviceModel heston = dm;
         heston.kind = DeviceModel::Kind::Heston;
         EXPECT_NE(gpu::script_gpu_unsupported(bridge.program(), heston, {{}}).find("survivalAbove"), std::string::npos);

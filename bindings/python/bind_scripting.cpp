@@ -303,8 +303,12 @@ static py::dict price_script(const std::string &script, double spot, double rate
     script_settings.knock_outs_as_thresholds = knock_outs_as_thresholds;
     // The flows a seasoned product already paid (its historical events'
     // `pays`, undiscounted): not in today's price, but a holder received them.
-    const double historical_payments =
-        fixings.empty() ? 0.0 : ScriptedProduct<Real>(script, ctx, script_settings, fixings).historical_payments();
+    const double historical_payments = [&]
+    {
+        const py::gil_scoped_release release; // issue #967, as validate_script
+        return fixings.empty() ? 0.0
+                               : ScriptedProduct<Real>(script, ctx, script_settings, fixings).historical_payments();
+    }();
 
     scripting::ScriptModelSpec spec;
     spec.model = model;
@@ -338,8 +342,11 @@ static py::dict price_script(const std::string &script, double spot, double rate
                            "without milstein");
     // Early exercise has no multilevel (each level would need its own rule):
     // it keeps the plain engine's log-Euler, as before #725.
-    spec.milstein_before_dates =
-        milstein_before_dates && !ScriptedProduct<Real>(script, ctx, script_settings, fixings).has_exercise();
+    spec.milstein_before_dates = milstein_before_dates && [&]
+    {
+        const py::gil_scoped_release release; // issue #967, as validate_script
+        return !ScriptedProduct<Real>(script, ctx, script_settings, fixings).has_exercise();
+    }();
     if (variance_scheme != "euler" && variance_scheme != "qe")
         throw InvalidInput("variance_scheme must be 'euler' or 'qe'");
     spec.variance_scheme = variance_scheme == "qe" ? mc::VarianceScheme::QE : mc::VarianceScheme::Euler;
@@ -479,8 +486,11 @@ static py::dict price_script(const std::string &script, double spot, double rate
         std::optional<AADSimulResults> aad_res;
         std::vector<scripting::Advice> aad_advice;
         // The script's analysis, for the risks withheld after the run.
-        const scripting::ScriptAnalysis aad_analysis =
-            ScriptedProduct<Real>(script, ctx, script_settings, fixings).analysis();
+        const scripting::ScriptAnalysis aad_analysis = [&]
+        {
+            const py::gil_scoped_release release; // issue #967, as validate_script
+            return ScriptedProduct<Real>(script, ctx, script_settings, fixings).analysis();
+        }();
         std::size_t aad_events = 0;
         std::string aad_device = "cpu", gpu_note, lsm_note;
         // Both adjoint engines take Sobol RQMC with the Brownian bridge
@@ -968,7 +978,14 @@ static py::dict validate_script(const std::string &script,
     // strike struck on a known close is a constant, not a path state).
     ScriptSettings settings;
     settings.past_rights_unexercised = past_rights_unexercised;
-    const ScriptedProduct<Real> product(script, ctx, settings, fixings_by_date(historical_fixings));
+    const std::map<Date, std::vector<double>> fixings = fixings_by_date(historical_fixings);
+    // Without the GIL (issue #967): a script long to analyse holds its own
+    // thread, not every request of the API.
+    const ScriptedProduct<Real> product = [&]
+    {
+        const py::gil_scoped_release release;
+        return ScriptedProduct<Real>(script, ctx, settings, fixings);
+    }();
 
     const std::vector<Date> dates = product.event_dates();
     const TimeLine &times = product.timeline();
@@ -1161,11 +1178,14 @@ void register_scripting(py::module_ &m)
             const Date valuation = Date::from_iso(valuation_date);
             const ValuationContext ctx{valuation, &day_counter_by_name(day_count),
                                        &NullCalendar::instance()};
-            const ScriptedProduct<Real> product(script, ctx, {},
-                                                fixings_by_date(historical_fixings));
-            return recommendation_to_py(scripting::recommend(
-                product.analysis(),
-                scripting::ModelAvailability{market_surface, stochastic}));
+            const std::map<Date, std::vector<double>> fixings = fixings_by_date(historical_fixings);
+            const scripting::ScriptAnalysis analysis = [&]
+            {
+                const py::gil_scoped_release release; // issue #967, as validate_script
+                return ScriptedProduct<Real>(script, ctx, {}, fixings).analysis();
+            }();
+            return recommendation_to_py(
+                scripting::recommend(analysis, scripting::ModelAvailability{market_surface, stochastic}));
         },
         py::arg("script"), py::arg("valuation_date"), py::arg("day_count") = "ACT/365F",
         py::arg("market_surface") = true, py::arg("stochastic") = true,
