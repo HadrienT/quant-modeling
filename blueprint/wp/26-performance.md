@@ -5185,6 +5185,7 @@ A calibrated-type set (flat forward variance 0.04, H 0.1, η 1.9, ρ −0.9; r 5
 - *The width's bias disappears.* Against a ±1 bump of the hard script's price, the site's width is off by −0.0163 ± 0.0009 on the up-and-out and −0.015 ± 0.004 on the no-touch; the preintegrated delta by +0.0005 ± 0.0017 and +0.009 ± 0.009. The width also moves η's risk on the up-and-out by 17 %.
 - *η and ρ*: variance ÷4.5 to 38 and ÷5 to 32.
 - *The price* gains 1.3 to 1.5 in variance.
+- *Since #983* the scripts simulate the variance by six exponential factors instead of the whole past. The method is the same, since they too read W1 and the Volterra draw only, and the tests cover both; the times above are the earlier scheme's.
 - *Not measured*: the library's own scripts on the page's grid. ξ0 is a parameter in the flat, single-date form only.
 
 Outputs: `benchmarks/results/2026-12-27-747-preintegration-rough.txt`. Run again: `qm_preintegration_rough_bench greeks 62500 16`, `price 50000 16`, `time 32768 5`. Tests: `PreintegrationRoughBergomi.*`.
@@ -5248,7 +5249,7 @@ The page prices Heston on the GPU, where the kernels come from the script's IR (
 - *The state* is c, w, one running limit for each side of a knock-out set, and (X, c) of the dates whose spot a payment reads: 8 numbers for a digital, 17 for the phoenix, whatever the number of monitoring dates.
 - *The integral* runs on steps added after the last date, with no draw and no time passing: one per piece between two roots, each finding the next root, running the script on the piece's two nodes and adding the closed form.
 - *The nodes and w(T) are held fixed* in the derivatives, as the CPU's tape holds them: one new operation of the IR, `Hold`, a copy with derivative 0.
-- *What stays on the CPU, with the reason in the diagnostics:* payoffs that need quadrature nodes (a power, `variance-swap`, `volatility-swap`), SLV, jumps, rough Bergomi. With `QM_SCRIPT_JIT=0` too: the interpreter would price the path's own payoff.
+- *What stays on the CPU, with the reason in the diagnostics:* payoffs that need quadrature nodes (a power, `variance-swap`, `volatility-swap`), SLV, jumps, rough Bergomi (it has a GPU kernel since #983, for the path's own payoff only: with the flag on, the CPU runs). With `QM_SCRIPT_JIT=0` too: the interpreter would price the path's own payoff.
 - *Checked on the CPU.* Twelve scripts (seven of the library), 300 paths: the value is the Preintegrator's to 1e-11 under Black-Scholes, Heston Euler and QE; every risk's adjoint and tangent the tape's to 1e-8 of the largest path's. On a forward curve the engine's run gives the tape's risks to 1e-10, pillars included. `simulate_script_aad_ir` takes the route too: before, it ignored the flag.
 - *Compiled without a card* (`QM_KERNEL_COMPILE_ONLY=sm_70`, CUDA 12.4): price, tangent and adjoint of the twelve scripts, 1.5 to 10 s each, three at a time on 4 cores. The phoenix took 7.3 s (price), 3.6 s (tangent), 8.3 s (adjoint), against 4.8, 2.0 and 4.3 s for its plain payoff compiled alone.
 
@@ -5268,7 +5269,7 @@ The page prices Heston on the GPU, where the kernels come from the script's IR (
 | shark fin (part) | 30.18 | 33.85 | **27.94** | 39.69 | 24.84 |
 | up-and-out call | 30.37 | 33.45 | **27.67** | 41.44 | 24.60 |
 
-- *The adjoint, not the tangent*, for a preintegrated payoff under Heston: faster on all eleven. The greeks then cost 0.83 to 0.96 of the site's smoothed run, but 1.52 on the phoenix, whose variance on delta falls by 5.1 (÷3.4 at equal time). A first run, at 9937828e with a CPU job beside, gave the same ranking (0.80 to 0.97, and 1.55); the two double barriers took 1.4 to 1.7 times longer there, on both routes. Black-Scholes keeps the tangent: not timed. Before the option reaches the site: a kernel that fails to compile makes an `auto` run an error, where the CPU could price it (as `lastStep*()` and `fwd()` today).
+- *The adjoint, not the tangent*, for a preintegrated payoff under Heston: faster on all eleven. The greeks then cost 0.83 to 0.96 of the site's smoothed run, but 1.52 on the phoenix, whose variance on delta falls by 5.1 (÷3.4 at equal time). A first run, at 9937828e with a CPU job beside, gave the same ranking (0.80 to 0.97, and 1.55); the two double barriers took 1.4 to 1.7 times longer there, on both routes. Black-Scholes keeps the tangent: not timed. A kernel that fails to compile sends an `auto` run to the CPU, which preintegrates too (#983).
 - *The same numbers as the CPU's second lot* (`gpu`, 16 paired seeds) for the price, spot, rate and gamma, to a unit of the last digit shown. Two exceptions: the double no-touch, whose width went from 1 % to 0.5 % since, and the phoenix, which that lot refused.
 - *The paired gaps come from the site's smoothed route.* On the Euler prices, the digital and the athena they are the width's bias: they go with the width (CPU, 16 seeds, site less preintegrated):
 

@@ -161,10 +161,13 @@ namespace quantModeling
     {
         const ScriptedProduct<Real> p = product(kProducts[1].script);
         const std::vector<SampleDef> defline = hard_defline(p.defline());
-        for (const int steps_per_year : {50, 252, 365})
-            for (const bool on_curve : {false, true})
+        // the whole past, then the scripts' six factors (issue #949)
+        for (const int terms : {0, DeviceModel::Roughness::kFactors})
+            for (const auto &[steps_per_year, on_curve] :
+                 {std::pair{50, false}, {50, true}, {252, false}, {252, true}, {365, false}, {365, true}})
             {
                 RoughBergomiSimModel<Real> m = dated_model(kParams, steps_per_year);
+                m.set_kernel_terms(terms);
                 if (on_curve)
                 {
                     ASSERT_TRUE(m.set_forward_curve(curve()));
@@ -190,9 +193,9 @@ namespace quantModeling
                         EXPECT_GT(c[e], 0.0);
                     }
                 }
-                EXPECT_LT(worst, 1e-12) << steps_per_year << on_curve;
-                EXPECT_LT(moved, 1e-13) << steps_per_year << on_curve;
-                EXPECT_LT(y_error, 1e-12) << steps_per_year << on_curve;
+                EXPECT_LT(worst, 1e-12) << steps_per_year << on_curve << terms;
+                EXPECT_LT(moved, 1e-13) << steps_per_year << on_curve << terms;
+                EXPECT_LT(y_error, 1e-12) << steps_per_year << on_curve << terms;
             }
     }
 
@@ -204,12 +207,13 @@ namespace quantModeling
     {
         std::vector<double> x(20), w(20);
         gauss_legendre_rule(20, x.data(), w.data());
-        for (const bool on_curve : {false, true})
+        for (const auto &[on_curve, terms] : {std::pair{false, 0}, {true, 0}, {true, DeviceModel::Roughness::kFactors}})
             for (const Named &n : kProducts)
             {
                 const ScriptedProduct<Real> p = product(n.script), h = hard(n.script);
                 ASSERT_NE(p.preintegration_plan(), nullptr) << n.name << p.preintegration_refusal();
                 RoughBergomiSimModel<Real> m = dated_model();
+                m.set_kernel_terms(terms);
                 if (on_curve)
                 {
                     ASSERT_TRUE(m.set_forward_curve(curve()));
@@ -255,7 +259,7 @@ namespace quantModeling
                             }
                     worst = std::max(worst, std::fabs(mean - integral));
                 }
-                EXPECT_LT(worst, 1e-10) << n.name << (on_curve ? " on a curve" : "");
+                EXPECT_LT(worst, 1e-10) << n.name << (on_curve ? " on a curve" : "") << ", terms " << terms;
             }
     }
 

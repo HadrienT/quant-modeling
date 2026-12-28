@@ -4,6 +4,7 @@
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/models/equity/rough_bergomi_sim_model.hpp"
 
 #include "../support/cpu_gpu_tolerance.hpp"
 #include "../support/preintegration_cases.hpp"
@@ -160,5 +161,16 @@ namespace quantModeling
         std::string why;
         EXPECT_FALSE(simulate_script_aad_gpu(p, *m, 64, 1, why).has_value());
         EXPECT_NE(why.find("affine"), std::string::npos) << why;
+        // Rough Bergomi by its six factors runs there, not preintegrated.
+        const ScriptedProduct<Real> digital = product<Real>(library("digital-call"));
+        RoughBergomiSimModel<Real> rough(100.0, 0.03, 0.01, ForwardVarianceCurve{{0.25, 1.0}, {0.04, 0.05}}, 1.7, -0.75,
+                                         0.08, 50);
+        rough.set_kernel_terms(DeviceModel::Roughness::kFactors);
+        EXPECT_THROW((void)simulate_script(digital, rough, settings(SamplerKind::Sobol, ComputeDevice::Gpu)), InvalidInput);
+        const SimulationMCResult s = simulate_script(digital, rough, settings(SamplerKind::Sobol, ComputeDevice::Auto));
+        EXPECT_EQ(s.device, "cpu");
+        EXPECT_NE(s.diagnostics.find("Black-Scholes and Heston only"), std::string::npos) << s.diagnostics;
+        EXPECT_FALSE(simulate_script_aad_gpu(digital, rough, 64, 1, why).has_value());
+        EXPECT_NE(why.find("Black-Scholes and Heston only"), std::string::npos) << why;
     }
 } // namespace quantModeling

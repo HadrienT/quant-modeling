@@ -5,6 +5,7 @@
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/models/equity/rough_bergomi_sim_model.hpp"
 #include "quantModeling/scripting/cuda_codegen.hpp"
 #include "quantModeling/scripting/ir_ad.hpp"
 #include "quantModeling/scripting/ir_path.hpp"
@@ -217,12 +218,20 @@ namespace quantModeling
         const ScriptedProduct<Real> p = product<Real>(library("digital-call"));
         const ir::Script script = ir::preintegrated_script(p.ir(), *p.preintegration_plan(), why);
         ASSERT_TRUE(why.empty()) << why;
-        for (const auto kind : {DeviceModel::Kind::LocalVol, DeviceModel::Kind::SLV, DeviceModel::Kind::HestonHullWhite})
+        for (const auto kind : {DeviceModel::Kind::LocalVol, DeviceModel::Kind::SLV, DeviceModel::Kind::HestonHullWhite,
+                                DeviceModel::Kind::RoughBergomi})
         {
             EXPECT_FALSE(ir::path_program_unsupported(script, kind, 1).empty());
             EXPECT_THROW((void)ir::path_program(script, kind, 1, true), InvalidInput);
         }
         EXPECT_FALSE(ir::path_program_unsupported(script, DeviceModel::Kind::BlackScholes, 2).empty());
+        // Rough Bergomi by its six factors has a path program, not preintegrated.
+        const ScriptedProduct<Real> digital = product<Real>(library("digital-call"));
+        RoughBergomiSimModel<Real> rough(100.0, 0.03, 0.01, ForwardVarianceCurve{{0.25, 1.0}, {0.04, 0.05}}, 1.7, -0.75,
+                                         0.08, 50);
+        rough.set_kernel_terms(DeviceModel::Roughness::kFactors);
+        EXPECT_FALSE(simulate_script_aad_ir(digital, rough, 64, 1, why).has_value());
+        EXPECT_NE(why.find("Black-Scholes and Heston only"), std::string::npos) << why;
         // A path with no step has none to put the pieces on.
         EXPECT_THROW((void)ir::with_piece_steps(DeviceModel{}, script), InvalidInput);
     }
