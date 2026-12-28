@@ -3,7 +3,7 @@
 
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/risk/simm_math.hpp"
-#include "quantModeling/utils/bachelier.hpp"
+#include "quantModeling/engines/analytic/bachelier.hpp"
 
 #include <utility>
 #include <vector>

@@ -53,16 +53,40 @@ namespace quantModeling
      * where the noise of the covariance between survival and discounting
      * exceeds the default probability of the day.
      *
+     * The paper's hazard is a function of any variable the simulation
+     * generates, V being the one it works out. The other one here is the
+     * level of rates R(t) (#154 C2, ExposurePaths::rate_level),
+     *
+     *   λ(t) = exp(a(t) + b V(t) + c R(t)),
+     *
+     * c > 0 a name that suffers when rates rise, a borrower at floating rate
+     * for instance. It is a statement about the name, not about the trades:
+     * the same c is wrong-way for a payer swap and right-way for a receiver,
+     * where b > 0 is wrong-way for both. a(t) is solved as above, so it
+     * absorbs whatever part of R is known today: only its dispersion counts.
+     *
      * Like collateral, a post-processing of the cube (ADR-X2).
      */
 
-    /// The counterparty's survival on each path, under λ = exp(a + b V).
+    /// What the logarithm of the hazard rate depends on, besides time.
+    struct HazardDrivers
+    {
+        /// b, per unit of currency of the netting set's value.
+        Real value = 0.0;
+        /// c, per unit of rate: 100 bp more multiply the hazard by
+        /// exp(0.01 c).
+        Real rates = 0.0;
+
+        bool any() const { return value != 0.0 || rates != 0.0; }
+    };
+
+    /// The counterparty's survival on each path, under λ = exp(a + b V + c R).
     struct PathwiseSurvival
     {
         std::vector<Time> times;
         std::size_t paths = 0;
-        Real b = 0.0;
-        /// a(t_i); empty when b = 0 (nothing to solve).
+        HazardDrivers drivers;
+        /// a(t_i); empty when nothing drives the hazard (nothing to solve).
         std::vector<Real> a;
         /// survival[p * times.size() + i] = q_i(p): the probability, in the
         /// scenario of path p, that the counterparty has not defaulted by t_i.
@@ -96,6 +120,14 @@ namespace quantModeling
     PathwiseSurvival wrong_way_survival(const ExposurePaths &paths,
                                         const std::vector<std::size_t> &trades,
                                         const CreditCurve &counterparty, Real b);
+
+    /// The same with every driver of the hazard. With `rates` alone the
+    /// survival does not depend on `trades`.
+    /// @throws InvalidInput also when `rates` is not zero on a cube that did
+    ///         not keep the level of rates.
+    PathwiseSurvival wrong_way_survival(const ExposurePaths &paths,
+                                        const std::vector<std::size_t> &trades,
+                                        const CreditCurve &counterparty, const HazardDrivers &drivers);
 
     /// S(t_i) / S(t_{i-1}), t_{-1} = 0: what the discounted survival of the
     /// period is solved for. 1 once the market survival has underflowed.
@@ -156,7 +188,7 @@ namespace quantModeling
      *                     (wrong_way_survival()), and what it was solved on.
      * @param slope        slope(i, d) writes ∂L_p / ∂q_i(p) to d[p], for
      *                     every path, at grid date i.
-     * @return zeros when b = 0: nothing was calibrated.
+     * @return zeros when nothing drives the hazard: nothing was calibrated.
      */
     HazardCalibrationInfluence
     hazard_calibration_influence(const HazardCalibration &calibration,

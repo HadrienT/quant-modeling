@@ -280,7 +280,10 @@ namespace quantModeling
                     xva::ProgramAnnuity record;
                     record.exp_begin = static_cast<int>(program.annuity_exps.size());
                     for (const Bond &b : dates_[i].annuity)
+                    {
                         program.annuity_exps.push_back({b.amount, b.G});
+                        program.annuity_sources.push_back({b.raw, b.from, b.maturity});
+                    }
                     record.exp_end = static_cast<int>(program.annuity_exps.size());
                     program.annuities.push_back(record);
                 }

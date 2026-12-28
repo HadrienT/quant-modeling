@@ -1,5 +1,5 @@
-#ifndef QM_UTILS_BACHELIER_HPP
-#define QM_UTILS_BACHELIER_HPP
+#ifndef ENGINE_ANALYTIC_BACHELIER_HPP
+#define ENGINE_ANALYTIC_BACHELIER_HPP
 
 #include "quantModeling/core/platform.hpp"
 #include "quantModeling/core/types.hpp"
@@ -91,4 +91,4 @@ namespace quantModeling::bachelier
     }
 } // namespace quantModeling::bachelier
 
-#endif // QM_UTILS_BACHELIER_HPP
+#endif // ENGINE_ANALYTIC_BACHELIER_HPP

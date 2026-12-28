@@ -24,7 +24,7 @@ une propagation arrière des adjoints.
 C'est le chantier 2 de la roadmap, présenté comme « le plus fort signal
 technique » du projet, avec cette mise en garde qu'il faut garder en tête :
 **ne pas annoncer l'AAD avant de l'avoir écrit**. Aujourd'hui,
-[`utils/greeks.hpp`](../../include/quantModeling/utils/greeks.hpp) fait des
+[`engines/mc/greeks.hpp`](../../include/quantModeling/engines/mc/greeks.hpp) fait des
 différences finies centrées. Il n'y a pas une ligne d'AAD dans le repo.
 
 ## Ce que ça change

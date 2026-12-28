@@ -146,7 +146,7 @@
           },
           "cva_independent": {
             "$ref": "#/components/schemas/Estimate",
-            "description": "CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk or jump_at_default is set"
+            "description": "CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk, wrong_way_rates or jump_at_default is set"
           },
           "cva_rule_of_thumb": {
             "description": "\u2212spread \u00d7 EPE \u00d7 T",
@@ -9124,7 +9124,7 @@
               "minimum": -0.95,
               "type": "number"
             },
-            "description": "Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk",
+            "description": "Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk or wrong_way_rates",
             "title": "Jump At Default",
             "type": "object"
           },
@@ -9202,9 +9202,16 @@
             "type": "boolean"
           },
           "wrong_way_everywhere": {
-            "description": "Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model",
+            "description": "Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk, wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model",
             "title": "Wrong Way Everywhere",
             "type": "boolean"
+          },
+          "wrong_way_rates": {
+            "description": "Wrong-way risk through the level of dollar rates: the counterparty's hazard rate is multiplied by exp(this \u00d7 change of the 5-year zero rate in percentage points). 0 is independence; 0.5 means the hazard rises by about 65 % when rates rise by one point, a name that suffers when they do: wrong-way for a payer swap, right-way for a receiver. It adds to wrong_way_risk and reaches the same figures. Not together with jump_at_default",
+            "maximum": 1.5,
+            "minimum": -1.5,
+            "title": "Wrong Way Rates",
+            "type": "number"
           },
           "wrong_way_risk": {
             "default": 0.0,
@@ -18829,7 +18836,7 @@
         "type": "object"
       },
       "WrongWayAdjustments": {
-        "description": "Every adjustment under the request's scenario of wrong-way risk. With a\nhazard that follows the value, each scenario's own survival weighs its\ncosts, in place of the market's; with a jump at default the costs are read\nwhile the counterparty is alive and the CVAs after the jump.",
+        "description": "Every adjustment under the request's scenario of wrong-way risk. With a\nhazard that follows the value or rates, each scenario's own survival weighs its\ncosts, in place of the market's; with a jump at default the costs are read\nwhile the counterparty is alive and the CVAs after the jump.",
         "properties": {
           "colva": {
             "$ref": "#/components/schemas/Estimate"
@@ -19216,7 +19223,7 @@
               "minimum": -0.95,
               "type": "number"
             },
-            "description": "Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk",
+            "description": "Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk or wrong_way_rates",
             "title": "Jump At Default",
             "type": "object"
           },
@@ -19332,9 +19339,16 @@
             "type": "boolean"
           },
           "wrong_way_everywhere": {
-            "description": "Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model",
+            "description": "Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk, wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model",
             "title": "Wrong Way Everywhere",
             "type": "boolean"
+          },
+          "wrong_way_rates": {
+            "description": "Wrong-way risk through the level of dollar rates: the counterparty's hazard rate is multiplied by exp(this \u00d7 change of the 5-year zero rate in percentage points). 0 is independence; 0.5 means the hazard rises by about 65 % when rates rise by one point, a name that suffers when they do: wrong-way for a payer swap, right-way for a receiver. It adds to wrong_way_risk and reaches the same figures. Not together with jump_at_default",
+            "maximum": 1.5,
+            "minimum": -1.5,
+            "title": "Wrong Way Rates",
+            "type": "number"
           },
           "wrong_way_risk": {
             "default": 0.0,

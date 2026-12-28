@@ -84,6 +84,7 @@ from .capital import (
     _stressed_warnings,
 )
 from .methodology_text import (
+    RATE_LEVEL_TENOR,
     jump_explanation,
     methodology,
     sensitivities_methodology,
@@ -252,12 +253,12 @@ def _check_jump(req: XvaRequest, names: List[str], specs: List[_Spec]) -> None:
         raise XvaInputError(
             "A jump at default moves an exchange rate or a share when the "
             "counterparty defaults: this netting set, in dollars alone, holds "
-            "neither. For interest rates, use wrong_way_risk."
+            "neither. For interest rates, use wrong_way_rates."
         )
-    if req.wrong_way_risk != 0.0:
+    if req.wrong_way_risk != 0.0 or req.wrong_way_rates != 0.0:
         raise XvaInputError(
-            "jump_at_default and wrong_way_risk are two scenarios of wrong-way "
-            "risk: ask for one at a time."
+            "jump_at_default is one scenario of wrong-way risk, wrong_way_risk and "
+            "wrong_way_rates another: ask for one at a time."
         )
     unknown = sorted(set(req.jump_at_default) - set(names))
     if unknown:
@@ -330,6 +331,8 @@ _MAX_PATHS_DETAILED = 20_000
 
 def _is_large(req: XvaRequest, specs: List[_Spec], second: Optional[dict]) -> bool:
     if req.wrong_way_everywhere or req.funding_detail:
+        return True
+    if req.wrong_way_rates != 0.0:  # never reduced on a card: the whole cube
         return True
     return second is not None and (
         any(s.kind in _READS_PAST for s in specs)
@@ -516,6 +519,9 @@ def compute(
                 capital=capital,
                 # Per unit of currency in the library; per reference notional here.
                 wrong_way_b=req.wrong_way_risk / NOTIONAL,
+                # Per unit of rate in the library; per percentage point here.
+                wrong_way_rates=100.0 * req.wrong_way_rates,
+                rate_level_tenor=RATE_LEVEL_TENOR,
                 device=req.device,
                 foreign=second,
                 jump_at_default=req.jump_at_default,
@@ -759,6 +765,7 @@ def compute(
             term_structure=req.volatility_term_structure
             and (foreign is not None or equity is not None),
             issuers=bool(counterparty.issuer or own.issuer),
+            rates_hazard=req.wrong_way_rates != 0.0,
         ),
     )
 

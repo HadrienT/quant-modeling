@@ -43,7 +43,7 @@ namespace quantModeling
     /// Black-76 European call price: forward, strike, volatility, maturity,
     /// and the discount factor to today (price = discount * E[(F_T-K)^+]).
     /// Evaluated through Jäckel's normalised Black function
-    /// (utils/lets_be_rational.hpp): the out-of-the-money time value keeps
+    /// (engines/analytic/lets_be_rational.hpp): the out-of-the-money time value keeps
     /// its relative precision far in the wings, where F N(d1) - K N(d2)
     /// cancels to zero.
     Real black76_call_price(Real forward, Real strike, Real ttm, Real vol, Real discount_factor) noexcept;
@@ -53,7 +53,7 @@ namespace quantModeling
 
     /**
      * Implied volatility from a Black-76 call price, by Jäckel's "Let's Be
-     * Rational" (utils/lets_be_rational.hpp): a rational initial guess and
+     * Rational" (engines/analytic/lets_be_rational.hpp): a rational initial guess and
      * two Householder steps, to machine precision up to the problem's own
      * conditioning, |dvol| <= 2 eps (vol + price / vega), on every input.
      * Returns NaN if the price is outside the no-arbitrage bounds
