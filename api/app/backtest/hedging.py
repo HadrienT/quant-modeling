@@ -341,7 +341,11 @@ def run_hedging(req: HedgingRequest, task: Optional[Task] = None) -> HedgingResp
         hedges=[_hedge_result(n, raws[n], edges) for n in req.hedges],
         bins=[float(e) for e in edges],
         coefficients=(
-            {k: float(v) for k, v in coefficients.items()} if coefficients else None
+            # The engine also returns the option type they were fitted on
+            # (is_call, already in this response): not a coefficient.
+            {k: float(coefficients[k]) for k in ("a", "b", "c")}
+            if coefficients
+            else None
         ),
         data=data,
         engine=engine.build(),

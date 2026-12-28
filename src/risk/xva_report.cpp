@@ -1108,12 +1108,19 @@ namespace quantModeling
                                   continue;
                               std::vector<std::size_t> others = trades;
                               others.erase(others.begin() + static_cast<std::ptrdiff_t>(j));
-                              if (others.empty())
+                              // Without its only trade the set keeps its CSA: an
+                              // independent amount the bank posted is an exposure
+                              // the trade did not bring (#903).
+                              const bool empty = others.empty();
+                              if (empty && !(in.csa && in.csa->independent_amount < 0.0))
                               {
                                   incremental_error[j] = mean_of(all).error;
                                   continue;
                               }
-                              SubsetCva rest = bilateral_cva(*called_on, in, others, margin_scaling, closeout);
+                              // No trade left, nothing a jump at default moves.
+                              SubsetCva rest =
+                                  empty ? bilateral_cva(without_trades(*called_on), in, {0}, margin_scaling, nullptr)
+                                        : bilateral_cva(*called_on, in, others, margin_scaling, closeout);
                               without[j] = rest.value;
                               incremental_error[j] = increment_error(std::move(rest.paths));
                           }
