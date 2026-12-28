@@ -58,11 +58,12 @@ services:
       - ./api:/app/api
       - ./logs/quantmodeling:/app/logs
       - qm_data:/app/data
-      # data-ingest's Parquet files of the option history, read only. Its
-      # PARQUET_DIR, next to this checkout. Never created here: Docker would make
-      # it root's, and data-ingest could no longer write into it.
+      # data-ingest's Parquet files of the option history, read only: its
+      # PARQUET_DIR on the host, an empty tracked folder when it is not set. Never
+      # created here: Docker would make it root's, and data-ingest could no longer
+      # write into it.
       - type: bind
-        source: ${QM_OPTION_FILES_DIR:-../data-ingest/data/parquet}
+        source: ${QM_OPTION_FILES_DIR:-./deploy/no-option-files}
         target: /data/option-files
         read_only: true
         bind:

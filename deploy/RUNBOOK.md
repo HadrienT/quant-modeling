@@ -759,17 +759,20 @@ two places that hold the same rows (`api/app/option_history.py`):
 | empty or `postgres` (default) | `options.chain_history`, `options.chain_history_iv` |
 | `files` | the Parquet files of `~/data-ingest/docs/option-parquet.md`, mounted read only at `/data/option-files` |
 
-`QM_OPTION_FILES_DIR` is the folder on the host: data-ingest's `PARQUET_DIR`,
-`../data-ingest/data/parquet` when empty. Docker never creates it
-(`create_host_path: false`): it would be root's, and data-ingest could not write
-into it. When it is missing, `deploy.sh` stops before touching the site if the
-setting is `files`, and mounts an empty folder with a warning otherwise. The
-container's user (`quant`, uid 1001) reads the files as "others": they must keep
-their usual modes, 644 or 664, and their folders 755 or 775.
+`QM_OPTION_FILES_DIR` is the folder on the host, data-ingest's `PARQUET_DIR`.
+Empty, the mount is `deploy/no-option-files`, an empty folder of this repository:
+a site that reads the tables starts whatever becomes of the files. A folder that is
+set must exist, as Docker never creates it (`create_host_path: false`: it would be
+root's, and data-ingest could not write into it) and refuses to start the container
+without it. `deploy.sh` and `restore_data.sh` check this before touching the site
+(`scripts/check_option_files.sh`, which can be run alone before a bare `dc up -d`).
+The container's user (`quant`, uid 1001) reads the files as "others": they must
+keep their usual modes, 644 or 664, and their folders 755 or 775.
 
 **Switching**, once data-ingest's copy is up to date (`ingest parquet-copy status`):
 
-1. `QM_OPTION_HISTORY=files` in `~/quant-modeling-prod/.env`, then `./scripts/deploy.sh`.
+1. `QM_OPTION_HISTORY=files` and `QM_OPTION_FILES_DIR=../data-ingest/data/parquet`
+   in `~/quant-modeling-prod/.env`, then `./scripts/deploy.sh`.
 2. See that the container reads every month of every source, on the server:
 
    ```bash
@@ -790,7 +793,7 @@ their usual modes, 644 or 664, and their folders 755 or 775.
 3. Replay a recorded options run from the admin panel: `reproduced`, since both
    places give the same fingerprint.
 
-**Going back**: empty the setting, deploy again. Possible as long as the two
+**Going back**: empty both settings, deploy again. Possible as long as the two
 tables are in Postgres; do not drop them before step 3 has passed.
 
 The load registries (`chain_history_loads`, `chain_history_iv_loads`), the

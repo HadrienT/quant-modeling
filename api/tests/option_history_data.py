@@ -10,6 +10,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from api.app.option_files import FORMAT
+
 #: A throwaway Postgres, whose `options` and `prices` schemas the tests drop and
 #: make again: never data-ingest's. For example
 #:   docker run -d --rm -e POSTGRES_PASSWORD=x -p 127.0.0.1:55433:5432 postgres:17
@@ -84,7 +86,7 @@ def write_files(root, table, rows, loaded=LOADED, row_group_size=50):
         parts.setdefault((r["source"], r["ticker"], f"{r['date']:%Y-%m}"), []).append(r)
     for (source, ticker, month), kept in parts.items():
         said = {
-            "format": 1,
+            "format": FORMAT,
             "sessions": {
                 d.isoformat(): list(counted)
                 for (s, t, d), counted in loads.items()
@@ -101,6 +103,7 @@ def write_files(root, table, rows, loaded=LOADED, row_group_size=50):
             path,
             compression="zstd",
             row_group_size=row_group_size,
+            write_page_checksum=True,
         )
 
 

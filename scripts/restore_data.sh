@@ -35,6 +35,9 @@ if [[ "$MODE" == "scratch" ]]; then
   exit 0
 fi
 
+# Before the app is stopped: could it start again?
+scripts/check_option_files.sh
+
 echo "⚠  This REPLACES the live volume '$LIVE_VOLUME' with the contents of:"
 echo "     $ARCHIVE_ABS"
 read -r -p "   Type 'restore' to proceed: " confirm
