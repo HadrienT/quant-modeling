@@ -51,6 +51,12 @@ SLOT_WAIT_S = float(os.environ.get("QM_PRICING_SLOT_WAIT_S") or 10)
 #: an abandoned computation still counts until it has stopped.
 slots = threading.BoundedSemaphore(SLOTS)
 
+#: The scripts only parsed and analysed (the editor's "Validate"), one at a
+#: time and beside the computing slots: a click waits for no pricing, but the
+#: longest script the parser takes holds about 0.5 GB for seconds, and
+#: several at once would fill the container (#981).
+parses = threading.BoundedSemaphore(1)
+
 #: The computations (`what`) whose request names a model the user can change.
 #: A portfolio's valuation or stress test does not: its marks choose theirs.
 MODEL_CHOICE = ("pricing", "simulation")
@@ -87,7 +93,7 @@ async def run(
     what: str = "computation",
 ) -> _T:
     """`func(*args)` in a worker thread, once it has one of the slots
-    (`slot=False`: a parse, no slot), within `timeout_s` of computing
+    (`slot=False`: a parse, which takes its turn in `parses`), within `timeout_s` of computing
     (LONG_TIMEOUT_S when None). No
     slot within SLOT_WAIT_S: 429. Past the timeout: 408, and the
     computation's cancellation flag is set, so it stops at its next check;
@@ -106,11 +112,15 @@ async def run(
 
     # released on the semaphore it was taken from, even if the pool is
     # replaced meanwhile (the tests do)
-    pool = slots
+    pool = slots if slot else parses
 
     def job() -> _T:
-        if slot and not pool.acquire(timeout=SLOT_WAIT_S):
-            raise Busy()
+        if not pool.acquire(timeout=SLOT_WAIT_S):
+            raise (
+                Busy()
+                if slot
+                else Busy("Another script is being checked. Retry in a few seconds.")
+            )
         try:
             if flag.is_set():  # abandoned while it waited
                 raise cancellation.Cancelled("abandoned before it started")
@@ -121,8 +131,7 @@ async def run(
                     flag, func, *args, deadline=time.perf_counter() + timeout_s
                 )
         finally:
-            if slot:
-                pool.release()
+            pool.release()
 
     try:
         # first the wait for a slot (the job gives up on its own at

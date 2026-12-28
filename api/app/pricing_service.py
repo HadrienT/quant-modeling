@@ -617,7 +617,8 @@ def _price_multi_asset(
         ),
     ):
         cancellation.check()  # after the market reads and calibrations
-        result = qm.price_script(
+        result = cancellation.stoppable(
+            qm.price_script,
             script,
             used[0].spot,
             _required_rate(req),
@@ -2712,7 +2713,8 @@ def price_script(
             run_seed = over.pop("seed", req.seed)
             run_steps = over.pop("steps_per_year", price_steps)
             run_device = over.pop("device", _device(req, model))
-            return qm.price_script(
+            return cancellation.stoppable(
+                qm.price_script,
                 script,
                 spot,
                 rate,
