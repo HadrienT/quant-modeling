@@ -35,8 +35,8 @@ namespace quantModeling
         {
             Real spot;
             Real dividend_yield;
-            Real volatility;       ///< of the spot in the model
-            Real rate_correlation; ///< with the domestic rate
+            SpotVolatility volatility; ///< of the spot in the model: a number, or one per period
+            Real rate_correlation;     ///< with the domestic rate
         };
 
         /**
@@ -62,7 +62,9 @@ namespace quantModeling
          *   ∫_s^t [ρ_jk σ_j σ_k + σ_d G_d(u, T) (ρ_dj σ_j + ρ_dk σ_k) + σ_d² G_d(u, T)²] du.
          *
          * The bond of the numeraire is in both forwards: two assets that are
-         * uncorrelated still have forwards that are not.
+         * uncorrelated still have forwards that are not. Volatilities that
+         * change with time are read period by period, each asset with its
+         * own dates.
          */
         Real forward_covariance(std::size_t j, std::size_t k, Time s, Time t, Time T) const;
 

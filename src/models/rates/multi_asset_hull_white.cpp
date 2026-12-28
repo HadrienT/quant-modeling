@@ -71,14 +71,26 @@ namespace quantModeling
                                                       Time T) const
     {
         const CrossCurrencyHullWhiteModel &a = asset(j), &b = asset(k);
-        const Real sa = a.fx_volatility(), sb = b.fx_volatility();
+        const Real rho = correlation(j, k), rho_a = a.correlations().domestic_fx, rho_b = b.correlations().domestic_fx;
         const auto volatility = [&](Time u)
         { return domestic().sigma() * domestic().G(u, T); };
-        const Real bond = gauss_legendre(s, t, volatility);
-        const Real bond_squared = gauss_legendre(s, t, [&](Time u)
-                                                 { return volatility(u) * volatility(u); });
-        return correlation(j, k) * sa * sb * (t - s) +
-               (a.correlations().domestic_fx * sa + b.correlations().domestic_fx * sb) * bond + bond_squared;
+        const auto squared = [&](Time u)
+        { return volatility(u) * volatility(u); };
+        // Over the periods of the one, each over those of the other: both
+        // volatilities are constant in what is left.
+        const SpotVolatility &va = a.spot_volatility(), &vb = b.spot_volatility();
+        return over_periods(va.ends(), va.values(), s, t,
+                            [&](Time from, Time to, Real sa)
+                            {
+                                return over_periods(vb.ends(), vb.values(), from, to,
+                                                    [&](Time u, Time v, Real sb)
+                                                    {
+                                                        const Real bond = gauss_legendre(u, v, volatility);
+                                                        const Real bond_squared = gauss_legendre(u, v, squared);
+                                                        return rho * sa * sb * (v - u) +
+                                                               (rho_a * sa + rho_b * sb) * bond + bond_squared;
+                                                    });
+                            });
     }
 
     MultiAssetHullWhiteModel::Transition

@@ -61,7 +61,8 @@ namespace quantModeling
         {
             std::vector<T> zero_f;
             T a_f, sigma_f;
-            T spot, sigma_s;
+            T spot;
+            std::vector<T> sigma_s; ///< one per period of SpotVolatility
             T rho_df, rho_ds, rho_fs;
         };
 
@@ -87,15 +88,22 @@ namespace quantModeling
                 const AssetParams<T> &first = assets.front();
                 for (const T &z : first.zero_f)
                     out.push_back(&z);
-                for (const T *x : {&a_d, &sigma_d, &first.a_f, &first.sigma_f, &first.spot, &first.sigma_s,
-                                   &first.rho_df, &first.rho_ds, &first.rho_fs})
+                for (const T *x : {&a_d, &sigma_d, &first.a_f, &first.sigma_f, &first.spot})
+                    out.push_back(x);
+                for (const T &s : first.sigma_s)
+                    out.push_back(&s);
+                for (const T *x : {&first.rho_df, &first.rho_ds, &first.rho_fs})
                     out.push_back(x);
                 // The rate that stands for a yield does not move: it has
                 // no inputs of its own worth a line per asset.
                 for (std::size_t k = 1; k < assets.size(); ++k)
-                    for (const T *x : {&assets[k].zero_f.front(), &assets[k].spot, &assets[k].sigma_s,
-                                       &assets[k].rho_ds})
-                        out.push_back(x);
+                {
+                    out.push_back(&assets[k].zero_f.front());
+                    out.push_back(&assets[k].spot);
+                    for (const T &s : assets[k].sigma_s)
+                        out.push_back(&s);
+                    out.push_back(&assets[k].rho_ds);
+                }
                 for (const T &rho : rho_assets)
                     out.push_back(&rho);
                 for (const T &h : hazard_c)
@@ -127,6 +135,8 @@ namespace quantModeling
             std::vector<Time> times;
             CurveShape domestic;
             std::vector<CurveShape> foreign; ///< one per asset
+            /// The ends of the periods of each spot's volatility.
+            std::vector<std::vector<Time>> volatility_ends;
             std::vector<Time> hazard_times_c, hazard_times_i;
             std::uint64_t seed = 0;
 
@@ -207,7 +217,7 @@ namespace quantModeling
         {
           public:
             Model(const Fixed &fixed, const Params<T> &params, std::size_t asset)
-                : p_(params), q_(params.assets[asset]), domestic(fixed.domestic, params.zero_d), foreign(fixed.foreign[asset], q_.zero_f)
+                : p_(params), q_(params.assets[asset]), ends_(fixed.volatility_ends[asset]), domestic(fixed.domestic, params.zero_d), foreign(fixed.foreign[asset], q_.zero_f)
             {
             }
 
@@ -224,10 +234,20 @@ namespace quantModeling
             T y_d(Time t) const { return y(p_.a_d, p_.sigma_d, t); }
             T y_f(Time t) const { return y(q_.a_f, q_.sigma_f, t); }
 
-            /// σ_F(u)² of the forward to T: the squared norm of its volatility.
-            T forward_variance_rate(Time u, Time T_) const
+            /// ∫ f(u, σ_S(u)) du, split where σ_S changes.
+            template <class F>
+            T integrate(Time from, Time to, F f) const
             {
-                const T &s = q_.sigma_s;
+                return over_periods(ends_, q_.sigma_s, from, to,
+                                    [&f](Time a, Time b, const T &s)
+                                    { return gauss_legendre(a, b, [&](Time u)
+                                                            { return f(u, s); }); });
+            }
+
+            /// σ_F(u)² of the forward to T, where the spot has the volatility
+            /// s: the squared norm of its volatility.
+            T forward_variance_rate(Time u, Time T_, const T &s) const
+            {
                 const T d = p_.sigma_d * G_d(u, T_);
                 const T f = q_.sigma_f * G_f(u, T_);
                 return T(s * s + d * d + f * f + 2.0 * q_.rho_ds * s * d - 2.0 * q_.rho_fs * s * f -
@@ -242,9 +262,9 @@ namespace quantModeling
                 const int pieces = static_cast<int>(std::ceil(T_ - t));
                 T variance(0.0);
                 for (int k = 0; k < pieces; ++k)
-                    variance = variance + gauss_legendre(t + (T_ - t) * k / pieces, t + (T_ - t) * (k + 1) / pieces,
-                                                         [this, T_](Time u)
-                                                         { return forward_variance_rate(u, T_); });
+                    variance = variance + integrate(t + (T_ - t) * k / pieces, t + (T_ - t) * (k + 1) / pieces,
+                                                    [this, T_](Time u, const T &ss)
+                                                    { return forward_variance_rate(u, T_, ss); });
                 return variance;
             }
 
@@ -262,7 +282,7 @@ namespace quantModeling
             {
                 using std::exp;
                 using std::sqrt;
-                const T &ad = p_.a_d, &af = q_.a_f, &sd = p_.sigma_d, &sf = q_.sigma_f, &ss = q_.sigma_s;
+                const T &ad = p_.a_d, &af = q_.a_f, &sd = p_.sigma_d, &sf = q_.sigma_f;
                 const T &rdf = q_.rho_df, &rds = q_.rho_ds, &rfs = q_.rho_fs;
                 const HullWhiteTransition<T> dom = hull_white_transition(ad, sd, s, t, horizon);
                 const Time d = t - s;
@@ -270,35 +290,35 @@ namespace quantModeling
                 Transition out;
                 out.decay = {dom.decay, T(exp(-af * d))};
                 out.drift[0] = dom.drift;
-                out.drift[1] = gauss_legendre(s, t,
-                                              [&](Time u)
-                                              {
-                                                  return T(exp(-af * (t - u)) *
-                                                           (y_f(u) - rfs * sf * ss - rdf * sf * sd * G_d(u, horizon)));
-                                              });
-                const T variance_z = gauss_legendre(s, t,
-                                                    [&](Time u)
-                                                    { return forward_variance_rate(u, horizon); });
+                out.drift[1] = integrate(s, t,
+                                         [&](Time u, const T &ss)
+                                         {
+                                             return T(exp(-af * (t - u)) *
+                                                      (y_f(u) - rfs * sf * ss - rdf * sf * sd * G_d(u, horizon)));
+                                         });
+                const T variance_z = integrate(s, t,
+                                               [&](Time u, const T &ss)
+                                               { return forward_variance_rate(u, horizon, ss); });
                 out.drift[2] = T(-0.5 * variance_z);
 
                 const T c00 = dom.variance;
                 const T c11 = sf * sf * (-expm1_of(T(-2.0 * af * d))) / (2.0 * af);
                 const T sum = ad + af;
                 const T c01 = rdf * sd * sf * (-expm1_of(T(-sum * d))) / sum;
-                const T c02 = gauss_legendre(s, t,
-                                             [&](Time u)
-                                             {
-                                                 return T(exp(-ad * (t - u)) * sd *
-                                                          (rds * ss - rdf * sf * G_f(u, horizon) +
-                                                           sd * G_d(u, horizon)));
-                                             });
-                const T c12 = gauss_legendre(s, t,
-                                             [&](Time u)
-                                             {
-                                                 return T(exp(-af * (t - u)) * sf *
-                                                          (rfs * ss - sf * G_f(u, horizon) +
-                                                           rdf * sd * G_d(u, horizon)));
-                                             });
+                const T c02 = integrate(s, t,
+                                        [&](Time u, const T &ss)
+                                        {
+                                            return T(exp(-ad * (t - u)) * sd *
+                                                     (rds * ss - rdf * sf * G_f(u, horizon) +
+                                                      sd * G_d(u, horizon)));
+                                        });
+                const T c12 = integrate(s, t,
+                                        [&](Time u, const T &ss)
+                                        {
+                                            return T(exp(-af * (t - u)) * sf *
+                                                     (rfs * ss - sf * G_f(u, horizon) +
+                                                      rdf * sd * G_d(u, horizon)));
+                                        });
                 const T l00 = sqrt(c00);
                 const T l10 = c01 / l00, l20 = c02 / l00;
                 const T l11 = sqrt(c11 - l10 * l10);
@@ -314,6 +334,7 @@ namespace quantModeling
           private:
             const Params<T> &p_;
             const AssetParams<T> &q_;
+            const std::vector<Time> &ends_;
 
           public:
             Curve<T> domestic, foreign;
@@ -369,7 +390,7 @@ namespace quantModeling
         /// (MultiAssetHullWhiteModel::transition), in T: A x A, lower
         /// triangular, row by row.
         template <class T>
-        std::vector<T> residual_factor(const Params<T> &p, const Model<T> &m,
+        std::vector<T> residual_factor(const Fixed &f, const Params<T> &p, const Model<T> &m,
                                        const std::vector<typename Model<T>::Transition> &own, Time s, Time t,
                                        Time horizon)
         {
@@ -383,13 +404,39 @@ namespace quantModeling
             // the same for every pair, so recorded once.
             const auto volatility = [&](Time u)
             { return T(p.sigma_d * m.G_d(u, horizon)); };
-            const T bond = gauss_legendre(s, t, volatility);
-            const T bond_squared = gauss_legendre(s, t,
-                                                  [&](Time u)
-                                                  {
-                                                      const T d = volatility(u);
-                                                      return T(d * d);
-                                                  });
+            // One per piece of the step on which no asset's volatility changes.
+            struct Piece
+            {
+                Time length;
+                T bond, bond_squared;
+                std::vector<const T *> sigma; ///< of each asset
+            };
+            std::vector<Time> cuts{s, t};
+            for (const std::vector<Time> &ends : f.volatility_ends)
+                for (std::size_t e = 0; e + 1 < ends.size(); ++e)
+                    if (ends[e] > s && ends[e] < t)
+                        cuts.push_back(ends[e]);
+            std::sort(cuts.begin(), cuts.end());
+            cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+            std::vector<Piece> pieces;
+            for (std::size_t c = 0; c + 1 < cuts.size(); ++c)
+            {
+                const Time from = cuts[c], to = cuts[c + 1];
+                Piece piece{to - from, gauss_legendre(from, to, volatility), gauss_legendre(from, to, [&](Time u)
+                                                                                            {
+                                               const T d = volatility(u);
+                                               return T(d * d); }),
+                            {}};
+                for (std::size_t k = 0; k < A; ++k)
+                {
+                    const std::vector<Time> &ends = f.volatility_ends[k];
+                    std::size_t e = 0;
+                    while (e + 1 < ends.size() && ends[e] <= from)
+                        ++e;
+                    piece.sigma.push_back(&p.assets[k].sigma_s[e]);
+                }
+                pieces.push_back(std::move(piece));
+            }
             for (std::size_t k = 1; k < A; ++k)
             {
                 const AssetParams<T> &b = p.assets[k];
@@ -397,9 +444,17 @@ namespace quantModeling
                 for (std::size_t j = 0; j < k; ++j)
                 {
                     const AssetParams<T> &a = p.assets[j];
-                    T c = p.rho_assets[pair_index(j, k)] * a.sigma_s * b.sigma_s * (t - s) +
-                          (a.rho_ds * a.sigma_s + b.rho_ds * b.sigma_s) * bond + bond_squared -
-                          own[j].cholesky[3] * own[k].cholesky[3];
+                    const T &rho = p.rho_assets[pair_index(j, k)];
+                    const auto covariance = [&](const Piece &piece)
+                    {
+                        const T &sa = *piece.sigma[j], &sb = *piece.sigma[k];
+                        return T(rho * sa * sb * piece.length + (a.rho_ds * sa + b.rho_ds * sb) * piece.bond +
+                                 piece.bond_squared);
+                    };
+                    T c = covariance(pieces.front());
+                    for (std::size_t q = 1; q < pieces.size(); ++q)
+                        c = c + covariance(pieces[q]);
+                    c = c - own[j].cholesky[3] * own[k].cholesky[3];
                     for (std::size_t i = 0; i < j; ++i)
                         c = c - L[j * A + i] * L[k * A + i];
                     L[k * A + j] = c / L[j * A + j];
@@ -478,7 +533,7 @@ namespace quantModeling
                 std::vector<typename Model<T>::Transition> own;
                 for (const auto &model : models)
                     own.push_back(model->transition(previous, t, horizon));
-                for (const T &x : residual_factor(p, m, own, previous, t, horizon))
+                for (const T &x : residual_factor(f, p, m, own, previous, t, horizon))
                     s.residual.push_back(x);
                 s.steps.insert(s.steps.end(), own.begin(), own.end());
                 const T y_d = m.y_d(t);
@@ -920,6 +975,7 @@ namespace quantModeling
         p.a_d = domestic.mean_reversion();
         p.sigma_d = domestic.sigma();
         f.foreign.resize(assets());
+        f.volatility_ends.resize(assets());
         p.assets.resize(assets());
         const auto asset_inputs = [&](std::size_t k)
         {
@@ -929,10 +985,22 @@ namespace quantModeling
             q.a_f = model.foreign().mean_reversion();
             q.sigma_f = model.foreign().sigma();
             q.spot = model.spot();
-            q.sigma_s = model.fx_volatility();
+            q.sigma_s = model.spot_volatility().values();
+            f.volatility_ends[k] = model.spot_volatility().ends();
             q.rho_df = model.correlations().domestic_foreign;
             q.rho_ds = model.correlations().domestic_fx;
             q.rho_fs = model.correlations().foreign_fx;
+        };
+        // One input per period of a spot's volatility, its tenor the end of
+        // the period.
+        const auto spot_volatility = [&](std::size_t k)
+        {
+            const SpotVolatility &volatility = asset(k).spot_volatility();
+            for (const Time end : volatility.ends())
+                if (volatility.constant())
+                    add(XvaRiskFactor::SpotVolatility, 0.0, "spot volatility");
+                else
+                    add(XvaRiskFactor::SpotVolatility, end, "spot volatility until " + years(end));
         };
         // In the order of Params::all().
         asset_inputs(0);
@@ -941,7 +1009,7 @@ namespace quantModeling
         add(XvaRiskFactor::ForeignMeanReversion, 0.0, "foreign Hull-White mean reversion");
         add(XvaRiskFactor::ForeignSigma, 0.0, "foreign Hull-White volatility");
         add(XvaRiskFactor::Spot, 0.0, "spot");
-        add(XvaRiskFactor::SpotVolatility, 0.0, "spot volatility");
+        spot_volatility(0);
         add(XvaRiskFactor::CorrelationDomesticForeign, 0.0, "correlation of the two rates");
         add(XvaRiskFactor::CorrelationDomesticSpot, 0.0, "correlation of the domestic rate and the spot");
         add(XvaRiskFactor::CorrelationForeignSpot, 0.0, "correlation of the foreign rate and the spot");
@@ -950,7 +1018,7 @@ namespace quantModeling
             owner = {k, k};
             asset_inputs(k);
             add(XvaRiskFactor::Spot, 0.0, "spot");
-            add(XvaRiskFactor::SpotVolatility, 0.0, "spot volatility");
+            spot_volatility(k);
             add(XvaRiskFactor::CorrelationDomesticSpot, 0.0, "correlation of the domestic rate and the spot");
         }
         for (std::size_t k = 1; k < assets(); ++k)
@@ -1068,7 +1136,8 @@ namespace quantModeling
                     to.a_f = Number(from.a_f);
                     to.sigma_f = Number(from.sigma_f);
                     to.spot = Number(from.spot);
-                    to.sigma_s = Number(from.sigma_s);
+                    for (const Real s : from.sigma_s)
+                        to.sigma_s.emplace_back(s);
                     to.rho_df = Number(from.rho_df);
                     to.rho_ds = Number(from.rho_ds);
                     to.rho_fs = Number(from.rho_fs);

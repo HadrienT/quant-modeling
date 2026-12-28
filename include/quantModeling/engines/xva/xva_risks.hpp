@@ -90,7 +90,7 @@ namespace quantModeling
         ForeignMeanReversion,
         ForeignSigma,
         Spot,
-        SpotVolatility,
+        SpotVolatility, ///< one per period when it changes with time
         CorrelationDomesticForeign,
         CorrelationDomesticSpot,
         CorrelationForeignSpot,
@@ -139,7 +139,8 @@ namespace quantModeling
     {
         std::vector<XvaRiskFactor> factors;
         /// The pillar of a zero rate, the end of a hazard period (0 for a
-        /// flat curve), 0 otherwise.
+        /// flat curve) or of a period of a spot's volatility (0 when it is
+        /// constant), 0 otherwise.
         std::vector<Time> tenors;
         std::vector<std::string> labels;
         /// In a run with a second factor: the asset each factor belongs to,
