@@ -33,6 +33,12 @@ namespace quantModeling::sa_cva
         throw InvalidInput("SA-CVA: unknown sector");
     }
 
+    bool is_specified_currency(const std::string &currency)
+    {
+        static const std::array<const char *, 7> specified{"USD", "EUR", "GBP", "AUD", "CAD", "SEK", "JPY"};
+        return std::find(specified.begin(), specified.end(), currency) != specified.end();
+    }
+
     Real equity_vega_risk_weight(int bucket)
     {
         if (bucket < 1 || bucket > equity_bucket_count)
@@ -61,6 +67,35 @@ namespace quantModeling::sa_cva
 
     namespace
     {
+        /// What a bucket brings to the cross-bucket sum (MAR50.53).
+        struct Bucket
+        {
+            Real k = 0.0; ///< K_b, MAR50.53(1).
+            Real s = 0.0; ///< S_b = Σ WS_k within [-K_b, K_b], MAR50.53(3).
+        };
+
+        Bucket bucket(Real k, Real sum_of_ws)
+        {
+            return {k, std::clamp(sum_of_ws, -k, k)};
+        }
+
+        /// MAR50.53(2): the cross-bucket sum, times m_CVA.
+        template <class Gamma>
+        Real across_buckets(const std::vector<Bucket> &buckets, Gamma gamma, Real multiplier)
+        {
+            if (buckets.size() == 1)
+                return multiplier * buckets.front().k;
+            Real sum = 0.0;
+            for (std::size_t i = 0; i < buckets.size(); ++i)
+            {
+                sum += buckets[i].k * buckets[i].k;
+                for (std::size_t j = 0; j < buckets.size(); ++j)
+                    if (j != i)
+                        sum += gamma(i, j) * buckets[i].s * buckets[j].s;
+            }
+            return multiplier * std::sqrt(std::max(sum, 0.0));
+        }
+
         /// One bucket of a class with a single risk factor per bucket.
         struct OneFactorBucket
         {
@@ -68,27 +103,34 @@ namespace quantModeling::sa_cva
             Real ws_hdg = 0.0; ///< Weighted hedge sensitivity WS_k^hdg (MAR50.51).
         };
 
-        /// MAR50.53 for buckets of one risk factor each: K_b, then S_b, then
-        /// the cross-bucket sum, times m_CVA.
+        /// The same for buckets of one risk factor each, by their number.
         template <class Gamma>
-        Real aggregate(const std::vector<std::pair<int, OneFactorBucket>> &buckets, Gamma gamma, Real multiplier)
+        Real aggregate(const std::vector<std::pair<int, OneFactorBucket>> &one_factor, Gamma gamma, Real multiplier)
         {
-            std::vector<Real> k(buckets.size()), sb(buckets.size());
-            for (std::size_t i = 0; i < buckets.size(); ++i)
+            std::vector<Bucket> buckets;
+            for (const auto &[number, b] : one_factor)
+                buckets.push_back(
+                    bucket(std::sqrt(b.ws * b.ws + hedging_disallowance * b.ws_hdg * b.ws_hdg), b.ws));
+            return across_buckets(
+                buckets, [&](std::size_t i, std::size_t j)
+                { return gamma(one_factor[i].first, one_factor[j].first); },
+                multiplier);
+        }
+
+        /// The delta bucket of a currency with the five tenors (MAR50.56).
+        Bucket five_tenor_bucket(const std::array<Real, 5> &delta)
+        {
+            std::array<Real, 5> ws{};
+            Real sum = 0.0, sum_of_ws = 0.0;
+            for (std::size_t k = 0; k < 5; ++k)
             {
-                const OneFactorBucket &b = buckets[i].second;
-                k[i] = std::sqrt(b.ws * b.ws + hedging_disallowance * b.ws_hdg * b.ws_hdg);
-                sb[i] = std::clamp(b.ws, -k[i], k[i]);
+                ws[k] = interest_rate_risk_weights[k] * delta[k];
+                sum_of_ws += ws[k];
             }
-            Real sum = 0.0;
-            for (std::size_t i = 0; i < buckets.size(); ++i)
-            {
-                sum += k[i] * k[i];
-                for (std::size_t j = 0; j < buckets.size(); ++j)
-                    if (j != i)
-                        sum += gamma(buckets[i].first, buckets[j].first) * sb[i] * sb[j];
-            }
-            return multiplier * std::sqrt(std::max(sum, 0.0));
+            for (std::size_t k = 0; k < 5; ++k)
+                for (std::size_t l = 0; l < 5; ++l)
+                    sum += interest_rate_correlations[k][l] * ws[k] * ws[l];
+            return bucket(std::sqrt(std::max(sum, 0.0)), sum_of_ws);
         }
     } // namespace
 
@@ -104,23 +146,55 @@ namespace quantModeling::sa_cva
         };
         Capital out;
 
-        // Interest-rate delta: one bucket, the currency (MAR50.54, 50.56).
-        std::array<Real, 5> ws{};
-        Real sum = 0.0;
-        for (std::size_t k = 0; k < 5; ++k)
-            ws[k] = interest_rate_risk_weights[k] * finite(s.interest_rate_delta[k]);
-        for (std::size_t k = 0; k < 5; ++k)
-            for (std::size_t l = 0; l < 5; ++l)
-                sum += interest_rate_correlations[k][l] * ws[k] * ws[l];
-        out.interest_rate_delta = multiplier * std::sqrt(std::max(sum, 0.0));
-
-        // Interest-rate vega: one risk factor (MAR50.58).
-        out.interest_rate_vega =
-            multiplier * std::abs(interest_rate_vega_risk_weight * finite(s.interest_rate_vega));
+        // Interest rates: one bucket per currency, the reporting one first
+        // (MAR50.54): five tenors for a specified currency (MAR50.56), a
+        // parallel shift for another (MAR50.57); one vega factor each
+        // (MAR50.58).
+        {
+            std::vector<InterestRateSensitivity> currencies{{"", s.interest_rate_delta, s.interest_rate_vega}};
+            for (const InterestRateSensitivity &foreign : s.foreign_interest_rate)
+            {
+                if (foreign.currency.empty())
+                    throw InvalidInput("SA-CVA: an interest-rate sensitivity names no currency");
+                const auto same = std::find_if(currencies.begin(), currencies.end(), [&](const auto &c)
+                                               { return c.currency == foreign.currency; });
+                if (same == currencies.end())
+                    currencies.push_back(foreign);
+                else
+                {
+                    for (std::size_t k = 0; k < 5; ++k)
+                        same->delta[k] += foreign.delta[k];
+                    same->vega += foreign.vega;
+                }
+            }
+            std::vector<Bucket> delta, vega;
+            for (const InterestRateSensitivity &c : currencies)
+            {
+                for (const Real x : c.delta)
+                    finite(x);
+                if (c.currency.empty() || is_specified_currency(c.currency))
+                    delta.push_back(five_tenor_bucket(c.delta));
+                else
+                {
+                    Real parallel = 0.0;
+                    for (const Real x : c.delta)
+                        parallel += x;
+                    const Real ws = parallel_shift_risk_weight * parallel;
+                    delta.push_back(bucket(std::abs(ws), ws));
+                }
+                const Real ws = interest_rate_vega_risk_weight * finite(c.vega);
+                vega.push_back(bucket(std::abs(ws), ws));
+            }
+            const auto gamma = [](std::size_t, std::size_t)
+            { return interest_rate_cross_bucket_correlation; };
+            out.interest_rate_delta = across_buckets(delta, gamma, multiplier);
+            out.interest_rate_vega = across_buckets(vega, gamma, multiplier);
+        }
 
         // Counterparty credit spread delta: one name, five tenors (MAR50.65).
         const Real rw = credit_spread_risk_weight(s.sector, s.quality);
-        sum = 0.0;
+        std::array<Real, 5> ws{};
+        Real sum = 0.0;
         for (std::size_t k = 0; k < 5; ++k)
             ws[k] = rw * finite(s.credit_spread_delta[k]);
         for (std::size_t k = 0; k < 5; ++k)

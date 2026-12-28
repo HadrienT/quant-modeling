@@ -451,6 +451,7 @@ namespace quantModeling
             std::vector<SwaptionVolQuote> vols{{0.5, 5.0, 0.0079}, {1.0, 2.0, 0.0086}, {1.0, 5.0, 0.0080}, {2.0, 5.0, 0.0083}, {2.0, 10.0, 0.0071}, {5.0, 5.0, 0.0077}};
             Time fx_expiry = 3.0;
             Real fx_vol = 0.085;
+            Real spot = 1.10;
         };
 
         DiscountCurve euro_curve(const EuroQuotes &q)
@@ -478,7 +479,7 @@ namespace quantModeling
             const HullWhiteCurveModel foreign(a_sigma[0], a_sigma[1], euro_curve(q));
             const CrossCurrencyHullWhiteModel::Correlations rho{m.rho_df, m.rho_ds, m.rho_fs};
             return CrossCurrencyHullWhiteModel(
-                domestic, foreign, m.spot, calibrated_fx_volatility(domestic, foreign, rho, q.fx_expiry, q.fx_vol),
+                domestic, foreign, q.spot, calibrated_fx_volatility(domestic, foreign, rho, q.fx_expiry, q.fx_vol),
                 rho);
         }
 
@@ -652,6 +653,89 @@ namespace quantModeling
                                                    { for (auto &s : q.swaps) s.second += x; }));
         expect_sum(run.market.swaption_vols, run.bump([](EuroQuotes &q, Real x)
                                                       { for (auto &v : q.vols) v.normal_vol += x; }));
+    }
+
+    TEST(CrossCurrencyXvaRisks, TheSaCvaOfTheSecondCurrencyIsTheOneOfBumpedRevaluations)
+    {
+        const EuroRun run;
+        constexpr std::size_t regulatory = static_cast<std::size_t>(XvaOutput::CvaUnilateral);
+        const auto bump = [&](const std::function<void(EuroQuotes &, Real)> &move)
+        { return run.bump(move)[regulatory]; };
+
+        // Each shift of the text, applied to the market and revalued: 1Y to
+        // 30Y yields, a swap rate between two tenors moving by its linear
+        // weight in each; every euro vol by one relative amount; the spot and
+        // its market volatility, relative.
+        const std::array<Time, 5> tenors{1.0, 2.0, 5.0, 10.0, 30.0};
+        std::array<Real, 5> delta{};
+        for (std::size_t k = 0; k < 5; ++k)
+            delta[k] = bump([&](EuroQuotes &q, Real x)
+                            {
+                                for (auto &[t, rate] : q.swaps)
+                                {
+                                    Real w = t == tenors[k] ? 1.0 : 0.0;
+                                    if (k > 0 && t > tenors[k - 1] && t < tenors[k])
+                                        w = (t - tenors[k - 1]) / (tenors[k] - tenors[k - 1]);
+                                    if (k < 4 && t > tenors[k] && t < tenors[k + 1])
+                                        w = (tenors[k + 1] - t) / (tenors[k + 1] - tenors[k]);
+                                    rate += w * x;
+                                } });
+        const Real vega = bump([](EuroQuotes &q, Real x)
+                               { for (auto &v : q.vols) v.normal_vol *= 1.0 + x; });
+        const Real fx_delta = bump([](EuroQuotes &q, Real x)
+                                   { q.spot *= 1.0 + x; });
+        const Real fx_vega = bump([](EuroQuotes &q, Real x)
+                                  { q.fx_vol *= 1.0 + x; });
+
+        const sa_cva::InterestRateSensitivity rates = sa_cva_foreign_rate_sensitivity(run.market, "EUR");
+        const sa_cva::FxSensitivity fx = sa_cva_fx_sensitivity(run.risks, "EUR");
+        for (std::size_t k = 0; k < 5; ++k)
+            EXPECT_NEAR(rates.delta[k], delta[k], 2e-4 * std::abs(delta[k])) << tenors[k];
+        EXPECT_NEAR(rates.vega, vega, 2e-4 * std::abs(vega));
+        EXPECT_NEAR(fx.delta, fx_delta, 2e-4 * std::abs(fx_delta));
+        EXPECT_NEAR(fx.vega, fx_vega, 2e-4 * std::abs(fx_vega));
+        EXPECT_NE(fx_delta, 0.0);
+        EXPECT_NE(fx_vega, 0.0);
+
+        // The capital by hand, next to a dollar bucket of one tenor.
+        const std::array<Real, 5> rw{0.0111, 0.0093, 0.0074, 0.0074, 0.0074};
+        const Real rho[5][5] = {{1.00, 0.91, 0.72, 0.55, 0.31},
+                                {0.91, 1.00, 0.87, 0.72, 0.45},
+                                {0.72, 0.87, 1.00, 0.91, 0.68},
+                                {0.55, 0.72, 0.91, 1.00, 0.83},
+                                {0.31, 0.45, 0.68, 0.83, 1.00}};
+        Real k2 = 0.0, net = 0.0;
+        for (std::size_t i = 0; i < 5; ++i)
+        {
+            net += rw[i] * delta[i];
+            for (std::size_t j = 0; j < 5; ++j)
+                k2 += rho[i][j] * rw[i] * delta[i] * rw[j] * delta[j];
+        }
+        net = std::clamp(net, -std::sqrt(k2), std::sqrt(k2));
+        sa_cva::Sensitivities s;
+        s.interest_rate_delta = {0.0, 0.0, 0.0, 5.0, 0.0};
+        s.interest_rate_vega = 0.1;
+        s.foreign_interest_rate = {rates};
+        s.fx = {fx};
+        const sa_cva::Capital k = sa_cva::capital(s);
+        const Real dollar = 0.0074 * 5.0;
+        const auto near = [](Real x, Real hand)
+        {
+            EXPECT_GT(hand, 0.0);
+            EXPECT_NEAR(x, hand, 2e-4 * hand);
+        };
+        near(k.interest_rate_delta, std::sqrt(dollar * dollar + k2 + 2.0 * 0.5 * dollar * net));
+        near(k.interest_rate_vega, std::sqrt(0.1 * 0.1 + vega * vega + 2.0 * 0.5 * 0.1 * vega));
+        near(k.fx_delta, 0.11 * std::abs(fx_delta));
+        near(k.fx_vega, std::abs(fx_vega));
+        EXPECT_EQ(k.equity_delta, 0.0);
+
+        // σ_S of the model is not a volatility of the text.
+        CrossCurrencyExposureEngine engine(run.cc);
+        euro_book(engine);
+        EXPECT_THROW(sa_cva_fx_sensitivity(engine.xva_risks(settings(64), inputs(Market{})), "EUR"), InvalidInput);
+        // One rate: no exchange rate.
+        EXPECT_THROW(sa_cva_fx_sensitivity(XvaRisks{}, "EUR"), InvalidInput);
     }
 
     TEST(CrossCurrencyXvaRisks, QuotesThatAreNotTheEuroModelsAreRefused)

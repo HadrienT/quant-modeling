@@ -126,7 +126,7 @@ namespace quantModeling
 
     ExposurePaths collateralise(const ExposurePaths &paths, const Csa &csa,
                                 const std::vector<std::size_t> &trades,
-                                const CollateralSettings &settings)
+                                const CollateralSettings &settings, const ExposurePaths *closeout)
     {
         csa.validate();
         const std::size_t n = paths.dates();
@@ -148,6 +148,10 @@ namespace quantModeling
         if (needs_cashflows && paths.trade_cashflows.size() != paths.trades())
             throw InvalidInput("collateral: this treatment of the margin period needs the cash "
                                "flows; simulate with keep_cashflows = true");
+        if (closeout != nullptr &&
+            (closeout->times != paths.times || closeout->paths != N || closeout->trades() != paths.trades() ||
+             (needs_cashflows && closeout->trade_cashflows.size() != paths.trades())))
+            throw InvalidInput("collateral: the close-out must be valued on the same trades, paths and dates");
 
         Real value_today = 0.0;
         for (const std::size_t k : netted_trades)
@@ -189,26 +193,32 @@ namespace quantModeling
             margin(settings.initial_margin_posted_paths, settings.initial_margin_posted, 0, 0))};
 
         std::vector<Real> value(n), flow(n), held(n);
-        for (std::size_t p = 0; p < N; ++p)
+        // The netted value of a path in `cube`, and its flows if needed.
+        const auto net = [&](const ExposurePaths &cube, std::size_t row)
         {
-            const std::size_t row = p * n;
             std::fill(value.begin(), value.end(), 0.0);
             std::fill(flow.begin(), flow.end(), 0.0);
             for (const std::size_t k : netted_trades)
             {
-                const std::vector<Real> &values = paths.trade_values[k];
+                const std::vector<Real> &values = cube.trade_values[k];
                 for (std::size_t i = 0; i < n; ++i)
                     value[i] += values[row + i];
                 if (needs_cashflows)
                 {
                     // Payment netting: the flows of a date settle for their sum.
-                    const std::vector<Real> &flows = paths.trade_cashflows[k];
+                    const std::vector<Real> &flows = cube.trade_cashflows[k];
                     for (std::size_t i = 0; i < n; ++i)
                         flow[i] += flows[row + i];
                 }
             }
-
+        };
+        for (std::size_t p = 0; p < N; ++p)
+        {
+            const std::size_t row = p * n;
+            net(paths, row);
             collateral_balances(dates, value.data(), held.data(), held_today);
+            if (closeout != nullptr)
+                net(*closeout, row);
             for (std::size_t r = 0; r < m; ++r)
             {
                 const std::size_t i = static_cast<std::size_t>(reporting[r]);

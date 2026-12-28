@@ -6,6 +6,7 @@
 #include "quantModeling/risk/xva.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +32,8 @@ namespace quantModeling
         /// and the profiles must not be fed to the xVA integrals.
         Historical
     };
+
+    struct JumpAtDefaultPaths;
 
     /**
      * @brief The output of an exposure simulation: the value of every trade
@@ -92,6 +95,11 @@ namespace quantModeling
         /// was asked for them (ExposureSimulationSettings::option_underlying,
         /// #154 B5).
         std::vector<std::vector<Real>> option_underlying;
+        /// With them, per trade: the date at which each path exercised an
+        /// option that can be exercised early and is settled in cash
+        /// (infinity: never), after which nothing is left of it. Empty for
+        /// any other trade.
+        std::vector<std::vector<Time>> option_exercised_at;
 
         /**
          * @brief ISDA SIMM of **all the trades together**, on each path at
@@ -122,8 +130,39 @@ namespace quantModeling
         /// empty otherwise.
         std::string device_note;
 
+        /// The same paths when the counterparty's default moves the exchange
+        /// rate or the shares; null unless the simulation was asked for it
+        /// (ExposureSimulationSettings::jump_at_default). Everything above is
+        /// without it.
+        std::shared_ptr<const JumpAtDefaultPaths> jump;
+
         std::size_t dates() const { return times.size(); }
         std::size_t trades() const { return trade_values.size(); }
+    };
+
+    /**
+     * @brief The two cubes of a jump at the counterparty's default (#154 C1
+     *        and M5), on the paths and dates of the cube that holds them: at
+     *        (path, date t), what the trades are worth if the counterparty
+     *        has not defaulted by t, and if it defaults at t.
+     *
+     * Values and cash flows alone: `simm`, `option_underlying` and `jump` are
+     * empty in both.
+     */
+    struct JumpAtDefaultPaths
+    {
+        /// The relative jump of the exchange rate, or of each asset.
+        std::vector<Real> sizes;
+        /// S_C(t_i): the survival the drift is compensated with, which has to
+        /// be that of the adjustments.
+        std::vector<Real> survival;
+        /// Not compensated: `alive` is the cube without the jump.
+        bool compensated = true;
+        /// The counterparty alive: the spots times S_C(t)^J. What the margin
+        /// is called on, and what the bank's own default closes out at.
+        ExposurePaths alive;
+        /// The counterparty defaulting at t: the same spots times 1 + J.
+        ExposurePaths at_default;
     };
 
     /**

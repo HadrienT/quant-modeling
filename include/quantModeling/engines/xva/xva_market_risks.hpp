@@ -171,6 +171,43 @@ namespace quantModeling
     sa_cva::Sensitivities sa_cva_sensitivities(const XvaMarketRisks &risks, ba_cva::Sector sector,
                                                ba_cva::CreditQuality quality);
 
+    /**
+     * @brief The interest-rate class of a second currency, a bucket of its own
+     *        (MAR50.54), from the risks to its quotes
+     *        (xva_foreign_market_risks()): in the units, and spread over the
+     *        tenors, as sa_cva_sensitivities() does for the reporting currency.
+     */
+    sa_cva::InterestRateSensitivity sa_cva_foreign_rate_sensitivity(const XvaMarketRisks &foreign,
+                                                                    std::string currency);
+
+    /**
+     * @brief The FX class of a two-currency run (MAR50.61, 50.62): the
+     *        unilateral CVA's change for a relative shift of the exchange rate,
+     *        S dCVA/dS, and of its market volatility, vol dCVA/dvol. The model
+     *        reads one volatility of the exchange rate, so its relative shift
+     *        is that of all of them.
+     *
+     * @param risks after fold_spot_volatility_calibration(): the shifts of the
+     *        text are those of market volatilities, not of the model's σ_S.
+     * @throws InvalidInput when the volatility was not folded, or for a run
+     *         without a second factor.
+     */
+    sa_cva::FxSensitivity sa_cva_fx_sensitivity(const XvaRisks &risks, std::string currency);
+
+    /**
+     * @brief The equity class of a rate-and-assets run (MAR50.72, 50.73): one
+     *        entry per asset, in the bucket of Table 11 (MAR50.70) given for
+     *        it, with the same relative shifts as sa_cva_fx_sensitivity().
+     *        sa_cva::capital() adds the entries of a bucket: its names move
+     *        together. The dividend yield has no risk factor in the text: its
+     *        sensitivity is not part of the capital.
+     *
+     * @throws InvalidInput as sa_cva_fx_sensitivity(), or without exactly one
+     *         bucket per asset.
+     */
+    std::vector<sa_cva::EquitySensitivity> sa_cva_equity_sensitivities(const XvaRisks &risks,
+                                                                       const std::vector<int> &buckets);
+
 } // namespace quantModeling
 
 #endif // QM_ENGINES_XVA_XVA_MARKET_RISKS_HPP

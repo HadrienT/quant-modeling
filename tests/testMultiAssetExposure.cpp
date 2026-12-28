@@ -610,4 +610,95 @@ namespace quantModeling
         EXPECT_THROW(fold_spot_volatility_calibration(r, mm.asset(1), expiry[0], quoted[0], 0), InvalidInput);
     }
 
+    TEST(MultiAssetXvaRisks, TheEquityClassOfSaCvaIsTheOneOfBumpedRevaluations)
+    {
+        const std::array<Time, 3> expiry{4.0, 5.0, 4.0};
+        const std::array<Real, 3> quoted{0.24, 0.36, 0.18};
+        // The market with the spots and the market volatilities scaled.
+        const auto market = [&](const std::array<Real, 3> &spots, const std::array<Real, 3> &vols)
+        {
+            Market m;
+            const HullWhiteCurveModel still(m.a, kDeterministicRateVolatility, DiscountCurve(0.0));
+            for (std::size_t k = 0; k < 3; ++k)
+            {
+                m.assets[k].spot *= spots[k];
+                m.assets[k].volatility =
+                    calibrated_fx_volatility(rate(m), still, {0.0, m.assets[k].rate_correlation, 0.0}, expiry[k],
+                                             quoted[k] * vols[k]);
+            }
+            return m;
+        };
+        constexpr std::array<Real, 3> kept{1.0, 1.0, 1.0};
+        const Market base = market(kept, kept);
+        const MultiAssetHullWhiteModel mm = model(base);
+        CrossCurrencyExposureEngine engine(mm);
+        three_asset_book(engine);
+        XvaRisks r = engine.xva_risks(settings(256), inputs(base));
+        // σ_S of the model is not a volatility of the text.
+        EXPECT_THROW(sa_cva_equity_sensitivities(r, {5, 5, 8}), InvalidInput);
+        for (std::size_t k = 0; k < 3; ++k)
+            fold_spot_volatility_calibration(r, mm.asset(k), expiry[k], quoted[k], k);
+        EXPECT_THROW(sa_cva_equity_sensitivities(r, {5, 5}), InvalidInput);
+        EXPECT_THROW(sa_cva_fx_sensitivity(r, "EUR"), InvalidInput);
+
+        const auto cva = [&](const Market &m)
+        {
+            const MultiAssetHullWhiteModel moved = model(m);
+            CrossCurrencyExposureEngine e(moved);
+            three_asset_book(e);
+            XvaRiskInputs in = inputs(m);
+            in.smoothing_widths = r.smoothing_widths;
+            return e.xva_values(settings(256), in)[XvaOutput::CvaUnilateral].value;
+        };
+        // Every name of `names` shifted together, spots or volatilities.
+        const auto bump = [&](const std::vector<std::size_t> &names, bool spots)
+        {
+            constexpr Real h = 1e-7;
+            std::array<Real, 3> up = kept, down = kept;
+            for (const std::size_t k : names)
+            {
+                up[k] += h;
+                down[k] -= h;
+            }
+            return (spots ? cva(market(up, kept)) - cva(market(down, kept))
+                          : cva(market(kept, up)) - cva(market(kept, down))) /
+                   (2.0 * h);
+        };
+        const auto capital = [&](const std::vector<int> &buckets)
+        {
+            sa_cva::Sensitivities s;
+            s.equity = sa_cva_equity_sensitivities(r, buckets);
+            return sa_cva::capital(s);
+        };
+        const auto near = [](Real x, Real hand)
+        {
+            EXPECT_GT(hand, 0.0);
+            EXPECT_NEAR(x, hand, 2e-4 * hand);
+        };
+        const Real d0 = bump({0}, true), d1 = bump({1}, true), d2 = bump({2}, true);
+        const Real v0 = bump({0}, false), v1 = bump({1}, false), v2 = bump({2}, false);
+
+        // One bucket: the three names are one factor, at 70 % and 100 %.
+        near(capital({11, 11, 11}).equity_delta, 0.70 * std::abs(bump({0, 1, 2}, true)));
+        near(capital({11, 11, 11}).equity_vega, std::abs(bump({0, 1, 2}, false)));
+
+        // Two names in bucket 5 (30 %, 78 %), one in bucket 8 (50 %, 78 %),
+        // γ = 15 %.
+        const Real a = 0.30 * bump({0, 1}, true), b = 0.50 * d2;
+        near(capital({5, 5, 8}).equity_delta, std::sqrt(a * a + b * b + 2.0 * 0.15 * a * b));
+        const Real va = 0.78 * bump({0, 1}, false), vb = 0.78 * v2;
+        near(capital({5, 5, 8}).equity_vega, std::sqrt(va * va + vb * vb + 2.0 * 0.15 * va * vb));
+
+        // Three buckets: 5, an index in 12 (15 %, 78 %; γ = 45 %) and the
+        // other sector (70 %, 100 %; γ = 0).
+        const Real x = 0.30 * d0, y = 0.70 * d1, z = 0.15 * d2;
+        near(capital({5, 11, 12}).equity_delta, std::sqrt(x * x + y * y + z * z + 2.0 * 0.45 * x * z));
+        const Real vx = 0.78 * v0, vy = v1, vz = 0.78 * v2;
+        near(capital({5, 11, 12}).equity_vega, std::sqrt(vx * vx + vy * vy + vz * vz + 2.0 * 0.45 * vx * vz));
+
+        // The two buckets are not what one alone gives, in either direction.
+        EXPECT_GT(std::abs(capital({11, 11, 11}).equity_delta - capital({11, 11, 12}).equity_delta),
+                  1e-3 * capital({11, 11, 11}).equity_delta);
+    }
+
 } // namespace quantModeling

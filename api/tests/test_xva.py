@@ -1415,6 +1415,140 @@ def test_the_capital_method_is_chosen_announced_and_can_be_set():
     assert r.status_code == 422 and "supervisory description" in r.text
 
 
+# ── #154 K1 and K2: stressed calibration, exposure at default path by path ───
+
+
+def _stress_history(stressed_spreads: bool = True, years: int = 13) -> dict:
+    """Daily rates and yields in percent: the rate moves by 4 bp a day, 12 bp
+    in years 3 to 5 and 20 bp in years 9 to 11; the Baa spread is 2 % but for
+    4 % in years 3 to 5. The widest moves are not a period of credit stress."""
+    index = pd.bdate_range(date(2010, 1, 4), periods=260 * years)
+    rate, rates, spreads = 5.0, [], []
+    for k in range(len(index)):
+        year = k / 260
+        step = 0.12 if 3 <= year < 6 else 0.20 if 9 <= year < 12 else 0.04
+        rate += step if k % 2 else -step
+        rates.append(rate)
+        spreads.append(4.0 if stressed_spreads and 3 <= year < 6 else 2.0)
+    treasury = pd.Series(3.0, index=index)
+    return {
+        "DGS3MO": pd.Series(rates, index=index),
+        "DGS10": treasury,
+        "DBAA": treasury + pd.Series(spreads, index=index),
+    }
+
+
+def test_the_stressed_calibration_is_the_most_volatile_period_of_credit_stress(
+    monkeypatch,
+):
+    history = _stress_history()
+    monkeypatch.setattr(db, "fred_series", lambda s, since=None: history[s])
+    asked = {"method": "internal_model", "stressed": {}}
+    historical = {"mean_reversion": 0.1, "long_run_rate": 0.03}
+    body = run(capital=asked, historical=historical)
+    k = body["capital"]
+    window = k["stressed"]["window"]
+    # Years 3 to 5, not the wider moves of years 9 to 11, when spreads were low.
+    assert "2012-12" <= window["start"][:7] <= "2013-02"
+    assert "2015-12" <= window["end"][:7] <= "2016-01"
+    assert window["average_spread"] > 0.038 and window["long_run_spread"] < 0.027
+    # Alternating moves of 12 bp: 12 bp × √250.
+    assert k["stressed"]["sigma"] == pytest.approx(0.0012 * math.sqrt(250), rel=0.03)
+    assert k["stressed"]["sigma_source"] == "historical"
+    assert window["start"] in k["stressed"]["sigma_reason"]
+    assert any("CRE53.51" in w for w in body["warnings"])
+
+    # Both figures are there, and the larger is held.
+    s = k["stressed"]
+    assert s["sigma"] > s["current_sigma"] and s["retained_today"] == "stressed"
+    assert s["ead_today_stressed"] == k["ead_today"] > s["ead_today_current"]
+    alone = run(capital={"method": "internal_model"}, historical=historical)
+    assert s["ead_today_current"] == alone["capital"]["ead_today"]
+    assert s["kva_current"]["value"] == alone["adjustments"]["kva"]
+    assert body["adjustments"]["kva"] <= s["kva_stressed"]["value"] + 1e-9
+    assert body["adjustments"]["kva"] < s["kva_current"]["value"]
+    # Off by default, and nothing but the capital moves.
+    assert alone["capital"]["stressed"] is None
+    assert body["adjustments"]["cva"] == alone["adjustments"]["cva"]
+    assert body["exposure"] == alone["exposure"]
+    # The window is a market input of the audit record.
+    names = [n for n, *_ in xva.market_inputs(xva_schemas.XvaResponse(**body))]
+    assert "stressed_volatility:DGS3MO" in names
+
+
+def test_a_history_without_a_stress_period_is_said_not_assumed(monkeypatch):
+    def asked(history):
+        monkeypatch.setattr(db, "fred_series", lambda s, since=None: history[s])
+        return client.post(
+            "/api/xva/netting-set",
+            json={
+                "paths": PATHS,
+                "historical": {"mean_reversion": 0.1, "long_run_rate": 0.03},
+                "capital": {"method": "internal_model", "stressed": {}},
+            },
+        )
+
+    # Spreads that never moved: no window is a period of stress.
+    calm = asked(_stress_history(stressed_spreads=False))
+    assert calm.status_code == 503 and "does not cover a stress period" in calm.text
+    short = asked(_stress_history(years=2))
+    assert short.status_code == 503 and "does not cover 3 years" in short.text
+    unspread = _stress_history()
+    unspread["DBAA"] = unspread["DBAA"].iloc[:100]
+    r = asked(unspread)
+    assert r.status_code == 503 and "credit spread DBAA" in r.text
+
+
+def test_a_stressed_volatility_can_be_entered_and_may_not_bite():
+    low = run(capital={"method": "internal_model", "stressed": {"sigma": 0.004}})
+    s = low["capital"]["stressed"]
+    assert s["retained_today"] == "current" and s["window"] is None
+    assert s["sigma_source"] == "entered" and not any(s["stressed_dates"])
+    assert low["capital"]["ead_today"] == s["ead_today_current"]
+    assert any("does not raise the capital" in w for w in low["warnings"])
+    # Under a CSA both netting sets carry the comparison.
+    margined = run(
+        capital={"method": "internal_model", "stressed": {"sigma": 0.02}}, csa={}
+    )
+    for name in ("capital", "capital_uncollateralised"):
+        assert margined[name]["stressed"]["retained_today"] == "stressed"
+    assert margined["evaluation"] == "cube"
+
+
+def test_the_ead_path_by_path_keeps_today_and_says_what_it_adds_to_the_kva():
+    profile = run(capital={"method": "internal_model"})
+    by_path = run(capital={"method": "internal_model", "future_ead": "path_by_path"})
+    a, b = profile["capital"], by_path["capital"]
+    assert (a["future_ead"], b["future_ead"]) == ("expected_profile", "path_by_path")
+    assert a["kva_dispersion"] is None and b["stressed"] is None
+    assert b["ead_today"] == a["ead_today"]
+    kva = by_path["adjustments"]["kva"]
+    assert b["kva_expected_profile"]["value"] == profile["adjustments"]["kva"]
+    assert b["kva_dispersion"]["value"] == pytest.approx(
+        kva - profile["adjustments"]["kva"]
+    )
+    assert kva < profile["adjustments"]["kva"] < 0
+    assert b["kva_dispersion"]["error"] > 0
+
+
+def test_the_options_of_the_internal_model_are_refused_elsewhere():
+    for options in ({"stressed": {}}, {"future_ead": "path_by_path"}):
+        r = client.post(
+            "/api/xva/netting-set", json={"paths": PATHS, "capital": options}
+        )
+        assert r.status_code == 422 and "internal_model" in r.text
+    assert run()["capital"]["future_ead"] is None
+    r = client.post(
+        "/api/xva/netting-set",
+        json={
+            "paths": PATHS,
+            "portfolio": "fx_forward",
+            "capital": {"method": "internal_model", "stressed": {"sigma": 0.02}},
+        },
+    )
+    assert r.status_code == 422 and "one currency" in r.text
+
+
 def test_the_scripts_of_the_request_are_trades_of_the_netting_set():
     end = (AS_OF.replace(year=AS_OF.year + 3)).isoformat()
     bond = {"script": f"{end}\n    pays 1000000\n", "label": "Zero-coupon bond 3Y"}
@@ -1689,6 +1823,65 @@ def test_two_currencies_refuse_what_the_lot_does_not_cover(store):
     assert r.status_code == 503 and "Euribor" in r.json()["message"]
 
 
+def test_a_jump_at_default_moves_the_cva_and_leaves_the_rest_alone(store):
+    plain = run(portfolio="fx_forward", csa={})
+    body = run(portfolio="fx_forward", csa={}, jump_at_default={"EUR": 0.2})
+    a, before = body["adjustments"], plain["adjustments"]
+    # Who buys euros forward gains when the euro jumps: the collateral called
+    # before the jump covers none of it.
+    assert a["cva"]["value"] < 10.0 * before["cva"]["value"] < 0
+    assert a["cva_independent"] == before["cva"] == before["cva_independent"]
+    for name in ("cva_unilateral", "fca", "fba", "colva", "mva", "kva"):
+        assert a[name] == before[name]
+    assert body["exposure"] == plain["exposure"]
+    # Where the counterparty is alive the euro only drifts.
+    assert a["dva"]["value"] == pytest.approx(before["dva"]["value"], rel=0.1)
+    jump = body["jump_at_default"]
+    assert jump["jumps"] == {"EUR": 0.2} and "EUR gains 20 %" in jump["explanation"]
+    # From the first day; at delivery both exposures are the collateral to return.
+    assert jump["exposure"]["ee"][0] > 20 * body["exposure"]["ee"][0]
+    # Without the agreement the jump costs what it adds to the value.
+    open_set = body["adjustments_uncollateralised"]
+    assert open_set["cva"]["value"] < open_set["cva_independent"]["value"] < 0
+    assert max(jump["exposure_uncollateralised"]["ee"]) > max(
+        body["exposure_uncollateralised"]["ee"]
+    )
+    assert any("jump at the counterparty" in s["title"] for s in body["methodology"])
+    # A devaluation is right-way for the same trade.
+    down = run(portfolio="fx_forward", csa={}, jump_at_default={"EUR": -0.2})
+    assert 0 >= down["adjustments"]["cva"]["value"] > 0.1 * before["cva"]["value"]
+    # Not asked for: nothing about it, and the figures of a jump of zero.
+    assert plain["jump_at_default"] is None
+    assert not any("jump at the" in s["title"] for s in plain["methodology"])
+    zero = run(portfolio="fx_forward", csa={}, jump_at_default={"EUR": 0.0})
+    assert zero["adjustments"] == before and zero["trades"] == plain["trades"]
+
+
+def test_a_jump_at_default_is_refused_where_nothing_can_jump(store):
+    def refused(**body) -> str:
+        r = client.post("/api/xva/netting-set", json={"paths": PATHS, **body})
+        assert r.status_code == 422, r.text
+        return r.json()["message"]
+
+    jump = {"jump_at_default": {"EUR": -0.2}}
+    assert "in dollars alone" in refused(portfolio="single_swap", **jump)
+    assert "one at a time" in refused(
+        portfolio="fx_forward", wrong_way_risk=10.0, **jump
+    )
+    assert "names GBP" in refused(portfolio="fx_forward", jump_at_default={"GBP": -0.2})
+    r = client.post(
+        "/api/xva/netting-set",
+        json={"portfolio": "fx_forward", "jump_at_default": {"EUR": -1.0}},
+    )
+    assert r.status_code == 422
+
+
+def test_a_jump_at_default_is_replayed(store):
+    event = _recorded(store, portfolio="fx_forward", jump_at_default={"EUR": 0.2})
+    assert event["payload"]["request"]["jump_at_default"] == {"EUR": 0.2}
+    assert xva_record.replay(event).differences == []
+
+
 def test_two_currencies_have_their_sensitivities_too():
     body = sensitivities(portfolio="two_currencies", borrowing_spread=0.004)
     adj = body["adjustments"]
@@ -1727,13 +1920,34 @@ def test_two_currencies_have_their_sensitivities_too():
     assert by_label["market volatility of EUR/USD"]["level"] == 0.068
     spot = by_label["EUR/USD spot"]["cva"]
     assert spot["value"] != 0.0 and 0 < spot["error"] < abs(spot["value"])
-    # No capital that would leave the exchange rate out.
-    assert body["sa_cva"] is None and "exchange rate" in body["sa_cva_unavailable"]
-    assert "With a second currency or a share" in [
-        s["title"] for s in body["methodology"]
-    ]
+    # SA-CVA counts the euro: a bucket of rates and one of the FX class.
+    sa = body["sa_cva"]
+    (euro,) = sa["currencies"]
+    level = by_label["EUR/USD spot"]["level"]
+    assert euro["currency"] == "EUR" and sa["equities"] == []
+    assert euro["fx_delta"] == pytest.approx(
+        level * by_label["EUR/USD spot"]["cva_unilateral"]["value"], rel=1e-9
+    )
+    assert euro["fx_vega"] == pytest.approx(
+        0.068 * by_label["market volatility of EUR/USD"]["cva_unilateral"]["value"],
+        rel=1e-9,
+    )
+    assert sum(euro["interest_rate_delta"]) == pytest.approx(
+        sum(q["cva_unilateral"]["value"] for q in body["foreign_swap_rates"]), rel=1e-9
+    )
+    assert sa["capital_fx_delta"] == pytest.approx(0.11 * abs(euro["fx_delta"]))
+    assert sa["capital_fx_vega"] == pytest.approx(abs(euro["fx_vega"]))
+    assert sa["capital"] == pytest.approx(
+        sum(v for k, v in sa.items() if k.startswith("capital_"))
+    )
+    assert any("SA-CVA has no risk factor" in w for w in body["warnings"])
+    assert not any("dividend yield" in w for w in body["warnings"])
+    titles = [s["title"] for s in body["methodology"]]
+    assert "With a second currency or a share" in titles
+    assert "SA-CVA with a second currency or a share" in titles
     one = sensitivities(portfolio="single_swap")
-    assert one["sa_cva"] is not None and one["second_factor"] == []
+    assert one["sa_cva"]["currencies"] == [] == one["second_factor"]
+    assert one["sa_cva"]["capital_fx_delta"] == 0
     assert one["foreign_swap_rates"] == [] and one["foreign_swaption_vols"] == []
 
 

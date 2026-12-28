@@ -704,14 +704,39 @@ def _library_terms(spec: DerivativeSpec, s0: float) -> Optional[Tuple[str, dict,
     return None
 
 
+#: The library options the xVA engine takes, and which of them are calls.
+XVA_OPTIONS = {
+    "european-call": True,
+    "european-put": False,
+    "american-call": True,
+    "american-put": False,
+}
+#: Exercise dates never further apart than this many days are "any day": the
+#: xVA engine then exercises on its own dates (a week and its holidays).
+ANY_DAY = 10
+
+
+def exercise_dates(spec: ScriptSpec, d: date) -> Optional[Tuple[date, ...]]:
+    """The dates after `d` on which a library American can be exercised, when
+    it has few; None for one exercisable on (about) any day. A past date is a
+    right that was not used. (The last gap is not looked at: the library's
+    daily schedule stops some days before the expiry, more of them when the
+    product is stretched to a longer life.)"""
+    left = tuple(
+        e for e in event_dates(spec.script, spec.start) if e > d and e > spec.start
+    )
+    gaps = [(b - a).days for a, b in zip(left[:-2], left[1:-1])]
+    return None if gaps and max(gaps) <= ANY_DAY else left
+
+
 def struck_option(spec: ScriptSpec) -> Optional[DerivativeSpec]:
-    """A library European as the option its first date struck: the strike
-    k of the start's stored close, in money (the xVA engine's equity
-    option). None for another product, or before that close is stored."""
+    """A library European or American as the option its first date struck: the
+    strike k of the start's stored close, in money (the xVA engine's equity
+    option; when it is exercised is the position's: exercise_dates). None for
+    another product, or before that close is stored."""
     from . import fixings
 
-    kind = FIXED_STRIKE.get(spec.product)
-    if kind is None or kind[0] != "vanilla" or not spec.underlying:
+    if spec.product not in XVA_OPTIONS or not spec.underlying:
         return None
     s0 = fixings.close_on(spec.underlying, spec.start)
     if s0 is None:
@@ -720,7 +745,7 @@ def struck_option(spec: ScriptSpec) -> Optional[DerivativeSpec]:
         product="vanilla",
         params={
             "strike": float(spec.terms.get("strike", 1.0)) * s0,
-            "is_call": kind[1],
+            "is_call": XVA_OPTIONS[spec.product],
         },
         underlying=spec.underlying,
         expiry=spec.expiry,
