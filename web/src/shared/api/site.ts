@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { NAV_PAGES } from "../config/pages";
 import { api } from "./client";
 import { ApiError } from "./errors";
 import { queryKeys } from "./queryKeys";
@@ -45,7 +46,8 @@ export function useSetHiddenPages() {
 	return useMutation<AdminSitePages, ApiError, string[]>({
 		mutationFn: async (hidden) => {
 			const { data, error } = await api.PUT("/api/admin/pages", {
-				body: { hidden },
+				// `known`: a page this build does not list is not shown by omission
+				body: { hidden, known: NAV_PAGES.map((p) => p.path) },
 			});
 			if (error !== undefined) throw ApiError.from(error);
 			return data as AdminSitePages;

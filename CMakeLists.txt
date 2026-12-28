@@ -137,14 +137,17 @@ target_sources(quantModeling
         src/engines/xva/hull_white_future_value.cpp
         src/engines/xva/hull_white_bermudan_value.cpp
         src/engines/xva/bermudan_nodes.cpp
+        src/engines/xva/bermudan_sensitivities.cpp
         src/engines/xva/regression_future_value.cpp
         src/engines/xva/pilot_targets.cpp
         src/engines/xva/script_future_value.cpp
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
         src/engines/xva/exercise_dual.cpp
+        src/engines/xva/regression_certificate.cpp
         src/engines/xva/exposure_engine.cpp
         src/engines/xva/netting_set_report.cpp
+        src/engines/xva/cross_currency_basis_swap.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/early_exercise_option.cpp
@@ -152,9 +155,11 @@ target_sources(quantModeling
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
+        src/risk/regulatory/frtb_look_through.cpp
         src/risk/regulatory/frtb_rrao.cpp
         src/risk/regulatory/frtb_sbm.cpp
         src/risk/regulatory/frtb_sbm_rules.cpp
+        src/risk/regulatory/frtb_securitisation.cpp
         src/risk/regulatory/frtb_sensitivities.cpp
         src/risk/trade_risks.cpp
         src/risk/regulatory/sa_ccr.cpp
@@ -191,8 +196,8 @@ target_sources(quantModeling
         src/instruments/rates/zero_coupon_bond.cpp
         src/instruments/rates/fixed_rate_bond.cpp
         src/models/equity/sabr.cpp
-        src/models/equity/sabr_pde.cpp
-        src/models/equity/sabr_pde_2d.cpp
+        src/engines/pde/sabr_pde.cpp
+        src/engines/pde/sabr_pde_2d.cpp
         src/models/equity/heston.cpp
         src/engines/analytic/heston_cos.cpp
         src/engines/analytic/heston_hull_white_h1.cpp
@@ -397,11 +402,18 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # SIMM per path of a Bermudan, to zero and to market rates (#154 S1, S2).
+  add_executable(qm_bermudan_simm_bench benchmarks/bermudan_simm.cpp)
+  target_link_libraries(qm_bermudan_simm_bench PRIVATE quantModeling)
   # X8-A1 of blueprint/wp/23-xva.md §20 (#154): the sensitivities of options
   # valued by regression against exposures that owe nothing to one.
   add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
   target_link_libraries(qm_xva_regression_risks_bench PRIVATE quantModeling)
   target_include_directories(qm_xva_regression_risks_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #947: the bias a regression puts in the CVA of a script on rates.
+  add_executable(qm_script_regression_bias benchmarks/script_regression_bias.cpp)
+  target_link_libraries(qm_script_regression_bias PRIVATE quantModeling)
+  target_include_directories(qm_script_regression_bias PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
@@ -456,9 +468,9 @@ if(QM_BUILD_CLI)
   # Issue #374, the other leads (blueprint/wp/41-beyond-multilevel.md), studies:
   # Richardson weights on the levels; nested multilevel for a CVA; FP32 paths
   # corrected in FP64; interpolants along an exposure profile; Markovian rough
-  # Bergomi; a smoother SLV leverage.
+  # Bergomi; a smoother SLV leverage. #950: the multilevel run's first level.
   foreach(study IN ITEMS ml2r_study nested_mlmc_cva fp32_levels_study chebyshev_exposure_study
-                         markovian_rough_bergomi slv_leverage_smoothness)
+                         markovian_rough_bergomi slv_leverage_smoothness multilevel_first_level)
     add_executable(qm_${study} benchmarks/${study}.cpp)
     target_link_libraries(qm_${study} PRIVATE quantModeling)
     target_compile_options(qm_${study} PRIVATE
@@ -609,6 +621,7 @@ if(QM_BUILD_TESTS)
     tests/testSimModelClone.cpp
     tests/testBarrierMonitoring.cpp
     tests/testLastStep.cpp
+    tests/testLastStepCheck.cpp
     tests/testAndreasenHuge.cpp
     tests/testESSVI.cpp
     tests/testESSVISuperbucket.cpp
@@ -687,12 +700,13 @@ if(QM_BUILD_TESTS)
     tests/testXvaIntegrals.cpp
     tests/testExposureDates.cpp
     tests/testExposureEngine.cpp
+    tests/testCrossCurrencyBasisSwap.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
     tests/testSpotVolatilityTermStructure.cpp
     tests/testCurrencyAndShares.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp
@@ -706,6 +720,7 @@ if(QM_BUILD_TESTS)
     tests/testWrongWayRisk.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
+    tests/testSimmBermudan.cpp
     tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testRegressionXvaRisks.cpp
@@ -716,6 +731,8 @@ if(QM_BUILD_TESTS)
     tests/testHistoricalMeasure.cpp
     tests/testFrtbSbm.cpp
     tests/testFrtbDefaultRisk.cpp
+    tests/testFrtbLookThrough.cpp
+    tests/testFrtbSecuritisation.cpp
     tests/testTradeRisks.cpp
     tests/testSaCcr.cpp
     tests/testRegulatoryCapital.cpp

@@ -26,6 +26,7 @@
 #include "quantModeling/scripting/visitors/domain_processor.hpp"
 #include "quantModeling/scripting/visitors/if_processor.hpp"
 #include "quantModeling/utils/stats.hpp"
+#include "quantModeling/scripting/visitors/last_step_check.hpp"
 #include "quantModeling/scripting/visitors/script_analyzer.hpp"
 #include "quantModeling/scripting/visitors/smoothing_planner.hpp"
 #include "quantModeling/scripting/visitors/var_indexer.hpp"
@@ -255,6 +256,7 @@ namespace quantModeling
             const auto n_historical = static_cast<std::size_t>(
                 std::count_if(events.begin(), events.end(), [&](const scripting::Event &e)
                               { return ctx.t(e.date) <= TIMELINE_EPS; }));
+            scripting::LastStepCheck::check(events, indexer.count(), n_historical);
             analysis_ = scripting::analyze_script(events, n_historical);
             analysis_.knock_outs_on_thresholds = forced_thresholds;
 

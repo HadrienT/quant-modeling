@@ -441,4 +441,27 @@ namespace quantModeling
                          "surface_extrapolated"));
     }
 
+    // Issue #967: what a variable carries was propagated by reading the whole
+    // script again until nothing changed, once per link of a chain written in
+    // reverse order. This script took over a minute.
+    TEST(ScriptAnalysis, AReversedChainIsFollowedInOnePass)
+    {
+        const auto chain = [](const std::string &last, const std::string &payment)
+        {
+            std::string s = "schedule(2024-07-01, 2024-12-01, 1D, NONE, F)\n    zz = 1";
+            for (int i = 0; i < 1'900; ++i)
+                s += "+1";
+            s += "\n2025-06-01\n";
+            for (int i = 0; i < 1'000; ++i)
+                s += "    v" + std::to_string(i) + " = v" + std::to_string(i + 1) + "\n";
+            return s + "    v1000 = " + last + "\n2025-07-01\n    pays " + payment + "\n";
+        };
+        const ScriptAnalysis spot = analyze(chain("spot()", "max(v0, 1)"));
+        EXPECT_TRUE(spot.path_dependent);
+        EXPECT_TRUE(spot.nonlinear_in_spot);
+        const ScriptAnalysis number = analyze(chain("100", "max(v0, 1)"));
+        EXPECT_FALSE(number.path_dependent);
+        EXPECT_FALSE(number.nonlinear_in_spot);
+    }
+
 } // namespace quantModeling

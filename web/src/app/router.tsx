@@ -92,6 +92,19 @@ const creditRoute = createRoute({
 	component: CreditPage,
 });
 
+// ── FRTB ─────────────────────────────────────────────────────────────────
+// Page at /frtb; its API lives under /api/frtb/*.
+const FrtbPage = lazy(() => import("@/features/frtb/FrtbPage"));
+const frtbRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/frtb",
+	validateSearch: z.object({
+		portfolio: z.enum(["desk", "rates", "credit", "equity"]).optional(),
+		rules: z.enum(["BASEL", "EU", "EU_RELIEF", "UK", "US"]).optional(),
+	}).parse,
+	component: FrtbPage,
+});
+
 // ── xVA ──────────────────────────────────────────────────────────────────
 // Page at /xva; its API lives under /api/xva/*, like the credit page's.
 const XvaPage = lazy(() => import("@/features/xva/XvaPage"));
@@ -274,6 +287,7 @@ const routeTree = rootRoute.addChildren([
 	ratesRoute,
 	creditRoute,
 	xvaRoute,
+	frtbRoute,
 	priceRoute,
 	simulationRoute,
 	scriptingRoute,

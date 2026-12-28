@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-27): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site shows version 2.8+2512: the maintainer kept that default on 2026-12-26, section 7 says what a change would move. Lot 2 (the back-test per netting set): protocol approved and frozen, run once on 2026-12-27. What remains (#817): the maintainer's review of the report, quant-research PR 13 |
+| **Status** | *Done* (2026-12-28): lot 1 delivered (six risk classes at version 2.9+2606, parameters per version, comparison with an independent implementation). The site shows version 2.8+2512: the maintainer kept that default on 2026-12-26, section 7 says what a change would move. Lot 2 (the back-test per netting set): protocol approved and frozen, run once on 2026-12-27, report approved by the maintainer on 2026-12-28 (quant-research, `studies/simm-backtest/note.md`). Nothing remains; #817 is closed |
 | **Depends on** | WP 23 (§5.3, §14.10: SIMM of the rates of one currency, on every path; §14.11: the same on the card) |
 | **Unlocks** | an initial margin for netting sets with equity options, FX or two currencies, which the xVA page projects by regression today; the SIMM of a book against its own P&L (lot 2) |
 | **Reference** | ISDA SIMM Methodology, version 2.9+2606 (based on v2.9+2606.4, 07 October 2026), in force since 5 December 2026: <https://www.isda.org/a/ZYxiE/ISDA-SIMM_v2.92606_PUBLIC.pdf>. "§n" in this file is a paragraph of that document, except §1 to §8 of this file, written "section n" |
@@ -253,7 +253,8 @@ Acceptance:
 
 **Lot 2: the back-test per netting set** (second version of the protocol written
 2026-12-22 after a referee's report, frozen by the tag `simm-backtest-protocol-v2`
-and run once on 2026-12-27; report in quant-research PR 13, under review). What Article 14(3)
+and run once on 2026-12-27; report approved on 2026-12-28, quant-research
+`studies/simm-backtest/note.md`). What Article 14(3)
 of Delegated Regulation (EU) 2016/2251 requires and Article 24 of the EBA's final
 draft RTS on the authorisation of initial margin models (EBA/RTS/2026/09, 14
 December 2026) describes. It is a final draft: not yet adopted, planned to apply
@@ -314,7 +315,7 @@ Acceptance of lot 2:
    read twice from the PDF and compared cell by cell. *Done (its `transcription/`).*
 4. The eleven books, both sides, every reading, with the dates of the
    overshootings, and every specification tried in the study's list. *Run 2026-12-27;
-   done when quant-research PR 13 is merged.*
+   merged and approved 2026-12-28.*
 
 ## 7. What moving the default to 2.9+2606 changes on the site
 

@@ -163,6 +163,8 @@ _TOPIC_BY_TYPE = {
     # ledger, a strategy's promotion to quant-trading.
     "backtest.trial": "qm.audit.trial.v1",
     "backtest.promotion": "qm.audit.promotion.v1",
+    # quant-platform#36: the market risk capital of a trial portfolio.
+    "frtb.capital": "qm.audit.frtb.v1",
 }
 _AUTH_TOPIC = "qm.audit.auth.v1"
 
