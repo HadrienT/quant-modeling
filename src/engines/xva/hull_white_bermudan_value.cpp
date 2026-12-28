@@ -1,10 +1,12 @@
 #include "quantModeling/engines/analytic/hull_white_swaption.hpp"
+#include "quantModeling/engines/xva/bermudan_nodes.hpp"
 #include "quantModeling/engines/xva/exercise_dual.hpp"
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace quantModeling
@@ -65,12 +67,17 @@ namespace quantModeling
         class HullWhiteBermudanValue final : public FutureValue, public ExerciseRule
         {
           public:
+            /// `regression`: how the continuation is regressed on a pilot;
+            /// without it, it is tabulated on nodes.
             HullWhiteBermudanValue(const BermudanSwaption &bermudan, const HullWhiteCurveModel &model,
-                                   const AmcSettings &settings)
-                : today_(hull_white_bermudan_swaption(bermudan, model)),
+                                   const std::optional<AmcSettings> &regression)
+                : bermudan_(bermudan),
+                  lattice_(bermudan, model),
+                  today_(lattice_.today()),
                   exercise_times_(bermudan.exercise_times),
-                  settings_(resolved(settings)),
-                  control_(settings.target == RegressionTarget::ControlVariate),
+                  on_nodes_(!regression),
+                  settings_(resolved(regression.value_or(AmcSettings{}))),
+                  control_(settings_.target == RegressionTarget::ControlVariate),
                   // Cash settled, nothing is held after the last exercise date;
                   // the swap's dates stay on the grid all the same, which the
                   // exercise values are bound to.
@@ -117,6 +124,7 @@ namespace quantModeling
 
             void bind(const std::vector<Time> &grid) override
             {
+                grid_ = grid;
                 exercise_index_.clear();
                 for (std::size_t k = 0; k < tails_.size(); ++k)
                 {
@@ -127,9 +135,42 @@ namespace quantModeling
                 fitted_ = false;
             }
 
-            bool needs_pilot() const override { return true; }
+            bool needs_range() const override { return on_nodes_; }
 
-            /// What is held, and one date's sample and regression; with a
+            void tabulate(const StateRange &range) override
+            {
+                if (!on_nodes_ || (fitted_ && range == range_))
+                    return;
+                if (range.from.size() != continuation_.size() || range.to.size() != continuation_.size())
+                    throw InvalidInput("Bermudan future value: the range of states is not on the grid");
+                // The pricing measure's states are on the lattice of today's
+                // price; a wider one holds scenarios that go further.
+                const auto [lo, hi] = lattice_.covered();
+                Real reach = 0.0;
+                bool inside = true;
+                for (std::size_t i = 0; i < exercise_index_.back(); ++i)
+                {
+                    inside = inside && range.from[i] >= lo && range.to[i] <= hi;
+                    reach = std::max({reach, std::abs(range.from[i]), std::abs(range.to[i])});
+                }
+                std::optional<HullWhiteBermudanLattice> wide;
+                if (!inside)
+                    // From the last state asked for, what the pricing measure
+                    // adds until the last right.
+                    wide.emplace(bermudan_, model_,
+                                 HullWhiteLatticeSettings{.cover = reach + 4.0 * std::sqrt(model_.y(exercise_times_.back()))});
+                continuation_ = bermudan_continuation(
+                    wide ? *wide : lattice_, model_, grid_, exercise_index_,
+                    [this](std::size_t k, Real x)
+                    { return right_value(k, x); },
+                    range);
+                range_ = range;
+                fitted_ = true;
+            }
+
+            bool needs_pilot() const override { return !on_nodes_; }
+
+            /// The regression's: what is held, and one date's sample and fit; with a
             /// control variate, what the control is held at, its increments,
             /// and the design kept for its two fits.
             std::size_t fit_memory(std::size_t paths) const override
@@ -141,6 +182,8 @@ namespace quantModeling
 
             void fit(const PilotPaths &pilot) override
             {
+                if (on_nodes_)
+                    throw InvalidInput("Bermudan future value: on nodes, there is no regression to fit");
                 const std::size_t n = pilot.dates();
                 const std::size_t N = pilot.paths;
                 if (n != continuation_.size())
@@ -492,7 +535,7 @@ namespace quantModeling
             std::size_t exercised_by(std::size_t i, const Real *state) const
             {
                 if (!fitted_)
-                    throw InvalidInput("Bermudan future value: fit() must run before the simulation");
+                    throw InvalidInput("Bermudan future value: tabulate() or fit() must run before the simulation");
                 for (std::size_t k = 0; k < tails_.size() && exercise_index_[k] <= i; ++k)
                 {
                     const std::size_t e = exercise_index_[k];
@@ -502,8 +545,11 @@ namespace quantModeling
                 return kNever;
             }
 
+            BermudanSwaption bermudan_;
+            HullWhiteBermudanLattice lattice_;
             Real today_;
             std::vector<Time> exercise_times_;
+            bool on_nodes_;
             AmcSettings settings_;
             bool control_;
             Time maturity_;
@@ -517,7 +563,10 @@ namespace quantModeling
             /// and which one controls the dates before each right.
             std::vector<HullWhiteExerciseRegion> europeans_;
             std::vector<std::size_t> controls_;
+            std::vector<Time> grid_;
             std::vector<std::size_t> exercise_index_;
+            /// What the nodes cover.
+            StateRange range_;
             /// Per grid date: the value of the option not yet exercised, as
             /// a function of the state (empty after the last exercise date).
             std::vector<BucketedRegression> continuation_;
@@ -530,6 +579,12 @@ namespace quantModeling
                                                    const AmcSettings &settings)
     {
         return std::make_unique<HullWhiteBermudanValue>(bermudan, model, settings);
+    }
+
+    std::unique_ptr<FutureValue> make_future_value(const BermudanSwaption &bermudan,
+                                                   const HullWhiteCurveModel &model)
+    {
+        return std::make_unique<HullWhiteBermudanValue>(bermudan, model, std::nullopt);
     }
 
 } // namespace quantModeling

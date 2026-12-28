@@ -727,25 +727,24 @@ def test_the_admin_endpoint_replays_an_xva(store, monkeypatch, tmp_path):
         set_store_for_testing(None)
 
 
-# ── Lot X4: a Bermudan, valued by regression ─────────────────────────────────
+# ── Lots X4 and A10: a Bermudan, on the lattice's values ─────────────────────
 
 
-def test_a_bermudan_is_valued_by_regression_and_is_an_asset_until_exercised():
+def test_a_bermudan_is_an_asset_until_exercised():
     body = run(portfolio="bermudan")
     (trade,) = body["trades"]
     assert trade["kind"] == "bermudan" and trade["start"] == 1.0
     assert trade["value_today"] > 0  # the lattice price
-    # Fitted on independent pilot paths; a swap needs none.
-    assert body["pilot_paths"] >= 20_000
-    assert run(portfolio="single_swap")["pilot_paths"] == 0
+    # Read off the lattice: no pilot, which a script needs.
+    assert body["pilot_paths"] == 0
+    assert run(portfolio="scripted_swap")["pilot_paths"] >= 20_000
 
     e = body["exposure"]
     before = [i for i, t in enumerate(e["times"]) if t < 1.0 - 1e-9]
     assert before
     for i in before:
         # A bought option: nothing is owed, and its discounted expected
-        # exposure is its price — here the price under the fitted rule, a few
-        # percent at most under the lattice's.
+        # exposure is its price, up to the noise of the paths.
         assert e["discounted_ene"][i] == 0.0
         assert e["discounted_ee"][i] == pytest.approx(trade["value_today"], rel=0.06)
     # Once exercised it is a swap, which can turn against the bank.
@@ -754,7 +753,7 @@ def test_a_bermudan_is_valued_by_regression_and_is_an_asset_until_exercised():
     assert adj["cva"]["value"] < 0 < adj["dva"]["value"]
     # The risk measures run under the historical measure, regression included.
     assert max(body["risk"]["pfe"]) > 0
-    assert "Bermudans: value by regression" in [s["title"] for s in body["methodology"]]
+    assert "Bermudans: value and exercise" in [s["title"] for s in body["methodology"]]
 
 
 def test_the_right_to_cancel_a_swap_removes_what_the_bank_would_owe():
@@ -1155,7 +1154,7 @@ def test_a_sold_swaption_posts_what_the_bought_one_receives():
     assert sold["adjustments"]["mva"] < 1.04 * bought["adjustments"]["mva"] < 0
 
 
-def test_a_trade_valued_by_regression_takes_the_regression_model_and_says_why():
+def test_a_trade_without_a_formula_takes_the_regression_model_and_says_why():
     csa = {"cashflows": "withheld", "initial_margin": True}
     body = run(portfolio="bermudan", csa=csa)
     margin = body["initial_margin"]
@@ -1171,7 +1170,7 @@ def test_a_trade_valued_by_regression_takes_the_regression_model_and_says_why():
             "csa": {**csa, "initial_margin_model": "simm"},
         },
     )
-    assert r.status_code == 422 and "valued by regression" in r.text
+    assert r.status_code == 422 and "has no formula" in r.text
     # A margin given for today scales the regression; SIMM computes its own.
     r = client.post(
         "/api/xva/netting-set",
@@ -1215,12 +1214,12 @@ def test_the_response_says_where_the_paths_ran_and_why(store):
         assert auto["adjustments"] == cpu["adjustments"]
     assert store["events"][-1][1].engine.device == auto["device"]
 
-    # A Bermudan's regression is fitted on the CPU and evaluated on the card.
+    # A Bermudan's value is tabulated on the CPU and evaluated on the card.
     bermudan = run(portfolio="bermudan")
     assert bermudan["device"] == auto["device"]
-    assert bermudan["pilot_paths"] >= 20_000
+    assert bermudan["pilot_paths"] == 0
     if cards:
-        assert "fitted" in bermudan["device_reason"]
+        assert "tabulated" in bermudan["device_reason"]
 
     # A script is replayed: on the CPU, whatever the server.
     scripted = run(portfolio="scripted_swap")
@@ -1704,7 +1703,7 @@ def test_sensitivities_under_a_csa_and_what_is_not_differentiated():
         assert r.status_code == 422, r.text
         return r.text
 
-    assert "valued by regression" in refused(portfolio="bermudan")
+    assert "bermudan, valued on a lattice" in refused(portfolio="bermudan")
     assert "valued by regression" in refused(portfolio="scripted_swap")
     assert "scripts" in refused(portfolio="custom")
     assert "initial margin" in refused(csa={"initial_margin": True})

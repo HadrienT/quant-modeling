@@ -89,6 +89,10 @@ namespace quantModeling
                                         const std::vector<Real> &targets,
                                         const std::vector<Real> &derivatives, int degree, Real lambda);
 
+        /// The polynomial Σ_k beta_k ((x - centre) / scale)^k of one regressor,
+        /// known rather than fitted.
+        static PolynomialRegression of_one_regressor(Real centre, Real scale, std::vector<Real> beta);
+
         Real operator()(const Real *regressors) const;
         bool empty() const { return fit_.beta.empty(); }
         int degree() const { return fit_.degree; }
@@ -126,6 +130,11 @@ namespace quantModeling
         static BucketedRegression fit(const std::vector<Real> &rows, std::size_t n,
                                       const std::vector<Real> &targets, const std::vector<Real> &derivatives,
                                       const RegressionSettings &settings);
+
+        /// A function already known piece by piece (a Bermudan's continuation,
+        /// engines/xva/bermudan_nodes.hpp), in the form a fit takes. `edges`:
+        /// as edges(), one fewer than the pieces.
+        static BucketedRegression of_pieces(std::vector<Real> edges, std::vector<PolynomialRegression> pieces);
 
         Real operator()(const Real *regressors) const;
         bool empty() const { return buckets_.empty(); }

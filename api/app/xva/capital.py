@@ -27,9 +27,9 @@ from .trades import _has_asset, _two_currencies
 def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
     """The model of the initial margin, and why. SIMM needs the sensitivities
     of every trade in every scenario, which the closed forms give for swaps
-    and European swaptions; a Bermudan is valued by regression and has none."""
+    and European swaptions; a Bermudan's lattice gives none."""
     asked = req.csa.initial_margin_model
-    by_regression = sorted({s.kind for s in specs} - {"swap", "swaption", "cashflow"})
+    no_formula = sorted({s.kind for s in specs} - {"swap", "swaption", "cashflow"})
     if req.csa.initial_margin_today is not None:
         if asked == "simm":
             raise XvaInputError(
@@ -67,16 +67,16 @@ def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
             "curve, so the margin is modelled instead: the 99 % quantile of the move "
             "of the value over ten days, fitted on the simulated paths."
         )
-    if by_regression:
+    if no_formula:
         if asked == "simm":
             raise XvaInputError(
                 "SIMM on every path needs the sensitivities of each trade in each "
-                f"scenario; a {by_regression[0]} is valued by regression and has none. "
+                f"scenario; a {no_formula[0]} has no formula that gives them. "
                 "Use the regression model for this portfolio."
             )
         return "regression", (
-            f"This portfolio holds a {by_regression[0]}, valued by regression: it has "
-            "no sensitivity to each point of the curve in each scenario, which SIMM "
+            f"This portfolio holds a {no_formula[0]}, which has no formula for "
+            "its sensitivity to each point of the curve in each scenario, which SIMM "
             "needs. The margin is modelled instead: the 99 % quantile of the move of "
             "the value over ten days, fitted on the simulated paths."
         )

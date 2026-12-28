@@ -9504,7 +9504,7 @@ export interface components {
             paths: number;
             /**
              * Pilot Paths
-             * @description Independent paths the regressions (of a Bermudan, a script, an American option) were fitted on; 0 when every trade has a closed form
+             * @description Independent paths the regressions (of a script, an American option) were fitted on; 0 when no trade needs one
              */
             pilot_paths: number;
             /**

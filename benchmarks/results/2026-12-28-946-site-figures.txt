@@ -1,0 +1,75 @@
+Synthetic market of api/tests/test_xva.py, 10 000 paths. before: the regression on a
+pilot (865804b); after: the nodes (#946). benchmarks/xva_bermudan_figures.py
+
+bermudan, seed 42
+  value today         523013.36   before        523013.36     +0.00 %
+  CVA                 -32282.11   before        -32272.44     +0.03 %
+  DVA                    958.92   before           943.61     +1.62 %
+  KVA                -111948.86   before       -111937.90     +0.01 %
+  EPE                 136687.36   before        135304.92     +1.02 %
+  EEPE                520477.72   before        524386.18     -0.75 %
+  peak PFE            571260.40   before        590617.51     -3.28 %
+bermudan, seed 7
+  value today         523013.36   before        523013.36     +0.00 %
+  CVA                 -32540.16   before        -32621.85     -0.25 %
+  DVA                    984.93   before           943.39     +4.40 %
+  KVA                -112430.16   before       -112687.95     -0.23 %
+  EPE                 136958.08   before        137595.88     -0.46 %
+  EEPE                520222.86   before        519541.68     +0.13 %
+  peak PFE            571772.18   before        579812.42     -1.39 %
+bermudan, seed 2026
+  value today         523013.36   before        523013.36     +0.00 %
+  CVA                 -33111.23   before        -33145.51     -0.10 %
+  DVA                    867.93   before           853.50     +1.69 %
+  KVA                -113830.14   before       -113933.82     -0.09 %
+  EPE                 137298.93   before        136888.03     +0.30 %
+  EEPE                520263.11   before        522412.31     -0.41 %
+  peak PFE            569832.89   before        573989.07     -0.72 %
+cancellable, seed 42
+  value today         484422.61   before        484422.61     +0.00 %
+  CVA                 -29887.41   before        -29965.22     -0.26 %
+  DVA                     69.17   before            70.77     -2.26 %
+  KVA                -108164.70   before       -108337.02     -0.16 %
+  EPE                  64040.52   before         64294.74     -0.40 %
+  EEPE                481076.65   before        479416.96     +0.35 %
+  peak PFE            562926.44   before        563169.25     -0.04 %
+cancellable, seed 7
+  value today         484422.61   before        484422.61     +0.00 %
+  CVA                 -30105.94   before        -29967.96     +0.46 %
+  DVA                     68.32   before            66.23     +3.15 %
+  KVA                -108580.53   before       -108264.02     +0.29 %
+  EPE                  64310.20   before         63936.58     +0.58 %
+  EEPE                480708.63   before        482201.25     -0.31 %
+  peak PFE            563233.80   before        560427.54     +0.50 %
+cancellable, seed 2026
+  value today         484422.61   before        484422.61     +0.00 %
+  CVA                 -30770.05   before        -30652.47     +0.38 %
+  DVA                     67.73   before            64.84     +4.46 %
+  KVA                -110179.43   before       -109891.16     +0.26 %
+  EPE                  64892.80   before         64066.64     +1.29 %
+  EEPE                480768.17   before        478116.05     +0.55 %
+  peak PFE            564806.36   before        575052.15     -1.78 %
+bermudan, CSA, seed 42
+  value today         523013.36   before        523013.36     +0.00 %
+  CVA                  -1299.96   before         -1309.14     -0.70 %
+  DVA                    854.18   before           861.14     -0.81 %
+  KVA                 -11830.72   before        -11847.96     -0.15 %
+  EPE                   1915.78   before          2096.50     -8.62 %
+  EEPE                  5676.51   before          9728.54    -41.65 %
+  peak PFE             29100.42   before         40058.49    -27.36 %
+bermudan, CSA, seed 7
+  value today         523013.36   before        523013.36     +0.00 %
+  CVA                  -1312.26   before         -1318.28     -0.46 %
+  DVA                    856.13   before           859.66     -0.41 %
+  KVA                 -11868.46   before        -11883.53     -0.13 %
+  EPE                   1926.10   before          2260.00    -14.77 %
+  EEPE                  5670.49   before          9602.66    -40.95 %
+  peak PFE             28478.45   before         39610.30    -28.10 %
+bermudan, CSA, seed 2026
+  value today         523013.36   before        523013.36     +0.00 %
+  CVA                  -1324.41   before         -1328.86     -0.33 %
+  DVA                    861.17   before           864.46     -0.38 %
+  KVA                 -11899.97   before        -11908.45     -0.07 %
+  EPE                   1932.04   before          2248.85    -14.09 %
+  EEPE                  5671.47   before          8993.20    -36.94 %
+  peak PFE             28613.09   before         45734.36    -37.44 %

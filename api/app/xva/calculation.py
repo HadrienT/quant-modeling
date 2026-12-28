@@ -596,20 +596,13 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
     )
 
 
-#: What lets a card value the trades, without and with one fitted on a pilot.
-_VALUED_BY_CARD = {
-    False: "Every trade has a closed form",
-    True: "Every trade has a closed form or a regression fitted beforehand",
-}
-
-
 def _device_reason(requested: str, result: dict) -> str:
     """Why the paths ran where they did, for the reader of the response."""
     if result["device"] == "gpu":
         cards = result["gpus"]
         return (
-            f"{_VALUED_BY_CARD[result['pilot_paths'] > 0]}: the paths were valued on "
-            f"{cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
+            "Every trade has a closed form or a value tabulated beforehand: the "
+            f"paths were valued on {cards} GPU{'s' if cards > 1 else ''}, with the scenarios the CPU "
             "would have drawn."
         )
     if requested == "cpu":
@@ -695,16 +688,16 @@ def compute_sensitivities(
                     "and of the SA-CVA, though it is in the valuation."
                 )
         specs = [s for s in specs if s.kind != "american_option"]
-    by_regression = sorted({s.kind for s in specs} - closed)
-    if not specs or by_regression:
+    no_formula = sorted({s.kind for s in specs} - closed)
+    if not specs or no_formula:
         raise XvaInputError(
             "The sensitivities are computed for trades whose value on a path is a "
             "formula that can be differentiated: swaps, European swaptions, FX "
             "forwards, cross-currency swaps and European equity options. "
             + (
-                f"This portfolio holds {_with_article(by_regression[0])}, valued by "
-                "regression."
-                if by_regression
+                f"This portfolio holds {_with_article(no_formula[0])}, valued "
+                + ("on a lattice." if no_formula[0] == "bermudan" else "by regression.")
+                if no_formula
                 else (
                     "This netting set holds no such trade."
                     if book is not None

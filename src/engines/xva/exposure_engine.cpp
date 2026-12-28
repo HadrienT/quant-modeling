@@ -758,10 +758,39 @@ namespace quantModeling
         return draw_pilot(settings, dynamics, out.times, pilot_paths(settings));
     }
 
+    void HullWhiteExposureEngine::tabulate(const Dynamics &dynamics)
+    {
+        if (std::none_of(trades_.begin(), trades_.end(), [](const Trade &trade)
+                         { return trade.value->needs_range(); }))
+            return;
+        // Six standard deviations around the mean of the scenarios, and of
+        // the pricing measure's paths, which the bounds of an exercise rule
+        // are drawn from whatever the scenarios (exercise_bounds).
+        constexpr Real kReach = 6.0;
+        const std::size_t n = dynamics.main.decay.size();
+        StateRange range{std::vector<Real>(n, std::numeric_limits<Real>::infinity()),
+                         std::vector<Real>(n, -std::numeric_limits<Real>::infinity())};
+        for (const xva::StateDynamics *law : {&dynamics.main, &dynamics.pricing})
+        {
+            Real mean = 0.0, variance = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                mean = law->decay[i] * mean + law->drift[i];
+                variance = law->decay[i] * law->decay[i] * variance + law->sd[i] * law->sd[i];
+                range.from[i] = std::min(range.from[i], mean - kReach * std::sqrt(variance));
+                range.to[i] = std::max(range.to[i], mean + kReach * std::sqrt(variance));
+            }
+        }
+        for (Trade &trade : trades_)
+            if (trade.value->needs_range())
+                trade.value->tabulate(range);
+    }
+
     std::size_t HullWhiteExposureEngine::fit_regressions(const ExposureSimulationSettings &settings,
                                                          const Dynamics &dynamics, const std::vector<Time> &times,
                                                          std::size_t matrices)
     {
+        tabulate(dynamics);
         const bool regression = std::any_of(trades_.begin(), trades_.end(), [](const Trade &trade)
                                             { return trade.value->needs_pilot(); });
         if (!regression)
@@ -827,7 +856,7 @@ namespace quantModeling
             if (!trades_[k].value->sensitivities_today(bonds, vols))
                 throw InvalidInput(
                     "exposure engine: trade " + std::to_string(k) +
-                    " is valued by regression and cannot give the sensitivities SIMM needs; "
+                    " has no closed formula to give the sensitivities SIMM needs; "
                     "SIMM per path covers swaps and European swaptions");
             scale(bonds, vols, nb, nv, trades_[k].quantity);
         }

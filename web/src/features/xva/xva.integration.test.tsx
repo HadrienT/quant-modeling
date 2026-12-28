@@ -427,7 +427,7 @@ describe("sensitivities", () => {
 				HttpResponse.json(
 					{
 						code: "unprocessable",
-						message: "This portfolio holds a bermudan, valued by regression.",
+						message: "This portfolio holds a bermudan, valued on a lattice.",
 						detail: null,
 					},
 					{ status: 422 },
@@ -440,7 +440,7 @@ describe("sensitivities", () => {
 		);
 		// The message, and again in the technical detail under it.
 		expect(
-			(await screen.findAllByText(/holds a bermudan, valued by regression/))
+			(await screen.findAllByText(/holds a bermudan, valued on a lattice/))
 				.length,
 		).toBeGreaterThan(0);
 		expect(screen.queryByText("Par swap rates")).not.toBeInTheDocument();

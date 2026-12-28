@@ -78,25 +78,23 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
         ],
     ),
     (
-        "Bermudans: value by regression",
+        "Bermudans: value and exercise",
         [
             "A swap and a European swaption have an exact value on every path at "
             "every date under the model. A Bermudan does not: what it is worth "
-            "depends on when it will be exercised. Its value is estimated by "
-            "American Monte-Carlo (Longstaff & Schwartz, 2001): on a separate, "
-            "independent set of pilot paths, the cash flows it goes on to pay are "
-            "regressed on the level of rates at each date, which gives its value "
-            "as a function of rates. The number of pilot paths is shown with the "
-            "result.",
+            "depends on when it will be exercised. Its value today comes from a "
+            "lattice, which goes backward from the last exercise date and keeps, on "
+            "each one, the better of exercising and holding on. The same lattice "
+            "gives its value at every date of the simulation, for a few levels of "
+            "rates over the range the scenarios reach; polynomials join them, and "
+            "each path reads its value there.",
             "Each path carries an exercise state. On an exercise date the holder "
             "enters the swap when it is worth more than keeping the option; from "
-            "then on the trade is that swap, valued exactly. The rule is an "
-            "estimate of the best one, so the simulated holder is slightly "
-            "sub-optimal: the value shown for today is the lattice price, and the "
-            "simulated exposure starts just below it. On swaps and European "
-            "swaptions, where the exact value is known, the same regression "
-            "reproduces the expected exposure within 1 to 2 % of its peak and the "
-            "99 % quantile within 2 to 4 %, the more pilot paths the closer.",
+            "then on the trade is that swap, valued exactly. On the "
+            "contracts tested (up to 30 years, 200 basis points in or out of the "
+            "money), the value read this way is on every path within 0.001 % of the "
+            "option's price today of what the lattice itself gives there, and the "
+            "holder exercises on the same dates.",
         ],
     ),
     (
@@ -107,11 +105,15 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "of their date with df(DATE), keep what they need in variables and "
             "pay with `pays`. The engine does not know what the trade is. It "
             "replays the script on every scenario, which gives its cash flows, "
-            "and estimates its value at each date by regressing the cash flows "
-            "still to come on the level of rates and on the script's own "
-            "variables, as for a Bermudan. A swap written this way has the "
-            "exposure and the CVA of the native swap, within the accuracy of the "
-            "regression.",
+            "and estimates its value at each date by American Monte-Carlo "
+            "(Longstaff & Schwartz, 2001): on a separate, independent set of pilot "
+            "paths, the cash flows still to come are regressed on the level of "
+            "rates and on the script's own variables. The number of pilot paths is "
+            "shown with the result. A swap written this way has the exposure and "
+            "the CVA of the native swap, within the accuracy of the regression: on "
+            "swaps and European swaptions, where the exact value is known, 1 to 2 % "
+            "of the peak of the expected exposure and 2 to 4 % of the 99 % "
+            "quantile, the more pilot paths the closer.",
             "This is the idea of Andreasen and Savine: the cash flows are the one "
             "description of a trade, and every calculation — value, exposure, "
             "capital — is run on them. So the capital of a scripted trade is the "
@@ -349,9 +351,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "Otherwise the value of every trade on every path is read on the CPU. "
             "Both routes give the same figures on the same paths, to a billionth of "
             "their value; the response says which one was taken.",
-            "A Bermudan is valued there too: the regressions of its value and its "
-            "exercise rule are fitted on the CPU, on paths of their own, and the card "
-            "evaluates them. So does SIMM on every path, from the sensitivities of "
+            "A Bermudan is valued there too: its value as a function of rates, and "
+            "the exercise rule with it, is computed on the CPU, and the card "
+            "evaluates it. So does SIMM on every path, from the sensitivities of "
             "each scenario. A scripted trade, whose cash flows the script replays, "
             "stays on the CPU. The response says where the paths ran and why.",
         ],
@@ -463,7 +465,7 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
         "Not covered",
         [
-            "Trades valued by regression (Bermudans, scripts), initial margin, "
+            "Trades without a closed form (Bermudans, scripts), initial margin, "
             "wrong-way risk and the capital adjustments are not differentiated.",
         ],
     ),

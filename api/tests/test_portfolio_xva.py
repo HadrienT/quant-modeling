@@ -266,7 +266,7 @@ def test_a_cross_currency_swap_already_running_stays_in_the_netting_set():
     assert body["adjustments"]["cva"]["value"] < 0
 
 
-def test_a_bermudan_of_the_ledger_is_valued_by_regression():
+def test_a_bermudan_of_the_ledger_is_valued_without_a_pilot():
     bermudan = RateFxSpec(
         product="bermudan",
         currency="USD",
@@ -281,11 +281,11 @@ def test_a_bermudan_of_the_ledger_is_valued_by_regression():
     assert trade["kind"] == "bermudan" and trade["fixed_rate"] == 0.048
     assert 0.99 < trade["start"] < 1.01 and trade["tenor"] == 9
     # Bought: an asset until it is exercised.
-    assert trade["value_today"] > 0 and body["pilot_paths"] > 0
+    assert trade["value_today"] > 0 and body["pilot_paths"] == 0
     assert body["adjustments"]["cva"]["value"] < 0
     # No formula on a path: no sensitivities, and it says why.
     r = risks(_pf(bermudan))
-    assert r.status_code == 422 and "valued by regression" in r.text
+    assert r.status_code == 422 and "valued on a lattice" in r.text
 
 
 def test_what_the_engine_cannot_hold_is_left_out_and_said():

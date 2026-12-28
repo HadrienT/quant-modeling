@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, and the dual bound of the Bermudans' rule (§14.16–§14.17, §14.19–§14.24). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, and their continuation on nodes instead of a regression (#946) (§14.16–§14.17, §14.19–§14.25). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -3404,6 +3404,79 @@ particulièrement bien ici :
 | SA-CCR : exemples du BCBS 279 reproduits | texte officiel |
 | convergence : erreur MC du CVA en $1/\sqrt N$, pente mesurée en log-log | règle du dépôt |
 
+### 14.25 A Bermudan's continuation on nodes instead of a regression (#946, 2026-12-28)
+
+The state's transition is an exact Gaussian, so the continuation of a Hull-White
+Bermudan needs no simulation. `make_future_value(bermudan, model)`, what the engine
+and the site use, now tabulates it (`engines/xva/bermudan_nodes.hpp`); the
+regression stays behind `make_future_value(bermudan, model, settings)`, for the
+studies of §14.24 and as the tests' second opinion.
+
+**What is computed.** At each date of the grid, the value the kept lattice of
+§14.24 gives at a few states, in closed form (a piecewise cubic against a Gaussian,
+from the next exercise date alone), and polynomials of degree 6 between them. The
+study (WP 41 §5, PR 951) proposed a recursion from one grid date to the next, by
+Gauss-Legendre integrals, on a cubic spline. Two departures:
+
+- from the next *exercise* date, not the next grid date: no error is handed down,
+  and no integral has to be cut at the boundary, which is the trap the study fell
+  in on the day before an exercise;
+- pieces of degree 6 at Chebyshev-Lobatto points rather than a cubic spline: the
+  form the regression already had (`BucketedRegression`), so the exercise rule, the
+  compiled program and the card's kernel read it unchanged.
+
+The cells grow with the distance to the exercise boundary carried back to the date,
+and are halved while the last coefficients are above 2e-7 of the date's largest
+value: 16 to 21 a date on average, some 35 at most. Beyond the range, the tangent.
+
+**The range** is the engine's to say (`FutureValue::tabulate`): six standard
+deviations around the scenarios' mean, and around the pricing measure's. Under the
+historical measure a wider lattice is built when the scenarios leave today's, at the same spacing up
+to 8001 points; past that the spacing opens (4e-5 to 1.4e-3 of today's value at a
+hundred to 250 times the model's volatility) rather than the trade being refused.
+
+**Error** at the simulated states against the lattice asked there, exercise dates
+included, over payers and receivers, ± 200 bp, volatilities of 0.2 % to 3 %, $a$
+from −2 % to 20 %, 30 years, quarterly rights and a far historical measure: at most
+7e-4 % of the value today, no path exercised on another date (criterion:
+1e-3 %). `build/qm_bermudan_regression_bench nodes`, 20 000 paths, in % of the peak
+(`benchmarks/results/2026-12-28-946-bermudan-nodes.txt`):
+
+| | Regression: EE, PFE 97.5 % | CPU s | Nodes: EE, PFE | CPU s |
+|---|---|---|---|---|
+| payer, 10 years | 0.17, 0.23 | 2.06 | 1e-8, 2e-8 | 0.25 |
+| payer, 20 years | 0.16, 0.17 | 4.30 | 3e-8, 5e-8 | 0.66 |
+| payer, 10 years, historical volatility × 2 | 0.68, 0.34 | 2.08 | 7e-8, 1e-7 | 0.33 |
+
+The tolerance is relative to the largest value over the range: far out of the money
+(+400 bp at 30 bp of volatility), where the option is worth 1e-8, it is no longer
+small against today's value, but it is against the notional. The nodes' error is
+against the lattice, not against the truth: the lattice's own
+error is that of today's price.
+
+**The figures of the site move**, and not always within their noise. On the test
+market of `api/tests/test_xva.py`, 10 000 paths, three seeds, before → after (`benchmarks/xva_bermudan_figures.py` at
+the two commits, `benchmarks/results/2026-12-28-946-site-figures.txt`):
+
+| | CVA | DVA | KVA | PFE (peak) | EEPE |
+|---|---|---|---|---|---|
+| Bermudan | −0.3 to 0.0 % | +1.6 to +4.4 % | −0.2 to 0.0 % | −3.3 to −0.7 % | −0.8 to +0.1 % |
+| Cancellable swap | −0.3 to +0.5 % | −2.3 to +4.5 % | −0.2 to +0.3 % | −1.8 to +0.5 % | −0.3 to +0.6 % |
+| Bermudan under a CSA | −0.7 to −0.3 % | −0.8 to −0.4 % | −0.2 to −0.1 % | **−37 to −27 %** | **−42 to −37 %** |
+
+Under a CSA the exposure is the difference of two values ten days apart: a
+continuation estimated date by date puts its own error in both, and the pilot
+dispersed for the historical measure makes that error large. Against the lattice on
+the same paths (`qm_bermudan_regression_bench margined`, other dynamics, 8 seeds) the
+regression's EEPE is 4 % to 39 % too high, the nodes' within 1e-6 %: the old figures
+were the wrong ones (`BermudanNodes.UnderACsaTheMoveOverTheMarginPeriodIsTheLattices`).
+**Scripts and American options keep a regression, hence that defect**; it is not the
+bias of the CVA that #947 is about, and no issue holds it yet.
+
+**Not covered.** The two-currency engine and the pathwise risks refuse a Bermudan as
+before (`FutureValue::closed_form()`), now for want of a formula to differentiate and
+no longer for a pilot; both are open.
+
 ---
 
 ## 16. Données et limites assumées
@@ -3568,6 +3641,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A7 | Scripts : mémoire de la passe pilote (chemins × événements × variables) hors de la limite du moteur | un script long à sept variables et 200 000 chemins pilotes prend plusieurs centaines de Mo que le moteur ne compte pas. **Done (2026-12-19)**: `FutureValue::fit_memory(paths)` says what a trade's fit works in (a script's flows by date and variables by event, one date's sample and regression; `regression_memory()`), and `HullWhiteExposureEngine::simulate` holds the pilot's two matrices plus the largest fit to `memory_limit_bytes` before it draws the pilot (the trades are fitted one after the other, and the cube is allocated once the pilot is gone). Peak resident memory of five scripts at 20 000 pilot paths, counted / measured: 65 / 64, 67 / 68, 142 / 141, 111 / 116, 147 / 147 MiB; the pilot's matrices alone, the old count, 30 to 79 MiB. `ExposureScript.TheFitsMemoryCountsAgainstTheEnginesLimit` |
 | A8 | Pilote sous la mesure historique : la règle de couverture (3 σ du pilote pour 4 σ des scénarios) est une heuristique | à valider sur des dynamiques extrêmes. **Measured (2026-12-27): the rule fails** when the model's mean reversion times the horizon is large (a = 15 %, 20 years), even under ordinary historical dynamics (EE off by 5 % to 13 % of its peak). `PilotCoverage::PerDate` holds 0.8 % on the 72 cases; opt-in, since it moves the PFE and EEPE of the netting sets concerned (§14.24). Open: the default |
 | A9 | Courbe de forwards en dents de scie sur les données DTCC (lissage, ou ajustement de la courbe aux transactions) | visible dans Market et dans tout profil d'exposition |
+| A10 | The Bermudan's continuation on nodes of the state instead of a regression on a pilot (#946) | no pilot, no noise. **Done (2026-12-28, §14.25)**: at most 7e-4 % of the value off the lattice, six to eight times less CPU; under a CSA the regression overstated the EEPE by 4 % to 39 % against the lattice. Open: two currencies, the pathwise risks |
 
 ### Marge, financement et capital (X5)
 

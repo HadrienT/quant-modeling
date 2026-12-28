@@ -141,7 +141,7 @@ def _rate_fx_trade(
         dates = portfolio_rates.bermudan_exercises(spec, d)
         if not dates:
             return None, f"{name}: its last exercise date has passed."
-        # Valued by regression, on the exercise dates that are left.
+        # Valued on the exercise dates that are left.
         return (
             xva._Spec(
                 name,
@@ -393,7 +393,7 @@ def trades(
         if note:
             said.append(note)
     if not options:
-        return _without_regression(specs, said), said, []
+        return _without_one_factor(specs, said), said, []
     # Beside the dollar rate the engine has a second currency with its
     # exchange rate, or shares: not both.
     if xva._two_currencies(specs):
@@ -401,7 +401,7 @@ def trades(
             "This netting set holds trades in euros or on the exchange rate, which "
             "take the engine's second factor: its equity options are left out."
         )
-        return _without_regression(specs, said), said, []
+        return _without_one_factor(specs, said), said, []
     # In the order the shares are first met in the portfolio.
     calibration: Dict[str, DerivativeSpec] = {}
     for _, option in options:
@@ -409,16 +409,17 @@ def trades(
         if longest is None or option.expiry > longest.expiry:
             calibration[option.underlying] = option
     specs = specs + [s for s, _ in options]
-    return _without_regression(specs, said), said, list(calibration.values())
+    return _without_one_factor(specs, said), said, list(calibration.values())
 
 
-#: The trades the engine values by regression (lot X4): on the dollar rate
-#: alone, the two-factor simulations (lots X10, X14) do not regress.
-_REGRESSION = ("bermudan", "script")
+#: The trades with a right the engine values along the paths (on nodes of the
+#: state for a Bermudan, by regression for a script): on the dollar rate alone,
+#: the two-factor simulations (lots X10, X14) do not value them.
+_ONE_FACTOR = ("bermudan", "script")
 
 
-def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
-    """The netting set without its trades valued by regression when it has a
+def _without_one_factor(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
+    """The netting set without its Bermudans and scripts when it has a
     second factor (a second currency or a share), each left out and said: the
     rest of the netting set is still valued, as the equity options next to a
     second currency are left out rather than the whole netting set refused
@@ -430,12 +431,12 @@ def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Sp
         return specs
     factor = "a second currency" if xva._two_currencies(specs) else "a share"
     for s in specs:
-        if s.kind in _REGRESSION:
+        if s.kind in _ONE_FACTOR:
             said.append(
-                f"{s.description}: valued by regression, which the simulation with "
-                f"{factor} does not do. Left out of this netting set."
+                f"{s.description}: a Bermudan or a script, which the simulation "
+                f"with {factor} does not value. Left out of this netting set."
             )
-    return [s for s in specs if s.kind not in _REGRESSION]
+    return [s for s in specs if s.kind not in _ONE_FACTOR]
 
 
 def request(req: PortfolioXvaRequest) -> XvaRequest:

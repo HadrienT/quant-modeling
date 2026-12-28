@@ -204,8 +204,8 @@ PORTFOLIOS: Dict[str, Tuple[str, str, List[_Spec]]] = {
     "bermudan": (
         "One bought Bermudan swaption",
         "A Bermudan can be exercised on several dates, so no formula gives what "
-        "it will be worth: its future value is estimated by regression on the "
-        "simulated rates (American Monte-Carlo). Until it is exercised it is an "
+        "it will be worth: its future value is read off the lattice that prices "
+        "it, date by date and scenario by scenario. Until it is exercised it is an "
         "asset, like any bought option. Each path that exercises becomes a swap, "
         "which can turn either way.",
         [_bermudan(1, 9, True)],

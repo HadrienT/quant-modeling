@@ -375,8 +375,8 @@ namespace quantModeling
             {
                 if (!trade_)
                     throw InvalidInput("two-currency engine: null trade");
-                if (trade_->needs_pilot())
-                    throw UnsupportedInstrument("A trade valued by regression is not supported by the "
+                if (!trade_->closed_form())
+                    throw UnsupportedInstrument("A trade without a closed form is not supported by the "
                                                 "two-currency exposure engine.");
             }
 
@@ -414,7 +414,7 @@ namespace quantModeling
             bool describe(xva::TwoFactorTerms &terms) const override
             {
                 // The two-factor adjoint reads closed forms alone.
-                return !trade_->needs_pilot() && trade_->compile(foreign_ ? terms.foreign_program : terms.domestic_program);
+                return trade_->closed_form() && trade_->compile(foreign_ ? terms.foreign_program : terms.domestic_program);
             }
 
           private:

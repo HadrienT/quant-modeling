@@ -134,6 +134,7 @@ target_sources(quantModeling
         src/market/historical_rate_dynamics.cpp
         src/engines/xva/hull_white_future_value.cpp
         src/engines/xva/hull_white_bermudan_value.cpp
+        src/engines/xva/bermudan_nodes.cpp
         src/engines/xva/regression_future_value.cpp
         src/engines/xva/pilot_targets.cpp
         src/engines/xva/script_future_value.cpp
@@ -643,7 +644,7 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testJumpAtDefault.cpp    tests/testExposureRegression.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testJumpAtDefault.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp

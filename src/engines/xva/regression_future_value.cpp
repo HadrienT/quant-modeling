@@ -41,6 +41,11 @@ namespace quantModeling
 
             bool needs_pilot() const override { return true; }
 
+            /// The trade's own rule, when it is on nodes, is also asked at the
+            /// pilot's states: fit() builds it, once it knows them.
+            bool needs_range() const override { return trade_->needs_range(); }
+            void tabulate(const StateRange &range) override { range_ = range; }
+
             /// The trade's own fit comes first and is done with; then one
             /// date's future flows and sample, with as many regressors as a
             /// trade may have, and for the differential fit the targets and
@@ -63,6 +68,19 @@ namespace quantModeling
                 const std::size_t N = pilot.paths;
                 if (n != fits_.size())
                     throw InvalidInput("AMC: the pilot paths are not on the trade's grid");
+                if (trade_->needs_range())
+                {
+                    if (range_.from.size() != n)
+                        throw InvalidInput("AMC: tabulate() must run before the fit of a trade valued on nodes");
+                    StateRange range = range_;
+                    for (std::size_t p = 0; p < N; ++p)
+                        for (std::size_t i = 0; i < n; ++i)
+                        {
+                            range.from[i] = std::min(range.from[i], pilot.state_row(p)[i]);
+                            range.to[i] = std::max(range.to[i], pilot.state_row(p)[i]);
+                        }
+                    trade_->tabulate(range);
+                }
                 fits_.assign(n, {}); // an earlier pilot's, on the same grid
 
                 if (settings_.differential > 0.0)
@@ -205,6 +223,7 @@ namespace quantModeling
 
             std::unique_ptr<FutureValue> trade_;
             AmcSettings settings_;
+            StateRange range_;
             /// Per date: one regression per regime seen on the pilot paths.
             std::vector<std::vector<std::pair<std::size_t, BucketedRegression>>> fits_;
         };

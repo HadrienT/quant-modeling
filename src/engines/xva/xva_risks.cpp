@@ -486,9 +486,9 @@ namespace quantModeling
         Real value_today = 0.0;
         for (std::size_t k = 0; k < trades_.size(); ++k)
         {
-            if (trades_[k].value->needs_pilot() || !trades_[k].value->compile(f.program))
+            if (!trades_[k].value->closed_form() || !trades_[k].value->compile(f.program))
                 throw InvalidInput("xVA risks: trade " + std::to_string(k) +
-                                   " is valued by regression; its sensitivities are not computed");
+                                   " has no closed form on a path to differentiate; its sensitivities are not computed");
             f.program.trades.back().quantity = trades_[k].quantity;
             value_today += trades_[k].quantity * trades_[k].value->value_today();
         }
