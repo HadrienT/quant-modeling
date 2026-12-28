@@ -161,12 +161,19 @@ namespace quantModeling
          * @param pool   worker threads for the dates, each fitted on its own
          *               (#281 step 4); nullptr fits them on the calling
          *               thread. The same bits either way.
+         * @param weight what weighs IM in the mean the influences are those
+         *               of, E[W IM], like ExposurePaths::discount_weight,
+         *               which nullptr takes: D(t) times a path's survival,
+         *               for an adjustment read under wrong-way risk (#154
+         *               C5). The fitted margin does not depend on it. To be
+         *               given to margin() too.
          * @throws InvalidInput on an empty cube, a grid without the lagged
          *         dates, a confidence outside (0.5, 1), or a negative anchor.
          */
         static DynamicInitialMargin fit(const ExposurePaths &paths, Time margin_period_of_risk,
                                         const std::vector<std::size_t> &trades = {},
-                                        const DimSettings &settings = {}, ThreadPool *pool = nullptr);
+                                        const DimSettings &settings = {}, ThreadPool *pool = nullptr,
+                                        const std::vector<Real> *weight = nullptr);
 
         /**
          * @brief fit(paths, mpor, trades, settings).scaled(scaling).margin(
@@ -201,10 +208,14 @@ namespace quantModeling
          *               influence, path by path, and `influence` is filled.
          *               Independent: the fit's variance is added to the
          *               dispersion of D IM.
+         * @param weight as in fit(): takes the place of D(t) in
+         *               `discounted_expected`, `expected`, their error and
+         *               `influence`.
          * @throws InvalidInput on another grid, or Fitted on another number
          *         of paths.
          */
-        InitialMargin margin(const ExposurePaths &paths, MarginPaths sample = MarginPaths::Independent) const;
+        InitialMargin margin(const ExposurePaths &paths, MarginPaths sample = MarginPaths::Independent,
+                             const std::vector<Real> *weight = nullptr) const;
 
         /**
          * @brief The variance the fit's noise adds to Σ_r w_r E[D(t_r) IM(t_r)]
@@ -249,7 +260,8 @@ namespace quantModeling
         /// place of the fit's noise.
         static DynamicInitialMargin fit_paths(const ExposurePaths &paths, Time margin_period_of_risk,
                                               const std::vector<std::size_t> &trades, const DimSettings &settings,
-                                              ThreadPool *pool, std::vector<Real> *raw);
+                                              ThreadPool *pool, std::vector<Real> *raw,
+                                              const std::vector<Real> *weight = nullptr);
 
         std::vector<Time> grid_;
         std::vector<std::size_t> trades_;

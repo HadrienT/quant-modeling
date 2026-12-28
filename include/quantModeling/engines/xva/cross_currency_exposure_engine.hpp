@@ -177,6 +177,9 @@ namespace quantModeling
                 out[i] = underlying_price(i, path);
         }
 
+        /// Whether that price is the path's spot, and moves with it.
+        virtual bool underlying_is_the_spot() const { return false; }
+
         // ── Valuation by regression (lot X4) ────────────────────────────
 
         /// True when the values are a regression that fit() must estimate

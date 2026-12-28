@@ -216,6 +216,30 @@ class XvaRequest(BaseModel):
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
         "left out does not move. Not together with wrong_way_risk",
     )
+    wrong_way_everywhere: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute every adjustment -- funding, margin, capital, "
+        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
+        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "Not with a stressed calibration of the capital's exposure model",
+    )
+    funding_detail: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute the funding adjustments on the collateral called "
+        "on the day's value, and the FVA of a desk that funds it as well, in "
+        "`adjustments.funding`. No other figure moves",
+    )
+    own_wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="The same as wrong_way_risk for the bank's own default, seen "
+        "from the counterparty: > 0, the bank defaults more often where it owes. "
+        "Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and "
+        "no jump_at_default",
+    )
     historical: HistoricalInput = Field(default_factory=HistoricalInput)
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -354,6 +378,38 @@ class PricingExposure(ExposureProfileOut):
     )
 
 
+class WrongWayAdjustments(BaseModel):
+    """Every adjustment under the request's scenario of wrong-way risk. With a
+    hazard that follows the value, each scenario's own survival weighs its
+    costs, in place of the market's; with a jump at default the costs are read
+    while the counterparty is alive and the CVAs after the jump."""
+
+    cva: Estimate = Field(
+        description="`adjustments.cva`, unless own_wrong_way_risk is set"
+    )
+    dva: Estimate
+    cva_unilateral: Estimate
+    fca: Estimate
+    fba: Estimate
+    fva: Estimate = Field(description="FCA + FBA")
+    colva: Estimate
+    mva: Estimate
+    kva: Estimate
+
+
+class FundingDetail(BaseModel):
+    """Funding on the collateral called on the day's value: the lag of the
+    margin period of risk is that of a default, not of funding."""
+
+    fca: Estimate
+    fba: Estimate
+    fva: Estimate = Field(description="FCA + FBA")
+    fva_recursive: Estimate = Field(
+        description="The FVA when the desk funds the value adjusted for the FVA "
+        "itself: not linear once the borrowing and lending spreads differ"
+    )
+
+
 class Adjustments(BaseModel):
     cva: Estimate
     dva: Estimate
@@ -389,6 +445,15 @@ class Adjustments(BaseModel):
         "not an average over paths"
     )
     cva_rule_of_thumb: float = Field(description="−spread × EPE × T")
+    funding: Optional[FundingDetail] = Field(
+        default=None, description="When the request asks for funding_detail"
+    )
+    wrong_way: Optional[WrongWayAdjustments] = Field(
+        default=None,
+        description="Every adjustment under the scenario, when the request asks "
+        "for wrong_way_everywhere: to be read beside the figures above, of which "
+        "only the CVA, the DVA and the trades' CVA hold the scenario",
+    )
 
 
 class SimmToday(BaseModel):

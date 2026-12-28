@@ -158,6 +158,31 @@ namespace
         // was asked for.
         out["cva_independent"] = estimate_dict(r.cva_independent);
         out["dva_independent"] = estimate_dict(r.dva_independent);
+        // Every adjustment under the scenario of wrong-way risk, when asked
+        // for (#154 C5).
+        out["wrong_way"] = py::none();
+        if (r.wrong_way)
+        {
+            py::dict everywhere;
+            const qm_::WrongWayAdjustments &w = *r.wrong_way;
+            for (const auto &[name, value] :
+                 {std::pair{"cva", w.cva}, std::pair{"dva", w.dva}, std::pair{"cva_unilateral", w.cva_unilateral},
+                  std::pair{"fca", w.fca}, std::pair{"fba", w.fba}, std::pair{"fva", w.fva},
+                  std::pair{"colva", w.colva}, std::pair{"mva", w.mva}, std::pair{"kva", w.kva}})
+                everywhere[name] = estimate_dict(value);
+            out["wrong_way"] = everywhere;
+        }
+        // The funding on the collateral of the day, and the recursive FVA.
+        out["funding"] = py::none();
+        if (r.funding)
+        {
+            py::dict funding;
+            funding["fca"] = estimate_dict(r.funding->fca);
+            funding["fba"] = estimate_dict(r.funding->fba);
+            funding["fva"] = estimate_dict(r.funding->fva);
+            funding["fva_recursive"] = estimate_dict(r.funding->fva_recursive);
+            out["funding"] = funding;
+        }
         out["cva_unilateral"] = r.cva_unilateral;
         out["cva_unilateral_error"] = r.cva_unilateral_error;
         out["fca"] = r.fca;
@@ -864,7 +889,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                      qm_::Real collateral_spread, const py::object &capital,
                                      qm_::Real wrong_way_b, const std::string &device,
                                      const py::object &foreign, const py::dict &jump_at_default,
-                                     bool compensate_jump)
+                                     bool compensate_jump, bool wrong_way_everywhere, qm_::Real own_wrong_way_b,
+                                     bool funding_detail)
 {
     const qm_::DiscountCurve curve = rate_curve(std::move(dt), std::move(dd));
     const qm_::HullWhiteCurveModel model(hull_white.first, hull_white.second, curve);
@@ -1008,6 +1034,9 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     inputs.collateral_spread = collateral_spread;
     inputs.wrong_way_b = wrong_way_b;
+    inputs.wrong_way_everywhere = wrong_way_everywhere;
+    inputs.own_wrong_way_b = own_wrong_way_b;
+    inputs.funding_detail = funding_detail;
     if (!initial_margin.is_none())
     {
         // Initial margin both ways, projected by regression; the clean move
@@ -1648,6 +1677,8 @@ void register_xva(py::module_ &m)
           py::arg("initial_margin") = py::none(), py::arg("collateral_spread") = 0.0,
           py::arg("capital") = py::none(), py::arg("wrong_way_b") = 0.0, py::arg("device") = "cpu",
           py::arg("foreign") = py::none(), py::arg("jump_at_default") = py::dict(), py::arg("compensate_jump") = true,
+          py::arg("wrong_way_everywhere") = false, py::arg("own_wrong_way_b") = 0.0,
+          py::arg("funding_detail") = false,
           "Exposure and CVA / DVA of a netting set of swaps, European and Bermudan swaptions under "
           "Hull-White (a, sigma): trades are dicts (kind 'swap' | 'swaption' | 'bermudan', tenor, "
           "fixed_rate, notional, payer, "
@@ -1694,6 +1725,11 @@ void register_xva(py::module_ &m)
           "cva_independent and every other figure without; dva is read where the counterparty is alive. The drift "
           "before the default is compensated by -J times the hazard; compensate_jump = False leaves it as it is, "
           "to measure what that is worth. It needs foreign, and wrong_way_b = 0. "
+          "wrong_way_everywhere adds wrong_way: every adjustment under that hazard or that jump (the path's own "
+          "survival weighs the funding, margin and capital costs; under the jump they are read while the counterparty "
+          "is alive); the other figures do not move. own_wrong_way_b, read there alone, makes the bank's own hazard "
+          "exp(a - b V). funding_detail adds funding: fca, fba and fva on the collateral called on the day's value, "
+          "without the lag of the margin period, and fva_recursive, the FVA of a desk that funds it too. "
           "A cost is negative.");
     m.def("xva_spot_script", &xva_spot_script_impl, py::arg("script"), py::arg("valuation_date"),
           py::arg("fixings") = std::map<std::string, std::vector<double>>{},

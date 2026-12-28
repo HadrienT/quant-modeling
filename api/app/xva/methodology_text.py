@@ -143,7 +143,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "collateral agreement the effect nearly disappears: the exposure is "
             "then the move of the value over ten days, which is no larger where "
             "the value is high. Funding, margin and capital adjustments keep the "
-            "market survival curve.",
+            "market survival curve; on request (wrong_way_everywhere) each is also "
+            "given with the survival of the counterparty on each scenario, beside "
+            "them: where the counterparty defaults with the value, the bank funds "
+            "less and holds less capital in the scenarios where these cost most.",
             "Solving a(t) on the simulated scenarios adds noise of its own, and "
             "cancels some: the standard errors shown count it, scenario by "
             "scenario.",
@@ -740,7 +743,8 @@ _JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
             "jump, although the jump would explain part of it, and options are "
             "valued at that volatility, before the default as after. The exposure "
             "profile, the unilateral CVA, funding, margin and capital are without "
-            "the jump.",
+            "the jump; on request (wrong_way_everywhere) they are also given with "
+            "it, beside them.",
             "Source: Brigo, Pede & Petrelli, Multi currency credit default swaps, "
             "arXiv:1512.07256, §1.4, for the drift and the ratio of the hazard rates.",
         ],

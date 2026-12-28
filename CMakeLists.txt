@@ -123,6 +123,7 @@ target_sources(quantModeling
         src/risk/xva.cpp
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
+        src/risk/funding.cpp
         src/risk/initial_margin.cpp
         src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
@@ -647,7 +648,7 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
     tests/testCurrencyAndShares.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testExposureRegression.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp

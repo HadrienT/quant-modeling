@@ -93,7 +93,7 @@ def _scheme(req: XvaRequest, response: XvaResponse) -> str:
     parts = [SCHEME, INTEGRAL_SCHEME]
     if response.initial_margin is not None:
         parts.append(MARGIN_SCHEME)
-    if req.wrong_way_risk != 0.0:
+    if req.wrong_way_risk != 0.0 or req.own_wrong_way_risk != 0.0:
         parts.append(HAZARD_SCHEME)
     return ", ".join(parts)
 

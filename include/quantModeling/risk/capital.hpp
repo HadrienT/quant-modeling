@@ -186,6 +186,9 @@ namespace quantModeling
          */
         std::vector<Real> value_before_collateral;
 
+        /// Fill CapitalProfile::discounted_capital_paths.
+        bool keep_paths = false;
+
         /// One-year probability of default of the counterparty, before the
         /// floor of 0.05 % (CRE32.4).
         Real pd = 0.0;
@@ -226,6 +229,18 @@ namespace quantModeling
         std::vector<Real> discounted_default_capital;
         std::vector<Real> discounted_cva_capital;
         std::vector<Real> discounted_capital;
+        /**
+         * @brief With CapitalInputs::keep_paths, D(t_i) K(t_i) on path p at
+         *        `p * times.size() + i`, of mean `discounted_capital` (to
+         *        rounding): what a KVA weighted by each path's own survival
+         *        reads (#154 C5). Empty otherwise.
+         *
+         * The capital of a scenario under SA-CCR and
+         * FutureExposure::PathByPath; under ExpectedProfile the one amount
+         * of the date, discounted along the path (over the sample's mean
+         * discount weight, so that the mean is the profile's).
+         */
+        std::vector<Real> discounted_capital_paths;
         /// Whether the figures of today, and of each date, are those of the
         /// stressed calibration (greater_of_calibrations()); empty when there
         /// is none.

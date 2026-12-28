@@ -1667,6 +1667,8 @@ export interface components {
              * @description Monte-Carlo standard error of the FCA, path by path
              */
             fca_error: number;
+            /** @description When the request asks for funding_detail */
+            funding?: components["schemas"]["FundingDetail"] | null;
             /**
              * Fva Error
              * @description Standard error of FCA + FBA: less than the sum of the two, which come from opposite scenarios
@@ -1692,6 +1694,8 @@ export interface components {
              * @description Standard error of the MVA, with the noise of the regression that fitted the margin model
              */
             mva_error: number;
+            /** @description Every adjustment under the scenario, when the request asks for wrong_way_everywhere: to be read beside the figures above, of which only the CVA, the DVA and the trades' CVA hold the scenario */
+            wrong_way?: components["schemas"]["WrongWayAdjustments"] | null;
         };
         /** Allocations */
         Allocations: {
@@ -3241,6 +3245,19 @@ export interface components {
             ratios: components["schemas"]["StatementRow"][];
             /** Rows */
             rows: components["schemas"]["StatementRow"][];
+        };
+        /**
+         * FundingDetail
+         * @description Funding on the collateral called on the day's value: the lag of the
+         *     margin period of risk is that of a default, not of funding.
+         */
+        FundingDetail: {
+            fba: components["schemas"]["Estimate"];
+            fca: components["schemas"]["Estimate"];
+            /** @description FCA + FBA */
+            fva: components["schemas"]["Estimate"];
+            /** @description The FVA when the desk funds the value adjusted for the FVA itself: not linear once the borrowing and lending spreads differ */
+            fva_recursive: components["schemas"]["Estimate"];
         };
         /** FxCorrelationResponse */
         FxCorrelationResponse: {
@@ -5208,6 +5225,11 @@ export interface components {
              */
             device: "auto" | "cpu" | "gpu";
             /**
+             * Funding Detail
+             * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
+             */
+            funding_detail?: boolean;
+            /**
              * Jump At Default
              * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
              */
@@ -5228,6 +5250,11 @@ export interface components {
              */
             own_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
             /**
+             * Own Wrong Way Risk
+             * @description The same as wrong_way_risk for the bank's own default, seen from the counterparty: > 0, the bank defaults more often where it owes. Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and no jump_at_default
+             */
+            own_wrong_way_risk?: number;
+            /**
              * Paths
              * @default 10000
              */
@@ -5243,6 +5270,11 @@ export interface components {
              * @default 42
              */
             seed: number;
+            /**
+             * Wrong Way Everywhere
+             * @description Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model
+             */
+            wrong_way_everywhere?: boolean;
             /**
              * Wrong Way Risk
              * @default 0
@@ -9283,6 +9315,26 @@ export interface components {
             returns: (number | null)[];
         };
         /**
+         * WrongWayAdjustments
+         * @description Every adjustment under the request's scenario of wrong-way risk. With a
+         *     hazard that follows the value, each scenario's own survival weighs its
+         *     costs, in place of the market's; with a jump at default the costs are read
+         *     while the counterparty is alive and the CVAs after the jump.
+         */
+        WrongWayAdjustments: {
+            colva: components["schemas"]["Estimate"];
+            /** @description `adjustments.cva`, unless own_wrong_way_risk is set */
+            cva: components["schemas"]["Estimate"];
+            cva_unilateral: components["schemas"]["Estimate"];
+            dva: components["schemas"]["Estimate"];
+            fba: components["schemas"]["Estimate"];
+            fca: components["schemas"]["Estimate"];
+            /** @description FCA + FBA */
+            fva: components["schemas"]["Estimate"];
+            kva: components["schemas"]["Estimate"];
+            mva: components["schemas"]["Estimate"];
+        };
+        /**
          * WrongWayScenario
          * @description A value of the wrong-way parameter offered as a button, with the text
          *     shown when the pointer is on it.
@@ -9396,6 +9448,11 @@ export interface components {
              * @enum {string}
              */
             device: "auto" | "cpu" | "gpu";
+            /**
+             * Funding Detail
+             * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
+             */
+            funding_detail?: boolean;
             historical?: components["schemas"]["HistoricalInput"];
             /**
              * Jump At Default
@@ -9415,6 +9472,11 @@ export interface components {
              * @enum {string}
              */
             own_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
+            /**
+             * Own Wrong Way Risk
+             * @description The same as wrong_way_risk for the bank's own default, seen from the counterparty: > 0, the bank defaults more often where it owes. Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and no jump_at_default
+             */
+            own_wrong_way_risk?: number;
             /**
              * Paths
              * @default 10000
@@ -9452,6 +9514,11 @@ export interface components {
              * @enum {string}
              */
             simm_version?: "2.8+2512" | "2.9+2606";
+            /**
+             * Wrong Way Everywhere
+             * @description Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model
+             */
+            wrong_way_everywhere?: boolean;
             /**
              * Wrong Way Risk
              * @description Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this × change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional

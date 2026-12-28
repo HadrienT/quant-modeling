@@ -185,6 +185,17 @@
             "title": "Fca Error",
             "type": "number"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the request asks for funding_detail"
+          },
           "fva_error": {
             "description": "Standard error of FCA + FBA: less than the sum of the two, which come from opposite scenarios",
             "title": "Fva Error",
@@ -209,6 +220,17 @@
             "description": "Standard error of the MVA, with the noise of the regression that fitted the margin model",
             "title": "Mva Error",
             "type": "number"
+          },
+          "wrong_way": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WrongWayAdjustments"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every adjustment under the scenario, when the request asks for wrong_way_everywhere: to be read beside the figures above, of which only the CVA, the DVA and the trades' CVA hold the scenario"
           }
         },
         "required": [
@@ -3840,6 +3862,33 @@
           "methodology"
         ],
         "title": "FundamentalsResponse",
+        "type": "object"
+      },
+      "FundingDetail": {
+        "description": "Funding on the collateral called on the day's value: the lag of the\nmargin period of risk is that of a default, not of funding.",
+        "properties": {
+          "fba": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "fca": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "fva": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "FCA + FBA"
+          },
+          "fva_recursive": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "The FVA when the desk funds the value adjusted for the FVA itself: not linear once the borrowing and lending spreads differ"
+          }
+        },
+        "required": [
+          "fca",
+          "fba",
+          "fva",
+          "fva_recursive"
+        ],
+        "title": "FundingDetail",
         "type": "object"
       },
       "FxCorrelationResponse": {
@@ -8388,6 +8437,11 @@
             "title": "Device",
             "type": "string"
           },
+          "funding_detail": {
+            "description": "Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves",
+            "title": "Funding Detail",
+            "type": "boolean"
+          },
           "jump_at_default": {
             "additionalProperties": {
               "maximum": 2.0,
@@ -8423,6 +8477,13 @@
             "title": "Own Rating",
             "type": "string"
           },
+          "own_wrong_way_risk": {
+            "description": "The same as wrong_way_risk for the bank's own default, seen from the counterparty: > 0, the bank defaults more often where it owes. Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and no jump_at_default",
+            "maximum": 30.0,
+            "minimum": -30.0,
+            "title": "Own Wrong Way Risk",
+            "type": "number"
+          },
           "paths": {
             "default": 10000,
             "maximum": 50000.0,
@@ -8446,6 +8507,11 @@
             "minimum": 0.0,
             "title": "Seed",
             "type": "integer"
+          },
+          "wrong_way_everywhere": {
+            "description": "Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model",
+            "title": "Wrong Way Everywhere",
+            "type": "boolean"
           },
           "wrong_way_risk": {
             "default": 0.0,
@@ -17973,6 +18039,53 @@
         "title": "WalkForward",
         "type": "object"
       },
+      "WrongWayAdjustments": {
+        "description": "Every adjustment under the request's scenario of wrong-way risk. With a\nhazard that follows the value, each scenario's own survival weighs its\ncosts, in place of the market's; with a jump at default the costs are read\nwhile the counterparty is alive and the CVAs after the jump.",
+        "properties": {
+          "colva": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "cva": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "`adjustments.cva`, unless own_wrong_way_risk is set"
+          },
+          "cva_unilateral": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "dva": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "fba": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "fca": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "fva": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "FCA + FBA"
+          },
+          "kva": {
+            "$ref": "#/components/schemas/Estimate"
+          },
+          "mva": {
+            "$ref": "#/components/schemas/Estimate"
+          }
+        },
+        "required": [
+          "cva",
+          "dva",
+          "cva_unilateral",
+          "fca",
+          "fba",
+          "fva",
+          "colva",
+          "mva",
+          "kva"
+        ],
+        "title": "WrongWayAdjustments",
+        "type": "object"
+      },
       "WrongWayScenario": {
         "description": "A value of the wrong-way parameter offered as a button, with the text\nshown when the pointer is on it.",
         "properties": {
@@ -18288,6 +18401,11 @@
             "title": "Device",
             "type": "string"
           },
+          "funding_detail": {
+            "description": "Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves",
+            "title": "Funding Detail",
+            "type": "boolean"
+          },
           "historical": {
             "$ref": "#/components/schemas/HistoricalInput"
           },
@@ -18321,6 +18439,13 @@
             ],
             "title": "Own Rating",
             "type": "string"
+          },
+          "own_wrong_way_risk": {
+            "description": "The same as wrong_way_risk for the bank's own default, seen from the counterparty: > 0, the bank defaults more often where it owes. Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and no jump_at_default",
+            "maximum": 30.0,
+            "minimum": -30.0,
+            "title": "Own Wrong Way Risk",
+            "type": "number"
           },
           "paths": {
             "default": 10000,
@@ -18387,6 +18512,11 @@
             ],
             "title": "Simm Version",
             "type": "string"
+          },
+          "wrong_way_everywhere": {
+            "description": "Also compute every adjustment -- funding, margin, capital, the unilateral CVA -- under the scenario of wrong_way_risk or of jump_at_default, in `adjustments.wrong_way`. No other figure moves. Not with a stressed calibration of the capital's exposure model",
+            "title": "Wrong Way Everywhere",
+            "type": "boolean"
           },
           "wrong_way_risk": {
             "default": 0.0,
