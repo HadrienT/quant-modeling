@@ -889,12 +889,6 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
 #: The trades whose price depends on more of the smile than one volatility.
 _ON_THE_SMILE = ("equity_digital", "equity_script")
 
-#: What lets a card value the trades, without and with one fitted on a pilot.
-_VALUED_BY_CARD = {
-    False: "Every trade has a closed form",
-    True: "Every trade has a closed form or a regression fitted beforehand",
-}
-
 
 def _device_reason(requested: str, result: dict) -> str:
     """Why the paths ran where they did, for the reader of the response."""
@@ -1013,7 +1007,9 @@ def _regression_warnings(specs: List[_Spec]) -> List[str]:
     ]
     if "bermudan" in kinds:
         said.append(
-            "Bermudan swaptions: against an exact lattice, the sensitivities of the "
+            "Bermudan swaptions: the valuation reads them off a lattice instead, so "
+            "the adjustments shown here differ slightly from its own. Without a "
+            "CSA, against an exact lattice, the sensitivities of the "
             "CVA were within 2 %, and those of a bought option's DVA, a fortieth of "
             "its CVA, within about 12 %."
         )

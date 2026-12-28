@@ -468,8 +468,10 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
         "Trades with early exercise",
         [
-            "A Bermudan swaption or an American option is worth, on a scenario, "
-            "what a regression fitted on independent pilot paths says. The fitted "
+            "A Bermudan swaption or an American option is worth here, on a scenario, "
+            "what a regression fitted on independent pilot paths says. For a "
+            "Bermudan the valuation reads a lattice instead, so its adjustments "
+            "differ slightly from those of this run. The fitted "
             "coefficients depend on the market too: holding them fixed would miss "
             "most of the sensitivity to the volatility. They solve a least-squares "
             "problem, whose solution is differentiated: the pilot paths are run "
