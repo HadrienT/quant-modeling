@@ -4034,8 +4034,9 @@ The binding of the sensitivities adds a Bermudan as
 nodes, by the trade's number. The CVA that run reports next to its derivatives is
 therefore the regression's, a little off the one of the valuation.
 
-**Not covered.** The two-currency engine and the SIMM per path refuse a Bermudan as
-before, for want of a formula to differentiate and no longer for a pilot.
+**Not covered.** The two-currency engine refuses a Bermudan as
+before, for want of a formula to differentiate and no longer for a pilot. So did the SIMM per path
+until § #154 S1.
 
 ### 14.32 The bias of a regression on the CVA: a certificate (#947, 2026-12-28)
 
@@ -4398,8 +4399,8 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression. **Not opened by X8-A1** (2026-12-27): that lot gives the derivative of an average to today's quotes; SIMM needs, on each path and date, the derivative of the trade's value to that date's curve |
-| S2 | Sensibilités aux **taux de marché** (jacobienne taux zéro → taux de swap) | la méthodologie le demande (§22) ; l'écart est faible sur une courbe lisse mais non nul |
+| S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression. **Not opened by X8-A1** (2026-12-27): that lot gives the derivative of an average to today's quotes; SIMM needs, on each path and date, the derivative of the trade's value to that date's curve. **Bermudans done (2026-12-28, § #154 S1 below), in the library**; scripts remain |
+| S2 | Sensibilités aux **taux de marché** (jacobienne taux zéro → taux de swap) | la méthodologie le demande (§22) ; l'écart est faible sur une courbe lisse mais non nul. **Done as an option of the library (2026-12-28, § #154 S2 below)**; zero rates stay the default until the site's figures are agreed |
 | S3 | Plusieurs devises et sous-courbes, inflation, base de change ; les autres classes de risque | la SIMM codée est celle d'un netting set de taux dans une devise |
 | S4 | Parts de chaque transaction sous SIMM par chemin | aujourd'hui calculées avec la régression recalée sur la SIMM |
 | S5 | Vega : interpolation dans le cube de vols plutôt que la vol propre de chaque swaption | suffisant tant que le modèle n'a qu'une volatilité |
@@ -4781,6 +4782,65 @@ One standard error is 0.1 to 0.7 % of the CVA. The DVA moves by less than 2.5 %.
 **Tests.** `WrongWayRisk.TheCdsOfEveryPeriodIsRepricedWhateverB`, `TheQuotedCdsIsRepricedUnderWrongWayRisk` (both fail with the old rule and with the risky bond), `AHazardIsFoundOnShortPeriodsForAGoodName` (fails with the risky bond).
 
 **Records already in the audit trail.** An `xva.valuation` recorded under a wrong-way scenario holds the old CVA; its replay says so. A record without one is not concerned.
+
+### § #154 S1 — SIMM on every path with a Bermudan (2026-12-28)
+
+**What was missing.** The engine knew a Bermudan's value as a function of the state, not what it owes to each point of the curve, and refused SIMM for a netting set that held one. Neither route named in §20 (adjoint through the regression, regression of the sensitivities) is taken: since #946 the value is on nodes, and so can its sensitivities be, with no noise.
+
+**The curve.** The value is a sum over the bonds of the swaps the rights enter into,
+
+  V(t, x) = Σ_k Σ_j c_kj P(t, T_j) Q^{T_j}(exercised on the k-th right | x),
+
+and each term is the sensitivity to the relative move of P(t, T_j): at an optimal boundary both decisions are worth the same, so moving it changes nothing at first order. It is the European's decomposition (§14.10) over several dates. `BermudanSensitivities` (`engines/xva/bermudan_sensitivities.hpp`) takes the terms back from right to right: closed forms where the right is exercised, Gauss-Legendre against the exact Gaussian transition where it is not, on panels that cross neither the boundary nor an edge of the table. One table per date of the grid, degree 6 on cells graded around the boundaries; a state outside the table is computed directly.
+
+**The volatility.** For the variance ν of the state between t and e, P(e, T) = P(t, T) / P(t, e) exp(−G z − ½ G² ν), z ~ N(0, ν) under the e-forward measure, so a relative move of the volatility over (t, e] moves V by
+
+  P(t, e) E^e[Σ_j A_j(e) (−G_j z − G_j² ν)],
+
+A_j(e) the terms at e: only first derivatives, nothing to regularise at the boundary. That is one sensitivity per interval between rights. SIMM wants them by expiry (§10c), and ISDA's *Risk Data Standards* v1.36 give a Bermudan's vega by expiry and tenor of the swaptions. They are taken to the European swaptions on the same rights, whose relative move is the mean of the intervals' weighted by their shares of its variance: a triangular system, solved in closed form. The vegas add up to the sensitivity to the whole volatility.
+
+**Convention.** The vega is to a relative move of the Hull-White volatility; the European's is Bachelier's at the implied normal volatility. With one right they agree within 2 %, and the deltas to 1e-9.
+
+**Tests** (`tests/testSimmBermudan.cpp`; payer, receiver, 1 % in and out of the money, 2 % volatility with a negative reversion, 20 years, quarterly rights). The terms add up to the lattice's value at any date and state; the deltas are those of a bumped curve and the lattice, to 0.2 % of the largest; the sum of the vegas that of a bumped volatility, to 0.2 %; their split that of a brute-force double sum with two volatilities, to 0.5 %; on a path, the SIMM is that of what is left of the trade priced afresh on the scenario's curve, to 0.2 %, before and after exercise, settled either way.
+
+**Figures** (`benchmarks/bermudan_simm.cpp`, output in `benchmarks/results/2026-12-28-154-bermudan-simm.txt`: synthetic curve near 4 %, a = 3 %, σ = 1 %, notional 10 M, 5,000 paths; margin received):
+
+| Book | Today, regression | Today, SIMM | delta / vega / curvature | At 3 years, regression | At 3 years, SIMM |
+|---|---|---|---|---|---|
+| swaption 1y x 9y | 140,921 | 327,845 | 217,606 / 50,993 / 59,246 | 175,534 | 179,410 |
+| Bermudan 10y nc 1y | 112,473 | 305,434 | 181,736 / 90,033 / 33,665 | 146,472 | 237,170 |
+| sold Bermudan | 112,473 | 271,769 | 181,736 / 90,033 / 0 | 146,472 | 216,890 |
+| Bermudan less swap | 34,823 | 177,165 | 53,466 / 90,033 / 33,665 | 92,656 | 175,789 |
+
+The regression reads the model's own volatility, SIMM ISDA's stress weights, and only SIMM charges vega and curvature: on a Bermudan it is almost three times the regression.
+
+**Cost.** Building the tables, one thread, 300 dates: 0.15 s with yearly rights on 9 years and 0.5 s with quarterly ones; 2.4 s on 29 years and 860 dates.
+
+**Limits.** On the CPU: the kernel has no such tables, so under `ComputeDevice::Auto` a SIMM run with a Bermudan goes to the CPU and says so, and `Gpu` refuses it. The tables are not counted in `memory_limit_bytes`. One Bermudan of 29 years with quarterly rights on 860 dates takes about 256 MB. A margin only anchored on today's SIMM reads no path: with a Bermudan it now runs on the card, where it was refused. A Bermudan regressed on a pilot (`AmcSettings`) and a script are still refused. No figure of the site moves: the API still sends a netting set with a Bermudan to the regression margin.
+
+### § #154 S2 — SIMM on sensitivities to market rates (2026-12-28)
+
+**What the texts ask.** PV01 to the market rates the curve is built from, not to zero rates (methodology 2.8+2512, §22); cash rates at 2w, 1m, 3m, 6m and swap rates from one year on (*Risk Data Standards* v1.36).
+
+**What is computed.** `simm::to_market_rates` (`risk/simm_market_rates.hpp`) solves ∂V/∂z_k = Σ_m ∂V/∂R_m · ∂R_m/∂z_k on the curve of each path and date: simple cash rates, par swaps paying yearly, S = (1 − P(T)) / Σ P(i), the zero rate between two vertices moving linearly as SIMM shares a flow. A rate reads the curve up to its own maturity, so the system is triangular. Vega and curvature do not move.
+
+**Asked for** by `ExposureSimulationSettings::simm_rates`; the default stays `Zero`, to the bit. `Market` runs on the CPU, though the function is written for a kernel too.
+
+**Tests.** The PV01 are those of a curve rebuilt from quotes moved one by one, on three curves (rising, humped, negative), to 1e-4; a 10-year par swap has one sensitivity, its annuity, at 10 years.
+
+**Figures** (same script): margin of today, received.
+
+| Book | Zero rates | Market rates | Change |
+|---|---|---|---|
+| payer swap 10y | 497,783 | 481,654 | -3.2 % |
+| payer swap 7y | 371,203 | 357,334 | -3.7 % |
+| swaption 1y x 9y | 327,845 | 321,545 | -1.9 % |
+| Bermudan 10y nc 1y | 305,434 | 301,978 | -1.1 % |
+| sold Bermudan | 271,769 | 268,313 | -1.3 % |
+| Bermudan less swap | 177,165 | 175,762 | -0.8 % |
+| 10y less 5y swap | 126,925 | 136,846 | +7.8 % |
+
+The methodology's margin is about 3 % lower on an outright swap at this level of rates, and 8 % higher on the steepener, whose two legs offset less well.
 
 ### #154 M4 and M6: the float-for-float cross-currency swap, and two curves in euros (2026-12-28)
 
