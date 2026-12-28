@@ -1,0 +1,91 @@
+$ qm_script_regression_bias margined 2 6
+10 000 paths, 40 000 pilot paths; gaps to the reference in %; s: CPU seconds of simulate()
+script             seed |     EEPE      PFE |  without               s |     with               s
+swap                  1 |   0.3772   1.7344 |    +0.92    +1.71    2.2 |    +0.02    -0.01    3.9
+swap                  2 |   0.3752   1.7460 |    +2.09    +2.52    2.2 |    -0.00    +0.01    4.1
+swap                  3 |   0.3765   1.7617 |   +10.44    +2.32    2.2 |    -0.01    +0.01    4.0
+swap                  4 |   0.3756   1.7517 |    +4.57    +4.38    2.2 |    +0.02    -0.03    4.0
+swap                  5 |   0.3770   1.7776 |    +2.91    +0.60    2.2 |    -0.01    -0.09    4.0
+swap                  6 |   0.3752   1.7662 |   +32.96    +2.10    2.2 |    +0.00    -0.09    3.9
+ratchet               1 |   0.0498   0.2898 |   +14.34    -0.67    1.7 |    +0.58    +0.97    2.4
+ratchet               2 |   0.0491   0.2804 |   +14.39    +2.87    1.7 |    -1.11    +0.35    2.5
+ratchet               3 |   0.0484   0.2877 |   +40.04    +0.88    1.7 |    -2.88    +0.91    2.4
+ratchet               4 |   0.0476   0.2822 |   +10.19    +1.93    1.8 |    +1.45    +0.20    2.6
+ratchet               5 |   0.0495   0.2718 |    +1.40    +6.84    1.7 |    -1.48    +2.24    2.8
+ratchet               6 |   0.0477   0.2741 |   +36.97    +5.62    1.7 |    +1.12    +4.01    2.7
+target redemption     1 |   0.2671   1.0974 |    +2.98    -0.63    2.8 |    +0.63    -0.55    4.8
+target redemption     2 |   0.2627   1.0611 |    +1.98    +2.76    3.0 |    +0.97    +0.28    4.7
+target redemption     3 |   0.2657   1.0751 |   +10.85    +1.25    2.7 |    +1.82    -0.06    4.7
+target redemption     4 |   0.2638   1.0671 |   +18.90    +0.67    2.6 |    +0.34    +0.07    4.7
+target redemption     5 |   0.2644   1.0624 |    +8.97    +1.51    2.6 |    +2.21    -0.12    4.5
+target redemption     6 |   0.2659   1.0826 |    +3.41    +5.03    2.7 |    -0.08    -0.15    4.7
+average call          1 |   0.1396   1.0654 |    -0.54    -1.24    2.5 |    +1.25    -1.24    4.5
+average call          2 |   0.1375   1.0635 |    +5.57    +0.75    2.6 |    +0.45    +0.75    4.6
+average call          3 |   0.1375   1.0554 |   +28.67    +1.99    2.7 |    -0.05    +1.99    4.8
+average call          4 |   0.1333   1.0629 |   +11.62    -3.11    2.7 |    +0.57    -3.11    4.8
+average call          5 |   0.1348   1.0686 |   +10.06    -0.61    2.6 |    +2.33    -0.61    4.6
+average call          6 |   0.1370   1.0662 |   +36.94    +0.07    2.5 |    +1.45    +0.07    4.6
+bermudan              1 |   0.1993   0.9161 |   +10.66    +5.63    2.6 |    +6.33    +3.67    4.4
+bermudan              2 |   0.1969   0.9098 |    +7.16    +9.02    2.6 |    +3.41    +6.34    4.4
+bermudan              3 |   0.1990   0.9010 |   +11.28    +5.02    2.5 |    +0.05    +0.78    4.2
+bermudan              4 |   0.1929   0.9081 |   +14.00    +8.90    2.5 |    +1.20    -2.97    4.3
+bermudan              5 |   0.1953   0.9113 |    +2.60    +5.02    2.6 |    +0.64    +0.54    4.4
+bermudan              6 |   0.1999   0.9098 |   +28.85    +1.47    2.5 |    +4.92    -0.22    4.3
+
+$ python benchmarks/xva_bermudan_figures.py --against before.json   (synthetic market; the scripted swap)
+swap as a script, seed 42
+  value today             97.17   before            97.17     +0.00 %
+  CVA                 -25095.81   before        -25022.01     +0.29 %
+  DVA                  16737.78   before         16847.83     -0.65 %
+  KVA                 -57822.46   before        -57741.89     +0.14 %
+  EPE                   3686.86   before          3730.45     -1.17 %
+  EEPE                 27189.74   before         31946.09    -14.89 %
+  peak PFE            187024.19   before        208331.60    -10.23 %
+swap as a script, seed 7
+  value today             97.17   before            97.17     +0.00 %
+  CVA                 -25355.32   before        -25496.83     -0.56 %
+  DVA                  16512.99   before         16436.08     +0.47 %
+  KVA                 -58631.74   before        -58826.40     -0.33 %
+  EPE                   3624.80   before          4064.25    -10.81 %
+  EEPE                 26716.10   before         33249.23    -19.65 %
+  peak PFE            187941.08   before        209862.86    -10.45 %
+swap as a script, seed 2026
+  value today             97.17   before            97.17     +0.00 %
+  CVA                 -25960.66   before        -26258.75     -1.14 %
+  DVA                  16410.60   before         16415.13     -0.03 %
+  KVA                 -60015.51   before        -60440.92     -0.70 %
+  EPE                   3826.14   before          4230.98     -9.57 %
+  EEPE                 27070.78   before         32798.52    -17.46 %
+  peak PFE            192255.41   before        208802.48     -7.92 %
+swap as a script, CSA, seed 42
+  value today             97.17   before            97.17     +0.00 %
+  CVA                  -2625.46   before         -2647.43     -0.83 %
+  DVA                   1800.54   before          1818.49     -0.99 %
+  KVA                  -4640.97   before         -4669.06     -0.60 %
+  EPE                  11109.70   before         11623.57     -4.42 %
+  EEPE                 18230.27   before         22992.97    -20.71 %
+  peak PFE            110770.26   before        131700.84    -15.89 %
+swap as a script, CSA, seed 7
+  value today             97.17   before            97.17     +0.00 %
+  CVA                  -2635.95   before         -2656.10     -0.76 %
+  DVA                   1795.72   before          1806.04     -0.57 %
+  KVA                  -4665.85   before         -4681.89     -0.34 %
+  EPE                  11153.40   before         12185.68     -8.47 %
+  EEPE                 18369.55   before         27146.30    -32.33 %
+  peak PFE            109516.02   before        195644.74    -44.02 %
+swap as a script, CSA, seed 2026
+  value today             97.17   before            97.17     +0.00 %
+  CVA                  -2643.77   before         -2681.88     -1.42 %
+  DVA                   1795.33   before          1825.29     -1.64 %
+  KVA                  -4680.32   before         -4733.66     -1.13 %
+  EPE                  11178.79   before         11816.74     -5.40 %
+  EEPE                 18296.71   before         25439.92    -28.08 %
+  peak PFE            110121.36   before        147665.20    -25.42 %
+
+The native swap, same requests
+native swap, seed 42 {'value today': 0.0, 'CVA': -25097.1, 'DVA': 16738.0, 'KVA': -91537.5, 'EPE': 3688.7, 'EEPE': 27192.1, 'peak PFE': 187038.6}
+native swap, seed 7 {'value today': 0.0, 'CVA': -25355.4, 'DVA': 16513.7, 'KVA': -92096.1, 'EPE': 3624.9, 'EEPE': 26741.3, 'peak PFE': 188116.2}
+native swap, seed 2026 {'value today': 0.0, 'CVA': -25959.8, 'DVA': 16411.5, 'KVA': -93655.3, 'EPE': 3823.0, 'EEPE': 27039.3, 'peak PFE': 192334.0}
+native swap, CSA, seed 42 {'value today': 0.0, 'CVA': -2625.4, 'DVA': 1800.4, 'KVA': -18020.4, 'EPE': 11106.8, 'EEPE': 18216.3, 'peak PFE': 110695.1}
+native swap, CSA, seed 7 {'value today': 0.0, 'CVA': -2635.9, 'DVA': 1795.7, 'KVA': -18060.1, 'EPE': 11153.1, 'EEPE': 18372.1, 'peak PFE': 109432.5}
+native swap, CSA, seed 2026 {'value today': 0.0, 'CVA': -2643.7, 'DVA': 1795.2, 'KVA': -18092.4, 'EPE': 11179.7, 'EEPE': 18291.3, 'peak PFE': 109981.2}

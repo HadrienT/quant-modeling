@@ -142,6 +142,7 @@ target_sources(quantModeling
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
         src/engines/xva/exercise_dual.cpp
+        src/engines/xva/regression_certificate.cpp
         src/engines/xva/exposure_engine.cpp
         src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
@@ -401,6 +402,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
   target_link_libraries(qm_xva_regression_risks_bench PRIVATE quantModeling)
   target_include_directories(qm_xva_regression_risks_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #947: the bias a regression puts in the CVA of a script on rates.
+  add_executable(qm_script_regression_bias benchmarks/script_regression_bias.cpp)
+  target_link_libraries(qm_script_regression_bias PRIVATE quantModeling)
+  target_include_directories(qm_script_regression_bias PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
@@ -691,7 +696,7 @@ if(QM_BUILD_TESTS)
     tests/testMultiAssetExposure.cpp
     tests/testSpotVolatilityTermStructure.cpp
     tests/testCurrencyAndShares.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp

@@ -1798,8 +1798,8 @@ void register_xva(py::module_ &m)
           "(CRE53.7), both in capital_comparison, and future_ead 'path_by_path' takes the EAD of a future "
           "date from the state of each path instead of the profile expected today ('expected_profile'). wrong_way_b makes the counterparty's hazard exp(a(t) + b V(t)) "
           "(Hull & White 2012), per unit of currency; cva_independent is then the CVA without it. "
-          "device 'cpu' | 'gpu' | 'auto' is where the paths are valued: the GPU takes swaps and "
-          "European swaptions without SIMM per path; 'auto' falls back to the CPU and says why in "
+          "device 'cpu' | 'gpu' | 'auto' is where the paths are valued: the GPU takes swaps, "
+          "European and Bermudan swaptions, not scripts; 'auto' falls back to the CPU and says why in "
           "device_note. foreign (a dict: discount_times, discount_factors, hull_white (a, sigma), spot in "
           "domestic units per foreign unit, fx_volatility, correlations (domestic-foreign, domestic-fx, "
           "foreign-fx), currency, domestic_currency; fx_volatility a number, or [(end, volatility)], constant "
@@ -1845,7 +1845,8 @@ void register_xva(py::module_ &m)
           py::arg("seed") = 42, py::arg("threads") = 0, py::arg("sector") = "other",
           py::arg("investment_grade") = false, py::arg("exercise_smoothing") = 0.05,
           py::arg("foreign") = py::none(),
-          "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps and European swaptions to every "
+          "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps, European and Bermudan swaptions "
+          "(the last by a regression, which is differentiated) and options on shares to every "
           "market quote, by adjoint differentiation (blueprint/wp/23-xva.md, lot X8). The market is rebuilt "
           "from its quotes: swap_rates [(tenor, par rate)] are bootstrapped into the curve, swaption_vols "
           "[(expiry, tenor, normal vol)] calibrate Hull-White, counterparty_spreads [(tenor, spread)] "
