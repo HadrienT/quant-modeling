@@ -151,3 +151,28 @@ def test_scripts_are_checked_one_at_a_time(monkeypatch):
 
     asyncio.run(both())
     assert most == [1, 1, 1]
+
+
+def test_a_queue_of_checks_does_not_fill_the_thread_pool(monkeypatch):
+    """Every route shares that pool: past the queue a check is refused at
+    once, its thread given back."""
+    monkeypatch.setattr(compute_slots, "parses", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(compute_slots, "parse_queue", threading.BoundedSemaphore(2))
+    release = threading.Event()
+
+    def check():
+        return compute_slots.run(release.wait, 5.0, slot=False, what="pricing")
+
+    async def many():
+        kept = [asyncio.ensure_future(check()) for _ in range(2)]
+        await asyncio.sleep(0.1)
+        asked = time.perf_counter()
+        with pytest.raises(HTTPException) as refused:
+            await check()
+        assert time.perf_counter() - asked < 1.0
+        release.set()
+        assert await asyncio.gather(*kept) == [True, True]
+        return refused.value
+
+    refused = asyncio.run(many())
+    assert refused.status_code == 429 and "being checked" in refused.detail
