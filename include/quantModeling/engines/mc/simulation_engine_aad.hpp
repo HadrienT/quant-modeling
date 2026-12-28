@@ -5,6 +5,7 @@
 #include "quantModeling/core/results.hpp"
 #include "quantModeling/core/sample.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/engines/mc/line_preintegration.hpp"
 #include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/instruments/simulatable.hpp"
 #include "quantModeling/models/simulation_model.hpp"
@@ -180,7 +181,9 @@ namespace quantModeling
         // 3. precomputations, RECORDED -- on the hard defline when the payoff
         // is integrated along the spot's own Brownian motion (#747).
         const bool pre = !Tape::is_multi() && preintegrates(product, model);
-        if (!pre)
+        // The same where the vol reads the spot (SLV): roots by Newton.
+        const bool on_line = !pre && !Tape::is_multi() && preintegrates_on_line(product, model);
+        if (!pre && !on_line)
             model.init(product.timeline(), product.defline());
 
         const std::size_t dim = model.sim_dim();
@@ -216,6 +219,7 @@ namespace quantModeling
             std::vector<Number> payoffs;
             std::vector<double> gauss, point;
             std::optional<Preintegrator<Number>> pre;
+            std::optional<LinePreintegrator<Number>> line;
             std::vector<Real> score, score_term;
             std::optional<BridgedGaussians> bridge;
         };
@@ -233,6 +237,8 @@ namespace quantModeling
             w.payoffs.resize(product.payoff_labels().size());
             if (pre) // recorded once, before the mark
                 w.pre.emplace(product, *w.model, w.state.get());
+            if (on_line)
+                w.line.emplace(product, *w.model, w.state.get());
             w.gauss.assign(std::max<std::size_t>(dim, 1), 0.0);
             w.score.assign(n_params, 0.0);
             w.score_term.assign(n_params, 0.0);
@@ -286,6 +292,8 @@ namespace quantModeling
                 // recorded after the mark
                 if (w.pre)
                     w.payoffs[0] = (*w.pre)(std::span<const double>(w.gauss.data(), dim));
+                else if (w.line)
+                    w.payoffs[0] = (*w.line)(std::span<const double>(w.gauss.data(), dim));
                 else
                 {
                     m.generate_path(std::span<const double>(w.gauss.data(), dim), w.path);
@@ -366,9 +374,9 @@ namespace quantModeling
                                     // precomputations, mark.
                                     w.own_tape->rewind();
                                     w.model->put_parameters_on_tape();
-                                    if (!pre)
+                                    if (!pre && !on_line)
                                         w.model->init(product.timeline(), product.defline());
-                                    else if (!preintegrates(product, *w.model))
+                                    else if (!(pre ? preintegrates(product, *w.model) : preintegrates_on_line(product, *w.model)))
                                         throw InvalidInput("analytic preintegration: a clone of the model refuses "
                                                            "what the model takes");
                                     w.state = product.make_payoff_state();
@@ -423,6 +431,8 @@ namespace quantModeling
                               (philox ? " + Philox" : "");
         if (pre)
             res.diagnostics += " + analytic preintegration";
+        if (on_line)
+            res.diagnostics += " + preintegration, roots by Newton";
         if (parallel)
             res.diagnostics += " on " + std::to_string(workers.size()) + " threads";
 

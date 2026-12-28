@@ -77,7 +77,11 @@ namespace quantModeling
      * value_today() is the lattice price (hull_white_bermudan_swaption): the
      * exercise rule fitted here is an estimate of the optimal one, so the
      * simulated exposure is that of a slightly sub-optimal holder and its
-     * discounted mean starts just below that price.
+     * discounted mean starts just below that price. How far below, and an
+     * upper bound: HullWhiteExposureEngine::exercise_bounds().
+     *
+     * `settings.target` chooses what the continuation value is regressed
+     * from (RegressionTarget; `settings.differential` is not read here).
      */
     std::unique_ptr<FutureValue> make_future_value(const BermudanSwaption &bermudan,
                                                    const HullWhiteCurveModel &model,

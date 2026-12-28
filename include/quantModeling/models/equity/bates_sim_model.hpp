@@ -466,6 +466,15 @@ namespace quantModeling
             return true;
         }
 
+        /// The QE step matches the variance's conditional mean (Andersen 2008, eq. 17).
+        bool variance_reversion(Real &kappa, Real &theta) const override
+        {
+            if (!std::is_same_v<T, Real> || scheme_ != mc::VarianceScheme::QE)
+                return false;
+            kappa = to_double(kappa_), theta = to_double(theta_);
+            return true;
+        }
+
         /// The Poisson count's score (#495): given the jump sizes, a path
         /// with N_i jumps on steps of length dt_i has dlog p/dlambda =
         /// sum_i (N_i / lambda - dt_i), which the tape cannot see (the count

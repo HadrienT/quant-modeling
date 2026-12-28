@@ -695,13 +695,13 @@ namespace quantModeling
         EXPECT_EQ(whole.simulate(settings(100)).trade_values[0], again.simulate(settings(100)).trade_values[0]);
     }
 
-    TEST(CrossCurrencyEngine, AnOptionThatIsNotEuropeanIsRefused)
+    TEST(CrossCurrencyEngine, AnOptionWithoutAStrikeOrAnExerciseIsRefused)
     {
+        // (One that is not European is valued: testEarlyExerciseExposure.cpp.)
         const CrossCurrencyHullWhiteModel m = model();
         CrossCurrencyExposureEngine engine(m);
-        EXPECT_THROW(engine.add(VanillaOption(std::make_shared<PlainVanillaPayoff>(OptionType::Call, 1.1),
-                                              std::make_shared<AmericanExercise>(2.0))),
-                     UnsupportedInstrument);
+        EXPECT_THROW(engine.add(VanillaOption(std::make_shared<PlainVanillaPayoff>(OptionType::Call, 1.1), nullptr)),
+                     InvalidInput);
         EXPECT_THROW(engine.add(option(-1.0, 2.0, true)), InvalidInput);
     }
 

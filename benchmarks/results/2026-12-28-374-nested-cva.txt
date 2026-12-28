@@ -1,0 +1,344 @@
+$ qm_nested_mlmc_cva c ref 1
+== case c, mode ref, scale 1; reference CVA 1.000000 +- 0.000000
+value today -0.3202 +- 0.0170, sd of X_0 24.05
+E[W Vhat^+]        0.2137387 +- 0.0000750
+E[W 1{Vhat>0} X]   0.2134382 +- 0.0001492
+K = 1024: E[W (V^+ - Vhat^+)] -0.0002915 +- 0.0000346 (600000 outer paths, signs differ on 2.06%) => CVA 0.2134472 +- 0.0000826
+          check: E[W |V| 1{signs differ}] 0.0001568 +- 0.0000050 => CVA 0.2135950 +- 0.0001493
+K = 4096: E[W (V^+ - Vhat^+)] -0.0003321 +- 0.0000406 (300000 outer paths, signs differ on 1.49%) => CVA 0.2134066 +- 0.0000853
+          check: E[W |V| 1{signs differ}] 0.0001627 +- 0.0000051 => CVA 0.2136009 +- 0.0001493
+# done: c ref 1
+
+$ qm_nested_mlmc_cva a levels 1
+== case a, mode levels, scale 1; reference CVA 0.891769 +- 0.000000
+level table: 35.7 s CPU
+ l        M | E[P_l]-ref       se |  E[Delta]        se          | Var Delta |  kurtosis |    steps |  Var ind.
+ 0  2000000 |   +80.114    0.195 |   +0.0000    0.0000          | 0.000e+00 |       0.0 |      4.0 | 0.000e+00
+ 1  2000000 |   +44.812    0.158 |  -35.2733    0.0554          | 6.130e+03 |      12.4 |      7.0 | 7.913e-02
+ 2  2000000 |   +24.455    0.133 |  -20.4030    0.0367          | 2.688e+03 |      18.3 |     12.9 | 6.564e-02
+ 3  2000000 |   +12.736    0.118 |  -11.6586    0.0241          | 1.164e+03 |      25.8 |     24.9 | 5.208e-02
+ 4  2000000 |    +6.323    0.109 |   -6.2987    0.0152          | 4.637e+02 |      36.6 |     48.8 | 3.955e-02
+ 5  1875000 |    +3.200    0.107 |   -3.2250    0.0095          | 1.683e+02 |      48.7 |     96.6 | 2.888e-02
+ 6   937500 |    +1.520    0.147 |   -1.6287    0.0081          | 6.082e+01 |      70.5 |    192.1 | 2.073e-02
+ 7   468750 |    +0.713    0.205 |   -0.8164    0.0068          | 2.148e+01 |      90.4 |    383.2 | 1.473e-02
+ 8   234375 |    +0.255    0.288 |   -0.4046    0.0057          | 7.506e+00 |     121.9 |    766.2 | 1.029e-02
+ 9   117187 |    +0.570    0.407 |   -0.1938    0.0046          | 2.497e+00 |     178.2 |   1530.8 | 7.249e-03
+10    58593 |    -0.338    0.572 |   -0.1055    0.0041          | 9.818e-01 |     233.1 |   3057.5 | 5.401e-03
+11    29296 |    -0.198    0.812 |   -0.0515    0.0034          | 3.439e-01 |     340.5 |   6121.0 | 3.686e-03
+12    20000 |    +0.034    0.981 |   -0.0247    0.0025          | 1.251e-01 |     597.7 |  12256.4 | 2.537e-03
+(P, Delta in % of the CVA; Var Delta in %^2; level l = 2^l inner paths)
+fits on l = 4..12: alpha 1.00, beta 1.49, gamma 1.00, kurtosis 2^(0.48 l), beta of the indicator 0.49
+bias at 2^l inner paths: 103.523% x 2^-l
+Var P_l and Var (P_l - Vhat^+), %^2:  75922/57051 49823/31409 35631/17362 27867/9612 23671/5213 21521/2793 20364/1469 19790/780 19477/432
+plans (cost in path-steps, without the level table's):
+  CVA                    rms 1.00%: levels 3..9, bias 0.207%, 2.188e+06 steps; plain nested 1.778e+07
+  CVA                    rms 0.50%: levels 3..10, bias 0.101%, 9.410e+06 steps; plain nested 1.433e+08
+  CVA                    rms 0.25%: levels 3..11, bias 0.050%, 3.993e+07 steps; plain nested 1.122e+09
+  CVA                    rms 0.20%: levels 3..11, bias 0.050%, 6.388e+07 steps; plain nested 1.971e+09
+  CVA                    rms 0.05%: levels 3..14, bias 0.006%, 1.103e+09 steps; plain nested 1.268e+11
+  bias of the regression rms 1.00%: levels 8..8, bias 0.401%, 3.945e+05 steps; plain nested 3.945e+05
+  bias of the regression rms 0.50%: levels 9..9, bias 0.207%, 1.828e+06 steps; plain nested 1.828e+06
+  bias of the regression rms 0.25%: levels 9..11, bias 0.050%, 8.545e+06 steps; plain nested 9.039e+06
+  bias of the regression rms 0.20%: levels 9..11, bias 0.050%, 1.367e+07 steps; plain nested 1.589e+07
+  bias of the regression rms 0.05%: levels 9..13, bias 0.013%, 2.654e+08 steps; plain nested 5.487e+08
+EE profile, every date at 1% of the peak EE (levels up to 9): 1.761e+07 steps
+# done: a levels 1
+
+
+$ qm_nested_mlmc_cva c levels 1
+== case c, mode levels, scale 1; reference CVA 0.213430 +- 0.000079
+level table: 79.7 s CPU
+ l        M | E[P_l]-ref       se |  E[Delta]        se          | Var Delta |  kurtosis |    steps |  Var ind.
+ 0  2000000 |   +45.780    0.214 |   +0.0000    0.0000          | 0.000e+00 |       0.0 |      6.7 | 0.000e+00
+ 1  2000000 |   +30.232    0.178 |  -15.6774    0.0308          | 1.897e+03 |      10.7 |      9.6 | 4.137e-02
+ 2  2000000 |   +17.046    0.160 |  -13.3059    0.0239          | 1.142e+03 |      10.4 |     15.3 | 4.302e-02
+ 3  2000000 |    +9.328    0.151 |   -7.4541    0.0153          | 4.688e+02 |      17.8 |     26.8 | 4.246e-02
+ 4  2000000 |    +5.122    0.146 |   -4.2795    0.0097          | 1.900e+02 |      23.4 |     49.7 | 3.717e-02
+ 5  1875000 |    +2.898    0.148 |   -2.4299    0.0064          | 7.603e+01 |      29.8 |     95.7 | 3.092e-02
+ 6   937500 |    +1.472    0.207 |   -1.3347    0.0056          | 2.933e+01 |      38.3 |    187.7 | 2.478e-02
+ 7   468750 |    +0.071    0.290 |   -0.7164    0.0049          | 1.121e+01 |      49.7 |    371.1 | 1.914e-02
+ 8   234375 |    +0.139    0.411 |   -0.3820    0.0043          | 4.285e+00 |      70.4 |    737.6 | 1.440e-02
+ 9   117187 |    +0.837    0.584 |   -0.1993    0.0036          | 1.545e+00 |      88.7 |   1471.2 | 1.075e-02
+10    58593 |    +0.749    0.827 |   -0.1049    0.0032          | 5.951e-01 |     130.7 |   2924.2 | 7.863e-03
+11    29296 |    +0.024    1.165 |   -0.0564    0.0028          | 2.270e-01 |     141.7 |   5868.3 | 6.093e-03
+12    20000 |    +0.371    1.412 |   -0.0251    0.0019          | 6.926e-02 |     245.6 |  11746.9 | 3.962e-03
+(P, Delta in % of the CVA; Var Delta in %^2; level l = 2^l inner paths)
+fits on l = 4..12: alpha 0.92, beta 1.42, gamma 0.99, kurtosis 2^(0.41 l), beta of the indicator 0.40
+bias at 2^l inner paths: 81.217% x 2^-l
+Var P_l and Var (P_l - Vhat^+), %^2:  91252/50880 63551/25223 51506/13717 45364/7537 42386/4231 40961/2485 40186/1560 39392/1071 39633/818
+plans (cost in path-steps, without the level table's):
+  CVA                    rms 1.00%: levels 2..9, bias 0.206%, 2.120e+06 steps; plain nested 3.498e+07
+  CVA                    rms 0.50%: levels 2..10, bias 0.101%, 8.969e+06 steps; plain nested 2.834e+08
+  CVA                    rms 0.25%: levels 2..11, bias 0.045%, 3.734e+07 steps; plain nested 2.242e+09
+  CVA                    rms 0.20%: levels 2..12, bias 0.020%, 5.921e+07 steps; plain nested 3.939e+09
+  CVA                    rms 0.05%: levels 2..14, bias 0.005%, 1.003e+09 steps; plain nested 2.224e+11
+  bias of the regression rms 1.00%: levels 6..8, bias 0.406%, 5.243e+05 steps; plain nested 7.221e+05
+  bias of the regression rms 0.50%: levels 6..10, bias 0.101%, 2.354e+06 steps; plain nested 4.921e+06
+  bias of the regression rms 0.25%: levels 6..11, bias 0.045%, 1.026e+07 steps; plain nested 3.484e+07
+  bias of the regression rms 0.20%: levels 6..11, bias 0.045%, 1.634e+07 steps; plain nested 6.120e+07
+  bias of the regression rms 0.05%: levels 6..13, bias 0.010%, 2.940e+08 steps; plain nested 3.800e+09
+EE profile, every date at 1% of the peak EE (levels up to 9): 8.922e+06 steps
+# done: c levels 1
+
+$ qm_nested_mlmc_cva a run 1
+== case a, mode run, scale 1; reference CVA 0.891769 +- 0.000000
+level table: 35.7 s CPU
+independent runs of the plans of a table measured apart
+MLMC target 1.00%: levels 3..9, 100 runs: bias -0.0322(0.1026)% rms 1.0263%, 2.191e+06 steps, 0.047 s CPU a run
+MLMC target 0.20%: levels 3..11,  23 runs: bias -0.1083(0.0287)% rms 0.1751%, 6.389e+07 steps, 1.367 s CPU a run
+MLMC target 0.05%: levels 3..14,   4 runs: bias +0.0102(0.0264)% rms 0.0538%, 1.103e+09 steps, 23.543 s CPU a run
+work x variance, %^2 x steps: MLMC without its bias term 3.2766e+06
+single term, p_l ~ 2^(-1.25 l)       : first level 1, work x variance 4.8024e+06 = 1.47 x MLMC; P(level > 12) = 3.1e-05
+  12 runs for 0.2%: bias -0.0539(0.0641)% rms 0.2285%, 1.171e+08 steps; one draw: variance 2.0273e+05 (table: 2.1098e+05) %^2, kurtosis 19632, largest draw 1.31% of the sum of squares, deepest level 21
+single term, p_l ~ sqrt(E D^2 / C_l): first level 3, work x variance 3.4978e+06 = 1.07 x MLMC; P(level > 12) = 5.1e-05
+  17 runs for 0.2%: bias -0.0458(0.0318)% rms 0.1391%, 8.750e+07 steps; one draw: variance 7.5556e+04 (table: 8.1061e+04) %^2, kurtosis 113437, largest draw 5.53% of the sum of squares, deepest level 22
+# done: a run 1
+
+$ qm_nested_mlmc_cva a cert 1
+== case a, mode cert, scale 1; reference CVA 0.891769 +- 0.000000
+the regression certified: 80 000 pilot paths, basis of the state; its true bias -0.3172(0.0000)%
+paired at rms 0.25%: levels 9..11, 100 runs: estimated bias -0.3792(0.0230)%, sd of a run 0.2296%, 8.536e+06 steps, 0.176 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.25%: 3.993e+07 steps
+paired at rms 0.10%: levels 9..12, 24 runs: estimated bias -0.3189(0.0151)%, sd of a run 0.0742%, 6.091e+07 steps, 1.256 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.10%: 2.667e+08 steps
+# done: a cert 1
+
+$ qm_nested_mlmc_cva c run 1
+== case c, mode run, scale 1; reference CVA 0.213430 +- 0.000079
+level table: 79.2 s CPU
+independent runs of the plans of a table measured apart
+MLMC target 1.00%: levels 2..9, 100 runs: bias +0.1271(0.1007)% rms 1.0147%, 2.123e+06 steps, 0.104 s CPU a run
+MLMC target 0.20%: levels 2..12,  25 runs: bias +0.0360(0.0339)% rms 0.1733%, 5.918e+07 steps, 2.885 s CPU a run
+MLMC target 0.05%: levels 2..14,   4 runs: bias -0.0299(0.0170)% rms 0.0453%, 1.005e+09 steps, 48.872 s CPU a run
+work x variance, %^2 x steps: MLMC without its bias term 2.9005e+06
+single term, p_l ~ 2^(-1.25 l)       : first level 1, work x variance 4.3972e+06 = 1.52 x MLMC; P(level > 12) = 3.1e-05
+  13 runs for 0.2%: bias +0.0254(0.0485)% rms 0.1768%, 1.085e+08 steps; one draw: variance 1.7265e+05 (table: 1.7794e+05) %^2, kurtosis 5465, largest draw 0.49% of the sum of squares, deepest level 21
+single term, p_l ~ sqrt(E D^2 / C_l): first level 2, work x variance 3.0440e+06 = 1.05 x MLMC; P(level > 12) = 2.4e-05
+  19 runs for 0.2%: bias -0.0597(0.0576)% rms 0.2583%, 7.414e+07 steps; one draw: variance 1.1666e+05 (table: 1.2318e+05) %^2, kurtosis 17392, largest draw 1.12% of the sum of squares, deepest level 21
+# done: c run 1
+
+$ qm_nested_mlmc_cva c reg 1
+== case c, mode reg, scale 1; reference CVA 0.213430 +- 0.000079
+basis           paths    pilot reps | Vhat^+: bias%, sd%, rms% | sign: bias%, sd%, rms%   |  path-steps    CPU s
+default          2000    20000   60 | +0.492(0.542) 4.201 4.230 | -2.327(0.926) 7.175 7.543 |   1.472e+05    0.049
+default          5000    20000   60 | +1.254(0.355) 2.749 3.021 | -0.747(0.526) 4.074 4.142 |   1.672e+05    0.051
+default         20000    80000   60 | +1.172(0.140) 1.082 1.595 | -0.042(0.261) 2.024 2.024 |   6.695e+05    0.232
+default         50000   200000   60 | +0.855(0.128) 0.988 1.307 | -0.348(0.151) 1.167 1.218 |   1.674e+06    0.670
+default        200000   200000   30 | +0.781(0.088) 0.482 0.918 | -0.523(0.134) 0.733 0.900 |   2.677e+06    0.776
+default       1000000   200000   16 | +0.906(0.115) 0.461 1.017 | -0.246(0.063) 0.252 0.352 |   8.031e+06    1.351
+worst first     20000    80000   60 | +0.356(0.141) 1.090 1.147 | +0.052(0.258) 1.995 1.996 |   6.695e+05    0.223
+worst first   1000000   200000   16 | +0.069(0.115) 0.460 0.465 | -0.135(0.063) 0.251 0.285 |   8.031e+06    1.326
+# done: c reg 1
+
+$ qm_nested_mlmc_cva b reg 1
+== case b, mode reg, scale 1; reference CVA 0.008070 +- 0.000006
+basis           paths    pilot reps | Vhat^+: bias%, sd%, rms% | sign: bias%, sd%, rms%   |  path-steps    CPU s
+default          2000    20000   60 | +39.318(1.422) 11.017 40.832 | -23.286(3.527) 27.318 35.896 |   1.472e+05    0.048
+default          5000    20000   60 | +40.299(1.215) 9.413 41.384 | -22.670(2.372) 18.376 29.182 |   1.672e+05    0.050
+default         20000    80000   60 | +25.800(0.603) 4.672 26.220 | -9.750(1.260) 9.760 13.796 |   6.695e+05    0.224
+default         50000   200000   60 | +23.565(0.384) 2.975 23.752 | -5.153(0.689) 5.340 7.421 |   1.674e+06    0.651
+default        200000   200000   30 | +23.627(0.481) 2.633 23.773 | -5.790(0.630) 3.449 6.739 |   2.677e+06    0.762
+default       1000000   200000   16 | +21.521(0.643) 2.572 21.675 | -6.149(0.209) 0.836 6.205 |   8.031e+06    1.331
+worst first     20000    80000   60 | +4.154(0.583) 4.513 6.134 | -7.270(1.352) 10.476 12.752 |   6.695e+05    0.223
+worst first   1000000   200000   16 | -0.814(0.657) 2.629 2.752 | -3.209(0.288) 1.152 3.410 |   8.031e+06    1.318
+# done: b reg 1
+
+$ qm_nested_mlmc_cva c cert 0.5
+== case c, mode cert, scale 0.5; reference CVA 0.213430 +- 0.000079
+the regression certified: 80 000 pilot paths, basis first asset first; its true bias +1.5936(0.0622)%
+paired at rms 0.25%: levels 6..11, 50 runs: estimated bias +1.4943(0.0318)%, sd of a run 0.2248%, 1.026e+07 steps, 0.490 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.25%: 3.724e+07 steps
+paired at rms 0.10%: levels 6..12, 10 runs: estimated bias +1.4890(0.0255)%, sd of a run 0.0807%, 6.937e+07 steps, 3.315 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.10%: 2.434e+08 steps
+the regression certified: 80 000 pilot paths, basis worst first; its true bias +0.6762(0.0623)%
+paired at rms 0.25%: levels 7..11, 50 runs: estimated bias +0.4533(0.0348)%, sd of a run 0.2461%, 8.412e+06 steps, 0.401 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.25%: 3.724e+07 steps
+paired at rms 0.10%: levels 7..12, 13 runs: estimated bias +0.5652(0.0344)%, sd of a run 0.1242%, 5.743e+07 steps, 2.729 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.10%: 2.434e+08 steps
+# done: c cert 0.5
+
+$ qm_nested_mlmc_cva b run 1
+== case b, mode run, scale 1; reference CVA 0.008070 +- 0.000006
+level table: 80.0 s CPU
+independent runs of the plans of a table measured apart
+MLMC target 1.00%: levels 7..13,   7 runs: bias +1.0555(0.3843)% rms 1.4655%, 2.088e+08 steps, 9.927 s CPU a run
+MLMC target 0.20%: levels 7..16, 6.001e+09 steps, planned only
+MLMC target 0.05%: levels 7..18, 1.035e+11 steps, planned only
+work x variance, %^2 x steps: MLMC without its bias term 3.0123e+08
+single term, p_l ~ 2^(-1.25 l)       : first level 5, work x variance 4.1070e+08 = 1.36 x MLMC; P(level > 12) = 9.8e-04
+  4 runs for 1.0%: bias -1.0477(0.5990)% rms 1.5915%, 4.342e+08 steps; one draw: variance 1.1831e+06 (table: 1.2150e+06) %^2, kurtosis 16022, largest draw 4.99% of the sum of squares, deepest level 25
+single term, p_l ~ sqrt(E D^2 / C_l): first level 7, work x variance 3.0621e+08 = 1.02 x MLMC; P(level > 12) = 1.8e-03
+  4 runs for 1.0%: bias +0.8207(0.1375)% rms 0.8656%, 3.080e+08 steps; one draw: variance 3.4537e+05 (table: 4.3775e+05) %^2, kurtosis 981, largest draw 1.02% of the sum of squares, deepest level 22
+# done: b run 1
+
+$ qm_nested_mlmc_cva b cert 0.5
+== case b, mode cert, scale 0.5; reference CVA 0.008070 +- 0.000006
+the regression certified: 80 000 pilot paths, basis first asset first; its true bias +30.2903(0.1139)%
+paired at rms 0.25%: levels 7..15, 3.064e+09 steps, planned only
+unpaired (an MLMC of the CVA itself) at rms 0.25%: 3.786e+09 steps
+paired at rms 0.10%: levels 7..17, 2.028e+10 steps, planned only
+unpaired (an MLMC of the CVA itself) at rms 0.10%: 2.490e+10 steps
+the regression certified: 80 000 pilot paths, basis worst first; its true bias +5.6786(0.1018)%
+paired at rms 0.25%: levels 8..15, 4 runs: estimated bias +5.8040(0.1413)%, sd of a run 0.2825%, 2.052e+09 steps, 96.932 s CPU a run
+unpaired (an MLMC of the CVA itself) at rms 0.25%: 3.786e+09 steps
+paired at rms 0.10%: levels 8..17, 1.387e+10 steps, planned only
+unpaired (an MLMC of the CVA itself) at rms 0.10%: 2.490e+10 steps
+# done: b cert 0.5
+
+$ qm_nested_mlmc_cva a reg 1
+== case a, mode reg, scale 1; reference CVA 0.891769 +- 0.000000
+basis           paths    pilot reps | Vhat^+: bias%, sd%, rms% | sign: bias%, sd%, rms%   |  path-steps    CPU s
+default          2000    20000   60 | -0.661(0.321) 2.484 2.571 | -0.141(0.865) 6.698 6.700 |   4.400e+05    0.055
+default          5000    20000   60 | -0.372(0.216) 1.676 1.717 | -0.625(0.496) 3.845 3.896 |   5.000e+05    0.057
+default         20000    80000   60 | -0.387(0.144) 1.115 1.181 | -0.039(0.204) 1.580 1.581 |   2.000e+06    0.272
+default         50000   200000   60 | -0.396(0.073) 0.562 0.688 | -0.007(0.135) 1.043 1.043 |   5.000e+06    0.771
+default        200000   200000   30 | -0.202(0.102) 0.560 0.596 | -0.135(0.099) 0.543 0.560 |   8.000e+06    0.883
+default       1000000   200000   16 | -0.451(0.085) 0.341 0.565 | -0.164(0.067) 0.266 0.313 |   2.400e+07    1.330
+# done: a reg 1
+
+$ qm_nested_mlmc_cva a floor 1
+== case a, mode floor, scale 1; reference CVA 0.891769 +- 0.000000
+basis           paths    pilot reps | Vhat^+: bias%, sd%, rms% | sign: bias%, sd%, rms%   |  path-steps    CPU s
+default       1000000   800000    8 | -0.321(0.077) 0.217 0.388 | -0.097(0.080) 0.225 0.245 |   3.600e+07    4.272
+infinitely many main paths, pilot   20000: Vhat^+ bias -0.3824(0.2331)% sd over pilots 1.4744% | sign bias -0.1110(0.0055)% sd 0.0350%
+infinitely many main paths, pilot   80000: Vhat^+ bias -0.4478(0.1093)% sd over pilots 0.6913% | sign bias -0.0314(0.0016)% sd 0.0099%
+infinitely many main paths, pilot  200000: Vhat^+ bias -0.4559(0.0640)% sd over pilots 0.4047% | sign bias -0.0140(0.0006)% sd 0.0041%
+infinitely many main paths, pilot  800000: Vhat^+ bias -0.3285(0.0565)% sd over pilots 0.1958% | sign bias -0.0061(0.0002)% sd 0.0009%
+basis alone (degree 2,  4 buckets, fitted on the exact V): Vhat^+ bias -0.3700% | sign bias -0.00465%
+basis alone (degree 2,  8 buckets, fitted on the exact V): Vhat^+ bias -0.0989% | sign bias -0.00076%
+basis alone (degree 3,  8 buckets, fitted on the exact V): Vhat^+ bias -0.0559% | sign bias -0.00052%
+basis alone (degree 2, 16 buckets, fitted on the exact V): Vhat^+ bias -0.0180% | sign bias -0.00054%
+# done: a floor 1
+
+$ qm_nested_mlmc_cva c floor 1
+== case c, mode floor, scale 1; reference CVA 0.213430 +- 0.000079
+basis           paths    pilot reps | Vhat^+: bias%, sd%, rms% | sign: bias%, sd%, rms%   |  path-steps    CPU s
+default       1000000   800000    8 | +0.828(0.067) 0.190 0.850 | -0.167(0.091) 0.259 0.308 |   1.205e+07    3.888
+worst first   1000000   800000    8 | -0.018(0.067) 0.191 0.191 | -0.057(0.089) 0.253 0.259 |   1.205e+07    3.783
+# done: c floor 1
+
+$ qm_nested_mlmc_cva b floor 1
+== case b, mode floor, scale 1; reference CVA 0.008070 +- 0.000006
+basis           paths    pilot reps | Vhat^+: bias%, sd%, rms% | sign: bias%, sd%, rms%   |  path-steps    CPU s
+default       1000000   800000    8 | +21.520(0.315) 0.891 21.539 | -4.820(0.357) 1.010 4.925 |   1.205e+07    3.915
+worst first   1000000   800000    8 | -0.880(0.347) 0.982 1.318 | -1.908(0.407) 1.150 2.228 |   1.205e+07    3.778
+# done: b floor 1
+
+$ qm_nested_mlmc_cva a ref 1
+== case a, mode ref, scale 1; reference CVA 0.891769 +- 0.000000
+value today -8.5158 +- 0.0865, sd of X_0 122.29
+E[W Vhat^+]        0.8862836 +- 0.0001826
+E[W 1{Vhat>0} X]   0.8915267 +- 0.0005102
+K = 1024: E[W (V^+ - Vhat^+)] +0.0055918 +- 0.0001282 (600000 outer paths, signs differ on 1.10%) => CVA 0.8918754 +- 0.0002231
+          check: E[W |V| 1{signs differ}] 0.0000718 +- 0.0000192 => CVA 0.8915985 +- 0.0005106
+K = 4096: E[W (V^+ - Vhat^+)] +0.0051585 +- 0.0001191 (300000 outer paths, signs differ on 0.61%) => CVA 0.8914421 +- 0.0002180
+          check: E[W |V| 1{signs differ}] 0.0001033 +- 0.0000115 => CVA 0.8916300 +- 0.0005103
+# done: a ref 1
+
+$ qm_nested_mlmc_cva b ref 2
+== case b, mode ref, scale 2; reference CVA 0.008070 +- 0.000006
+value today 0.3202 +- 0.0170, sd of X_0 24.05
+E[W Vhat^+]        0.0078307 +- 0.0000024
+E[W 1{Vhat>0} X]   0.0079150 +- 0.0000164
+K = 1024: E[W (V^+ - Vhat^+)] +0.0002477 +- 0.0000078 (1200000 outer paths, signs differ on 2.06%) => CVA 0.0080784 +- 0.0000082
+          check: E[W |V| 1{signs differ}] 0.0001610 +- 0.0000036 => CVA 0.0080760 +- 0.0000168
+K = 4096: E[W (V^+ - Vhat^+)] +0.0002293 +- 0.0000086 (600000 outer paths, signs differ on 1.49%) => CVA 0.0080601 +- 0.0000089
+          check: E[W |V| 1{signs differ}] 0.0001606 +- 0.0000036 => CVA 0.0080756 +- 0.0000168
+# done: b ref 2
+
+$ qm_nested_mlmc_cva a run 1 554990
+== case a, mode run, scale 1; reference CVA 0.891769 +- 0.000000
+level table: 35.8 s CPU
+independent runs of the plans of a table measured apart
+MLMC target 1.00%: levels 3..9, 100 runs: bias +0.3213(0.1028)% rms 1.0775%, 2.190e+06 steps, 0.047 s CPU a run
+MLMC target 0.20%: levels 3..11,  23 runs: bias +0.0607(0.0440)% rms 0.2195%, 6.391e+07 steps, 1.370 s CPU a run
+MLMC target 0.05%: levels 3..14,   4 runs: bias -0.0105(0.0176)% rms 0.0366%, 1.104e+09 steps, 23.597 s CPU a run
+work x variance, %^2 x steps: MLMC without its bias term 3.2766e+06
+single term, p_l ~ 2^(-1.25 l)       : first level 1, work x variance 4.8024e+06 = 1.47 x MLMC; P(level > 12) = 3.1e-05
+  12 runs for 0.2%: bias -0.0644(0.0638)% rms 0.2301%, 1.164e+08 steps; one draw: variance 2.1012e+05 (table: 2.1098e+05) %^2, kurtosis 56222, largest draw 2.09% of the sum of squares, deepest level 20
+single term, p_l ~ sqrt(E D^2 / C_l): first level 3, work x variance 3.4978e+06 = 1.07 x MLMC; P(level > 12) = 5.1e-05
+  17 runs for 0.2%: bias -0.0085(0.0481)% rms 0.1983%, 8.550e+07 steps; one draw: variance 7.6648e+04 (table: 8.1061e+04) %^2, kurtosis 31727, largest draw 1.73% of the sum of squares, deepest level 21
+# done: a run 1 554990
+
+$ qm_nested_mlmc_cva a run 1 66
+== case a, mode run, scale 1; reference CVA 0.891769 +- 0.000000
+level table: 35.8 s CPU
+independent runs of the plans of a table measured apart
+MLMC target 1.00%: levels 3..9, 100 runs: bias +0.1926(0.0885)% rms 0.9060%, 2.193e+06 steps, 0.047 s CPU a run
+MLMC target 0.20%: levels 3..11,  23 runs: bias -0.0284(0.0299)% rms 0.1463%, 6.387e+07 steps, 1.369 s CPU a run
+MLMC target 0.05%: levels 3..14,   4 runs: bias -0.0166(0.0290)% rms 0.0603%, 1.103e+09 steps, 23.576 s CPU a run
+work x variance, %^2 x steps: MLMC without its bias term 3.2766e+06
+single term, p_l ~ 2^(-1.25 l)       : first level 1, work x variance 4.8024e+06 = 1.47 x MLMC; P(level > 12) = 3.1e-05
+  12 runs for 0.2%: bias -0.0218(0.0462)% rms 0.1616%, 1.170e+08 steps; one draw: variance 2.0114e+05 (table: 2.1098e+05) %^2, kurtosis 9994, largest draw 0.71% of the sum of squares, deepest level 20
+single term, p_l ~ sqrt(E D^2 / C_l): first level 3, work x variance 3.4978e+06 = 1.07 x MLMC; P(level > 12) = 5.1e-05
+  17 runs for 0.2%: bias -0.1006(0.0418)% rms 0.1996%, 8.569e+07 steps; one draw: variance 7.4831e+04 (table: 8.1061e+04) %^2, kurtosis 16938, largest draw 1.43% of the sum of squares, deepest level 21
+# done: a run 1 66
+
+$ qm_nested_mlmc_cva b levels 1
+== case b, mode levels, scale 1; reference CVA 0.008070 +- 0.000006
+level table: 80.1 s CPU
+ l        M | E[P_l]-ref       se |  E[Delta]        se          | Var Delta |  kurtosis |    steps |  Var ind.
+ 0  2000000 | +1218.389    1.905 |   +0.0000    0.0000          | 0.000e+00 |       0.0 |      6.7 | 0.000e+00
+ 1  2000000 |  +800.610    1.443 | -414.6216    0.8146          | 1.327e+06 |      10.7 |      9.6 | 4.137e-02
+ 2  2000000 |  +447.602    1.027 | -351.9014    0.6321          | 7.991e+05 |      10.4 |     15.3 | 4.302e-02
+ 3  2000000 |  +253.146    0.720 | -197.1379    0.4049          | 3.279e+05 |      17.8 |     26.8 | 4.246e-02
+ 4  2000000 |  +139.513    0.517 | -113.1807    0.2578          | 1.329e+05 |      23.4 |     49.7 | 3.717e-02
+ 5  1875000 |   +75.219    0.407 |  -64.2641    0.1684          | 5.318e+04 |      29.8 |     95.7 | 3.092e-02
+ 6   937500 |   +39.615    0.471 |  -35.3000    0.1479          | 2.052e+04 |      38.3 |    187.7 | 2.478e-02
+ 7   468750 |   +20.527    0.585 |  -18.9454    0.1293          | 7.840e+03 |      49.7 |    371.1 | 1.914e-02
+ 8   234375 |   +10.859    0.771 |  -10.1017    0.1131          | 2.997e+03 |      70.4 |    737.6 | 1.440e-02
+ 9   117187 |    +5.231    1.044 |   -5.2699    0.0960          | 1.081e+03 |      88.7 |   1471.2 | 1.075e-02
+10    58593 |    +1.397    1.453 |   -2.7753    0.0843          | 4.162e+02 |     130.7 |   2924.2 | 7.863e-03
+11    29296 |    +2.377    2.038 |   -1.4908    0.0736          | 1.588e+02 |     141.7 |   5868.3 | 6.093e-03
+12    20000 |    +0.423    2.464 |   -0.6642    0.0492          | 4.845e+01 |     245.6 |  11746.9 | 3.962e-03
+(P, Delta in % of the CVA; Var Delta in %^2; level l = 2^l inner paths)
+fits on l = 4..12: alpha 0.92, beta 1.42, gamma 0.99, kurtosis 2^(0.41 l), beta of the indicator 0.40
+bias at 2^l inner paths: 2147.935% x 2^-l
+Var P_l and Var (P_l - Vhat^+), %^2:  7257652/7123394 4165736/4007981 2109232/1972583 1036241/932586 534137/452073 310256/241978 207824/148692 160606/103857 139250/82954
+plans (cost in path-steps, without the level table's):
+  CVA                    rms 1.00%: levels 7..13, bias 0.262%, 2.082e+08 steps; plain nested 1.968e+09
+  CVA                    rms 0.50%: levels 7..14, bias 0.131%, 8.979e+08 steps; plain nested needs more than 4096 inner paths
+  CVA                    rms 0.25%: levels 7..16, bias 0.033%, 3.803e+09 steps; plain nested needs more than 4096 inner paths
+  CVA                    rms 0.20%: levels 7..16, bias 0.033%, 6.001e+09 steps; plain nested needs more than 4096 inner paths
+  CVA                    rms 0.05%: levels 7..18, bias 0.008%, 1.035e+11 steps; plain nested needs more than 4096 inner paths
+  bias of the regression rms 1.00%: levels 7..13, bias 0.262%, 1.655e+08 steps; plain nested 1.059e+09
+  bias of the regression rms 0.50%: levels 7..14, bias 0.131%, 7.199e+08 steps; plain nested needs more than 4096 inner paths
+  bias of the regression rms 0.25%: levels 7..15, bias 0.066%, 3.083e+09 steps; plain nested needs more than 4096 inner paths
+  bias of the regression rms 0.20%: levels 7..16, bias 0.033%, 4.873e+09 steps; plain nested needs more than 4096 inner paths
+  bias of the regression rms 0.05%: levels 7..18, bias 0.008%, 8.471e+10 steps; plain nested needs more than 4096 inner paths
+EE profile, every date at 1% of the peak EE (levels up to 9): 5.893e+08 steps
+# done: b levels 1
+ALLDONE3
+
+# diagnostic (not a mode of the bench): E[P_3]-ref in case a, 145 streams x 1 381 110 samples; the level table's corrections 4..11 plus the tail predict 12.774 +- 0.022
+xoshiro256++: P_3 12.7867 se 0.0118; sd over streams 0.1370 predicted 0.1421
+Philox4x32-10: P_3 12.7718 se 0.0118; sd over streams 0.1531 predicted 0.1421
+
+# diagnostic (not a mode of the bench): case a, the 0.2 % plan run 200 times on fresh streams, xoshiro256++ then Philox4x32-10 (same bench, generator swapped); planned bias +0.050 (levels 3..11) and about +0.025 (levels 3..12)
+== case a, mode run, scale 1; reference CVA 0.891769 +- 0.000000
+level table: 36.6 s CPU
+independent runs of the plans of a table measured apart
+seed 31337 total +0.0332 sd 0.1914
+  l 3 M 1381110 mean +12.7625 se 0.0100 sd 0.1417 predicted sd 0.1420; table +12.7364 (0.1180)
+  l 4 M 127261 mean -6.2987 se 0.0036 sd 0.0514 predicted sd 0.0604; table -6.2987 (0.0152)
+  l 5 M 54492 mean -3.2378 se 0.0039 sd 0.0550 predicted sd 0.0556; table -3.2250 (0.0095)
+  l 6 M 23224 mean -1.6265 se 0.0041 sd 0.0573 predicted sd 0.0512; table -1.6287 (0.0081)
+  l 7 M 9772 mean -0.8069 se 0.0035 sd 0.0500 predicted sd 0.0469; table -0.8164 (0.0068)
+  l 8 M 4086 mean -0.4068 se 0.0031 sd 0.0443 predicted sd 0.0429; table -0.4046 (0.0057)
+  l 9 M 1668 mean -0.2019 se 0.0028 sd 0.0395 predicted sd 0.0387; table -0.1938 (0.0046)
+  l 10 M 740 mean -0.1012 se 0.0026 sd 0.0374 predicted sd 0.0364; table -0.1055 (0.0041)
+  l 11 M 310 mean -0.0493 se 0.0022 sd 0.0318 predicted sd 0.0333; table -0.0515 (0.0034)
+== case a, mode run, scale 1; reference CVA 0.891769 +- 0.000000
+level table: 44.9 s CPU
+independent runs of the plans of a table measured apart
+seed 31337 total +0.0375 sd 0.1913
+  l 3 M 1348032 mean +12.7782 se 0.0101 sd 0.1431 predicted sd 0.1438; table +12.7192 (0.1180)
+  l 4 M 124125 mean -6.3048 se 0.0042 sd 0.0597 predicted sd 0.0611; table -6.3037 (0.0152)
+  l 5 M 53023 mean -3.2346 se 0.0042 sd 0.0589 predicted sd 0.0562; table -3.2172 (0.0094)
+  l 6 M 22631 mean -1.6142 se 0.0034 sd 0.0483 predicted sd 0.0518; table -1.6296 (0.0080)
+  l 7 M 9597 mean -0.8099 se 0.0033 sd 0.0463 predicted sd 0.0476; table -0.8197 (0.0068)
+  l 8 M 4021 mean -0.4062 se 0.0030 sd 0.0421 predicted sd 0.0435; table -0.4011 (0.0057)
+  l 9 M 1673 mean -0.2010 se 0.0028 sd 0.0395 predicted sd 0.0397; table -0.2019 (0.0047)
+  l 10 M 704 mean -0.0982 se 0.0028 sd 0.0390 predicted sd 0.0364; table -0.1030 (0.0040)
+  l 11 M 304 mean -0.0500 se 0.0023 sd 0.0326 predicted sd 0.0338; table -0.0517 (0.0034)
+  l 12 M 122 mean -0.0218 se 0.0019 sd 0.0274 predicted sd 0.0302; table -0.0242 (0.0024)

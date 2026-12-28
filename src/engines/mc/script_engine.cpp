@@ -847,7 +847,7 @@ namespace quantModeling
             why = "this server has no usable CUDA device";
             return std::nullopt;
         }
-        if (preintegrates(product, model))
+        if (preintegrates(product, model) || preintegrates_on_line(product, model))
         {
             why = "the analytic preintegration runs on the CPU only (#747)";
             return std::nullopt;

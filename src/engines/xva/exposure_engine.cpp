@@ -525,6 +525,9 @@ namespace quantModeling
                     " (a jump in the discount factor); build it with a flat-forward extrapolation");
             return f;
         };
+        if (settings.jump_at_default)
+            throw InvalidInput("exposure engine: a jump at default moves an exchange rate or a share, and a "
+                               "netting set in one currency holds neither");
         if (settings.historical)
         {
             settings.historical->validate();
@@ -648,11 +651,64 @@ namespace quantModeling
         pilot.state_decay = q_decay;
         pilot.deflator_slope = q_G;
         pilot_dispersion_ = 0.0;
+        // The law each date asks a path to start from (PerDate).
+        std::vector<Real> start_mean, start_sd;
         if (settings.pilot_dispersion)
         {
             if (!(*settings.pilot_dispersion >= 0.0) || !std::isfinite(*settings.pilot_dispersion))
                 throw InvalidInput("exposure engine: the pilot dispersion must be finite and >= 0");
             pilot_dispersion_ = *settings.pilot_dispersion;
+        }
+        else if (settings.historical && settings.pilot_coverage == PilotCoverage::PerDate)
+        {
+            std::vector<Real> mean_p(n), sd_p(n);
+            Real mean = 0.0, variance = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                mean = decay[i] * mean + drift[i];
+                variance = decay[i] * decay[i] * variance + sd[i] * sd[i];
+                mean_p[i] = mean;
+                sd_p[i] = std::sqrt(variance);
+            }
+            // Each date's states: four standard deviations of its scenarios,
+            // and three of where the pricing measure takes the scenarios of
+            // each earlier date.
+            pilot.fit_from.resize(n);
+            pilot.fit_to.resize(n);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                pilot.fit_from[i] = mean_p[i] - 4.0 * sd_p[i];
+                pilot.fit_to[i] = mean_p[i] + 4.0 * sd_p[i];
+            }
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                Real lo = mean_p[i] - 4.0 * sd_p[i], hi = mean_p[i] + 4.0 * sd_p[i], var = 0.0;
+                for (std::size_t j = i + 1; j < n; ++j)
+                {
+                    lo = q_decay[j] * lo + q_drift[j];
+                    hi = q_decay[j] * hi + q_drift[j];
+                    var = q_decay[j] * q_decay[j] * var + q_sd[j] * q_sd[j];
+                    const Real reach = 3.0 * std::sqrt(var);
+                    pilot.fit_from[j] = std::min(pilot.fit_from[j], lo - reach);
+                    pilot.fit_to[j] = std::max(pilot.fit_to[j], hi + reach);
+                }
+            }
+            // x(t_i) = carried x(0) + N(mean_q, var_q): centred on the
+            // date's states, two standard deviations to their edge.
+            start_mean.resize(n);
+            start_sd.resize(n);
+            Real mean_q = 0.0, var_q = 0.0, carried = 1.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                mean_q = q_decay[i] * mean_q + q_drift[i];
+                var_q = q_decay[i] * q_decay[i] * var_q + q_sd[i] * q_sd[i];
+                carried *= q_decay[i];
+                const Real centre = 0.5 * (pilot.fit_from[i] + pilot.fit_to[i]);
+                const Real wanted = 0.25 * (pilot.fit_to[i] - pilot.fit_from[i]);
+                start_mean[i] = (centre - mean_q) / carried;
+                start_sd[i] = std::sqrt(std::max(wanted * wanted - var_q, 0.0)) / carried;
+                pilot_dispersion_ = std::max(pilot_dispersion_, start_sd[i]);
+            }
         }
         else if (settings.historical)
         {
@@ -683,7 +739,8 @@ namespace quantModeling
         for (std::size_t p = 0; p < pilot.paths; ++p)
         {
             gaussian.set_path(p);
-            Real x = pilot_dispersion_ * gaussian.next();
+            Real x = start_sd.empty() ? pilot_dispersion_ * gaussian.next()
+                                      : start_mean[p % n] + start_sd[p % n] * gaussian.next();
             for (std::size_t i = 0; i < n; ++i)
             {
                 x = q_decay[i] * x + q_drift[i] + q_sd[i] * gaussian.next();
@@ -742,6 +799,7 @@ namespace quantModeling
         key.paths = pilot_count;
         key.seed = settings.seed;
         key.dispersion = settings.pilot_dispersion;
+        key.coverage = settings.pilot_coverage;
         if (settings.historical)
             key.historical = std::array<Real, 3>{settings.historical->mean_reversion,
                                                  settings.historical->long_run_rate, settings.historical->sigma};
@@ -774,6 +832,21 @@ namespace quantModeling
             scale(bonds, vols, nb, nv, trades_[k].quantity);
         }
         return margin_of(table, bonds, vols, 0.0);
+    }
+
+    ExerciseDualBound HullWhiteExposureEngine::exercise_bounds(std::size_t trade,
+                                                               const ExposureSimulationSettings &settings,
+                                                               const ExerciseDualSettings &dual, ThreadPool *pool)
+    {
+        if (trade >= trades_.size())
+            throw InvalidInput("exposure engine: there is no trade " + std::to_string(trade));
+        ExposurePaths out;
+        const Dynamics dynamics = prepare(settings, out);
+        fit_regressions(settings, dynamics, out.times, 0);
+        const ExerciseRule *rule = trades_[trade].value->exercise_rule();
+        if (rule == nullptr)
+            throw InvalidInput("exposure engine: trade " + std::to_string(trade) + " has no fitted exercise rule");
+        return exercise_dual_bound(*rule, dynamics.pricing, settings.seed, dual, pool);
     }
 
     ExposurePaths HullWhiteExposureEngine::simulate(const ExposureSimulationSettings &settings,
@@ -1090,6 +1163,9 @@ namespace quantModeling
         if (request.capital)
         {
             const CapitalInputs &c = request.capital->inputs;
+            if (c.future_exposure != FutureExposure::ExpectedProfile)
+                throw InvalidInput("exposure engine: the exposure at default path by path is fitted on the cube "
+                                   "of the paths; use simulate() and xva_report()");
             if (settings.historical)
                 throw InvalidInput("capital projection: KVA is a price and needs a risk-neutral simulation");
             if (margined)

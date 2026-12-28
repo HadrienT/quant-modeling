@@ -69,7 +69,7 @@ namespace quantModeling
         if (!(settings.differential >= 0.0) || !std::isfinite(settings.differential))
             throw InvalidInput("regression: the weight of the differentials must be finite and >= 0");
         return {settings.degree > 0 ? settings.degree : 2, settings.buckets > 0 ? settings.buckets : 4,
-                settings.differential};
+                settings.differential, settings.target};
     }
 
     BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings,

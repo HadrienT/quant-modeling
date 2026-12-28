@@ -154,7 +154,7 @@ EXAMPLES: dict[str, str] = {
     ),
     "Bermudan put, strike 100, monthly exercise": (
         "schedule(2026-11-19, 2027-10-19, 1M, TARGET, MF)\n"
-        "    if spot() < 100 and exercise(spot(), vol()) then\n"
+        "    if spot() < 100 and exercise(spot(), sqrt(vol())) then\n"
         "        pays 100 - spot()\n"
         "    endIf\n"
     ),
@@ -187,7 +187,7 @@ EXAMPLES: dict[str, str] = {
         "    done = 0\n"
         "\n"
         "schedule(2026-12-03, 2027-11-25, 1W, US, F)\n"
-        "    if spot() > 100 and spot() - 100 > (fwd(2027-12-02) - 100) * df(2027-12-02) and exercise(spot(), vol()) then\n"
+        "    if spot() > 100 and spot() - 100 > (fwd(2027-12-02) - 100) * df(2027-12-02) and exercise(spot(), sqrt(vol())) then\n"
         "        pays spot() - 100\n"
         "        done = 1\n"
         "    endIf\n"
@@ -344,7 +344,8 @@ The decision is a Longstaff-Schwartz regression on the arguments (the
 on, e.g. exercise(max(100 - spot(), 0), spot()) for a put, call(spot() / s0)
 for a note on one stock. Under a stochastic volatility the value of waiting
 also depends on the volatility, so an American or Bermudan option passes it
-too: exercise(spot() / s0, vol()). With no argument, the spots are used. A script has
+too, by its square root: exercise(spot() / s0, sqrt(vol())). With no argument, the
+spots are used. A script has
 either exercise() or call(), not both, with the same number of regressors
 everywhere, and at most one per date. The price is a lower bound for the
 holder (an estimated rule); it runs on the CPU and the GPU.

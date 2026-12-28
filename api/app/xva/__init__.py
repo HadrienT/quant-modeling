@@ -31,6 +31,7 @@ from .base import (
     NOTIONAL,
     XvaInputError,
     XvaUnavailable,
+    _EQUITY_KINDS,
 )
 from .demos import _RATING_SERIES, PORTFOLIOS, RATINGS, _Spec
 from .trades import _two_currencies, swap_script
@@ -52,6 +53,7 @@ __all__ = [
     "RATINGS",
     "XvaInputError",
     "XvaUnavailable",
+    "_EQUITY_KINDS",
     "_RATING_SERIES",
     "_Spec",
     "_two_currencies",

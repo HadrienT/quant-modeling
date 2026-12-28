@@ -8,8 +8,9 @@ the rates of their contracts — and runs the computation of the xVA page
 (xva.py) on it, with the counterparty's rating, sector and recovery and the
 netting set's collateral agreement.
 
-Equity options enter the netting set too (lot X14): European options on one or
-several shares, simulated with the interest rate (xva_equity.py).
+Equity options enter the netting set too (lot X14): European and American
+options on one or several shares, simulated with the interest rate
+(xva_equity.py).
 
 What the engine cannot hold is left out, and said so in the warnings of the
 response, never approximated in silence.
@@ -17,8 +18,9 @@ response, never approximated in silence.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Annotated, Dict, List, Literal, Optional, Tuple
 
 import quantmodeling as qm
 from pydantic import BaseModel, Field
@@ -44,6 +46,8 @@ from .xva_schemas import (
     Rating,
     XvaRequest,
     XvaResponse,
+    EQUITY_BUCKETS_DESCRIPTION,
+    EquityBuckets,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
 )
@@ -61,6 +65,15 @@ class PortfolioXvaRequest(BaseModel):
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
     cost_of_capital: float = Field(default=0.10, ge=0, le=0.5)
     wrong_way_risk: float = Field(default=0.0, ge=-30.0, le=30.0)
+    jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=dict,
+        description="Wrong-way risk by a jump, for a netting set with euros or "
+        "shares: what the counterparty's default does to the euro ('EUR') or to a "
+        "share (its ticker), as a relative move, right after the last margin call. "
+        "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
+        "left out does not move. Not together with wrong_way_risk",
+    )
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     pfe_confidence: float = Field(default=0.95, gt=0.5, lt=1.0)
@@ -224,11 +237,11 @@ def _rate_fx_trade(
 def _equity_option(
     inst: Instrument, spec: DerivativeSpec, quantity: float, d: date
 ) -> Tuple[Optional[xva._Spec], Optional[str]]:
-    """A European option on a share as the engine takes it, or why not."""
+    """An option on a share as the engine takes a European, or why not."""
     name = inst.label or inst.id
     if spec.product != "vanilla":
         return None, (
-            f"{name}: the engine has a closed form for European options only. An "
+            f"{name}: the engine takes European and American options on a share. An "
             f"option that is {spec.product.replace('_', ' ')} is left out of this "
             "netting set."
         )
@@ -264,19 +277,32 @@ def _script_trade(
     d: date,
     history: Optional[portfolio_rates.RatesHistory] = None,
 ) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
-    """A script position as the engine takes it: a European of the library
-    is the equity option its first date struck (portfolio_scripts.
-    struck_option); a script on the SOFR curve is a scripted trade, valued
-    on every path by the engine's own regression (seen from `d`: its past
-    events taken out, their terms and the rates they fixed carried, each
-    read on the curve of its reset); anything else is left out, and
-    said."""
+    """A script position as the engine takes it: a European
+    or an American of the library is the equity option its first date struck
+    (portfolio_scripts.struck_option); a script on the SOFR curve is a
+    scripted trade, valued on every path by the engine's own regression (seen
+    from `d`: its past events taken out, their terms and the rates they fixed
+    carried, each read on the curve of its reset); anything else is left out,
+    and said."""
     name = inst.label or inst.id
     option = portfolio_scripts.struck_option(spec)
     if option is not None:
         made, note = _equity_option(inst, option, quantity, d)
-        return made, note, option if made is not None else None
-    if spec.product in ("european-call", "european-put"):
+        if made is None:
+            return None, note, None
+        if spec.product.startswith("american"):
+            dates = portfolio_scripts.exercise_dates(spec, d)
+            made = replace(
+                made,
+                kind="american_option",
+                exercise_times=(
+                    None
+                    if dates is None
+                    else tuple(portfolio_rates.years(d, e) for e in dates)
+                ),
+            )
+        return made, note, option
+    if spec.product in portfolio_scripts.XVA_OPTIONS:
         return (
             None,
             f"{name}: No close of {spec.underlying} on or before its start "
@@ -323,7 +349,7 @@ def _script_trade(
         )
     return (
         None,
-        f"{name}: the engine has a closed form for European options only. This "
+        f"{name}: the engine takes European and American options on a share. This "
         "script is left out of this netting set.",
         None,
     )
@@ -397,7 +423,9 @@ def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Sp
     rest of the netting set is still valued, as the equity options next to a
     second currency are left out rather than the whole netting set refused
     (#173)."""
-    second = xva._two_currencies(specs) or any(s.kind == "equity_option" for s in specs)
+    second = xva._two_currencies(specs) or any(
+        s.kind in xva._EQUITY_KINDS for s in specs
+    )
     if not second:
         return specs
     factor = "a second currency" if xva._two_currencies(specs) else "a share"
@@ -429,6 +457,7 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         lending_spread=req.lending_spread,
         capital=CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector),
         wrong_way_risk=req.wrong_way_risk,
+        jump_at_default=req.jump_at_default,
         paths=req.paths,
         seed=req.seed,
         pfe_confidence=req.pfe_confidence,
@@ -451,7 +480,7 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
             specs = [
                 s
                 for s in specs
-                if s.kind != "equity_option" or s.underlying in equity.tickers
+                if s.kind not in xva._EQUITY_KINDS or s.underlying in equity.tickers
             ]
         return (
             f"{party.name}: {netting_set.name}",
@@ -495,6 +524,9 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
     own_rating: Rating = "A"
     borrowing_spread: float = Field(default=0.0, ge=0, le=0.1)
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
+    equity_buckets: EquityBuckets = Field(
+        default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -521,6 +553,7 @@ def compute_sensitivities(
         borrowing_spread=req.borrowing_spread,
         lending_spread=req.lending_spread,
         sector=party.sector,
+        equity_buckets=req.equity_buckets,
         paths=req.paths,
         seed=req.seed,
     )

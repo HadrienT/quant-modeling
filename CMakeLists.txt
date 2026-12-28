@@ -139,10 +139,12 @@ target_sources(quantModeling
         src/engines/xva/script_future_value.cpp
         src/utils/bucketed_regression.cpp
         src/ml/mlp.cpp
+        src/engines/xva/exercise_dual.cpp
         src/engines/xva/exposure_engine.cpp
         src/engines/xva/netting_set_report.cpp
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
+        src/engines/xva/early_exercise_option.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
@@ -160,6 +162,7 @@ target_sources(quantModeling
         src/market/svi.cpp
         src/market/svi_calibration.cpp
         src/market/svi_surface.cpp
+        src/market/andreasen_huge.cpp
         src/market/essvi.cpp
         src/market/essvi_superbucket.cpp
         src/market/dupire_from_svi.cpp
@@ -385,6 +388,11 @@ if(QM_BUILD_CLI)
   # period by a loop over the period against prefix sums.
   add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
   target_link_libraries(qm_mpor_flows_bench PRIVATE quantModeling)
+  # Items A1, A2 and A8 of blueprint/wp/23-xva.md §20 (#154): the Bermudan
+  # swaption's regression in the exposure engine against its lattice.
+  add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
+  target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
+  target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
@@ -436,6 +444,20 @@ if(QM_BUILD_CLI)
   # against the hard payoff and the conditioned knock-outs, a study (WP 26).
   add_executable(qm_numerical_smoothing_study benchmarks/numerical_smoothing_study.cpp)
   target_link_libraries(qm_numerical_smoothing_study PRIVATE quantModeling)
+  # Issue #374, the other leads (blueprint/wp/41-beyond-multilevel.md), studies:
+  # Richardson weights on the levels; nested multilevel for a CVA; FP32 paths
+  # corrected in FP64; interpolants along an exposure profile; Markovian rough
+  # Bergomi; a smoother SLV leverage.
+  foreach(study IN ITEMS ml2r_study nested_mlmc_cva fp32_levels_study chebyshev_exposure_study
+                         markovian_rough_bergomi slv_leverage_smoothness)
+    add_executable(qm_${study} benchmarks/${study}.cpp)
+    target_link_libraries(qm_${study} PRIVATE quantModeling)
+    target_compile_options(qm_${study} PRIVATE
+      $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>)
+  endforeach()
+  # Its vectorised loops hold selects that GCC only vectorises without traps.
+  target_compile_options(qm_fp32_levels_study PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-trapping-math>)
   # Issue #748: the library's numerically smoothed levels against the
   # conditioned writings on the same draws (variances, beta, cost).
   add_executable(qm_mlmc_numerical_smoothing_bench benchmarks/mlmc_numerical_smoothing.cpp)
@@ -454,6 +476,10 @@ if(QM_BUILD_CLI)
   # Issue #747: the library's autocalls against the page's greeks route.
   add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
   target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
+  # Issue #747, SLV: numerical smoothing along W_perp where the leverage reads
+  # the spot, price, delta and gamma against the site's routes (a study).
+  add_executable(qm_slv_numerical_smoothing benchmarks/slv_numerical_smoothing.cpp)
+  target_link_libraries(qm_slv_numerical_smoothing PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -548,6 +574,7 @@ if(QM_BUILD_TESTS)
     tests/testPreintegrationBates.cpp
     tests/testPreintegrationRoughBergomi.cpp
     tests/testPreintegrationAutocalls.cpp
+    tests/testPreintegrationSlv.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -572,6 +599,7 @@ if(QM_BUILD_TESTS)
     tests/testSimModelClone.cpp
     tests/testBarrierMonitoring.cpp
     tests/testLastStep.cpp
+    tests/testAndreasenHuge.cpp
     tests/testESSVI.cpp
     tests/testESSVISuperbucket.cpp
     tests/testKnockOut.cpp
@@ -652,7 +680,7 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
-    tests/testExposureRegression.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testJumpAtDefault.cpp    tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp
@@ -660,6 +688,7 @@ if(QM_BUILD_TESTS)
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
     tests/testCapitalFutureDelta.cpp
+    tests/testInternalModelCapital.cpp
     tests/testCapitalUnderlyingPaths.cpp
     tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp

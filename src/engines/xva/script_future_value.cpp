@@ -36,6 +36,8 @@ namespace quantModeling
                               const HullWhiteCurveModel &model, const ScriptExposureSettings &settings)
                 : script_(std::move(script)), ctx_(ctx), model_(model), regression_(resolved(settings.regression))
             {
+                if (settings.regression.target != RegressionTarget::Realised)
+                    throw InvalidInput("script future value: a script is regressed from its own cash flows only");
                 if (settings.pricing_paths < 1000)
                     throw InvalidInput("script future value: at least 1000 pricing paths");
                 ScriptedProduct<Real> product(script_, ctx_);
@@ -188,6 +190,8 @@ namespace quantModeling
                         std::vector<std::pair<std::vector<Real>, Points>> by_regime;
                         for (std::size_t p = 0; p < N; ++p)
                         {
+                            if (!pilot.fits(p, i))
+                                continue;
                             const Real *vars =
                                 e == kNone ? nullptr : variables.data() + (p * E + e) * columns();
                             key.clear();

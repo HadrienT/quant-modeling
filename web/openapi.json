@@ -146,7 +146,7 @@
           },
           "cva_independent": {
             "$ref": "#/components/schemas/Estimate",
-            "description": "CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk is set"
+            "description": "CVA with the counterparty's default independent of the exposure; equal to cva unless wrong_way_risk or jump_at_default is set"
           },
           "cva_rule_of_thumb": {
             "description": "\u2212spread \u00d7 EPE \u00d7 T",
@@ -833,6 +833,15 @@
             "title": "Cost Of Capital",
             "type": "number"
           },
+          "future_ead": {
+            "description": "Internal models method only: the exposure at default of a future date. expected_profile, the default: the Effective EPE of the profile expected today, the same in every scenario. path_by_path: the one the bank would compute then, from where each scenario is, by regression",
+            "enum": [
+              "expected_profile",
+              "path_by_path"
+            ],
+            "title": "Future Ead",
+            "type": "string"
+          },
           "lgd": {
             "anyOf": [
               {
@@ -887,6 +896,17 @@
             ],
             "title": "Sector",
             "type": "string"
+          },
+          "stressed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StressedCalibrationInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Internal models method only: also compute the capital under a stressed calibration and hold the larger (CRE53.7). None, the default, does not"
           }
         },
         "title": "CapitalInput",
@@ -937,9 +957,47 @@
             "title": "Expected Ead Error",
             "type": "array"
           },
+          "future_ead": {
+            "anyOf": [
+              {
+                "enum": [
+                  "expected_profile",
+                  "path_by_path"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the EAD of a future date was taken; None under SA-CCR, whose EAD is path by path",
+            "title": "Future Ead"
+          },
           "investment_grade": {
             "title": "Investment Grade",
             "type": "boolean"
+          },
+          "kva_dispersion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With future_ead path_by_path: what the dispersion of the future capital adds to the KVA, with the error of the paired difference"
+          },
+          "kva_expected_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With future_ead path_by_path: the KVA the expected profile gives"
           },
           "lgd": {
             "title": "Lgd",
@@ -986,6 +1044,17 @@
           "sector": {
             "title": "Sector",
             "type": "string"
+          },
+          "stressed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StressedCapitalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Both calibrations, when a stressed one was asked for"
           },
           "times": {
             "items": {
@@ -6239,6 +6308,47 @@
         "title": "Instrument",
         "type": "object"
       },
+      "JumpAtDefaultOut": {
+        "description": "The scenario of the request's `jump_at_default`. `adjustments.cva`, the\ntrades' CVA and the exposure here are with the jump; `adjustments.dva` is on\nthe scenarios where the counterparty is alive; `adjustments.cva_independent`\nand every other figure of the response are without it.",
+        "properties": {
+          "explanation": {
+            "description": "What the scenario assumes, in plain terms",
+            "title": "Explanation",
+            "type": "string"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/PricingExposure",
+            "description": "The exposure given that the counterparty defaults at each date: the trades after the jump, the collateral called before it"
+          },
+          "exposure_uncollateralised": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingExposure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same without the CSA (CSA only)"
+          },
+          "jumps": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Relative move at default, by name",
+            "title": "Jumps",
+            "type": "object"
+          }
+        },
+        "required": [
+          "jumps",
+          "explanation",
+          "exposure",
+          "exposure_uncollateralised"
+        ],
+        "title": "JumpAtDefaultOut",
+        "type": "object"
+      },
       "KernelEntry": {
         "description": "One GPU kernel a script's pricing runs.",
         "properties": {
@@ -8256,6 +8366,16 @@
             "title": "Device",
             "type": "string"
           },
+          "jump_at_default": {
+            "additionalProperties": {
+              "maximum": 2.0,
+              "minimum": -0.95,
+              "type": "number"
+            },
+            "description": "Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk",
+            "title": "Jump At Default",
+            "type": "object"
+          },
           "lending_spread": {
             "default": 0.0,
             "maximum": 0.1,
@@ -8329,6 +8449,16 @@
             "minimum": 0.0,
             "title": "Borrowing Spread",
             "type": "number"
+          },
+          "equity_buckets": {
+            "additionalProperties": {
+              "maximum": 13.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "description": "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12",
+            "title": "Equity Buckets",
+            "type": "object"
           },
           "lending_spread": {
             "default": 0.0,
@@ -11861,8 +11991,110 @@
         "title": "SABRPathRequest",
         "type": "object"
       },
+      "SaCvaCurrency": {
+        "description": "A currency other than the dollar: its bucket of the interest-rate class\nand that of the FX class (MAR50.54, 50.59).",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "fx_delta": {
+            "description": "Sensitivity to a relative shift of the exchange rate, per unit",
+            "title": "Fx Delta",
+            "type": "number"
+          },
+          "fx_delta_risk_weight": {
+            "title": "Fx Delta Risk Weight",
+            "type": "number"
+          },
+          "fx_vega": {
+            "description": "Sensitivity to a relative shift of its volatility, per unit",
+            "title": "Fx Vega",
+            "type": "number"
+          },
+          "fx_vega_risk_weight": {
+            "title": "Fx Vega Risk Weight",
+            "type": "number"
+          },
+          "interest_rate_delta": {
+            "description": "Sensitivity to the risk-free yield of each tenor, per unit",
+            "items": {
+              "type": "number"
+            },
+            "title": "Interest Rate Delta",
+            "type": "array"
+          },
+          "interest_rate_vega": {
+            "title": "Interest Rate Vega",
+            "type": "number"
+          }
+        },
+        "required": [
+          "currency",
+          "interest_rate_delta",
+          "interest_rate_vega",
+          "fx_delta",
+          "fx_vega",
+          "fx_delta_risk_weight",
+          "fx_vega_risk_weight"
+        ],
+        "title": "SaCvaCurrency",
+        "type": "object"
+      },
+      "SaCvaEquity": {
+        "description": "A share and its bucket of the equity class (MAR50.70).",
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "integer"
+          },
+          "bucket_source": {
+            "description": "`given` by the request, `index` for a qualified index, `unassigned` for a share whose sector is not known: bucket 11",
+            "enum": [
+              "given",
+              "index",
+              "unassigned"
+            ],
+            "title": "Bucket Source",
+            "type": "string"
+          },
+          "delta": {
+            "description": "Sensitivity to a relative shift of the price, per unit",
+            "title": "Delta",
+            "type": "number"
+          },
+          "delta_risk_weight": {
+            "title": "Delta Risk Weight",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vega": {
+            "description": "Sensitivity to a relative shift of the volatility, per unit",
+            "title": "Vega",
+            "type": "number"
+          },
+          "vega_risk_weight": {
+            "title": "Vega Risk Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "bucket",
+          "bucket_source",
+          "delta",
+          "vega",
+          "delta_risk_weight",
+          "vega_risk_weight"
+        ],
+        "title": "SaCvaEquity",
+        "type": "object"
+      },
       "SaCvaOut": {
-        "description": "The standardised approach for CVA risk (MAR50), from the sensitivities\nof the unilateral CVA.",
+        "description": "The standardised approach for CVA risk (MAR50), from the sensitivities\nof the unilateral CVA. The reporting currency is the dollar.",
         "properties": {
           "capital": {
             "title": "Capital",
@@ -11870,6 +12102,22 @@
           },
           "capital_credit_spread_delta": {
             "title": "Capital Credit Spread Delta",
+            "type": "number"
+          },
+          "capital_equity_delta": {
+            "title": "Capital Equity Delta",
+            "type": "number"
+          },
+          "capital_equity_vega": {
+            "title": "Capital Equity Vega",
+            "type": "number"
+          },
+          "capital_fx_delta": {
+            "title": "Capital Fx Delta",
+            "type": "number"
+          },
+          "capital_fx_vega": {
+            "title": "Capital Fx Vega",
             "type": "number"
           },
           "capital_interest_rate_delta": {
@@ -11896,6 +12144,22 @@
               "type": "number"
             },
             "title": "Credit Spread Tenors",
+            "type": "array"
+          },
+          "currencies": {
+            "description": "The second currency of the netting set, if any",
+            "items": {
+              "$ref": "#/components/schemas/SaCvaCurrency"
+            },
+            "title": "Currencies",
+            "type": "array"
+          },
+          "equities": {
+            "description": "The shares of the netting set, if any",
+            "items": {
+              "$ref": "#/components/schemas/SaCvaEquity"
+            },
+            "title": "Equities",
             "type": "array"
           },
           "interest_rate_delta": {
@@ -11945,6 +12209,12 @@
           "capital_interest_rate_delta",
           "capital_interest_rate_vega",
           "capital_credit_spread_delta",
+          "currencies",
+          "equities",
+          "capital_fx_delta",
+          "capital_fx_vega",
+          "capital_equity_delta",
+          "capital_equity_vega",
           "capital",
           "sector",
           "investment_grade"
@@ -15231,6 +15501,189 @@
         "title": "StressScenarioView",
         "type": "object"
       },
+      "StressWindow": {
+        "description": "The three years the stressed volatility was estimated on.",
+        "properties": {
+          "average_spread": {
+            "description": "Over the window, a decimal",
+            "title": "Average Spread",
+            "type": "number"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "history_start": {
+            "format": "date",
+            "title": "History Start",
+            "type": "string"
+          },
+          "long_run_spread": {
+            "description": "Over the whole history, a decimal",
+            "title": "Long Run Spread",
+            "type": "number"
+          },
+          "observations": {
+            "title": "Observations",
+            "type": "integer"
+          },
+          "recent_sigma": {
+            "description": "Volatility of the same series over the latest three years: what the stressed one compares with, both being realised",
+            "title": "Recent Sigma",
+            "type": "number"
+          },
+          "series": {
+            "title": "Series",
+            "type": "string"
+          },
+          "spread_series": {
+            "description": "What says that credit was stressed",
+            "title": "Spread Series",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "start",
+          "end",
+          "observations",
+          "spread_series",
+          "average_spread",
+          "long_run_spread",
+          "history_start",
+          "recent_sigma"
+        ],
+        "title": "StressWindow",
+        "type": "object"
+      },
+      "StressedCalibrationInput": {
+        "description": "The stressed calibration of the internal models method (CRE53.7): the\ncapital is then the larger of the one under the current volatility of the\ninterest rate and the one under this one.",
+        "properties": {
+          "sigma": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.05,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hull-White volatility of the stress period, absolute and per square root of a year; unset takes the realised volatility of the most volatile three years on record during which credit spreads were above their average",
+            "title": "Sigma"
+          }
+        },
+        "title": "StressedCalibrationInput",
+        "type": "object"
+      },
+      "StressedCapitalOut": {
+        "description": "Capital under the current and the stressed calibration, side by side.",
+        "properties": {
+          "current_sigma": {
+            "title": "Current Sigma",
+            "type": "number"
+          },
+          "default_capital_today_current": {
+            "title": "Default Capital Today Current",
+            "type": "number"
+          },
+          "default_capital_today_stressed": {
+            "title": "Default Capital Today Stressed",
+            "type": "number"
+          },
+          "ead_today_current": {
+            "title": "Ead Today Current",
+            "type": "number"
+          },
+          "ead_today_stressed": {
+            "title": "Ead Today Stressed",
+            "type": "number"
+          },
+          "kva_current": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "KVA under the current calibration alone"
+          },
+          "kva_stressed": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "KVA under the stressed calibration alone"
+          },
+          "mean_reversion": {
+            "description": "The same under both calibrations",
+            "title": "Mean Reversion",
+            "type": "number"
+          },
+          "retained_today": {
+            "enum": [
+              "current",
+              "stressed"
+            ],
+            "title": "Retained Today",
+            "type": "string"
+          },
+          "sigma": {
+            "description": "Stressed Hull-White volatility",
+            "title": "Sigma",
+            "type": "number"
+          },
+          "sigma_reason": {
+            "description": "Where it comes from, in plain terms",
+            "title": "Sigma Reason",
+            "type": "string"
+          },
+          "sigma_source": {
+            "enum": [
+              "historical",
+              "entered"
+            ],
+            "title": "Sigma Source",
+            "type": "string"
+          },
+          "stressed_dates": {
+            "description": "Whether each date's capital is the stressed calibration's",
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Stressed Dates",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StressWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when the request gave the volatility"
+          }
+        },
+        "required": [
+          "sigma",
+          "sigma_source",
+          "sigma_reason",
+          "current_sigma",
+          "mean_reversion",
+          "window",
+          "retained_today",
+          "stressed_dates",
+          "ead_today_current",
+          "ead_today_stressed",
+          "default_capital_today_current",
+          "default_capital_today_stressed",
+          "kva_current",
+          "kva_stressed"
+        ],
+        "title": "StressedCapitalOut",
+        "type": "object"
+      },
       "StructuralInputsResponse": {
         "properties": {
           "balance_sheet_date": {
@@ -17816,6 +18269,16 @@
           "historical": {
             "$ref": "#/components/schemas/HistoricalInput"
           },
+          "jump_at_default": {
+            "additionalProperties": {
+              "maximum": 2.0,
+              "minimum": -0.95,
+              "type": "number"
+            },
+            "description": "Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk",
+            "title": "Jump At Default",
+            "type": "object"
+          },
           "lending_spread": {
             "default": 0.0,
             "maximum": 0.1,
@@ -18003,6 +18466,17 @@
               }
             ]
           },
+          "jump_at_default": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JumpAtDefaultOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None unless the request asks for the scenario"
+          },
           "lesson": {
             "title": "Lesson",
             "type": "string"
@@ -18022,7 +18496,7 @@
             "type": "integer"
           },
           "pilot_paths": {
-            "description": "Independent paths the regression of a Bermudan was fitted on; 0 when every trade has a closed form",
+            "description": "Independent paths the regressions (of a Bermudan, a script, an American option) were fitted on; 0 when every trade has a closed form",
             "title": "Pilot Paths",
             "type": "integer"
           },
@@ -18208,6 +18682,16 @@
               }
             ],
             "description": "None for an uncollateralised netting set"
+          },
+          "equity_buckets": {
+            "additionalProperties": {
+              "maximum": 13.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "description": "The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12",
+            "title": "Equity Buckets",
+            "type": "object"
           },
           "lending_spread": {
             "default": 0.0,
@@ -18403,26 +18887,7 @@
             "type": "string"
           },
           "sa_cva": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SaCvaOut"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "None with a second currency or a share: see `sa_cva_unavailable`"
-          },
-          "sa_cva_unavailable": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sa Cva Unavailable"
+            "$ref": "#/components/schemas/SaCvaOut"
           },
           "second_factor": {
             "description": "With a second currency or a share: the exchange rate or the share's price, its market volatility, the share's dividend yield and the correlations",
@@ -18511,6 +18976,21 @@
             "title": "Description",
             "type": "string"
           },
+          "exercise_times": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Years to each exercise date of an American option that has its own dates; none when it is exercisable on any day, taken on the dates of the simulation",
+            "title": "Exercise Times"
+          },
           "fixed_rate": {
             "anyOf": [
               {
@@ -18553,6 +19033,7 @@
               "fx_forward",
               "cross_currency_swap",
               "equity_option",
+              "american_option",
               "cashflow"
             ],
             "title": "Kind",
@@ -18683,7 +19164,7 @@
                 "type": "null"
               }
             ],
-            "description": "Monte-Carlo standard error of the value today of a scripted trade, which is simulated; none for a value in closed form or on a lattice",
+            "description": "Monte-Carlo standard error of the value today of a scripted trade or of an American option, which are simulated; none for a value in closed form or on a lattice",
             "title": "Value Today Error"
           }
         },

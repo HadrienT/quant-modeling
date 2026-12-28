@@ -102,9 +102,10 @@ namespace quantModeling::scripting
      * Control variates of the targets (`n_controls` columns a block): values
      * whose expectation given the regressors is zero. Each one enters the
      * least squares times every monomial up to `control_degree`, so its
-     * coefficient may move with the state, and is then forgotten: the
+     * coefficient may move with the state. regression() leaves them out: the
      * basis's coefficients keep their expectation and lose the part of the
-     * noise the controls explain (Rasmussen 2005, see engines/mc/lsm.hpp).
+     * noise the controls explain (see engines/mc/lsm.hpp). gains() gives
+     * that part apart, row by row (Block::explained).
      */
     class BlockedExerciseRegression
     {
@@ -120,6 +121,7 @@ namespace quantModeling::scripting
             std::vector<double> targets;    ///< `rows` of them
             std::vector<double> controls;   ///< n_controls columns of `stride`
             std::vector<double> gains;      ///< the fitted values (gains())
+            std::vector<double> explained;  ///< the controls' part of the targets (gains())
             // Of each regressor: mean, sum of squares about it, range.
             std::vector<double> mean, squares, lo, hi;
             std::vector<double> triangle;     ///< [R | Q'y], square, by columns
@@ -158,7 +160,8 @@ namespace quantModeling::scripting
 
         ExerciseRegression fit_;
         std::size_t n_controls_ = 0;
-        std::size_t control_terms_ = 0; ///< a control's monomials: the first ones of the basis
+        std::size_t control_terms_ = 0;    ///< a control's monomials: the first ones of the basis
+        std::vector<double> control_beta_; ///< control_terms_ a control
         /// Monomial t = monomial parent_[t] times regressor factor_[t].
         std::vector<std::size_t> parent_, factor_;
     };
