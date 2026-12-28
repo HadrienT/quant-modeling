@@ -746,15 +746,21 @@ __all__ = [
 #: The models with no closed form over a step: a lastStepDigital there is the
 #: simulated spot's own jump, whose path-by-path derivative is zero, and
 #: `fuzzy`, which smooths comparisons, does not reach it.
-HARD_LAST_STEP_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
+HARD_LAST_STEP_MODELS = ("hull_white", "heston_hull_white")
 
 #: The models under which lastStepDigital's adjoint greeks fail (#372).
 #: Heston and SLV: the probability over the last step divides by that step's
 #: volatility, sqrt(v), which a calibrated variance that breaks Feller brings
 #: near zero, so the greeks have infinite variance (SPY: a delta of 0.39 +-
-#: 0.23 then 0.18 +- 0.02, against 0.25 to 0.27 smoothed). The models of
+#: 0.23 then 0.18 +- 0.02, against 0.25 to 0.27 smoothed). Rough
+#: Bergomi's are unbiased since #949 (its variance is lognormal, 1 / sqrt(v)
+#: has every moment) but about two to three times noisier than smoothed at the
+#: library's width, 3 % of the spot, whose bias they do not repay at the
+#: default maturity: at one year, 50,000 Sobol paths, one run's eta 5.33 +-
+#: 0.38 against 5.26 +- 0.13. At three months the ramp costs 15 % of the eta
+#: (3.64 against 4.28), nothing on the delta. The models of
 #: HARD_LAST_STEP_MODELS: the delta reads zero (#975).
-LAST_STEP_FALLBACK_MODELS = ("heston", "slv", *HARD_LAST_STEP_MODELS)
+LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi", *HARD_LAST_STEP_MODELS)
 
 #: The models that cannot condition their step on a knock-out (#369):
 #: their step into a date is not lognormal given the path. A library

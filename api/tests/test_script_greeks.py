@@ -101,7 +101,7 @@ def test_a_last_step_digital_has_a_delta_and_no_flag():
     assert "greeks_hard_threshold" not in _codes(priced)
 
 
-@pytest.mark.parametrize("model", ["rough_bergomi", "hull_white", "heston_hull_white"])
+@pytest.mark.parametrize("model", ["hull_white", "heston_hull_white"])
 @pytest.mark.parametrize("fuzzy", [False, True])
 def test_a_model_without_a_closed_form_step_flags_the_last_step_digital(model, fuzzy):
     # It writes the threshold itself, and the adjoint's delta reads zero
@@ -123,4 +123,7 @@ def test_a_model_without_a_closed_form_step_flags_the_last_step_digital(model, f
     [flag] = _hard_threshold_greeks(req, day, model, LAST_STEP, {})
     assert flag["code"] == "greeks_hard_threshold"
     assert "simulated spot" in flag["message"]
-    assert not _hard_threshold_greeks(req, day, "local_vol", LAST_STEP, {})
+    # Local vol's step is lognormal, and rough Bergomi's has Black's
+    # expectation (#949).
+    for smooth in ("rough_bergomi", "local_vol"):
+        assert not _hard_threshold_greeks(req, day, smooth, LAST_STEP, {})

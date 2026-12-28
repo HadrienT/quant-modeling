@@ -1,8 +1,7 @@
 """lastStepDigital's greeks where they fail (#372): under Heston and SLV
 whose variance breaks Feller they have infinite variance, under rough
-Bergomi they read zero. A user script there gets no greeks and a warning;
-a library digital takes them from the threshold smoothed at its measured
-eps, its price staying lastStepDigital's. The native module prices for real;
+Bergomi they are noisy. A user script under the first two gets no greeks and a warning; a library digital takes them from the
+threshold smoothed at its measured eps, its price staying lastStepDigital's. The native module prices for real;
 the database is the synthetic surface of test_script_model_choice."""
 
 import pytest
@@ -108,3 +107,43 @@ def test_a_user_script_on_last_step_digital_under_heston_gets_no_greeks(
     assert "last_step_digital_greeks_withheld" in {w.code for w in r.warnings}
     assert not r.risks and r.greeks.delta is None
     assert r.npv > 0
+
+
+def test_rough_bergomis_last_step_is_blacks():
+    """Since #949: a delta of the digital's size, where the threshold itself
+    read zero, and nothing withheld in the name of Heston's Feller condition."""
+    import quantmodeling as qm
+
+    def price(spot, eta, greeks):
+        return qm.price_script(
+            "2027-03-04\n    pays 100 * lastStepDigital(100)\n",
+            spot,
+            0.037,
+            0.011,
+            0.2,
+            "2026-12-04",
+            model="rough_bergomi",
+            rough_bergomi={"H": 0.1, "eta": eta, "rho": -0.75},
+            xi_times=[0.08, 0.25, 1.0],
+            xi_values=[0.031, 0.036, 0.042],
+            n_paths=16000,
+            seed=3,
+            sampler="sobol",
+            rng="philox",
+            greeks_method=greeks,
+            device="cpu",
+        )
+
+    r = price(100.0, 1.9, "aad")
+    risks = {x["label"]: x for x in r["risks"]}
+    # Central differences of the price on the same paths: 1 % of the spot, and
+    # 0.05 of eta.
+    bumped = {}
+    for label, spot, eta in (("spot", 1.0, 0.0), ("eta", 0.0, 0.05)):
+        up, down = (
+            price(100.0 + s * spot, 1.9 + s * eta, "none")["npv"] for s in (1, -1)
+        )
+        bumped[label] = (up - down) / (2 * (spot + eta))
+    assert risks["spot"]["value"] == pytest.approx(bumped["spot"], rel=0.02)
+    assert risks["eta"]["value"] == pytest.approx(bumped["eta"], rel=0.03)
+    assert "last_step_digital_greeks_withheld" not in {w["code"] for w in r["warnings"]}

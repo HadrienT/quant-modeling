@@ -187,8 +187,8 @@ def _device(req, model: str) -> str:
     server has one ("auto") for a multilevel price, which the GPU returns
     several times faster within the same error (WP 26 §10), and for its
     AAD greeks under local vol, where they are multilevel too (§10.2), and
-    for Heston, SLV and Heston-Hull-White, which the CPUs cannot price in
-    time; the CPU for every other run. A request for second-order greeks goes to the
+    for Heston, SLV, rough Bergomi (#949) and Heston-Hull-White, which the CPUs
+    cannot price in time; the CPU for every other run. A request for second-order greeks goes to the
     GPU too: the bump on the adjoint runs only there, and on the CPU the
     box the user ticked would come back empty."""
     if req.device is not None:
@@ -204,7 +204,8 @@ def _device(req, model: str) -> str:
     # §16.
     # Heston-Hull-White (#751): 50k paths of a 5-year call took 1.7 s on two of
     # the server's cores and 13 ms on its GPU, on the same draws.
-    if model in ("heston", "slv", "heston_hull_white"):
+    # Rough Bergomi steps seven states 365 times a year.
+    if model in ("heston", "slv", "heston_hull_white", "rough_bergomi"):
         return "auto"
     multilevel = _multilevel(req, model)["mlmc_eps"] > 0.0 or (
         _multilevel(req, model)["mlmc_rel_eps"] > 0.0
@@ -269,9 +270,9 @@ def _hard_threshold_greeks(
     (`fuzzy`) gives the adjoint something to differentiate.
 
     A crisp comparison always jumps. The bridge survivals and lastStepDigital
-    do not: the model computes them as smooth probabilities, except the models
-    with no closed form over a step (HARD_LAST_STEP_MODELS), which write the
-    threshold itself, `fuzzy` or not. A knock-out is smooth too (#369), unless
+    do not: the model computes them as smooth probabilities, except the
+    Hull-White models (HARD_LAST_STEP_MODELS), which write the threshold
+    itself, `fuzzy` or not. A knock-out is smooth too (#369), unless
     priced as its threshold.
 
     `script` and `fixings`: the script as priced (a library product started
@@ -302,10 +303,8 @@ def _hard_threshold_greeks(
         ]
     if req.fuzzy:
         return []
-    jumps = (
-        analysis["spot_comparison"]
-        or (model == "rough_bergomi" and analysis["spot_threshold_test"])
-        or (req.knock_outs_as_thresholds and analysis["knock_out"])
+    jumps = analysis["spot_comparison"] or (
+        req.knock_outs_as_thresholds and analysis["knock_out"]
     )
     if not jumps:
         return []
@@ -2436,7 +2435,8 @@ def _last_step_fallback(
             + " | greeks from a second run on the threshold smoothed at "
             f"{_width_note(eps, width, template.on_performances)}: "
             "under this model lastStepDigital's own greeks have infinite variance "
-            "(Heston, SLV) or read zero (rough Bergomi, the Hull-White models)",
+            "(Heston, SLV), two to three times the noise (rough Bergomi) or read "
+            "zero (the Hull-White models)",
         }
     )
 

@@ -752,6 +752,8 @@ namespace quantModeling::pde
         if (settings.time_steps < 1 || settings.x_intervals < 8 || settings.v_intervals < 8)
             throw std::invalid_argument("solve_pde_2d: needs 8 cells in x and v and a step");
         const PdeKnockOut *ko = problem.knock_out ? &*problem.knock_out : nullptr;
+        if (ko != nullptr && !ko->rebates.empty())
+            throw std::invalid_argument("solve_pde_2d: one rebate per date is for the 1D PDE");
         if (ko != nullptr && problem.exercise)
             throw std::invalid_argument("solve_pde_2d: a knock-out with early exercise is not supported");
         if (!problem.cash_dividend_times.empty())
