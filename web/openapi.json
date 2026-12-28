@@ -66,6 +66,17 @@
           "fca": {
             "$ref": "#/components/schemas/Estimate"
           },
+          "kva": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With a capital only"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -97,6 +108,17 @@
               }
             ],
             "title": "Move Label"
+          },
+          "mva": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With an initial margin only"
           },
           "tenor": {
             "description": "Tenor of the swap, the swaption or the spread",
@@ -14594,6 +14616,28 @@
           },
           "fca": {
             "$ref": "#/components/schemas/Estimate"
+          },
+          "kva": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With a capital only"
+          },
+          "mva": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With an initial margin only"
           }
         },
         "required": [
@@ -19633,7 +19677,7 @@
         "type": "object"
       },
       "XvaSensitivitiesRequest": {
-        "description": "The netting set whose CVA, DVA and FVA are differentiated to every\nmarket quote: every trade but a script, with or without variation\nmargin.",
+        "description": "The netting set whose adjustments are differentiated to every market\nquote: every trade but a script, with or without margin.",
         "properties": {
           "borrowing_spread": {
             "default": 0.0,
@@ -19641,6 +19685,17 @@
             "minimum": 0.0,
             "title": "Borrowing Spread",
             "type": "number"
+          },
+          "capital": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CapitalInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also differentiate the KVA, on this capital. Neither with a stressed calibration nor with an exposure at default path by path; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA"
           },
           "counterparty_issuer": {
             "anyOf": [
@@ -19722,6 +19777,13 @@
             "title": "Own Rating",
             "type": "string"
           },
+          "own_wrong_way_risk": {
+            "description": "As in the valuation; needs wrong_way_everywhere",
+            "maximum": 30.0,
+            "minimum": -30.0,
+            "title": "Own Wrong Way Risk",
+            "type": "number"
+          },
           "paths": {
             "default": 5000,
             "maximum": 20000.0,
@@ -19783,6 +19845,18 @@
             "description": "For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option",
             "title": "Volatility Term Structure",
             "type": "boolean"
+          },
+          "wrong_way_everywhere": {
+            "description": "Every adjustment under the scenario of wrong_way_risk, the unilateral CVA and the SA-CVA capital included. Not with the capital of the internal models method",
+            "title": "Wrong Way Everywhere",
+            "type": "boolean"
+          },
+          "wrong_way_risk": {
+            "description": "As in the valuation: the CVA and the DVA, and their sensitivities, are then those of this scenario",
+            "maximum": 30.0,
+            "minimum": -30.0,
+            "title": "Wrong Way Risk",
+            "type": "number"
           }
         },
         "title": "XvaSensitivitiesRequest",
@@ -19858,7 +19932,7 @@
             "type": "array"
           },
           "others": {
-            "description": "Losses given default and funding spreads",
+            "description": "Losses given default and funding spreads; the initial margin's spread, the cost of capital and the wrong-way parameters when they are used",
             "items": {
               "$ref": "#/components/schemas/AdjustmentRisks"
             },

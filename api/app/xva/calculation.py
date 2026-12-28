@@ -360,6 +360,12 @@ def _in_turn(large: bool) -> Iterator[None]:
             _LARGE_RUN.release()
 
 
+_OWN_ALONE = (
+    "own_wrong_way_risk is read by the adjustments under wrong-way risk alone: ask "
+    "for wrong_way_everywhere."
+)
+
+
 def _check_wrong_way_everywhere(req: XvaRequest) -> None:
     """Refuses what the adjustments under wrong-way risk are not computed with."""
     if (
@@ -371,10 +377,7 @@ def _check_wrong_way_everywhere(req: XvaRequest) -> None:
         )
     if req.own_wrong_way_risk != 0.0:
         if not req.wrong_way_everywhere:
-            raise XvaInputError(
-                "own_wrong_way_risk is read by the adjustments under wrong-way risk "
-                "alone: ask for wrong_way_everywhere."
-            )
+            raise XvaInputError(_OWN_ALONE)
         if req.jump_at_default:
             raise XvaInputError(
                 "jump_at_default and own_wrong_way_risk are two scenarios: ask for "
@@ -1024,6 +1027,93 @@ def _differentiated(
     return kept
 
 
+def _margin_differentiated(
+    req: XvaSensitivitiesRequest, specs: List[_Spec]
+) -> Optional[dict]:
+    """The initial margin of the run, or None. The sensitivities are those of
+    the margin the valuation shows: where that one is SIMM on every path, which
+    is not differentiated, the regression has to be asked for by name."""
+    if req.csa is None or not req.csa.initial_margin:
+        return None
+    model, _ = _margin_model(req, specs)
+    if model != "regression":
+        raise XvaInputError(
+            "The initial margin of this netting set is ISDA SIMM on every path, "
+            "which is not differentiated. Ask for the regression model "
+            "(initial_margin_model `regression`): the adjustments are then those of "
+            "that margin."
+        )
+    return {
+        "confidence": 0.99,
+        "im_today": req.csa.initial_margin_today,
+        "spread": req.borrowing_spread,
+        "model": model,
+    }
+
+
+def _capital_differentiated(
+    req: XvaSensitivitiesRequest, specs: List[_Spec]
+) -> Optional[str]:
+    """How the exposure at default of the KVA is measured, or None when no
+    capital is asked for; refuses what the library does not differentiate."""
+    if req.capital is None:
+        return None
+    method, _ = _capital_method(req, specs)
+    if req.capital.stressed is not None or req.capital.future_ead == "path_by_path":
+        raise XvaInputError(
+            "The sensitivities of the KVA are computed neither with a stressed "
+            "calibration nor with an exposure at default path by path."
+        )
+    if method == "internal_model" and req.wrong_way_everywhere:
+        raise XvaInputError(
+            "The KVA of the internal models method is not differentiated with every "
+            "adjustment under wrong-way risk: use sa_ccr, or leave "
+            "wrong_way_everywhere out."
+        )
+    beside = _has_asset(specs) or _two_currencies(specs)
+    options = {"bermudan"} | (
+        {"swaption", "equity_option", "american_option"} if beside else set()
+    )
+    if method == "sa_ccr" and any(s.kind in options for s in specs):
+        raise XvaInputError(
+            "The standardised approach (SA-CCR) moves with the price under each "
+            "option, which is differentiated for European swaptions in a netting set "
+            "in dollars alone. For the KVA of this one, ask for the method "
+            "`internal_model`."
+        )
+    return method
+
+
+def _margin_capital_warnings(req: XvaSensitivitiesRequest, margin: bool) -> List[str]:
+    """What the figures under an initial margin or wrong-way risk are worth,
+    with the measures of WP 23 (« #154 X8-A6 »)."""
+    said = []
+    if margin:
+        said.append(
+            "Initial margin: the regression of the margin is smoothed where its fitted "
+            "variance nears zero, so the adjustments differ slightly from the "
+            "valuation's, by up to about half a percent in our tests. The errors of "
+            "the CVA's and the DVA's sensitivities to the volatilities come out too "
+            "large, 1.4 to 6.5 times at 8,192 paths, more with fewer."
+        )
+        if req.csa.initial_margin_today is not None:
+            said.append(
+                "The initial margin given for today is held fixed: its own move with "
+                "the market is not in the sensitivities."
+            )
+    if req.wrong_way_everywhere and req.wrong_way_risk != 0.0:
+        said.append(
+            "Every adjustment is under the wrong-way scenario, the unilateral CVA "
+            "included: so is the SA-CVA capital computed from it."
+        )
+    elif req.wrong_way_risk != 0.0:
+        said.append(
+            "The CVA and the DVA are under the wrong-way scenario; the other "
+            "adjustments and the SA-CVA capital are without it."
+        )
+    return said
+
+
 def _regression_warnings(specs: List[_Spec]) -> List[str]:
     """How the sensitivities of trades valued by regression are approximated,
     with the biases measured in WP 23 (X8-A1)."""
@@ -1084,11 +1174,10 @@ def compute_sensitivities(
     rates = _rates_market(today)
     label, _, whole, equity = _netting_set(req, book, rates, warnings)
     specs = _differentiated(whole, book, warnings)
-    if req.csa is not None and req.csa.initial_margin:
-        raise XvaInputError(
-            "The sensitivities cover variation margin; initial margin, which is a "
-            "model of the margin fitted on the paths, is not differentiated."
-        )
+    margin = _margin_differentiated(req, specs)
+    method = _capital_differentiated(req, specs)
+    if req.own_wrong_way_risk != 0.0 and not req.wrong_way_everywhere:
+        raise XvaInputError(_OWN_ALONE)
     counterparty, own = _parties(req, rates, warnings, today)
     # Beside the interest rate: shares (lot X14) or a second currency (lot
     # X10). The run is then the two-factor one, at a fixed market volatility
@@ -1152,13 +1241,38 @@ def compute_sensitivities(
             second["market_volatilities"] = foreign.term_structure.quotes
     second_name = ", ".join(names)
     csa = _csa_argument(req)
+    capital = (
+        _capital_inputs(
+            req,
+            counterparty,
+            (
+                _default_rate(req.counterparty_rating)
+                if req.capital.pd is None
+                else None
+            ),
+            method,
+        )
+        if method is not None
+        else None
+    )
     lgd = 1.0 - req.recovery
     horizon = [max(s.start + s.tenor for s in specs)]
     investment_grade = counterparty.rating in _INVESTMENT_GRADE
     regressed = any(s.kind in _REGRESSION_DIFFERENTIATED for s in specs)
     try:
         result = _run_sensitivities(
-            req, rates, trades, counterparty, own, horizon, lgd, csa, second, regressed
+            req,
+            rates,
+            trades,
+            counterparty,
+            own,
+            horizon,
+            lgd,
+            csa,
+            second,
+            regressed,
+            margin,
+            capital,
         )
     except RuntimeError as exc:
         if second is None:
@@ -1181,6 +1295,7 @@ def compute_sensitivities(
         warnings.extend(sa_cva.bucket_warnings(tickers, buckets, req.equity_buckets))
 
     warnings.extend(_regression_warnings(specs))
+    warnings.extend(_margin_capital_warnings(req, margin is not None))
     fits = [("USD", rates)]
     if foreign is not None:
         fits.append(("EUR", foreign.rates))
@@ -1283,7 +1398,7 @@ def compute_sensitivities(
         swaption_vols=vol_risks(result["swaption_vols"], rates.vol_trades),
         counterparty_spreads=risks(result["counterparty_spreads"]),
         own_credit=risks(result["own_credit"]),
-        others=risks(result["others"]),
+        others=risks([_per_reference_notional(row) for row in result["others"]]),
         foreign_swap_rates=risks(
             [
                 {**row, "label": in_euros(row["label"])}
@@ -1295,7 +1410,12 @@ def compute_sensitivities(
             foreign.rates.vol_trades if foreign is not None else [],
         ),
         second_factor=risks(second_factor),
-        model_risks=risks([{"expiry": 0.0, **row} for row in result["model_risks"]]),
+        model_risks=risks(
+            [
+                _per_reference_notional({"expiry": 0.0, **row})
+                for row in result["model_risks"]
+            ]
+        ),
         sa_cva=SaCvaOut(**sa, sector=req.sector, investment_grade=investment_grade),
         hull_white=HullWhiteInput(
             mean_reversion=result["hull_white"]["mean_reversion"],
@@ -1319,12 +1439,44 @@ def compute_sensitivities(
             second is not None,
             term_structure=second is not None and req.volatility_term_structure,
             issuers=bool(counterparty.issuer or own.issuer),
+            held=margin is not None or capital is not None or req.wrong_way_risk != 0.0,
         ),
     )
 
 
+def _per_reference_notional(row: dict) -> dict:
+    """The row of a wrong-way parameter in the unit of the request, per
+    reference notional; any other as it is."""
+    if "wrong-way parameter" not in row["label"]:
+        return row
+    return {
+        **{
+            k: (
+                {name: x / NOTIONAL for name, x in v.items()}
+                if isinstance(v, dict)
+                else v
+            )
+            for k, v in row.items()
+        },
+        "level": row["level"] * NOTIONAL,
+        "move": 1.0,
+        "move_label": "+1",
+    }
+
+
 def _run_sensitivities(
-    req, rates, trades, counterparty, own, horizon, lgd, csa, second, regressed
+    req,
+    rates,
+    trades,
+    counterparty,
+    own,
+    horizon,
+    lgd,
+    csa,
+    second,
+    regressed,
+    margin,
+    capital,
 ) -> dict:
     cancellation.check()  # after the market reads and calibrations (#358)
 
@@ -1346,6 +1498,12 @@ def _run_sensitivities(
             sector=req.sector,
             investment_grade=counterparty.rating in _INVESTMENT_GRADE,
             foreign=second,
+            initial_margin=margin,
+            capital=capital,
+            # Per unit of currency in the library; per reference notional here.
+            wrong_way_b=req.wrong_way_risk / NOTIONAL,
+            wrong_way_everywhere=req.wrong_way_everywhere,
+            own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
         )
 
     shares = second is not None and "assets" in second

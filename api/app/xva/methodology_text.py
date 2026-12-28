@@ -495,8 +495,9 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
         "Not covered",
         [
-            "Scripts, initial margin, wrong-way risk and the capital adjustments "
-            "are not differentiated.",
+            "Scripts, an initial margin that is SIMM on every path, a jump at the "
+            "counterparty's default, and a capital with a stressed calibration or an "
+            "exposure at default path by path are not differentiated.",
         ],
     ),
     (
@@ -606,11 +607,38 @@ _TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
+_HELD_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Margin, capital and wrong-way risk",
+        [
+            "Three quantities are solved on all the scenarios together: the "
+            "regression that gives the initial margin, the exposure expected by the "
+            "internal models method, and the level a(t) that keeps the CDS repriced "
+            "when the hazard rate follows the value. They move with the market, and "
+            "holding them fixed would give wrong sensitivities.",
+            "Each comes from equations summed over the scenarios. A scenario "
+            "therefore carries its share of those equations, weighted so that the "
+            "total does not depend on the quantity solved: its derivative, taken "
+            "alone, then holds the whole effect. Checked against moving each input "
+            "and solving everything again.",
+            "The errors take in the noise of what is solved: it is solved again on "
+            "eight groups of scenarios, and the spread between the groups is the "
+            "error shown.",
+        ],
+    ),
+]
+
+
 def sensitivities_methodology(
-    two_factors: bool = False, term_structure: bool = False, issuers: bool = False
+    two_factors: bool = False,
+    term_structure: bool = False,
+    issuers: bool = False,
+    held: bool = False,
 ) -> List[MethodologySection]:
+    """`held`: an initial margin, a capital or wrong-way risk."""
     sections = (
         _SENSITIVITY_SECTIONS
+        + (_HELD_SECTIONS if held else [])
         + (_TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
         + (_ISSUER_SECTIONS if issuers else [])

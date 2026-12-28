@@ -965,9 +965,8 @@ EquityBucketSource = Literal["given", "index", "unassigned"]
 
 
 class XvaSensitivitiesRequest(BaseModel):
-    """The netting set whose CVA, DVA and FVA are differentiated to every
-    market quote: every trade but a script, with or without variation
-    margin."""
+    """The netting set whose adjustments are differentiated to every market
+    quote: every trade but a script, with or without margin."""
 
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -997,6 +996,32 @@ class XvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    capital: Optional[CapitalInput] = Field(
+        default_factory=lambda: None,
+        description="Also differentiate the KVA, on this capital. Neither with a "
+        "stressed calibration nor with an exposure at default path by path; "
+        "sa_ccr takes neither a Bermudan nor an option beside a second factor. "
+        "None: no KVA",
+    )
+    wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="As in the valuation: the CVA and the DVA, and their "
+        "sensitivities, are then those of this scenario",
+    )
+    wrong_way_everywhere: bool = Field(
+        default_factory=lambda: False,
+        description="Every adjustment under the scenario of wrong_way_risk, the "
+        "unilateral CVA and the SA-CVA capital included. Not with the capital of "
+        "the internal models method",
+    )
+    own_wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="As in the valuation; needs wrong_way_everywhere",
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -1019,6 +1044,10 @@ class AdjustmentRisks(BaseModel):
     cva_unilateral: Estimate = Field(
         description="The regulatory CVA's: the bank assumed default-free"
     )
+    mva: Optional[Estimate] = Field(
+        default=None, description="With an initial margin only"
+    )
+    kva: Optional[Estimate] = Field(default=None, description="With a capital only")
     move: Optional[float] = Field(
         default=None,
         description="For a quantity that is not a rate: the move the page shows "
@@ -1038,6 +1067,10 @@ class SensitivityAdjustments(BaseModel):
     fca: Estimate
     fba: Estimate
     cva_unilateral: Estimate
+    mva: Optional[Estimate] = Field(
+        default=None, description="With an initial margin only"
+    )
+    kva: Optional[Estimate] = Field(default=None, description="With a capital only")
 
 
 class SaCvaCurrency(BaseModel):
@@ -1121,7 +1154,8 @@ class XvaSensitivitiesResponse(BaseModel):
     counterparty_spreads: List[AdjustmentRisks]
     own_credit: List[AdjustmentRisks]
     others: List[AdjustmentRisks] = Field(
-        description="Losses given default and funding spreads"
+        description="Losses given default and funding spreads; the initial margin's "
+        "spread, the cost of capital and the wrong-way parameters when they are used"
     )
     foreign_swap_rates: List[AdjustmentRisks] = Field(
         default_factory=list,
