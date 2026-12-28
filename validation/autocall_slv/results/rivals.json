@@ -1,0 +1,30 @@
+{
+ "rough_bergomi_fit": {
+  "H": 0.08598365084759621,
+  "eta": 2.3281145986387064,
+  "rho": -0.99,
+  "iv_rmse_pts": 0.5135143060926116
+ },
+ "athena": {
+  "black_scholes_vol": 0.20989086436840512,
+  "black_scholes": 965.7272934752208,
+  "rough_bergomi": {
+   "price": 973.6415275109977,
+   "se": 0.33229025375067445,
+   "paths": 262144
+  }
+ },
+ "phoenix": {
+  "black_scholes_vol": 0.2013162133746017,
+  "black_scholes": 1033.6130662399614,
+  "rough_bergomi": {
+   "price": 1010.8935799831349,
+   "se": 0.2274215541832829,
+   "paths": 262144
+  }
+ },
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 48
+ }
+}

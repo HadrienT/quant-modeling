@@ -7,22 +7,14 @@
 
 namespace quantModeling
 {
-    std::string reduction_obstacle(const XvaInputs &in)
-    {
-        if (in.initial_margin)
-            return "the initial margin is fitted on the values of every path, for the netting set and for "
-                   "each trade's share";
-        return {};
-    }
-
     NettingSetRequest netting_set_request(const XvaInputs &in, bool option_underlying)
     {
-        if (const std::string why = reduction_obstacle(in); !why.empty())
-            throw InvalidInput("xVA report without the cube: " + why);
+        if (in.initial_margin && !in.csa)
+            throw InvalidInput("xVA report: initial margin needs a collateral agreement");
         if (!(in.lgd_counterparty >= 0.0 && in.lgd_counterparty <= 1.0) ||
             !(in.lgd_own >= 0.0 && in.lgd_own <= 1.0))
             throw InvalidInput("xVA report: loss given default must be in [0, 1]");
-        if (!std::isfinite(in.collateral_spread) || !(in.cost_of_capital >= 0.0))
+        if (!std::isfinite(in.initial_margin_spread) || !std::isfinite(in.collateral_spread) || !(in.cost_of_capital >= 0.0))
             throw InvalidInput("xVA report: spreads must be finite and the cost of capital >= 0");
 
         NettingSetRequest out;
@@ -58,6 +50,16 @@ namespace quantModeling
             if (in.csa)
                 collateral = running_cost_weights(times, in.counterparty, in.own, in.collateral_spread);
         };
+        if (in.initial_margin)
+        {
+            NettingSetMargin margin;
+            margin.settings = *in.initial_margin;
+            margin.anchored_on_simm = in.margin_model != XvaInputs::MarginModel::Regression;
+            margin.simm_per_path = in.margin_model == XvaInputs::MarginModel::SimmPerPath;
+            out.margin_fit = margin;
+            out.margin_weights = [in](const std::vector<Time> &times, std::vector<Real> &on_margin)
+            { on_margin = running_cost_weights(times, in.counterparty, in.own, in.initial_margin_spread); };
+        }
         if (in.wrong_way_b != 0.0)
         {
             NettingSetWrongWay ww;
@@ -112,6 +114,17 @@ namespace quantModeling
         report.fva_error = reduced.funding.error;
         report.colva = reduced.weighted_collateral.value;
         report.colva_error = reduced.weighted_collateral.error;
+        if (in.initial_margin)
+        {
+            report.initial_margin_today = reduced.initial_margin_today;
+            report.initial_margin_posted_today = reduced.initial_margin_posted_today;
+            report.expected_initial_margin = reduced.expected_initial_margin;
+            report.expected_initial_margin_error = reduced.expected_initial_margin_error;
+            report.expected_initial_margin_posted = reduced.expected_initial_margin_posted;
+            report.expected_initial_margin_posted_error = reduced.expected_initial_margin_posted_error;
+            report.mva = reduced.weighted_margin.value;
+            report.mva_error = reduced.weighted_margin.error;
+        }
         report.kva = reduced.weighted_capital.value;
         report.kva_error = reduced.weighted_capital.error;
         report.capital = reduced.capital;
@@ -124,19 +137,23 @@ namespace quantModeling
                                         const ExposureSimulationSettings &settings, const XvaInputs &in)
     {
         ReducedXvaReport out;
-        out.reason = reduction_obstacle(in);
-        if (!out.reason.empty())
-            return out;
         NettingSetRequest request = netting_set_request(in, settings.option_underlying);
         request.device_only = true;
+        // The request says which margin comes from SIMM; `settings`, which
+        // version of it.
+        ExposureSimulationSettings run = settings;
+        run.simm = false;
         try
         {
-            const NettingSetExposure reduced = engine.simulate_netting_set(settings, request);
+            const NettingSetExposure reduced = engine.simulate_netting_set(run, request);
             out.report = xva_report(reduced, in);
             out.trade_values_today = reduced.trade_values_today;
             out.trade_values_today_error = reduced.trade_values_today_error;
             out.pilot_paths = reduced.pilot_paths;
             out.gpus = reduced.gpus;
+            out.margin_table = reduced.margin_table;
+            out.simm_today = reduced.simm_today;
+            out.simm_version = reduced.simm_version;
         }
         catch (const gpu::GpuUnavailable &e)
         {

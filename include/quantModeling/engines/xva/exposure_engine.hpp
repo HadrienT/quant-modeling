@@ -217,6 +217,26 @@ namespace quantModeling
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_capital)> weights;
     };
 
+    /**
+     * @brief Initial margin fitted on the run's own paths, on a device
+     *        (#281): the margin xva_report() computes from the cube, for the
+     *        netting set and, with the contributions, for each of the 2K
+     *        subsets. The clean move over the margin period always counts
+     *        the trades' flows, as on a cube that keeps them.
+     */
+    struct NettingSetMargin
+    {
+        /// The regression and today's amounts (risk/initial_margin.hpp).
+        DimSettings settings;
+        /// Today's amounts are the SIMM of today, received and posted
+        /// (ExposureSimulationSettings::simm_version); `settings`' own are
+        /// not read. Needs every trade in the netting set.
+        bool anchored_on_simm = false;
+        /// Besides, the netting set's margin is the SIMM of each path at the
+        /// lagged date (the subsets keep the anchored regression).
+        bool simm_per_path = false;
+    };
+
     /// A netting set whose exposure is wanted without its cube
     /// (HullWhiteExposureEngine::simulate_netting_set).
     struct NettingSetRequest
@@ -228,7 +248,8 @@ namespace quantModeling
         std::optional<Csa> csa;
         /// The treatment of the flows of the margin period, and initial
         /// margin as profiles over the reporting dates. A margin that depends
-        /// on the path needs the cube: simulate(), then collateralise().
+        /// on the path is margin_fit or margin_model below, never the path
+        /// amounts of these settings, which are laid out on a cube.
         CollateralSettings collateral;
         /**
          * @brief Optional weights a_r and b_r of the per-path sums
@@ -267,8 +288,8 @@ namespace quantModeling
          *        CSA, its Euler share of the positive one -- with the CVA
          *        weights, the stand-alone, incremental and marginal CVA of
          *        xva_report(), with their errors. Needs `weights`, and no
-         *        initial margin (each subset would need a margin model of
-         *        its own). On a device the 2K subsets are netted in the same
+         *        initial margin but `margin_fit`'s, which gives each subset
+         *        its own. On a device the 2K subsets are netted in the same
          *        launch from each trade's values: no cube.
          */
         bool contributions = false;
@@ -304,7 +325,15 @@ namespace quantModeling
          *        kernel: no cube.
          */
         std::optional<DynamicInitialMargin> margin_model;
-        /// With `margin_model`: weights m_r, one per reporting date, of the
+        /// Or the margin fitted on this run's paths, which `contributions` go
+        /// with; or the one another run fitted that way
+        /// (NettingSetExposure::margin_table, on the same grid and trades,
+        /// evaluated on these paths, historical ones included). Only one of
+        /// the three. On a device alone: on the CPU, xva_report() reads the
+        /// same margin off the cube.
+        std::optional<NettingSetMargin> margin_fit;
+        std::optional<InitialMarginTable> margin_table;
+        /// With `margin_model` or `margin_fit`: weights m_r, one per reporting date, of the
         /// per-path sum Σ_r m_r D IM, IM the margin posted -- with running_cost_weights() at
         /// FS_B - s_IM, the MVA with its error.
         std::function<void(const std::vector<Time> &times, std::vector<Real> &on_margin)> margin_weights;
@@ -365,6 +394,13 @@ namespace quantModeling
         std::vector<Real> discounted_expected_initial_margin, discounted_expected_initial_margin_error,
             expected_initial_margin, expected_initial_margin_posted;
         Estimate weighted_margin;
+        /// With NettingSetRequest::margin_fit: the errors of E[IM], received
+        /// and posted, the fit's noise included; the fitted model; and the
+        /// SIMM of today its amounts come from, with its version.
+        std::vector<Real> expected_initial_margin_error, expected_initial_margin_posted_error;
+        InitialMarginTable margin_table;
+        std::optional<simm::TwoSidedMargin> simm_today;
+        std::string simm_version;
         /// With NettingSetRequest::wrong_way: its two sums (CVA and DVA
         /// under wrong-way risk with the weights of the report), and the
         /// netting set's a(t) on the simulation grid (empty when b = 0).
@@ -541,6 +577,10 @@ namespace quantModeling
         /// True when the run can go to the device. Otherwise `note` says why
         /// — or, for a run that insisted on the GPU, the reason is thrown.
         bool device_can_run(const ExposureSimulationSettings &settings, std::string &note) const;
+
+        /// ISDA SIMM of the trades taken together, today.
+        /// @throws InvalidInput when a trade cannot give its sensitivities.
+        simm::TwoSidedMargin simm_margin_today(const simm::MarginTable &table) const;
 
         /// The trades in the device's terms: bound, and fitted.
         xva::ExposureProgram compiled() const;

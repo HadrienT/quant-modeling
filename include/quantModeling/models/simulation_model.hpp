@@ -223,7 +223,8 @@ namespace quantModeling
          * The law of generate_path()'s path, not its values: under Heston's
          * Euler scheme the two gaussians of a step are read as W_perp's and
          * the variance's, where generate_path() reads the spot's and the
-         * rest of the variance's. After prepare_affine_log_spot().
+         * rest of the variance's. add_path_score() is then this path's.
+         * After prepare_affine_log_spot().
          */
         virtual void affine_log_spot(std::span<const double> /*gaussians*/, std::span<T> /*log_spot*/,
                                      std::span<T> /*slope*/, double & /*y*/) const
@@ -291,7 +292,7 @@ namespace quantModeling
         ///   dE[f]/dtheta = E[pathwise derivative] + E[f * dlog p(path)/dtheta],
         /// and only the first term is on the tape. When has_path_score() is
         /// true, add_path_score() adds the score dlog p/dtheta_j of the last
-        /// generate_path() to `score[j]` (j indexes parameters()), and the
+        /// generate_path() or affine_log_spot() to `score[j]` (j indexes parameters()), and the
         /// first-order adjoint engines add f times it to each risk. Second
         /// order would need the score's own derivatives: those engines refuse
         /// such a model.

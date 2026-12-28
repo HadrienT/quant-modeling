@@ -3019,10 +3019,56 @@ What the steps change, same cliquet (2 or 3 seeds):
 | 252 | 159.9 | | 128 | 4.26 | −29.0 |
 | 504 | 161.6 | | 252 | 4.15 | −25.5 |
 
-SLV is unchanged: its Euler runs already take 504 steps a year. At 504 the same
-Euler bumps under Heston gave θ = −18.4 for −25.9 exact, so SLV's variance
-risks probably carry a bias of that kind; no exact value was available to
-measure it.
+**SLV's variance risks (issue #908, 2026-12-27).** #888 left SLV's bumps to
+Euler, at 504 steps a year, for want of a reference. `qm_slv_variance_risks_bench`
+gives one: a finite-difference solver in (S, v) written apart from the
+library's, the leverage held as the paths hold it. With a leverage of 1 it gives
+Heston's exact risks back (θ −25.6 for −25.9, ξ 4.07 for 4.08, ρ −31.46 for
+−31.44). SPY's market of 2026-12-04, per 1,000 of notional, 65,536 paths; the
+library bumps by 10 % (0.1 for ρ), so the reference is given at that bump, then
+at 2 % (1 % for ρ). Mean of the seeds, its error in brackets, then one run's
+reported error.
+
+Capped cliquet, 32 seeds:
+
+| Risk | Reference, 10 % | 2 % | Euler bumps | one run | QE bumps | one run |
+|---|---:|---:|---:|---:|---:|---:|
+| v0 | −2.16 | −2.18 | −1.58 (0.56) | 3.2 | −1.91 (0.21) | 1.1 |
+| κ | −0.526 | −0.537 | −0.502 (0.008) | 0.050 | −0.522 (0.006) | 0.027 |
+| θ | −25.2 | −26.2 | −24.2 (0.7) | 4.5 | −24.8 (0.5) | 2.5 |
+| ξ | 4.135 | 4.114 | 4.048 (0.024) | 0.17 | 4.122 (0.024) | 0.13 |
+| ρ | −31.47 | −31.13 | −31.31 (0.06) | 0.31 | −31.46 (0.03) | 0.21 |
+
+Athena autocall, 3 years, smoothed as the greeks run is, 15 seeds (here the mean's
+error is one run's reported error over √15):
+
+| Risk | Reference, 10 % | 2 % | Euler bumps | one run | QE bumps | one run |
+|---|---:|---:|---:|---:|---:|---:|
+| v0 | −147.9 | −147.9 | −146.9 (4.7) | 18 | −149.9 (2.0) | 7.8 |
+| κ | −3.29 | −3.27 | −3.33 (0.07) | 0.28 | −3.32 (0.04) | 0.17 |
+| θ | −803.8 | −803.7 | −800.7 (6.2) | 24 | −810.8 (4.1) | 16 |
+| ξ | 10.46 | 10.46 | 10.05 (0.24) | 0.93 | 10.61 (0.19) | 0.72 |
+| ρ | −10.39 | −10.37 | −11.23 (0.52) | 2.0 | −10.64 (0.34) | 1.3 |
+
+On the cliquet Euler's bias is real (3 to 4 errors on κ and ξ) and small: 2 to
+5 % of the risk, at most two thirds of the error one run shows. On the autocall
+it is within the noise. So the bias feared from the Heston figures of #888 is
+not there. QE's is not resolved on either product, and its errors are lower by
+a quarter to two thirds for the same ten pricings: the bumps take QE
+(`_risk_run_steps`). On the card a page request (price and greeks) takes 13 to
+16 % longer, the price and the delta being the same (V100s, median of 5,
+`benchmarks/slv_bump_scheme.py`, shared server):
+
+| Page request | Euler bumps | QE bumps |
+|---|---:|---:|
+| Capped cliquet | 0.94 s | 1.07 s |
+| Athena autocall | 1.17 s | 1.36 s |
+| One-touch | 0.99 s | 1.14 s |
+| Phoenix autocall | 1.04 s | 1.17 s |
+
+The delta and the leverage's risks still come from the
+Euler adjoint. What remains is the bump's width: on the cliquet 10 % moves θ by
+4 % and ρ by 1 %, under half of one run's error for θ and 1.6 of them for ρ.
 
 **The bias shown, with its error.** The `discretisation_bias` from halving
 the steps is |fine − coarse| from one seed: across 8 seeds its standard
@@ -4839,7 +4885,7 @@ Local vol (each asset on the Dupire surface of its stored chain, the vol directi
 
 ## § #748. Numerical smoothing as the level estimator of digitals and daily knock-outs, CPU side (2026-12-19)
 
-**Status: CPU side done (design items 1 to 4), opt-in, read by nothing on the site. GPU side not started: the adoption depends on it, and #748 holds it.** A script that does not opt in keeps its bits (checked: `qm_mlmc_conditional_bench 4000 3 before` prints the same output before and after).
+**Status: CPU side done (design items 1 to 4), opt-in, read by nothing on the site. GPU side measured on a prototype on 2026-12-27 and not adopted: see the end of this section.** A script that does not opt in keeps its bits (checked: `qm_mlmc_conditional_bench 4000 3 before` prints the same output before and after).
 
 **What exists.** `ScriptSettings::numerical_smoothing` makes `ScriptedProduct` carry a `SmoothingPlan` (`core/smoothing_plan.hpp`): the levels where its payoff jumps or has a corner, read off the script by `scripting/visitors/smoothing_planner.hpp`, with `knockOutAbove/Below` and `lastStep*()` as the thresholds they replace. The planner refuses, with the reason, a script whose levels are not few and known today (running extrema, averages, levels on a fixing to come, flags tested on many dates, rebates, several assets). Only the multilevel level samplers read the plan (`mlmc_detail::LevelSampler`, hence MLMC and MLQMC); a plain run ignores it. The model provides `log_spot_tangent()` (local vol: log-Euler and Milstein); the others are refused. The engine knows levels, not products.
 
@@ -4904,7 +4950,7 @@ In seconds, with plain Monte Carlo (cost of the levels 0 to 4 at a fixed varianc
 
 **Edge cases tested** (`NumericalSmoothing.*`, 20 tests): no root in the range, a barrier breached whatever y, a strike root beyond the barrier's, corridors whose roots cross, vol 1e-4, a spot on the barrier, several payment dates, models and scripts that must be refused, an explicit GPU refused and Auto priced on the CPU.
 
-**Not done: the GPU side** (item 5), and what it needs precisely:
+**The GPU side** (item 5), what it would need precisely (not adopted, see below):
 1. `log_spot_tangent`'s step in the device's local-vol kernel (σ, ∂σ/∂S and, on a Milstein step, ∂²σ/∂S²).
 2. The projection z → (y, z_B) after the Brownian bridge, and 7 to 21 replays of the path with the increments regenerated from the Sobol index (storing them is the alternative to measure).
 3. The Newton loop: its length varies by path, so lanes wait for the slowest. Measure the divergence, and a fixed iteration count: the correction keeps any such count unbiased.
@@ -4916,6 +4962,31 @@ In seconds, with plain Monte Carlo (cost of the levels 0 to 4 at a fixed varianc
 Also not done: the greeks (item 6): the level samplers carry `Real` only, so differentiating the sample needs the AAD route to run multilevel levels first. The opt-in is not exposed in the Python binding or the API, since nothing should use it before the GPU's measurement.
 
 Output of the runs: `benchmarks/results/2026-12-19-748-numerical-smoothing.txt`.
+
+### § #748, GPU side: measured, not adopted (2026-12-27)
+
+**Not adopted.** At the page's target (0.2 % of the price) smoothing on the card takes 3.8 to 5.8 times *longer* than the conditioned writing the site runs. The criterion was at least 3 times less.
+
+**What was measured.** `benchmarks/gpu_numerical_smoothing.cu`: one hand-written kernel for four payoffs under local vol, SPY's eSSVI grid of 2026-12-04 scaled to a spot of 100, daily dates, Milstein steps before the dates. The baseline is the library's own multilevel run (compiled script kernels), on the same card, levels and stopping rule. The prototype favours smoothing on purpose: no script runs, a node's path tests no barrier, a constant piece costs no path, and the points a replicate may start below the library's 1,024. So a "no" here holds for the script kernel.
+
+Times of one run on one V100, server otherwise quiet. The smoothed figure is the best of four starts (16, 64, 256 or 1,024 points a replicate). At 0.2 %: mean over 8 seeds of the median of 3 runs. Finer targets: 2 seeds, 1 run.
+
+| Product | 0.2 %: conditioned / smoothed | 0.05 % | 0.02 % |
+|---|---:|---:|---:|
+| digital 100, 1 year | 29.8 / 143 ms = 0.21 | 41 / 176 ms = 0.23 | 87 / 376 ms = 0.23 |
+| up-and-out call 100/120, 1 year | 112 / 506 ms = 0.22 | 1.50 / 2.06 s = 0.73 | 9.81 / 4.41 s = 2.23 |
+| double knock-out call 80/120, 1 year | 153 / 892 ms = 0.17 | 2.06 / 3.22 s = 0.64 | 12.2 / 8.83 s = 1.38 |
+| double no-touch 85/115, 6 months | 26.9 / 103 ms = 0.26 | 0.36 / 0.61 s = 0.59 | 2.14 / 1.07 s = 2.01 |
+
+The two estimators agree at every level (|z| ≤ 1.45 at 16,384 points a replicate).
+
+**Why the CPU's gain does not carry over.** The smoothing does what it promised: its variance is 6 to 118 times lower at level 0 and 11 to 389 times lower at levels 1 to 3. But a sample costs a chain of paths, one after the other on the same thread (the draw's own path, the first guess, Newton's, one a node): 5 to 28 paths a fine sample. The conditioned run is close to the card's floor at this target: at most 8,192 points a replicate and three levels, 27 to 153 ms. For the digital and the double no-touch, a lower variance has nothing left to save. For the two knock-outs, the total number of path steps is about the same on both sides, as the CPU's step count said it might be.
+
+**Tighter targets.** The gap closes as the target tightens, because the variance then decides and not the launch. At 0.05 % smoothing is still 1.4 to 4.3 times slower. At 0.02 %, which a request reaches only with 5 million paths, the most the API takes, it is 1.4 to 2.2 times faster on the barriers and still 4.3 times slower on the digital. That is under the factor of 3, with a kernel that favours it, so points 1 to 5 above are not to be written. If a use at 0.02 % appears, the up-and-out is where to start again.
+
+The CPU side stays as it is: opt-in, tested, used by nothing on the site.
+
+Output of the runs: `benchmarks/results/2026-12-27-748-numerical-smoothing-gpu.txt`.
 
 ## § #754. A long path's Sobol bridge run forward, not stored (2026-12-19)
 
@@ -4948,7 +5019,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 
 ## § #747. The analytic preintegration in the library: digitals and daily knock-outs, CPU (2026-12-21)
 
-**Status: two lots done, opt-in; the second (2026-12-27: the site's scripts on 16 paired seeds, the second order) is at the end of this section.** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. Not done, listed at the end: Bates' jumps, rough Bergomi, autocalls, SLV, the GPU, the website.
+**Status: opt-in, CPU, read by nothing on the site. Done: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps, rough Bergomi, knock-outs with a rebate (one subsection each, below). Not done: the GPU, the binding and the API (issue #747).** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. What this first lot left is listed at its end.
 
 **The method** is § #374 lead 1's. Given everything a path draws except y = W_⊥(T) / √T, ln S(t) = A(t) + c(t) y, with c(t) = √(1 − ρ²) Σ √v⁺ Δt / √T (σ t / √T under Black-Scholes). A level L has one root, (ln L − A) / c, and a barrier side the first of its dates' roots. The payoff is integrated over y between the roots (`engines/mc/preintegration.hpp`, conditional Monte Carlo: Glasserman 2003 §7.2.3; Bayer, Ben Hammouda & Tempone, `arxiv-2111.01874` §2.2).
 
@@ -4956,7 +5027,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 - *The others* (a power, payments on several dates' spots) take 8 Gauss-Legendre nodes with the rule's polynomial as control variate of one draw in every piece, as § #748: unbiased whatever the nodes, in the price and in the pathwise derivative.
 - *The adjoint* tapes A, c, the roots and the closed forms. The nodes are held fixed, which is exact because the rule is exact for every parameter value.
 - *Where it plugs in.* `SmoothingPlanner` (shared with § #748) says what the script allows; the model answers `prepare_affine_log_spot()`. `simulate` and `simulate_aad` use the route when both agree. No engine looks at a product type.
-- *Outside the rules* the flag changes no bit: running maxima, levels fixed later, averages, `vol()`; local vol, Bates with jumps, |ρ| = 1. The GPU and multilevel refuse a preintegrated run. `simulate_aad_multi`, the parallel adjoint and the generated adjoint ignore the flag and price as without it; the second order takes it since the second lot.
+- *Outside the rules* the flag changes no bit: running maxima, levels fixed later, averages, `vol()`; local vol, |ρ| = 1. The GPU and multilevel refuse a preintegrated run. `simulate_aad_multi` ignores the flag and prices as without it (it differentiates several payoffs at once, a script has one, and nothing in production calls it); the adjoint on several threads takes it, bit for bit the serial run (`Preintegration.TheBitsDoNotDependOnTheThreads`); the generated adjoint has no notion of it; the second order takes it since the second lot.
 
 Two changes of the planner reach § #748's plans too: a condition on `vol()` is now refused (it was accepted and would have read a stale value), and `df()` counts as constant between roots.
 
@@ -4999,14 +5070,14 @@ Outputs: `benchmarks/results/2026-12-21-747-preintegration.txt`. Run again: `qm_
 
 **Before the website switches** (its Heston greeks of digitals and knock-outs):
 1. ~~the 16 paired seeds against the `# eps:` widths, on the site's own scripts and grid~~: done, second lot below;
-2. `simulate_aad_multi` and the parallel adjoint, which the API's greeks may take (the second order is done, below);
+2. ~~the parallel adjoint~~ (`simulate_aad` on a pool takes the route) and ~~the second order~~ (below): done;
 3. the flag in the binding and the API, then `last_step_digital_greeks_withheld` lifted for the models and scripts the plan accepts. A script writes `lastStepDigital(K)`; the plan accepts comparisons, so it must be rewritten as `spot() > K`, as `smoothed_last_step` does today;
 4. the time on the GPU route it would replace: this one is CPU only.
 
 **What the later lots need.**
-- *Bates.* The jumps are independent of W_⊥: add their sum to A(t) in `BatesSimModel::affine_log_spot` and drop the refusal on λ > 0.
-- *Rough Bergomi.* The same virtual on its model: A and c from the simulated variance, whose driver must be kept apart from W_⊥.
-- *Autocalls.* A hand-written one on flags already works (memory coupon included, tested). The library's athena works when it starts today, as the Pricing page starts it (s0 is then known); a forward start does not. The phoenix is refused: its rebates read `#knockout_before`.
+- *Bates*: done, below.
+- *Rough Bergomi*: done, below.
+- *Autocalls.* A hand-written one on flags already works (memory coupon included, tested). The library's athena works when it starts today, as the Pricing page starts it (s0 is then known); a forward start does not. The phoenix: done, below.
 - *SLV.* The leverage depends on S, so ln S is not affine: Newton at a frozen variance path, on the prototype first.
 - *GPU.* A and c accumulated in the Heston kernel, the roots and closed forms per path, the script run twice a piece; CPU = GPU within `cpu_gpu_tolerance.hpp`.
 - *The generated adjoint* (WP 27) has no notion of the plan.
@@ -5055,7 +5126,7 @@ These times are the CPU's. The page runs Heston on the GPU, where the preintegra
 - The first lot's 7-SE bias on the up-and-out was at a width of 3 %, not the site's 1 %.
 - The prices of the price runs agree within 2.1 of the paired error on every product.
 
-**Refused by the planner**, hence on today's route: the phoenix (rebates), the ladder (a running maximum), and the scripts that write a level as an `if` on every date (accumulator, barrier reverse convertible, corridor variance swap, one-touch, range accrual, twin-win: 52 to 498 roots against 16).
+**Refused by the planner**, hence on today's route: the phoenix (rebates; taken since, below), the ladder (a running maximum), and the scripts that write a level as an `if` on every date (accumulator, barrier reverse convertible, corridor variance swap, one-touch, range accrual, twin-win: 52 to 498 roots against 16).
 
 **The second order.**
 - *Bump of the adjoint* (`simulate_aad_bumped_second_order`): takes the preintegrated route with no change, since its runs are `simulate_aad`'s. The delta is continuous, digitals and daily barriers included, so nothing is missed. The bump of ±1 % against ±0.25 % moves gamma by 1.6 % at most, below one run's error on every product.
@@ -5066,3 +5137,82 @@ These times are the CPU's. The page runs Heston on the GPU, where the preintegra
 **What it says for the site.** The case for switching is the greeks of the daily barriers, gamma first, and the double no-touch's delta. It is weak for the athena, and for the reverse convertible outside gamma. It concerns only a user who selects Heston, and the page runs on the GPU: a GPU route, then SLV (what `auto` picks for these barriers), come first.
 
 Outputs: `benchmarks/results/2026-12-27-747-preintegration-site.txt`. Run again: `qm_preintegration_bench site api/app/product_library 50000 16 4` (37 minutes on 4 cores), `site-time api/app/product_library 4096 3`, `tangent 4096`.
+
+### Bates' jumps (2026-12-27)
+
+The jumps are independent of W_⊥: their log sum goes into A(t), and the intensity's likelihood-ratio score multiplies the integral. Daily knock-outs and `lastStepDigital`, which the model refuses with jumps because its last step is then a mixture, are priced: the preintegration reads the thresholds they stand for.
+
+SPY's fit with λ = 0.5 a year, jump mean −0.1, jump vol 0.15; daily monitoring, one year. Delta: 2 seeds × 400,000 paths. Time: the adjoint, one thread. Container, Intel Xeon, 4 cores, no GPU.
+
+| Product | Writing | Delta | Variance | Kurtosis | µs a path |
+|---|---|---|---|---|---|
+| digital | width 1 % | 1.5315 ± 0.0094 | 70.5 | 29 | 45.7 |
+| | width 3 % | 1.5343 ± 0.0053 | 22.0 | 8.5 | 46.0 |
+| | preintegrated | **1.5241 ± 0.0025** | 4.87 | 14 | 50.1 |
+| up-and-out | width 1 % | 0.3324 ± 0.0038 | 11.7 | 298 to 332 | 86.2 |
+| | width 3 % | 0.2738 ± 0.0029 | 6.85 | 132 | 86.4 |
+| | preintegrated | **0.3474 ± 0.0007** | 0.40 | 16 | 72.9 |
+| double no-touch | width 1 % | 0.109 ± 0.017 | 222 | 157 to 167 | 104.3 |
+| | width 3 % | −0.031 ± 0.013 | 140 | 78 | 105.6 |
+| | preintegrated | **0.152 ± 0.004** | 13.7 | 95 to 669 | 72.0 |
+
+- *Against #747's criteria.* Given the other draws the sample is the hard script's integral to 1e-10; the adjoint is the bump at 1e-6 in every parameter, λ included (the bump reweights the same jumps by their likelihood; v0, κ, θ, ξ, ρ above Feller only, #311). **Kurtosis below 50: met by the digital and the up-and-out, not by the double no-touch.** A jump that lands next to a barrier in the first weeks meets a slope c(t) near 0: deltas of 200 to 280 on single paths. The variance stays finite on discrete dates.
+- *The price* gains little: variance ÷1.4 to 1.7, in 0.85 to 0.93 of the hard script's time.
+- *λ's risk* stays noisy, being a likelihood ratio: variance ÷1.1 to 1.8 against a 3 % width on the digital and the no-touch, ÷5 on the up-and-out.
+- *Merton.* With the variance frozen the digital's price and six risks are Merton's series, over 200 seeds.
+- *Found on the way.* A root beyond |y| = 37.6 made the adjoint of a payoff integrated by nodes NaN (1 / pdf overflows; 4 paths in 200,000 with these jumps, none seen without): the integration now stops at 37. A bump that takes the intensity below 0 (the bumped second order at λ = 0) is refused: it gave a wrong row.
+
+Outputs: `benchmarks/results/2026-12-27-747-preintegration-bates.txt`. Run again: `qm_preintegration_bates_bench`. Tests: `PreintegrationBates.*`.
+
+### Rough Bergomi (2026-12-27)
+
+The variance reads W1 and the Volterra draw only, so ln S is affine in W_⊥ and the method applies unchanged. The variance has no floor here, so unlike Heston's every risk's adjoint is finite: over a million paths a product, every one read was (spot, η, ρ; ξ0 on the digital).
+
+A calibrated-type set (flat forward variance 0.04, H 0.1, η 1.9, ρ −0.9; r 5 %, q 2 %), 252 steps a year, one year, barriers 80 / 130. 16 paired seeds × 62,500 paths; time: the adjoint, one thread; container, Intel Xeon, 4 cores, no GPU. Widths in % of the spot, the site's in bold.
+
+| Product | Writing | Delta | Variance | Kurtosis | Its bias, paired | µs a path |
+|---|---|---|---|---|---|---|
+| digital | preintegrated | 1.8944 ± 0.0024 | 5.57 | 3.6 | | 29.6 |
+| | **3 %** | 1.8954 | 26.5 | 6.5 | +0.001 ± 0.005 | 31.9 |
+| up-and-out | preintegrated | 0.5100 ± 0.0006 | 0.321 | 9.2 | | 35.2 |
+| | **1 %** | 0.4928 | 7.52 | 414 | −0.017 ± 0.003 | 53.4 |
+| | 3 % | 0.4342 | 4.86 | 155 | −0.076 ± 0.002 | 53.4 |
+| double no-touch | preintegrated | 0.4843 ± 0.0035 | 12.2 | 28 | | 34.7 |
+| | **0.5 %** | 0.4699 | 243 | 229 | −0.014 ± 0.015 | 71.6 |
+| | 1 % | 0.4366 | 158 | 173 | −0.048 ± 0.012 | 71.9 |
+
+- *Against #747's criteria*, all met: the hard script's integral to 1e-10, no bias found on the price (24 comparisons judged together), the adjoint is the bump at 1e-6 in every parameter, delta's kurtosis below 50, no path dearer than the smoothed adjoint's. η's kurtosis reaches 53 on the no-touch.
+- *The width's bias disappears.* Against a ±1 bump of the hard script's price, the site's width is off by −0.0163 ± 0.0009 on the up-and-out and −0.015 ± 0.004 on the no-touch; the preintegrated delta by +0.0005 ± 0.0017 and +0.009 ± 0.009. The width also moves η's risk on the up-and-out by 17 %.
+- *η and ρ*: variance ÷4.5 to 38 and ÷5 to 32.
+- *The price* gains 1.3 to 1.5 in variance.
+- *Not measured*: the library's own scripts on the page's grid. ξ0 is a parameter in the flat, single-date form only.
+
+Outputs: `benchmarks/results/2026-12-27-747-preintegration-rough.txt`. Run again: `qm_preintegration_rough_bench greeks 62500 16`, `price 50000 16`, `time 32768 5`. Tests: `PreintegrationRoughBergomi.*`.
+
+### Knock-outs with a rebate: the phoenix (2026-12-27)
+
+A knock-out's rebate is paid between the root of the first knock-out over the dates before its own and that over the dates up to it. The planner accepts it for the preintegration only: the multilevel smoothing (§ #748) refuses it as before. Payments on several dates' spots are then exact too, one more run of the script a date and no node. The library's phoenix has at most 8 roots.
+
+The library's scripts at their terms against the page's greeks route (thresholds smoothed at the script's `# eps:`), 16 paired seeds, 65,536 Sobol points (16,384 at 252 steps); time: the adjoint, one thread, container, Intel Xeon, 4 cores, no GPU. "Net" is variance × time.
+
+| Law, steps a year | Product | Variance: delta | gamma | Time, pre / site | Net: delta | gamma |
+|---|---|---|---|---|---|---|
+| SPY, 64 | phoenix | ÷5.1 | ÷14.8 | 1.76 | ÷2.9 | ÷8.4 |
+| | athena | ÷2.3 | ÷2.1 | 1.19 | ÷1.9 | ÷1.8 |
+| study, 64 | phoenix | ÷9.5 | ÷23.2 | 1.78 | ÷5.3 | ÷13 |
+| | athena | ÷3.1 | ÷3.8 | 1.19 | ÷2.6 | ÷3.2 |
+| SPY, 252 | phoenix | ÷5.6 | ÷13.8 | 1.29 | ÷4.3 | ÷11 |
+| | athena | ÷2.2 | ÷2.6 | 1.13 | ÷1.9 | ÷2.3 |
+| study, 252 | phoenix | ÷10.6 | ÷22.6 | 1.29 | ÷8.2 | ÷18 |
+| | athena | ÷2.9 | ÷3.7 | 1.13 | ÷2.6 | ÷3.3 |
+| Black-Scholes | phoenix | ÷15.8 | ÷5.2 | 6.6 | ÷2.4 | **×1.3, a loss** |
+| | athena | ÷371 | ÷150 | 6.2 | ÷60 | ÷24 |
+
+- *Against #747's criteria.* The integral of the hard script path by path to 1e-12, prices (0 of 60 seeds beyond 2 SE) and the adjoint against its bump: met. **Delta's kurtosis below 50: not met below Feller** (168 to 459 by sample; 27 above Feller, 3.3 under Black-Scholes): a redemption moves the payoff by hundreds at the first date, where the volatility since today varies most. **Cost at most 1.5 times: not met at 64 steps.**
+- *What it buys.* As written, the phoenix's delta has no usable variance below Feller (1e7 a path under SPY's fit, 72 % of it from one path). Preintegrated it is 36 (study) and 51 (SPY), against 248 and 252 for the page's smoothing.
+- *The price* gains ÷1.1 to 1.3 (variance × time) under Heston at 64 steps, and loses for the phoenix under Black-Scholes.
+- *The width's bias* is small: at most 0.6 of a run's error on the phoenix's delta, 0.9 on the athena's under Heston.
+- *Dates.* Two roots a date, so the limit of 16 covers 8. With the limit lifted (SPY, 64 steps, variance × time) 9 quarterly dates give delta ÷1.0 and gamma ÷1.7, 21 dates a loss: the limit stays.
+- *Found on the way.* The adjoint dropped the risks of a payment worth exactly 0 today (`1 - df(...)` at a zero rate: ρ read 0 instead of 96), in the first lot's code too. Corrected.
+
+Outputs: `benchmarks/results/2026-12-27-747-preintegration-autocalls.txt`. Run again: `qm_preintegration_autocalls_bench site|path|time`. Tests: `PreintegrationAutocalls.*`.

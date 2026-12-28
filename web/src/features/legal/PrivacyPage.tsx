@@ -86,8 +86,9 @@ export default function PrivacyPage() {
 					portfolios at once. The copy does not include the logs, the traces or
 					the audit trail, and the deletion does not remove them, nor the
 					entries of the trial ledger: they are kept as the table above says.
-					For a copy of those, or for anything else, write to <ContactLink />;
-					you will get an answer within a month.
+					What you delete also stays in the nightly backups, normally for up to
+					14 days. For a copy of those, or for anything else, write to{" "}
+					<ContactLink />; you will get an answer within a month.
 				</p>
 				<p>
 					If you think your data is mishandled, you may also complain to the

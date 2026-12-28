@@ -354,37 +354,65 @@ Elle réessaie toutes les 30 s si docker n'est pas prêt (`Restart=on-failure`).
 unit analogue pour `~/data-ingest` (même modèle : `Type=oneshot`,
 `RemainAfterExit=yes`, `ExecStart=/usr/bin/docker compose up -d`).
 
-### Sauvegarde quotidienne (volume `qm_data`)
+### Daily backup (volume `qm_data`)
+
+(Rewritten in English, as the repository's convention now asks.)
+
+Accounts, portfolios and the trial ledger, every night at 03:00, kept 14 days:
+the privacy page states that duration. The GPU kernel cache is left out: it
+fills itself again. The site keeps running meanwhile.
+
+Installing (once, needs root). Each step runs only if the one before
+succeeded, so the timer starts only after a first good backup:
 
 ```bash
-sudo cp deploy/quant-modeling-backup.service deploy/quant-modeling-backup.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now quant-modeling-backup.timer
-systemctl list-timers quant-modeling-backup.timer      # prochaine exécution
+cd ~/quant-modeling-prod &&
+  sudo cp deploy/quant-modeling-backup.{service,timer} /etc/systemd/system/ &&
+  sudo systemctl daemon-reload &&
+  sudo systemctl start quant-modeling-backup.service &&
+  sudo systemctl enable --now quant-modeling-backup.timer
 ```
 
-Par défaut ça écrit dans `/var/backups/quant-modeling` (local). **Fais mieux :**
-pointe-le vers une **destination hors-machine** (NAS monté, disque USB, cible
-rclone) — une sauvegarde sur le même disque ne protège pas d'une panne de disque :
+Then check:
+
+```bash
+systemctl list-timers quant-modeling-backup.timer   # its next run
+sudo ls -lh /var/backups/quant-modeling             # one qm_data-*.tgz
+```
+
+(Paste one block at a time: `sudo` reads the terminal and swallows the commands
+pasted after it.) If a step fails: `sudo journalctl -u quant-modeling-backup.service -n 30`.
+To undo: `sudo systemctl disable --now quant-modeling-backup.timer`.
+
+The archives go to `/var/backups/quant-modeling`, readable by root only since
+they hold the password hashes. On the site's own disk they protect from a
+mistake, not from the loss of the disk. For another disk or machine (mounted
+NAS, USB disk, rclone target):
 
 ```bash
 echo 'BACKUP_DEST=/mnt/nas/quant' | sudo tee /etc/quant-modeling-backup.conf
-sudo systemctl restart quant-modeling-backup.service     # test immédiat
+sudo systemctl start quant-modeling-backup.service     # try it now
 ```
 
-### Restauration — À TESTER (critère WP 14)
+Only the current destination is pruned: after such a change, move or delete the
+archives of the former one, which hold accounts since deleted.
+
+### Restoring: to be tested once installed
+
+Into a throwaway volume, without touching the live data:
 
 ```bash
-# 1. fabrique une sauvegarde
-./scripts/backup_data.sh /tmp/qmbak
-
-# 2. restaure-la dans un volume jetable et inspecte (les données live ne bougent pas)
-./scripts/restore_data.sh /tmp/qmbak/qm_data-$(date +%F).tgz --into scratch
-docker volume rm qm_data_restore_check      # nettoyage
-
-# 3. (le jour d'un vrai incident) restauration en place :
-#    ./scripts/restore_data.sh /mnt/offsite/quant/qm_data-AAAA-MM-JJ.tgz
+cd ~/quant-modeling-prod
+sudo ./scripts/restore_data.sh /var/backups/quant-modeling/qm_data-$(date +%F).tgz --into scratch
 ```
+
+It lists the files (`users/`, `portfolios/`, `backtest/`). Then
+`docker volume rm qm_data_restore_check`.
+
+After an incident, the same command without `--into scratch` replaces the live
+volume (it asks for confirmation). Accounts deleted since that backup come back:
+delete them again. The trial ledger is then behind the rows already stated to
+the audit trail, and quant-platform reports it (§9.3).
 
 ---
 

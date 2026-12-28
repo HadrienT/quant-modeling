@@ -49,3 +49,18 @@ export const tenorLabel = (years: number) =>
 	years < 1
 		? `${Math.round(years * 12)}M`
 		: `${Math.round(years * 100) / 100}Y`;
+
+/** A correlation, always with its sign. */
+export function signedCorrelation(v: number): string {
+	return (v < 0 ? "−" : "+") + Math.abs(v).toFixed(2);
+}
+
+const TWO = new Intl.NumberFormat("en-US", {
+	minimumFractionDigits: 2,
+	maximumFractionDigits: 2,
+});
+
+/** The price of a share, or a number of years: two decimals. */
+export function twoDecimals(v: number): string {
+	return TWO.format(v);
+}

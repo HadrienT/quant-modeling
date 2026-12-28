@@ -1,6 +1,7 @@
 #include "quantModeling/risk/initial_margin.hpp"
 
 #include "quantModeling/risk/collateral.hpp"
+#include "quantModeling/risk/initial_margin_fit.hpp"
 #include "quantModeling/utils/inverse_normal.hpp"
 
 #include <Eigen/Dense>
@@ -126,17 +127,6 @@ namespace quantModeling
             return c.beta.size();
         }
 
-        /// x with S x = g in the least-squares sense: the basis the pivoted QR
-        /// left rank-deficient (a value that does not vary, after a swap's
-        /// last fixing) is solved on the span it kept.
-        Eigen::VectorXd solve_normal(const Eigen::MatrixXd &S, const Eigen::VectorXd &g)
-        {
-            Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> cod;
-            cod.setThreshold(1e-10);
-            cod.compute(S);
-            return cod.solve(g);
-        }
-
         /// Per-bucket sums of the delta method at one date (see fit()).
         struct BucketSums
         {
@@ -254,7 +244,8 @@ namespace quantModeling
                     // swap's last coupon is fixed the move is all drift, and a
                     // variance of the raw move would size the margin on it.
                     // Both are on the same values: one factorisation (#154 B4).
-                    const BucketedRegressionDesign design(rows, 1, N, settings.regression);
+                    // Values worth nothing are not ranked (#899).
+                    const BucketedRegressionDesign design(rows, 1, N, settings.regression, true);
                     date.mean = design.fit(moves);
                     for (std::size_t p = 0; p < N; ++p)
                     {
@@ -262,7 +253,6 @@ namespace quantModeling
                         const Real r = moves[p] - drift[p];
                         targets[p] = r * r;
                     }
-                    date.variance = design.fit(targets);
                     // Where the quadratic dips to zero or below (it does at the
                     // edges, and on 13 % of the paths at a swap's last quarter),
                     // the date's average residual variance stands in for it.
@@ -270,6 +260,11 @@ namespace quantModeling
                     for (std::size_t p = 0; p < N; ++p)
                         mean_square += targets[p] / static_cast<Real>(N);
                     date.average_variance = mean_square;
+                    // A bucket whose moves are all drift (an option about to
+                    // expire worthless) has no variance: neither the average
+                    // nor the sign its rounding digits give it (#899).
+                    const Real nothing = design.floor() * design.floor();
+                    date.variance = design.fit(targets, nothing < mean_square ? nothing : 0.0);
                     if (raw != nullptr)
                     {
                         // margin()'s amount, from the drift already evaluated.
@@ -357,10 +352,10 @@ namespace quantModeling
                             continue;
                         s.S = s.S.selfadjointView<Eigen::Upper>();
                         s.E = s.E.selfadjointView<Eigen::Upper>();
-                        const Eigen::VectorXd x_variance = solve_normal(s.S, s.g_variance);
-                        s.k_variance = x_variance;
-                        s.k_mean = solve_normal(s.S, s.g_mean) -
-                                   solve_normal(s.S, Eigen::VectorXd(2.0 * (s.E * x_variance)));
+                        s.k_mean.resize(s.S.rows());
+                        s.k_variance.resize(s.S.rows());
+                        margin_noise_coefficients(static_cast<int>(s.K), s.S.data(), s.E.data(), s.g_mean.data(),
+                                                  s.g_variance.data(), s.k_mean.data(), s.k_variance.data());
                     }
                     for (std::size_t p = 0; p < N; ++p)
                     {

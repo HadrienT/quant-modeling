@@ -1,0 +1,2357 @@
+{
+ "limits": {
+  "european": 0.01,
+  "lattice": 0.01,
+  "limit_cases": 0.01,
+  "calibration": 0.1
+ },
+ "mistakes": [
+  {
+   "mistake": 0,
+   "label": "none",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -9.431587955077703e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 6.494313709026756e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 6.920107864516467e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -7.560875303624925e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -5.28333856664176e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 5.943391556684219e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": 7.746379537820758e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -5.278585035739525e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -3.0998478450783296e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 2.5132834480245947e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 9.290553748542152e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 0.0008033219504568478,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": 0.0008911786919725273,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": 8.260936755277726e-05,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -0.0006460646291657213,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": 0.0007939988072962478,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": 0.0014783611308075706,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -1.5650130080757663e-09,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -5.4762494983151555e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -5.6843418860808015e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": 3.075206223002169e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": 7.816724973963574e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -7.958078640513122e-13,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 1,
+   "label": "drift of the rate under the pricing measure dropped",
+   "seen_by": [
+    "calibration",
+    "european",
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -1.0548624256272063,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": -0.8346690811503805,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": -0.6527198798054741,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -0.45956163530915717,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -0.4176412396952003,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": -0.3075421876913964,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": -0.16765519226646575,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": 1.1351282504772229,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": 1.1308838559233294,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 1.1179109975820438,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 1.092912728767189,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": 2.1910638153547666,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 26.621278397083415,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": 1.3696661953205194,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": 21.66724041767816,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": 0.5225172551875161,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": 14.772580845379082,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": -0.710325635047873,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -45.93763260413627,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -2.1846345254115818,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": -62.34378138806932,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -3.728187023129749,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": -68.95805336963406,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": 20.079235050978838,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": 32.35746076606756,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": 1.894656520562421e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": -58.9713398525754,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": -41.03893761670042,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -4.316981403462705e-07,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 2,
+   "label": "variance of the rate with a decay of a in place of 2a",
+   "seen_by": [
+    "calibration",
+    "european",
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -0.051531602220379114,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": -0.1635688457888591,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": -0.14070956163065773,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": 0.06441282116713865,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": 0.046289155644331004,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": -0.004149088474278528,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": -0.07355082960255288,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": 0.06333992529651766,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": 0.07789127879577507,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 0.10430334773158734,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 0.11178922531141211,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": 0.21920847697225554,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 0.36702329719196314,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": 0.13581203544165987,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": 0.3533940982079571,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": 0.05132792900160155,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": 0.26597851611592205,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": -0.11480570289710101,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -1.4518128470868135,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -0.34772379252990504,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": -1.688421068540947,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -0.5852801717417151,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": -1.453194090434181,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": 0.4433817037162271,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": 0.3587310690918457,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": 1.9214212443330325e-09,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": -1.6698565436979038,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": -0.3003094518498983,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -4.2803094402188435e-09,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 3,
+   "label": "convexity term of a bond forgotten",
+   "seen_by": [
+    "european",
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": 0.020024260917551828,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 0.04984835701252166,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 0.027293465214555113,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -0.013761430427678079,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -0.0049857918648967825,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 0.002409863690232328,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": -0.015291024463408576,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -0.0012599264089345752,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": 0.0020764852851158366,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": -0.017736047583099435,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": -0.0910975591653056,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -0.0421430267034566,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": -10.28514689654645,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -0.0613230660228794,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": -7.401772028095991,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -0.04043213124940337,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": -4.409143565839315,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": -0.15507323173986265,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": 16.11849607220512,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -0.23660096199506597,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": 22.969528489240247,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -0.14298744958205134,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": 26.703863202395723,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -6.247115681079805,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -15.319263473021238,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -8.253005034930538e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": 24.395838817321533,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": 12.810198559160199,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": 1.838383241192787e-07,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 4,
+   "label": "exercising enters the swap half a year late",
+   "seen_by": [
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -9.431587955077703e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 6.494313709026756e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 6.920107864516467e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -7.560875303624925e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -5.28333856664176e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 5.943391556684219e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": 7.746379537820758e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -5.278585035739525e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -3.0998478450783296e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 2.5132834480245947e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 9.290553748542152e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": -130.13865498347934,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": -80.74561418014443,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": -46.74091069102002,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -61.638851908299955,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": -95.57812506347733,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": -139.2525287857983,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -67.09225124210627,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -917.6361471453015,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -97.16219766935785,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": -68.86802818405022,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": -910.0643654197584,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -89.5904163940802,
+     "limit": 0.01,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 5,
+   "label": "lattice cut at three standard deviations, not eight",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -9.431587955077703e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 6.494313709026756e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 6.920107864516467e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -7.560875303624925e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -5.28333856664176e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 5.943391556684219e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": 7.746379537820758e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -5.278585035739525e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -3.0998478450783296e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 2.5132834480245947e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 9.290553748542152e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 0.0007829700726915689,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": 0.0008691061753438589,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": 7.751681556555923e-05,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -0.0006860272364406228,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": 0.0006893128837077711,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": 0.0013759529336994092,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -0.002656209492670314,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -1.6152625903487206e-09,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -5.6274984672199935e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": 0.007886009493972779,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": 1.5637851902283728e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -1.3642420526593924e-12,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 6,
+   "label": "cubic drawn across the exercise boundary",
+   "seen_by": [
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -9.431587955077703e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 6.494313709026756e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 6.920107864516467e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -7.560875303624925e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -5.28333856664176e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 5.943391556684219e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": 7.746379537820758e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -5.278585035739525e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -3.0998478450783296e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 2.5132834480245947e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 9.290553748542152e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": -0.039354160639959446,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": -0.0702362513966932,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": -0.048234353893121806,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -0.04601047118137558,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": -0.0796663470725889,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": -0.09290148296474854,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -0.008879318047434026,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -5.4762494983151555e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -5.6843418860808015e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": -0.06434788769263378,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": 7.816724973963574e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -7.958078640513122e-13,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 7,
+   "label": "exercise boundary not located between two points",
+   "seen_by": [
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -9.431587955077703e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 6.494313709026756e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 6.920107864516467e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -7.560875303624925e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -5.28333856664176e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 5.943391556684219e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": 7.746379537820758e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -5.278585035739525e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -3.0998478450783296e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 2.5132834480245947e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 9.290553748542152e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 0.01935708081168741,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": -0.016899517744434434,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": -0.010044396352157037,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": 0.040727803143113306,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": 0.042162677061128306,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": 0.03829891602913449,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": 0.010774646884840422,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -5.4762494983151555e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -5.6843418860808015e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": -0.03832766975170898,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": 7.816743163857609e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -7.958078640513122e-13,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 8,
+   "label": "calibration stopped too early",
+   "seen_by": [
+    "calibration"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -0.292078102790839,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": -0.28085401589879666,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": -0.28022504357346634,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -0.2992751435952954,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -0.2971747805534619,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": -0.2906981800054069,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": -0.2789617124512631,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -0.29698800835210193,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -0.29484881932953044,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": -0.2880825482259297,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": -0.2758704258975797,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 0.0008033219504568478,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": 0.0008911786919725273,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": 8.260936755277726e-05,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -0.0006460646291657213,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": 0.0007939988072962478,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": 0.0014783611308075706,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -1.5496084415644873e-09,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -5.4159499995876104e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -5.4569682106375694e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": 3.041822083105217e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": 7.723401722614653e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -7.958078640513122e-13,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 9,
+   "label": "first exercise date dropped",
+   "seen_by": [
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -9.431587955077703e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": 6.494313709026756e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": 6.920107864516467e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": -7.560875303624925e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": -5.28333856664176e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": 5.943391556684219e-09,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": 7.746379537820758e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": -5.278585035739525e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": -3.0998478450783296e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 2.5132834480245947e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 9.290553748542152e-08,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": -4.263256414560601e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": -79.82935061396046,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": -1.7905676941154525e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": -25.211550369641202,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": -1.1013412404281553e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": -4.877901069111488,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.4158453015843406e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": -1.5124589714440901,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": -8.526512829121202e-13,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": -13.039556782592001,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": -7.503331289626658e-12,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": -57.04415329428582,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": -1.5650130080757663e-09,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": -917.6361470883644,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -97.16219766935683,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": 3.075206223002169e-08,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": -910.0643628263115,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -89.59041639408076,
+     "limit": 0.01,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 10,
+   "label": "variance between two dates with a decay of a in place of 2a",
+   "seen_by": [
+    "calibration",
+    "european",
+    "lattice",
+    "limit_cases"
+   ],
+   "rows": [
+    {
+     "check": "calibration",
+     "what": "0.25y into 5y",
+     "gap": -1.0915669791927343,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.25y into 10y",
+     "gap": -1.2542275310687074,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "0.5y into 10y",
+     "gap": -0.9920732927104723,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 1y",
+     "gap": 0.12323436445814195,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 2y",
+     "gap": 0.026993583104825802,
+     "limit": 0.1,
+     "seen": false
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 5y",
+     "gap": -0.21653964051417063,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "1y into 10y",
+     "gap": -0.5010846788245402,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 1y",
+     "gap": 1.3926949781681373,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 2y",
+     "gap": 1.2376991677553377,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 5y",
+     "gap": 0.8453727152239594,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "calibration",
+     "what": "2y into 10y",
+     "gap": 0.3822583159364683,
+     "limit": 0.1,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer -100 bp",
+     "gap": 1.2161637060284534,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer -100 bp",
+     "gap": 2.781368457245094,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +0 bp",
+     "gap": 2.007883211495823,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +0 bp",
+     "gap": 3.341673114702701,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "payer +100 bp",
+     "gap": 1.41171055213686,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "payer +100 bp",
+     "gap": 2.8007567478176725,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver -100 bp",
+     "gap": 2.146114205546958,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver -100 bp",
+     "gap": 4.5554811666244746,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +0 bp",
+     "gap": 3.6051405009527002,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +0 bp",
+     "gap": 5.046028976030698,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "european",
+     "what": "receiver +100 bp",
+     "gap": 2.6732922979102796,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "lattice",
+     "what": "receiver +100 bp",
+     "gap": 3.986244777816637,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, one date: the European",
+     "gap": 6.810849088892468,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 1,000 bp in the money: the swap",
+     "gap": 0.33205722369075374,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "payer, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": 2.0593233784893528e-09,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, one date: the European",
+     "gap": 10.556275401738503,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 1,000 bp in the money: the swap",
+     "gap": -0.6035399205366048,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "limit_cases",
+     "what": "receiver, strike 100 bp in the money, no vol: the best forward swap",
+     "gap": -5.143647285876796e-09,
+     "limit": 0.01,
+     "seen": false
+    }
+   ]
+  }
+ ],
+ "run": {
+  "commit": "340b6dc8aa",
+  "seconds": 0
+ }
+}

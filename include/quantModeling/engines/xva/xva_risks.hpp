@@ -93,7 +93,8 @@ namespace quantModeling
         SpotVolatility,
         CorrelationDomesticForeign,
         CorrelationDomesticSpot,
-        CorrelationForeignSpot
+        CorrelationForeignSpot,
+        CorrelationOfAssets ///< of two assets of the netting set (§14.19)
     };
 
     struct XvaRiskInputs
@@ -141,6 +142,10 @@ namespace quantModeling
         /// flat curve), 0 otherwise.
         std::vector<Time> tenors;
         std::vector<std::string> labels;
+        /// In a run with a second factor: the asset each factor belongs to,
+        /// twice, or the two assets of a correlation; {0, 0} for what
+        /// belongs to none, or to the second currency. Empty otherwise.
+        std::vector<std::array<std::size_t, 2>> assets;
         /// The value of each factor.
         std::vector<Real> levels;
         /// d output / d factor and its Monte-Carlo error, at

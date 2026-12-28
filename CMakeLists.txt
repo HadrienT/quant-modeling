@@ -114,6 +114,7 @@ target_sources(quantModeling
         src/market/cheyette_sv_calibration.cpp
         src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
+        src/models/rates/multi_asset_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
         src/models/credit/merton_structural.cpp
@@ -123,6 +124,7 @@ target_sources(quantModeling
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
         src/risk/initial_margin.cpp
+        src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
@@ -406,6 +408,9 @@ if(QM_BUILD_CLI)
   # into the Dupire grid's error (LV) and the leverage calibration's.
   add_executable(qm_slv_repricing benchmarks/slv_repricing.cpp)
   target_link_libraries(qm_slv_repricing PRIVATE quantModeling)
+  # Issue #880: a frozen market with the local-vol grid the library makes now.
+  add_executable(qm_slv_regrid benchmarks/slv_regrid.cpp)
+  target_link_libraries(qm_slv_regrid PRIVATE quantModeling)
   # Issue #681: the PDE leverage read by the forward density, the backward
   # 2D PDE and the Monte Carlo, against Black-Scholes or local vol.
   add_executable(qm_slv_pde_vs_mc benchmarks/slv_pde_vs_mc.cpp)
@@ -436,6 +441,16 @@ if(QM_BUILD_CLI)
   # against today's writings (bias, delta's variance, price, time a path).
   add_executable(qm_preintegration_bench benchmarks/preintegration.cpp)
   target_link_libraries(qm_preintegration_bench PRIVATE quantModeling)
+  # The same under Bates, where jumps refuse the conditioned writings.
+  add_executable(qm_preintegration_bates_bench benchmarks/preintegration_bates.cpp)
+  target_link_libraries(qm_preintegration_bates_bench PRIVATE quantModeling)
+  # Issue #747: the same preintegration under rough Bergomi, against the
+  # smoothed thresholds at the site's widths.
+  add_executable(qm_preintegration_rough_bench benchmarks/preintegration_rough.cpp)
+  target_link_libraries(qm_preintegration_rough_bench PRIVATE quantModeling)
+  # Issue #747: the library's autocalls against the page's greeks route.
+  add_executable(qm_preintegration_autocalls_bench benchmarks/preintegration_autocalls.cpp)
+  target_link_libraries(qm_preintegration_autocalls_bench PRIVATE quantModeling)
   # Issue #656: unbiased greeks of discontinuous payoffs by a boundary
   # correction (Lakshtanov 2026) against the smoothing widths, CPU.
   add_executable(qm_boundary_correction_bench benchmarks/boundary_correction.cpp)
@@ -444,6 +459,10 @@ if(QM_BUILD_CLI)
   # Heston and SLV on a frozen market, CPU.
   add_executable(qm_smoothing_width_sv_bench benchmarks/smoothing_width_sv.cpp)
   target_link_libraries(qm_smoothing_width_sv_bench PRIVATE quantModeling)
+  # Issue #908: SLV's risks to the variance parameters, bumped by Euler and by
+  # QE, against a finite-difference reference, CPU.
+  add_executable(qm_slv_variance_risks_bench benchmarks/slv_variance_risks.cpp)
+  target_link_libraries(qm_slv_variance_risks_bench PRIVATE quantModeling)
   # Issue #488: the LSM's dual bound and exercise-frequency extrapolation on
   # Longstaff-Schwartz's 20 puts, against the Bermudan and American oracles.
   add_executable(qm_lsm_dual_bench benchmarks/lsm_dual.cpp)
@@ -523,6 +542,9 @@ if(QM_BUILD_TESTS)
     tests/testNumericalSmoothing.cpp
     tests/testLibrarySmoothingWidth.cpp
     tests/testPreintegration.cpp
+    tests/testPreintegrationBates.cpp
+    tests/testPreintegrationRoughBergomi.cpp
+    tests/testPreintegrationAutocalls.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -534,6 +556,7 @@ if(QM_BUILD_TESTS)
     tests/testRoughBergomiSimModel.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
+    tests/testThreadLocale.cpp
     tests/testRNGSkipTo.cpp
     tests/testParallelAAD.cpp
     tests/testScriptAnalysis.cpp
@@ -625,6 +648,7 @@ if(QM_BUILD_TESTS)
     tests/testExposureEngine.cpp
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
+    tests/testMultiAssetExposure.cpp
     tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
@@ -777,6 +801,7 @@ if(QM_BUILD_TESTS)
     target_link_libraries(quantModeling_gpu_tests PRIVATE quantModeling GTest::gtest_main)
     target_compile_definitions(quantModeling_gpu_tests PRIVATE
       QM_PRODUCT_LIBRARY_DIR="${PROJECT_SOURCE_DIR}/api/app/product_library"
+      QM_SLV_MARKET="${PROJECT_SOURCE_DIR}/benchmarks/data/slv_spy_2026-12-04.txt"
     )
     target_compile_options(quantModeling_gpu_tests PRIVATE
       $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wshadow>
@@ -853,6 +878,13 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # WP 26 lot P0: the same reference paths on one GPU.
   add_executable(qm_gpu_reference_bench benchmarks/reference/reference_gpu.cu)
   target_link_libraries(qm_gpu_reference_bench PRIVATE quantModeling)
+  # Numerical smoothing as a multilevel level's estimator on the card, against
+  # the conditioned writing (issue #748): a prototype, not adopted.
+  add_executable(qm_gpu_numerical_smoothing_bench benchmarks/gpu_numerical_smoothing.cu)
+  target_link_libraries(qm_gpu_numerical_smoothing_bench PRIVATE quantModeling)
+  # Without the first flag its kernels compile and return nothing but zeros.
+  target_compile_options(qm_gpu_numerical_smoothing_bench PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr -Xcudafe=--diag_suppress=611>)
   # Lot P1b of blueprint/wp/26-performance.md: compiled scripts against the
   # interpreter, on the reference products.
   add_executable(qm_script_jit_bench benchmarks/script_jit_bench.cpp)

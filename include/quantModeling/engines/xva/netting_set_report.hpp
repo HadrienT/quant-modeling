@@ -21,19 +21,19 @@ namespace quantModeling
      * figure of the report agrees with it to 1e-9 relative.
      */
 
-    /// Why the report of `in` cannot be read off the reduction, in plain
-    /// words; empty when it can. A netting set under a dynamic initial margin
-    /// needs the cube: the report fits the margin on its own paths, and one
-    /// more model for each trade's share.
-    std::string reduction_obstacle(const XvaInputs &in);
-
     /**
      * @brief The request whose reduction holds every figure of
      *        xva_report(cube, in).
      * @param option_underlying take the SA-CCR delta of each option at the
      *        path's own moneyness (ExposureSimulationSettings::option_underlying).
-     * @throws InvalidInput when reduction_obstacle(in) is not empty, or on a
-     *         loss given default or a spread xva_report() refuses.
+     *
+     * Under initial margin (`in.initial_margin`) the request is a device's
+     * alone: the margin is fitted there on the run's own paths, for the
+     * netting set and for each trade's share, as the report fits it on the
+     * cube's. It counts the trades' flows in the clean move whatever the CSA
+     * makes of them, as on a cube that keeps them.
+     * @throws InvalidInput on an initial margin without a CSA, a loss given
+     *         default or a spread xva_report() refuses.
      */
     NettingSetRequest netting_set_request(const XvaInputs &in, bool option_underlying = true);
 
@@ -51,6 +51,12 @@ namespace quantModeling
         /// Paths of the pilot of the trades valued by regression (0: none).
         std::size_t pilot_paths = 0;
         int gpus = 0;
+        /// Under initial margin: the netting set's fitted model, for the
+        /// historical scenarios (NettingSetRequest::margin_table), and the
+        /// SIMM of today when the margin comes from it.
+        InitialMarginTable margin_table;
+        std::optional<simm::TwoSidedMargin> simm_today;
+        std::string simm_version;
     };
 
     /**

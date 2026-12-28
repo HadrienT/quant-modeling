@@ -44,6 +44,18 @@ namespace quantModeling
                              { return rows[a * n] < rows[b * n]; });
             return order;
         }
+
+        /// The rows, sorted by their one regressor, that are worth no more
+        /// than `floor`.
+        RowRange worthless_rows(const std::vector<Real> &rows, const std::vector<std::size_t> &order, Real floor)
+        {
+            const auto first = std::partition_point(order.begin(), order.end(),
+                                                    [&](std::size_t r)
+                                                    { return rows[r] < -floor; });
+            const auto last = std::partition_point(first, order.end(), [&](std::size_t r)
+                                                   { return rows[r] <= floor; });
+            return {static_cast<std::size_t>(first - order.begin()), static_cast<std::size_t>(last - order.begin())};
+        }
     } // namespace
 
     RegressionSettings resolved(const RegressionSettings &settings)
@@ -58,6 +70,41 @@ namespace quantModeling
             throw InvalidInput("regression: the weight of the differentials must be finite and >= 0");
         return {settings.degree > 0 ? settings.degree : 2, settings.buckets > 0 ? settings.buckets : 4,
                 settings.differential};
+    }
+
+    BucketPlan bucket_plan(std::size_t count, std::size_t n, const RegressionSettings &settings,
+                           RowRange worthless)
+    {
+        const RegressionSettings s = resolved(settings);
+        const std::size_t buckets = bucket_count(count, n, s);
+        BucketPlan plan;
+        for (std::size_t b = 0; b <= buckets; ++b)
+            plan.cut.push_back(b * count / buckets);
+        const auto among = [&worthless](std::size_t cut)
+        { return cut > worthless.first && cut < worthless.last; };
+        const bool apart = std::any_of(plan.cut.begin() + 1, plan.cut.end() - 1, among);
+        if (apart)
+        {
+            const std::size_t thin = kRowsPerTerm * scripting::monomials(n, s.degree).size();
+            std::vector<std::size_t> cut{0};
+            for (std::size_t b = 1; b < buckets; ++b)
+                if (plan.cut[b] + thin <= worthless.first)
+                    cut.push_back(plan.cut[b]);
+            if (worthless.first > 0)
+                cut.push_back(worthless.first);
+            if (worthless.last < count)
+                cut.push_back(worthless.last);
+            for (std::size_t b = 1; b < buckets; ++b)
+                if (plan.cut[b] >= worthless.last + thin)
+                    cut.push_back(plan.cut[b]);
+            cut.push_back(count);
+            plan.cut = std::move(cut);
+        }
+        for (std::size_t b = 0; b + 1 < plan.cut.size(); ++b)
+            plan.degree.push_back(apart && plan.cut[b] == worthless.first
+                                      ? 0
+                                      : trusted_degree(plan.cut[b + 1] - plan.cut[b], n, s.degree));
+        return plan;
     }
 
     std::size_t regression_memory(std::size_t count, std::size_t n, const RegressionSettings &settings)
@@ -185,45 +232,68 @@ namespace quantModeling
     }
 
     BucketedRegressionDesign::BucketedRegressionDesign(const std::vector<Real> &rows, std::size_t n,
-                                                       std::size_t count, const RegressionSettings &settings)
+                                                       std::size_t count, const RegressionSettings &settings,
+                                                       bool worthless_apart)
     {
         const RegressionSettings s = resolved(settings);
         if (count == 0)
             return;
         if (n == 0 || n > kMaxRegressors || rows.size() != count * n)
             throw InvalidInput("regression: inconsistent regressors");
-        const std::size_t buckets = bucket_count(count, n, s);
+        if (worthless_apart && n != 1)
+            throw InvalidInput("regression: only values, one regressor, can be worth nothing");
         order_ = by_first_regressor(rows, n, count);
+        RowRange worthless;
+        if (worthless_apart)
+        {
+            Real squares = 0.0;
+            for (const Real v : rows)
+                squares += v * v;
+            floor_ = kWorthless * std::sqrt(squares / static_cast<Real>(count));
+            worthless = worthless_rows(rows, order_, floor_);
+        }
+        const BucketPlan plan = bucket_plan(count, n, s, worthless);
+        cut_ = plan.cut;
+        const std::size_t buckets = plan.buckets();
         std::vector<Real> bucket_rows;
         for (std::size_t b = 0; b < buckets; ++b)
         {
-            const std::size_t first = b * count / buckets, last = (b + 1) * count / buckets;
+            const std::size_t first = cut_[b], last = cut_[b + 1];
             bucket_rows.clear();
             for (std::size_t r = first; r < last; ++r)
                 bucket_rows.insert(bucket_rows.end(), rows.begin() + static_cast<std::ptrdiff_t>(order_[r] * n),
                                    rows.begin() + static_cast<std::ptrdiff_t>((order_[r] + 1) * n));
-            buckets_.emplace_back(bucket_rows.data(), last - first, n, trusted_degree(last - first, n, s.degree));
+            buckets_.emplace_back(bucket_rows.data(), last - first, n, plan.degree[b]);
             if (b + 1 < buckets)
                 edges_.push_back(0.5 * (rows[order_[last - 1] * n] + rows[order_[last] * n]));
         }
     }
 
-    BucketedRegression BucketedRegressionDesign::fit(const std::vector<Real> &targets) const
+    BucketedRegression BucketedRegressionDesign::fit(const std::vector<Real> &targets, Real nothing) const
     {
         if (targets.size() != order_.size())
             throw InvalidInput("regression: one target per row is needed");
         BucketedRegression out;
         out.edges_ = edges_;
-        const std::size_t count = order_.size(), buckets = buckets_.size();
         std::vector<Real> bucket_targets;
-        for (std::size_t b = 0; b < buckets; ++b)
+        for (std::size_t b = 0; b < buckets_.size(); ++b)
         {
-            const std::size_t first = b * count / buckets, last = (b + 1) * count / buckets;
+            const std::size_t first = cut_[b], last = cut_[b + 1];
             bucket_targets.clear();
+            Real total = 0.0;
             for (std::size_t r = first; r < last; ++r)
+            {
                 bucket_targets.push_back(targets[order_[r]]);
+                total += bucket_targets.back();
+            }
             PolynomialRegression polynomial;
             polynomial.fit_ = buckets_[b].solve(bucket_targets.data());
+            if (nothing > 0.0 && total < nothing * static_cast<Real>(last - first))
+            {
+                // The first monomial is the constant.
+                std::fill(polynomial.fit_.beta.begin(), polynomial.fit_.beta.end(), 0.0);
+                polynomial.fit_.beta[0] = nothing;
+            }
             out.buckets_.push_back(std::move(polynomial));
         }
         return out;
