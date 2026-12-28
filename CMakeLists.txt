@@ -224,6 +224,7 @@ target_sources(quantModeling
         src/pricers/script_route.cpp
         src/pricers/book_valuation.cpp
         src/pricers/pnl_explain.cpp
+        src/pricers/autocall_note.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -675,6 +676,7 @@ if(QM_BUILD_TESTS)
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
     tests/testPnlExplain.cpp
+    tests/testAutocallNote.cpp
     tests/testSmileNodes.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp

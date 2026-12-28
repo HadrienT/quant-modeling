@@ -61,6 +61,8 @@ namespace quantModeling::pde
     {
         if (vanilla.exercise)
             throw std::invalid_argument("knock_in_legs: a knock-in with early exercise is not supported");
+        if (!barrier.rebates.empty())
+            throw std::invalid_argument("knock_in_legs: a knock-in has one rebate, at maturity");
         PdeLeg plain{1.0, vanilla};
         PdeLeg out{-1.0, vanilla};
         const auto g = vanilla.payoff;

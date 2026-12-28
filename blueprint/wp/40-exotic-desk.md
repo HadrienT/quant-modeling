@@ -186,7 +186,7 @@ to three numbers per pillar. More greeks would not help; better marks would.
 3. ~~Follow the shape of the smile with a few more factors.~~ Done on 2026-12-28: a large gain, the rule missed by one
    year, section 12. The maintainer chose the same day to start the ladder on them, the unexplained always
    shown (about 43 % of the actual P&L's sd on the vega-hedged book); they are in the library (section 2).
-4. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
+4. **In progress, designed in section 13.** The ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
 5. The report on the site every evening, with the unexplained in full view.
@@ -467,3 +467,109 @@ of 340 against 286.
 reaches a strike from one side only, which on made-up closes puts it several vol points off. Not
 verified on those two days. Section 10 reads `smooth` through medians over the years, which one year hardly moves, but its
 row for 2021 is worth nothing where `smooth` is concerned.
+
+## 13. The ladder of autocallables: design, fixed before any run on real closes
+
+Two questions, on the closes of sections 7 to 12 (S&P 500 options, 2010 to 2026):
+
+1. how much of the ladder's daily P&L is explained, event days included;
+2. which hedge leaves the least uncertain **cash** once each note is over.
+
+### The note
+
+One is sold on the first stored session of each month, for a notional of 100, and lives two years at most. Two years because the closes are
+read to 2.6 years: longer would be priced on extrapolated vols.
+
+| Term | Choice |
+|---|---|
+| Observations | every 6 months, at the close; a date without a stored close moves to the next one stored |
+| Recall | spot at or above 100 % of the initial level: pays 100 plus the coupon times the number of periods elapsed |
+| End, not recalled | 100 if the spot is at or above 70 % of the initial level, else 100 times the spot over that level |
+| Coupon | solved on the day of issue, so that the marking model gives 100: no margin, so the expected final cash is zero under the model |
+
+At most 24 notes live at once. Left out: the issuer's funding and credit, and any margin.
+
+### The marking model, one for every hedge
+
+- **Surface**: the seven vols at the five pillars (section 12). A note reads nothing else of the smile.
+- **Dynamics**: the local vol that reprices this surface, by the Andreasen-Huge fit (`market/andreasen_huge.hpp`),
+  12 levels an expiry: positive by construction, where Dupire's quotient on a spline can fail.
+- **Value**: the 1D PDE (`engines/pde`), whose knock-out takes one rebate per date: the recall.
+- **Curve**: the forwards and discounts stored for the listed expiries.
+
+First measures, on made-up smiles: vanillas priced on the fitted local vol come back within 5 bp of the surface's vols, 10 bp at
+one month when the vol is as low as 11 %; a fit takes 0.1 s and a note 6 ms on 400 x 200 cells, whose price is
+within 0.01 of 100 of the closed form, and within 0.17 the day before an observation, at 1 % of the recall level. The vegas to a level
+or to a tilt of one pillar move by 1 to 2 % when the local vol has twice the levels; those to a single node do not settle (-0.30
+or -0.48), so no hedge uses them. The replay prints the fit's error on the real surfaces.
+
+A local vol is known to flatten the forward smile, on which recalls depend. It marks every hedge the same way, so it cannot
+favour one through the marks, and the final cash does not depend on it except through the hedge ratios. A stochastic local vol is a later question.
+
+### The explain of a note
+
+The terms of section 2, with the same names, so that notes and hedges add up. The value is a function of the spot, the nodes, the
+curve and time; the derivatives are differences of the whole chain, fit included, on one grid a spot: with a grid laid
+anew for each bump, the vega to the level was off by 14 %.
+
+| Term | For a note |
+|---|---|
+| delta, gamma | at a fixed vol per strike, as for the options: the derivative at fixed nodes, plus what the smile's slope adds when nodes slide with the forward |
+| vega: roll, level, skew, curvature | the derivative along the day's own move of the nodes, cut as in section 2 |
+| vanna, volga | the cross and second derivatives along that same move |
+| theta, rate, dividend | as in section 2 |
+| **event** | on an observation day only: the value at the closing spot, the vols per strike and the rates as the open saw them, less the open's value, theta, delta and gamma. For a note that ends, less the other terms too: they have no object left |
+
+The event line says how much the coupon, the recall or the repayment moved the P&L beyond the greeks of the day before. It is a
+full revaluation where the others are expansions, so the unexplained and the attribution test are printed with it and
+**without** it. A recall by itself creates no jump of value: at the date, the value just before is the amount paid.
+
+A hedge option is sold before its last month, so none expires in the book: `explain_book` keeps refusing an expiring position, since
+the settlement price of an AM-settled option is not stored.
+
+### The hedges
+
+Each note has its own account and its own hedge, in listed contracts, traded at the close.
+
+| Hedge | Holds | Rebalanced |
+|---|---|---|
+| none | nothing | |
+| spot | the forward: the note's delta | every session |
+| vega | + one option near the money, the expiry nearest the note's vega-weighted maturity: the vega to a parallel move | options monthly and on observation days, delta every session |
+| term | + options near the money at up to three expiries: the vega of each group of pillars (to 6 months, 1 year, 2 years) | same |
+| skew | vega, + a put near 85 % of the forward: also the vega to a tilt of the smile | same |
+
+Costs: the stored half-spread of each option traded, 0.25 bp of the notional traded for the forward. Results with
+and without them.
+
+### How the hedges are judged
+
+**On the final cash of each note**: the 100 received, less what the note paid, plus everything the hedge earned and cost, each amount
+carried to the note's end at the stored discount. By then every hedge is sold, so no model price is left in it. In percent
+of the notional, over the notes that ended by the last close; the others are counted apart, not marked.
+
+- **The measure** is the standard deviation of the final cash after costs. The mean, the worst note and the mean of the worst
+  tenth are printed beside it.
+- **Three comparisons**, fixed here: vega, term and skew, each against spot. A hedge is said to do better, or worse, when the
+  interval of the ratio of the two standard deviations leaves out 1. Otherwise: not told apart.
+- **The interval** is a bootstrap by blocks of 24 months of issue, since neighbouring notes live through the same markets; at
+  96.7 % each, 90 % for the three together.
+- About 200 notes, but only some 8 stretches of two years that do not overlap: wide intervals are expected, and "not told apart" is a
+  likely answer.
+
+**The explain is shown, not judged**: per year, for the ladder under each hedge, the unexplained over the actual P&L (standard
+deviations), the zone of MAR32, and the five worst days. Section 12 leaves about 43 % unexplained on vega-hedged vanillas:
+that is the level to compare with.
+
+### Before the real closes
+
+On simulated markets where the answer is known: with a local-vol world, no cost and daily hedging, the spot hedge's final cash
+shrinks as the rebalancing step does, and its mean is zero within its error; the explain's terms add up to the actual P&L; a
+recalled note leaves an empty account. The script is then run once on the server.
+
+### Order of the work
+
+1. One rebate per date in the PDE's knock-out, and the note's pricer, checked against the Athena script.
+2. The note's greeks and explain.
+3. The replay, on a simulated market.
+4. The run on the real closes, and its results here.
