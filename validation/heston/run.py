@@ -34,6 +34,8 @@ from . import challenger as ch
 from . import site
 
 OUT = Path(__file__).resolve().parent / "results"
+#: The market the document cites.
+MARKET = co.ROOT / "benchmarks/data/slv_spy_2026-12-04.txt"
 CORES = 4
 PRODUCTS = tuple(site.PRODUCTS)
 CAP, BARRIER = 0.03, 0.7
@@ -49,7 +51,7 @@ PUBLISHED_CALLS = {1.0: 5.785155435, 10.0: 22.318945791474590}
 @lru_cache(None)
 def market() -> Market:
     """The frozen market, under the parameters the site fits to it."""
-    m = co.read_market()
+    m = co.read_market(MARKET)
     return m.with_heston(**site.heston(m))
 
 
@@ -156,7 +158,7 @@ def section_inputs() -> Dict:
             }
         )
     e = 100 * errors
-    frozen = co.read_market().heston
+    frozen = co.read_market(MARKET).heston
     return {
         "spot": m.spot,
         "heston": h,
@@ -633,7 +635,7 @@ def section_reserve() -> Dict:
 
 def pinned_price(name: str) -> float:
     """A short run at the site's settings, the same numbers every time."""
-    m = co.read_market()
+    m = co.read_market(MARKET)
     if name == "call":
         return 1000 / m.spot * closed_form(m, "call", m.spot, 1.0)["price"]
     return mc(name, m, 2**14, 1)[0]
@@ -641,7 +643,7 @@ def pinned_price(name: str) -> float:
 
 def pinned_fit() -> Dict:
     """The parameters the site fits to the frozen market."""
-    return {k: float(v) for k, v in site.heston(co.read_market()).items()}
+    return {k: float(v) for k, v in site.heston(co.read_market(MARKET)).items()}
 
 
 def section_pinned() -> Dict:
