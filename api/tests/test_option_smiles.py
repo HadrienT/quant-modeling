@@ -241,6 +241,21 @@ def test_what_is_not_on_a_smile_is_said(monkeypatch):
     assert any("the forward of the option chain" in w for w in body["warnings"])
 
 
+def test_a_script_beside_an_option_on_the_smile_of_its_share_is_said(
+    smiles,  # noqa: F811
+):
+    barrier = _book("up-and-out-call", {"strike": 1.0, "barrier": 1.3})
+
+    def said(share):
+        body = ledger(_pf_of(barrier, _option(100.0, underlying=share), quantity=100.0))
+        assert any(e["option_smiles"] for e in body["market"]["equities"])
+        return [w for w in body["warnings"] if "hedges a script" in w]
+
+    (one,) = said("AAA")
+    assert "The options on AAA are" in one
+    assert said("BBB") == []
+
+
 def test_the_record_holds_the_hash_of_the_smiles(smiles):  # noqa: F811
     response = XvaResponse.model_validate(ledger(_pf(_option(90.0), _option(100.0))))
     record = xva_record.payload(XvaRequest(portfolio="ledger"), response, trades=True)

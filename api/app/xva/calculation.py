@@ -931,8 +931,9 @@ def _equity_warnings(
             said.append(
                 "A jump at default is computed with the volatility of the simulation "
                 f"for every option on {share.ticker}, not with its smile: the values "
-                "and the exposures, those without the jump included, are not those of "
-                "the same netting set asked for without a jump."
+                "and the exposures, those without the jump included, can differ from "
+                "those of the same netting set asked for without a jump, and from its "
+                "sensitivities."
             )
     flat = [s for share in equity.shares for s in _without_smile(share, specs)]
     beyond = [
@@ -947,18 +948,22 @@ def _equity_warnings(
             "smile and on how it moves. The value here is not the position's mark on the "
             "Portfolio page."
         )
-    if any(s.kind == "equity_script" for s in specs) and any(
-        share.option_smiles for share in equity.shares
-    ):
+    scripted = {s.underlying for s in specs if s.kind == "equity_script"}
+    both = [
+        share.ticker
+        for share in equity.shares
+        if share.option_smiles and share.ticker in scripted
+    ]
+    if both:
         said.append(
-            "The options on a share are valued on its smile and the scripts are not: "
-            "an option that hedges a script leaves a residual here that the market "
-            "does not."
+            f"The options on {', '.join(both)} are valued on the smile and the scripts "
+            "are not: an option that hedges a script leaves a residual here that the "
+            "market does not."
         )
     if any(share.option_smiles for share in equity.shares):
         said.append(
-            "The options on a share have the volatility of its smile, and the forward "
-            "of the xVA's own rate curve and of one dividend yield. The Portfolio page "
+            "The options valued on a smile take the forward of the xVA's own rate "
+            "curve and of one dividend yield. The Portfolio page "
             "takes the forward of the option chain when there is one: its marks can "
             "differ from the values here."
         )
