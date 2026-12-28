@@ -3470,8 +3470,11 @@ dispersed for the historical measure makes that error large. Against the lattice
 the same paths (`qm_bermudan_regression_bench margined`, other dynamics, 8 seeds) the
 regression's EEPE is 4 % to 39 % too high, the nodes' within 1e-6 %: the old figures
 were the wrong ones (`BermudanNodes.UnderACsaTheMoveOverTheMarginPeriodIsTheLattices`).
-**Scripts and American options keep a regression, hence that defect**; it is not the
-bias of the CVA that #947 is about, and no issue holds it yet.
+**A script keeps its regression and that defect** (#956): a swap written as a
+script, under the historical measure, has an EEPE 1 % to 33 % above its closed form
+on six seeds. American options on a share do not: their regression carries only the
+premium over the European, and their margined EEPE is within 0.4 % of a backward
+integration.
 
 **Not covered.** The two-currency engine and the pathwise risks refuse a Bermudan as
 before (`FutureValue::closed_form()`), now for want of a formula to differentiate and
