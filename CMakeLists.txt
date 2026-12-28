@@ -125,6 +125,7 @@ target_sources(quantModeling
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
         src/risk/funding.cpp
+        src/risk/collateral_choice.cpp
         src/risk/initial_margin.cpp
         src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
@@ -159,9 +160,11 @@ target_sources(quantModeling
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
+        src/risk/regulatory/frtb_look_through.cpp
         src/risk/regulatory/frtb_rrao.cpp
         src/risk/regulatory/frtb_sbm.cpp
         src/risk/regulatory/frtb_sbm_rules.cpp
+        src/risk/regulatory/frtb_securitisation.cpp
         src/risk/regulatory/frtb_sensitivities.cpp
         src/risk/trade_risks.cpp
         src/risk/regulatory/sa_ccr.cpp
@@ -719,7 +722,7 @@ if(QM_BUILD_TESTS)
     tests/testSmileOptions.cpp
     tests/testSpotVolatilityTermStructure.cpp
     tests/testCurrencyAndShares.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testCollateralChoice.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp
@@ -749,6 +752,8 @@ if(QM_BUILD_TESTS)
     tests/testHistoricalMeasure.cpp
     tests/testFrtbSbm.cpp
     tests/testFrtbDefaultRisk.cpp
+    tests/testFrtbLookThrough.cpp
+    tests/testFrtbSecuritisation.cpp
     tests/testTradeRisks.cpp
     tests/testSaCcr.cpp
     tests/testRegulatoryCapital.cpp

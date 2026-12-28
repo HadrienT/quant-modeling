@@ -1,0 +1,235 @@
+"""scripts/auto-deploy.sh: what it deploys, and what it waits for. A temporary
+repository stands for GitHub's, and a fake `gh` answers with the checks a test
+gives to each commit. Nothing is deployed: the deploy command writes a file."""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "auto-deploy.sh"
+
+FAKE_GH = """#!/usr/bin/env python3
+import json, os, sys
+url = next(a for a in sys.argv[2:] if a.startswith("repos/"))
+if "/check-runs" not in url:
+    sys.exit(0)
+checks = json.load(open(os.environ["FAKE_CHECKS"])).get(url.split("/commits/")[1].split("/")[0])
+if checks == "unreachable":
+    sys.exit(1)
+for name, runs in (checks or {}).items():
+    for status, conclusion in runs if isinstance(runs[0], list) else [runs]:
+        print(status, conclusion, name)
+"""
+
+OK = ("completed", "success")
+RUNNING = ("in_progress", "null")
+FAILED = ("completed", "failure")
+SKIPPED = ("completed", "skipped")
+GREEN = {"build-test": OK, "pytest": OK, "publish-image": SKIPPED}
+BUSY = {"build-test": RUNNING, "pytest": RUNNING}
+
+pytestmark = pytest.mark.skipif(
+    not (shutil.which("git") and shutil.which("flock")), reason="needs git and flock"
+)
+
+
+class Server:
+    """The production checkout, its origin, and the CI results of each commit."""
+
+    def __init__(self, root: Path):
+        self.root, self.work, self.prod = root, root / "work", root / "prod"
+        self.checks = {}
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(FAKE_GH)
+        (bin_dir / "gh").chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_CHECKS": str(root / "checks.json"),
+            "AUTODEPLOY_CMD": str(root / "deploy"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            **{
+                f"GIT_{who}_{what}": value
+                for who in ("AUTHOR", "COMMITTER")
+                for what, value in (("NAME", "t"), ("EMAIL", "t@example.com"))
+            },
+        }
+        self.env.pop("AUTODEPLOY_IGNORE", None)
+        (root / "deploy").write_text(f"#!/bin/sh\ngit rev-parse HEAD > {root}/live\n")
+        (root / "deploy").chmod(0o755)
+        self.run(root, "init", "-q", "-b", "main", str(self.work))
+        (self.work / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.work / "scripts" / "auto-deploy.sh")
+        self.commit("start")
+        self.run(root, "clone", "-q", str(self.work), str(self.prod))
+
+    def run(self, where: Path, *args: str) -> str:
+        done = subprocess.run(
+            ["git", *args], cwd=where, env=self.env, capture_output=True, text=True
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    def git(self, *args: str) -> str:
+        return self.run(self.work, *args)
+
+    def commit(self, name: str) -> str:
+        (self.work / name).write_text(name)
+        self.git("add", ".")
+        self.git("commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    def pull_request(self) -> str:
+        self.git("checkout", "-qb", "pr")
+        head = self.commit("change")
+        self.git("checkout", "-q", "main")
+        return head
+
+    def merge(self) -> str:
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        return self.git("rev-parse", "HEAD")
+
+    def tick(self, **env: str) -> str:
+        """Runs the script once; the commit it deployed, or ''."""
+        (self.root / "checks.json").write_text(json.dumps(self.checks))
+        done = subprocess.run(
+            ["bash", "scripts/auto-deploy.sh"],
+            cwd=self.prod,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        live = self.root / "live"
+        return live.read_text().strip() if live.exists() else ""
+
+
+@pytest.fixture
+def server(tmp_path):
+    return Server(tmp_path)
+
+
+def test_a_merge_its_pull_request_already_tested_does_not_wait(server):
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: GREEN, merged: BUSY}
+    assert server.tick() == merged
+
+
+def test_a_merge_with_other_content_waits_for_its_own_ci(server):
+    head = server.pull_request()
+    server.commit("main moved")
+    merged = server.merge()
+    server.checks = {head: GREEN, merged: BUSY}
+    assert server.tick() == ""
+    server.checks[merged] = GREEN
+    assert server.tick() == merged
+
+
+def test_a_merge_edited_by_hand_waits_for_its_own_ci(server):
+    head = server.pull_request()
+    server.git("merge", "-q", "--no-ff", "--no-commit", "pr")
+    merged = server.commit("added while merging")
+    assert len(server.git("rev-list", "--parents", "-n", "1", merged).split()) == 3
+    server.checks = {head: GREEN, merged: BUSY}
+    assert server.tick() == ""
+
+
+def test_the_same_content_from_a_head_behind_main_waits(server):
+    """The head lacks a commit of main, so its CI ran on a merge made then, which
+    may not be the head's content, even if the two trees agree today."""
+    head = server.pull_request()
+    server.git("commit", "-q", "--allow-empty", "-m", "main moved")
+    merged = server.merge()
+    assert server.git("rev-parse", f"{merged}^{{tree}}") == server.git(
+        "rev-parse", f"{head}^{{tree}}"
+    )
+    server.checks = {head: GREEN, merged: BUSY}
+    assert server.tick() == ""
+
+
+@pytest.mark.parametrize("state", [RUNNING, FAILED, SKIPPED, None])
+def test_a_pull_request_without_every_check_green_is_no_proof(server, state):
+    head = server.pull_request()
+    merged = server.merge()
+    there = {**GREEN, "pytest": state} if state else {"build-test": OK}
+    server.checks = {head: there, merged: BUSY}
+    assert server.tick() == ""
+
+
+@pytest.mark.parametrize("state", [RUNNING, FAILED])
+def test_a_red_pull_request_is_no_proof_while_main_lists_few_checks(server, state):
+    """GitHub creates main's check runs one by one: the first may be alone."""
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {
+        head: {"format-check": OK, "build-test": state},
+        merged: {"format-check": RUNNING},
+    }
+    assert server.tick() == ""
+
+
+@pytest.mark.parametrize("other", [RUNNING, FAILED])
+def test_two_runs_of_a_check_must_both_be_green(server, other):
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: {**GREEN, "pytest": [OK, other]}, merged: BUSY}
+    assert server.tick() == ""
+
+
+def test_an_empty_ignore_list_waits_for_the_image_too(server):
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: GREEN, merged: BUSY}
+    assert server.tick(AUTODEPLOY_IGNORE="") == ""
+
+
+def test_github_silent_on_the_pull_request_is_no_proof(server):
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: "unreachable", merged: BUSY}
+    assert server.tick() == ""
+
+
+def test_a_failure_on_main_stops_a_merge_its_pull_request_passed(server):
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: GREEN, merged: {"build-test": FAILED, "pytest": RUNNING}}
+    assert server.tick() == ""
+    server.checks[merged] = GREEN
+    assert server.tick() == "", "a commit that failed is not tried again"
+
+
+def test_a_merge_waits_until_its_ci_exists(server):
+    head = server.pull_request()
+    server.merge()
+    server.checks = {head: GREEN}
+    assert server.tick() == ""
+
+
+@pytest.mark.parametrize("state", [RUNNING, FAILED])
+def test_the_published_image_is_neither_waited_for_nor_read(server, state):
+    pushed = server.commit("direct push")
+    server.checks = {pushed: {**GREEN, "publish-image": state}}
+    assert server.tick() == pushed
+
+
+@pytest.mark.parametrize("state", [RUNNING, FAILED])
+def test_an_empty_ignore_list_reads_the_image_again(server, state):
+    pushed = server.commit("direct push")
+    server.checks = {pushed: {**GREEN, "publish-image": state}}
+    assert server.tick(AUTODEPLOY_IGNORE="") == ""
+
+
+def test_a_direct_push_waits_for_its_ci(server):
+    pushed = server.commit("direct push")
+    server.checks = {pushed: BUSY}
+    assert server.tick() == ""
+    server.checks[pushed] = GREEN
+    assert server.tick() == pushed

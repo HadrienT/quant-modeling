@@ -628,6 +628,45 @@ def test_a_missing_classification_is_an_explicit_error(store, monkeypatch):
         run(script=WITHIN_SECTOR)
 
 
+def run_corpus(case):
+    """The run of a corpus script, or None when its own limits leave no
+    portfolio on this market of four stocks: AAA joins CCC's sector on
+    2018-09-24, and 10 % of turnover cannot bring the two back under 40 %."""
+    from api.app.backtest import engine
+
+    try:
+        return run(script=case["script"])
+    except engine.Error as refusal:
+        assert str(refusal).startswith("infeasible: "), refusal
+        assert "sector_limits(" in case["script"], case["sentence"]
+        assert "max_turnover(" in case["script"], case["sentence"]
+        return None
+
+
+def test_sector_limits_and_a_turnover_limit_hold_or_say_they_cannot(filings, sectors):
+    """The Black-Litterman script of the corpus: refused by name where its two
+    limits contradict each other, run where they do not."""
+    import quantbacktest as qb
+
+    from api.app.backtest import engine
+
+    text = next(
+        c["script"] for c in qb.strategy_corpus() if "black_litterman(" in c["script"]
+    )
+    assert "maximum=40%" in text and "max_turnover(10%)" in text
+    with pytest.raises(engine.Error, match="infeasible: .* on 2018-10-01"):
+        run(script=text)
+    r = run(script=text.replace("max_turnover(10%)", "max_turnover(100%)"))
+    col = {t: i for i, t in enumerate(r.tickers)}
+    # AAA and CCC share a sector from 2018-09-24 on. The weights are targets.
+    together = [
+        w[col["AAA"]] + w[col["CCC"]]
+        for d, w in zip(r.allocations.dates, r.allocations.weights)
+        if d >= date(2018, 10, 1)
+    ]
+    assert together and max(together) == pytest.approx(0.4, abs=1e-9)
+
+
 def test_the_corpus_scripts_with_groups_run_or_are_refused_by_the_engine(
     filings, sectors
 ):
@@ -659,7 +698,9 @@ def test_the_corpus_scripts_with_groups_run_or_are_refused_by_the_engine(
             assert case["allow_short"] or case["allow_borrowing"], case["sentence"]
             continue
         assert script.page_support(json.loads(checked["canonical"])) == []
-        r = run(script=case["script"])
+        r = run_corpus(case)
+        if r is None:
+            continue
         assert "groups" in r.conventions
         ran += 1
     assert ran
@@ -690,7 +731,9 @@ def test_the_corpus_scripts_with_fundamentals_run_or_are_refused_by_the_engine(
             assert case["allow_short"] or case["allow_borrowing"], case["sentence"]
             continue
         assert script.page_support(json.loads(checked["canonical"])) == []
-        r = run(script=case["script"])
+        r = run_corpus(case)
+        if r is None:
+            continue
         assert "fundamentals" in r.data.fingerprints
         ran += 1
     assert ran
