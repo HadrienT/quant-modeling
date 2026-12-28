@@ -109,11 +109,13 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "(Longstaff & Schwartz, 2001): on a separate, independent set of pilot "
             "paths, the cash flows still to come are regressed on the level of "
             "rates and on the script's own variables. The number of pilot paths is "
-            "shown with the result. A swap written this way has the exposure and "
-            "the CVA of the native swap, within the accuracy of the regression: on "
-            "swaps and European swaptions, where the exact value is known, 1 to 2 % "
-            "of the peak of the expected exposure and 2 to 4 % of the 99 % "
-            "quantile, the more pilot paths the closer.",
+            "shown with the result. Zero-coupon bonds paying on the script's dates, "
+            "whose value is known, serve as control variates: they take most of the "
+            "noise off those cash flows. An annual swap written this way has the "
+            "exposure and the CVA of the native swap within 0.2 %. An option is not a "
+            "combination of bonds, so part of the noise stays: expect a few percent "
+            "on the exposure measures of a margined netting set, the more pilot "
+            "paths the closer.",
             "This is the idea of Andreasen and Savine: the cash flows are the one "
             "description of a trade, and every calculation — value, exposure, "
             "capital — is run on them. So the capital of a scripted trade is the "

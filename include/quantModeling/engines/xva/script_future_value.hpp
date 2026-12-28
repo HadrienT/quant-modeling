@@ -55,6 +55,19 @@ namespace quantModeling
         /// Cut the buckets on the first of the script's variables that is a
         /// number at that date, rather than on the state (#947).
         bool bucket_on_variable = false;
+        /**
+         * @brief Take off the flows a path goes on to pay what bonds explain
+         *        of them, before they are regressed (#956).
+         *
+         * For an event date T still to come, C = D(T)/D(t) − P(t, T; x(t))
+         * has no expectation given the state at t, nor have C² less its own
+         * and C times anything known at t: a combination of them, fitted by
+         * least squares, takes noise off the target and leaves what it
+         * estimates (Glasserman 2003, §4.1). That is nearly all the noise of a
+         * swap, and part of an option's. Under a CSA the exposure is the
+         * difference of two values ten days apart, which that noise inflated.
+         */
+        bool bond_controls = true;
         /// Paths of the script's own pricing, which gives its value today
         /// and, for a script with exercise(), fits the exercise rule.
         int pricing_paths = 50000;

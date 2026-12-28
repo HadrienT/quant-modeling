@@ -4,6 +4,7 @@
 //
 //   build/qm_script_regression_bias bias [threads=2] [pilot=40000] [seeds=3] [script=all]
 //   build/qm_script_regression_bias check [threads=2] [outer=200000] [seed=1]
+//   build/qm_script_regression_bias margined [threads=2] [seeds=4] [script=all]
 //
 // bias   per script and regression: the bias of the CVA (a negative number) in
 //        % of its size, so that > 0 is a CVA too small, the
@@ -12,6 +13,11 @@
 // check  the certificate of the ratchet against a plain nested simulation that
 //        shares no code with it: its own payoff, written here in C++, its own
 //        paths, K inner paths, the 1/K bias removed by 2 P_K - P_{K/2}.
+// margined under a CSA whose cash flows are withheld over the margin period
+//        and the historical measure (#956): EEPE and peak PFE with and without
+//        ScriptExposureSettings::bond_controls, against the same swap in closed
+//        form or, for the other scripts, against ten times the pilot with the
+//        controls (that reference has a noise of its own).
 //
 // Notional 100, flat curve at 4 %, a = 3 %, sigma = 1 %, hazard 2 %, loss 60 %.
 
@@ -25,8 +31,12 @@
 #include <string>
 #include <vector>
 
+#include "quantModeling/engines/analytic/swap.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
+#include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/engines/xva/script_future_value.hpp"
+#include "quantModeling/risk/collateral.hpp"
+#include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 #include "support/rate_scripts.hpp"
 
@@ -73,12 +83,14 @@ namespace
             int buckets;
             std::size_t pilot;
             bool on_variable;
+            bool controls = false;
         };
-        const std::vector<Variant> variants{{"4 buckets (default)", 4, pilot, false},
+        const std::vector<Variant> variants{{"4 buckets", 4, pilot, false},
                                             {"16 buckets", 16, pilot, false},
                                             {"4 buckets on the variable", 4, pilot, true},
                                             {"4 buckets, pilot x 4", 4, 4 * pilot, false},
-                                            {"16 buckets, pilot x 4", 16, 4 * pilot, false}};
+                                            {"16 buckets, pilot x 4", 16, 4 * pilot, false},
+                                            {"4 buckets, bond controls", 4, pilot, false, true}};
         const qm::HullWhiteCurveModel m = model();
         std::printf("%zu pilot paths, %d seeds; bias in %% of the CVA\n%-18s %-26s | %8s | %8s %7s %7s | %6s\n", pilot, seeds,
                     "script", "regression", "CVA", "bias", "+- 95 %", "spread", "fit s");
@@ -91,6 +103,7 @@ namespace
                 qm::ScriptExposureSettings trade;
                 trade.regression.buckets = v.buckets;
                 trade.bucket_on_variable = v.on_variable;
+                trade.bond_controls = v.controls;
                 double sum = 0.0, squares = 0.0, noise = 0.0, truncation = 0.0, cva = 0.0, fit = 0.0;
                 for (int s = 1; s <= seeds; ++s)
                 {
@@ -189,6 +202,7 @@ namespace
         for (const bool coarse : {false, true})
         {
             qm::ScriptExposureSettings trade;
+            trade.bond_controls = false;
             if (coarse)
                 trade.regression.degree = trade.regression.buckets = 1;
             qm::HullWhiteExposureEngine engine(m);
@@ -211,7 +225,7 @@ namespace
             const Real mean = x.weighted_positive.value, error = x.weighted_positive.error;
             std::printf("%s\n  engine, by regression  %.5f +- %.5f\n  certificate: bias      %+.5f +- %.5f, truncation %.5f, "
                         "levels %d to %d, %.1e paths, %.1f CPU s\n  corrected              %.5f +- %.5f\n",
-                        coarse ? "one straight line" : "4 buckets of degree 2 (default)", mean, error, r.bias, r.bias_std_error,
+                        coarse ? "one straight line" : "4 buckets of degree 2", mean, error, r.bias, r.bias_std_error,
                         r.truncation, r.first_level, r.last_level, static_cast<double>(r.paths), cpu_seconds() - t0,
                         mean - r.bias, std::hypot(error, r.bias_std_error));
             std::fflush(stdout);
@@ -287,6 +301,63 @@ namespace
             std::fflush(stdout);
         }
     }
+
+    void margined(int argc, char **argv, qm::ThreadPool &pool)
+    {
+        const int seeds = argument(argc, argv, 3, 4);
+        const std::string only = argc > 4 ? argv[4] : "all";
+        const qm::HullWhiteCurveModel m = model();
+        const Real par = std::stod(std::to_string(
+            qm::value_swap(qm::make_swap(0.0, 10.0, 0.0, 1, 1), qm::MultiCurve{m.discount(), m.projection()}).par_rate));
+        std::printf("10 000 paths, 40 000 pilot paths; gaps to the reference in %%; s: CPU seconds of simulate()\n%-18s %4s | %8s "
+                    "%8s | %8s %8s %6s | %8s %8s %6s\n",
+                    "script", "seed", "EEPE", "PFE", "without", "", "s", "with", "", "s");
+        for (const auto &[name, script] : qm::testing_support::rate_scripts(m))
+        {
+            if (only != "all" && only != name)
+                continue;
+            for (int seed = 1; seed <= seeds; ++seed)
+            {
+                const auto figures = [&](std::unique_ptr<qm::FutureValue> trade, std::size_t pilot)
+                {
+                    qm::ExposureSimulationSettings s;
+                    s.paths = 10000;
+                    s.pilot_paths = pilot;
+                    s.seed = static_cast<std::uint64_t>(seed);
+                    s.keep_cashflows = true;
+                    s.memory_limit_bytes = std::size_t{4} << 30;
+                    s.grid.margin_period_of_risk = qm::Csa{}.margin_period_of_risk;
+                    s.historical = qm::HistoricalRateDynamics{0.3, 0.025, 0.008};
+                    qm::HullWhiteExposureEngine engine(m);
+                    engine.add(std::move(trade));
+                    qm::CollateralSettings withheld;
+                    withheld.cashflows = qm::MarginPeriodCashflows::Withheld;
+                    const double t0 = cpu_seconds();
+                    const qm::ExposurePaths cube = engine.simulate(s, &pool);
+                    const double seconds = cpu_seconds() - t0;
+                    const auto x = qm::exposure_statistics(qm::collateralise(cube, qm::Csa{}, {}, withheld));
+                    return std::array<double, 3>{x.eepe, *std::max_element(x.pfe.begin(), x.pfe.end()), seconds};
+                };
+                const auto scripted = [&](bool controls, int pricing_paths)
+                {
+                    qm::ScriptExposureSettings trade;
+                    trade.bond_controls = controls;
+                    trade.pricing_paths = pricing_paths;
+                    return qm::make_script_future_value(script, qm::testing_support::script_context(), m, trade);
+                };
+                const auto exact = name == "swap"
+                                       ? figures(qm::make_future_value(qm::make_swap(0.0, 10.0, par, 1, 1, 100.0), m), 0)
+                                       : figures(scripted(true, 1000000), 400000);
+                const auto without = figures(scripted(false, 50000), 40000), with = figures(scripted(true, 50000), 40000);
+                std::printf("%-18s %4d | %8.4f %8.4f", name.c_str(), seed, exact[0], exact[1]);
+                for (const auto &f : {without, with})
+                    std::printf(" | %+8.2f %+8.2f %6.1f", 100.0 * (f[0] / exact[0] - 1.0), 100.0 * (f[1] / exact[1] - 1.0),
+                                f[2]);
+                std::printf("\n");
+                std::fflush(stdout);
+            }
+        }
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -300,9 +371,11 @@ int main(int argc, char **argv)
         bias(argc, argv, pool);
     else if (what == "check")
         check(argc, argv, pool);
+    else if (what == "margined")
+        margined(argc, argv, pool);
     else
     {
-        std::fprintf(stderr, "usage: %s bias|check [threads] ...\n", argv[0]);
+        std::fprintf(stderr, "usage: %s bias|check|margined [threads] ...\n", argv[0]);
         return 2;
     }
     return 0;
