@@ -7,7 +7,7 @@
 | **Model** | One-factor Hull-White rates, a deterministic hazard rate for each party, Monte Carlo exposure |
 | **Products** | Netting sets of dollar interest rate swaps and swaptions facing one counterparty, with or without daily collateral |
 | **Tested on** | SOFR swaps and swaptions traded and published by DTCC, market of 2026-12-24; rating-average credit spreads of 2026-12-23 |
-| **Code** | `quant-modeling`, results computed at commit `d40ae1962a` |
+| **Code** | `quant-modeling`, library last changed in commit `3a761fa997` |
 | **Unit** | Dollars, seen from the bank, for trades of 10 million unless stated. A CVA is a cost, so it is negative; "+3 %" on a CVA means a larger cost |
 
 ## 1. Decision
@@ -15,8 +15,8 @@
 | Use | Proposed | Why |
 |---|---|---|
 | CVA and DVA **without collateral**, swaps and European swaptions | **accept under conditions** | a second calculation with no simulation agrees to 0.3 % at worst; what is left is in the inputs |
-| CVA and DVA **under a daily collateral agreement** | **accept under conditions** | the same agreement, on dates now fine enough; a jump of rates at the default is not in the model, and would matter most here |
-| **Bermudan** swaptions and cancellable swaps, without collateral | **accept under the same conditions** | the arithmetic agrees within 0.70 %; the reserve of §11 was not measured on them, and the value of the option has [its own file](bermudan-hull-white.md) and conditions |
+| CVA and DVA **under a daily collateral agreement** | **indicative only** | the arithmetic is right, but the figure is set by two assumptions: 25 bp of jump in the 10-year rate at the default multiply it by 3.1, and the length of the margin period moves it by −30 % to +44 % (§7.3) |
+| **Bermudan** swaptions and cancellable swaps, without collateral | **accept under the same conditions** | the arithmetic agrees within 0.70 %; the reserve is the general rule of condition 1, and the value of the option has [its own file](bermudan-hull-white.md) and conditions |
 | **Wrong-way risk** | **scenario only, not a price** | its one parameter is chosen by the user and no quote fixes it (§6.4) |
 | **Hedging** with the sensitivities | **indicative only** | they are the right derivatives of the model, checked on one swap; no hedge was ever tested, and a rating average cannot be traded |
 
@@ -27,11 +27,11 @@
 | sold swaption, 1 year into 10 | −6,908 | 1,641 | −8,549 |
 | four payer swaps, 2 to 20 years | −123,662 | 23,459 | −147,122 |
 | balanced book, 5 swaps and an option | −18,999 | 3,277 | −22,277 |
-| 10-year payer swap, collateral called daily | −3,137 | 29 | −3,165 |
+| 10-year payer swap, collateral called daily | −3,137 | none proposed (§7.3) | indicative |
 
 A CVA is negative: a more negative figure is a larger cost.
 
-**This file first refused the collateralised figure.** It found three defects, all fixed since and measured again here:
+**This file found three defects, all fixed since** and measured again here:
 
 | Error on the CVA | Quotes fitted before (issue #887) | Dates before (issue #886) | Dates now |
 |---|---:|---:|---:|
@@ -47,15 +47,16 @@ this file.
 
 **Conditions of use**
 
-1. Hold the reserve of §11: 24 % of the CVA at most on these sets. It uses the volatility of a rating average: a single name needs more. No reserve is
-   proposed for the DVA.
+1. Hold the reserve of §11, 17 to 24 % of the CVA on the five sets. For any other set without collateral, Bermudans included, hold 25 %: the largest one
+   measured, rounded up, which is an extrapolation. It uses the volatility of a rating average: a single name needs more. No reserve is proposed for the DVA.
 2. Look at the fit of the swaption vols that day. It misses the quotes by 4.3 bp here; past 5 bp, look for a bad quote first. Two of them once moved the CVA or the DVA by
-   up to 8 %.
+   up to 8 % on the five sets, 12 % on a Bermudan.
 3. Do not use the rating average for a name whose own spread is known. A spread 30 % higher makes the CVA of the swap
    27 % larger, far more than any change of rate model in §7.1.
 4. Use the most paths the page offers, 20,000: one deviation is then 0.9 % of the CVA, against
    1.8 % at the 5,000 it starts with.
-5. Add 10 % for a book of offsetting swaps: one factor flatters it (§7.1). The figures above do not include it.
+5. When swaps offset each other, add 10 % of the CVA of these swaps taken alone: one factor flatters them (§7.1). On the balanced book that is
+   211 dollars, not 10 % of the whole. The figures above do not include it.
 6. Run this file again on another day, and on trades already under way or struck away from the market. One market was tested, with new trades.
 
 12 of 14 criteria pass (§6). The failures are: noise of one run at the page's 5,000 paths, one deviation; planted mistakes the first checks missed. The first has its condition above. The second is a planted mistake the first checks
@@ -128,6 +129,7 @@ for 10 million: $b = 10$ makes the hazard rate about 10 % higher when the nettin
 | The bank's spread | the same for A | **a proxy** |
 | Spreads beyond or before five years | none: the hazard rate is flat | **assumed** |
 | Recovery, 40 % | convention | **assumed** |
+| Margin period of risk, 10 business days | convention for a daily call | **assumed** |
 | Dependence between default and rates | none, or the user's $b$ | **assumed** |
 
 | Expiry into tenor, years | Trades | Median, bp | Quartiles, bp | Model of the site |
@@ -162,11 +164,12 @@ premium can be read two ways are now left out (issue #887).
 
 | Omission | Size | How it is known |
 |---|---|---|
-| Default that depends on rates | +20 % at a correlation of +0.5 | §7.2, and the reserve of §11 |
+| Default that depends on rates | +20 % on the swap at a correlation of +0.5, for the volatility of a rating average; twice the CVA or more for the harsher $b$ of §6.4 | §7.2, and the reserve of §11 |
 | The credit curve's slope | +18 % or −12 % for a hazard rate 1.5 times higher or lower after five years | §7.2 |
-| A second factor of the curve | the 10-year swap: −1.2 % to −0.8 %. The book of offsetting swaps: 10 % **more** | §7.1 |
+| A second factor of the curve | the 10-year swap: −1.2 % to −0.8 %. The offsetting swaps of the book, without its option: 10 % **more** | §7.1 |
 | The smile of swaptions | the lognormal line of §7.1 moves the CVA by less than 1 % from the normal one | only at the money is quoted; the smile itself was **not measured** |
-| A jump of rates or of the trade's value at the default | **not measured** | it would matter most under collateral |
+| A jump of rates at the default | under collateral, x 3.1 for 25 bp; without collateral **not measured** | §7.3; no quote says how large the jump is |
+| The length of the margin period, 10 days | −30 % to +44 % for 5 and 20 days | §7.3 |
 | Replacement of the trades at a price other than the model's (close-out) | **not measured** | the loss is taken on the risk-free value |
 | Both parties defaulting together | **not measured** | the two defaults are independent |
 | Day counts, payment lags, calendars | **not measured** | years are whole here |
@@ -176,7 +179,8 @@ premium can be read two ways are now left out (issue #887).
 ## 6. Tests
 
 A second calculation was written from the published formulas, with no code in common with the library (`challenger.py`). It
-builds its own curve, fit and hazard rates from the quotes. Without collateral it has **no random number at all**: the expected
+builds its own curve, fit and hazard rates from the quotes, and finds the library's (§6.1). The comparisons of §6.2 to §6.6 then start from the library's $a$, $\sigma$ and
+hazard rates, so that only the CVA is compared. Without collateral it has **no random number at all**: the expected
 exposure is an integral over a Gaussian law. Where the whole path matters (collateral, wrong-way risk) it runs a simulation of its own. Its Bermudans are solved on a
 grid. Its own simulation and its own integral agree to 0.3 %.
 
@@ -202,7 +206,7 @@ grid. Its own simulation and its own integral agree to 0.3 %.
 **How far to trust these limits.** They were written after a first look at the comparisons on this same market, and before the mistakes of §10 were
 planted, so they are weaker evidence than limits set blind. Three rows about the defects changed when these were fixed: the effect of the doubtful quotes
 and the error of the wrong-way rule are gone, since the challenger now applies the same quotes and the same rule, and the dates are now judged on the DVA and on the Bermudans too. A first run also failed the DVA of the bought
-Bermudan, by 5.5 %: one seed had given it. Forty seeds give 0.43 %: most of it was noise. The announced error also failed once, at 20,000 paths, in an intermediate run
+Bermudan: one seed had given it. Forty seeds give 0.43 %: most of it was noise. The announced error also failed once, at 20,000 paths, in an intermediate run
 not kept here that read the spread from 50 seeds, which know it to 10 %; 200 seeds settle it. The comparisons with a simulation of the challenger
 now use several seeds too, so that its own noise is counted.
 
@@ -235,6 +239,8 @@ Library, mean of 16 runs of 50,000 paths, against the integral on the same dates
 | four payer swaps, 2 to 20 years: DVA | 71,385 | 71,422 | 55 | +0.05 % | 0.7 |
 | balanced book, 5 swaps and an option: CVA | −18,999 | −19,012 | 23 | +0.07 % | 0.6 |
 | balanced book, 5 swaps and an option: DVA | 2,446 | 2,451 | 6 | +0.18 % | 0.7 |
+
+The options of the sets are all rights to pay. A bought right to receive, 1 year into 10, was compared too: CVA −25,230 against −25,193 (0.9 standard errors), DVA 5,645 against 5,633 (0.7 standard errors).
 
 The site also shows what each trade adds to the CVA of the book. The trade is removed and the CVA computed again. Positive: the trade reduces the cost. These amounts do
 not add up to the CVA, because the trades offset each other:
@@ -276,7 +282,8 @@ mean of 16 runs of 8,192 paths. The standard error counts both sides.
 | book, only the counterparty posts: CVA | −810 | −807 | 3 | −0.44 % | 1.4 |
 | book, only the counterparty posts: DVA | 2,980 | 2,983 | 18 | +0.11 % | 0.2 |
 
-So the rule is applied correctly on the dates it is given. §6.5 is about those dates.
+So the rule is applied correctly on the dates it is given. The library's figures all come from one seed, so the lines share their noise: gaps of the same sign are one observation, not ten.
+The mean of 200 seeds (§6.7) is −3,136, against −3,137 for the challenger. §6.5 is about the dates.
 
 ### 6.4 Wrong-way risk
 
@@ -296,7 +303,8 @@ last date, to the market's. The credit default swap from which the hazard rate w
 did to the CVA: up to 11 %. Now the default swap of each period keeps its spread, and so does the five-year one (issue #896).
 
 The larger message is the column before: $b = 10$ multiplies the CVA of a single swap by 2.2, and nothing
-on this market says whether $b$ is 0 or 10.
+on this market says whether $b$ is 0 or 10. Read as a random hazard rate, $b = 10$ is a harsh case: on the swap it gives the hazard a volatility of 73 % over the first year, all of it
+tied to the value of the trade. The reserve of §11 is milder: 27 %, half tied to rates.
 
 ### 6.5 The dates
 
@@ -316,7 +324,7 @@ limit of finer and finer ones. No library figure is in this table, only its choi
 The library's dates are good to 0.6 %.
 
 **They were the second defect** (issue #886). Each period used to count for the exposure at its last date, which is often a coupon date. Without collateral, the value
-just before the coupon was never seen, and the CVA was 2.0 to 3.1 % too small. With collateral, a coupon paid between the last call and the default makes a peak of exposure that lasts 10
+just before the coupon was never seen, and the CVA was 2.0 to 3.3 % too small. With collateral, a coupon paid between the last call and the default makes a peak of exposure that lasts 10
 days. It was applied to a whole quarter, and the CVA was 23 to 29 % too large. The library now has a date on each side of these jumps, and takes the mean of the two ends of a
 period.
 
@@ -392,7 +400,7 @@ One factor moves every rate together, so a book of offsetting swaps looks better
 | two factors | 0.90 | −2,256 | +6.2 % |
 | two factors | 0.80 | −2,336 | +9.9 % |
 
-The swaptions do not fix the correlation between rates; these three values are assumptions. At 0.80 one of the two mean reversions sits at the limit given to the fit (200 %), so that line is an extreme. On this book the amounts are small. On a large book of curve trades
+The swaptions do not fix the correlation between rates; these three values are assumptions. 0.80 is a low one, so that line is meant as an extreme. On this book the amounts are small. On a large book of curve trades
 the 10 % would matter.
 
 ### 7.2 Of the default
@@ -409,7 +417,8 @@ the 10 % would matter.
 
 The last two lines keep the five-year spread. **The credit input is the first risk of this figure**, ahead of anything in the rate model.
 
-Now a hazard rate that is itself random and correlated with rates, with the quoted credit default swap given back at every date. Its volatility of 27 % is that of the weekly moves of the BBB
+Now a hazard rate that is itself random and correlated with rates, with the quoted credit default swap given back at every date. Its logarithm follows a Gaussian process that returns to its mean at
+20 % a year. Its volatility of 27 % is that of the weekly moves of the BBB
 average since October 2023; a single name moves more, and 80 % is shown as an example of one.
 
 | Vol of the hazard rate | Correlation with rates | CVA of the swap | Against independence |
@@ -426,6 +435,41 @@ average since October 2023; a single name moves more, and 80 % is shown as an ex
 Without correlation, a random spread changes nothing: the model is right to leave it out. With it, the size is large either way.
 Over 160 weeks the correlation measured between the BBB average and long rates is −0.09 ± 0.08: **not distinguishable from zero**. That
 is the argument for the site's default. But an average of hundreds of issuers says little about one, and the sign that hurts depends on the direction of the trades.
+
+The 20 % of mean reversion is an assumption too. At a correlation of +0.5 and the volatility of the average:
+
+| Return to the mean, a year | Rise of the CVA of the swap |
+|---|---:|
+| none | +33 % |
+| 5 % | +29 % |
+| 20 % | +20 % |
+| 50 % | +12 % |
+| 100 % | +7 % |
+
+A shock that lasts costs more: without any return to the mean the rise is 33 %, not 20 %.
+
+### 7.3 Of the collateral
+
+The 10-year swap under collateral, by the challenger. No call covers what happens during the margin period, so its length sets the figure:
+
+| Margin period, business days | CVA in dollars | Against 10 days |
+|---|---:|---:|
+| 5 | −2,187 | −30 % |
+| 10 | −3,136 | +0 % |
+| 20 | −4,511 | +44 % |
+
+The model also lets rates move at the default as on any other day: 20 bp over ten days, one deviation of the 10-year rate. The default of a large counterparty can move them at once. Here the
+10-year rate jumps up at the default, whatever the date, which is the side that hurts this swap:
+
+| Jump of the 10-year rate, bp | CVA in dollars | Times the figure shown |
+|---|---:|---:|
+| 0 | −3,136 | 1.0 |
+| 10 | −5,332 | 1.7 |
+| 25 | −9,707 | 3.1 |
+| 50 | −18,302 | 5.8 |
+
+Nothing on this market gives the size of that jump, nor its side. This is why the collateralised figure is indicative only, and why no reserve is proposed for it: 29 dollars, the rule of §11 on this
+swap, would hide the question.
 
 ## 8. Sensitivities
 
@@ -475,7 +519,7 @@ The two methods stay together in every case, negative rates and a counterparty c
 ## 10. Mistakes planted on purpose
 
 Ten mistakes were written into a copy of the library, one switched on at a time, and the same checks were run on each. A mistake counts as seen when a
-gap exceeds four standard errors plus 0.2 % of the challenger's figure. On the library as it is, 0 checks give an alarm.
+gap exceeds four standard errors plus 0.2 % of the challenger's figure; the announced error has its own check, a gap of 30 % with the spread of 100 seeds. On the library as it is, 0 checks give an alarm.
 
 | No. | Mistake | Seen, by how many checks | Largest gap |
 |---|---:|---:|---:|
@@ -510,26 +554,26 @@ condition 5.
 
 **The dependence between default and rates does add.** No quote gives it, history cannot tell it from zero, and it can cost a
 quarter of the CVA. The reserve proposed is the rise of the CVA at a correlation of +0.5 or −0.5, whichever costs more, with the volatility of the BBB average.
-It is a cost to add, and §1 gives it for the five sets and for the collateralised swap: 1 to 24 %.
+It is a cost to add, and §1 gives it for the five sets: 17 to 24 %.
 
-**The 0.5 is a judgement, not a 90 % point.** Nothing measured here links the two, and the figure depends on it almost entirely. Another reader may defend zero, on the history. A single name is more
-volatile than an average: at a volatility of 80 % the same 0.5 would cost 61 % on the swap. When a firm adds up its adjustments, the Annex counts half of each (Method 1); that is for a portfolio, not one netting set.
+**These are judgements, not a 90 % point.** Three choices make the figure, and nothing measured here fixes them: the correlation of 0.5, where history says zero; the volatility, where a single name at 80 %
+would cost 61 % on the swap; and the mean reversion of 20 %, where slower or faster returns give 7 to 33 % (§7.2). Another reader may defend zero, on the history, or the harsher $b$ of §6.4. When a
+firm adds up its adjustments, the Annex counts half of each (Method 1); that is for a portfolio, not one netting set.
 
 **What the reserve does not cover:** the spread itself, which is an uncertain input
-(±30 % on it is worth more than this reserve), recovery and slope, the noise of one run, funding, the DVA, and everything marked "not measured" in §5. Under
-collateral the first of these is a jump of rates at the default.
+(±30 % on it is worth more than this reserve), recovery and slope, the noise of one run, funding, the DVA, everything marked "not measured" in §5, and all that is under collateral (§7.3).
 
 ## 12. Worst errors found
 
 | Error | Size | What to do |
 |---|---:|---|
-| Under collateral, a coupon's 10-day peak was applied to a whole quarter | 23 to 29 % too much | fixed (issue #886) |
+| Under collateral, a coupon's 10-day peak was applied to a whole quarter | CVA 23 to 29 % too large, DVA up to 60 % | fixed (issue #886) |
 | Wrong-way risk: the quoted credit default swap was not given back | up to 11 % | fixed (issue #896) |
-| Two doubtful swaption quotes bent the whole fit | up to 8 % | fixed (issue #887) |
-| Without collateral, the exposure before each coupon was never seen | 2.0 to 3.1 % too little | fixed (issue #886) |
+| Two doubtful swaption quotes bent the whole fit | up to 12 %, on the DVA of a Bermudan | fixed (issue #887) |
+| Without collateral, the exposure before each coupon was never seen | CVA 2.0 to 3.3 % too small, the small DVA of a cancellable swap 21 % | fixed (issue #886) |
 | Noise of one run at the page's 5,000 paths | 1.8 % (one deviation) | more paths |
 
-The figures that rest on a choice, not an error, are larger: the spread (27 % for 30 % of it) and the dependence (1 to 24 %).
+What is left rests on choices, not errors: the spread (27 % for 30 % of it), the dependence (17 to 24 %) and, under collateral, the jump at the default (x 3.1 for 25 bp).
 
 ## 13. Run it again
 

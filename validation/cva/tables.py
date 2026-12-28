@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Sequence
 
 Data = Dict[str, Any]
@@ -113,7 +114,7 @@ def _announced(d: Data) -> float:
 
 
 def _noise(d: Data) -> float:
-    return max(r["percent"] for k, r in d["noise"].items() if k != "run")
+    return d["noise"]["single_swap_5000"]["percent"]
 
 
 ADDED = "option before expiry"
@@ -133,6 +134,7 @@ def criteria(d: Data) -> List[Dict]:
             0.01,
             100
             * max(
+                i["curve_gap"],
                 i["hazard_gap"],
                 abs(i["our_sigma"] / i["sigma"] - 1),
                 abs(i["our_a"] / i["a"] - 1),
@@ -234,6 +236,9 @@ def headline(d: Data) -> str:
     rows = []
     for k, label in {**SETS, "collateralised": COLLATERALISED}.items():
         x = d["reserve"]["sets"][k]
+        if k == "collateralised":
+            rows.append([label, num(x["cva"]), "none proposed (§7.3)", "indicative"])
+            continue
         rows.append(
             [label]
             + [num(v) for v in (x["cva"], x["reserve"], x["cva"] - x["reserve"])]
@@ -286,7 +291,10 @@ def former_csa(d: Data) -> str:
 
 
 def former_open(d: Data) -> str:
-    return _range([d["date_grid"][s]["former_cva_percent"] for s in SETS], 1)
+    berm = [
+        d["bermudan"][k]["former_dates"]["cva"] for k in ("bermudan", "cancellable")
+    ]
+    return _range([d["date_grid"][s]["former_cva_percent"] for s in SETS] + berm, 1)
 
 
 def dates_worst(d: Data) -> str:
@@ -714,7 +722,7 @@ def first_count(d: Data) -> str:
 
 
 def dependence(d: Data) -> str:
-    x = [r["dependence_percent"] for r in d["reserve"]["sets"].values()]
+    x = _dependences(d)
     return f"{min(x):.0f} to {max(x):.0f} %"
 
 
@@ -773,12 +781,14 @@ def bermudan_defects(d: Data) -> str:
     )
 
 
-def _worst_dependence(d: Data) -> float:
-    return max(r["dependence_percent"] for r in d["reserve"]["sets"].values())
+def _dependences(d: Data) -> List[float]:
+    """Without collateral."""
+    return [d["reserve"]["sets"][k]["dependence_percent"] for k in SETS]
 
 
-def dependence_worst(d: Data) -> str:
-    return pct(_worst_dependence(d), 0, False)
+def general_reserve(d: Data) -> str:
+    """The largest reserve measured, rounded up to the next 5 %."""
+    return f"{5 * math.ceil(max(_dependences(d)) / 5)} %"
 
 
 def trade_count(d: Data) -> str:
@@ -837,3 +847,118 @@ def site_exact(d: Data) -> str:
 def site_errors(d: Data) -> str:
     i = d["inputs"]
     return num(abs(i["site_cva"] - i["site_exact"]) / i["site_error"], 1)
+
+
+def former_csa_dva(d: Data) -> str:
+    names = ("single_swap_csa", "balanced_csa")
+    x = [d["date_grid"][s]["former_dva_percent"] for s in names]
+    return pct(_largest(x), 0, False)
+
+
+def former_cancellable(d: Data) -> str:
+    return pct(abs(d["bermudan"]["cancellable"]["former_dates"]["dva"]), 0, False)
+
+
+def quote_worst_all(d: Data) -> str:
+    berm = [
+        d["bermudan"][n]["former_quotes"][k]
+        for n in ("bermudan", "cancellable")
+        for k in ("cva", "dva")
+    ]
+    return pct(_largest(_former_quotes(d) + berm), 0, False)
+
+
+def two_factor_dollars(d: Data) -> str:
+    r = d["rivals"]
+    clean = r["one_factor"][0]["swaps"]
+    return num(max(abs(x["swaps"]) for x in r["two_factors"]) - abs(clean))
+
+
+def bad_quote(d: Data) -> str:
+    return num(d["former_quotes"]["worst_vol"], 1)
+
+
+def csa_mean(d: Data) -> str:
+    return num(d["noise"]["single_swap_csa"]["mean"])
+
+
+def csa_exact(d: Data) -> str:
+    return num(d["collateral"]["single_swap"][0]["cva"]["challenger"])
+
+
+def csa_reserve(d: Data) -> str:
+    return num(d["reserve"]["sets"]["collateralised"]["reserve"])
+
+
+def _receiver(d: Data, k: str) -> str:
+    x = d["assumptions"]["receiver"][k]
+    z = num(abs(x["z"]), 1)
+    return f"{num(x['library'])} against {num(x['challenger'])} ({z} standard errors)"
+
+
+def receiver_cva(d: Data) -> str:
+    return _receiver(d, "cva")
+
+
+def receiver_dva(d: Data) -> str:
+    return _receiver(d, "dva")
+
+
+def reversion(d: Data) -> str:
+    rows = d["assumptions"]["reversion"]
+    return table(
+        ["Return to the mean, a year", "Rise of the CVA of the swap"],
+        [
+            [f"{100 * r['reversion']:.0f} %" if r["reversion"] > 0.01 else "none"]
+            + [pct(r["percent"], 0)]
+            for r in rows
+        ],
+    )
+
+
+def reversion_top(d: Data) -> str:
+    return pct(max(r["percent"] for r in d["assumptions"]["reversion"]), 0, False)
+
+
+def reversion_used(d: Data) -> str:
+    rows = d["assumptions"]["reversion"]
+    return pct(next(r["percent"] for r in rows if r["reversion"] == 0.2), 0, False)
+
+
+def reversion_range(d: Data) -> str:
+    x = [r["percent"] for r in d["assumptions"]["reversion"]]
+    return f"{min(x):.0f} to {max(x):.0f} %"
+
+
+def _margin(d: Data) -> Dict[int, float]:
+    return {r["days"]: r["cva"] for r in d["assumptions"]["margin"]}
+
+
+def margin(d: Data) -> str:
+    x = _margin(d)
+    return table(
+        ["Margin period, business days", "CVA in dollars", "Against 10 days"],
+        [[str(k), num(v), pct(100 * (v / x[10] - 1), 0)] for k, v in x.items()],
+    )
+
+
+def margin_moves(d: Data) -> str:
+    x = _margin(d)
+    short, long = (100 * (x[k] / x[10] - 1) for k in (5, 20))
+    return f"{pct(short, 0)} to {pct(long, 0)}"
+
+
+def jump(d: Data) -> str:
+    rows = d["assumptions"]["jump"]
+    return table(
+        ["Jump of the 10-year rate, bp", "CVA in dollars", "Times the figure shown"],
+        [
+            [str(r["bp"]), num(r["cva"]), num(r["cva"] / rows[0]["cva"], 1)]
+            for r in rows
+        ],
+    )
+
+
+def jump_factor(d: Data) -> str:
+    x = {r["bp"]: r["cva"] for r in d["assumptions"]["jump"]}
+    return num(x[25] / x[0], 1)

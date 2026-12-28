@@ -333,6 +333,7 @@ def former_quotes() -> Dict:
         sigma=old.sigma,
         rmse=float(np.sqrt(np.mean(np.square(miss)))),
         count=len(was),
+        worst_vol=1e4 * max(v for _, _, v in was),
         sets={},
     )
 
@@ -1026,6 +1027,81 @@ def stress() -> Dict:
     return dict(rows=rows)
 
 
+def _collateralised_swap(lag: float, jump: float = 0.0) -> ch.Adjustments:
+    """The 10-year swap under collateral, by the challenger. `lag`: the margin
+    period of risk, years. `jump`: the move of the short rate's state at the
+    default, that no call has covered."""
+    trades, m = sets()["single_swap"], model()
+    t = ch.dates(10, lag=lag)
+    early = t[t > lag + 1e-9] - lag
+    grid = np.unique(np.round(np.concatenate([t, early]), 12))
+    sim = ch.Simulation(m, trades, grid, 2**15)
+    columns = [int(np.argmin(np.abs(grid - x))) for x in t]
+    values = sim.values()
+    e = ch.collateralised(sim, values, value_today(trades, m), t, lag)
+    if jump:
+        for i, (c, when) in enumerate(zip(columns, t)):
+            k = float(np.floor(when + 1e-9))
+            fixed = sim.at(k) if k > 0 else None
+            for trade in trades:
+                moved = trade.value(m, when, sim.x[:, c] + jump, k, fixed)
+                e[:, i] += moved - trade.value(m, when, sim.x[:, c], k, fixed)
+    return ch.adjustments(t, *sim.expected(e, columns), *credit())
+
+
+def assumptions() -> Dict:
+    """What the figures owe to choices no quote settles, by the challenger."""
+    m, trades = model(), sets()["single_swap"]
+    # The mean reversion of the random hazard rate behind the reserve.
+    t = ch.dates(10)
+    sim = ch.Simulation(m, trades, t, 2**16, extra=t.size)
+    values, vol = sim.values(), frozen()["spread_history"]["vol"]
+    base = exact(trades).cva
+    out: Dict = dict(
+        reversion=[
+            dict(
+                reversion=k,
+                percent=100
+                * (
+                    ch.stochastic_hazard(sim, values, *credit(), vol, 0.5, reversion=k)
+                    / base
+                    - 1
+                ),
+            )
+            for k in (1e-6, 0.05, 0.2, 0.5, 1.0)
+        ]
+    )
+    # b = 10 as a volatility of the hazard rate: its log moves by b V.
+    first = int(np.argmin(np.abs(t - 1.0)))
+    out["b_vol"] = float(100 * 10 * values[:, first].std() / N)
+    # The margin period of risk, and a move of rates at the default.
+    plain = _collateralised_swap(LAG)
+    out["margin"] = [
+        dict(days=days, cva=_collateralised_swap(days / 250).cva)
+        for days in (5, 10, 20)
+    ]
+    x = 1e-5
+
+    def par(state: float) -> float:
+        p = m.bond(0.0, np.arange(0, 11.0), np.array([state]))[0]
+        return float((p[0] - p[-1]) / p[1:].sum())
+
+    slope = (par(x) - par(-x)) / (2 * x)
+    out["jump"] = [
+        dict(bp=bp, cva=_collateralised_swap(LAG, 1e-4 * bp / slope).cva)
+        for bp in (0, 10, 25, 50)
+    ]
+    out["ten_day_move"] = float(1e4 * m.sigma * slope * np.sqrt(LAG))
+    out["collateralised"] = plain.cva
+    # The accepted uses include receivers, which no set holds.
+    k = ch.par_rate(curve(), 1.0, 10)
+    receiver = [ch.european(1.0, 10, k, -1, N, 1.0)]
+    r = library_mean(as_library(receiver), 11.0, 50_000, range(1, 17))
+    ours = exact(receiver)
+    out["receiver"] = dict(cva=_pair(ours.cva, r["cva"]), dva=_pair(ours.dva, r["dva"]))
+    return out
+
+
 def reserve() -> Dict:
     """From the saved sections: what to hold on top of the CVA."""
     grid, rival = saved("date_grid"), saved("rivals")
@@ -1094,6 +1170,7 @@ SECTIONS = dict(
     credit_model=credit_model,
     sensitivities=sensitivities,
     stress=stress,
+    assumptions=assumptions,
     reserve=reserve,
     pinned=pinned,
 )
