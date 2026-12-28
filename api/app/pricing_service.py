@@ -270,7 +270,8 @@ def _hard_threshold_greeks(
     (`fuzzy`) gives the adjoint something to differentiate.
 
     A crisp comparison always jumps. The bridge survivals and lastStepDigital
-    do not: the model computes them as smooth probabilities. A knock-out is
+    do not: the model computes them as smooth probabilities (the Hull-White
+    models excepted, whose lastStepDigital is the threshold). A knock-out is
     smooth too (#369), unless priced as its threshold.
 
     `script` and `fixings`: the script as priced (a library product started
@@ -2428,7 +2429,7 @@ def _last_step_fallback(
             + " | greeks from a second run on the threshold smoothed at "
             f"{_width_note(eps, width, template.on_performances)}: "
             "under this model lastStepDigital's own greeks have infinite variance "
-            "(Heston, SLV) or two to four times the noise (rough Bergomi)",
+            "(Heston, SLV) or two to three times the noise (rough Bergomi)",
         }
     )
 

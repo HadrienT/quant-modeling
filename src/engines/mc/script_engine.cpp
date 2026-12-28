@@ -672,12 +672,17 @@ namespace quantModeling
             if (!product.has_exercise() && halved->set_refinement(2))
             {
                 SimulationMCResult fine, coarse;
-                if (bias_runs_side_by_side(product, *halved, model, plain))
+                // false: a card or a kernel failed, and the request lets the
+                // CPU take over.
+                const auto side_by_side = [&]() -> bool
                 {
+                    // Held to the cards: falling back to the CPU from here,
+                    // the two runs would share the product's per-path buffers.
                     PricingSettings first = plain, second = plain;
+                    first.mc_device = second.mc_device = ComputeDevice::Gpu;
                     first.mc_gpus = second.mc_gpus = 1;
                     second.mc_first_gpu = plain.mc_first_gpu + 1;
-                    std::exception_ptr failed;
+                    std::exception_ptr fine_failed, coarse_failed;
                     // its kernels count in the caller's kernel log (#626)
                     std::shared_ptr<gpu::KernelScope> scope = gpu::current_kernel_scope();
                     std::thread beside(
@@ -690,7 +695,7 @@ namespace quantModeling
                             }
                             catch (...)
                             {
-                                failed = std::current_exception();
+                                coarse_failed = std::current_exception();
                             }
                         });
                     try
@@ -699,16 +704,35 @@ namespace quantModeling
                     }
                     catch (...)
                     {
-                        beside.join();
-                        throw;
+                        fine_failed = std::current_exception();
                     }
                     beside.join();
-                    if (failed)
-                        std::rethrow_exception(failed);
+                    for (const std::exception_ptr &failed : {fine_failed, coarse_failed})
+                    {
+                        if (!failed)
+                            continue;
+                        try
+                        {
+                            std::rethrow_exception(failed);
+                        }
+                        catch (const gpu::GpuUnavailable &)
+                        {
+                            if (plain.mc_device == ComputeDevice::Gpu)
+                                throw;
+                        }
+                        catch (const InvalidInput &)
+                        {
+                            if (plain.mc_device == ComputeDevice::Gpu)
+                                throw;
+                        }
+                    }
+                    if (fine_failed || coarse_failed)
+                        return false;
                     fine.gpus += coarse.gpus;
                     fine.diagnostics += " | the unhalved run on a second GPU, side by side";
-                }
-                else
+                    return true;
+                };
+                if (!bias_runs_side_by_side(product, *halved, model, plain) || !side_by_side())
                 {
                     fine = simulate_script(product, *halved, plain, pool);
                     coarse = simulate_script(product, model, plain, pool);
@@ -870,7 +894,7 @@ namespace quantModeling
         if (!describe_for_risks(model, dm))
         {
             why = "this model's risks run on the CPU only (the GPU differentiates Black-Scholes, Heston, local "
-                  "vol and SLV)";
+                  "vol, SLV and rough Bergomi)";
             return std::nullopt;
         }
         if (dm.kind == DeviceModel::Kind::HestonHullWhite)

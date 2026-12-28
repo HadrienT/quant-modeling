@@ -139,7 +139,8 @@ namespace quantModeling::scripting
      *                   Bates simulation model with no jumps, full-truncation
      *                   Euler.
      *  "rough_bergomi": rough Bergomi (H, eta, rho) on the market's forward
-     *                   variance curve, hybrid scheme on a daily grid
+     *                   variance curve, daily grid, the kernel as six
+     *                   exponentials (issue #949)
      *                   (market/rough_bergomi_calibration.hpp).
      *  "hull_white":    the equity at a flat vol under stochastic Hull-White
      *                   rates fitted to a discount curve, correlated

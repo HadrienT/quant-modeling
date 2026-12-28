@@ -72,6 +72,13 @@ namespace quantModeling
      * not a new limitation this port introduces -- init() throws rather
      * than silently mis-simulate a multi-date product.
      *
+     * **Two readings of the past** (set_kernel_terms). The above is the
+     * default, the direct sum. With exponential factors (issue #949,
+     * engines/mc/rough_kernel_factors.hpp) the kernel beyond the latest step
+     * is a sum of exponentials, each carried by one state: O(n) a path, no
+     * history, and the form the GPU's kernels run. The scripts use six
+     * (scripting/script_model_factory.hpp); the direct sum is the oracle.
+     *
      * V_t is a Wick exponential (xi0 * exp(...)) and therefore always
      * strictly positive for xi0 > 0: unlike Heston/Bates/SLV's CIR-type
      * variance, there is no zero boundary to floor and no sqrt(0) adjoint

@@ -749,7 +749,7 @@ __all__ = [
 #: near zero, so the greeks have infinite variance (SPY: a delta of 0.39 +-
 #: 0.23 then 0.18 +- 0.02, against 0.25 to 0.27 smoothed). Rough
 #: Bergomi's are unbiased since #949 (its variance is lognormal, 1 / sqrt(v)
-#: has every moment) but two to four times noisier than smoothed at the
+#: has every moment) but about two to three times noisier than smoothed at the
 #: library's width, 3 % of the spot, whose bias they do not repay at the
 #: default maturity: at one year, 50,000 Sobol paths, one run's eta 5.33 +-
 #: 0.38 against 5.26 +- 0.13. At three months the ramp costs 15 % of the eta

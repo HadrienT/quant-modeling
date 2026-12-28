@@ -5,7 +5,8 @@
 //     qm_gpu_rough_script_bench [paths = 50000] [repeats = 5]
 //
 // Sobol RQMC as the page asks. Each time is the median of `repeats` runs
-// after one that compiles the kernels and warms the pools.
+// after one that compiles the kernels and warms the pools; the hybrid scheme's
+// prices and the CPU's risks are one run after such a warm-up.
 
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/engines/mc/script_engine.hpp"

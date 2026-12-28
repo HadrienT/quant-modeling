@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *Done* (2026-12-28): every lead of the issue is measured or shown to have lost its target. No production estimator changed; one loop got twice as fast with the same bits (#948). What is adopted has its own issue (section 1) |
+| **Status** | *Done* (2026-12-28): every lead of the issue is measured or shown to have lost its target. The study changed no production estimator; one loop got twice as fast with the same bits (#948). Then #949 moved the scripts' rough Bergomi to exponential factors, on the CPU and the card (section 6 (h)), which moves its prices by about 1 bp of vol. What is adopted has its own issue (section 1) |
 | **Depends on** | WP 26 (§8 to §10, §26: multilevel, RQMC, conditioned payoffs), WP 23 (§13.4, §14.6, §14.8: exposures by regression), WP 33 (P4: SLV leverage by PDE), WP 22 (rough Bergomi), WP 27 (§14.15, §14.16: second order through a grid) |
 | **Unlocks** | #946 (Bermudan exposure by a recursion on nodes), #947 (the regression's bias, a certificate), #948 (rough Bergomi calibration, faster loop: done with this study), #949 (rough Bergomi on the GPU, four factors: measured, 9 to 27 times faster than the direct sum; ported with six factors, section 6 (h)), #950 (a coarser level 0: measured, not adopted) |
 | **Lead 1** | Numerical smoothing was studied first, in [WP 26, "§ #374 lead 1"](26-performance.md) (issues #747 and #748) |
@@ -25,7 +25,7 @@ in thread CPU time second. The GPU times, on one V100, are section 4's, section 
 | 5. Richardson weights (ML2R) | Bias by quadrature, cost at equal error, real runs, i.i.d. and RQMC | **Not adopted**: 2.5 to 10 times cheaper on log-Euler with a coarse level 0; the same cost, or dearer, in the page's set-up |
 | 6. Randomised levels | Variance × work with the measured rates | **Not adopted**: 1.3 to 1.5 times MLMC's cost at best, and an unreliable error bar |
 | 7a. Chebyshev interpolation | Three exposure profiles against direct revaluation, one PDE sweep, the regression | **Not adopted**: one backward solve already gives the whole axis. By-product **adopted**: the Hull-White Bermudan's continuation by a backward recursion on nodes (#946) |
-| 7b. Markovian rough volatility | Smile error by number of factors, time step, cost, calibration, multilevel | **Not adopted on the CPU** (1.1 to 1.5 times faster). **The form for a GPU port**: four factors hold the smile within 1 bp, no history, and run 9 to 27 times faster than the direct sum on the V100 (#949) |
+| 7b. Markovian rough volatility | Smile error by number of factors, time step, cost, calibration, multilevel | **Ported for the scripts** (#949, six factors, CPU and card); the calibration keeps the hybrid scheme, 1.1 to 1.5 times slower on the CPU. In the study, four factors hold the smile within 1 bp, no history, and run 9 to 27 times faster than the direct sum on the V100 (#949) |
 | 8a. A C¹ leverage in the strike | Repricing, exact gamma against the bump, tails, cost | **Not adopted**: the exact gamma has 3 to 11 times the bump's variance, at the same cost. The refusal of the exact second order stays |
 | 8b, 8c. Leverage grid, cheaper estimators | Read in the code | **Obsolete** with the particles |
 | 8d, 8e. Global smooth leverage, control variates | Papers read | **No case with two factors**; to reopen with stochastic rates or a multi-factor variance |
@@ -737,7 +737,7 @@ The calibration test accepts 5e-3, 5e-2 and 2e-2, and `rough_vol.py` records a f
 
 **(h) The port** (#949). The script engine prices rough Bergomi with six factors (`engines/mc/rough_kernel_factors.hpp`), on the CPU and in the script's IR, from which the card's kernels and their adjoint are generated. Six rather than four because the page goes beyond a year: the fitted kernel's relative L2 error at H = 0.1 is 3.3e-4 at 365 daily steps, 9.7e-4 at 1,095, 2.4e-3 at 3,650 (the largest pointwise error, at a lag of one step, is about five times that). The compensator is the scheme's own variance, so E[V] = ξ0 whatever the fit. The hybrid scheme stays in the class (`set_kernel_terms(0)`) as the oracle, and in the surface calibration.
 
-The last step before a payoff date is now integrated by Black's formula, for both schemes: a digital that ends the script has an unbiased delta, eta and rho without smoothing, where they read zero before. The library's digitals keep their second run, on the threshold smoothed over 3 % of the spot: it is two to four times less noisy, and nearly unbiased at the default maturity. One run of 50,000 Sobol paths, with the standard deviation over 16 seeds (8 at three years; `benchmarks/results/2026-12-28-949-digital-greeks.txt`):
+The last step before a payoff date is now integrated by Black's formula, for both schemes: a digital that ends the script has an unbiased delta, eta and rho without smoothing, where they read zero before. The library's digitals keep their second run, on the threshold smoothed over 3 % of the spot: it is about two to three times less noisy at the default maturity of one year, and nearly unbiased there. One run of 50,000 Sobol paths, with the standard deviation over 16 seeds (8 at three years; `benchmarks/results/2026-12-28-949-digital-greeks.txt`):
 
 | Maturity | Greek | Last step | Smoothed at 3 % |
 |---|---|---|---|
@@ -760,7 +760,7 @@ What a request of the site becomes, 32,768 Sobol paths on a four-core machine wi
 | Phoenix 2y | 100.547 | 100.536 | 0.058 | 564 → 291 | 923 → 641 |
 | Phoenix 5y | 100.487 | 100.473 | 0.051 | 2,542 → 687 | 3,490 → 1,604 |
 
-On one V100, 50,000 Sobol paths, median of 5 runs once the kernels are compiled (`benchmarks/results/2026-12-28-949-rough-script-gpu.txt`; the CPU's 16 threads share the machine, so its times move with the load). Prices, errors and risks print the same as the CPU's:
+On one V100, 50,000 Sobol paths, median of 5 runs once the kernels are compiled, but one run for the CPU's risks (`benchmarks/results/2026-12-28-949-rough-script-gpu.txt`; the CPU's 16 threads share the machine, so its times move with the load). Prices, errors and risks print the same as the CPU's:
 
 | Script | Price, CPU factors → card, ms | Price and risks, CPU factors → card, ms |
 |---|---|---|
@@ -775,7 +775,7 @@ Not covered by the kernels: the knock-out and survival functions of the language
 ### Verdict
 
 - **N = 4, with the kernel exact over the latest step** (N = 3 already meets 2 bp in the fitted range). Pure exponential sums need 8 to 10 L2-optimal factors at H = 0.1, and more at H = 0.05.
-- **CPU: not adopted.** 1.12 times at the calibration's 200 steps, 1.5 at 520. Porting `far_field_sums` to the surface pricer came first: larger, and exact (#948).
+- **CPU: not adopted by itself** (the scripts' CPU model follows the card's since (h)). 1.12 times at the calibration's 200 steps, 1.5 at 520. Porting `far_field_sums` to the surface pricer came first: larger, and exact (#948).
 - **Multilevel: not adopted** (β = 2H).
 - **GPU: the form to port.** The library had no rough Bergomi kernel on the card. MS-4 needs ln S, four factors and √V a path (six numbers, no history), three normals a step as today, and per step a table of the compensator and ξ0. The hybrid scheme needs n numbers a path: at 520 steps in double, 4.2 kB a path. **What would settle it**: on one V100, the time of a one-year surface at 200 and 520 steps, MS-4 against the direct sum with its history in device memory, at the same path count and with the smile checked within 1 bp. **Settled by (g)**: 9 and 27 times faster, within 1.00 and 0.68 bp from −2 to +1 sd. The port is (h).
 - **What would change it**: finer grids (the gain grows with n, and (c) says short maturities need them), maturities well beyond a year, or cheaper normals.
