@@ -56,7 +56,12 @@ namespace quantModeling
                         "2026-09-01\n    knockOutBelow(80)\n    pays 7\n"
                         "2027-01-01\n    knockOutBelow(85)\n    pays 100 + max(spot() - 110, 0)\n"},
             {"power", "2026-07-01\n    pays spot() / 10\n"
-                      "2027-01-01\n    if spot() > 105 then pays (spot() - 90) * (spot() - 90) / 50 endIf\n"}};
+                      "2027-01-01\n    if spot() > 105 then pays (spot() - 90) * (spot() - 90) / 50 endIf\n"},
+            // knock-outs with a rebate, a memory coupon
+            {"autocall", "2026-04-01\n    miss = 0\n    knockOutAbove(105, 104)\n"
+                         "    if spot() > 80 then pays 4 else miss = 1 endIf\n"
+                         "2026-09-01\n    knockOutAbove(105, 104 + 4 * miss)\n"
+                         "2027-01-01\n    if spot() > 80 then pays 104 + 4 * miss else pays spot() endIf\n"}};
 
         template <class T = Real>
         ScriptedProduct<T> product(const std::string &script, bool preintegration = true)
@@ -277,8 +282,8 @@ namespace quantModeling
                 chi2 += t * t, beyond += std::fabs(t) > 2.0;
             }
         }
-        EXPECT_LE(beyond, 3);  // of 18, 0.8 expected
-        EXPECT_LT(chi2, 42.3); // the 99.9 % quantile of chi2(18)
+        EXPECT_LE(beyond, 3);  // of 21, 1 expected
+        EXPECT_LT(chi2, 46.8); // the 99.9 % quantile of chi2(21)
     }
 
     // A leverage so steep that ln S jumps, and goes down, along the line: roots
@@ -386,6 +391,10 @@ namespace quantModeling
         aad::Tape &tape = *Number::tape;
         for (const Named &named : kProducts)
         {
+            // A redemption moves the payoff by hundreds at the first date:
+            // above 50 below Feller, as testPreintegrationAutocalls.cpp.
+            if (std::string(named.name) == "autocall")
+                continue;
             tape.rewind();
             const ScriptedProduct<Number> p = product<Number>(named.script);
             SLVSimModel<Number> m = slv<Number>(false);

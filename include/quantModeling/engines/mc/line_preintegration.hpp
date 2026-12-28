@@ -333,23 +333,57 @@ namespace quantModeling
         }
         static double y_at(double u, double v) { return u <= 0.5 ? inverse_normal_cdf(u) : -inverse_normal_cdf(v); }
 
+        /// The mean of `at`(f, g = 1 - f, draw or not) over f in (0, 1):
+        /// Gauss-Legendre, with the polynomial through its nodes as control
+        /// variate of the draw f = N(the draws' own y). Both are linear in
+        /// the nodes' values.
+        template <class V, class At>
+        V rule_with_draw(const At &at) const
+        {
+            const double f = norm_cdf(line_.y), g = norm_cdf(-line_.y), x = f - g;
+            V mean = at(f, g, true);
+            for (int j = 0; j < kNodes; ++j)
+            {
+                double q = 1.0; // Lagrange's polynomial of node j at x
+                for (int k = 0; k < kNodes; ++k)
+                    if (k != j)
+                        q *= (x - x_[k]) / (x_[j] - x_[k]);
+                mean = mean + at(0.5 * (1.0 + x_[j]), 0.5 * (1.0 - x_[j]), false) * (0.5 * w_[j] - q);
+            }
+            return mean;
+        }
+
         /// What the piece pays if that is a constant: the plan says so, or it
-        /// says that the piece is affine in one spot and two points agree --
-        /// under AAD on nothing at all, for a coefficient worth 0 today may
-        /// have a derivative.
+        /// says that the piece is affine in one spot, p + q S, and two points
+        /// agree: q is 0. Its derivatives may not be (1 - df(...) at a zero
+        /// rate): they weigh S averaged over the piece, a plain number since q
+        /// is 0.
         std::optional<T> constant(double m, const Cut *a, const Cut *b, const std::vector<std::size_t> &events)
         {
             const double below = a ? norm_cdf(a->at) : 0.0, beyond = b ? norm_cdf(-b->at) : 0.0;
-            const auto at = [&](double f)
-            { return price_value(y_at(below + f * m, beyond + (1.0 - f) * m), events); };
+            const auto y = [&](double f, double g)
+            { return y_at(below + f * m, beyond + g * m); };
             if (plan_.constant_between_roots)
-                return at(0.5);
+                return price_value(y(0.5, 0.5), events);
             if (!plan_.affine_payments)
                 return std::nullopt;
-            const T p = at(0.25), q = at(0.75);
-            const bool same = std::is_same_v<T, Real> ? value(p) == value(q)
-                                                      : Preintegrator<T>::nothing(p) && Preintegrator<T>::nothing(q);
-            return same ? std::optional<T>(p) : std::nullopt;
+            const auto spot = [&]
+            { return std::exp(log_spot_[plan_.linear_event]); };
+            const T p1 = price_value(y(0.25, 0.75), events);
+            const double s1 = spot();
+            const T p2 = price_value(y(0.75, 0.25), events);
+            const double s2 = spot();
+            if (value(p1) != value(p2))
+                return std::nullopt;
+            if (std::is_same_v<T, Real> || s1 == s2 || (Preintegrator<T>::nothing(p1) && Preintegrator<T>::nothing(p2)))
+                return p1;
+            const double average = rule_with_draw<double>(
+                [&](double f, double g, bool)
+                {
+                    search(y(f, g), plan_.linear_event);
+                    return spot();
+                });
+            return T(p1 + (p2 - p1) * ((average - s1) / (s2 - s1)));
         }
 
         /// Gauss-Legendre in u = N(y), and its correction.
@@ -368,18 +402,8 @@ namespace quantModeling
                     return value(u) <= 0.5 ? T(y + (u - value(u)) * (1.0 / norm_pdf(y)))
                                            : T(y - (v - value(v)) * (1.0 / norm_pdf(y)));
             };
-            // The rule and q(u*) are both linear in the nodes' payoffs.
-            const double f = norm_cdf(line_.y), g = norm_cdf(-line_.y), x = f - g;
-            T piece = price(at(f, g), all_events_);
-            for (int j = 0; j < kNodes; ++j)
-            {
-                double q = 1.0; // Lagrange's polynomial of node j at x
-                for (int k = 0; k < kNodes; ++k)
-                    if (k != j)
-                        q *= (x - x_[k]) / (x_[j] - x_[k]);
-                piece = piece + price(at(0.5 * (1.0 + x_[j]), 0.5 * (1.0 - x_[j])), events) * (0.5 * w_[j] - q);
-            }
-            sum = sum + m * piece;
+            sum = sum + m * rule_with_draw<T>([&](double f, double g, bool draw)
+                                              { return price(at(f, g), draw ? all_events_ : events); });
         }
 
         const ISimulatableProduct<T> &product_;
