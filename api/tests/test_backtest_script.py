@@ -658,11 +658,13 @@ def test_sector_limits_and_a_turnover_limit_hold_or_say_they_cannot(filings, sec
         run(script=text)
     r = run(script=text.replace("max_turnover(10%)", "max_turnover(100%)"))
     col = {t: i for i, t in enumerate(r.tickers)}
-    held = [w for d, w in zip(r.allocations.dates, r.allocations.weights) if sum(w) > 0]
-    assert held
-    # AAA and CCC share a sector from 2018-09-24 on.
-    after = r.allocations.weights[-1]
-    assert after[col["AAA"]] + after[col["CCC"]] <= 0.4 + 0.02  # drift since
+    # AAA and CCC share a sector from 2018-09-24 on. The weights are targets.
+    together = [
+        w[col["AAA"]] + w[col["CCC"]]
+        for d, w in zip(r.allocations.dates, r.allocations.weights)
+        if d >= date(2018, 10, 1)
+    ]
+    assert together and max(together) == pytest.approx(0.4, abs=1e-9)
 
 
 def test_the_corpus_scripts_with_groups_run_or_are_refused_by_the_engine(
