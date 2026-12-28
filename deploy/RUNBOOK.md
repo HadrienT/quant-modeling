@@ -50,12 +50,27 @@ Un timer `systemd` (utilisateur) lance `scripts/auto-deploy.sh` dans
 `~/quant-modeling-prod` toutes les deux minutes :
 
 1. rien de neuf sur `origin/main` → rien ne se passe ;
-2. la CI GitHub du commit tourne encore → on attend le passage suivant ;
-3. un job de la CI a échoué → le commit n'est pas déployé ;
+2. un job de la CI a échoué → le commit n'est pas déployé ;
+3. la CI GitHub du commit tourne encore → on attend le passage suivant, sauf si
+   la pull request fusionnée l'a déjà passée (below) ;
 4. tout est vert → avance rapide, puis `scripts/deploy.sh` ;
 5. le déploiement échoue (build, `/health`) → retour au commit précédent, qui
    est redéployé (son image, étiquetée par son SHA, est encore là), et l'unité
    finit en `failed`.
+
+**What the CI gate waits for.** A merge commit whose git tree is exactly that of
+its pull request's head, with every check a success there, is deployed without
+waiting for the CI of `main`, which would test the same bytes again. That CI still
+runs: if it fails after the deployment, the site is not rolled back, so look at it.
+When the trees differ (`main` moved under the pull request, a squash, a direct
+push), the server waits for the CI of `main` as before. `publish-image` is never
+waited for: `deploy.sh` builds its own image. A production Dockerfile that no longer
+builds is thus found by the server's own build, before the swap: the site stays up and
+the commit is marked failed. `AUTODEPLOY_IGNORE=` (empty) in the unit's environment
+waits for `publish-image`, and so for the CI of `main`, every time.
+
+A pull request retargeted to `main` from another branch keeps the checks of its old
+base: push to it, so that its CI runs again, before merging it.
 
 After a healthy deploy, `deploy.sh` removes the older commit-tagged images and keeps
 only the deployed one and the previous one (the rollback target), so they no longer
