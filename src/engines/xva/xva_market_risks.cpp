@@ -21,6 +21,15 @@ namespace quantModeling
         constexpr const char *kMarketVolatilityLabel = "market volatility of the spot";
         constexpr std::size_t kRegulatoryCva = static_cast<std::size_t>(XvaOutput::CvaUnilateral);
 
+        /// Whether the periods of a spot's volatility end at the expiries.
+        bool same_expiries(const SpotVolatility &volatility, const std::vector<SpotVolatilityQuote> &quotes)
+        {
+            for (std::size_t k = 0; k < quotes.size(); ++k)
+                if (std::abs(volatility.ends()[k] - quotes[k].expiry) > kTimeEps)
+                    return false;
+            return true;
+        }
+
         std::string years(Time t)
         {
             char buffer[32];
@@ -159,12 +168,17 @@ namespace quantModeling
             RateSide side;
             side.a_at = side.sigma_at = P;
             for (std::size_t j = 0; j < P; ++j)
+            {
+                // A share's yield is a "foreign" curve too: not this currency's.
+                if (j < risks.assets.size() && risks.assets[j][0] != 0)
+                    continue;
                 if (risks.factors[j] == which.zero)
                     side.zero_at.push_back(j);
                 else if (risks.factors[j] == which.mean_reversion)
                     side.a_at = j;
                 else if (risks.factors[j] == which.sigma)
                     side.sigma_at = j;
+            }
             if (side.zero_at.size() != K || K == 0 || side.a_at == P || side.sigma_at == P)
                 throw InvalidInput("xVA market risks: these risks are not those of this model's curve");
 
@@ -399,23 +413,42 @@ namespace quantModeling
     void fold_spot_volatility_calibration(XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
                                           Time expiry, Real market_volatility, std::size_t asset)
     {
-        const std::size_t P = risks.factors.size();
-        const auto at = [&](XvaRiskFactor factor)
+        fold_spot_volatility_calibration(risks, model, {{expiry, market_volatility}}, asset);
+    }
+
+    void fold_spot_volatility_calibration(XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
+                                          const std::vector<SpotVolatilityQuote> &quotes, std::size_t asset)
+    {
+        const std::size_t P = risks.factors.size(), M = quotes.size();
+        const auto is = [&](std::size_t j, XvaRiskFactor factor)
         {
             // The rate's own inputs belong to every asset.
             const bool of_the_rate = factor == XvaRiskFactor::MeanReversion || factor == XvaRiskFactor::Sigma;
+            return risks.factors[j] == factor &&
+                   (of_the_rate || (j < risks.assets.size() ? risks.assets[j][0] : 0) == asset);
+        };
+        const auto at = [&](XvaRiskFactor factor)
+        {
             for (std::size_t j = 0; j < P; ++j)
-                if (risks.factors[j] == factor &&
-                    (of_the_rate || (j < risks.assets.size() ? risks.assets[j][0] : 0) == asset))
+                if (is(j, factor))
                     return j;
             throw InvalidInput("xVA market risks: these are not the risks of a two-factor run");
         };
+        // One factor per period, side by side.
         const std::size_t spot_vol = at(XvaRiskFactor::SpotVolatility);
+        std::size_t periods = 0;
+        while (spot_vol + periods < P && is(spot_vol + periods, XvaRiskFactor::SpotVolatility))
+            ++periods;
+        const SpotVolatility &fitted = model.spot_volatility();
+        if (periods != M || fitted.values().size() != M || (M > 1 && !same_expiries(fitted, quotes)))
+            throw InvalidInput("xVA market risks: the spot volatility needs one market volatility per period, "
+                               "at its end");
 
-        // σ_S as a function of what it was calibrated with.
+        // σ_S, period by period, as a function of what it was calibrated with.
         struct Inputs
         {
-            Real a_d, sigma_d, a_f, sigma_f, rho_df, rho_ds, rho_fs, vol;
+            Real a_d, sigma_d, a_f, sigma_f, rho_df, rho_ds, rho_fs;
+            std::vector<SpotVolatilityQuote> vols;
         };
         const Inputs base{model.domestic().mean_reversion(),
                           model.domestic().sigma(),
@@ -424,48 +457,75 @@ namespace quantModeling
                           model.correlations().domestic_foreign,
                           model.correlations().domestic_fx,
                           model.correlations().foreign_fx,
-                          market_volatility};
-        const auto spot_volatility = [expiry](const Inputs &x)
+                          quotes};
+        const auto spot_volatility = [](const Inputs &x)
         {
             // The curves play no part in a volatility.
-            return calibrated_fx_volatility(HullWhiteCurveModel(x.a_d, x.sigma_d, DiscountCurve(0.0)),
-                                            HullWhiteCurveModel(x.a_f, x.sigma_f, DiscountCurve(0.0)),
-                                            {x.rho_df, x.rho_ds, x.rho_fs}, expiry, x.vol);
+            return calibrated_spot_volatility(HullWhiteCurveModel(x.a_d, x.sigma_d, DiscountCurve(0.0)),
+                                              HullWhiteCurveModel(x.a_f, x.sigma_f, DiscountCurve(0.0)),
+                                              {x.rho_df, x.rho_ds, x.rho_fs}, x.vols)
+                .values();
         };
-        if (std::abs(spot_volatility(base) - model.fx_volatility()) > 1e-9 * model.fx_volatility())
-            throw InvalidInput("xVA market risks: the model's spot volatility is not the calibration to "
-                               "this market volatility");
-        const auto slope = [&](Real Inputs::*field, Real h)
+        const std::vector<Real> calibrated = spot_volatility(base);
+        for (std::size_t k = 0; k < M; ++k)
+            if (std::abs(calibrated[k] - fitted.values()[k]) > 1e-9 * fitted.values()[k])
+                throw InvalidInput("xVA market risks: the model's spot volatility is not the calibration to "
+                                   "this market volatility");
+        // dσ_S of each period, by central differences. A short period
+        // magnifies what moves it: the bump is smaller with several.
+        const auto slope = [&](auto &&bump, Real h)
         {
             Inputs up = base, down = base;
-            up.*field += h;
-            down.*field -= h;
-            return (spot_volatility(up) - spot_volatility(down)) / (2.0 * h);
+            bump(up) += h;
+            bump(down) -= h;
+            const std::vector<Real> high = spot_volatility(up), low = spot_volatility(down);
+            std::vector<Real> out(M);
+            for (std::size_t k = 0; k < M; ++k)
+                out[k] = (high[k] - low[k]) / (2.0 * h);
+            return out;
         };
+        const auto field = [](Real Inputs::*member)
+        { return [member](Inputs &x) -> Real &
+          { return x.*member; }; };
+        const Real relative = M == 1 ? 1e-3 : 1e-5, absolute = M == 1 ? 1e-5 : 1e-6;
         // (factor, dσ_S / d factor). A rate that stands for a known yield
         // (make_asset_model) does not move: its own inputs are left alone.
-        std::vector<std::pair<std::size_t, Real>> chain{
-            {at(XvaRiskFactor::MeanReversion), slope(&Inputs::a_d, 1e-5)},
-            {at(XvaRiskFactor::Sigma), slope(&Inputs::sigma_d, 1e-3 * base.sigma_d)},
-            {at(XvaRiskFactor::CorrelationDomesticSpot), slope(&Inputs::rho_ds, 1e-5)}};
+        std::vector<std::pair<std::size_t, std::vector<Real>>> chain{
+            {at(XvaRiskFactor::MeanReversion), slope(field(&Inputs::a_d), absolute)},
+            {at(XvaRiskFactor::Sigma), slope(field(&Inputs::sigma_d), relative * base.sigma_d)},
+            {at(XvaRiskFactor::CorrelationDomesticSpot), slope(field(&Inputs::rho_ds), absolute)}};
         if (base.sigma_f > 10.0 * kDeterministicRateVolatility)
         {
-            chain.emplace_back(at(XvaRiskFactor::ForeignMeanReversion), slope(&Inputs::a_f, 1e-5));
-            chain.emplace_back(at(XvaRiskFactor::ForeignSigma), slope(&Inputs::sigma_f, 1e-3 * base.sigma_f));
-            chain.emplace_back(at(XvaRiskFactor::CorrelationDomesticForeign), slope(&Inputs::rho_df, 1e-5));
-            chain.emplace_back(at(XvaRiskFactor::CorrelationForeignSpot), slope(&Inputs::rho_fs, 1e-5));
+            chain.emplace_back(at(XvaRiskFactor::ForeignMeanReversion), slope(field(&Inputs::a_f), absolute));
+            chain.emplace_back(at(XvaRiskFactor::ForeignSigma),
+                               slope(field(&Inputs::sigma_f), relative * base.sigma_f));
+            chain.emplace_back(at(XvaRiskFactor::CorrelationDomesticForeign),
+                               slope(field(&Inputs::rho_df), absolute));
+            chain.emplace_back(at(XvaRiskFactor::CorrelationForeignSpot), slope(field(&Inputs::rho_fs), absolute));
         }
-        const Real to_market = slope(&Inputs::vol, 1e-3 * market_volatility);
+        // A quote moves its own period and the ones after it.
+        std::vector<std::vector<Real>> to_market;
+        for (std::size_t m = 0; m < M; ++m)
+            to_market.push_back(slope([m](Inputs &x) -> Real &
+                                      { return x.vols[m].volatility; },
+                                      relative *quotes[m].volatility));
 
         constexpr std::size_t kBatch = 64;
+        std::vector<Real> to_spot_vol(M);
         for (std::size_t b = 0; b < risks.batches; ++b)
             for (std::size_t o = 0; o < kXvaOutputs; ++o)
             {
                 Real *row = risks.batch_risks.data() + (b * kXvaOutputs + o) * P;
-                const Real to_spot_vol = row[spot_vol];
+                std::copy_n(row + spot_vol, M, to_spot_vol.begin());
                 for (const auto &[factor, derivative] : chain)
-                    row[factor] += to_spot_vol * derivative;
-                row[spot_vol] = to_spot_vol * to_market;
+                    for (std::size_t k = 0; k < M; ++k)
+                        row[factor] += to_spot_vol[k] * derivative[k];
+                for (std::size_t m = 0; m < M; ++m)
+                {
+                    row[spot_vol + m] = to_spot_vol[m] * to_market[m][m];
+                    for (std::size_t k = m + 1; k < M; ++k)
+                        row[spot_vol + m] += to_spot_vol[k] * to_market[m][k];
+                }
             }
         // The means and the errors, again, from the batches.
         for (std::size_t o = 0; o < kXvaOutputs; ++o)
@@ -482,8 +542,11 @@ namespace quantModeling
                 risks.risks[o * P + j] = sum / static_cast<Real>(risks.paths);
                 risks.errors[o * P + j] = acc.std_error();
             }
-        risks.labels[spot_vol] = kMarketVolatilityLabel;
-        risks.levels[spot_vol] = market_volatility;
+        for (std::size_t m = 0; m < M; ++m)
+        {
+            risks.labels[spot_vol + m] = kMarketVolatilityLabel;
+            risks.levels[spot_vol + m] = quotes[m].volatility;
+        }
     }
 
     XvaQuoteRisk factor_risk(const XvaRisks &risks, std::size_t factor)
@@ -525,7 +588,8 @@ namespace quantModeling
         }
 
         /// The regulatory CVA's change for a relative shift of each spot, and
-        /// of its market volatility, in the order of the run: (delta, vega).
+        /// of all its market volatilities at once (MAR50.62, 50.73), in the
+        /// order of the run: (delta, vega).
         std::vector<std::pair<Real, Real>> relative_spot_risks(const XvaRisks &risks)
         {
             std::vector<std::pair<Real, Real>> out;
@@ -540,7 +604,7 @@ namespace quantModeling
                 const std::size_t asset = risks.assets.at(j)[0];
                 if (asset >= out.size())
                     out.resize(asset + 1);
-                (spot ? out[asset].first : out[asset].second) =
+                (spot ? out[asset].first : out[asset].second) +=
                     risks.levels[j] * risks.risk(XvaOutput::CvaUnilateral, j).value;
             }
             if (out.empty())
@@ -574,7 +638,7 @@ namespace quantModeling
     sa_cva::FxSensitivity sa_cva_fx_sensitivity(const XvaRisks &risks, std::string currency)
     {
         const auto spots = relative_spot_risks(risks);
-        if (spots.size() != 1)
+        if (spots.size() != 1 && !risks.currency_and_shares)
             throw InvalidInput("SA-CVA: a run with several assets has no exchange rate");
         sa_cva::FxSensitivity fx;
         fx.currency = std::move(currency);
@@ -586,7 +650,9 @@ namespace quantModeling
     std::vector<sa_cva::EquitySensitivity> sa_cva_equity_sensitivities(const XvaRisks &risks,
                                                                        const std::vector<int> &buckets)
     {
-        const auto spots = relative_spot_risks(risks);
+        auto spots = relative_spot_risks(risks);
+        if (risks.currency_and_shares)
+            spots.erase(spots.begin()); // the exchange rate
         if (buckets.size() != spots.size())
             throw InvalidInput("SA-CVA: give one equity bucket per asset");
         std::vector<sa_cva::EquitySensitivity> out(spots.size());

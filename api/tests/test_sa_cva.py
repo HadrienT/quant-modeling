@@ -118,6 +118,25 @@ def with_euros():
     }
 
 
+def with_both():
+    """Euros and two shares, in two buckets."""
+    market = with_euros()
+    market["trades"] += OPTIONS[:2]
+    beside = ((0.15, 0.40), (-0.05, 0.10))
+    market["foreign"]["assets"] = [
+        {**s, "foreign_rate_correlation": f, "fx_correlation": x}
+        for s, (f, x) in zip(
+            (
+                share("AAA", 100.0, 0.25, 0.20, 5),
+                share("BBB", 50.0, 0.35, -0.10, 8),
+            ),
+            beside,
+        )
+    ]
+    market["foreign"]["asset_correlations"] = [[1, 0.4], [0.4, 1]]
+    return market
+
+
 def run(market: dict) -> dict:
     """The run on a market given by its quotes, the euro curve and rate model
     rebuilt from them."""
@@ -309,6 +328,39 @@ def test_the_capital_of_shares_is_that_of_shifted_markets():
             lambda i, j: 0.0 if 1 in (i, j) else 0.45,
         ),
     )
+
+
+def test_the_capital_of_euros_and_shares_is_that_of_shifted_markets():
+    market = with_both()
+    hand = rates_and_spread_by_hand(market, (lambda m: m, lambda m: m["foreign"]))
+    euro = lambda m: [m["foreign"]]  # noqa: E731
+    hand["capital_fx_delta"] = 0.11 * abs(shifted(market, scale(euro, "spot")))
+    hand["capital_fx_vega"] = abs(shifted(market, scale(euro, "market_volatility")))
+    for name, key, weights in (
+        ("capital_equity_delta", "spot", (0.30, 0.50)),
+        ("capital_equity_vega", "market_volatility", (0.78, 0.78)),
+    ):
+        ws = [
+            w * shifted(market, scale(lambda m, k=k: [m["foreign"]["assets"][k]], key))
+            for k, w in enumerate(weights)
+        ]
+        hand[name] = across([(abs(x), x) for x in ws], lambda i, j: 0.15)
+    r = run(market)
+    check(r["sa_cva"], hand, 1e-4)
+    # Next to the shares the exchange rate has a name too.
+    about = [q["assets"] for q in r["second_factor"]]
+    assert ["EUR/USD"] in about and ["EUR/USD", "BBB"] in about
+
+
+def test_a_share_next_to_the_euro_gives_its_correlations_with_it():
+    market = with_both()
+    del market["foreign"]["assets"][1]["fx_correlation"]
+    with pytest.raises(RuntimeError, match="fx_correlation"):
+        run(market)
+    market = with_both()
+    del market["foreign"]["asset_correlations"]
+    with pytest.raises(RuntimeError, match="asset_correlations"):
+        run(market)
 
 
 def test_a_bucket_changes_the_equity_class_and_nothing_else():

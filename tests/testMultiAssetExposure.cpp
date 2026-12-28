@@ -26,13 +26,20 @@ namespace quantModeling
 {
     namespace
     {
+        /// MultiAssetHullWhiteModel::Asset with a volatility that is a number,
+        /// so that it can be bumped.
+        struct Share
+        {
+            Real spot, dividend_yield, volatility, rate_correlation;
+        };
+
         /// Everything a run depends on, so that any of it can be bumped.
         struct Market
         {
             std::vector<Time> pillars{1.0, 2.0, 5.0, 10.0};
             std::vector<Real> zero{0.038, 0.040, 0.042, 0.043};
             Real a = 0.03, sigma = 0.010;
-            std::vector<MultiAssetHullWhiteModel::Asset> assets{
+            std::vector<Share> assets{
                 {100.0, 0.02, 0.22, 0.30}, {50.0, 0.00, 0.35, -0.20}, {400.0, 0.013, 0.16, 0.10}};
             /// Pairs (0,1), (0,2), (1,2).
             std::vector<Real> rho{0.45, 0.70, 0.25};
@@ -55,8 +62,11 @@ namespace quantModeling
             for (std::size_t k = 1; k < count; ++k)
                 for (std::size_t j = 0; j < k; ++j)
                     matrix[j * count + k] = matrix[k * count + j] = m.rho[k * (k - 1) / 2 + j];
-            return MultiAssetHullWhiteModel(
-                rate(m), {m.assets.begin(), m.assets.begin() + static_cast<std::ptrdiff_t>(count)}, matrix);
+            std::vector<MultiAssetHullWhiteModel::Asset> assets;
+            for (std::size_t k = 0; k < count; ++k)
+                assets.push_back({m.assets[k].spot, m.assets[k].dividend_yield, m.assets[k].volatility,
+                                  m.assets[k].rate_correlation});
+            return MultiAssetHullWhiteModel(rate(m), assets, matrix);
         }
 
         VanillaOption option(Real strike, Time expiry, bool call, Real units)

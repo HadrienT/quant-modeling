@@ -181,6 +181,15 @@ class CapitalInput(BaseModel):
 DEFAULT_SIMM_VERSION = "2.8+2512"
 
 
+VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
+    "For a netting set with euros or shares: the volatility of the exchange rate "
+    "and of each share changes with time, one per period, so that the simulation "
+    "reprices the at-the-money option of every expiry traded (for a share, the "
+    "smile at the calibration option's distance from the forward). False, the "
+    "default: one volatility, that of the longest option"
+)
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -216,6 +225,35 @@ class XvaRequest(BaseModel):
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
         "left out does not move. Not together with wrong_way_risk",
     )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    wrong_way_everywhere: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute every adjustment -- funding, margin, capital, "
+        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
+        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "Not with a stressed calibration of the capital's exposure model",
+    )
+    funding_detail: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute the funding adjustments on the collateral called "
+        "on the day's value, and the FVA of a desk that funds it as well, in "
+        "`adjustments.funding`. No other figure moves",
+    )
+    own_wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="The same as wrong_way_risk for the bank's own default, seen "
+        "from the counterparty: > 0, the bank defaults more often where it owes. "
+        "Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and "
+        "no jump_at_default",
+    )
     historical: HistoricalInput = Field(default_factory=HistoricalInput)
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -250,6 +288,8 @@ class XvaTrade(BaseModel):
         "cross_currency_swap",
         "equity_option",
         "american_option",
+        "equity_digital",
+        "equity_script",
         "cashflow",
     ]
     currency: str = Field(
@@ -283,6 +323,10 @@ class XvaTrade(BaseModel):
     )
     tenor: Optional[float]
     script: Optional[str] = Field(description="The text of a scripted trade")
+    fixings: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="The closes a script on a share has already read, by date",
+    )
     maturity: float = Field(description="Years to the trade's last payment")
     value_today: float
     value_today_error: Optional[float] = Field(
@@ -348,6 +392,38 @@ class PricingExposure(ExposureProfileOut):
     )
 
 
+class WrongWayAdjustments(BaseModel):
+    """Every adjustment under the request's scenario of wrong-way risk. With a
+    hazard that follows the value, each scenario's own survival weighs its
+    costs, in place of the market's; with a jump at default the costs are read
+    while the counterparty is alive and the CVAs after the jump."""
+
+    cva: Estimate = Field(
+        description="`adjustments.cva`, unless own_wrong_way_risk is set"
+    )
+    dva: Estimate
+    cva_unilateral: Estimate
+    fca: Estimate
+    fba: Estimate
+    fva: Estimate = Field(description="FCA + FBA")
+    colva: Estimate
+    mva: Estimate
+    kva: Estimate
+
+
+class FundingDetail(BaseModel):
+    """Funding on the collateral called on the day's value: the lag of the
+    margin period of risk is that of a default, not of funding."""
+
+    fca: Estimate
+    fba: Estimate
+    fva: Estimate = Field(description="FCA + FBA")
+    fva_recursive: Estimate = Field(
+        description="The FVA when the desk funds the value adjusted for the FVA "
+        "itself: not linear once the borrowing and lending spreads differ"
+    )
+
+
 class Adjustments(BaseModel):
     cva: Estimate
     dva: Estimate
@@ -383,6 +459,15 @@ class Adjustments(BaseModel):
         "not an average over paths"
     )
     cva_rule_of_thumb: float = Field(description="−spread × EPE × T")
+    funding: Optional[FundingDetail] = Field(
+        default=None, description="When the request asks for funding_detail"
+    )
+    wrong_way: Optional[WrongWayAdjustments] = Field(
+        default=None,
+        description="Every adjustment under the scenario, when the request asks "
+        "for wrong_way_everywhere: to be read beside the figures above, of which "
+        "only the CVA, the DVA and the trades' CVA hold the scenario",
+    )
 
 
 class SimmToday(BaseModel):
@@ -586,6 +671,27 @@ class FxVolatilityPoint(BaseModel):
     )
 
 
+class SpotVolatilityPoint(BaseModel):
+    """One expiry the volatility of a spot was fitted to."""
+
+    expiry: float
+    strike: Optional[float] = Field(
+        description="Of the option read on the smile of a share; None at the money"
+    )
+    market: float = Field(description="Black volatility of the market")
+    model: float = Field(
+        description="Black volatility of the model: the market's unless left out"
+    )
+    spot_volatility: Optional[float] = Field(
+        description="The model's volatility of the spot over the period that ends "
+        "here; None for an expiry left out"
+    )
+    lowest: Optional[float] = Field(
+        description="For an expiry left out: the lowest market volatility the "
+        "expiries before it allowed"
+    )
+
+
 class ForeignMarket(BaseModel):
     """The second currency of a two-currency netting set (lot X10)."""
 
@@ -597,10 +703,14 @@ class ForeignMarket(BaseModel):
     spot_as_of: date
     spot_volatility: float = Field(
         description="The model's volatility of the spot, calibrated on the "
-        "straddles of `calibration_expiry`"
+        "straddles of `calibration_expiry`; with `volatility_term_structure`, "
+        "its average to that expiry"
     )
     calibration_expiry: float
     fx_volatilities: List[FxVolatilityPoint]
+    volatility_term_structure: List[SpotVolatilityPoint] = Field(
+        default_factory=list, description="Empty unless the request asks for it"
+    )
     fx_window_start: date
     #: Historical estimates on weekly changes: no free market price implies them.
     correlation_rates: CorrelationEstimate
@@ -633,7 +743,12 @@ class EquityMarket(BaseModel):
     calibration_expiry: float
     spot_volatility: float = Field(
         description="The volatility of the share in the model: below the "
-        "market's when rates add to the forward's"
+        "market's when rates add to the forward's; with "
+        "`volatility_term_structure`, its average to the calibration expiry"
+    )
+    volatility_term_structure: List[SpotVolatilityPoint] = Field(
+        default_factory=list,
+        description="Empty unless the request asks for it, or for a proxied volatility",
     )
     correlation: CorrelationEstimate = Field(
         description="Of the interest rate and the share, on weekly changes"
@@ -641,6 +756,15 @@ class EquityMarket(BaseModel):
     correlation_series: List[str]
     correlation_start: date
     correlation_end: date
+    correlation_foreign_rate: Optional[CorrelationEstimate] = Field(
+        default=None,
+        description="Next to a second currency: of its interest rate and the share",
+    )
+    correlation_fx: Optional[CorrelationEstimate] = Field(
+        default=None,
+        description="Next to a second currency: of the exchange rate (dollars per "
+        "euro) and the share",
+    )
 
 
 class EquityCorrelation(BaseModel):
@@ -782,8 +906,8 @@ EquityBucketSource = Literal["given", "index", "unassigned"]
 
 class XvaSensitivitiesRequest(BaseModel):
     """The netting set whose CVA, DVA and FVA are differentiated to every
-    market quote. Swaps and European swaptions, with or without variation
-    margin: what the adjoint run covers."""
+    market quote: every trade but a script, with or without variation
+    margin."""
 
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -800,6 +924,11 @@ class XvaSensitivitiesRequest(BaseModel):
     equity_buckets: EquityBuckets = Field(
         default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -809,7 +938,10 @@ class AdjustmentRisks(BaseModel):
     (multiply by 0.0001 for a basis point), with its Monte-Carlo error."""
 
     label: str
-    expiry: float = Field(description="Expiry of a swaption; 0 otherwise")
+    expiry: float = Field(
+        description="Expiry of a swaption, or of a market volatility of a spot that "
+        "has several; 0 otherwise"
+    )
     tenor: float = Field(description="Tenor of the swap, the swaption or the spread")
     level: float = Field(description="The quantity today")
     cva: Estimate
@@ -948,10 +1080,11 @@ class XvaSensitivitiesResponse(BaseModel):
     threads: int
     inputs: int = Field(description="Inputs of the model differentiated to")
     seconds_adjoint: float = Field(
-        description="Wall time of the paths with every sensitivity"
+        description="Wall time of the paths with every sensitivity, regressions "
+        "included"
     )
     seconds_valuation: float = Field(
-        description="Wall time of the same paths without sensitivities"
+        description="Wall time of the same without sensitivities"
     )
     cost_ratio: float = Field(description="seconds_adjoint / seconds_valuation")
     bump_valuations: int = Field(

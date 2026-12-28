@@ -143,7 +143,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "collateral agreement the effect nearly disappears: the exposure is "
             "then the move of the value over ten days, which is no larger where "
             "the value is high. Funding, margin and capital adjustments keep the "
-            "market survival curve.",
+            "market survival curve; on request (wrong_way_everywhere) each is also "
+            "given with the survival of the counterparty on each scenario, beside "
+            "them: where the counterparty defaults with the value, the bank funds "
+            "less and holds less capital in the scenarios where these cost most.",
             "Solving a(t) on the simulated scenarios adds noise of its own, and "
             "cancels some: the standard errors shown count it, scenario by "
             "scenario.",
@@ -461,10 +464,29 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
         ],
     ),
     (
+        "Trades with early exercise",
+        [
+            "A Bermudan swaption or an American option is worth, on a scenario, "
+            "what a regression fitted on independent pilot paths says. The fitted "
+            "coefficients depend on the market too: holding them fixed would miss "
+            "most of the sensitivity to the volatility. They solve a least-squares "
+            "problem, whose solution is differentiated: the pilot paths are run "
+            "once more with the derivative of every amount to every input, and the "
+            "slopes of the coefficients then enter the tape.",
+            "Two decisions depend on the market as well. On the pilot paths each "
+            "option keeps the exercise date it had: at the best rule, moving the "
+            "date a little changes nothing to first order (the envelope theorem). "
+            "The fitted rule is close to the best one, not equal to it, which is "
+            "the approximation. On the scenarios of the exposure that argument "
+            "does not hold, because an exercised option is no longer exposed: "
+            "there the exercise is a narrow ramp, as for a swaption.",
+        ],
+    ),
+    (
         "Not covered",
         [
-            "Trades valued by regression (Bermudans, scripts), initial margin, "
-            "wrong-way risk and the capital adjustments are not differentiated.",
+            "Scripts, initial margin, wrong-way risk and the capital adjustments "
+            "are not differentiated.",
         ],
     ),
     (
@@ -506,7 +528,9 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
             "dividend yield, and the correlations; with several shares each has its "
-            "own, and each pair of shares its correlation. The correlations are historical "
+            "own, and each pair of shares its correlation; next to the euro each share "
+            "also has one with the euro rate and one with the exchange rate. The "
+            "correlations are historical "
             "estimates: their sensitivities measure what an estimation error costs.",
             "The euro side is reported to its own quotes, like the dollar side: the "
             "Euribor swap rates its curve is bootstrapped from and the euro swaption "
@@ -544,9 +568,41 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
-def sensitivities_methodology(two_factors: bool = False) -> List[MethodologySection]:
-    sections = _SENSITIVITY_SECTIONS + (
-        _TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else []
+_TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "A volatility that changes with time",
+        [
+            "The request asks for the volatility of the exchange rate, or of each "
+            "share, to follow the market's term structure. It is constant by period "
+            "and fitted expiry by expiry: between two expiries it is the one that "
+            "gives the later option its market volatility, the earlier ones being "
+            "known. The forward's variance also holds the moves of the interest "
+            "rates, which are taken out first. Every expiry kept is repriced exactly, "
+            "and each step of the simulation is still drawn exactly.",
+            "For the exchange rate the expiries are those with enough straddles; for "
+            "a share, expiries of its smile, each read as far from the forward, in "
+            "proportion, as the option the share is calibrated on. An expiry whose "
+            "volatility would need a negative variance after the one before it is "
+            "left out and named in the warnings, never corrected in silence. After "
+            "the last expiry the last period's volatility goes on.",
+            "What it changes is when the price moves, not how much by the last "
+            "expiry: the exposure in between, and the options that expire there. "
+            "It is not a smile: at one date every strike has the same volatility.",
+            "The sensitivities are to each expiry's market volatility: raising one "
+            "raises the volatility before it and lowers the one after. SA-CVA's vega "
+            "moves them all by the same relative amount (MAR50.62 and 50.73).",
+        ],
+    ),
+]
+
+
+def sensitivities_methodology(
+    two_factors: bool = False, term_structure: bool = False
+) -> List[MethodologySection]:
+    sections = (
+        _SENSITIVITY_SECTIONS
+        + (_TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else [])
+        + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
     )
     return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
 
@@ -641,6 +697,21 @@ _EQUITY_SECTIONS = [
             "years, every quarter beyond — or the option's own when it has fewer. "
             "The supervisory add-on of the capital takes its latest exercise date, "
             "and stops on the scenarios that have exercised.",
+            "A digital option is a closed form too. The other products on one share "
+            "— barriers, options on an average, lookbacks, reverse convertibles, "
+            "autocalls, variance swaps — are their own payoff script, played on every "
+            "scenario on the dates of the contract: every close of a daily barrier is "
+            "simulated, even between two dates of the exposure profile, and the closes "
+            "already past are the stored ones. What the script goes on to pay is "
+            "regressed on what the scenario knows: the share, the interest rate, and "
+            "what the script remembers (the average so far, the highest close, the "
+            "level it started from), with one regression for each state of a barrier. "
+            "Once knocked out or redeemed, it is worth nothing. The move of the share "
+            "and of a straddle until the last date, whose cost is known, take part of "
+            "the noise out. The supervisory approach describes a digital option (a "
+            "collar of two European options around its strike) and an option on an "
+            "average (by its average so far), not the others: a netting set that holds "
+            "one has its exposure at default read off the simulation.",
             "A netting set may hold options on several shares. Each share has its "
             "own price, volatility and dividend yield under the one interest rate, "
             "and every pair of them is correlated: options on shares that move "
@@ -652,7 +723,8 @@ _EQUITY_SECTIONS = [
             "volatility of the day's smile at its strike and expiry, or the "
             "share's realised volatility over 63 business days when no option "
             "chain is stored (a proxy, said in the warnings). There is one "
-            "volatility: several options are valued without the smile between them.",
+            "volatility: several options are valued without the smile between them, and "
+            "a digital or a barrier without the smile its price depends on.",
             "The correlation of the share with the interest rate is a historical "
             "estimate — weekly changes of the five-year Treasury yield against "
             "weekly log returns of the share over three years — given with its 95 % "
@@ -661,9 +733,12 @@ _EQUITY_SECTIONS = [
             "is taken on the weeks all the series have, so that together they are "
             "those of one sample. The dividend yield is the stored trailing yield, "
             "held constant.",
-            "The shares stand next to dollar swaps and European swaptions. "
-            "Asian, barrier, digital and lookback options, trades in euros and "
-            "options on a share whose market is not stored are left out, and the "
+            "The shares stand next to swaps, European swaptions, and trades in euros "
+            "or on the exchange rate. "
+            "Products with a choice to make other than an American option (a chooser, "
+            "an option on an option), products on several shares, products on a "
+            "share that is not in dollars and trades on a share whose market is not "
+            "stored are left out, and the "
             "warnings say so. As with two currencies: on the CPU, under the pricing "
             "measure, with the margin modelled by regression.",
         ],
@@ -700,7 +775,8 @@ _JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
             "jump, although the jump would explain part of it, and options are "
             "valued at that volatility, before the default as after. The exposure "
             "profile, the unilateral CVA, funding, margin and capital are without "
-            "the jump.",
+            "the jump; on request (wrong_way_everywhere) they are also given with "
+            "it, beside them.",
             "Source: Brigo, Pede & Petrelli, Multi currency credit default swaps, "
             "arXiv:1512.07256, §1.4, for the drift and the ratio of the hazard rates.",
         ],
@@ -721,18 +797,44 @@ def jump_explanation(jumps: Dict[str, float]) -> str:
     )
 
 
+#: When the netting set holds both.
+_EURO_AND_SHARE_SECTIONS = [
+    (
+        "The euro and the shares together",
+        [
+            "The exchange rate takes the first place among the prices simulated with "
+            "the dollar rate, and the shares come after it. The trades in euros "
+            "therefore keep the scenarios they would have without the shares. Each "
+            "share is correlated with the dollar rate, the euro rate, the exchange "
+            "rate and the other shares; the step between two dates is still drawn "
+            "exactly, all of them being jointly Gaussian.",
+            "Every correlation, those of the euro side included, is estimated on the "
+            "weeks all the series have. Estimated on different weeks they could "
+            "contradict each other. The volatility of the exchange rate in the model "
+            "is calibrated with these correlations.",
+            "What the netting does depends on them: euros bought and a share sold "
+            "offset each other when the share follows the euro. The regulatory "
+            "add-on of SA-CCR does not see it: it adds the asset classes up.",
+        ],
+    ),
+]
+
+
 def methodology(
     simm_version: str,
     two_currencies: bool = False,
     equity: bool = False,
     jump: bool = False,
+    term_structure: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
+        + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])
+        + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
     )
     return [
         MethodologySection(

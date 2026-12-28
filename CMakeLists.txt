@@ -123,6 +123,7 @@ target_sources(quantModeling
         src/risk/xva.cpp
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
+        src/risk/funding.cpp
         src/risk/initial_margin.cpp
         src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
@@ -145,6 +146,7 @@ target_sources(quantModeling
         src/engines/xva/cross_currency_exposure_engine.cpp
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/early_exercise_option.cpp
+        src/engines/xva/spot_script_future_value.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
@@ -393,6 +395,11 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # X8-A1 of blueprint/wp/23-xva.md §20 (#154): the sensitivities of options
+  # valued by regression against exposures that owe nothing to one.
+  add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
+  target_link_libraries(qm_xva_regression_risks_bench PRIVATE quantModeling)
+  target_include_directories(qm_xva_regression_risks_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   # Issue #311: the bias / noise trade-off of the Heston variance-parameter
   # risks by central differences with common random numbers, below Feller.
   add_executable(qm_heston_crn_bumps benchmarks/heston_crn_bumps.cpp)
@@ -680,7 +687,9 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testJumpAtDefault.cpp    tests/testExposureRegression.cpp
+    tests/testSpotVolatilityTermStructure.cpp
+    tests/testCurrencyAndShares.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp
@@ -696,6 +705,7 @@ if(QM_BUILD_TESTS)
     tests/testSimmPaths.cpp
     tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
+    tests/testRegressionXvaRisks.cpp
     tests/testXvaRisks.cpp
     tests/testXvaMarketRisks.cpp
     tests/testSaCvaFxEquity.cpp

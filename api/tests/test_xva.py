@@ -151,10 +151,19 @@ def store(monkeypatch):
     state["default_rates"] = True
     monkeypatch.setattr(db, "rating_default_rates", default_rates)
 
-    def two_currency_market(as_of, usd_times, usd_dfs, usd_hull_white):
+    def two_currency_market(
+        as_of, usd_times, usd_dfs, usd_hull_white, correlations=None
+    ):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
         estimate = xva_fx.Estimate
+        rho = correlations or xva_fx.Correlations(
+            estimate(0.72, 0.64, 0.79, 156),
+            estimate(-0.14, -0.29, 0.02, 156),
+            estimate(0.01, -0.15, 0.16, 156),
+            as_of - timedelta(days=1095),
+            as_of,
+        )
         # Built from the quotes, as xva_fx._foreign_rates does.
         quotes = [(float(t), r) for t, r in EUR_PAR.items()]
         vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
@@ -187,11 +196,11 @@ def store(monkeypatch):
                 xva_fx.FxVolatility(1.0, 0.068, 0.067, 0.069, 73, 0.068),
             ],
             fx_window_start=as_of - timedelta(days=10),
-            domestic_foreign=estimate(0.72, 0.64, 0.79, 156),
-            domestic_fx=estimate(-0.14, -0.29, 0.02, 156),
-            foreign_fx=estimate(0.01, -0.15, 0.16, 156),
-            correlation_start=as_of - timedelta(days=1095),
-            correlation_end=as_of,
+            domestic_foreign=rho.domestic_foreign,
+            domestic_fx=rho.domestic_fx,
+            foreign_fx=rho.foreign_fx,
+            correlation_start=rho.start,
+            correlation_end=rho.end,
         )
 
     state["euro"] = True
@@ -1704,11 +1713,24 @@ def test_sensitivities_under_a_csa_and_what_is_not_differentiated():
         assert r.status_code == 422, r.text
         return r.text
 
-    assert "valued by regression" in refused(portfolio="bermudan")
-    assert "valued by regression" in refused(portfolio="scripted_swap")
+    assert "not differentiated" in refused(portfolio="scripted_swap")
     assert "scripts" in refused(portfolio="custom")
     assert "initial margin" in refused(csa={"initial_margin": True})
     assert refused(paths=50_000)
+
+
+def test_the_page_differentiates_a_bermudan_and_says_how():
+    """X8-A1 of WP 23 §20: before, a refusal. Its figures are checked in
+    test_portfolio_xva.py, where its strike is a contract's."""
+    body = sensitivities(portfolio="bermudan")
+    said = " ".join(body["warnings"])
+    assert "exact lattice" in said and "exercise dates" in said
+    assert "American" not in said
+    assert any("early exercise" in s["title"] for s in body["methodology"])
+    assert body["cost_ratio"] > 1.0
+    # The bank bought it: more volatility, more exposure, more CVA.
+    assert sum(v["cva"]["value"] for v in body["swaption_vols"]) < 0
+    assert body["sa_cva"]["capital_interest_rate_vega"] > 0
 
 
 # ── Lot X10: two currencies ──────────────────────────────────────────────────
@@ -1882,6 +1904,115 @@ def test_a_jump_at_default_is_replayed(store):
     assert xva_record.replay(event).differences == []
 
 
+def test_wrong_way_risk_in_every_adjustment_is_given_beside_the_others(store):
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"initial_margin": True, "collateral_rate_spread": 0.002},
+        "borrowing_spread": 0.005,
+        "lending_spread": 0.005,
+        "wrong_way_risk": 10.0,
+    }
+    plain = run(**asked)
+    body = run(**asked, wrong_way_everywhere=True)
+    assert plain["adjustments"]["wrong_way"] is None
+    for name in ("adjustments", "adjustments_uncollateralised"):
+        a, w = body[name], body[name]["wrong_way"]
+        # Nothing that was there moves.
+        assert {**a, "wrong_way": None} == plain[name]
+        assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
+        assert w["fva"]["value"] == pytest.approx(
+            w["fca"]["value"] + w["fba"]["value"], rel=1e-12
+        )
+        for cost in ("cva_unilateral", "fca", "fba", "kva"):
+            assert w[cost]["value"] != a[cost] and w[cost]["error"] > 0
+    a = body["adjustments"]
+    assert a["wrong_way"]["mva"]["value"] == pytest.approx(a["mva"], rel=0.05)
+    assert a["wrong_way"]["colva"]["value"] != a["colva"]
+    # Without collateral: more CVA, less funding of what is owed, less capital.
+    a = body["adjustments_uncollateralised"]
+    w = a["wrong_way"]
+    assert w["cva_unilateral"]["value"] < 1.5 * a["cva_unilateral"] < 0
+    assert a["fca"] < w["fca"]["value"] < 0
+    assert a["kva"] < w["kva"]["value"] < 0
+    # The bank's own hazard raises the DVA, there alone.
+    own = run(**asked, wrong_way_everywhere=True, own_wrong_way_risk=10.0)
+    a = own["adjustments_uncollateralised"]
+    assert a["dva"] == body["adjustments_uncollateralised"]["dva"]
+    assert a["wrong_way"]["dva"]["value"] > 1.2 * a["dva"]["value"] > 0
+    # No scenario: the figures of the report.
+    none = run(portfolio="single_swap", wrong_way_everywhere=True)["adjustments"]
+    assert none["wrong_way"]["kva"] == {
+        "value": none["kva"],
+        "error": none["kva_error"],
+    }
+
+
+def test_a_jump_in_every_adjustment(store):
+    body = run(
+        portfolio="fx_forward",
+        borrowing_spread=0.005,
+        jump_at_default={"EUR": 0.2},
+        wrong_way_everywhere=True,
+    )
+    a = body["adjustments"]
+    w = a["wrong_way"]
+    assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
+    assert w["cva_unilateral"]["value"] < 1.5 * a["cva_unilateral"] < 0
+    # Until the default the euro drifts down: who buys it forward funds less.
+    assert a["fca"] < w["fca"]["value"] < 0
+    assert w["kva"]["value"] != a["kva"]
+
+
+def test_wrong_way_risk_everywhere_says_what_it_cannot_do(store):
+    def refused(**body) -> str:
+        r = client.post("/api/xva/netting-set", json={"paths": PATHS, **body})
+        assert r.status_code == 422, r.text
+        return r.json()["message"]
+
+    own = {"own_wrong_way_risk": 5.0}
+    assert "ask for wrong_way_everywhere" in refused(portfolio="single_swap", **own)
+    everywhere = {"wrong_way_everywhere": True}
+    assert "one at a time" in refused(
+        portfolio="fx_forward", jump_at_default={"EUR": 0.1}, **own, **everywhere
+    )
+    stressed = {"method": "internal_model", "stressed": {}}
+    assert "stressed calibration" in refused(
+        portfolio="single_swap", capital=stressed, wrong_way_risk=10.0, **everywhere
+    )
+
+
+def test_wrong_way_risk_everywhere_is_replayed(store):
+    event = _recorded(
+        store, portfolio="single_swap", wrong_way_risk=10.0, wrong_way_everywhere=True
+    )
+    assert event["payload"]["request"]["wrong_way_everywhere"] is True
+    assert xva_record.replay(event).differences == []
+
+
+def test_the_funding_of_the_collateral_of_the_day(store):
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"threshold_counterparty": 1e5, "threshold_bank": 1e5},
+        "borrowing_spread": 0.01,
+        "lending_spread": 0.002,
+    }
+    plain, body = run(**asked), run(**asked, funding_detail=True)
+    for name in ("adjustments", "adjustments_uncollateralised"):
+        assert plain[name]["funding"] is None
+        assert {**body[name], "funding": None} == plain[name]
+    a = body["adjustments_uncollateralised"]
+    f = a["funding"]
+    # Without collateral there is no lag to leave out.
+    assert f["fca"] == {"value": a["fca"], "error": a["fca_error"]}
+    # A cost that is funded in turn is a smaller value to fund.
+    assert f["fva_recursive"]["value"] == pytest.approx(f["fva"]["value"], rel=0.1)
+    assert f["fva_recursive"]["value"] > f["fva"]["value"]
+    # The agreement leaves no more than the threshold to fund.
+    f = body["adjustments"]["funding"]
+    assert a["fca"] < f["fca"]["value"] < 0 < f["fba"]["value"] < a["fba"]
+    assert f["fca"]["value"] != body["adjustments"]["fca"]
+
+
 def test_two_currencies_have_their_sensitivities_too():
     body = sensitivities(portfolio="two_currencies", borrowing_spread=0.004)
     adj = body["adjustments"]
@@ -1986,7 +2117,7 @@ def test_a_dollar_mean_reversion_at_its_bound_is_said_too(monkeypatch):
 def test_euro_quotes_that_are_not_those_of_the_model_are_refused(monkeypatch):
     market = xva_fx.market
 
-    def other_quotes(*args):
+    def other_quotes(*args, **kwargs):
         m = market(*args)
         moved = [(t, r + 1e-3) for t, r in m.rates.quotes]
         return replace(m, rates=replace(m.rates, quotes=moved))

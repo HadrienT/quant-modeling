@@ -8,9 +8,11 @@ the rates of their contracts — and runs the computation of the xVA page
 (xva.py) on it, with the counterparty's rating, sector and recovery and the
 netting set's collateral agreement.
 
-Equity options enter the netting set too (lot X14): European and American
-options on one or several shares, simulated with the interest rate
-(xva_equity.py).
+Trades on one or several shares enter the netting set too (lot X14), simulated
+with the interest rate (xva_equity.py), next to trades in euros or on the
+exchange rate if there are: European, American and digital options,
+and the library's other products on one share, each by its own script and on
+its own dates (#173) -- barriers, averages, lookbacks, notes, variance swaps.
 
 What the engine cannot hold is left out, and said so in the warnings of the
 response, never approximated in silence.
@@ -19,13 +21,14 @@ response, never approximated in silence.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Dict, List, Literal, Optional, Tuple
 
 import quantmodeling as qm
 from pydantic import BaseModel, Field
 
 from . import (
+    fixings,
     portfolio_counterparties,
     portfolio_ledger,
     portfolio_rates,
@@ -48,6 +51,7 @@ from .xva_schemas import (
     XvaResponse,
     EQUITY_BUCKETS_DESCRIPTION,
     EquityBuckets,
+    VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
 )
@@ -73,6 +77,35 @@ class PortfolioXvaRequest(BaseModel):
         "share (its ticker), as a relative move, right after the last margin call. "
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
         "left out does not move. Not together with wrong_way_risk",
+    )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    wrong_way_everywhere: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute every adjustment -- funding, margin, capital, "
+        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
+        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "Not with a stressed calibration of the capital's exposure model",
+    )
+    funding_detail: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute the funding adjustments on the collateral called "
+        "on the day's value, and the FVA of a desk that funds it as well, in "
+        "`adjustments.funding`. No other figure moves",
+    )
+    own_wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="The same as wrong_way_risk for the bank's own default, seen "
+        "from the counterparty: > 0, the bank defaults more often where it owes. "
+        "Read by `adjustments.wrong_way` alone: needs wrong_way_everywhere, and "
+        "no jump_at_default",
     )
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -234,6 +267,13 @@ def _rate_fx_trade(
     return made, None
 
 
+def _not_in_dollars(name: str, currency: str) -> str:
+    return (
+        f"{name}: in {currency}. The netting set is simulated in dollars, on the "
+        "dollar curve: it is left out."
+    )
+
+
 def _equity_option(
     inst: Instrument, spec: DerivativeSpec, quantity: float, d: date
 ) -> Tuple[Optional[xva._Spec], Optional[str]]:
@@ -241,17 +281,13 @@ def _equity_option(
     name = inst.label or inst.id
     if spec.product != "vanilla":
         return None, (
-            f"{name}: the engine takes European and American options on a share. An "
-            f"option that is {spec.product.replace('_', ' ')} is left out of this "
-            "netting set."
+            f"{name}: booked with the retired '{spec.product}' pricer, left out of "
+            "this netting set: rebook it as a library product."
         )
     if not spec.underlying or "strike" not in spec.params:
         return None, f"{name}: no listed underlying or no strike; left out."
     if spec.currency != "USD":
-        return None, (
-            f"{name}: in {spec.currency}. The netting set is simulated in dollars, "
-            "on the dollar curve: it is left out."
-        )
+        return None, _not_in_dollars(name, spec.currency)
     if d >= spec.expiry:
         return None, f"{name}: expired, nothing is left to simulate."
     call = bool(spec.params.get("is_call", True))
@@ -270,6 +306,91 @@ def _equity_option(
     )
 
 
+def _on_a_share(
+    inst: Instrument, spec: ScriptSpec, quantity: float, d: date
+) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
+    """A library product on one share that is neither European nor American, as
+    the engine takes it, why not, and the option its share's volatility is
+    calibrated on: at its strike, or the level it started from, and its last
+    date. A digital whose strike is known is a closed form; the others are
+    their script, the events on or before `d` read on the stored closes (the
+    rule of the position's marks, fixings.py)."""
+    name = inst.label or inst.id
+    if spec.currency != "USD":
+        return None, _not_in_dollars(name, spec.currency), None
+    if d >= spec.expiry:
+        return None, f"{name}: expired, nothing is left to simulate.", None
+    closes = fixings.stored(spec.underlying, min(spec.start, d) - timedelta(days=10))
+    started = closes.at(min(spec.start, d))
+    if started is None:
+        return (
+            None,
+            f"{name}: No close of {spec.underlying} on or before "
+            f"{min(spec.start, d).isoformat()} is stored. Left out.",
+            None,
+        )
+    level = float(started[1])
+    strike = float(spec.terms.get("strike", 1.0)) * level
+    option = DerivativeSpec(
+        product="vanilla",
+        params={"strike": strike if strike > 0.0 else level, "is_call": True},
+        underlying=spec.underlying,
+        expiry=spec.expiry,
+        currency=spec.currency,
+    )
+    payout = float(spec.terms.get("payout", 0.0))
+    if (
+        spec.product in portfolio_scripts.XVA_DIGITALS
+        and spec.start <= d
+        and strike > 0.0
+        and payout > 0.0
+    ):
+        return (
+            xva._Spec(
+                name,
+                "equity_digital",
+                portfolio_scripts.XVA_DIGITALS[spec.product],
+                portfolio_rates.years(d, spec.expiry),
+                payout,
+                quantity=quantity,
+                rate=strike,
+                underlying=spec.underlying,
+            ),
+            None,
+            option,
+        )
+    try:
+        read = fixings.from_closes(
+            portfolio_scripts.event_dates(spec.script, spec.start),
+            d,
+            closes,
+            spec.underlying,
+        ).fixings
+        seen = qm.xva_spot_script(spec.script, d.isoformat(), read)
+    except (fixings.MissingFixing, RuntimeError) as exc:
+        reason = str(exc).removeprefix("trade 0: ").removeprefix("spot script: ")
+        return None, f"{name}: {reason}. Left out of this netting set.", None
+    average = None
+    if spec.product in portfolio_scripts.XVA_AVERAGES and spec.start <= d:
+        average = {**portfolio_scripts.XVA_AVERAGES[spec.product], "strike": strike}
+    return (
+        xva._Spec(
+            name,
+            "equity_script",
+            True,
+            seen["maturity"],
+            0.0,
+            quantity=quantity,
+            script=spec.script,
+            underlying=spec.underlying,
+            fixings=read,
+            average=average,
+        ),
+        None,
+        option,
+    )
+
+
 def _script_trade(
     inst: Instrument,
     spec: ScriptSpec,
@@ -279,8 +400,8 @@ def _script_trade(
 ) -> Tuple[Optional[xva._Spec], Optional[str], Optional[DerivativeSpec]]:
     """A script position as the engine takes it: a European
     or an American of the library is the equity option its first date struck
-    (portfolio_scripts.struck_option); a script on the SOFR curve is a
-    scripted trade, valued on every path by the engine's own regression (seen
+    (portfolio_scripts.struck_option); another product on a share is
+    _on_a_share's; a script on the SOFR curve is a scripted trade, valued on every path by the engine's own regression (seen
     from `d`: its past events taken out, their terms and the rates they fixed
     carried, each read on the curve of its reset); anything else is left out,
     and said."""
@@ -347,12 +468,9 @@ def _script_trade(
             "simulates the SOFR curve. Left out of this netting set.",
             None,
         )
-    return (
-        None,
-        f"{name}: the engine takes European and American options on a share. This "
-        "script is left out of this netting set.",
-        None,
-    )
+    if not spec.underlying:
+        return None, f"{name}: no listed underlying; left out.", None
+    return _on_a_share(inst, spec, quantity, d)
 
 
 def trades(
@@ -362,8 +480,10 @@ def trades(
     history: Optional[portfolio_rates.RatesHistory] = None,
 ) -> Tuple[List[xva._Spec], List[str], List[DerivativeSpec]]:
     """The trades held on `d` under a netting set, as the engine takes them,
-    what had to be left out, and, for each share its equity options are on,
-    the option the share's volatility is calibrated on: the longest one."""
+    what had to be left out, and, for each share its trades are on, the
+    option the share's volatility is calibrated on: the longest European or
+    American, or, without any, the product that ends last (a note beside an
+    option does not change what the option is worth)."""
     held = portfolio_ledger.holdings(pf, d)
     # The fixing of a coupon in progress is read on the curve of its reset.
     history = history or portfolio_rates.RatesHistory()
@@ -393,49 +513,53 @@ def trades(
         if note:
             said.append(note)
     if not options:
-        return _without_regression(specs, said), said, []
-    # Beside the dollar rate the engine has a second currency with its
-    # exchange rate, or shares: not both.
-    if xva._two_currencies(specs):
-        said.append(
-            "This netting set holds trades in euros or on the exchange rate, which "
-            "take the engine's second factor: its equity options are left out."
-        )
-        return _without_regression(specs, said), said, []
+        return specs, said, []
     # In the order the shares are first met in the portfolio.
-    calibration: Dict[str, DerivativeSpec] = {}
-    for _, option in options:
-        longest = calibration.get(option.underlying)
-        if longest is None or option.expiry > longest.expiry:
-            calibration[option.underlying] = option
+    calibration: Dict[str, Tuple[Tuple[bool, date], DerivativeSpec]] = {}
+    for spec, option in options:
+        rank = (spec.kind in _SHARE_OPTIONS, option.expiry)
+        best = calibration.get(option.underlying)
+        if best is None or rank > best[0]:
+            calibration[option.underlying] = (rank, option)
     specs = specs + [s for s, _ in options]
-    return _without_regression(specs, said), said, list(calibration.values())
+    return specs, said, [option for _, option in calibration.values()]
 
 
-#: The trades the engine values by regression (lot X4): on the dollar rate
-#: alone, the two-factor simulations (lots X10, X14) do not regress.
+#: The rate trades the engine values by regression (lot X4): on the dollar
+#: rate alone. The two-factor simulations (lots X10, X14) regress trades on a
+#: share, not these.
 _REGRESSION = ("bermudan", "script")
+_SHARE_OPTIONS = ("equity_option", "american_option")
 
 
 def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
-    """The netting set without its trades valued by regression when it has a
-    second factor (a second currency or a share), each left out and said: the
-    rest of the netting set is still valued, as the equity options next to a
-    second currency are left out rather than the whole netting set refused
-    (#173)."""
-    second = xva._two_currencies(specs) or any(
-        s.kind in xva._EQUITY_KINDS for s in specs
-    )
-    if not second:
+    """The netting set without what cannot be simulated with the rest, each left
+    out and said: the rest is still valued, rather than refused as a whole
+    (#173). Next to a second currency or an option on a share, the rate trades
+    valued by regression go. Next to a digital or another product on a share
+    alone, they stay and it goes."""
+    currency = xva._two_currencies(specs)
+    if not any(s.kind in _REGRESSION for s in specs):
         return specs
-    factor = "a second currency" if xva._two_currencies(specs) else "a share"
-    for s in specs:
-        if s.kind in _REGRESSION:
-            said.append(
-                f"{s.description}: valued by regression, which the simulation with "
-                f"{factor} does not do. Left out of this netting set."
-            )
-    return [s for s in specs if s.kind not in _REGRESSION]
+    if currency or any(s.kind in _SHARE_OPTIONS for s in specs):
+        out = _REGRESSION
+        factor = "a second currency" if currency else "a share"
+        why = (
+            f"a rate trade valued by regression, which the simulation with {factor} "
+            "does not do"
+        )
+    else:
+        out = xva._EQUITY_KINDS
+        why = (
+            "a product on a share, not simulated next to a Bermudan swaption or a "
+            "script on the interest rate"
+        )
+    said.extend(
+        f"{s.description}: {why}. Left out of this netting set."
+        for s in specs
+        if s.kind in out
+    )
+    return [s for s in specs if s.kind not in out]
 
 
 def request(req: PortfolioXvaRequest) -> XvaRequest:
@@ -458,6 +582,10 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         capital=CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector),
         wrong_way_risk=req.wrong_way_risk,
         jump_at_default=req.jump_at_default,
+        volatility_term_structure=req.volatility_term_structure,
+        wrong_way_everywhere=req.wrong_way_everywhere,
+        own_wrong_way_risk=req.own_wrong_way_risk,
+        funding_detail=req.funding_detail,
         paths=req.paths,
         seed=req.seed,
         pfe_confidence=req.pfe_confidence,
@@ -474,14 +602,23 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
         if calibration:
             try:
                 equity, missing = xva_equity.markets(calibration, as_of)
+                said.extend(missing)
             except xva_equity.EquityUnavailable as exc:
-                raise xva.XvaUnavailable(str(exc)) from exc
-            said.extend(missing)
+                if all(s.kind in xva._EQUITY_KINDS for s in specs):
+                    raise xva.XvaUnavailable(str(exc)) from exc
+                # The other trades do not need the shares.
+                said.append(
+                    f"The trades on shares are left out of this netting set: {exc}."
+                )
+            tickers = equity.tickers if equity is not None else []
             specs = [
                 s
                 for s in specs
-                if s.kind not in xva._EQUITY_KINDS or s.underlying in equity.tickers
+                if s.kind not in xva._EQUITY_KINDS or s.underlying in tickers
             ]
+        # Once the shares with a market are known: a share without one is no
+        # reason to leave a Bermudan out.
+        specs = _without_regression(specs, said)
         return (
             f"{party.name}: {netting_set.name}",
             "The trades of this portfolio under this netting set, with the life "
@@ -527,6 +664,11 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
     equity_buckets: EquityBuckets = Field(
         default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -554,6 +696,7 @@ def compute_sensitivities(
         lending_spread=req.lending_spread,
         sector=party.sector,
         equity_buckets=req.equity_buckets,
+        volatility_term_structure=req.volatility_term_structure,
         paths=req.paths,
         seed=req.seed,
     )

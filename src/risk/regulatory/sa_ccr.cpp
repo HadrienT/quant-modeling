@@ -210,7 +210,35 @@ namespace quantModeling::sa_ccr
             throw InvalidInput("SA-CCR: option exercise date must be > 0");
         const Real sigma = supervisory_parameters(trade.subclass).option_volatility;
         const Real sign = o.side == OptionSide::Bought ? 1.0 : -1.0;
+        if (o.digital_payoff != 0.0)
+        {
+            if (!(o.digital_payoff > 0.0) || !std::isfinite(o.digital_payoff) || o.shift != 0.0)
+                throw InvalidInput("SA-CCR: a digital option needs a finite payoff > 0, and takes no shift");
+            // A call: bought at 0.95 K, sold at 1.05 K. A put: the reverse.
+            const bool call = o.type == OptionType::Call;
+            const Real low = bought_option_delta(call, price, 0.95 * strike, sigma, o.exercise);
+            const Real high = bought_option_delta(call, price, 1.05 * strike, sigma, o.exercise);
+            return sign * (call ? low - high : high - low);
+        }
         return sign * bought_option_delta(o.type == OptionType::Call, price, strike, sigma, o.exercise);
+    }
+
+    Real digital_units(Real payoff, Real strike)
+    {
+        if (!(strike > 0.0))
+            throw InvalidInput("SA-CCR: a digital option needs a strike > 0");
+        return payoff / (0.10 * strike);
+    }
+
+    Real effective_notional(const Trade &trade, Real maturity_factor)
+    {
+        const Real d = supervisory_delta(trade) * adjusted_notional(trade) * maturity_factor;
+        if (!trade.option || trade.option->digital_payoff == 0.0)
+            return d;
+        // The payoff over the supervisory factor of the trade's hedging set.
+        const Real cap = trade.option->digital_payoff /
+                         (supervisory_parameters(trade.subclass).factor * factor_scaling(trade.kind));
+        return std::clamp(d, -cap, cap);
     }
 
     Real maturity_factor_unmargined(Time maturity)
@@ -274,8 +302,7 @@ namespace quantModeling::sa_ccr
             const Real mf = margin ? maturity_factor_margined(margin->margin_period_of_risk)
                                    : maturity_factor_unmargined(trade.maturity);
             // D = delta × d × MF (step 1 of every asset class).
-            const Real effective_notional =
-                supervisory_delta(trade) * adjusted_notional(trade) * mf;
+            const Real effective_notional = sa_ccr::effective_notional(trade, mf);
 
             switch (asset_class(trade.subclass))
             {
