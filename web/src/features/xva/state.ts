@@ -120,6 +120,7 @@ export function sensitivitiesRequest(v: XvaView): XvaSensitivitiesRequest {
 		recovery: RECOVERY,
 		borrowing_spread: v.funding * 1e-4,
 		lending_spread: v.funding * 1e-4,
+		wrong_way_risk: v.wwr,
 		sector: "financial",
 		// The capital of the page's valuation: the server's defaults.
 		capital: {} as XvaSensitivitiesRequest["capital"],

@@ -477,6 +477,8 @@ describe("sensitivities", () => {
 		for (const asked of [nettingSetRequest(view), sensitivitiesRequest(view)])
 			expect(asked.csa).toMatchObject({ initial_margin_model: "regression" });
 		expect(sensitivitiesRequest(DEFAULT_VIEW).capital).toEqual({});
+		// And under the wrong-way scenario of the valuation beside them.
+		expect(sensitivitiesRequest({ ...view, wwr: 10 }).wrong_way_risk).toBe(10);
 		// The choice shows with an initial margin only.
 		const onChange = vi.fn();
 		const { rerender } = wrap(
