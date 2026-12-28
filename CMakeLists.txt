@@ -64,6 +64,7 @@ target_sources(quantModeling
         src/scripting/ir.cpp
         src/scripting/ir_cuda.cpp
         src/scripting/ir_path.cpp
+        src/scripting/ir_preintegration.cpp
         src/scripting/ir_ad.cpp
         src/market/conventions.cpp
         src/market/calendars.cpp
@@ -599,6 +600,7 @@ if(QM_BUILD_TESTS)
     tests/testPreintegrationRoughBergomi.cpp
     tests/testPreintegrationAutocalls.cpp
     tests/testPreintegrationSlv.cpp
+    tests/testPreintegrationIr.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
@@ -865,6 +867,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuScriptJit.cpp
       tests/gpu/testGpuParallelUnits.cpp
       tests/gpu/testGpuRisks.cpp
+      tests/gpu/testGpuPreintegration.cpp
       tests/gpu/testGpuMultiAssetLocalVol.cpp
       tests/gpu/testGpuRoughBergomi.cpp
       tests/gpu/testGpuSobolIs.cpp

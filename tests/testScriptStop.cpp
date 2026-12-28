@@ -98,6 +98,21 @@ namespace quantModeling
             }
     }
 
+    // Its pieces run the script outside the engine's usual loop (#747).
+    TEST(ScriptStop, APreintegratedRunEndsToo)
+    {
+        const std::string digital = "2026-06-01\n    pays 100 * lastStepDigital(100)\n";
+        ScriptSettings s = with(always());
+        s.preintegration = true;
+        const ScriptedProduct<Real> product(digital, kCtx, s);
+        ASSERT_NE(product.preintegration_plan(), nullptr) << product.preintegration_refusal();
+        auto model = black_scholes<Real>();
+        EXPECT_THROW(simulate<Real>(product, model, paths(20000)), SimulationStopped);
+        const ScriptedProduct<aad::Number> adjoint(digital, kCtx, s);
+        auto on_tape = black_scholes<aad::Number>();
+        EXPECT_THROW(simulate_aad(adjoint, on_tape, 20000, 5), SimulationStopped);
+    }
+
     TEST(ScriptStop, TheAdjointPricesAsBeforeAfterAStop)
     {
         // The thread's tape is left mid-path by the stop: the next run
