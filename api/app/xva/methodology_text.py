@@ -174,17 +174,20 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "SIMM works from sensitivities): if you give today's actual margin, the "
             "whole profile is scaled to start from it.",
             "When every trade is a swap or a European swaption, the margin is "
-            "instead ISDA SIMM itself (methodology version {simm_version}, interest rate "
-            "risk class), computed in every scenario at every date from the "
+            "instead ISDA SIMM itself (methodology version {simm_version}, interest "
+            "rate risk class), computed in every scenario at every date from the "
             "sensitivities of that scenario: the PV01 at each of the twelve "
             "vertices of the curve, weighted by ISDA's risk weights and aggregated "
             "with its correlations, plus the vega and curvature of the options. The "
             "sensitivities come from the closed forms, not from a bump: each cash "
             "flow's sensitivity to its own zero rate, shared between the two "
             "vertices around it; for an option, its vega at the normal volatility "
-            "its price implies. (SIMM asks for sensitivities to market rates; zero "
-            "rates are used here.) SIMM is calibrated on a period of stress and "
-            "comes out about one and a half times the regression model's margin.",
+            "its price implies. {simm_rates} SIMM is "
+            "calibrated on a period of stress and comes out about one and a half times the regression model's margin.",
+            "A Bermudan takes SIMM when it is asked for by name. Its sensitivities "
+            "are those of the exercise its lattice decides, tabulated before the "
+            "simulation and read in every scenario; its vega is split between the "
+            "European swaptions on its exercise dates.",
             "The margin received and the margin posted are two amounts. Each party "
             "computes what it collects from its own sensitivities, so the margin "
             "the bank posts is the SIMM of the opposite sensitivities. Delta and "
@@ -362,7 +365,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "A Bermudan is valued there too: its value as a function of rates, and "
             "the exercise rule with it, is computed on the CPU, and the card "
             "evaluates it. So does SIMM on every path, from the sensitivities of "
-            "each scenario. A scripted trade, whose cash flows the script replays, "
+            "each scenario, unless the portfolio holds a Bermudan or the sensitivities "
+            "are taken to market rates. A scripted trade, whose cash flows the script replays, "
             "stays on the CPU. The response says where the paths ran and why.",
         ],
     ),
@@ -857,15 +861,26 @@ _EURO_AND_SHARE_SECTIONS = [
 ]
 
 
+#: What the delta of SIMM is a sensitivity to, by XvaRequest.simm_rates.
+_SIMM_RATES = {
+    "zero": "(SIMM asks for sensitivities to market rates; zero rates are used here.)",
+    "market": "They are then taken to the market rates the methodology asks for: "
+    "cash rates up to six months, par swap rates from one year on, on the curve of "
+    "the scenario.",
+}
+
+
 def methodology(
     simm_version: str,
+    simm_rates: str = "zero",
     two_currencies: bool = False,
     equity: bool = False,
     jump: bool = False,
     term_structure: bool = False,
     issuers: bool = False,
 ) -> List[MethodologySection]:
-    """`simm_version`: the version of ISDA SIMM the margins were computed under."""
+    """`simm_version`, `simm_rates`: the version of ISDA SIMM the margins were
+    computed under, and the rates its sensitivities are to."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
@@ -878,7 +893,12 @@ def methodology(
     return [
         MethodologySection(
             title=t,
-            paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
+            paragraphs=[
+                x.replace("{simm_version}", simm_version).replace(
+                    "{simm_rates}", _SIMM_RATES[simm_rates]
+                )
+                for x in p
+            ],
         )
         for t, p in sections
         # "Named issuers" says what holds then, the rating's curve included.

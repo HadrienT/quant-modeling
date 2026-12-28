@@ -231,6 +231,8 @@ def replay(event: dict[str, Any]) -> XvaReplayResponse:
             "be run again"
         )
     request.setdefault("simm_version", FIRST_RECORDED_SIMM_VERSION)
+    # Before the choice existed, SIMM was computed to zero rates.
+    request.setdefault("simm_rates", "zero")
     try:
         req = XvaRequest.model_validate(request)
     except ValidationError as exc:

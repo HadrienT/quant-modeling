@@ -26,10 +26,14 @@ from .trades import _has_asset, _two_currencies
 
 def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
     """The model of the initial margin, and why. SIMM needs the sensitivities
-    of every trade in every scenario, which the closed forms give for swaps
-    and European swaptions; a Bermudan's lattice gives none."""
+    of every trade in every scenario: closed forms for swaps and European
+    swaptions, tables for a Bermudan (#154 S1), which takes SIMM when asked by
+    name; a script has none."""
     asked = req.csa.initial_margin_model
-    no_formula = sorted({s.kind for s in specs} - {"swap", "swaption", "cashflow"})
+    no_formula = sorted(
+        {s.kind for s in specs} - {"swap", "swaption", "cashflow", "bermudan"}
+    )
+    bermudan = any(s.kind == "bermudan" for s in specs)
     if req.csa.initial_margin_today is not None:
         if asked == "simm":
             raise XvaInputError(
@@ -79,6 +83,12 @@ def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
             "its sensitivity to each point of the curve in each scenario, which SIMM "
             "needs. The margin is modelled instead: the 99 % quantile of the move of "
             "the value over ten days, fitted on the simulated paths."
+        )
+    if bermudan and asked != "simm":
+        return "regression", (
+            "This portfolio holds a bermudan. The margin is modelled: the 99 % "
+            "quantile of the move of the value over ten days, fitted on the "
+            "simulated paths. ISDA SIMM can be asked for by name."
         )
     return "simm", (
         "Chosen by hand."

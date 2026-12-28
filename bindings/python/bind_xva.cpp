@@ -1172,6 +1172,12 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                     "' (regression, regression_on_simm, simm)");
         settings.simm = inputs.margin_model != qm_::XvaInputs::MarginModel::Regression;
         settings.simm_version = item_or<std::string>(m, "simm_version", qm_::simm::default_version);
+        // What its delta is a sensitivity to (blueprint/wp/23-xva.md § #154 S2).
+        const auto simm_rates = item_or<std::string>(m, "simm_rates", "zero");
+        if (simm_rates == "market")
+            settings.simm_rates = qm_::SimmRates::Market;
+        else if (simm_rates != "zero")
+            throw qm_::InvalidInput("xva: unknown simm_rates '" + simm_rates + "' (zero, market)");
     }
     if (!capital.is_none())
     {
@@ -1388,6 +1394,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         margin["curvature_posted"] = simm_today->posted.curvature;
         margin["total_posted"] = simm_today->posted.total();
         margin["version"] = simm_version;
+        margin["rates"] = settings.simm_rates == qm_::SimmRates::Market ? "market" : "zero";
         out["simm_today"] = margin;
     }
     else
@@ -1801,9 +1808,10 @@ void register_xva(py::module_ &m)
           "quantity: a rates-only payoff script); hazard curves are (times, hazards); csa a dict of its "
           "terms or None; historical (a, theta, sigma) adds the risk-measure profiles. initial_margin "
           "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm', "
-          "simm_version, one of simm_versions()) "
+          "simm_version, one of simm_versions(); simm_rates 'zero' | 'market', what SIMM's delta is a "
+          "sensitivity to) "
           "projects the margin both parties post and gives the MVA — by regression, or as ISDA SIMM "
-          "from the sensitivities of each path (swaps and European swaptions only); "
+          "from the sensitivities of each path (swaps, European and Bermudan swaptions; the Bermudans and simm_rates 'market' on the CPU); "
           "collateral_spread (what the CSA pays over the discount rate) the ColVA; capital (a dict: pd, lgd, "
           "sector, investment_grade, large_financial, cost_of_capital, method 'sa_ccr' | "
           "'internal_model') the IRB and BA-CVA capital and the KVA, on an exposure at default "
