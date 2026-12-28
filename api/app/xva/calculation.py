@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tupl
 
 import quantmodeling as qm
 
-from .. import cancellation, compute_slots, spot_volatility, xva_fx
+from .. import cancellation, compute_slots, option_smiles, spot_volatility, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
-    from ..xva_equity import EquityMarkets
+    from ..xva_equity import AssetMarket, EquityMarkets
 from ..xva_schemas import (
     AdjustmentRisks,
     CorrelationEstimate,
@@ -29,6 +29,7 @@ from ..xva_schemas import (
     HullWhiteInput,
     InitialMarginOut,
     JumpAtDefaultOut,
+    OptionSmileOut,
     SaCvaOut,
     SensitivityAdjustments,
     SpotVolatilityPoint,
@@ -65,6 +66,7 @@ from .trades import (
     _asset_trades,
     _calibrated_shares,
     _has_asset,
+    _on_their_smiles,
     _pricing_exposure,
     _profile,
     _script_specs,
@@ -145,6 +147,7 @@ def _second_factors(
     warnings: List[str],
     term_structure: bool = False,
     whole: Optional[List[_Spec]] = None,
+    jump: bool = False,
 ) -> Tuple[
     List[_Spec],
     Optional["EquityMarkets"],
@@ -155,7 +158,9 @@ def _second_factors(
     shares with their volatilities in the model, and the second currency. Next
     to a second currency, every correlation is that of one sample. `whole`: the
     netting set `specs` was taken from, whose expiries set the periods of a
-    share's volatility: the same volatility, whatever was left out since."""
+    share's volatility: the same volatility, whatever was left out since. The
+    options on the shares are valued on their smile, but not under a `jump` at
+    default, which the library does not compute with one."""
     from .. import xva_equity  # which imports the portfolio modules
 
     def euros(
@@ -183,6 +188,8 @@ def _second_factors(
         specs, equity, volatilities = _calibrated_shares(
             specs, rates, equity.only(traded), warnings, expiries
         )
+        if not jump:
+            equity = _on_their_smiles(specs, rates, equity, volatilities, warnings)
         return specs, equity, None, volatilities
     try:
         shares, correlations = xva_equity.beside_currency(equity, rates.as_of)
@@ -203,6 +210,8 @@ def _second_factors(
             euros(),
             [],
         )
+    if not jump:
+        shares = _on_their_smiles(kept, rates, shares, volatilities, warnings)
     return kept, shares, euros(correlations), volatilities
 
 
@@ -443,7 +452,13 @@ def compute(
             else "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
         )
     specs, equity, foreign, volatilities = _second_factors(
-        specs, rates, equity, warnings, req.volatility_term_structure, whole
+        specs,
+        rates,
+        equity,
+        warnings,
+        req.volatility_term_structure,
+        whole,
+        jump=bool(req.jump_at_default),
     )
     second: Optional[dict] = None  # what is simulated beside the dollar rate
     if equity is not None:
@@ -541,7 +556,7 @@ def compute(
             ) from exc
         raise XvaInputError(f"{name}: {unfitted[2]}.") from exc
     if equity is not None:
-        warnings.extend(_equity_warnings(equity, specs))
+        warnings.extend(_equity_warnings(equity, specs, bool(req.jump_at_default)))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
             warnings.append(_GRID_EXERCISE)
 
@@ -770,7 +785,21 @@ def compute(
     )
 
 
-def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
+def _without_smile(share: "AssetMarket", specs: List[_Spec]) -> List[_Spec]:
+    """The options on this share valued at the volatility it is simulated with,
+    whatever their strike."""
+    return [
+        s
+        for s in specs
+        if s.underlying == share.ticker
+        and s.kind in option_smiles.KINDS
+        and option_smiles.at(share.option_smiles, s.tenor) is None
+    ]
+
+
+def _equity_warnings(
+    equity: "EquityMarkets", specs: List[_Spec], jump: bool = False
+) -> List[str]:
     """What the simulation of the shares rests on that no price gives."""
     alone = len(equity.shares) == 1
     said = [
@@ -808,10 +837,9 @@ def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
                 f"{'The share' if alone else share.ticker} has one volatility per "
                 "period in the model, fitted to its smile at "
                 f"{len(share.term_structure.fitted)} expiries, each as far from the "
-                f"forward as the option struck at {share.calibration_strike:g}: the "
-                "options at other strikes are valued without the smile."
+                f"forward as the option struck at {share.calibration_strike:g}."
             )
-        elif sum(1 for s in specs if s.underlying == share.ticker) > 1:
+        elif len(_without_smile(share, specs)) > 1:
             said.append(
                 f"{'The share' if alone else share.ticker} has one volatility in the "
                 "model, calibrated on the option "
@@ -819,7 +847,18 @@ def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
                 f"{share.calibration_expiry:.2f} years: the other options are valued "
                 "at it, without the smile."
             )
-    beyond = [s.description for s in specs if s.kind in _ON_THE_SMILE]
+        if jump and share.smile is not None and _without_smile(share, specs):
+            said.append(
+                "A jump at default is computed with the volatility of the simulation "
+                f"for every option on {share.ticker}, not with its smile: the values "
+                "differ from those of the same netting set without the jump."
+            )
+    flat = [s for share in equity.shares for s in _without_smile(share, specs)]
+    beyond = [
+        s.description
+        for s in specs
+        if s.kind == "equity_script" or (s.kind == "equity_digital" and s in flat)
+    ]
     if beyond:
         said.append(
             f"{', '.join(beyond)}: valued with one volatility for the whole life of the "
@@ -857,6 +896,18 @@ def _equity_markets(
                 else volatility
             ),
             volatility_term_structure=_term_structure(share.term_structure),
+            option_smiles=[
+                OptionSmileOut(
+                    expiry=m.expiry,
+                    strikes=[k for k, _, _ in m.quotes],
+                    volatilities=[v for _, v, _ in m.quotes],
+                    low=m.low,
+                    high=m.high,
+                    cut_low=m.cut_low,
+                    cut_high=m.cut_high,
+                )
+                for m in share.option_smiles
+            ],
             correlation=_correlation_estimate(share.correlation),
             correlation_series=[xva_fx.USD_RATE_SERIES, f"{share.ticker} closes"],
             correlation_start=share.correlation_start,
@@ -916,10 +967,6 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
             "ECB EUR/USD reference rate",
         ],
     )
-
-
-#: The trades whose price depends on more of the smile than one volatility.
-_ON_THE_SMILE = ("equity_digital", "equity_script")
 
 
 def _device_reason(requested: str, result: dict) -> str:
@@ -1512,6 +1559,15 @@ def _equity_inputs(e: EquityMarket) -> List[Tuple[str, str, str, object]]:
         + _term_structure_input(
             e.ticker, "db:options", as_of, e.volatility_term_structure
         )
+        + [
+            (
+                f"option_smiles:{e.ticker}",
+                "db:options",
+                as_of,
+                [[m.expiry, m.strikes, m.volatilities] for m in e.option_smiles],
+            )
+            for _ in e.option_smiles[:1]
+        ]
     )
 
 

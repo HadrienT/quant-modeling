@@ -3021,6 +3021,11 @@ export interface components {
              * @description The Black volatility the model is calibrated to
              */
             market_volatility: number;
+            /**
+             * Option Smiles
+             * @description What its European, American and digital options are valued on, one per expiry. Empty for a proxied volatility and with a jump at default: they are then valued at `spot_volatility`
+             */
+            option_smiles?: components["schemas"]["OptionSmileOut"][];
             /** Spot */
             spot: number;
             /**
@@ -5290,6 +5295,42 @@ export interface components {
             strike: number[];
             /** Type */
             type: string[];
+        };
+        /**
+         * OptionSmileOut
+         * @description The smile the options of one expiry on a share are valued on, each at
+         *     its own implied volatility.
+         */
+        OptionSmileOut: {
+            /**
+             * Cut High
+             * @description The same at `high`
+             */
+            cut_high: boolean;
+            /**
+             * Cut Low
+             * @description True when an arbitrage in the volatilities stops them at `low`
+             */
+            cut_low: boolean;
+            /** Expiry */
+            expiry: number;
+            /**
+             * High
+             * @description The highest one
+             */
+            high: number;
+            /**
+             * Low
+             * @description The lowest strike the volatilities are followed to
+             */
+            low: number;
+            /** Strikes */
+            strikes: number[];
+            /**
+             * Volatilities
+             * @description Black, one per strike
+             */
+            volatilities: number[];
         };
         /** OptionStrategyData */
         OptionStrategyData: {

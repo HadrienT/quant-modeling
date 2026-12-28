@@ -3228,6 +3228,14 @@
             "title": "Market Volatility",
             "type": "number"
           },
+          "option_smiles": {
+            "description": "What its European, American and digital options are valued on, one per expiry. Empty for a proxied volatility and with a jump at default: they are then valued at `spot_volatility`",
+            "items": {
+              "$ref": "#/components/schemas/OptionSmileOut"
+            },
+            "title": "Option Smiles",
+            "type": "array"
+          },
           "spot": {
             "title": "Spot",
             "type": "number"
@@ -8569,6 +8577,61 @@
           "event"
         ],
         "title": "OptionJournal",
+        "type": "object"
+      },
+      "OptionSmileOut": {
+        "description": "The smile the options of one expiry on a share are valued on, each at\nits own implied volatility.",
+        "properties": {
+          "cut_high": {
+            "description": "The same at `high`",
+            "title": "Cut High",
+            "type": "boolean"
+          },
+          "cut_low": {
+            "description": "True when an arbitrage in the volatilities stops them at `low`",
+            "title": "Cut Low",
+            "type": "boolean"
+          },
+          "expiry": {
+            "title": "Expiry",
+            "type": "number"
+          },
+          "high": {
+            "description": "The highest one",
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "description": "The lowest strike the volatilities are followed to",
+            "title": "Low",
+            "type": "number"
+          },
+          "strikes": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Strikes",
+            "type": "array"
+          },
+          "volatilities": {
+            "description": "Black, one per strike",
+            "items": {
+              "type": "number"
+            },
+            "title": "Volatilities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expiry",
+          "strikes",
+          "volatilities",
+          "low",
+          "high",
+          "cut_low",
+          "cut_high"
+        ],
+        "title": "OptionSmileOut",
         "type": "object"
       },
       "OptionStrategyData": {

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
-from .. import spot_volatility, xva_fx
+from .. import option_smiles, spot_volatility, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     from ..xva_equity import AssetMarket, EquityMarkets
@@ -289,6 +289,48 @@ def _calibrated_shares(
     )
 
 
+def _asset(share: "AssetMarket", volatility: Volatility) -> dict:
+    """A share as the library takes it, at its `volatility` in the model."""
+    return {
+        "name": share.ticker,
+        "spot": share.spot,
+        "dividend_yield": share.dividend_yield,
+        "volatility": volatility,
+        "rate_correlation": share.correlation.value,
+        "index": share.index,
+    }
+
+
+def _on_their_smiles(
+    specs: List[_Spec],
+    rates: _Rates,
+    equity: "EquityMarkets",
+    volatilities: List[Volatility],
+    warnings: List[str],
+) -> "EquityMarkets":
+    """The shares with the smile of each expiry of their options
+    (option_smiles.py); one without an option chain has none."""
+    shares = []
+    for share, volatility in zip(equity.shares, volatilities, strict=True):
+        strikes: Dict[float, List[float]] = {}
+        for s in specs:
+            if s.underlying == share.ticker and s.kind in option_smiles.KINDS:
+                strikes.setdefault(s.tenor, []).append(s.rate)
+        if share.smile is not None and strikes:
+            found, said = option_smiles.read(
+                share.ticker,
+                share.smile.implied_vol,
+                strikes,
+                (rates.times, rates.dfs),
+                (rates.mean_reversion, rates.sigma),
+                _asset(share, volatility),
+            )
+            warnings.extend(said)
+            share = replace(share, option_smiles=found)
+        shares.append(share)
+    return replace(equity, shares=tuple(shares))
+
+
 def _option_trade(s: _Spec) -> dict:
     """An option on a share, as qm.xva_netting_set takes it."""
     if s.kind == "equity_option":
@@ -347,12 +389,8 @@ def _asset_trades(
     currency when `foreign` is given."""
     assets = [
         {
-            "name": share.ticker,
-            "spot": share.spot,
-            "dividend_yield": share.dividend_yield,
-            "volatility": volatility,
-            "rate_correlation": share.correlation.value,
-            "index": share.index,
+            **_asset(share, volatility),
+            "smiles": [(m.expiry, list(m.quotes)) for m in share.option_smiles],
         }
         for share, volatility in zip(equity.shares, volatilities)
     ]

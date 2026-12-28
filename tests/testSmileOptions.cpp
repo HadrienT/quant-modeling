@@ -129,22 +129,20 @@ namespace quantModeling
                 const SmileMap map(sample_smile([&](Real K)
                                                 { return smile_volatility(K, F, T); }, F, T),
                                    F, T, s);
-                const SmileMap::Scale scale = map.scale(s);
-                EXPECT_NEAR(scale.value, 1.0, 1e-4);
-                EXPECT_NEAR(map.expected_forward(F, s, F, scale.value).value, F, 1e-10 * F);
+                EXPECT_NEAR(map.expected_forward(F, s, F).value, F, 1e-10 * F);
                 Real worst = 0.0;
                 const Real atm = smile_volatility(F, F, T) * std::sqrt(T);
                 for (Real z = -2.0; z <= 2.0; z += 0.07)
                 {
                     const Real K = F * std::exp(atm * z), own = smile_volatility(K, F, T) * std::sqrt(T);
                     const Real d1 = std::log(F / K) / own + 0.5 * own;
-                    const Real call = map.option(F, s, F, scale.value, K, true).value;
-                    const Real put = map.option(F, s, F, scale.value, K, false).value;
+                    const Real call = map.option(F, s, F, K, true).value;
+                    const Real put = map.option(F, s, F, K, false).value;
                     worst = std::max(worst, std::abs(call - black(F, K, own, true)) /
                                                 (F * norm_pdf(d1) * std::sqrt(T)));
                     EXPECT_NEAR(call - put, F - K, 1e-10 * F);
                     // The probability to end above: the slope of the prices.
-                    const Real x = map.simulated_strike(K, F, scale.value), h = 1e-3 * K;
+                    const Real x = map.simulated_strike(K, F), h = 1e-3 * K;
                     const auto price = [&](Real k)
                     { return black(F, k, smile_volatility(k, F, T) * std::sqrt(T), true); };
                     EXPECT_NEAR(norm_cdf(std::log(F / x) / s - 0.5 * s), (price(K - h) - price(K + h)) / (2.0 * h),
@@ -165,9 +163,9 @@ namespace quantModeling
         for (const Real f : {40.0, 90.0, 100.0, 170.0})
             for (const Real left : {0.0, 0.1, s})
             {
-                EXPECT_NEAR(map.option(f, left, F, 1.0, 95.0, true).value,
+                EXPECT_NEAR(map.option(f, left, F, 95.0, true).value,
                             left > 0.0 ? black(f, 95.0, left, true) : std::max(f - 95.0, 0.0), 1e-9);
-                EXPECT_NEAR(map.expected_forward(f, left, F, 1.0).value, f, 1e-9);
+                EXPECT_NEAR(map.expected_forward(f, left, F).value, f, 1e-9);
             }
     }
 
@@ -177,29 +175,54 @@ namespace quantModeling
         const SmileMap map(sample_smile([&](Real K)
                                         { return smile_volatility(K, F, T); }, F, T),
                            F, T, s);
-        const Real h = 1e-6;
-        EXPECT_NEAR(map.scale(s).slope, (map.scale(s + h).value - map.scale(s - h).value) / (2.0 * h), 1e-7);
-        const auto check = [&](const std::function<SmileMap::Value(Real, Real, Real, Real)> &v, Real f, Real left)
+        const Real h = 1e-6, l = 1e-3;
+        const SmileMap up = map.at(s * std::exp(l)), down = map.at(s * std::exp(-l));
+        using Read = std::function<SmileMap::Value(const SmileMap &, Real, Real, Real)>;
+        const auto check = [&](const Read &v, Real f, Real left)
         {
             const auto near = [](Real x, Real y)
             { EXPECT_NEAR(x, y, 1e-5 * std::max(1.0, std::abs(y))); };
-            const SmileMap::Value at = v(f, left, F, 1.01);
-            near(at.forward, (v(f + h, left, F, 1.01).value - v(f - h, left, F, 1.01).value) / (2.0 * h));
-            near(at.forward_today, (v(f, left, F + h, 1.01).value - v(f, left, F - h, 1.01).value) / (2.0 * h));
-            near(at.scale, (v(f, left, F, 1.01 + h).value - v(f, left, F, 1.01 - h).value) / (2.0 * h));
+            const SmileMap::Value at = v(map, f, left, F);
+            near(at.forward, (v(map, f + h, left, F).value - v(map, f - h, left, F).value) / (2.0 * h));
+            near(at.forward_today, (v(map, f, left, F + h).value - v(map, f, left, F - h).value) / (2.0 * h));
             if (left > 0.0)
-                near(at.deviation, (v(f, left + h, F, 1.01).value - v(f, left - h, F, 1.01).value) / (2.0 * h));
+            {
+                near(at.deviation, (v(map, f, left + h, F).value - v(map, f, left - h, F).value) / (2.0 * h));
+                EXPECT_NEAR(at.level, (v(up, f, left, F).value - v(down, f, left, F).value) / (2.0 * l), 2e-3);
+            }
         };
         for (const Real f : {70.0, 101.0, 140.0})
             for (const Real left : {0.0, 0.05, 0.3})
             {
-                check([&](Real a, Real b, Real c, Real d)
-                      { return map.expected_forward(a, b, c, d); }, f, left);
+                check([](const SmileMap &m, Real a, Real b, Real c)
+                      { return m.expected_forward(a, b, c); }, f, left);
                 for (const Real K : {60.0, 95.0, 130.0})
                     for (const bool call : {true, false})
-                        check([&](Real a, Real b, Real c, Real d)
-                              { return map.option(a, b, c, d, K, call); }, f, left);
+                        check([&](const SmileMap &m, Real a, Real b, Real c)
+                              { return m.option(a, b, c, K, call); }, f, left);
             }
+    }
+
+    TEST(SmileMap, TheWholeSmileMovesInProportionWithTheVolatility)
+    {
+        const Real F = 103.0, T = 2.0, s = 0.4;
+        const SmileMap map(sample_smile([&](Real K)
+                                        { return smile_volatility(K, F, T); }, F, T),
+                           F, T, s);
+        for (const Real K : {70.0, 85.0, 103.0, 120.0, 140.0})
+        {
+            const Real own = smile_volatility(K, F, T) * std::sqrt(T);
+            const Real vega = F * norm_pdf(std::log(F / K) / own + 0.5 * own);
+            for (const Real level : {0.9, 1.1})
+                EXPECT_NEAR(map.at(level * s).option(F, level * s, F, K, true).value, black(F, K, level * own, true),
+                            2e-4 * vega);
+            // And so does the derivative: that of Black's formula at its own
+            // volatility, once the simulated share and the map have both moved.
+            const SmileMap::Value v = map.option(F, s, F, K, true);
+            EXPECT_NEAR(v.deviation * s + v.level, vega * own, 2e-3 * vega * own);
+        }
+        EXPECT_EQ(map.at(s).option(F, s, F, 90.0, true).value, map.option(F, s, F, 90.0, true).value);
+        EXPECT_THROW(map.at(0.0), InvalidInput);
     }
 
     TEST(SmileMap, ItsCurveIsTheStrip)
@@ -211,10 +234,10 @@ namespace quantModeling
         for (const Real left : {0.001, 0.02, 0.1, 0.25})
         {
             const SmileCurve curve([&](Real f)
-                                   { return map.option(f, left, F, 1.0, 90.0, false); },
+                                   { return map.option(f, left, F, 90.0, false); },
                                    F, 1.5, left);
             for (Real f = 15.0; f < 600.0; f *= 1.0137)
-                EXPECT_NEAR(curve(f), map.option(f, left, F, 1.0, 90.0, false).value, 1e-5 * F * left);
+                EXPECT_NEAR(curve(f), map.option(f, left, F, 90.0, false).value, 1e-5 * F * left);
         }
     }
 
@@ -245,7 +268,7 @@ namespace quantModeling
                                            { return 1.5; }, F, 10.0),
                               F, 10.0, 3.0 * std::sqrt(10.0)),
                      InvalidInput);
-        EXPECT_NEAR(cut.option(F, 0.25, F, cut.scale(0.25).value, 110.0, true).value, black(F, 110.0, 0.2, true),
+        EXPECT_NEAR(cut.option(F, 0.25, F, 110.0, true).value, black(F, 110.0, 0.2, true),
                     1e-2);
         const auto good = quotes([](Real)
                                  { return 0.2; });
@@ -712,47 +735,60 @@ namespace quantModeling
             engine.add(make_smile_option(european(115.0, true, 2.0, 800.0), on, smile), -1.0);
             return f(engine);
         };
-        XvaRiskInputs in = inputs(true);
-        in.keep_regressions = true;
-        const XvaRisks adjoint = run(m, [&](auto &e)
-                                     { return e.xva_risks(settings(128, 2000), in); });
-        in.keep_regressions = false;
-        in.smoothing_widths = adjoint.smoothing_widths;
-        in.regressions = adjoint.regressions;
-        int compared = 0;
-        for (const auto &[factor, of] : std::vector<std::pair<XvaRiskFactor, Real Pair::*>>{
-                 {XvaRiskFactor::ZeroRate, &Pair::zero},
-                 {XvaRiskFactor::MeanReversion, &Pair::a},
-                 {XvaRiskFactor::Sigma, &Pair::sigma},
-                 {XvaRiskFactor::ForeignZeroRate, &Pair::zero_f},
-                 {XvaRiskFactor::ForeignMeanReversion, &Pair::a_f},
-                 {XvaRiskFactor::ForeignSigma, &Pair::sigma_f},
-                 {XvaRiskFactor::Spot, &Pair::spot},
-                 {XvaRiskFactor::SpotVolatility, &Pair::vol}})
+        // Alone, then with an MVA and a KVA, whose numbers are solved on all the paths.
+        for (const bool margin_and_capital : {false, true})
         {
-            const std::size_t j = static_cast<std::size_t>(
-                std::find(adjoint.factors.begin(), adjoint.factors.end(), factor) - adjoint.factors.begin());
-            ASSERT_LT(j, adjoint.factors.size());
-            Pair up = base, down = base;
-            const Real h = 1e-7 * std::max(base.*of, 0.01);
-            up.*of += h;
-            down.*of -= h;
-            const auto values = [&](const Pair &x)
+            XvaRiskInputs in = inputs(true);
+            if (margin_and_capital)
             {
-                return run(model_of(x), [&](auto &e)
-                           { return e.xva_values(settings(128, 2000), in); });
-            };
-            const XvaValues x = values(up), y = values(down);
-            for (std::size_t o = 0; o < kXvaOutputs; ++o)
-            {
-                const Real bump = (x.values[o].value - y.values[o].value) / (2.0 * h);
-                EXPECT_NEAR(adjoint.risks[adjoint.index(static_cast<XvaOutput>(o), j)], bump,
-                            2e-5 * std::abs(bump) + 2e-6 * std::abs(adjoint.values[o].value))
-                    << adjoint.labels[j] << ", output " << o;
-                compared += std::abs(bump) > 0.0;
+                in.initial_margin.emplace();
+                in.initial_margin_spread = 0.003;
+                in.capital.emplace();
+                in.capital->method = ExposureMethod::InternalModel;
+                in.capital->pd = 0.02;
             }
+            in.keep_regressions = true;
+            const XvaRisks adjoint = run(m, [&](auto &e)
+                                         { return e.xva_risks(settings(128, 2000), in); });
+            in.keep_regressions = false;
+            in.smoothing_widths = adjoint.smoothing_widths;
+            in.regressions = adjoint.regressions;
+            int compared = 0;
+            for (const auto &[factor, of] : std::vector<std::pair<XvaRiskFactor, Real Pair::*>>{
+                     {XvaRiskFactor::ZeroRate, &Pair::zero},
+                     {XvaRiskFactor::MeanReversion, &Pair::a},
+                     {XvaRiskFactor::Sigma, &Pair::sigma},
+                     {XvaRiskFactor::ForeignZeroRate, &Pair::zero_f},
+                     {XvaRiskFactor::ForeignMeanReversion, &Pair::a_f},
+                     {XvaRiskFactor::ForeignSigma, &Pair::sigma_f},
+                     {XvaRiskFactor::Spot, &Pair::spot},
+                     {XvaRiskFactor::SpotVolatility, &Pair::vol}})
+            {
+                const std::size_t j = static_cast<std::size_t>(
+                    std::find(adjoint.factors.begin(), adjoint.factors.end(), factor) - adjoint.factors.begin());
+                ASSERT_LT(j, adjoint.factors.size());
+                Pair up = base, down = base;
+                // 1e-7 is too short: the solved numbers of the margin round.
+                const Real h = 1e-6 * std::max(base.*of, 0.01);
+                up.*of += h;
+                down.*of -= h;
+                const auto values = [&](const Pair &x)
+                {
+                    return run(model_of(x), [&](auto &e)
+                               { return e.xva_values(settings(128, 2000), in); });
+                };
+                const XvaValues x = values(up), y = values(down);
+                for (std::size_t o = 0; o < kXvaOutputs; ++o)
+                {
+                    const Real bump = (x.values[o].value - y.values[o].value) / (2.0 * h);
+                    EXPECT_NEAR(adjoint.risks[adjoint.index(static_cast<XvaOutput>(o), j)], bump,
+                                2e-5 * std::abs(bump) + 2e-6 * std::abs(adjoint.values[o].value))
+                        << adjoint.labels[j] << ", output " << o;
+                    compared += std::abs(bump) > 0.0;
+                }
+            }
+            EXPECT_GE(compared, margin_and_capital ? 48 : 32);
         }
-        EXPECT_GE(compared, 32);
     }
 
     TEST(SmileOptions, TheVolatilityOfTheSimulationHardlyMattersToAEuropean)
