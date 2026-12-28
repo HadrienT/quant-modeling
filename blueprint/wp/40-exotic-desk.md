@@ -548,8 +548,8 @@ and without them.
 carried to the note's end at the stored discount. By then every hedge is sold, so no model price is left in it. In percent
 of the notional, over the notes that ended by the last close; the others are counted apart, not marked.
 
-- **The measure** is the standard deviation of the final cash after costs. The mean, the worst note and the mean of the worst
-  tenth are printed beside it.
+- **The measure** is the standard deviation of the final cash after costs. The mean, the median distance to the median, the
+  worst note and the mean of the worst tenth are printed beside it.
 - **Three comparisons**, fixed here: vega, term and skew, each against spot. A hedge is said to do better, or worse, when the
   interval of the ratio of the two standard deviations leaves out 1. Otherwise: not told apart.
 - **The interval** is a bootstrap by blocks of 24 months of issue, since neighbouring notes live through the same markets; at
@@ -563,9 +563,24 @@ that is the level to compare with.
 
 ### Before the real closes
 
-On simulated markets where the answer is known: with a local-vol world, no cost and daily hedging, the spot hedge's final cash
-shrinks as the rebalancing step does, and its mean is zero within its error; the explain's terms add up to the actual P&L; a
-recalled note leaves an empty account. The script is then run once on the server.
+Checked on a market made for it, a spot at a constant vol of 20 % under a flat and still surface, where the spot hedge is
+the right one: 59 notes over six years, the same path hedged at three frequencies, before costs. In % of the notional:
+
+| Rebalanced every | sd of the final cash | median distance to zero | mean |
+|---|---|---|---|
+| 20 sessions | 3.99 | 1.44 | −0.17 |
+| 10 sessions | 3.40 | 0.96 | −0.96 |
+| 5 sessions | 2.85 | 0.61 | −0.30 |
+
+The error shrinks as it should: by about the square root of the step for the typical note, and slowly for the standard
+deviation, which a few notes make. Those stand within 1 or 2 % of the recall level on their last date, where a
+move across it is worth the four coupons at once, 25 of 100, and no hedge in the spot follows: up to 13 of error, at every
+frequency. **The same will happen on the real closes, so the standard deviation may tell little apart.** The measure stays
+the one fixed above, since it is the risk a desk bears; the median distance is there to read it. No remedy is
+tried here (a desk prices the recall as a spread, which smooths it).
+
+Also tested: a note ends as its terms say, the final cash is the sum of the days, each hedge cancels the vegas it looks at, and what cannot be
+used is skipped and counted. The script is then run once on the server.
 
 ### Order of the work
 

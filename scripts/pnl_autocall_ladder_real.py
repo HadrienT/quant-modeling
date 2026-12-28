@@ -670,6 +670,7 @@ def summary(run: dict) -> dict:
         seen = sum((accounts[k][h].seen for k in range(len(notes))), Counter())
         out["hedges"][h] = {
             "sd": float(np.std(x)),
+            "typical": float(np.median(np.abs(x - np.median(x)))),
             "sd before costs": float(np.std([accounts[k][h].cash for k in over])),
             "mean": float(np.mean(x)),
             "costs": float(np.mean([accounts[k][h].costs for k in over])),
@@ -723,14 +724,14 @@ def report(s: dict) -> str:
         f"refused by the model. Fit of the local vol: {1e4 * s['fit_error'][0]:.1f} bp "
         f"(median), {1e4 * s['fit_error'][1]:.1f} (worst).",
         "",
-        "Final cash of a note, % of its notional, after costs",
-        "| Hedge | sd | before costs | mean | costs | worst | worst tenth | lines left out | sd / spot's | |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "Final cash of a note, % of its notional, after costs; typical: median distance to the median",
+        "| Hedge | sd | typical | before costs | mean | costs | worst | worst tenth | lines left out | sd / spot's | |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for h, x in s["hedges"].items():
         ratio = f"{x['ratio'][0]:.2f} to {x['ratio'][1]:.2f}" if "ratio" in x else ""
         out.append(
-            f"| {h} | {x['sd']:.2f} | {x['sd before costs']:.2f} | {x['mean']:+.2f} | "
+            f"| {h} | {x['sd']:.2f} | {x['typical']:.2f} | {x['sd before costs']:.2f} | {x['mean']:+.2f} | "
             f"{x['costs']:.2f} | {x['worst']:+.2f} | {x['tail']:+.2f} | "
             f"{100 * x['left out']:.1f} % | {ratio} | {x.get('verdict', '')} |"
         )
