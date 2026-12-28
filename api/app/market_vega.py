@@ -36,7 +36,7 @@ from typing import Dict, List
 
 import quantmodeling as qm
 
-from . import market_snapshot, product_templates
+from . import cancellation, market_snapshot, product_templates
 from .schemas import (
     MaturityVega,
     MarketVegaResponse,
@@ -170,7 +170,8 @@ def market_vega(req: ScriptedProductRequest) -> MarketVegaResponse:
     device = req.device.value if req.device is not None else "cpu"
 
     def run(b: int):
-        priced = qm.price_script(
+        priced = cancellation.stoppable(
+            qm.price_script,
             script,
             m.spot,
             m.rate if getattr(m, "carry", None) is not None else req.rate,

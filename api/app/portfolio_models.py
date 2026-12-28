@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import stochastic_vol, vol_smile
+from . import cancellation, stochastic_vol, vol_smile
 from . import fixings as fixings_of
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import DerivativeSpec
@@ -439,7 +439,8 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
             # Empty under legacy.
             common.update(smile.curve_kwargs(spot))
         if sv is not None:
-            return qm.price_script(
+            return cancellation.stoppable(
+                qm.price_script,
                 script,
                 spot,
                 r,
@@ -457,7 +458,8 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
                 **common,
             )
         if smile is not None:
-            return qm.price_script(
+            return cancellation.stoppable(
+                qm.price_script,
                 script,
                 spot,
                 r,
@@ -471,7 +473,9 @@ def _scripted(spec, d, md, params, inputs, today: date) -> Mark:
                 steps_per_year=252,
                 **common,
             )
-        return qm.price_script(script, spot, r, q, sigma, d.isoformat(), **common)
+        return cancellation.stoppable(
+            qm.price_script, script, spot, r, q, sigma, d.isoformat(), **common
+        )
 
     try:
         res = run(S)

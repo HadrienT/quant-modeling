@@ -27,6 +27,7 @@
 #include "quantModeling/scripting/visitors/if_processor.hpp"
 #include "quantModeling/utils/stats.hpp"
 #include "quantModeling/scripting/visitors/last_step_check.hpp"
+#include "quantModeling/utils/stop_poll.hpp"
 #include "quantModeling/scripting/visitors/script_analyzer.hpp"
 #include "quantModeling/scripting/visitors/smoothing_planner.hpp"
 #include "quantModeling/scripting/visitors/var_indexer.hpp"
@@ -177,6 +178,12 @@ namespace quantModeling
         /// variable it would have set keeps its earlier value. For a
         /// position held in a portfolio (issue 313, lot b3).
         bool past_rights_unexercised = false;
+        /// Read on every path the product evaluates on the CPU, whatever the
+        /// engine (plain, pilot of an early exercise, dual bound, adjoint):
+        /// a caller that gave up ends the run with SimulationStopped (#981).
+        /// Shared by the threads and by the products of one request. Null:
+        /// never stopped. A GPU kernel does not read it.
+        std::shared_ptr<StopPoll> stop{};
     };
 
     /**
@@ -390,6 +397,7 @@ namespace quantModeling
             else
                 evaluator_ = std::make_unique<scripting::Evaluator<T>>();
             evaluator_->set_variable_count(indexer.count());
+            stop_ = settings.stop;
 
             if (!historical_events_.empty())
             {
@@ -658,6 +666,14 @@ namespace quantModeling
         /// Variable state every future path starts from (empty: all zero).
         const std::vector<T> &baseline() const { return baseline_; }
 
+        /// Throws SimulationStopped when the caller gave up (ScriptSettings::stop):
+        /// every path evaluated here reads it; for the loops over the IR too.
+        void check_stop() const
+        {
+            if (stop_)
+                stop_->check();
+        }
+
         const SmoothingPlan *smoothing_plan() const override { return smoothing_ ? &*smoothing_ : nullptr; }
 
         /// Roots a path the preintegration takes. A root is a closed form
@@ -869,6 +885,7 @@ namespace quantModeling
         double dual_restart(const Scenario<T> &path, std::size_t first, std::int64_t at, DualState &s,
                             std::size_t *stopped = nullptr) const
         {
+            check_stop();
             const std::size_t n_events = events_.size();
             if (stopped)
                 *stopped = n_events;
@@ -976,6 +993,7 @@ namespace quantModeling
                 return;
             }
             scripting::Evaluator<T> &evaluator = state ? *static_cast<TreeState *>(state)->evaluator : *evaluator_;
+            check_stop();
             evaluator.initialize();
             for (const std::size_t i : events)
                 run_event(path, i, evaluator);
@@ -1022,6 +1040,7 @@ namespace quantModeling
         {
             if constexpr (std::is_same_v<T, double>)
             {
+                check_stop();
                 constexpr int W = scripting::kBatch;
                 auto &b = static_cast<BatchBuffers &>(state);
                 for (int v = 0; v < program_.n_vars; ++v)
@@ -1135,6 +1154,7 @@ namespace quantModeling
 
         T run_tree(const Scenario<T> &path, scripting::Evaluator<T> &evaluator) const
         {
+            check_stop();
             evaluator.initialize();
             for (std::size_t i = 0; i < events_.size(); ++i)
                 run_event(path, i, evaluator);
@@ -1163,6 +1183,7 @@ namespace quantModeling
         /// bit.
         ExercisePilotPath exercise_pilot_compiled(const Scenario<T> &path, MachineBuffers &b, PilotScratch &w) const
         {
+            check_stop();
             ExercisePilotPath out;
             const std::size_t n_events = events_.size(), n_vars = static_cast<std::size_t>(program_.n_vars);
             w.vars.resize(n_events * n_vars);
@@ -1300,6 +1321,7 @@ namespace quantModeling
                                               std::vector<typename scripting::Evaluator<T>::State> *keep = nullptr,
                                               bool shortcuts = true) const
         {
+            check_stop();
             ExercisePilotPath out;
             const std::size_t n_events = events_.size();
             auto &at_start = keep != nullptr ? *keep : w.at_start;
@@ -1515,6 +1537,7 @@ namespace quantModeling
         void run_compiled(const Scenario<T> &path, std::vector<T> &out, MachineBuffers &b, std::size_t n,
                           EventAt event) const
         {
+            check_stop();
             start_variables(b.vars);
             scripting::Machine<T> m{b.vars.data(), b.stack.data(), b.degrees.data(), b.if_slots.data(),
                                     b.if_mode.data(), T(0)};
@@ -1622,6 +1645,7 @@ namespace quantModeling
         std::vector<T> baseline_;
         double historical_payments_ = 0.0;
         std::vector<std::pair<Date, double>> historical_flows_;
+        std::shared_ptr<StopPoll> stop_; ///< ScriptSettings::stop
         scripting::Program program_;
         scripting::ir::Script ir_;
         bool compiled_ = false;
