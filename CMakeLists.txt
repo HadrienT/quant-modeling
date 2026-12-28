@@ -396,6 +396,9 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #154 C2: the CVA under a hazard that follows the level of rates.
+  add_executable(qm_wrong_way_rates_study benchmarks/wrong_way_rates_study.cpp)
+  target_link_libraries(qm_wrong_way_rates_study PRIVATE quantModeling)
   # X8-A1 of blueprint/wp/23-xva.md §20 (#154): the sensitivities of options
   # valued by regression against exposures that owe nothing to one.
   add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
@@ -702,6 +705,7 @@ if(QM_BUILD_TESTS)
     tests/testCapitalUnderlyingPaths.cpp
     tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp
+    tests/testWrongWayRates.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
     tests/testSimmPortfolio.cpp

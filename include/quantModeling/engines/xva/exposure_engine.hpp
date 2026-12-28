@@ -218,6 +218,30 @@ namespace quantModeling
         /// CrossCurrencyExposureEngine alone: with one currency there is
         /// nothing to jump, and the one-currency engine refuses it.
         std::optional<JumpAtDefault> jump_at_default;
+        /**
+         * @brief Also keep the level of rates of each scenario, the
+         *        zero-coupon rate of this tenor in years
+         *        (ExposurePaths::rate_level): what
+         *        XvaInputs::wrong_way_rates makes the hazard depend on (#154
+         *        C2). One more matrix of paths × dates; nothing else of the
+         *        cube moves. Computed on the CPU from the same draws when the
+         *        values run on the GPU.
+         *
+         * With one factor every tenor is a line of the same state, of slope
+         * G(t, t + tenor) / tenor: the tenor only sets the unit the
+         * parameter is quoted in.
+         */
+        std::optional<Time> rate_level_tenor;
+    };
+
+    /// The level of rates at `t` as a line of the model's state x(t):
+    /// -ln P(t, t + tenor) / tenor = at_zero + slope x.
+    struct RateLevel
+    {
+        Real at_zero = 0.0, slope = 0.0;
+        /// @throws InvalidInput unless the tenor is positive and finite.
+        RateLevel(const HullWhiteCurveModel &model, Time t, Time tenor);
+        Real operator()(Real x) const { return at_zero + slope * x; }
     };
 
     /**
