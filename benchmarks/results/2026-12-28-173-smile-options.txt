@@ -1,0 +1,127 @@
+qm_xva_smile_options 20000 (4-thread cloud machine, GCC 13.3, -O2)
+
+index, no margin, 20000 paths, one unit of a share at 100
+netting set                            method              today        CVA        DVA  peak PFE       s
+bought 2Y call 100                     one volatility    12.2891   -0.28823   -0.00000    68.802   0.073
+bought 2Y call 100                     own volatility    12.2891   -0.28823   -0.00000    68.802   0.039
+bought 2Y call 100                     smile map         12.2885   -0.28804   -0.00000    52.960   0.061
+bought 2Y call 100, 1Y put 80          one volatility    12.9317   -0.29560   -0.00000    68.693   0.096
+bought 2Y call 100, 1Y put 80          own volatility    14.1770   -0.30285   -0.00000    68.693   0.067
+bought 2Y call 100, 1Y put 80          smile map         14.1763   -0.30999   -0.00000    52.885   0.113
+put spread 1Y: +100 -80                one volatility     5.2238   -0.06125   -0.00000    19.998   0.041
+put spread 1Y: +100 -80                own volatility     3.9340   -0.05375    0.00000    19.998   0.042
+put spread 1Y: +100 -80                smile map          3.9340   -0.04608   -0.00000    19.998   0.071
+risk reversal 1Y: +110 call -90 put    one volatility     1.7813   -0.03493    0.00665    28.128   0.047
+risk reversal 1Y: +110 call -90 put    own volatility     0.1709   -0.03061    0.00939    28.128   0.044
+risk reversal 1Y: +110 call -90 put    smile map          0.1712   -0.03210    0.01465    24.532   0.072
+bought 2Y call 110, sold 3M put 90     one volatility     6.8199   -0.16635    0.00008    51.439   0.067
+bought 2Y call 110, sold 3M put 90     own volatility     6.0085   -0.16519    0.00009    51.439   0.064
+bought 2Y call 110, sold 3M put 90     smile map          6.0096   -0.16488    0.00055    42.845   0.096
+American puts 2Y 100 and 1Y 80         one volatility     8.8363   -0.11590   -0.00000    21.143   1.358
+American puts 2Y 100 and 1Y 80         own volatility    10.0746   -0.12353   -0.00000    22.757   1.247
+American puts 2Y 100 and 1Y 80         smile map          9.8974   -0.12679   -0.00000    31.858   1.533
+
+index, daily margin, 20000 paths, one unit of a share at 100
+netting set                            method              today        CVA        DVA  peak PFE       s
+bought 2Y call 100                     one volatility    12.2891   -0.02092    0.01032     7.723   0.096
+bought 2Y call 100                     own volatility    12.2891   -0.02092    0.01032     7.723   0.105
+bought 2Y call 100                     smile map         12.2885   -0.01766    0.00869     5.499   0.150
+bought 2Y call 100, 1Y put 80          one volatility    12.9317   -0.02029    0.01018     7.815   0.160
+bought 2Y call 100, 1Y put 80          own volatility    14.1770   -0.01950    0.01007     7.815   0.182
+bought 2Y call 100, 1Y put 80          smile map         14.1763   -0.01706    0.00884     6.396   0.215
+put spread 1Y: +100 -80                one volatility     5.2238   -0.00566    0.00284     4.617   0.084
+put spread 1Y: +100 -80                own volatility     3.9340   -0.00537    0.00240     4.665   0.070
+put spread 1Y: +100 -80                smile map          3.9340   -0.00495    0.00249     5.060   0.110
+risk reversal 1Y: +110 call -90 put    one volatility     1.7813   -0.00780    0.00388    14.965   0.064
+risk reversal 1Y: +110 call -90 put    own volatility     0.1709   -0.00863    0.00393    14.965   0.065
+risk reversal 1Y: +110 call -90 put    smile map          0.1712   -0.01050    0.00523    36.609   0.107
+bought 2Y call 110, sold 3M put 90     one volatility     6.8199   -0.01452    0.00711     6.508   0.109
+bought 2Y call 110, sold 3M put 90     own volatility     6.0085   -0.01491    0.00711     6.508   0.124
+bought 2Y call 110, sold 3M put 90     smile map          6.0096   -0.01439    0.00685    15.121   0.162
+American puts 2Y 100 and 1Y 80         one volatility     8.8488   -0.00998    0.00696     4.191   2.614
+American puts 2Y 100 and 1Y 80         own volatility    10.0867   -0.01034    0.00743     4.473   2.865
+American puts 2Y 100 and 1Y 80         smile map          9.9074   -0.01362    0.00900     7.041   3.350
+
+single stock, no margin, 20000 paths, one unit of a share at 100
+netting set                            method              today        CVA        DVA  peak PFE       s
+bought 2Y call 100                     one volatility    19.6003   -0.45967   -0.00000   132.129   0.038
+bought 2Y call 100                     own volatility    19.6003   -0.45967   -0.00000   132.129   0.035
+bought 2Y call 100                     smile map         19.6019   -0.45895   -0.00000   125.614   0.057
+bought 2Y call 100, 1Y put 80          one volatility    23.1677   -0.50117   -0.00000   131.851   0.050
+bought 2Y call 100, 1Y put 80          own volatility    24.5777   -0.50964   -0.00000   131.851   0.053
+bought 2Y call 100, 1Y put 80          smile map         24.5796   -0.51701   -0.00000   125.290   0.081
+put spread 1Y: +100 -80                one volatility     7.7422   -0.09087   -0.00000    19.998   0.033
+put spread 1Y: +100 -80                own volatility     6.2758   -0.08206   -0.00000    19.998   0.034
+put spread 1Y: +100 -80                smile map          6.2776   -0.07363   -0.00000    19.998   0.058
+risk reversal 1Y: +110 call -90 put    one volatility     2.9504   -0.08646    0.02499    70.539   0.034
+risk reversal 1Y: +110 call -90 put    own volatility     1.7726   -0.08293    0.02678    70.539   0.033
+risk reversal 1Y: +110 call -90 put    smile map          1.7749   -0.08652    0.03189    72.730   0.057
+bought 2Y call 110, sold 3M put 90     one volatility    13.1793   -0.35181    0.00052   116.779   0.047
+bought 2Y call 110, sold 3M put 90     own volatility    12.3339   -0.35058    0.00054   116.779   0.045
+bought 2Y call 110, sold 3M put 90     smile map         12.3351   -0.34998    0.00125   115.206   0.072
+American puts 2Y 100 and 1Y 80         one volatility    19.1916   -0.25853   -0.00000    47.524   1.312
+American puts 2Y 100 and 1Y 80         own volatility    20.5869   -0.26840   -0.00000    48.208   1.283
+American puts 2Y 100 and 1Y 80         smile map         20.5128   -0.26439   -0.00000    59.471   1.723
+
+single stock, daily margin, 20000 paths, one unit of a share at 100
+netting set                            method              today        CVA        DVA  peak PFE       s
+bought 2Y call 100                     one volatility    19.6003   -0.03732    0.01844    15.697   0.089
+bought 2Y call 100                     own volatility    19.6003   -0.03732    0.01844    15.697   0.091
+bought 2Y call 100                     smile map         19.6019   -0.03697    0.01825    14.294   0.128
+bought 2Y call 100, 1Y put 80          one volatility    23.1677   -0.03473    0.01800    15.763   0.137
+bought 2Y call 100, 1Y put 80          own volatility    24.5777   -0.03397    0.01795    15.763   0.126
+bought 2Y call 100, 1Y put 80          smile map         24.5796   -0.03521    0.01857    14.367   0.195
+put spread 1Y: +100 -80                one volatility     7.7422   -0.00696    0.00349     6.601   0.071
+put spread 1Y: +100 -80                own volatility     6.2758   -0.00693    0.00313     6.689   0.068
+put spread 1Y: +100 -80                smile map          6.2776   -0.00645    0.00324     6.354   0.110
+risk reversal 1Y: +110 call -90 put    one volatility     2.9504   -0.02158    0.01074    35.759   0.075
+risk reversal 1Y: +110 call -90 put    own volatility     1.7726   -0.02198    0.01068    35.759   0.068
+risk reversal 1Y: +110 call -90 put    smile map          1.7749   -0.02495    0.01241    58.722   0.105
+bought 2Y call 110, sold 3M put 90     one volatility    13.1793   -0.03364    0.01618    16.944   0.110
+bought 2Y call 110, sold 3M put 90     own volatility    12.3339   -0.03397    0.01614    16.944   0.112
+bought 2Y call 110, sold 3M put 90     smile map         12.3351   -0.03572    0.01704    30.187   0.186
+American puts 2Y 100 and 1Y 80         one volatility    19.2087   -0.02052    0.01452     8.721   2.581
+American puts 2Y 100 and 1Y 80         own volatility    20.6028   -0.02073    0.01496     8.673   2.556
+American puts 2Y 100 and 1Y 80         smile map         20.5262   -0.02465    0.01690    12.117   3.389
+
+Mean of the discounted 1Y put 80 (index), today and at a date
+method                 0       3M       6M       9M       1Y
+one volatility    0.6426   0.6433   0.6364   0.6296   0.6257
+own volatility    1.8879   1.5701   1.2404   0.9233   0.6257
+smile map         1.8878   1.8899   1.8695   1.8500   1.8365
+
+index: share of the 2Y options over that of another expiry, rms and 99 % quantile of |ln|
+  1Y expiry, seen at 0.25 y: rms 0.56 % of the spot, 99 % 2.98 %
+  1Y expiry, seen at 0.50 y: rms 1.20 % of the spot, 99 % 7.83 %
+  1Y expiry, seen at 1.00 y: rms 2.96 % of the spot, 99 % 33.17 %
+  6M expiry, seen at 0.25 y: rms 1.44 % of the spot, 99 % 8.17 %
+  6M expiry, seen at 0.50 y: rms 3.30 % of the spot, 99 % 26.24 %
+
+single stock: share of the 2Y options over that of another expiry, rms and 99 % quantile of |ln|
+  1Y expiry, seen at 0.25 y: rms 0.62 % of the spot, 99 % 4.13 %
+  1Y expiry, seen at 0.50 y: rms 1.49 % of the spot, 99 % 12.23 %
+  1Y expiry, seen at 1.00 y: rms 4.17 % of the spot, 99 % 59.32 %
+  6M expiry, seen at 0.25 y: rms 1.74 % of the spot, 99 % 11.93 %
+  6M expiry, seen at 0.50 y: rms 4.54 % of the spot, 99 % 43.16 %
+
+python benchmarks/xva_smile_local_vol.py
+index t=0.20 local volatility  mean 1.001  level 1/2.5/50/97.5 % [0.671 0.769 1.015 1.131]  move 1/2.5/97.5/99 % [-0.113 -0.084  0.072  0.09 ]
+index t=0.20 map               mean 1.000  level 1/2.5/50/97.5 % [0.785 0.821 1.006 1.148]  move 1/2.5/97.5/99 % [-0.091 -0.075  0.071  0.084]
+index t=0.52 local volatility  mean 1.002  level 1/2.5/50/97.5 % [0.502 0.632 1.022 1.216]  move 1/2.5/97.5/99 % [-0.102 -0.078  0.073  0.092]
+index t=0.52 map               mean 1.000  level 1/2.5/50/97.5 % [0.598 0.684 1.016 1.226]  move 1/2.5/97.5/99 % [-0.1   -0.079  0.072  0.087]
+index t=0.80 local volatility  mean 1.001  level 1/2.5/50/97.5 % [0.413 0.552 1.025 1.276]  move 1/2.5/97.5/99 % [-0.094 -0.076  0.072  0.089]
+index t=0.80 map               mean 1.000  level 1/2.5/50/97.5 % [0.452 0.579 1.022 1.276]  move 1/2.5/97.5/99 % [-0.107 -0.083  0.073  0.093]
+index t=0.96 local volatility  mean 1.001  level 1/2.5/50/97.5 % [0.368 0.507 1.026 1.306]  move 1/2.5/97.5/99 % [-0.094 -0.075  0.07   0.087]
+index t=0.96 map               mean 1.000  level 1/2.5/50/97.5 % [0.371 0.51  1.025 1.301]  move 1/2.5/97.5/99 % [-0.114 -0.084  0.076  0.1  ]
+index t=1.00 local volatility  mean 1.001  level 1/2.5/50/97.5 % [0.354 0.504 1.027 1.311]  move 1/2.5/97.5/99 % [-0.094 -0.075  0.072  0.088]
+index t=1.00 map               mean 1.000  level 1/2.5/50/97.5 % [0.354 0.5   1.027 1.309]  move 1/2.5/97.5/99 % [-0.115 -0.083  0.078  0.103]
+stock t=0.20 local volatility  mean 1.000  level 1/2.5/50/97.5 % [0.529 0.63  1.008 1.312]  move 1/2.5/97.5/99 % [-0.178 -0.143  0.138  0.174]
+stock t=0.20 map               mean 1.001  level 1/2.5/50/97.5 % [0.648 0.707 0.997 1.321]  move 1/2.5/97.5/99 % [-0.157 -0.134  0.14   0.17 ]
+stock t=0.52 local volatility  mean 1.002  level 1/2.5/50/97.5 % [0.315 0.441 1.007 1.542]  move 1/2.5/97.5/99 % [-0.166 -0.136  0.14   0.181]
+stock t=0.52 map               mean 0.999  level 1/2.5/50/97.5 % [0.421 0.512 0.993 1.524]  move 1/2.5/97.5/99 % [-0.165 -0.136  0.139  0.173]
+stock t=0.80 local volatility  mean 1.002  level 1/2.5/50/97.5 % [0.214 0.34  1.003 1.682]  move 1/2.5/97.5/99 % [-0.172 -0.137  0.14   0.179]
+stock t=0.80 map               mean 0.998  level 1/2.5/50/97.5 % [0.261 0.374 0.995 1.676]  move 1/2.5/97.5/99 % [-0.173 -0.139  0.143  0.185]
+stock t=0.96 local volatility  mean 1.004  level 1/2.5/50/97.5 % [0.172 0.294 1.    1.771]  move 1/2.5/97.5/99 % [-0.169 -0.135  0.144  0.188]
+stock t=0.96 map               mean 0.998  level 1/2.5/50/97.5 % [0.182 0.296 0.997 1.746]  move 1/2.5/97.5/99 % [-0.181 -0.142  0.146  0.193]
+stock t=1.00 local volatility  mean 1.004  level 1/2.5/50/97.5 % [0.161 0.286 0.999 1.781]  move 1/2.5/97.5/99 % [-0.173 -0.136  0.143  0.189]
+stock t=1.00 map               mean 0.998  level 1/2.5/50/97.5 % [0.162 0.278 0.997 1.758]  move 1/2.5/97.5/99 % [-0.185 -0.146  0.144  0.193]

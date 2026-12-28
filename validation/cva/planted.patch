@@ -141,10 +141,10 @@ index d8958a3..ebe2d4b 100644
  namespace quantModeling
  {
      PathwiseSurvival wrong_way_survival(const ExposurePaths &paths,
-@@ -63,7 +75,7 @@ namespace quantModeling
-                 for (const std::size_t k : set)
-                     v += paths.trade_values[k][p * n + i];
+@@ -79,7 +91,7 @@ namespace quantModeling
                  tilt[p] = b * v;
+                 if (c_rates != 0.0)
+                     tilt[p] += c_rates * paths.rate_level[p * n + i];
 -                alive[p] = paths.discount_weight[p * n + i] * previous[p];
 +                alive[p] = paths.discount_weight[p * n + i] * (planted(8) ? 1.0 : previous[p]);
                  top = std::max(top, tilt[p]);

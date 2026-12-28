@@ -73,8 +73,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "Each figure carries its Monte-Carlo standard error, computed from the "
             "dispersion of the loss path by path. Rule of thumb shown next to it: "
             "CVA ≈ −credit spread × EPE × maturity.",
-            "The model assumes that default is independent of the level of rates (no "
-            "wrong-way risk) and that the two defaults are independent of each other.",
+            "Unless a scenario of wrong-way risk is asked for, the model assumes that "
+            "default is independent of the level of rates, and always that the two defaults are independent of each other.",
         ],
     ),
     (
@@ -147,9 +147,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "netting set is worth 5 % of the notional more. It has no market "
             "quote: it is a scenario, and the figure to read is the ratio of the "
             "CVA with it to the independent CVA, shown side by side. Under a "
-            "collateral agreement the effect nearly disappears: the exposure is "
-            "then the move of the value over ten days, which is no larger where "
-            "the value is high. Funding, margin and capital adjustments keep the "
+            "collateral agreement the effect nearly disappears for swaps: the "
+            "exposure is then the move of the value over ten days, which is no "
+            "larger where the value is high. With options it remains, since their "
+            "value moves more in some scenarios than in others. Funding, margin and capital adjustments keep the "
             "market survival curve; on request (wrong_way_everywhere) each is also "
             "given with the survival of the counterparty on each scenario, beside "
             "them: where the counterparty defaults with the value, the bank funds "
@@ -830,6 +831,37 @@ _JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
+#: Tenor, in years, of the zero rate `wrong_way_rates` is quoted on. In a
+#: one-factor model another one would only rescale the parameter.
+RATE_LEVEL_TENOR = 5.0
+
+_RATES_HAZARD_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "A hazard that follows the level of rates",
+        [
+            "A hazard that rises with the value of the netting set is wrong-way for "
+            "whoever trades: a payer and a receiver swap both cost more. Here the "
+            "counterparty's hazard follows the level of dollar rates instead: "
+            "λ(t) = exp(a(t) + b × V(t) + c × R(t)), R the "
+            f"{RATE_LEVEL_TENOR:g}-year zero rate of each scenario and b the "
+            "parameter on the value, 0 unless it is asked for too. A name that "
+            "suffers when rates rise is wrong-way for a payer swap and right-way "
+            "for a receiver.",
+            "a(t) is solved as for the dependence on the value, so that the "
+            "counterparty's CDS keeps its market spread: what is known of rates "
+            "today changes nothing, their dispersion does. The parameter is entered "
+            "per percentage point: 0.5 multiplies the hazard by e^0.5 ≈ 1.65 where "
+            "rates are one point higher. It is a scenario, not an estimate.",
+            "With b = 0 each scenario has one survival probability whatever is "
+            "traded, so that a trade's own CVA and its share of the netting set's "
+            "rest on the same hazard. Under a collateral agreement the effect "
+            "nearly disappears for swaps, not for options, whose value moves more "
+            "in some scenarios than in others.",
+        ],
+    ),
+]
+
+
 def jump_explanation(jumps: Dict[str, float]) -> str:
     """What the scenario `jump_at_default` assumes, for the response."""
     moves = ", ".join(
@@ -841,6 +873,54 @@ def jump_explanation(jumps: Dict[str, float]) -> str:
         "Until then the price drifts the other way, so that forwards stay the "
         "market's. A scenario, not an estimate."
     )
+
+
+_FLOATING_SWAP_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "The floating cross-currency swap",
+        [
+            "The two parties exchange notionals, pay each other the floating rate of "
+            "the currency they received, every quarter, and exchange the notionals "
+            "back at maturity. The spread on the euro leg is the basis. An overnight "
+            "rate is read as the rate of the quarter seen from its first day: the "
+            "value is the same up to that day.",
+            "With a notional reset, the dollar notional becomes the value of the euro "
+            "one at the start of every quarter, and the difference is paid. The dollar "
+            "leg is then a chain of three-month loans of an amount set by the exchange "
+            "rate, each worth, before it starts, a formula of the scenario: nothing "
+            "is regressed.",
+            "The basis is set so that the swap is worth zero in this model. With one "
+            "euro curve that is zero; with two, it is minus the gap between Euribor "
+            "and €STR, which is not a cross-currency basis. The market's own "
+            "cross-currency basis is in no free source, and is missing from the "
+            "forward exchange rate too. The quarterly Euribor coupons are read on the "
+            "curve of the traded swaps: the gap between three- and six-month Euribor "
+            "is not modelled. The regulatory add-on treats the swap as a foreign-exchange "
+            "trade up to its final exchange, whether its notional is reset or not.",
+            "Source: Gregory, The xVA Challenge, 4th ed., Wiley, 2020, on "
+            "mark-to-market cross-currency swaps.",
+        ],
+    ),
+]
+
+
+_TWO_CURVE_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Two euro curves",
+        [
+            "Overnight swaps on €STR give the curve that discounts euros; the "
+            "coupons are read on a second curve, built so that the traded Euribor "
+            "swaps, discounted on €STR, are worth zero. The forward exchange rate "
+            "uses the €STR curve. The volatility of each swaption trade and the "
+            "euro rate model are computed on the same two curves.",
+            "One rate is simulated: the gap between the two curves is the one of "
+            "today at every date of the future. The risk of that gap is not in the "
+            "exposure.",
+            "Source: Henrard, Interest Rate Modelling in the Multi-Curve Framework, "
+            "Palgrave Macmillan, 2014, on the deterministic basis.",
+        ],
+    ),
+]
 
 
 #: When the netting set holds both.
@@ -883,15 +963,21 @@ def methodology(
     jump: bool = False,
     term_structure: bool = False,
     issuers: bool = False,
+    two_curves: bool = False,
+    floating_swap: bool = False,
+    rates_hazard: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`, `simm_rates`: the version of ISDA SIMM the margins were
     computed under, and the rates its sensitivities are to."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
+        + (_TWO_CURVE_SECTIONS if two_curves else [])
+        + (_FLOATING_SWAP_SECTIONS if floating_swap else [])
         + (_EQUITY_SECTIONS if equity else [])
         + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])
+        + (_RATES_HAZARD_SECTIONS if rates_hazard else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
         + (_ISSUER_SECTIONS if issuers else [])
     )

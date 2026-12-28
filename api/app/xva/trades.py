@@ -403,13 +403,38 @@ def _asset_trades(
     }
 
 
+def _basis_swap(s: _Spec, rates: _Rates, foreign: xva_fx.TwoCurrencyMarket) -> dict:
+    """A floating cross-currency swap (#154 M4) at its par basis: the spread over
+    Euribor at which it is worth nothing in this model. With one euro curve that
+    is zero; the basis the market quotes is in no curve of the store."""
+    trade = {
+        "kind": "cross_currency_basis_swap",
+        "maturity": s.tenor,
+        "foreign_notional": s.notional,
+        "domestic_notional": s.notional * foreign.spot,
+        "frequency": 4,
+        "receive_foreign": s.payer,
+        "resets": s.resets,
+        "quantity": s.quantity,
+    }
+    trade["foreign_spread"] = qm.cross_currency_par_basis(
+        rates.times,
+        rates.dfs,
+        (rates.mean_reversion, rates.sigma),
+        foreign.argument(),
+        trade,
+    )
+    return trade
+
+
 def _two_currency_trades(
     specs: List[_Spec], rates: _Rates, foreign: xva_fx.TwoCurrencyMarket
 ) -> List[dict]:
     """The trades of a two-currency netting set at the market: swaps at the
     par rate of their own curve, a forward at the forward exchange rate, a
     cross-currency swap with both legs at par and its notionals at the spot.
-    Each is worth zero today. An option on a share keeps its own strike."""
+    Each is worth zero today. An option on a share keeps its own strike.
+    With two euro curves, €STR discounts and Euribor sets the coupons."""
     euro = foreign.rates
     out = []
     for s in specs:
@@ -458,6 +483,8 @@ def _two_currency_trades(
                     "quantity": s.quantity,
                 }
             )
+        elif s.kind == "cross_currency_basis_swap":
+            out.append(_basis_swap(s, rates, foreign))
         elif s.kind in _EQUITY_KINDS:
             out.append(_share_trade(s, rates))
         elif s.kind == "cashflow":
@@ -467,11 +494,12 @@ def _two_currency_trades(
             times, dfs = (
                 (euro.times, euro.dfs) if in_euros else (rates.times, rates.dfs)
             )
+            index = euro.index_curve() if in_euros else (times, dfs)
             par = (
                 s.rate
                 if s.rate is not None
                 else qm.price_swap(
-                    times, dfs, times, dfs, s.start, s.tenor, 0.0, 1, 1, 1.0, True, 0.0
+                    times, dfs, *index, s.start, s.tenor, 0.0, 1, 1, 1.0, True, 0.0
                 )["par_rate"]
             )
             out.append(

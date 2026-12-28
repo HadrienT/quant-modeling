@@ -16,6 +16,12 @@ namespace quantModeling
         if (in.funding_detail)
             return "the funding of the collateral called on the day, and the recursive FVA, are read off the values "
                    "of every path";
+        if (in.leverage)
+            return "the leverage exposure is computed on the values of every path less the collateral called on "
+                   "the day";
+        if (in.wrong_way_rates != 0.0)
+            return "a hazard that follows the level of rates is solved on the rates of every path, which the "
+                   "reduction does not keep";
         if (in.wrong_way_everywhere || in.own_wrong_way_b != 0.0)
             return "wrong-way risk in every adjustment weighs each path by its own survival, which the reduction "
                    "does for the CVA and the DVA alone";
@@ -115,6 +121,8 @@ namespace quantModeling
 
     XvaReport xva_report(const NettingSetExposure &reduced, const XvaInputs &in)
     {
+        if (const std::string why = reduction_obstacle(in); !why.empty())
+            throw InvalidInput("xVA report on a reduction: " + why);
         XvaReport report;
         report.exposure = reduced.statistics;
         report.cva_independent = reduced.weighted_positive;

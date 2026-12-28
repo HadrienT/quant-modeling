@@ -409,6 +409,12 @@ namespace quantModeling
             return out;
         }
 
+        /// What the counterparty's hazard depends on.
+        HazardDrivers hazard_drivers(const XvaInputs &in)
+        {
+            return {in.wrong_way_b, in.wrong_way_rates};
+        }
+
         /// The survival of every path on the dates of `cube` (the reporting
         /// dates of a collateralised cube are some of the grid's).
         PathwiseSurvival on_dates_of(const PathwiseSurvival &full, const ExposurePaths &cube)
@@ -418,7 +424,7 @@ namespace quantModeling
             PathwiseSurvival out;
             out.times = cube.times;
             out.paths = full.paths;
-            out.b = full.b;
+            out.drivers = full.drivers;
             const std::size_t n = full.dates(), m = cube.dates();
             out.survival.resize(full.paths * m);
             std::size_t i = 0;
@@ -609,7 +615,7 @@ namespace quantModeling
           public:
             /// `grid` and `dates`: the counterparty's survival, solved on the
             /// simulation grid, and on the dates of `cube`; none when
-            /// XvaInputs::wrong_way_b is zero.
+            /// nothing drives its hazard.
             PathCredit(const ExposurePaths &paths, const std::vector<std::size_t> &trades, const XvaInputs &in,
                        const ExposurePaths &cube, const std::optional<PathwiseSurvival> &grid,
                        const std::optional<PathwiseSurvival> &dates)
@@ -879,12 +885,13 @@ namespace quantModeling
 
         /// Bilateral CVA of a subset of the trades, under the same CSA and,
         /// when there is one, its own initial margin; under wrong-way risk,
-        /// with the hazard driven by the subset's own value. With the CVA of
+        /// with the hazard driven by the subset's own value -- or `shared`,
+        /// solved already, when the trades do not enter it. With the CVA of
         /// each path, for the Monte-Carlo errors of the trades' shares.
         /// `closeout` as in netting_set_cube().
         SubsetCva bilateral_cva(const ExposurePaths &paths, const XvaInputs &in,
                                 const std::vector<std::size_t> &trades, Real margin_scaling,
-                                const ExposurePaths *closeout)
+                                const ExposurePaths *closeout, const PathwiseSurvival *shared)
         {
             ExposurePaths cube;
             if (in.initial_margin)
@@ -897,10 +904,12 @@ namespace quantModeling
             else
                 cube = netting_set_cube(paths, in, trades, nullptr, nullptr, closeout);
             SubsetCva out;
-            if (in.wrong_way_b != 0.0)
+            if (const HazardDrivers drivers = hazard_drivers(in); drivers.any())
             {
-                const PathwiseSurvival full =
-                    wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b);
+                std::optional<PathwiseSurvival> solved;
+                const PathwiseSurvival &full =
+                    shared != nullptr ? *shared
+                                      : solved.emplace(wrong_way_survival(paths, trades, in.counterparty, drivers));
                 const PathwiseSurvival q = on_dates_of(full, cube);
                 Estimate cva, dva;
                 wrong_way_adjustments(cube, in, q, nullptr, cva, dva);
@@ -1208,15 +1217,18 @@ namespace quantModeling
             // The compensator of the jump is a function of time because the
             // hazard is; a hazard that follows the value would make it one of
             // the path.
-            if (in.wrong_way_b != 0.0)
-                throw InvalidInput("xVA report: a jump at default and a hazard that depends on the exposure are "
-                                   "two scenarios of wrong-way risk; ask for one at a time");
+            if (hazard_drivers(in).any())
+                throw InvalidInput("xVA report: a jump at default and a hazard that depends on the exposure or on "
+                                   "rates are two scenarios of wrong-way risk; ask for one at a time");
             for (std::size_t i = 0; i < paths.dates(); ++i)
                 if (std::abs(paths.jump->survival[i] - in.counterparty.survival(paths.times[i])) > 1e-12)
                     throw InvalidInput("xVA report: the jump at default was simulated with another survival "
                                        "curve than the counterparty's");
         }
 
+        if (in.leverage && !in.capital)
+            throw InvalidInput("xVA report: the leverage ratio reads the trades of the capital inputs, which are "
+                               "missing");
         if (!std::isfinite(in.own_wrong_way_b))
             throw InvalidInput("xVA report: the bank's own wrong-way parameter must be finite");
         if (in.own_wrong_way_b != 0.0 && !in.wrong_way_everywhere)
@@ -1229,7 +1241,7 @@ namespace quantModeling
             throw InvalidInput("xVA report: wrong-way risk in every adjustment is not computed with a stressed "
                                "calibration: the hazard is solved on the current simulation, not on the stressed one");
         const bool hazard_everywhere =
-            in.wrong_way_everywhere && (in.wrong_way_b != 0.0 || in.own_wrong_way_b != 0.0);
+            in.wrong_way_everywhere && (hazard_drivers(in).any() || in.own_wrong_way_b != 0.0);
 
         XvaReport report;
         // Without initial margin: what variation margin alone leaves, the
@@ -1277,9 +1289,9 @@ namespace quantModeling
         // calibration's noise.
         std::optional<HazardCalibration> solved;
         const HazardCalibration *calibration = nullptr;
-        if (in.wrong_way_b != 0.0)
+        if (hazard_drivers(in).any())
         {
-            wrong_way_grid = wrong_way_survival(paths, trades, in.counterparty, in.wrong_way_b);
+            wrong_way_grid = wrong_way_survival(paths, trades, in.counterparty, hazard_drivers(in));
             wrong_way = on_dates_of(*wrong_way_grid, cube);
             if (in.hazard_noise_in_errors)
                 calibration = &solved.emplace(HazardCalibration{*wrong_way_grid, paths.discount_weight, in.counterparty});
@@ -1465,6 +1477,14 @@ namespace quantModeling
                 report.capital_comparison = std::move(capital.comparison);
         }
 
+        if (in.leverage)
+        {
+            const ExposurePaths on_the_day = in.csa ? cash_margined(paths, *in.csa, trades) : variation_only;
+            report.leverage = projected_leverage(
+                on_the_day, on_dates(*in.capital, paths.times, on_the_day.times, N), *in.leverage,
+                running_cost_weights(on_the_day.times, in.counterparty, in.own, in.cost_of_capital));
+        }
+
         report.cva_rule_of_thumb = cva_rule_of_thumb(report.exposure, in);
 
         // Euler allocation of the uncollateralised CVA: the trade's
@@ -1473,7 +1493,7 @@ namespace quantModeling
         // (TradeContribution::marginal_cva).
         std::vector<Real> marginal(trades.size(), std::numeric_limits<Real>::quiet_NaN());
         std::vector<Real> marginal_error(trades.size(), std::numeric_limits<Real>::quiet_NaN());
-        if (!in.csa && in.wrong_way_b == 0.0)
+        if (!in.csa && !wrong_way)
         {
             const ExposurePaths &valued = closeout != nullptr ? *closeout : paths;
             const ExposureStatistics by_trade = exposure_statistics(valued, trades, in.pfe_confidence);
@@ -1547,6 +1567,8 @@ namespace quantModeling
         // The incremental CVA's error is that of the paired difference,
         // path by path, against the netting set's own CVA of each path.
         const std::vector<Real> all = cva_of_each_path(on_default_cube, in, wrong_way ? &*wrong_way : nullptr, calibration);
+        // A hazard the trades do not enter is the same for every subset.
+        const PathwiseSurvival *shared = in.wrong_way_b == 0.0 && wrong_way_grid ? &*wrong_way_grid : nullptr;
         const std::size_t K = trades.size();
         const auto increment_error = [&all, N](std::vector<Real> rest)
         {
@@ -1564,7 +1586,7 @@ namespace quantModeling
                               const std::size_t j = task / 2;
                               if (task % 2 == 0)
                               {
-                                  const SubsetCva alone = bilateral_cva(*called_on, in, {trades[j]}, margin_scaling, closeout);
+                                  const SubsetCva alone = bilateral_cva(*called_on, in, {trades[j]}, margin_scaling, closeout, shared);
                                   standalone[j] = alone.value;
                                   standalone_error[j] = mean_of(alone.paths).error;
                                   if (K == 2)
@@ -1589,8 +1611,8 @@ namespace quantModeling
                               }
                               // No trade left, nothing a jump at default moves.
                               SubsetCva rest =
-                                  empty ? bilateral_cva(without_trades(*called_on), in, {0}, margin_scaling, nullptr)
-                                        : bilateral_cva(*called_on, in, others, margin_scaling, closeout);
+                                  empty ? bilateral_cva(without_trades(*called_on), in, {0}, margin_scaling, nullptr, shared)
+                                        : bilateral_cva(*called_on, in, others, margin_scaling, closeout, shared);
                               without[j] = rest.value;
                               incremental_error[j] = increment_error(std::move(rest.paths));
                           }

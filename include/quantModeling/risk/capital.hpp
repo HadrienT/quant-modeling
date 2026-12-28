@@ -9,6 +9,7 @@
 #include "quantModeling/risk/regulatory/sa_ccr.hpp"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -42,7 +43,8 @@ namespace quantModeling
      * in the money and is gone where it did not. Without that path the
      * option keeps today's moneyness and, past its last exercise date, is
      * carried as its underlying swap, as if exercised. The market-risk
-     * capital of the hedges and the leverage ratio are left out.
+     * capital of the hedges is in risk/cva_hedges.hpp, the leverage ratio in
+     * risk/leverage.hpp: neither is in the figures below.
      *
      * **The internal models method** (CRE53) is the other way to the
      * exposure at default: EAD = alpha × Effective EPE, read off the
@@ -255,6 +257,15 @@ namespace quantModeling
 
     /// The PD floor of CRE32.4.
     inline constexpr Real irb_pd_floor = 0.0005;
+
+    /**
+     * @brief Capital per unit of an internal model's EAD, default risk and
+     *        CVA, for an effective maturity: the default charge caps it at
+     *        five years, BA-CVA does not, and an internal model's EAD is not
+     *        discounted again (MAR50.15). Both are affine in the maturity, the
+     *        default one up to its cap, the CVA one proportional.
+     */
+    std::pair<Real, Real> internal_model_rates(const CapitalTerms &terms, Time maturity);
 
     /**
      * @brief A trade as SA-CCR sees it `t` years from now: maturities and the
