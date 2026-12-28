@@ -1600,7 +1600,7 @@ export interface components {
             dva: components["schemas"]["Estimate"];
             /**
              * Expiry
-             * @description Expiry of a swaption; 0 otherwise
+             * @description Expiry of a swaption, or of a market volatility of a spot that has several; 0 otherwise
              */
             expiry: number;
             fba: components["schemas"]["Estimate"];
@@ -2923,7 +2923,7 @@ export interface components {
             spot_as_of: string;
             /**
              * Spot Volatility
-             * @description The volatility of the share in the model: below the market's when rates add to the forward's
+             * @description The volatility of the share in the model: below the market's when rates add to the forward's; with `volatility_term_structure`, its average to the calibration expiry
              */
             spot_volatility: number;
             /** Ticker */
@@ -2935,6 +2935,11 @@ export interface components {
             volatility_proxied: boolean;
             /** Volatility Source */
             volatility_source: string;
+            /**
+             * Volatility Term Structure
+             * @description Empty unless the request asks for it, or for a proxied volatility
+             */
+            volatility_term_structure?: components["schemas"]["SpotVolatilityPoint"][];
         };
         /**
          * EquitySpec
@@ -3203,9 +3208,14 @@ export interface components {
             spot_as_of: string;
             /**
              * Spot Volatility
-             * @description The model's volatility of the spot, calibrated on the straddles of `calibration_expiry`
+             * @description The model's volatility of the spot, calibrated on the straddles of `calibration_expiry`; with `volatility_term_structure`, its average to that expiry
              */
             spot_volatility: number;
+            /**
+             * Volatility Term Structure
+             * @description Empty unless the request asks for it
+             */
+            volatility_term_structure?: components["schemas"]["SpotVolatilityPoint"][];
         };
         /** FraInput */
         FraInput: {
@@ -5240,6 +5250,11 @@ export interface components {
              */
             seed: number;
             /**
+             * Volatility Term Structure
+             * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
+             */
+            volatility_term_structure?: boolean;
+            /**
              * Wrong Way Risk
              * @default 0
              */
@@ -5288,6 +5303,11 @@ export interface components {
              * @default 42
              */
             seed: number;
+            /**
+             * Volatility Term Structure
+             * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
+             */
+            volatility_term_structure?: boolean;
         };
         /**
          * Position
@@ -7984,6 +8004,39 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /**
+         * SpotVolatilityPoint
+         * @description One expiry the volatility of a spot was fitted to.
+         */
+        SpotVolatilityPoint: {
+            /** Expiry */
+            expiry: number;
+            /**
+             * Lowest
+             * @description For an expiry left out: the lowest market volatility the expiries before it allowed
+             */
+            lowest: number | null;
+            /**
+             * Market
+             * @description Black volatility of the market
+             */
+            market: number;
+            /**
+             * Model
+             * @description Black volatility of the model: the market's unless left out
+             */
+            model: number;
+            /**
+             * Spot Volatility
+             * @description The model's volatility of the spot over the period that ends here; None for an expiry left out
+             */
+            spot_volatility: number | null;
+            /**
+             * Strike
+             * @description Of the option read on the smile of a share; None at the money
+             */
+            strike: number | null;
+        };
         /** SpreadHistoryPoint */
         SpreadHistoryPoint: {
             /**
@@ -9449,6 +9502,11 @@ export interface components {
              */
             simm_version?: "2.8+2512" | "2.9+2606";
             /**
+             * Volatility Term Structure
+             * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
+             */
+            volatility_term_structure?: boolean;
+            /**
              * Wrong Way Risk
              * @description Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this × change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional
              * @default 0
@@ -9612,6 +9670,11 @@ export interface components {
              * @default 42
              */
             seed: number;
+            /**
+             * Volatility Term Structure
+             * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
+             */
+            volatility_term_structure?: boolean;
         };
         /** XvaSensitivitiesResponse */
         XvaSensitivitiesResponse: {

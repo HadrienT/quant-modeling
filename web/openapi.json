@@ -56,7 +56,7 @@
             "$ref": "#/components/schemas/Estimate"
           },
           "expiry": {
-            "description": "Expiry of a swaption; 0 otherwise",
+            "description": "Expiry of a swaption, or of a market volatility of a spot that has several; 0 otherwise",
             "title": "Expiry",
             "type": "number"
           },
@@ -3068,7 +3068,7 @@
             "type": "string"
           },
           "spot_volatility": {
-            "description": "The volatility of the share in the model: below the market's when rates add to the forward's",
+            "description": "The volatility of the share in the model: below the market's when rates add to the forward's; with `volatility_term_structure`, its average to the calibration expiry",
             "title": "Spot Volatility",
             "type": "number"
           },
@@ -3084,6 +3084,14 @@
           "volatility_source": {
             "title": "Volatility Source",
             "type": "string"
+          },
+          "volatility_term_structure": {
+            "description": "Empty unless the request asks for it, or for a proxied volatility",
+            "items": {
+              "$ref": "#/components/schemas/SpotVolatilityPoint"
+            },
+            "title": "Volatility Term Structure",
+            "type": "array"
           }
         },
         "required": [
@@ -3702,9 +3710,17 @@
             "type": "string"
           },
           "spot_volatility": {
-            "description": "The model's volatility of the spot, calibrated on the straddles of `calibration_expiry`",
+            "description": "The model's volatility of the spot, calibrated on the straddles of `calibration_expiry`; with `volatility_term_structure`, its average to that expiry",
             "title": "Spot Volatility",
             "type": "number"
+          },
+          "volatility_term_structure": {
+            "description": "Empty unless the request asks for it",
+            "items": {
+              "$ref": "#/components/schemas/SpotVolatilityPoint"
+            },
+            "title": "Volatility Term Structure",
+            "type": "array"
           }
         },
         "required": [
@@ -8425,6 +8441,11 @@
             "title": "Seed",
             "type": "integer"
           },
+          "volatility_term_structure": {
+            "description": "For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option",
+            "title": "Volatility Term Structure",
+            "type": "boolean"
+          },
           "wrong_way_risk": {
             "default": 0.0,
             "maximum": 30.0,
@@ -8501,6 +8522,11 @@
             "minimum": 0.0,
             "title": "Seed",
             "type": "integer"
+          },
+          "volatility_term_structure": {
+            "description": "For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option",
+            "title": "Volatility Term Structure",
+            "type": "boolean"
           }
         },
         "required": [
@@ -14611,6 +14637,71 @@
         "title": "SnapshotResponse",
         "type": "object"
       },
+      "SpotVolatilityPoint": {
+        "description": "One expiry the volatility of a spot was fitted to.",
+        "properties": {
+          "expiry": {
+            "title": "Expiry",
+            "type": "number"
+          },
+          "lowest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an expiry left out: the lowest market volatility the expiries before it allowed",
+            "title": "Lowest"
+          },
+          "market": {
+            "description": "Black volatility of the market",
+            "title": "Market",
+            "type": "number"
+          },
+          "model": {
+            "description": "Black volatility of the model: the market's unless left out",
+            "title": "Model",
+            "type": "number"
+          },
+          "spot_volatility": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's volatility of the spot over the period that ends here; None for an expiry left out",
+            "title": "Spot Volatility"
+          },
+          "strike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the option read on the smile of a share; None at the money",
+            "title": "Strike"
+          }
+        },
+        "required": [
+          "expiry",
+          "strike",
+          "market",
+          "model",
+          "spot_volatility",
+          "lowest"
+        ],
+        "title": "SpotVolatilityPoint",
+        "type": "object"
+      },
       "SpreadHistoryPoint": {
         "properties": {
           "date": {
@@ -18366,6 +18457,11 @@
             "title": "Simm Version",
             "type": "string"
           },
+          "volatility_term_structure": {
+            "description": "For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option",
+            "title": "Volatility Term Structure",
+            "type": "boolean"
+          },
           "wrong_way_risk": {
             "default": 0.0,
             "description": "Wrong-way risk (Hull & White 2012): the counterparty's hazard rate is multiplied by exp(this \u00d7 change of the netting set's value / 10 M). 0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard rises by about 65 % when the value rises by 5 % of the reference notional",
@@ -18770,6 +18866,11 @@
             "minimum": 0.0,
             "title": "Seed",
             "type": "integer"
+          },
+          "volatility_term_structure": {
+            "description": "For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option",
+            "title": "Volatility Term Structure",
+            "type": "boolean"
           }
         },
         "title": "XvaSensitivitiesRequest",
