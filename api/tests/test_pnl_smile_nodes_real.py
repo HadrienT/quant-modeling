@@ -98,7 +98,9 @@ def test_the_spline_is_a_natural_cubic():
         x = np.linspace(-1.45, 0.75, 400)
         line = 0.2 - 0.1 * nodes
         assert shape.rows(x) @ line == pytest.approx(0.2 - 0.1 * x, abs=1e-12)
-        assert line @ shape.penalty() @ line == pytest.approx(0.0, abs=1e-13)
+        # Zero but for rounding, which grows with the terms that cancel.
+        terms = np.abs(line) @ np.abs(shape.penalty()) @ np.abs(line)
+        assert abs(line @ shape.penalty() @ line) < 1e-13 * terms
         # Smooth where the pieces meet, straight outside: against differences.
         values = np.cos(3 * nodes)
         h, f = 1e-4, lambda at: shape.rows(at) @ values
