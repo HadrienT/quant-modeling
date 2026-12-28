@@ -28,11 +28,10 @@
  * and the buckets add up.
  *
  * It prices nothing: the values, before and after the default, are the
- * caller's. Securitisations, in the correlation trading portfolio or not, are
- * refused: their weights come from the banking book's securitisation framework
- * (MAR22.34, Art. 325aa(1)), which the library does not have. An index or a fund
- * enters by its constituents (MAR22.5, Art. 325v(3)); the split is the
- * caller's.
+ * caller's. Securitisations, and what hedges them in the correlation trading
+ * portfolio, are two charges apart, with no diversification between the three
+ * (MAR22.3, Art. 325ab(1)): frtb_securitisation.hpp. An index or a fund enters
+ * by its constituents (MAR22.5, Art. 325v(3)): frtb_look_through.hpp.
  *
  * The caller also has to:
  *  - name as obligor the legal entity that issued the instrument or that it
@@ -57,7 +56,7 @@ namespace quantModeling::frtb
     /// "CORPORATE", "SOVEREIGN", "LOCAL_GOVERNMENT", "PSE_GSE", "DEFAULTED".
     const char *name(DefaultBucket bucket);
     /// @throws InvalidInput on an unknown name; for a securitisation, the
-    ///         message says why it is not covered.
+    ///         message says which charge it belongs to.
     DefaultBucket default_bucket_from_name(const std::string &name);
 
     /// From the most senior to the least.

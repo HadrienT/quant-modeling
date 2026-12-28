@@ -22,6 +22,9 @@
  *
  * and when that last sum is negative, S_b = max(min(Σ_k WS_k, K_b), -K_b).
  *
+ * Outside the correlation trading portfolio, the charge of the "other sector"
+ * bucket of tranches is added to K, except in the US (MAR21.71, Art. 325ao(2)).
+ *
  * For curvature (MAR21.5, Art. 325g), with CVR_k± the loss beyond delta in the
  * upward and the downward shock and ψ(x, y) = 0 when both are negative, else 1:
  *
@@ -37,8 +40,17 @@
  * classes and the three measures add up within a scenario and the requirement
  * is the largest of the three sums (MAR21.7, Art. 325h(3) and (4)).
  *
- * Refused by name: the two securitisation classes. Apart: the default risk
- * charge (frtb_drc.hpp) and the residual risk add-on (frtb_rrao.hpp).
+ * The three credit spread classes share the formulas and the shape of their
+ * factors. What a name is differs: the issuer; the tranche, whose own spread is
+ * the factor, outside the correlation trading portfolio (MAR21.10, 21.62 to
+ * 21.70, Art. 325m, 325am to 325ao); the issuer under the tranche, or an index as
+ * a whole, inside it (MAR21.11, 21.34(2), 21.58 to 21.61, Art. 325n, 325ak,
+ * 325al). Two tranches are one name when they overlap by more than 80 % of their
+ * notional (MAR21.67(1)): the caller's decision.
+ *
+ * Apart: the default risk charge (frtb_drc.hpp, frtb_securitisation.hpp), the
+ * residual risk add-on (frtb_rrao.hpp), the look-through of indices and funds
+ * (frtb_look_through.hpp).
  */
 
 namespace quantModeling::frtb

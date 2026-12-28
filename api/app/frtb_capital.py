@@ -13,7 +13,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple, get_args
 
 import quantmodeling as qm
 
@@ -27,6 +27,7 @@ from .frtb_schemas import (
     FrtbMarketInput,
     FrtbRequest,
     FrtbResponse,
+    FrtbRiskClass,
     FrtbScenarioTotal,
     FrtbTrade,
 )
@@ -35,6 +36,10 @@ from .frtb_text import METHODOLOGY
 logger = logging.getLogger("quantmodeling.api")
 
 CURRENCY = "USD"
+
+#: The library also has the two classes of securitisations, which no trade of the
+#: page can reach.
+SHOWN_CLASSES = get_args(FrtbRiskClass)
 
 
 @dataclass(frozen=True)
@@ -172,6 +177,7 @@ def _capital(
                 curvature=charges["CURVATURE"]["value"],
             )
             for c, charges in sbm["scenarios"][binding]["classes"].items()
+            if c in SHOWN_CLASSES
         ],
         default_risk=drc["requirement"],
         default_buckets=[

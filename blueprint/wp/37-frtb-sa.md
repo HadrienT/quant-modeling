@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-27). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Securitisations and look-through remain (§8); the issue is #816. |
+| **Status** | *In progress* (2026-12-28). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Lot 4 delivered in the library and its binding, for the five texts: securitisations, with the banking book's weights they need, and the look-through of indices and funds (§14); written and checked by one reader, and with no published figure to compare. An independent reading of lot 4 remains, and no route or page uses it; the issue is #816. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -14,9 +14,9 @@ A trading desk is charged capital on its sensitivities. The rule is public, long
 
 In: the sensitivities-based method (SBM) from **given** net sensitivities and curvature results; five risk classes; the three correlation scenarios; the rule sets `BASEL`, `EU` and `EU_RELIEF`, joined by `UK` and `US` (§12).
 
-Out, and refused by name (`risk_class_from_name`): credit spread risk of securitisations (`CSR_SEC_NON_CTP`, `CSR_SEC_CTP`), the default risk charge (`DRC`, MAR22) and the residual risk add-on (`RRAO`, MAR23), which are separate calculations (lot 3, §11). The result is therefore a part of the standardised approach, never the whole of it.
+Out of lot 1: credit spread risk of securitisations (`CSR_SEC_NON_CTP`, `CSR_SEC_CTP`: lot 4, §14); and, refused by name (`risk_class_from_name`), the default risk charge (`DRC`, MAR22) and the residual risk add-on (`RRAO`, MAR23), which are separate calculations (lot 3, §11). The result is therefore a part of the standardised approach, never the whole of it.
 
-Also out: computing the sensitivities and assigning them to the prescribed tenors (lot 2, §10; the aggregation refuses a tenor that is not prescribed); look-through of indices and funds (MAR21.31 to 21.36, Art. 325i and 325j); the multiplier of Art. 495v; any API route or page.
+Also out: computing the sensitivities and assigning them to the prescribed tenors (lot 2, §10; the aggregation refuses a tenor that is not prescribed); look-through of indices and funds (MAR21.31 to 21.38, Art. 325i and 325j: lot 4, §14); the multiplier of Art. 495v; any API route or page.
 
 | Piece | Where |
 |---|---|
@@ -164,7 +164,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 1. **SBM from given sensitivities.** Delivered.
 2. **Sensitivities from trades.** Delivered, §10.
 3. **Default risk charge of non-securitisations** (MAR22; Art. 325v to 325y) and **residual risk add-on** (MAR23; Art. 325u). Delivered, §11.
-4. **Securitisations**: the two sensitivity classes and their default risk, which need the banking book's securitisation framework first; look-through of indices and funds.
+4. **Securitisations**: the two sensitivity classes and their default risk, with the banking book's weights; look-through of indices and funds. Delivered, §14.
 5. **UK and US rule sets**, as data: delivered, §12. **The route, the audit event and the page**: delivered, §13.
 
 ## 9. Acceptance criteria
@@ -192,7 +192,17 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Second implementation within $10^{-12}$ of the gross size | met, but both had misread the floor (reading 1), which a review found |
 | Convention, inputs, our figures and the controls committed before the banks' charges are read | met: the commit "the protocol of the comparison" precedes the results |
 | Each charge in the banks' central half, 1 % beyond included, or with a cause | 23 of 34 as committed in advance, 24 of 35 after two corrections made on Q&As of the EBA once the charges were read; of the 11 others, 1015 has no verified cause |
-| What is not covered is refused by name | met: securitisations |
+| What is not covered is refused by name | met: securitisations, which have charges of their own since lot 4 (§14) |
+
+| Lot 4 | |
+|---|---|
+| Every parameter has its paragraph, for the five texts; the weights are checked against the printed tables | met (`frtb_sbm_rules.cpp`, `testFrtbSecuritisation.cpp`) |
+| Hand cases for each class, approach and charge, the example of MAR22.45, each threshold of an index on both sides | met |
+| Properties: a tranche cut in two weighs the same before the floor, monotonic in the attachment and in the pool, continuous at $K_A$; an index and its short constituents net to zero | met |
+| Second implementation, bucket by bucket | met, **by the same reader**: it catches a slip of the code, not a misreading |
+| Independent reading of the texts | **not done** |
+| The figures of the other classes do not change | met: their tests, the second implementations and the EBA's comparison pass unchanged |
+| A published figure to compare with | none (§14) |
 
 | Lot 5, rule sets | |
 |---|---|
@@ -444,7 +454,7 @@ The adjoint is 2 to 6 times faster on the closed forms and 37 times on a CDS, wh
 
 - The two readings of a value in a foreign currency need a choice per bank; ours is the caller's, through `reporting_currency`.
 - One spread per issuer and one volatility per option: no smile in the curvature.
-- Index and fund look-through, and the inflation and basis curves, stay out.
+- The inflation and basis curves stay out. The look-through of indices and funds came with lot 4 (§14), from given constituents: no trade of this lot calls it.
 
 ## 11. Lot 3: default risk and residual risks
 
@@ -452,7 +462,7 @@ The adjoint is 2 to 6 times faster on the closed forms and 37 times on a CDS, wh
 
 In: the default risk charge (DRC) of non-securitisations (MAR22.9 to 22.26; Art. 325v to 325y with Delegated Regulation (EU) 2022/2257, and Art. 495q for the relief) from the values of the positions, and the residual risk add-on (RRAO; MAR23; Art. 325u with Delegated Regulation (EU) 2022/2328, and Art. 495p).
 
-Out, and refused by name: the default risk of securitisations, inside the correlation trading portfolio or not (MAR22.27 to 22.45, Art. 325z to 325ad). Their weights are those of the banking book's securitisation framework (SEC-IRBA, SEC-ERBA, SEC-SA), which needs the pool's own capital, delinquencies and tranche points. The library has no such framework, and nothing public would test it: the EBA's exercise has no securitisation outside the correlation trading portfolio, and for the iTraxx tranches the capital of the pool is not published. Also out: look-through of indices and funds, the caller's, and the hedges of Art. 325u(4a), which need a supervisor's permission.
+Out, and refused by name in this charge: the default risk of securitisations, inside the correlation trading portfolio or not (MAR22.27 to 22.45, Art. 325z to 325ad), which have two charges of their own since lot 4 (§14), and so has the look-through of indices and funds. Also out: the hedges of Art. 325u(4a), which need a supervisor's permission.
 
 The caller's, written in `frtb_drc.hpp`: the obligor is the legal entity, not its group (EBA Q&A 2024_7230); whether a guarantee moves a bond to its guarantor (MAR22.19(2)); the net jump of zero when a derivative and its hedge can be closed out together at the first expiry (Art. 325x(5), MAR22.18 FAQ); a fund that is not looked through, unrated and charged apart (MAR22.8).
 
@@ -648,7 +658,7 @@ The portfolio more is 5510. The expected zeros are 56, of which ten have a figur
 
 ### Open
 
-- Securitisations, and the look-through of indices.
+- Nothing of this lot's scope; securitisations and look-through are in §14.
 
 ## 12. Lot 5: the United Kingdom and the United States
 
@@ -746,3 +756,121 @@ Its topic, `qm.audit.frtb.v1`, belongs to quant-platform's contract: HadrienT/qu
 ### Hidden from visitors
 
 `site_pages.py` hides `/frtb` as long as no administrator has saved the list of pages, or a list saved before the page existed says nothing of it. The panel sends the pages it lists, so that one opened before a page was delivered cannot show it by omission. The admin panel shows it. The accounts of `QM_ADMIN_USERS` always see it.
+
+## 14. Lot 4: securitisations, indices and funds
+
+### Scope
+
+In, under the five rule sets: credit spread risk of securitisations outside the correlation trading portfolio (`CSR_SEC_NON_CTP`) and inside it (`CSR_SEC_CTP`), delta, vega and curvature; the default risk of both; the banking book's risk weight of a tranche by its three approaches; an index as one name or through its constituents; the treatments of a fund. From given sensitivities, values and constituents, as lots 1 and 3.
+
+Out: which instruments belong to the correlation trading portfolio (MAR20.5; Art. 325(6) to (8)), the caller's; the prices and sensitivities of tranches; the internal assessment approach (CRE43, Art. 265); the look-through approach to a re-securitisation; non-performing exposures (CRE45, Art. 269a); single loan mortgage securitisations (UK Art. 260A, 262A); the US Standardized RWA of securitisations (§§ .42 to .44): the weight is that of the Expanded RWA calculation (§ .133). No route or page: the trial book of the page (§13) holds no securitisation.
+
+| Piece | Where |
+|---|---|
+| Parameters | `csr_ctp`, `csr_non_ctp`, `SecuritisationRules`, `LookThroughRules` of `frtb_sbm_rules.hpp` |
+| Weight of a tranche, the two default risk charges | `risk/regulatory/frtb_securitisation.hpp`, `src/risk/regulatory/frtb_securitisation.cpp` |
+| Indices and funds | `risk/regulatory/frtb_look_through.hpp`, `src/risk/regulatory/frtb_look_through.cpp` |
+| Bindings `frtb_tranche_risk_weight`, `frtb_securitisation_default_charge`, `frtb_correlation_trading_default_charge`, `frtb_nth_to_default_points`, `frtb_index_*`, `frtb_fund_*` | `bindings/python/bind_frtb.cpp` |
+| Hand cases and properties | `tests/testFrtbSecuritisation.cpp`, `tests/testFrtbLookThrough.cpp` |
+| Second writing and comparison | `api/tests/frtb_reference.py` (spreads), `api/tests/frtb_securitisation_reference.py`, `api/tests/test_frtb_securitisation_reference.py` |
+
+**Sources.** Basel framework, MAR21 and MAR22, CRE40 to CRE42 and CRE44, versions in force from 2023-01-01. CRR as consolidated on 2026-06-26, Art. 254 to 270, 325i, 325j, 325z to 325ad, 325ak to 325ao, and Delegated Regulation (EU) 2026/1221 (Art. 495o, 495t). UK: PRA2026/1, Market Risk: Advanced Standardised Approach (CRR) Part, and the [Securitisation (CRR) Part](https://www.prarulebook.co.uk/pra-rules/securitisation-crr/01-01-2027) as of 1 January 2027. US: final rule of 10 December 2026, § .205(d), (e), § .209(b)(3), (4), § .210(c), (d), § .132(k), § .133.
+
+### Credit spreads
+
+| | Inside the correlation trading portfolio | Outside |
+|---|---|---|
+| A factor is | the underlying name × 5 tenors × bond or CDS curve | the tranche × 5 tenors × bond or CDS curve |
+| Buckets | those of the non-securitisations, without the indices (MAR21.58, 21.59; Art. 325ak; § .209(b)(3)(ii)): 16, or 18 in the CRR | 25: 8 classes of assets × senior investment grade, non-senior investment grade, the rest; and the other sector (MAR21.62 to 21.67; Art. 325am; § .209(b)(4)(ii)) |
+| Inside a bucket | 35 % × 65 % × **99.00 %** (MAR21.60; Art. 325al) | 40 % × 80 % × 99.90 % (MAR21.68; Art. 325an(1)) |
+| Between buckets | as the non-securitisations (MAR21.61; Art. 325al) | 0 % (MAR21.70; Art. 325ao(1)) |
+| Other sector | absolute values, 0 % with the others (MAR21.61) | absolute values, then **added** to the charge of the others (MAR21.69, 21.71; Art. 325an(2), 325ao(2)); in the US, under the root at 0 % (§ .209(b)(4)(iv)) |
+
+The weights outside the portfolio are Table 8 times 1, 1.25 and 1.75 (MAR21.65, 21.66). The CRR and the UK print the products; the US rounds them to two decimals, so 1.125 % is 1.13 % there.
+
+### The weight of a tranche
+
+A tranche from $A$ to $D$ of a pool of capital $K_A$ weighs 1250 % under $K_A$ and, above it, 12.5 times the average over the slice of $e^{-(x-K_A)/(pK_A)}$ (CRE41.11 to 41.13, 44.23, 44.24; Art. 259(1), 261(1); § .133(a)).
+
+| | Basel | CRR | UK | US |
+|---|---|---|---|---|
+| Approaches | SEC-IRBA, SEC-ERBA, SEC-SA | the same | the same | SEC-SA only |
+| $p$, SEC-SA | 1; 0.5 if simple (CRE41.12, 41.21) | the same (Art. 261, 262) | the same, or at the bank's choice by the formula of SEC-IRBA with $K_A$, within 0.5 to 1, or 0.3 to 0.5 if simple (Art. 261(1), 262) | 0.5 |
+| $p$, re-securitisation | 1.5 (CRE41.16) | 1.5 (Art. 269(1)) | 1.5 | 1.5 |
+| Floor | 15 %; 10 % for a senior simple one; 100 % for a re-securitisation (CRE41.15, 41.18, 41.22) | the same (Art. 261 to 264, 269) | the same | 20 %; 100 % (§ .133(a)(4), (5)); no simple securitisation |
+| Delinquency unknown | up to 5 % of the pool at 100 %, more: 1250 % (CRE41.9, 41.10) | the same (Art. 261(2)) | the same | no such rule: refused |
+| Cap of a senior tranche | the average weight of the pool (CRE40.50) | the same (Art. 267) | the same | the same, at least 20 % (§ .132(k)) |
+
+A maturity of one year is used whatever the tranche's (MAR22.34; Art. 325aa(3)), so SEC-ERBA has its one-year columns only and SEC-IRBA $M_T = 1$.
+
+### Default risk
+
+**Outside the correlation trading portfolio** the jump is the market value, with no loss given default, which the weight already holds (MAR22.27). Only the same tranche of the same pool offsets, across maturities (MAR22.29, 22.30; Art. 325z(3)); replicating a tranche by others is the caller's (MAR22.30). A bucket is a class of assets and a region, corporates being one bucket (MAR22.31; Art. 325aa(4)). The weight is 8 % of the banking book's (MAR22.34), which caps a cash position at its value by itself. The buckets are floored at 0 and add up (MAR22.35).
+
+**Inside it** a bucket is an index (MAR22.40, 22.41; Art. 325ad(1)). A tranche takes 8 % of its banking book weight and any other product the weight of its credit quality (MAR22.42, 22.43). The hedge benefit ratio is that of the whole portfolio, and a bucket may be negative (MAR22.44; Art. 325ad(3)); half of what is negative counts:
+
+$$DRC = \max\Big(\sum_b \max(DRC_b, 0) + \tfrac12 \sum_b \min(DRC_b, 0),\ 0\Big)$$
+
+(MAR22.45, with its example of +100 and −100 that give 50; Art. 325ad(4)). The UK floors each bucket at 0 (Art. 325ad(3)), which leaves the second sum empty. In the US the weight of a product that is not a tranche is multiplied by its loss given default (reading 4).
+
+An $N$-th to default on $M$ names is a tranche from $(N-1)/M$ to $N/M$ (MAR22.38; Art. 325ac(3)).
+
+### Indices
+
+`frtb_index_as_one_name` says whether an index may be one sensitivity for delta and curvature, and gives its bucket, which is also that of its vega (MAR21.38; Art. 325i). The choice between one name and the constituents is the bank's, and is to be kept over time (MAR21.32).
+
+| | Basel (MAR21.31 to 21.34) | CRR (Art. 325i) | UK (Art. 325i) | US (§ .205(d)) |
+|---|---|---|---|---|
+| Listed, 20 names or more, none above 25 % | yes | yes | yes | no condition |
+| Largest tenth of the names | less than 60 % | no more than 60 % | no more than 60 % | no condition |
+| Capitalisation | USD 40 billion | EUR 40 billion | GBP 32 billion | no condition |
+| A sector's bucket | above 75 % | above 75 % | above 75 % | from 75 % |
+| Correlation trading portfolio | one factor (21.34(2)); a sector's bucket from 75 % (FAQ1) | one factor; may be looked through until the end of 2029 (Art. 495t) | one factor | one factor |
+
+For default risk an index outside the correlation trading portfolio is looked through (MAR22.5 and FAQ1; Art. 325v(3)): each constituent defaults alone, with nothing recovered; in the US it loses its own loss given default (§ .205(d)(3)(i)). `frtb_index_default_exposures` takes the revaluation as a function and returns what `frtb_default_risk_charge` reads, so a share of an index offsets the name itself.
+
+### Funds
+
+`frtb_fund_treatments` lists what is open to a position, from what is known of the fund.
+
+| | Basel (MAR21.35 to 21.37, 22.8) | CRR (Art. 104(8), 325j) | UK (Art. 325j) | US (§ .205(e)) |
+|---|---|---|---|---|
+| All constituents known | look-through | look-through | look-through | look-through |
+| Some known | none | from half of the value, 2027 to 2029 (Art. 495o(1)) | from half of the value | any part |
+| Follows an index | as the index, difference under 1 % | the same | the same | as the index, no figure |
+| Mandate known, daily quotes | worst portfolio of the mandate, or a share of the other sector | the same | the same, or the weight a third party computes | either, always open |
+| As one share: default weight | 15 %, or by the mandate (22.8) | 15 % | 15 % | 50 % |
+| As one share: offsets | not in the default risk | each fund apart, everywhere | yes | yes |
+| Otherwise | banking book | banking book | banking book | a share of the other sector |
+
+`frtb_fund_as_equity` gives the delta (bucket 11, 70 %) and the default exposure, and says whether each must go in a call of its own.
+
+### Readings
+
+1. **"Added" for vega and curvature.** MAR21.71 and Art. 325ao(2) add the other sector to the charge of the class in the words of the delta. Taken for the three measures: vega and curvature use the delta's correlations between buckets, and a sum has none. The larger figure of the two.
+2. **The largest tenth** of the constituents is rounded up, as the CRR writes it. Basel does not say.
+3. **The value of a tranche held through a derivative** is that of the tranche, not of the contract, which is about zero on its first day (MAR22.27, 22.36: the market value of the securitisation exposure). The caller gives it.
+4. **US, loss given default inside the correlation trading portfolio.** § .210(d)(3)(iv)(D)(2) gives a product that is not a tranche "the same LGD rates and risk weights" as § .210(b), while its jump is a market value. Both are put in the weight. Basel's MAR22.43 has the weight alone.
+5. **Shares of an index** are summed to within $10^{-9}$ before being compared to a threshold: 60 names at 1/80 are 75 %.
+
+### The caller's
+
+Whether a tranche is senior, simple or a re-securitisation, and which of the approaches the bank may use (CRE40.41 to 40.47; Art. 254); $K_{SA}$, $K_{IRB}$ and the delinquencies of the pool. The vega of a fund without look-through, 100 % during the relief (Art. 495o(2)), which is already the weight of bucket 11. Under Basel, a net short position in a fund that is not looked through, which MAR21.37 leaves out of the sensitivities and charges at 100 %. The part of a fund that goes to the residual risk add-on through its mandate (MAR21.36(3); § .211(a)(3)). In the US, the two other ways of § .205(d)(3)(ii) and (iii), an index as one default exposure.
+
+### Checks
+
+**No published figure exists to compare with.** The EBA's exercise of 2025 has no securitisation outside the correlation trading portfolio. Its iTraxx tranches are reported by four or five banks and need the capital of the pool, which is not published. The weights of an index's constituents are not in its instructions either.
+
+**The second writing is by the author of the C++**, unlike those of lots 1, 3 and 5: an agreement says that the code does what its author understood. It integrates the formula of the tranches numerically where the C++ has the closed form.
+
+**Planted faults.** 47 single faults in the two new files, the parameters and the aggregation, with the C++ tests alone: 45 were caught. The two others, the hedge benefit ratio of a bucket whose charge is positive and the loss given default of a defaulted name in the US, now have a hand case.
+
+### What will change
+
+- **CRR.** A compromise text that amends the securitisation weights was [published in December 2026](https://blogs.pwc.de/en/regulatory/article/258499/final-eu-securitisation-text-published/). It is not in the consolidated version used here, and it was not read. Its figures will be a change of `SecuritisationRules` and perhaps of the floor's formula.
+- **UK.** [PS21/26](https://www.bankofengland.co.uk/prudential-regulation/publication/2026/november/reforms-to-securitisation-requirements-policy-statement), in force on 25 May 2027 for the most part, lowers the floor of certain re-securitisations to 15 % (Art. 269(5)). Not implemented.
+
+### Open
+
+- An independent reading of the four texts for this lot, as lots 1, 3 and 5 had.
+- The constituents of indices and the look-through of funds in the trial portfolios of the page, which need data the database does not have.

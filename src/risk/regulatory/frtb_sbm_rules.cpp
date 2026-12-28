@@ -19,6 +19,10 @@ namespace quantModeling::frtb
                 return "COMMODITY";
             case RiskClass::Fx:
                 return "FX";
+            case RiskClass::CsrSecuritisationNonCtp:
+                return "CSR_SEC_NON_CTP";
+            case RiskClass::CsrSecuritisationCtp:
+                return "CSR_SEC_CTP";
         }
         throw InvalidInput("FRTB: unknown risk class");
     }
@@ -28,10 +32,6 @@ namespace quantModeling::frtb
         for (RiskClass c : risk_classes)
             if (wanted == name(c))
                 return c;
-        if (wanted == "CSR_SEC_NON_CTP" || wanted == "CSR_SEC_CTP")
-            throw InvalidInput("FRTB: " + wanted +
-                               ": the credit spread classes for securitisations (MAR21.10, MAR21.11) are not "
-                               "implemented; leaving them out understates the requirement");
         if (wanted == "DRC")
             throw InvalidInput("FRTB: the default risk capital requirement (MAR22) is not part of the "
                                "sensitivities-based method: see default_charge (frtb_drc.hpp)");
@@ -39,7 +39,22 @@ namespace quantModeling::frtb
             throw InvalidInput("FRTB: the residual risk add-on (MAR23) is not part of the sensitivities-based "
                                "method: see residual_risk_add_on (frtb_rrao.hpp)");
         throw InvalidInput("FRTB: unknown risk class '" + wanted +
-                           "' (GIRR, CSR_NON_SEC, EQUITY, COMMODITY or FX)");
+                           "' (GIRR, CSR_NON_SEC, EQUITY, COMMODITY, FX, CSR_SEC_NON_CTP or CSR_SEC_CTP)");
+    }
+
+    const CsrRules &credit_rules(const RuleSet &rules, RiskClass risk_class)
+    {
+        switch (risk_class)
+        {
+            case RiskClass::CsrNonSecuritisation:
+                return rules.csr;
+            case RiskClass::CsrSecuritisationNonCtp:
+                return rules.csr_non_ctp;
+            case RiskClass::CsrSecuritisationCtp:
+                return rules.csr_ctp;
+            default:
+                throw InvalidInput(std::string("FRTB: ") + name(risk_class) + " is not a credit spread class");
+        }
     }
 
     namespace
@@ -91,6 +106,78 @@ namespace quantModeling::frtb
                     {DefaultBucket::LocalGovernment, weights}};
         }
 
+        /// The correlation trading portfolio keeps the buckets, sectors and
+        /// correlations of the non-securitisations without the index buckets,
+        /// under weights of its own, in the order of the buckets, and with one
+        /// figure changed: 99.00 % between the bond and the CDS curves of a name.
+        /// No bucket has a better weight for its best covered bonds.
+        CsrRules correlation_trading(const CsrRules &non_securitisation, const std::vector<Real> &weights)
+        {
+            CsrRules r = non_securitisation;
+            r.buckets.resize(weights.size());
+            for (std::size_t i = 0; i < weights.size(); ++i)
+                r.buckets[i].risk_weight = r.buckets[i].best_quality_risk_weight = weights[i];
+            r.basis_correlation = 0.99;
+            return r;
+        }
+
+        /// Tranches outside the correlation trading portfolio: eight sectors
+        /// (RMBS prime, mid-prime, sub-prime; CMBS; asset-backed student loans,
+        /// credit cards, auto; CLO outside the correlation trading portfolio),
+        /// three qualities (senior investment grade 1 to 8, other investment
+        /// grade 9 to 16, high yield and not rated 17 to 24) and 25, other sector.
+        CsrRules tranches(const std::vector<Real> &weights)
+        {
+            CsrRules r;
+            r.tenors = {0.5, 1.0, 3.0, 5.0, 10.0};
+            for (std::size_t i = 0; i < weights.size(); ++i)
+            {
+                const bool other = i + 1 == weights.size();
+                // Two tranches: 40 %. Every bucket is a sector of its own.
+                r.buckets.push_back({std::to_string(i + 1), weights[i], weights[i], i, NoQuality, other ? 0.0 : 0.40, other});
+            }
+            r.sector_correlations.assign(weights.size(), std::vector<Real>(weights.size(), 0.0));
+            for (std::size_t i = 0; i < weights.size(); ++i)
+                r.sector_correlations[i][i] = 1.0;
+            r.tenor_correlation = 0.80;
+            r.basis_correlation = 0.999;
+            r.rating_correlation = 1.0;
+            return r;
+        }
+
+        /// The external ratings-based weights at one year, under the names each
+        /// text gives to the grades: senior, junior, simple senior, simple
+        /// junior. CRE42.4, Table 2, and CRE42.13, Table 4; Art. 263(3), Table 2,
+        /// and 264(3), Table 4, of the CRR and of the UK: the same figures.
+        std::map<std::string, std::array<Real, 4>> tranche_ratings(const std::vector<std::string> &names)
+        {
+            constexpr std::array<std::array<Real, 4>, 18> percent{{
+                {15, 15, 10, 15},
+                {15, 15, 10, 15},
+                {25, 30, 15, 15},
+                {30, 40, 15, 25},
+                {40, 60, 20, 35},
+                {50, 80, 30, 60},
+                {60, 120, 35, 95},
+                {75, 170, 45, 150},
+                {90, 220, 55, 180},
+                {120, 330, 70, 270},
+                {140, 470, 120, 405},
+                {160, 620, 135, 535},
+                {200, 750, 170, 645},
+                {250, 900, 225, 810},
+                {310, 1050, 280, 945},
+                {380, 1130, 340, 1015},
+                {460, 1250, 415, 1250},
+                {1250, 1250, 1250, 1250},
+            }};
+            std::map<std::string, std::array<Real, 4>> out;
+            for (std::size_t i = 0; i < percent.size(); ++i)
+                for (std::size_t j = 0; j < 4; ++j)
+                    out[names.at(i)][j] = percent[i][j] / 100.0;
+            return out;
+        }
+
         RuleSet make_basel()
         {
             RuleSet r;
@@ -140,6 +227,23 @@ namespace quantModeling::frtb
             r.csr.tenor_correlation = 0.65;                        // MAR21.54(2), 21.55(2)
             r.csr.basis_correlation = 0.999;                       // MAR21.54(3), 21.55(3)
             r.csr.rating_correlation = 0.50;                       // MAR21.57(1)
+
+            // Securitisations, correlation trading portfolio. Buckets: MAR21.58.
+            // Weights: MAR21.59, Table 6. MAR21.60: the correlations of MAR21.54
+            // and 21.55 but 99.00 % for the basis; MAR21.61: those of MAR21.57.
+            r.csr_ctp = correlation_trading(r.csr, {0.04, 0.04, 0.08, 0.05, 0.04, 0.03, 0.02, 0.06, 0.13, 0.13, 0.16, 0.10, 0.12, 0.12, 0.12, 0.13});
+            // The others. Buckets: MAR21.62, Table 7. Weights: MAR21.64, Table 8,
+            // for 1 to 8; MAR21.65, times 1.25 for 9 to 16; MAR21.66, times 1.75
+            // for 17 to 24; MAR21.67, 3.5 % for 25. MAR21.68: tranche 40 %, tenor
+            // 80 %, basis 99.90 %; MAR21.69, the sum of the absolute values in 25;
+            // MAR21.70: 0 % between buckets; MAR21.71: 25 is added to the others.
+            r.csr_non_ctp = tranches({0.009, 0.015, 0.020, 0.020, 0.008, 0.012, 0.012, 0.014,
+                                      0.009 * 1.25, 0.015 * 1.25, 0.020 * 1.25, 0.020 * 1.25,
+                                      0.008 * 1.25, 0.012 * 1.25, 0.012 * 1.25, 0.014 * 1.25,
+                                      0.009 * 1.75, 0.015 * 1.75, 0.020 * 1.75, 0.020 * 1.75,
+                                      0.008 * 1.75, 0.012 * 1.75, 0.012 * 1.75, 0.014 * 1.75,
+                                      0.035});
+            r.csr_non_ctp.other_sector_added = true;
 
             // Weights: MAR21.77, Table 10. Vega: MAR21.92, Table 13 and FAQ1.
             // Names: MAR21.78(2). Bucket 11: MAR21.79.
@@ -205,6 +309,53 @@ namespace quantModeling::frtb
             r.residual_risk.exotic_weight = 0.01;
             r.residual_risk.other_weight = 0.001;
             r.residual_risk.listing_exempts_exotic = false;
+
+            // Tranches in the banking book, at one year (MAR22.34(1)).
+            SecuritisationRules &s = r.securitisation;
+            s.sa_p = 1.0;                       // CRE41.12
+            s.sa_simple_p = 0.5;                // CRE41.21
+            s.sa_resecuritisation_p = 1.5;      // CRE41.16(3)
+            s.unknown_delinquency_limit = 0.05; // CRE41.9, 41.10
+            s.floor = 0.15;                     // CRE41.15, 42.7, 44.26
+            s.simple_senior_floor = 0.10;       // CRE41.22, 42.14, 44.29
+            s.resecuritisation_floor = 1.00;    // CRE41.18
+            // CRE44.17, Table 1 and the floor of p; CRE44.28 for the simple ones.
+            s.p_coefficients = {
+                {0.0, 3.56, -1.85, 0.55, 0.07},
+                {0.11, 2.61, -2.91, 0.68, 0.07},
+                {0.16, 2.87, -1.03, 0.21, 0.07},
+                {0.22, 2.35, -2.46, 0.48, 0.07},
+                {0.0, 0.0, -7.48, 0.71, 0.24},
+                {0.0, 0.0, -5.78, 0.55, 0.27},
+            };
+            s.irba_p_floor = 0.3;
+            s.granular_from = 25.0;
+            s.ratings = tranche_ratings({"AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-", "BB+", "BB", "BB-", "B+", "B", "B-", "CCC", "BELOW_CCC"});
+            // CRE42.2, Table 1; CRE42.12, Table 3.
+            s.short_ratings = {{"A-1", {0.15, 0.10}}, {"A-2", {0.50, 0.30}}, {"A-3", {1.00, 0.60}}, {"OTHER", {12.50, 12.50}}};
+            s.senior_cap_floor = 0.0; // CRE40.50, 40.51
+
+            // Indices. MAR21.31(2) to (5); MAR21.33(1) and (2). MAR21.34, FAQ1
+            // for the correlation trading portfolio: "at least, 75 %".
+            LookThroughRules &l = r.look_through;
+            l.minimum_constituents = 20;
+            l.largest_constituent = 0.25;
+            l.largest_tenth = 0.60; // "less than"
+            l.minimum_capitalisation = 40e9;
+            l.capitalisation_currency = "USD";
+            l.ctp_sector_share_inclusive = true;
+            l.equity_index_buckets[0] = "12";
+            l.equity_index_buckets[1] = "13";
+            l.credit_index_buckets[0] = "17";
+            l.credit_index_buckets[1] = "18";
+            // Funds. MAR21.35, 21.36: the fund as a whole; (2)(a), 1 %.
+            // MAR21.36(3) and 22.8: an unrated share, neither offset nor
+            // diversified, at the weight its mandate allows.
+            l.fund_visible_share = 1.0;
+            l.tracking_difference = 0.01;
+            l.fund_quality = "UNRATED";
+            l.fund_default_apart = true;
+            l.fund_weight_from_mandate = true;
             return r;
         }
 
@@ -254,6 +405,11 @@ namespace quantModeling::frtb
                 {"19", 0.015, 0.015, 9, IG, 0.80},
                 {"20", 0.050, 0.050, 10, HY, 0.80},
             };
+            // Correlation trading portfolio: Art. 325ak, Table 6; Art. 325al, the
+            // correlations of 325ai and 325aj but 99.00 % for the basis.
+            r.csr_ctp = correlation_trading(r.csr, {0.04, 0.04, 0.04, 0.08, 0.05, 0.04, 0.03, 0.02, 0.03, 0.06, 0.13, 0.13, 0.16, 0.10, 0.12, 0.12, 0.12, 0.13});
+            // Other tranches: Art. 325am(1), Table 7; 325an(1) to (4); 325ao:
+            // the figures of MAR21.64 to 21.71.
 
             // Equity: Art. 325ap(1), Table 8; 325aq(1), (2), (4); 325ar;
             // 325ax(2), Table 1: the figures of MAR21.77 to 21.80 and 21.92.
@@ -293,6 +449,33 @@ namespace quantModeling::frtb
 
             // Residual risks. Art. 325u(3): the figures of MAR23.8; (4)(a), (b).
             r.residual_risk.listing_exempts_exotic = true;
+
+            // Tranches: Art. 325aa(1), (2). Art. 261(1), p = 1 and 15 %; (2),
+            // 5 %; 262, 0.5 and 10 %; 269(1), 1.5 and 100 %; 259(1), 260; 263,
+            // 264; 267(1), (4): the figures of CRE40 to CRE44.
+            const std::vector<std::string> steps = []
+            {
+                std::vector<std::string> names;
+                for (int k = 1; k <= 17; ++k)
+                    names.push_back("CQS" + std::to_string(k));
+                names.push_back("OTHER");
+                return names;
+            }();
+            r.securitisation.ratings = tranche_ratings(steps);
+            // Art. 263(2), Table 1; 264(2), Table 3.
+            r.securitisation.short_ratings = {{"CQS1", {0.15, 0.10}}, {"CQS2", {0.50, 0.30}}, {"CQS3", {1.00, 0.60}}, {"OTHER", {12.50, 12.50}}};
+
+            // Indices. Art. 325i(3)(b) to (e); (1)(c), (2): more than 75 %, for
+            // an index of the correlation trading portfolio too.
+            r.look_through.largest_tenth_inclusive = true; // (d): "no more than 60 %"
+            r.look_through.capitalisation_currency = "EUR";
+            r.look_through.ctp_sector_share_inclusive = false;
+            r.look_through.credit_index_buckets[0] = "19";
+            r.look_through.credit_index_buckets[1] = "20";
+            // Funds. Art. 325j(1)(a) with 104(8)(a); (2), 1 %; (1a)(a), unrated;
+            // (1a)(b), each fund a portfolio of its own.
+            r.look_through.fund_sensitivities_apart = true;
+            r.look_through.fund_weight_from_mandate = false;
             return r;
         }
 
@@ -304,6 +487,8 @@ namespace quantModeling::frtb
             r.default_risk.shares_may_follow_hedged = true;           // Art. 495q(a)
             r.default_risk.equity_derivatives_may_be_at_floor = true; // Art. 495q(b)
             r.residual_risk.temporary_relief = true;                  // Art. 495p
+            r.look_through.fund_visible_share = 0.5;                  // Art. 495o(1)(a)
+            r.look_through.ctp_may_look_through = true;               // Art. 495t
             r.applies_from = "2027-01-01";
             r.applies_to = "2029-12-31";
             // Art. 495r: the tenor correlation divided by 99.1 % for EU ETS
@@ -346,6 +531,8 @@ namespace quantModeling::frtb
                     b.quality = IG;
                 else if (b.id == "18")
                     b.quality = HY;
+            // Securitisations: Art. 325ak, Table 6, and 325al; 325am, Table 7,
+            // 325an and 325ao: the figures of MAR21.58 to 21.71.
 
             // Equity: Art. 325ap(1), Table 8; 325aq(1) to (5); 325ar; 325ax(2),
             // Table 11: the figures of MAR21.77 to 21.80 and 21.92.
@@ -376,6 +563,29 @@ namespace quantModeling::frtb
             // Residual risks. Art. 325u(3): the figures of MAR23.8; (4): listing
             // and clearing exempt the other residual risks only; (4a): both legs
             // of an exact match; (5)(d): a future realised volatility is exotic.
+
+            // Tranches: Art. 325aa(1), (2). Securitisation (CRR) Part, Art. 259
+            // to 264, 267 and 269, as of 1 January 2027: the figures of CRE40 to
+            // CRE44 and a choice, p by the formula of the internal
+            // ratings-based approach, Art. 261(1) and 262.
+            r.securitisation.sa_formula_bounds = {0.5, 1.0};
+            r.securitisation.sa_simple_formula_bounds = {0.3, 0.5};
+            r.securitisation.ratings = eu_crr().securitisation.ratings;
+            r.securitisation.short_ratings = eu_crr().securitisation.short_ratings;
+            // Art. 325ad(3) prints a floor of 0 on each bucket.
+            r.securitisation.ctp_bucket_floored = true;
+
+            // Indices. Art. 325i(3)(b) to (e): GBP 32 billion; (1)(c), (2).
+            r.look_through.largest_tenth_inclusive = true;
+            r.look_through.minimum_capitalisation = 32e9;
+            r.look_through.capitalisation_currency = "GBP";
+            r.look_through.ctp_sector_share_inclusive = false;
+            // Funds. Art. 325j(1)(a), half of the value; (1)(b)(iii), the weight
+            // of a third party; (1A), unrated; (2), 1 %.
+            r.look_through.fund_visible_share = 0.5;
+            r.look_through.fund_third_party_weight = true;
+            r.look_through.fund_default_apart = false;
+            r.look_through.fund_weight_from_mandate = false;
             return r;
         }
 
@@ -429,6 +639,39 @@ namespace quantModeling::frtb
                 {"20", 0.050, 0.050, 10, NoQuality, 0.80},
             };
 
+            // Correlation trading portfolio. § .209(b)(3)(ii), Table 5: 1 to 7
+            // investment grade, 8 to 14 speculative grade, 15 sub-speculative
+            // sovereigns, 16 other; no covered bonds. (iii), 99.0 % for the
+            // basis; (iv), Table 6: the figures of MAR21.57, the two lower grades
+            // being one category.
+            r.csr_ctp = r.csr;
+            r.csr_ctp.basis_correlation = 0.99;
+            r.csr_ctp.buckets = {
+                {"1", 0.04, 0.04, 0, IG, 0.35},
+                {"2", 0.04, 0.04, 1, IG, 0.35},
+                {"3", 0.08, 0.08, 2, IG, 0.35},
+                {"4", 0.05, 0.05, 3, IG, 0.35},
+                {"5", 0.04, 0.04, 4, IG, 0.35},
+                {"6", 0.03, 0.03, 5, IG, 0.35},
+                {"7", 0.02, 0.02, 6, IG, 0.35},
+                {"8", 0.13, 0.13, 0, HY, 0.35},
+                {"9", 0.13, 0.13, 1, HY, 0.35},
+                {"10", 0.16, 0.16, 2, HY, 0.35},
+                {"11", 0.10, 0.10, 3, HY, 0.35},
+                {"12", 0.12, 0.12, 4, HY, 0.35},
+                {"13", 0.12, 0.12, 5, HY, 0.35},
+                {"14", 0.12, 0.12, 6, HY, 0.35},
+                {"15", 0.16, 0.16, 0, HY, 0.35},
+                {"16", 0.13, 0.13, 8, NoQuality, 0.0, true},
+            };
+            // Other tranches. § .209(b)(4)(ii), Table 7, whose weights are
+            // printed to two decimals; (iii): the figures of MAR21.68 and 21.69;
+            // (iv): 0 % between any two buckets, 25 included, which is not added.
+            r.csr_non_ctp = tranches({0.0090, 0.0150, 0.0200, 0.0200, 0.0080, 0.0120, 0.0120, 0.0140,
+                                      0.0113, 0.0188, 0.0250, 0.0250, 0.0100, 0.0150, 0.0150, 0.0175,
+                                      0.0158, 0.0263, 0.0350, 0.0350, 0.0140, 0.0210, 0.0210, 0.0245,
+                                      0.0350});
+
             // Equity: § .209(b)(5)(ii), Table 8; (iii); (iv); (c)(2), Table 11:
             // the figures of MAR21.77 to 21.80 and 21.92.
 
@@ -471,6 +714,36 @@ namespace quantModeling::frtb
             // Residual risks. § .211(c)(1): 1.0 % and 0.1 %; (b)(1)(i) and (ii):
             // listing and clearing exempt the other residual risks only; (iii).
             r.residual_risk.simple_options_exempt = true;
+
+            // Tranches, expanded risk-weighted assets: § .210(c)(3)(iii)(C)(1)
+            // with § .133 only, the one approach there is, 1250 % without it
+            // (§ .132(a)(3)). § .133(a)(4), 20 % and 100 %; (a)(5), p of 0.5 and
+            // 1.5; (b), no rule for an unknown delinquency status. § .132(k): the
+            // cap, not under 20 %.
+            SecuritisationRules &s = r.securitisation;
+            s = {};
+            s.sa_p = 0.5;
+            s.sa_resecuritisation_p = 1.5;
+            s.floor = 0.20;
+            s.resecuritisation_floor = 1.00;
+            s.senior_cap_floor = 0.20;
+            s.ctp_loss_given_default = true; // § .210(d)(3)(iv)(D)(2)
+
+            // Indices. § .205(d)(1)(i): a choice, "at least 75 percent". (d)(3)(i).
+            LookThroughRules &l = r.look_through;
+            l = {};
+            l.index_conditions = false;
+            l.sector_share_inclusive = l.ctp_sector_share_inclusive = true;
+            l.equity_index_buckets[0] = "12";
+            l.equity_index_buckets[1] = "13";
+            l.credit_index_buckets[0] = "19";
+            l.credit_index_buckets[1] = "20";
+            l.default_at_loss_given_default = true;
+            // Funds. § .205(e)(1): any portion; (e)(3)(i): "closely tracks";
+            // (e)(3)(iii)(B)(2): a sub-speculative share.
+            l.fund_visible_share = 0.0;
+            l.fund_needs_daily_quotes = false;
+            l.fund_quality = "SUB_SPECULATIVE";
             return r;
         }
     } // namespace
