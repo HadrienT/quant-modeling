@@ -92,6 +92,8 @@ namespace quantModeling::scripting::ir
         int th_chol = -1;   ///< n_assets^2, row-major (several assets, Black-Scholes)
         int th_heston = -1; ///< v0, kappa, theta, xi, rho
         int th_grid = -1;   ///< the local-vol grid, K-major
+        int th_rates = -1;  ///< Heston-Hull-White: rho_{v,r}, then the spot's loading on the rate's noise
+        int th_table = -1;  ///< Heston-Hull-White: its coupling tables (DeviceModel::hhw), after the scalars
         int n_theta = 0;    ///< without the grid
         int n_risks = 0;    ///< leading thetas that are risks (then the grid's points)
 
@@ -158,7 +160,10 @@ namespace quantModeling::scripting::ir
         int pil_step_col0 = -1;
         int pil_event_col0 = -1;
         int n_factor_cols = 0; ///< the date factors' columns (factor_col0 of them)
-        int event_cols = 1;    ///< per date: 1 + the most df() slots a date reads, + the most fwd() slots
+        /// per date: 1 + the most df() slots a date reads, + the most fwd()
+        /// slots; under Heston-Hull-White a slot is a pair (a, G), the bond's
+        /// exponent a -/+ G x in the path's short rate
+        int event_cols = 1;
         /// The date row's first fwd() column: tau = T - t (risk), or
         /// e^((r - q) tau) (price), q spot(0)'s dividend yield.
         int fwd_col0 = 1;

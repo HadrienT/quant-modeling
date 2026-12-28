@@ -106,6 +106,9 @@ namespace quantModeling::scripting::ir
         Draw,  ///< gaussian a of the step
         Data,  ///< number a of the step's (or the date's) data row: not differentiated
         Theta, ///< model parameter a: what the derivatives are taken against
+        /// the parameters' entry x + (long)a, a computed index: a table that
+        /// follows the parameters (#751). Not differentiated.
+        ThetaAt,
         // ── arithmetic and functions ────────────────────────────────────────
         Add,
         Sub,
@@ -120,6 +123,7 @@ namespace quantModeling::scripting::ir
         Sqrt,
         Abs,
         Ncdf,    ///< the standard normal CDF, 0.5 erfc(-a / sqrt 2) (the last-step expectations, WP 27 §8 rung 1)
+        Floor,   ///< floor(a) (a table's cell, #751)
         InvNcdf, ///< its inverse, inverse_normal_cdf(a) (a knock-out's conditioned draw, #369); the device's normcdfinv
         Smooth,  ///< smooth(a, b): b <= 0 ? [a > 0] : clamp01((a + b) / (b + b))
         // ── crisp logic: 1.0 or 0.0 ─────────────────────────────────────────
@@ -269,7 +273,9 @@ namespace quantModeling::scripting::ir
             case Op::Sqrt:
             case Op::Abs:
             case Op::Ncdf:
+            case Op::Floor:
             case Op::InvNcdf:
+            case Op::ThetaAt:
             case Op::Not:
             case Op::If:
                 return 1u;
@@ -737,8 +743,14 @@ namespace quantModeling::scripting::ir
                 case Op::Ncdf:
                     r = 0.5 * std::erfc(-a * 0.70710678118654752440);
                     break;
+                case Op::Floor:
+                    r = std::floor(a);
+                    break;
                 case Op::InvNcdf:
                     r = inverse_normal_cdf(a);
+                    break;
+                case Op::ThetaAt:
+                    r = f.theta[static_cast<long>(in.x) + static_cast<long>(a)];
                     break;
                 case Op::Smooth:
                     if (c <= 0.0)

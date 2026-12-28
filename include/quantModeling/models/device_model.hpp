@@ -34,7 +34,8 @@ namespace quantModeling
             BlackScholes, ///< flat rate; one or several correlated assets
             LocalVol,
             Heston, ///< Bates without jumps: the scripts' Heston
-            SLV
+            SLV,
+            HestonHullWhite ///< Heston by QE under Hull-White rates (prices only, #751)
         };
 
         Kind kind = Kind::BlackScholes;
@@ -97,6 +98,54 @@ namespace quantModeling
         /// risks per pillar as the CPU's tape does; 0, the rate and the
         /// dividend as parallel shifts only (the tangent, Vibrato).
         int curve_pillars = 0;
+
+        /// Heston-Hull-White (HestonHullWhiteSimModel, #751): everything the
+        /// step and the dates read besides `heston` and q, as the CPU model
+        /// computed it. The columns are HhwStep's and HhwEvent's.
+        struct HestonHullWhiteTables
+        {
+            Real rho_vr = 0.0;       ///< rho_{v,r}
+            Real beta_svr = 0.0;     ///< beta sqrt(1 - rho_{v,r}^2), the spot's loading on the rate's own noise
+            std::vector<Real> steps; ///< per step, HhwStep::kCols numbers
+            /// The coupling tables (detail::HhwCouplingTable), one after the
+            /// other: kPoints + 1 copula factors, then as many trapezoid ones.
+            std::vector<Real> tables;
+            /// Per date: 1 / P(0, t); per df() slot the pair (a, G) of
+            /// P(t, m | x) = exp(a - G x); per fwd() slot the pair (a, G) of
+            /// the forward S exp(a + G x).
+            std::vector<Real> inv_discount;
+            std::vector<std::vector<Real>> discounts, forwards;
+        };
+        /// The columns of a Heston-Hull-White step.
+        struct HhwStep
+        {
+            enum : int
+            {
+                Dt,
+                SqrtDt,
+                Ekt,   ///< e^{-kappa dt}
+                Drift, ///< the spot's deterministic log drift: ln P(0, s) / P(0, t), and the carry curve's
+                Decay, ///< x's, and the terms of its exact Gaussian step
+                G,
+                MeanX,
+                MeanI,
+                Xw,
+                Xx,
+                Iw,
+                Ix,
+                Ii,
+                InvScale, ///< the coupling table's 1 / (xi sqrt(dt)); 0 without a cross term
+                Table,    ///< its first copula factor in `tables`
+                JumpCell, ///< the cell of QE's switch of branch, -1 for none
+                JumpPos,  ///< the switch's position
+                BelowC,   ///< the copula's limits below and above it
+                AboveC,   //
+                BelowT,   ///< the trapezoid's
+                AboveT,   //
+                kCols
+            };
+        };
+        HestonHullWhiteTables hhw;
 
         int factors = 1; ///< Brownian draws per drawing step
         int stride = 1;  ///< draws per drawing step (>= factors)

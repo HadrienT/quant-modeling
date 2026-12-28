@@ -83,6 +83,10 @@ namespace quantModeling::gpu
         if (m.kind == DeviceModel::Kind::LocalVol && m.n_assets > 1 && !script_jit_enabled())
             return "local vol on several underlyings runs in the GPU kernels compiled from the IR, and compilation "
                    "is off (QM_SCRIPT_JIT=0)";
+        // Heston-Hull-White is stepped by the IR alone (#751)
+        if (m.kind == DeviceModel::Kind::HestonHullWhite && !script_jit_enabled())
+            return "Heston-Hull-White runs in the GPU kernels compiled from the IR, and compilation is off "
+                   "(QM_SCRIPT_JIT=0)";
         if (p.has_bridge && m.n_assets != 1)
             return "survivalAbove() / survivalBelow() cover one underlying";
         if (p.has_bridge && m.kind != DeviceModel::Kind::BlackScholes && m.kind != DeviceModel::Kind::LocalVol)

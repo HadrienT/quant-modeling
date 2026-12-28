@@ -285,7 +285,7 @@ class ScriptPricingInputs(BaseModel):
             "'heston_hull_white': Heston under those Hull-White rates, its five "
             "parameters fitted to the ticker's surface given the rates and the "
             "correlations hull_white.rho and hull_white.rho_variance (the "
-            "model's own characteristic function); CPU only, "
+            "model's own characteristic function); on the CPU or the GPU (device), "
             "prices with "
             "greeks_method='none' (no adjoint of its QE variance step)."
         ),
