@@ -18,6 +18,8 @@
 // Black-Scholes both stay conditioned. `written`, the script as it is. `pre`,
 // the preintegration.
 
+#include "smoothed_last_step.hpp"
+
 #include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
@@ -43,6 +45,7 @@
 namespace qm = quantModeling;
 using qm::Real;
 using qm::aad::Number;
+using qm::bench::smoothed_last_step;
 
 namespace
 {
@@ -73,46 +76,6 @@ namespace
             return std::make_unique<qm::BlackScholesSimModel<T>>(T(spot), T(0.05), T(0.02), T(0.2));
         return std::make_unique<qm::BatesSimModel<T>>(T(spot), T(0.05), T(0.02), T(l.v0), T(l.kappa), T(l.theta),
                                                       T(l.xi), T(l.rho), T(0.0), T(0.0), T(0.0), l.max_dt);
-    }
-
-    std::string number(double x)
-    {
-        char b[32];
-        std::snprintf(b, sizeof b, "%.12g", x);
-        return b;
-    }
-    /// product_templates.smoothed_last_step, on one underlying: every
-    /// lastStepDigital(K) and lastStepPut(K), whatever K; comments left.
-    std::string smoothed_last_step(const std::string &script, double eps)
-    {
-        std::stringstream lines(script);
-        std::string out, line;
-        while (std::getline(lines, line))
-        {
-            const std::size_t hash = line.find('#');
-            std::string code = line.substr(0, hash);
-            for (const std::string name : {"lastStepDigital(", "lastStepPut("})
-                for (std::size_t at = 0; (at = code.find(name, at)) != std::string::npos;)
-                {
-                    std::size_t end = at + name.size();
-                    for (int depth = 1; depth > 0; ++end)
-                    {
-                        if (end >= code.size())
-                            throw std::runtime_error("unbalanced parentheses");
-                        depth += (code[end] == '(') - (code[end] == ')');
-                    }
-                    const std::string k = "(" + code.substr(at + name.size(), end - 1 - at - name.size()) + ")";
-                    const std::string text = name == "lastStepPut("
-                                                 ? "(" + k + " - spot()) * smooth(" + k + " - spot(), " + number(eps) + ")"
-                                                 : "smooth(spot() - " + k + ", " + number(eps) + ")";
-                    code.replace(at, end - at, text);
-                    at += text.size();
-                }
-            if (code.find("lastStep") != std::string::npos)
-                throw std::runtime_error("a last-step quantity is left: " + code);
-            out += code + (hash == std::string::npos ? "" : line.substr(hash)) + "\n";
-        }
-        return out;
     }
 
     enum Route

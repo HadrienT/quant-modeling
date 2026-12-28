@@ -115,6 +115,12 @@ namespace quantModeling
                  "2027-07-06\n    knockOutAbove(110, 40)\n    pays spot() * spot() / 1000\n"
                  "2029-01-04\n    if spot() > 95 then pays spot() * spot() / 200 endIf\n",
                  ""},
+                // Affine payments on two dates beside one that is not.
+                {"mixed",
+                 "2027-07-06\n    knockOutAbove(110, 40)\n    pays spot() / 20\n"
+                 "2028-07-06\n    pays spot() * spot() / 1000\n"
+                 "2029-01-04\n    if spot() > 95 then pays spot() / 2 endIf\n",
+                 ""},
             };
             return all;
         }
@@ -296,7 +302,7 @@ namespace quantModeling
                 Scenario<Real> path;
                 allocate_scenario(path, h.defline(), 1);
                 std::vector<Real> out;
-                const bool sampled = std::string(c.name) == "power";
+                const bool sampled = std::string(c.name) == "power" || std::string(c.name) == "mixed";
                 double worst = 0.0, scale = 0.0;
                 for (std::uint64_t k = 0; k < 40; ++k)
                 {
@@ -449,6 +455,34 @@ namespace quantModeling
             const double dv = (price(100.0, 0.2 + 1e-6) - price(100.0, 0.2 - 1e-6)) / 2e-6;
             EXPECT_NEAR(r.risks[0], ds, 1e-6 * std::max(1.0, std::fabs(ds))) << c.name;
             EXPECT_NEAR(r.risks[3], dv, 1e-6 * std::max(1.0, std::fabs(dv))) << c.name;
+        }
+    }
+
+    // A payment worth 0 at today's parameters may still have a risk: at a zero
+    // rate 1 - df(...) is 0 and its derivative is not.
+    TEST(PreintegrationAutocalls, APaymentWorthZeroTodayKeepsItsRisks)
+    {
+        const std::string pay = "    pays spot() * (1 - df(2030-01-04))\n", rebate = "2027-07-06\n    knockOutAbove(110, 5)\n";
+        for (const std::string &script :
+             std::vector<std::string>{rebate + "2028-01-04\n" + pay + "2029-01-04\n" + pay, rebate + "2029-01-04\n" + pay,
+                                      "2029-01-04\n    if spot() > 100 then pays spot() * (1 - df(2030-01-04)) endIf\n",
+                                      "2029-01-04\n    if spot() > 100 then pays 100 * (1 - df(2030-01-04)) endIf\n"})
+        {
+            const ScriptedProduct<Real> p = product(script);
+            ASSERT_NE(p.preintegration_plan(), nullptr) << p.preintegration_refusal();
+            const auto at_rate = [](auto rate)
+            {
+                using T = decltype(rate);
+                return BlackScholesSimModel<T>(T(100.0), rate, T(0.02), T(0.2));
+            };
+            BlackScholesSimModel<Number> m = at_rate(Number(0.0));
+            const AADSimulResults r = simulate_aad(product<Number>(script), m, 256, 747, first_aad_payoff, RngKind::Philox);
+            ASSERT_NE(r.diagnostics.find("analytic preintegration"), std::string::npos) << r.diagnostics;
+            const double h = 1e-5;
+            BlackScholesSimModel<Real> up = at_rate(h), down = at_rate(-h);
+            const double bump = (simulate(p, up, cpu(256)).npv() - simulate(p, down, cpu(256)).npv()) / (2.0 * h);
+            EXPECT_GT(bump, 10.0) << script;
+            EXPECT_NEAR(r.risks[1], bump, 1e-6 * bump) << script;
         }
     }
 

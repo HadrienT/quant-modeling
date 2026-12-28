@@ -25,6 +25,8 @@
 // smoothed over a width of 3 (what the website's greeks run uses for a digital
 // under Heston); `pre`, the preintegration.
 
+#include "smoothed_last_step.hpp"
+
 #include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
@@ -53,6 +55,7 @@
 namespace qm = quantModeling;
 using qm::Real;
 using qm::aad::Number;
+using qm::bench::smoothed_last_step;
 
 namespace
 {
@@ -356,26 +359,6 @@ namespace
         std::string name, script;
         double eps = 0.0; ///< its `# eps:`, a fraction of the initial level
     };
-    /// product_templates.smoothed_last_step on one underlying: every
-    /// lastStepDigital(K) and lastStepPut(K), whatever K (the phoenix, taken
-    /// since its rebates are, reads both at two levels).
-    std::string smoothed_last_step(std::string text, double eps)
-    {
-        for (const std::string name : {"lastStepDigital(", "lastStepPut("})
-            for (std::size_t at = 0; (at = text.find(name, at)) != std::string::npos;)
-            {
-                std::size_t end = at + name.size();
-                for (int depth = 1; depth > 0 && end < text.size(); ++end)
-                    depth += (text[end] == '(') - (text[end] == ')');
-                const std::string k = "(" + text.substr(at + name.size(), end - 1 - at - name.size()) + ")",
-                                  e = ", " + std::to_string(eps) + ")";
-                const std::string smoothed = name == "lastStepPut(" ? "(" + k + " - spot()) * smooth(" + k + " - spot()" + e
-                                                                    : "smooth(spot() - " + k + e;
-                text.replace(at, end - at, smoothed);
-                at += smoothed.size();
-            }
-        return text;
-    }
     /// The products on one underlying with a measured width, the signed
     /// knock-out part of those the page prices as parts under Heston.
     std::vector<SiteScript> site_scripts(const std::string &dir)

@@ -236,6 +236,16 @@ namespace quantModeling
         }
 
         static double value(const T &x) { return static_cast<double>(x); }
+        /// x is 0 and so are its derivatives: under AAD, 0 as no statement
+        /// paid. A payment that is worth 0 today, 1 - df(...) at a zero
+        /// rate, still has risks.
+        static bool nothing(const Real &x) { return x == 0.0; }
+        static bool nothing(const aad::Number &x) { return x.value() == 0.0 && x.is_leaf(); }
+        template <class S>
+        static bool nothing(const aad::Tangent<S> &x)
+        {
+            return nothing(x.v) && nothing(x.d);
+        }
         static T cdf(const T &x) { return mc::last_step_detail::normal_cdf_of(x); }
         static std::vector<LogLevel> logs(const std::vector<SpotThreshold> &side)
         {
@@ -382,7 +392,7 @@ namespace quantModeling
                 put_spot(e, y2); // and it stays: the payoff is a sum
                 const T s2 = path_[e].spots[0], next = run(events), rise = next - p;
                 p = next;
-                if (value(rise) == 0.0 || !(value(s2) > value(s1)))
+                if (nothing(rise) || !(value(s2) > value(s1)))
                     continue;
                 using std::exp;
                 const T &A = log_spot_[e], &c = slope_[e];
@@ -401,18 +411,18 @@ namespace quantModeling
             if (plan_.constant_between_roots || ended)
             {
                 const T p = price(0.5 * (from + to), events);
-                if (value(p) != 0.0)
+                if (!nothing(p))
                     sum = sum + p * mass(a, b, T(0.0));
                 return;
             }
             const std::size_t e = plan_.linear_event;
             const double y1 = from + 0.25 * (to - from), y2 = from + 0.75 * (to - from);
             const T p1 = price(y1, events), p2 = price(y2, events);
-            if (value(p1) == 0.0 && value(p2) == 0.0)
+            if (nothing(p1) && nothing(p2))
                 return; // nothing is paid
             const T m = mass(a, b, T(0.0));
             sum = sum + p1 * m;
-            if (value(p1) == value(p2))
+            if (std::is_same_v<T, Real> && value(p1) == value(p2))
                 return; // the piece does not read S(e)
             using std::exp;
             const T &A = log_spot_[e], &c = slope_[e];
