@@ -302,6 +302,45 @@ namespace quantModeling
                                    "2025-06-03\n    knockOutAbove(b)\n    pays 1\n"));
     }
 
+    // Issue #980: a node the level's folding did not know left the number read
+    // just before, so `100 * yf(...) * 1.2` was a barrier at 12,000. Every
+    // function an expression can hold gives the level it is worth, or the
+    // threshold, never another number.
+    TEST(KnockOut, ALevelIsWorthItsExpression)
+    {
+        const std::string y = "yf(2024-06-03, 2025-06-03)"; // 1 in ACT/365F
+        const std::vector<std::pair<std::string, double>> known = {
+            {"100 * " + y + " * 1.2", 120.0},
+            {y + " * 120", 120.0},
+            {"100 + 40 * yf(2024-06-03, 2024-12-03)", 100.0 + 40.0 * 183.0 / 365.0},
+            {"b * " + y, 130.0},
+            {"min(120, 200)", 120.0},
+            {"max(120, 80)", 120.0},
+            {"abs(-120)", 120.0},
+            {"-(-120)", 120.0},
+            {"+120", 120.0},
+            {"exp(log(120))", 120.0},
+            {"sqrt(14400)", 120.0},
+            {"11 ^ 2 - 1", 120.0},
+            {"240 / 2", 120.0},
+        };
+        for (const auto &[level, expected] : known)
+        {
+            const ScriptedProduct<Real> p("2025-06-03\n    b = 130\n    knockOutAbove(" + level + ")\n    pays 1\n",
+                                          ctx());
+            EXPECT_FALSE(p.analysis().knock_outs_on_thresholds) << level;
+            ASSERT_EQ(p.defline().size(), 1u);
+            ASSERT_EQ(p.defline()[0].monitors.size(), 1u) << level;
+            EXPECT_NEAR(p.defline()[0].monitors[0].level, expected, 1e-10) << level;
+        }
+        for (const std::string level : {"120 * smooth(1, 2)", "120 * df(2026-06-03)", "fwd(2026-06-03)", "120 * vol()",
+                                        "1.2 * spot()", "120 * lastStepDigital(100)"})
+            EXPECT_TRUE(ScriptedProduct<Real>("2025-06-03\n    knockOutAbove(" + level + ")\n    pays 1\n", ctx())
+                            .analysis()
+                            .knock_outs_on_thresholds)
+                << level;
+    }
+
     // One date: E[(S - K)+ 1{S < H}] = C(K) - C(H) - (H - K) D(H).
     TEST(KnockOut, OneDateRepricesTheClosedForm)
     {
