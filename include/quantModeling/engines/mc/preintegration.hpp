@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 /**
@@ -53,6 +54,14 @@
  * 1 / (S0 c(t)), c the volatility since today, where a one-step conditioning
  * has 1 / sqrt(v dt) of the last step alone, of infinite variance below
  * Feller (blueprint/wp/27-ir-ad.md §14.18).
+ *
+ * An autocall's redemption is the rebate of a knock-out, paid at the date
+ * that is hit: between the root of the first knock-out over the dates before
+ * it and that over the dates up to it (SmoothingPlan::rebates). Past a
+ * knock-out nothing more is paid, so a piece runs the script up to that date
+ * only, and a level on a later date is no root there. Payments on several
+ * dates' spots, each affine in its own, stay exact with rebates: the spot of
+ * one date moved alone within the piece gives that date's coefficient.
  *
  * A payoff that is not affine in one date's spot between its roots (a power,
  * payments on several dates' spots) takes Gauss-Legendre in u = N(y) with q,
@@ -113,7 +122,9 @@ namespace quantModeling
                 all_events_.push_back(e);
             for (const KnockOutSet &s : plan_.knock_outs)
                 barriers_.push_back({logs(s.above), logs(s.below)});
-            if (!plan_.affine_payments)
+            if (plan_.rebates)
+                follow_the_knock_outs();
+            if (!plan_.affine_payments && !several_linear())
             {
                 x_.resize(static_cast<std::size_t>(std::max(plan_.nodes, 1)));
                 w_.resize(x_.size());
@@ -143,17 +154,24 @@ namespace quantModeling
                 // Alive: no barrier hit. The sets are nested, so between the
                 // first's limits and the last's some payments are lost.
                 bool alive = true, dead = false;
+                std::size_t out = limits_.size(); // the first set hit
                 for (std::size_t s = 0; s < limits_.size(); ++s)
                 {
                     const bool inside = lo >= limits_[s].lo && hi <= limits_[s].hi;
+                    if (!inside && alive)
+                        out = s;
                     alive = alive && inside;
                     dead = dead || (s == 0 && !inside && plan_.zero_once_knocked_out);
                 }
                 if (dead)
                     continue;
-                const std::vector<std::size_t> &events = alive ? plan_.active_events : all_events_;
+                const std::vector<std::size_t> &events = alive           ? plan_.active_events
+                                                         : plan_.rebates ? until_[out]
+                                                                         : all_events_;
                 if (plan_.affine_payments)
                     add_affine_piece(a, b, lo, hi, events, sum);
+                else if (several_linear())
+                    add_linear_piece(a, b, lo, hi, events, sum);
                 else
                     add_smooth_piece(a, b, y0, events, sum);
             }
@@ -192,7 +210,42 @@ namespace quantModeling
             double lo = -kMaxY, hi = kMaxY;
         };
 
+        /// Payments on several dates' spots, each affine in its own.
+        bool several_linear() const { return plan_.linear_events.size() > 1; }
+
+        /// With rebates: the events up to each set's last barrier, all that
+        /// is paid once it is hit; and for each threshold the number of sets
+        /// whose barriers are all on its date or before, past which it moves
+        /// nothing (every later payment is weighted by 0, and the rebate of
+        /// its own date does not read that date's spot).
+        void follow_the_knock_outs()
+        {
+            std::vector<std::size_t> last;
+            for (const KnockOutSet &s : plan_.knock_outs)
+            {
+                std::size_t e = 0;
+                for (const std::vector<SpotThreshold> *side : {&s.above, &s.below})
+                    for (const SpotThreshold &t : *side)
+                        e = std::max(e, t.event);
+                last.push_back(e);
+                until_.emplace_back(all_events_.begin(), all_events_.begin() + static_cast<std::ptrdiff_t>(e) + 1);
+            }
+            for (const SpotThreshold &t : plan_.thresholds)
+                sets_before_.push_back(static_cast<std::size_t>(
+                    std::upper_bound(last.begin(), last.end(), t.event) - last.begin()));
+        }
+
         static double value(const T &x) { return static_cast<double>(x); }
+        /// x is 0 and so are its derivatives: under AAD, 0 as no statement
+        /// paid. A payment that is worth 0 today, 1 - df(...) at a zero
+        /// rate, still has risks.
+        static bool nothing(const Real &x) { return x == 0.0; }
+        static bool nothing(const aad::Number &x) { return x.value() == 0.0 && x.is_leaf(); }
+        template <class S>
+        static bool nothing(const aad::Tangent<S> &x)
+        {
+            return nothing(x.v) && nothing(x.d);
+        }
         static T cdf(const T &x) { return mc::last_step_detail::normal_cdf_of(x); }
         static std::vector<LogLevel> logs(const std::vector<SpotThreshold> &side)
         {
@@ -220,6 +273,7 @@ namespace quantModeling
         {
             cuts_.clear();
             limits_.assign(barriers_.size(), {});
+            double before[2] = {kMaxY, -kMaxY}; // the previous set's limits
             for (std::size_t s = 0; s < barriers_.size(); ++s)
             {
                 // The first of the dates to knock out, on either side.
@@ -230,17 +284,25 @@ namespace quantModeling
                 for (const LogLevel &t : barriers_[s].below)
                     if (const double y = root_at(t); y > limits_[s].lo)
                         limits_[s].lo = y, down = &t;
-                if (up)
+                // With rebates a set often has the previous one's limits: one
+                // root, not two at the same place.
+                if (up && !(plan_.rebates && limits_[s].hi == before[0]))
                     add_cut(*up);
-                if (down)
+                if (down && !(plan_.rebates && limits_[s].lo == before[1]))
                     add_cut(*down);
+                before[0] = limits_[s].hi, before[1] = limits_[s].lo;
             }
             const bool bounded = plan_.zero_once_knocked_out && !limits_.empty();
-            for (const SpotThreshold &t : plan_.thresholds)
+            for (std::size_t i = 0; i < plan_.thresholds.size(); ++i)
             {
-                const LogLevel l{t.event, std::log(t.level)};
-                if (const double y = root_at(l); !bounded || (y > limits_[0].lo && y < limits_[0].hi))
-                    add_cut(l);
+                const LogLevel l{plan_.thresholds[i].event, std::log(plan_.thresholds[i].level)};
+                const double y = root_at(l);
+                if (bounded && !(y > limits_[0].lo && y < limits_[0].hi))
+                    continue;
+                if (plan_.rebates && sets_before_[i] > 0)
+                    if (const Limits &alive = limits_[sets_before_[i] - 1]; !(y > alive.lo && y < alive.hi))
+                        continue;
+                add_cut(l);
             }
             std::sort(cuts_.begin(), cuts_.end(), [](const Cut &a, const Cut &b)
                       { return a.at < b.at; });
@@ -250,15 +312,22 @@ namespace quantModeling
         template <class Y>
         T price(const Y &y, const std::vector<std::size_t> &events)
         {
-            using std::exp;
             for (const std::size_t e : events)
-            {
-                Sample<T> &smp = path_[e];
-                smp.spots[0] = exp(log_spot_[e] + slope_[e] * y);
-                for (std::size_t m = 0; m < smp.forwards.size(); ++m)
-                    smp.forwards[m] = smp.spots[0] * carry_[e][m];
-                fill_hard_monitors(defline_[e], smp);
-            }
+                put_spot(e, y);
+            return run(events);
+        }
+        template <class Y>
+        void put_spot(std::size_t e, const Y &y)
+        {
+            using std::exp;
+            Sample<T> &smp = path_[e];
+            smp.spots[0] = exp(log_spot_[e] + slope_[e] * y);
+            for (std::size_t m = 0; m < smp.forwards.size(); ++m)
+                smp.forwards[m] = smp.spots[0] * carry_[e][m];
+            fill_hard_monitors(defline_[e], smp);
+        }
+        T run(const std::vector<std::size_t> &events)
+        {
             ++evaluations_;
             product_.payoffs_of_events(path_, events, out_, state_);
             return out_.front();
@@ -296,28 +365,64 @@ namespace quantModeling
             return cdf(T(b->y - shift)) - cdf(T(a->y - shift));
         }
 
+        /// Where a piece's points are taken: any two would do; near the
+        /// Gaussian's mass, neither spot is out of proportion with the
+        /// integral.
+        static std::pair<double, double> core_of(double lo, double hi)
+        {
+            return {std::max(lo, std::min(-6.0, hi - 1.0)), std::min(hi, std::max(6.0, lo + 1.0))};
+        }
+
+        /// A payoff p + sum over e of q_e S(e): the dates' spots moved
+        /// one after the other from their values at y1 to those at y2, both
+        /// in the piece, give the q_e.
+        void add_linear_piece(const Cut *a, const Cut *b, double lo, double hi,
+                              const std::vector<std::size_t> &events, T &sum)
+        {
+            const auto [from, to] = core_of(lo, hi);
+            const double y1 = from + 0.25 * (to - from), y2 = from + 0.75 * (to - from);
+            T p = price(y1, events);
+            const T m = mass(a, b, T(0.0));
+            sum = sum + p * m;
+            for (const std::size_t e : plan_.linear_events)
+            {
+                if (!std::binary_search(events.begin(), events.end(), e))
+                    continue; // knocked out before
+                const T s1 = path_[e].spots[0];
+                put_spot(e, y2); // and it stays: the payoff is a sum
+                const T s2 = path_[e].spots[0], next = run(events), rise = next - p;
+                p = next;
+                if (nothing(rise) || !(value(s2) > value(s1)))
+                    continue;
+                using std::exp;
+                const T &A = log_spot_[e], &c = slope_[e];
+                const T integral = exp(A + 0.5 * c * c) * mass(a, b, c);
+                sum = sum + rise * ((integral - s1 * m) / (s2 - s1));
+            }
+        }
+
         /// A payoff p + q S(e): the two-node rule exact for 1 and S(e).
         void add_affine_piece(const Cut *a, const Cut *b, double lo, double hi,
                               const std::vector<std::size_t> &events, T &sum)
         {
-            // Any two points of the piece; near the Gaussian's mass, so that
-            // neither spot is out of proportion with the integral.
-            const double from = std::max(lo, std::min(-6.0, hi - 1.0)), to = std::min(hi, std::max(6.0, lo + 1.0));
-            if (plan_.constant_between_roots)
+            const auto [from, to] = core_of(lo, hi);
+            // Knocked out before the one spot that is paid.
+            const bool ended = plan_.rebates && (events.empty() || events.back() < plan_.linear_event);
+            if (plan_.constant_between_roots || ended)
             {
                 const T p = price(0.5 * (from + to), events);
-                if (value(p) != 0.0)
+                if (!nothing(p))
                     sum = sum + p * mass(a, b, T(0.0));
                 return;
             }
             const std::size_t e = plan_.linear_event;
             const double y1 = from + 0.25 * (to - from), y2 = from + 0.75 * (to - from);
             const T p1 = price(y1, events), p2 = price(y2, events);
-            if (value(p1) == 0.0 && value(p2) == 0.0)
+            if (nothing(p1) && nothing(p2))
                 return; // nothing is paid
             const T m = mass(a, b, T(0.0));
             sum = sum + p1 * m;
-            if (value(p1) == value(p2))
+            if (std::is_same_v<T, Real> && value(p1) == value(p2))
                 return; // the piece does not read S(e)
             using std::exp;
             const T &A = log_spot_[e], &c = slope_[e];
@@ -384,6 +489,8 @@ namespace quantModeling
         std::vector<std::vector<T>> carry_; ///< forwards per unit of spot
         std::vector<T> log_spot_, slope_, out_;
         std::vector<std::size_t> all_events_;
+        std::vector<std::vector<std::size_t>> until_; ///< follow_the_knock_outs()
+        std::vector<std::size_t> sets_before_;
         std::vector<Barriers> barriers_; ///< one per knock-out set
         std::vector<Limits> limits_;     ///< where each set is alive
         std::vector<Cut> cuts_;

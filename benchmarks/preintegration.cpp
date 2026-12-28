@@ -25,6 +25,8 @@
 // smoothed over a width of 3 (what the website's greeks run uses for a digital
 // under Heston); `pre`, the preintegration.
 
+#include "smoothed_last_step.hpp"
+
 #include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
@@ -53,6 +55,7 @@
 namespace qm = quantModeling;
 using qm::Real;
 using qm::aad::Number;
+using qm::bench::smoothed_last_step;
 
 namespace
 {
@@ -356,12 +359,6 @@ namespace
         std::string name, script;
         double eps = 0.0; ///< its `# eps:`, a fraction of the initial level
     };
-    std::string replaced(std::string text, const std::string &from, const std::string &to)
-    {
-        for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
-            text.replace(at, from.size(), to);
-        return text;
-    }
     /// The products on one underlying with a measured width, the signed
     /// knock-out part of those the page prices as parts under Heston.
     std::vector<SiteScript> site_scripts(const std::string &dir)
@@ -409,11 +406,7 @@ namespace
         set.fuzzy = true;
         set.knock_outs_as_thresholds = true;
         set.default_eps = s.eps * kSiteSpot;
-        // product_templates.smoothed_last_step, on the digitals' one form
-        const std::string k = "strike * s0";
-        return qm::ScriptedProduct<T>(replaced(s.script, "lastStepDigital(" + k + ")",
-                                               "smooth(spot() - (" + k + "), " + std::to_string(set.default_eps) + ")"),
-                                      ctx, set, today);
+        return qm::ScriptedProduct<T>(smoothed_last_step(s.script, set.default_eps), ctx, set, today);
     }
     template <class T>
     qm::BatesSimModel<T> site_model(const Law &l, double spot = kSiteSpot)
