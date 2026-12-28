@@ -329,6 +329,100 @@ namespace quantModeling
         EXPECT_TRUE(trading_book_sensitivities(a_cva(), "USD").empty()); // no hedge
     }
 
+    TEST(SaCvaHedges, EachRatioHedgesItsOwnClass)
+    {
+        sa_cva::Sensitivities s = a_cva();
+        s.foreign_interest_rate = {{"EUR", {0.0, 0.0, 5e5, 0.0, 0.0}, 1e4}};
+        s.fx = {{"EUR", 3e5, 2e4}};
+        s.equity = {{8, -2e5, 3e4}};
+        const auto classes = [](const sa_cva::Capital &k)
+        {
+            return std::array<Real, 7>{k.interest_rate_delta, k.interest_rate_vega, k.credit_spread_delta, k.fx_delta,
+                                       k.fx_vega, k.equity_delta, k.equity_vega};
+        };
+        const std::array<Real, 7> none = classes(sa_cva::capital(s));
+        const std::array<CvaHedgeRatios, 7> ratios{{{1, 0, 0, 0, 0, 0, 0},
+                                                    {0, 1, 0, 0, 0, 0, 0},
+                                                    {0, 0, 1, 0, 0, 0, 0},
+                                                    {0, 0, 0, 1, 0, 0, 0},
+                                                    {0, 0, 0, 0, 1, 0, 0},
+                                                    {0, 0, 0, 0, 0, 1, 0},
+                                                    {0, 0, 0, 0, 0, 0, 1}}};
+        for (std::size_t hedged = 0; hedged < 7; ++hedged)
+        {
+            const std::array<Real, 7> k = classes(sa_cva::capital(with_hedges(s, ratios[hedged])));
+            for (std::size_t c = 0; c < 7; ++c)
+            {
+                ASSERT_GT(none[c], 0.0);
+                if (c != hedged)
+                    EXPECT_DOUBLE_EQ(k[c], none[c]) << hedged << " " << c;
+                else if (c >= 3) // one factor: the disallowance is a tenth
+                    EXPECT_NEAR(k[c], 0.1 * none[c], 1e-9 * none[c]) << c;
+                else
+                    EXPECT_LT(k[c], 0.2 * none[c]) << c;
+            }
+        }
+    }
+
+    TEST(SaCvaHedges, ACurrencyInTwoEntriesIsOneBucket)
+    {
+        sa_cva::Sensitivities one = a_cva(), two = a_cva();
+        one.foreign_interest_rate = {
+            {"EUR", {1e5, 0.0, 5e5, 0.0, 0.0}, 1e4, {2e4, 0.0, 3e5, 0.0, 1e5}, 6e3}};
+        const sa_cva::InterestRateSensitivity first{"EUR", {1e5, 0.0, 2e5, 0.0, 0.0}, 4e3, {0.0, 0.0, 1e5, 0.0, 1e5}, 5e3};
+        const sa_cva::InterestRateSensitivity second{"EUR", {0.0, 0.0, 3e5, 0.0, 0.0}, 6e3, {2e4, 0.0, 2e5, 0.0, 0.0}, 1e3};
+        two.foreign_interest_rate = {first, second};
+        EXPECT_NEAR(sa_cva::capital(two).interest_rate_delta, sa_cva::capital(one).interest_rate_delta, 1e-8);
+        EXPECT_NEAR(sa_cva::capital(two).interest_rate_vega, sa_cva::capital(one).interest_rate_vega, 1e-8);
+    }
+
+    TEST(CvaHedges, EveryPartOfWhatIsNotEligibleIsCharged)
+    {
+        const frtb::RuleSet rules = frtb::basel_mar21();
+        IneligibleHedges hedges;
+        frtb::CurvatureExposure curvature;
+        curvature.bucket = "USD";
+        curvature.up = 3e4;
+        curvature.down = -1e4;
+        hedges.curvature = {curvature};
+        frtb::DefaultExposure bond;
+        bond.obligor = "a bank";
+        bond.quality = "BBB";
+        bond.value = 1e6;
+        bond.notional = 1e6;
+        bond.maturity = 5.0;
+        hedges.defaults = {bond};
+        const Real gamma = frtb::capital(rules, "USD", {}, {curvature}).requirement;
+        const Real defaults = frtb::default_charge(rules, {bond}).requirement;
+        ASSERT_GT(gamma, 0.0);
+        ASSERT_GT(defaults, 0.0);
+        const sa_cva::Sensitivities s = with_hedges(a_cva(), {0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+        for (const HedgedCvaCapital &k : {basic_cva_capital({}, {}, hedges, rules, "USD"),
+                                          standardised_cva_capital(s, hedges, rules, "USD")})
+        {
+            EXPECT_DOUBLE_EQ(k.market_risk, gamma);
+            EXPECT_DOUBLE_EQ(k.default_risk, defaults);
+            EXPECT_DOUBLE_EQ(k.total(), k.cva + gamma + defaults);
+        }
+        // The supervisor's multiplier is on the hedged charge as well.
+        const HedgedCvaCapital one = standardised_cva_capital(s, {}, rules, "USD", 1.0);
+        const HedgedCvaCapital more = standardised_cva_capital(s, {}, rules, "USD", 1.25);
+        EXPECT_NEAR(more.cva, 1.25 * one.cva, 1e-9 * one.cva);
+        EXPECT_NEAR(more.cva_unhedged, 1.25 * one.cva_unhedged, 1e-9 * one.cva_unhedged);
+    }
+
+    TEST(CvaHedges, AnIndexAloneCallsForTheFullVersion)
+    {
+        ba_cva::Counterparty c;
+        c.sector = Sector::Financial;
+        c.quality = CreditQuality::InvestmentGrade;
+        c.netting_sets = {{5e6, 5.0, false}};
+        const ba_cva::IndexHedge index{2e6, 5.0, 0.05};
+        const HedgedCvaCapital k = basic_cva_capital({c}, {index}, {}, frtb::basel_mar21(), "USD");
+        EXPECT_DOUBLE_EQ(k.cva, ba_cva::capital_full({c}, {index}));
+        EXPECT_LT(k.cva, k.cva_unhedged);
+    }
+
     TEST(CvaHedges, TheKvaWithAnotherCvaCapital)
     {
         CapitalProfile p;

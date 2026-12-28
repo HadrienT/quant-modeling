@@ -146,7 +146,8 @@ namespace quantModeling
         /**
          * @brief Fill XvaReport::leverage (risk/leverage.hpp, #154 B6). Needs
          *        `capital`, whose trades and margin agreement give the add-ons.
-         *        No other figure depends on it.
+         *        The variation margin of `csa` is taken as cash that meets
+         *        LEV30.24. No other figure depends on it.
          */
         std::optional<LeverageTerms> leverage;
     };

@@ -4047,7 +4047,9 @@ reduced BA-CVA. Three things are added, in the library, and no existing figure m
 **The hedges in SA-CVA.** The FX and equity classes took the sensitivities of eligible
 hedges; the interest rates and the counterparty spread now do. They net against the
 CVA's (MAR50.52) and leave the disallowance $R\sum_k (WS_k^{hdg})^2$, $R = 1\,\%$
-(MAR50.53): a perfect hedge keeps at most a tenth of the charge of a single factor.
+(MAR50.53): a perfect hedge keeps a tenth of the charge of a single factor, and more than
+a tenth of a net charge where the factors of a bucket have opposite signs (deltas of 1 M at
+ten years and −0.9 M at thirty: 24 %).
 A credit hedge on another name brings that name's own factors: the correlation of the
 names is 90 % when they are legally related and 50 % otherwise, another sector is another
 bucket, a qualified index is bucket 8 (MAR50.63 to 50.65). At 50 %, protection of the same
@@ -4089,7 +4091,8 @@ payer swap of 10 million at par, a financial of investment grade, PD 0.5 %, LGD 
 
 The credit hedge is a CDS on the counterparty itself, sized to cancel the stand-alone
 charge in BA-CVA (what is left is the floor $\beta = 25\,\%$, MAR50.20) and every tenor in
-SA-CVA. The rate vega (32 429 without a CSA) is not hedged. The hedge is capitalised alone:
+SA-CVA; its own sensitivity to the rates, which MAR50.37 brings in with the whole
+transaction, is left out. The rate vega (32 429 without a CSA) is not hedged. The hedge is capitalised alone:
 in a real trading book it nets with the rest.
 
 **SA-CVA over the life of the trade.** SA-CVA's sensitivities exist today; at a future date
@@ -4129,14 +4132,17 @@ factor by factor with its own copy of the tables, on 60 random sets of names, re
 not, and indices; a perfect hedge leaves exactly the disallowance; the best ratio is
 $1/(1+R)$; the market-risk capital of one factor by hand. `testLeverageProjection.cpp`:
 without margin it is $1.4\,(EE + \text{AddOn})$ from the exposure profile; under a perfect
-CSA the add-on alone; the EAD is below it at every date; initial margin and independent
-amount change nothing; the error against 40 seeds; an option at each path's moneyness.
+CSA the add-on alone; without margin the EAD is below it at every date (under a CSA it is
+above: SA-CCR counts the threshold and the lag of the margin, this measure neither);
+initial margin and independent amount change nothing; the error against 40 seeds; an option at each path's moneyness.
 The existing tests of SA-CVA and of the projected capital pass unchanged.
 
 **Left out**: the API and the page; curvature of a hedge by options (SA-CVA sensitivities
 do not give it); the counterparty risk of the hedge; internal hedges; the spread of the
 ratio between the scenarios of a date; the initial margin posted, an asset of the bank in
-the leverage measure; written credit derivatives (LEV30.30). The figures are the Basel
+the leverage measure; the conditions on the variation margin (LEV30.24: cash, exchanged
+daily, not segregated, in a currency of the agreement), which a CSA here does not record and
+which are assumed met; written credit derivatives (LEV30.30). The figures are the Basel
 text's: the European and British versions were not read for this section. The reduction on
 the card refuses the leverage ratio by name.
 

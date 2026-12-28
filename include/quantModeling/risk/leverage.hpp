@@ -32,6 +32,11 @@ namespace quantModeling
      * against tier1_share_of_total_capital of the KVA, its cost for a bank
      * bound by its risk-weighted assets.
      *
+     * The variation margin of the CSA is **assumed to meet LEV30.24**: cash, in
+     * a currency of the agreement, exchanged daily and not segregated. Csa
+     * records none of it. Margin in securities takes nothing off the measure
+     * (LEV30.22): for such an agreement, pass the netting set without its CSA.
+     *
      * Left out: the initial margin posted, which stays an asset of the bank
      * and enters the measure as such; the notional of the protection sold by a
      * written credit derivative (LEV30.30 to 30.35); the netting of a
