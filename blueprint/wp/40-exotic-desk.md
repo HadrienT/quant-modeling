@@ -498,8 +498,8 @@ At most 24 notes live at once. Left out: the issuer's funding and credit, and an
 - **Curve**: the forwards and discounts stored for the listed expiries.
 
 First measures, on made-up smiles: vanillas priced on the fitted local vol come back within 5 bp of the surface's vols, 10 bp at
-one month when the vol is as low as 11 %; a fit takes 0.1 s and a note 6 ms on 400 x 200 cells, whose price is
-within 0.01 of 100 of the closed form, and within 0.17 the day before an observation, at 1 % of the recall level. The vegas to a level
+one month when the vol is as low as 11 %; a fit takes 0.1 s and a note 6 ms on 400 x 200 cells, whose price is,
+under a flat vol, within 0.01 of 100 of the closed form, and within 0.17 the day before an observation, at 1 % of the recall level. The vegas to a level
 or to a tilt of one pillar move by 1 to 2 % when the local vol has twice the levels; those to a single node do not settle (-0.30
 or -0.48), so no hedge uses them. The replay prints the fit's error on the real surfaces.
 
@@ -581,6 +581,22 @@ tried here (a desk prices the recall as a spread, which smooths it).
 
 Also tested: a note ends as its terms say, the final cash is the sum of the days, each hedge cancels the vegas it looks at, and what cannot be
 used is skipped and counted. The script is then run once on the server.
+
+### Rules added after a review, still before any run on real closes
+
+An independent reading of the pull request (#992) ran the script on closes made dirty on purpose. Four rules came out of it:
+
+- **A local vol that misses its surface by more than 100 bp somewhere is not used.** One such day in a hundred was enough to make a
+  year read "2471 % unexplained". At the open, the hedge keeps the ratios of the day before and no note is issued; at either end, the
+  day leaves the attribution. Made-up steep or crisis smiles reach about 80 bp, hence the limit. The days left out are counted and dated.
+- **The replay follows the chain that keeps the most sessions**, where it took each session from the last one kept: a single poor close could
+  then drop everything after it (115 sessions of 126, on a made-up case). The longest hole is printed.
+- **The zone of MAR32 is read off its two thresholds**, green or not: the engine names it on exactly 250 days, which a year seldom has.
+- **A second standard deviation, on the notes whose two years are over by the last close.** Those issued in the last two years are over
+  only if they were recalled early, so counting them picks notes by their outcome. The verdict stays on the measure fixed above.
+
+Near the recall level, the grid's error on a note reaches 0.015 of 100 with six months to go and 0.10 the day before an observation
+(at 0.01 % of the level): noise in the daily P&L of those days, none in the final cash.
 
 ### Order of the work
 

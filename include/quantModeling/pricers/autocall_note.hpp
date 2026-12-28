@@ -47,7 +47,8 @@ namespace quantModeling::book
         Real recalled(std::size_t i) const;
     };
 
-    /// The zero rate and dividend yield to each listed expiry; flat outside.
+    /// The zero rate and dividend yield to each listed expiry. The
+    /// first is held before them, the last forward rate after.
     struct NoteCurve
     {
         std::vector<Time> times;

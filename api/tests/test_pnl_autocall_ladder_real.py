@@ -173,6 +173,8 @@ def test_the_ladder_is_explained_and_reported(run, monkeypatch):
     # What is left of the hedged ladder is not left of the bare one.
     left = {h: x["with"]["unexplained"] for h, x in s["years"][2021].items()}
     assert left["none"] < 0.15 and left["none"] < left["spot"] < left["vega"] < 0.6
+    zones = {x["with"]["zone"] for y in s["years"].values() for x in y.values()}
+    assert zones <= {"green", "not green"} and s["whole"] < s["over"] + 1
     text = ladder.report(s)
     assert "refused by the model" in text and "| term |" in text
     for k in range(3, 8):
@@ -192,6 +194,90 @@ def test_sessions_that_cannot_be_used_are_skipped():
     assert pairs[1].a.date == sessions[1] and pairs[1].b.date == sessions[3]
 
 
+def test_one_poor_close_does_not_hold_up_the_rest():
+    """A close with three expiries, whose long one the next ones lack."""
+    sessions, days = world(3, 5)
+    poor = days[sessions[1]]
+    longest = max(poor.expiries)
+    first = sorted(poor.expiries)[2:4]
+    poor.expiries = {e: poor.expiries[e] for e in (*first, longest)}
+    for d in sessions[2:]:
+        days[d].expiries.pop(longest, None)
+    pairs, skipped = ladder.chain(sessions, days)
+    assert skipped == 1
+    assert pairs[0].a.date == sessions[0] and pairs[0].b.date == sessions[2]
+    assert pairs[-1].b.date == sessions[-1]
+
+
+def test_a_hedge_leaves_no_delta_and_pays_its_spreads(run):
+    """The first day of a note, traded again by hand."""
+    n, p = run["notes"][0], run["pairs"][0]
+    g = ladder.GREEKS[0][0]
+    options = ladder.options_for("skew", p, np.array(g["vega"]))
+    lines = {x: ladder.contract(p, "open", x) for x in options}
+    delta = g["delta"] + sum(q * lines[x].delta for x, q in options.items())
+    e = ladder.forward_expiry(p)
+    f0, f1 = p.a.expiries[e].forward, p.b.expiries[e].forward
+    q = -delta * p.a.spot / f0
+    ends = {x: ladder.contract(p, "close", x) for x in options}
+
+    one = ladder.Note(0, n.initial, [], n.dates, n.coupon)
+    account = ladder.run_account(one, "skew", [p], {0: g})
+    grown = math.exp(ladder.curve_value(p.open, "rates", 0.25) * p.elapsed)
+    cash = (100 - sum(k * lines[x].price for x, k in options.items())) * grown
+    cash += q * (f1 - f0) + sum(k * ends[x].price for x, k in options.items())
+    assert account.cash == pytest.approx(cash, abs=1e-9)
+    # Half a point an option, a quarter of a basis point of the forward, twice.
+    half = 0.5 * sum(abs(k) for k in options.values())
+    costs = (half + 0.25e-4 * abs(q) * f0) * grown + half + 0.25e-4 * abs(q) * f1
+    assert half > 0 and account.costs == pytest.approx(costs, rel=1e-9)
+
+
+def test_the_event_line_is_taken_out(run):
+    seen = 0
+    for k, n in enumerate(run["notes"]):
+        for i, (_, explained, without) in run["accounts"][k]["vega"].daily.items():
+            event = ladder.GREEKS[k][i]["event"]
+            assert explained - without == pytest.approx(event, abs=1e-12)
+            assert (event != 0.0) == (i in n.observed)
+            seen += event != 0.0
+    assert seen >= 4
+
+
+def test_a_local_vol_that_misses_its_surface_is_not_used(run, monkeypatch):
+    pairs, notes = run["pairs"], run["notes"]
+    monkeypatch.setattr(ladder, "PAIRS", pairs)
+    monkeypatch.setattr(ladder, "NOTES", notes)
+    i = 1
+    bad = {}
+    monkeypatch.setattr(ladder, "misfit", lambda m: bad.get(id(m), 0.0))
+    good = ladder._explain(i)[1]
+    assert all(g["marked"] for g in good.values())
+    # At the close: hedged all the same, out of the attribution.
+    bad[id(pairs[i].close)] = 0.02
+    out = ladder._explain(i)[1]
+    assert not any(g["marked"] for g in out.values())
+    key = notes[0].key
+    assert out[key]["delta"] == good[key]["delta"]
+    greeks = dict(ladder.GREEKS[0])
+    whole = ladder.run_account(notes[0], "spot", pairs, greeks)
+    less = ladder.run_account(notes[0], "spot", pairs, greeks | {i: out[key]})
+    assert less.cash == whole.cash
+    assert set(whole.daily) - set(less.daily) == {i}
+    # At the open: nothing is read of it, and no note is issued on it.
+    bad[id(pairs[i].open)] = bad[id(pairs[0].open)] = 0.02
+    assert ladder._explain(i)[1] is None
+    coupon = notes[0].coupon
+    assert math.isnan(ladder._coupon(0))
+    notes[0].coupon = coupon
+
+
+def test_an_account_is_kept_without_the_quotes(run):
+    kept = run | {"pairs": [ladder.bare(p) for p in run["pairs"]]}
+    assert ladder.summary(kept) == ladder.summary(run)
+    assert not any(p.a.expiries or p.open for p in kept["pairs"])
+
+
 def test_the_interval_of_a_ratio():
     rng = np.random.default_rng(1)
     base = rng.standard_normal(200)
@@ -202,5 +288,12 @@ def test_the_interval_of_a_ratio():
 
 
 def test_an_observation_falls_on_the_next_usable_session():
+    sessions, days = world(8, 5)
+    pairs, _ = ladder.chain(sessions, days)
+    n = ladder.issue(pairs)[0]
+    due = ladder.add_months(pairs[0].a.date, ladder.MONTHS)
+    want = next(d for d in sessions if d >= due)
+    assert pairs[n.observed[0]].b.date == want
+    assert n.dates[0] == days[want].as_of
     assert ladder.add_months(date(2020, 8, 31), 6) == date(2021, 2, 28)
     assert ladder.add_months(date(2020, 1, 2), 24) == date(2022, 1, 2)

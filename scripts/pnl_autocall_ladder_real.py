@@ -11,14 +11,20 @@ package before the first run; the closes, their filter and the marks are those o
 
 Choices the design left open, made before the first run too:
 
-- **A session is usable** when it is stored, and the expiries it shares with the usable
-  one before (a week away or more, five quotes in the nodes' range) are three at least and
-  reach one year. The others are skipped: the position is carried over them. A
-  day of P&L longer than one session counts in the accounts, not in the attribution test.
+- **Two sessions can follow each other** when both are stored, and the expiries they share (a
+  week away or more, five quotes in the nodes' range) are three at least and reach one
+  year. The replay follows the chain that keeps the most sessions, never more than 21 apart;
+  the others are skipped, the position being carried over them. A day of P&L longer
+  than one session counts in the accounts, not in the attribution test.
 - **A contract without a usable quote** is marked between its neighbours' vols, or on the
   nodes' surface when its whole expiry is missing, and is then left out of the
   attribution on both sides. Its half-spread is the last one seen. Shares printed.
-- **A pair of closes the note's model refuses** keeps the hedge ratios of the day before; counted.
+- **A local vol that misses the surface's vols by more than 100 bp somewhere** is not used. At the
+  open: the hedge ratios of the day before are kept, as when the model refuses a pair of
+  closes, and no note is issued. At either end: the day is out of the attribution. Counted, with dates.
+- **The zone of MAR32** is read off its two thresholds, green or not, whatever the number of days.
+- **A second reading**, on the notes whose two years are over by the last close: those issued later
+  are over only if recalled early, so counting them picks notes by their outcome.
 - **Hedge options** have 60 days to run at least when bought, the forward 45, so that none
   expires before the next month's trade.
 
@@ -35,6 +41,7 @@ import argparse
 import json
 import math
 import multiprocessing
+import pickle
 import sys
 import time
 from collections import Counter
@@ -52,6 +59,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pnl_explain_real as real  # noqa: E402
 from pnl_explain_study import (  # noqa: E402
     MULTIPLIER,
+    MAX_DISTANCE,
+    MIN_CORRELATION,
     PILLARS,
     Line,
     attribution,
@@ -74,6 +83,8 @@ SECONDS = 365.0 * 86400.0
 BLOCK = 24  # months of issue
 CONFIDENCE = 1.0 - 0.10 / len(COMPARED)
 DRAWS = 10_000
+APART = 21  # sessions between two closes that follow each other, at most
+FIT_LIMIT = 100e-4  # the worst miss of a local vol that is used
 
 
 # ── The closes, chained ──────────────────────────────────────────────────────
@@ -138,24 +149,29 @@ def join(a: real.Day, b: real.Day, one_session: bool) -> Pair | None:
 
 
 def chain(sessions: list[date], days: dict) -> tuple[list[Pair], int]:
-    """The usable sessions two by two, and how many sessions were skipped."""
-    pairs, last, skipped = [], None, 0
+    """The longest run of sessions that can follow each other, two by two, and how many
+    sessions it skips. One poor close cannot hold up those after it."""
+    length: dict[int, int] = {}  # of the longest chain that ends on a session
+    before: dict[int, Pair | None] = {}
+    came: dict[int, int] = {}
     for i, d in enumerate(sessions):
         if d not in days:
-            skipped += 1
             continue
-        if last is None:
-            last = i
-            continue
-        p = join(days[sessions[last]], days[d], i == last + 1)
-        if p is None:
-            skipped += 1
-            if not pairs:  # nothing holds on the first one: start again here
-                last = i
-            continue
+        length[i], before[i] = 1, None
+        near = [j for j in range(max(0, i - APART), i) if j in length]
+        for j in sorted(near, key=lambda j: (-length[j], -j)):
+            p = join(days[sessions[j]], days[d], i == j + 1)
+            if p is not None:
+                length[i], before[i], came[i] = length[j] + 1, p, j
+                break
+    if not length:
+        return [], len(sessions)
+    i = max(length, key=length.get)
+    pairs = []
+    while (p := before[i]) is not None:
         pairs.append(p)
-        last = i
-    return pairs, skipped
+        i = came[i]
+    return pairs[::-1], len(sessions) - len(pairs) - 1
 
 
 # ── The notes ────────────────────────────────────────────────────────────────
@@ -501,9 +517,11 @@ def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Acco
                 expiry = forward_expiry(p)
             else:
                 expiry = account.forward[0] if account.forward else forward_expiry(p)
-            delta = known["delta"] + sum(
-                q * contract(p, "open", x).delta for x, q in account.options.items()
-            )
+            delta = known["delta"]
+            for x, q in account.options.items():
+                c = contract(p, "open", x)
+                account.note_spread(x, c)
+                delta += q * c.delta
             if expiry is not None:
                 # A forward moves with the spot by F / S, the change being paid daily.
                 here = forward_price(p, "open", (expiry, 0.0)) / p.a.spot
@@ -512,7 +530,7 @@ def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Acco
         actual, explained, left_out = explained_hedge(p, account)
         account.seen["lines"] += len(account.options) + (account.forward is not None)
         account.seen["left out"] += left_out
-        if g is not None:
+        if g is not None and g["marked"]:
             event = g["event"]
             account.daily[i] = (
                 g["actual"] + actual,
@@ -543,34 +561,46 @@ NOTES: list[Note] = []
 GREEKS: dict[int, dict[int, dict]] = {}
 
 
+def misfit(m: dict) -> float:
+    """How far the local vol is from the surface it is drawn from, at worst, in vol."""
+    return qm.value_notes([], m)["fit_error"]
+
+
 def _coupon(k: int) -> float:
     n = NOTES[k]
     n.coupon = 0.0
     request = {**n.request(n.first, PAIRS), "notional": NOTIONAL}
     try:
+        if misfit(PAIRS[n.first].open) > FIT_LIMIT:
+            return math.nan
         return qm.note_fair_coupon(request, PAIRS[n.first].open, NOTIONAL)
     except qm.InvalidInput:
         return math.nan  # not issued
 
 
-def _explain(i: int) -> tuple[int, dict | None, float]:
+def _explain(i: int) -> tuple[int, dict | None, tuple[float, float]]:
+    """What explain_notes says of the notes alive over pair i, None when it cannot be
+    used at all; and how far the local vols of the two closes are off."""
     p = PAIRS[i]
     live = [n for n in NOTES if n.first <= i and (n.last is None or i <= n.last)]
     if not live:
-        return i, {}, 0.0
+        return i, {}, (0.0, 0.0)
     try:
+        fits = misfit(p.open), misfit(p.close)
+        if fits[0] > FIT_LIMIT:
+            return i, None, fits
         out = qm.explain_notes(
             [n.request(i, PAIRS) for n in live], p.open, p.close, p.elapsed
         )
-        fit = qm.value_notes([], p.open)["fit_error"]
     except qm.InvalidInput:
-        return i, None, math.nan
+        return i, None, (math.nan, math.nan)
     for n in live:
         if out[n.key]["ended"] != (n.last == i):
             raise RuntimeError("the library and the replay do not end a note together")
         if n.last == i and abs(out[n.key]["cash"] + n.paid) > 1e-9 * NOTIONAL:
             raise RuntimeError("the library and the replay do not pay the same")
-    return i, out, fit
+        out[n.key]["marked"] = fits[1] <= FIT_LIMIT
+    return i, out, fits
 
 
 def _accounts(k: int) -> dict[str, Account]:
@@ -597,14 +627,27 @@ def replay(sessions: list[date], days: dict, workers: int) -> dict:
     NOTES = [n for n in NOTES if not math.isnan(n.coupon)]
     for n in NOTES:
         settle(n, PAIRS)
-    started, fits, refused = time.monotonic(), [], 0
+    over = sum(n.last is not None for n in NOTES)
+    print(
+        f"{len(PAIRS)} pairs, {skipped} sessions skipped, {unissued} notes not issued, "
+        f"{len(NOTES)} issued, {over} over",
+        file=sys.stderr,
+        flush=True,
+    )
+    if not over:
+        raise RuntimeError("no note is over: nothing to judge")
+    started, fits, refused, misfits = time.monotonic(), [], 0, []
     GREEKS = {k: {} for k in range(len(NOTES))}
     of = {n.key: k for k, n in enumerate(NOTES)}
     for i, out, fit in each(_explain, list(range(len(PAIRS))), 4):
-        if out is None:
+        if math.isnan(fit[0]):
             refused += 1
             continue
-        fits.append(fit)
+        fits.append(max(fit))
+        if fits[-1] > FIT_LIMIT:
+            misfits.append(PAIRS[i].b.date.isoformat())
+        if out is None:
+            continue
         for key, g in out.items():
             GREEKS[of[key]][i] = g
     print(f"notes explained in {time.monotonic() - started:.0f} s", file=sys.stderr)
@@ -612,6 +655,7 @@ def replay(sessions: list[date], days: dict, workers: int) -> dict:
     return {
         "skipped": skipped,
         "refused": refused,
+        "misfits": misfits,
         "unissued": unissued,
         "fit_error": [float(np.median(fits)), float(np.max(fits))],
         "accounts": accounts,
@@ -636,10 +680,23 @@ def ratio_interval(cash: np.ndarray, base: np.ndarray, seed: int = 929) -> list[
     return [float(np.percentile(ratio, q)) for q in (tail, 100.0 - tail)]
 
 
+def attributed(actual, explained) -> dict:
+    out = attribution(actual, explained)
+    # pla_test names a zone on exactly 250 days: the same limits, for any number.
+    ok = out["correlation"] > MIN_CORRELATION and out["distance"] < MAX_DISTANCE
+    return out | {"zone": "green" if ok else "not green"}
+
+
 def summary(run: dict) -> dict:
     notes, accounts, pairs = run["notes"], run["accounts"], run["pairs"]
     over = [k for k, n in enumerate(notes) if n.last is not None]
+    whole = [k for k in over if notes[k].dates[-1] <= pairs[-1].b.as_of]
+    hole = max(pairs, key=lambda p: p.b.date - p.a.date)
     out = {
+        "from": pairs[0].a.date.isoformat(),
+        "to": pairs[-1].b.date.isoformat(),
+        "hole": [hole.a.date.isoformat(), hole.b.date.isoformat()],
+        "whole": len(whole),
         "notes": len(notes),
         "over": len(over),
         "recalled": dict(
@@ -656,7 +713,10 @@ def summary(run: dict) -> dict:
             float(np.percentile([n.coupon for n in notes], q)) for q in (0, 50, 100)
         ],
         "short surface": sum(pairs[n.first].reach < 2.0 for n in notes),
-        **{k: run[k] for k in ("skipped", "refused", "unissued", "fit_error")},
+        **{
+            k: run[k]
+            for k in ("skipped", "refused", "misfits", "unissued", "fit_error")
+        },
         "pairs": len(pairs),
         "hedges": {},
         "years": {},
@@ -678,6 +738,9 @@ def summary(run: dict) -> dict:
             "tail": float(np.mean(x[: max(1, len(x) // 10)])),
             "left out": seen["left out"] / max(seen["lines"], 1),
         }
+        if whole:
+            kept = np.isin(over, whole)
+            out["hedges"][h]["sd whole"] = float(np.std(after[h][kept]))
         if h in COMPARED and len(over) >= 2 * BLOCK:
             lo, hi = ratio_interval(after[h], after[AGAINST])
             verdict = "better" if hi < 1 else "worse" if lo > 1 else "not told apart"
@@ -699,8 +762,8 @@ def summary(run: dict) -> dict:
             square = (a - e - np.mean(a - e)) ** 2
             out["years"].setdefault(year, {})[h] = {
                 "days": len(days),
-                "with": attribution(a, e),
-                "without": attribution(a, without),
+                "with": attributed(a, e),
+                "without": attributed(a, without),
                 "sd": float(np.std(a)),
                 "worst": [
                     pairs[days[j]].b.date.isoformat()
@@ -721,17 +784,21 @@ def report(s: dict) -> str:
         f"Coupon per half-year: {middle:.2f} % (from {low:.2f} to {high:.2f}). "
         f"{s['short surface']} notes issued on quotes shorter than two years.",
         f"{s['pairs']} days of P&L, {s['skipped']} sessions skipped, {s['refused']} days "
-        f"refused by the model. Fit of the local vol: {1e4 * s['fit_error'][0]:.1f} bp "
-        f"(median), {1e4 * s['fit_error'][1]:.1f} (worst).",
+        f"refused by the model. From {s['from']} to {s['to']}; longest hole: "
+        f"{s['hole'][0]} to {s['hole'][1]}. Fit of the local vol: {1e4 * s['fit_error'][0]:.1f} bp "
+        f"(median), {1e4 * s['fit_error'][1]:.1f} (worst); "
+        f"over {1e4 * FIT_LIMIT:.0f} bp, not used: {len(s['misfits'])} days"
+        f"{': ' if s['misfits'] else ''}{', '.join(s['misfits'][:20])}.",
         "",
-        "Final cash of a note, % of its notional, after costs; typical: median distance to the median",
-        "| Hedge | sd | typical | before costs | mean | costs | worst | worst tenth | lines left out | sd / spot's | |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "Final cash of a note, % of its notional, after costs; typical: median distance to the median; "
+        f"whole: the {s['whole']} notes whose two years are over",
+        "| Hedge | sd | sd, whole | typical | before costs | mean | costs | worst | worst tenth | lines left out | sd / spot's | |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for h, x in s["hedges"].items():
         ratio = f"{x['ratio'][0]:.2f} to {x['ratio'][1]:.2f}" if "ratio" in x else ""
         out.append(
-            f"| {h} | {x['sd']:.2f} | {x['typical']:.2f} | {x['sd before costs']:.2f} | {x['mean']:+.2f} | "
+            f"| {h} | {x['sd']:.2f} | {x.get('sd whole', math.nan):.2f} | {x['typical']:.2f} | {x['sd before costs']:.2f} | {x['mean']:+.2f} | "
             f"{x['costs']:.2f} | {x['worst']:+.2f} | {x['tail']:+.2f} | "
             f"{100 * x['left out']:.1f} % | {ratio} | {x.get('verdict', '')} |"
         )
@@ -772,6 +839,12 @@ def _load(year: int) -> tuple[list[date], dict]:
         )
 
 
+def bare(p: Pair) -> Pair:
+    """The pair without its quotes: what `summary` reads of it."""
+    a, b = (real.Day(d.date, d.as_of, {}) for d in (p.a, p.b))
+    return Pair(a, b, p.elapsed, {}, {}, p.reach, p.one_session)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -780,6 +853,9 @@ def main() -> None:
         "--years", type=int, nargs="*", default=list(range(2010, 2027)), metavar="YEAR"
     )
     ap.add_argument("--workers", type=int, default=4, help="processes that compute")
+    ap.add_argument(
+        "--keep", help="pickle the accounts here before summing them up; not to share"
+    )
     ap.add_argument("--json", help="write the figures here (aggregates)")
     a = ap.parse_args()
     sessions, days = [], {}
@@ -787,7 +863,12 @@ def main() -> None:
         for s, d in pool.map(_load, sorted(a.years)):
             sessions += s
             days |= d
-    result = summary(replay(sessions, days, a.workers))
+    run = replay(sessions, days, a.workers)
+    if a.keep:
+        # Not the closes: their dates, and what each account ended with.
+        kept = run | {"pairs": [bare(p) for p in run["pairs"]]}
+        Path(a.keep).write_bytes(pickle.dumps(kept))
+    result = summary(run)
     if a.json:
         Path(a.json).write_text(json.dumps(result))
     print(report(result))
