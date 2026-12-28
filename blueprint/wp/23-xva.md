@@ -4891,7 +4891,7 @@ One pass serves every date t. The amounts are put on SIMM's twelve vertices befo
 
 On the paths the swap's margin is within 0.3 % of today's (root mean square) at every date but the fixings, where the script has read its coupon and the native swap still holds it as floating; the averages of the swaption and of the Bermudan are within 2 %. On one path the Bermudan's gap is larger: 0.7 to 1.8 % of today's margin up to nine months, up to 8 % around the rights, the noise and the pieces of a regression. A digital has the delta by vertex and the vega of its closed form, and its margin a year later on the paths; a claim knocked in by a past condition has exactly nothing on the paths where it failed, and the margin of the bonds left within 3 % on the others, whatever the units; two caplets put their vegas on their own expiries; a target redemption has the total delta (3 %) and vega (5 %) of its bumped price.
 
-**Cost.** The simulation takes 2.5 times longer: 0.4 to 1.0 s on the scripts above, one thread. A script with many events pays more: 20.7 s for a monthly cap of 10 years (10,000 paths). A run without a margin on the same engine pays nothing for it. The paths' derivatives count in the memory limit.
+**Cost.** The simulation takes 2.5 times longer: 0.4 to 1.0 s on the scripts above, one thread. A script with many events pays more: 20.7 s against 5.7 s for a monthly cap of 10 years (2,000 paths, 20,000 pilot paths, one thread). A run without a margin on the same engine pays nothing for it. The paths' derivatives count in the memory limit.
 
 In the API, the 10-year swap written as a script (5,000 paths, 4 cores) takes 7.2 s under SIMM and 3.7 s under the regression model.
 
