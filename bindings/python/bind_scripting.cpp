@@ -667,14 +667,12 @@ static py::dict price_script(const std::string &script, double spot, double rate
         std::string bump_note;
         if (res.risks)
         {
-            // Feller's condition is the variance's of an Euler step's square
-            // root: neither remedy is for rough Bergomi, whose kind is
-            // Heston's too and whose variance is lognormal (#949), nor for
-            // Heston-Hull-White. Its lastStepDigital is
-            // the simulated spot's, with no volatility to divide by (the API
-            // warns that its greeks miss the jump), and its adjoint is that of
-            // QE's own path, within its errors of the bumps below Feller too
-            // (WP 34 § #749).
+            // Neither remedy is for rough Bergomi, whose kind is Heston's too:
+            // its variance is lognormal, with no Feller condition (#949). Nor
+            // for Heston-Hull-White: its lastStepDigital is the simulated
+            // spot's, with no volatility to divide by (the API warns that its
+            // greeks miss the jump), and its adjoint is that of QE's own path,
+            // within its errors of the bumps below Feller too (WP 34 § #749).
             const bool euler_adjoint = model != "heston_hull_white" && model != "rough_bergomi";
             std::optional<scripting::Advice> withheld;
             if (euler_adjoint)
