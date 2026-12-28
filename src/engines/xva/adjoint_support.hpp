@@ -159,11 +159,11 @@ namespace quantModeling::xva_adjoint
         bool multi_before = aad::Tape::is_multi();
         std::size_t num_adj_before = aad::Node::num_adj;
 
-        explicit TapeScope(aad::Tape *tape)
+        explicit TapeScope(aad::Tape *tape, std::size_t outputs = kXvaOutputs)
         {
             Number::tape = tape;
             aad::Tape::set_multi(true);
-            aad::Node::num_adj = kXvaOutputs;
+            aad::Node::num_adj = outputs;
         }
         ~TapeScope()
         {
@@ -210,6 +210,8 @@ namespace quantModeling::xva_adjoint
         std::vector<xva::BasicProgramAccrued<T>> accrued;
         std::vector<xva::BasicProgramOptionDate<T>> option_dates;
         std::vector<xva::BasicProgramOptionBond<T>> option_bonds;
+        /// Filled where program_underlying_price() is asked for.
+        std::vector<xva::BasicProgramExp<T>> annuity_exps;
 
         xva::BasicProgramView<T> view(const xva::ExposureProgram &p) const
         {
@@ -223,7 +225,9 @@ namespace quantModeling::xva_adjoint
                     option_bonds.data(),
                     p.intervals.data(),
                     static_cast<int>(p.trades.size()),
-                    static_cast<int>(p.dates)};
+                    static_cast<int>(p.dates),
+                    p.annuities.data(),
+                    annuity_exps.data()};
         }
     };
 
@@ -460,10 +464,14 @@ namespace quantModeling::xva_adjoint
      * `chain(setup, output, risks)` adds, at the end of a batch, what reaches
      * the inputs without the tape: through leaves of the set-up whose
      * derivatives are known (fitted coefficients, regression_adjoint.hpp).
+     *
+     * The first `outputs` of XvaOutput are differentiated; the others stay
+     * at zero.
      */
     template <class NumberParams, class NumberSetup, class Record, class Evaluate, class Chain>
     XvaRisks xva_risks_over_batches(std::size_t paths, ThreadPool *pool, const std::vector<const Real *> &levels,
-                                    const Record &record, const Evaluate &evaluate, const Chain &chain)
+                                    const Record &record, const Evaluate &evaluate, const Chain &chain,
+                                    std::size_t outputs = kXvaOutputs)
     {
         const std::size_t N = paths;
         const std::size_t batches = (N + kBatch - 1) / kBatch;
@@ -484,7 +492,7 @@ namespace quantModeling::xva_adjoint
         for (auto &state : states)
             state = std::make_unique<ThreadState>();
 
-        std::vector<std::array<Real, kXvaOutputs>> means(batches);
+        std::vector<std::array<Real, kXvaOutputs>> means(batches, std::array<Real, kXvaOutputs>{});
         std::vector<Real> batch_risks(batches * kXvaOutputs * P, 0.0);
         const auto started = std::chrono::steady_clock::now();
         for_each_batch(
@@ -492,7 +500,7 @@ namespace quantModeling::xva_adjoint
             [&](std::size_t b, std::size_t first, std::size_t size)
             {
                 ThreadState &st = *states[ThreadPool::thread_num()];
-                const TapeScope scope(&st.tape);
+                const TapeScope scope(&st.tape, outputs);
                 if (!st.initialised)
                 {
                     st.tape.rewind();
@@ -506,7 +514,7 @@ namespace quantModeling::xva_adjoint
                 {
                     st.tape.rewind_to_mark();
                     evaluate(st.setup, first + p, *st.workspace, out);
-                    for (std::size_t o = 0; o < kXvaOutputs; ++o)
+                    for (std::size_t o = 0; o < outputs; ++o)
                     {
                         sum[o] += out[o].value();
                         out[o].adjoint(o) = 1.0; // this output's own component
@@ -517,7 +525,7 @@ namespace quantModeling::xva_adjoint
                 // risks of this batch.
                 Number::propagate_mark_to_start_multi();
                 const std::vector<const Number *> leaves = st.params.all();
-                for (std::size_t o = 0; o < kXvaOutputs; ++o)
+                for (std::size_t o = 0; o < outputs; ++o)
                 {
                     means[b][o] = sum[o] / static_cast<Real>(size);
                     Real *row = batch_risks.data() + (b * kXvaOutputs + o) * P;
@@ -554,6 +562,8 @@ namespace quantModeling::xva_adjoint
             }
         }
         result.batch_risks = std::move(batch_risks);
+        for (std::size_t b = 0; b < batches; ++b)
+            result.batch_paths.push_back(std::min(kBatch, N - b * kBatch));
         return result;
     }
 

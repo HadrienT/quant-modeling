@@ -9,6 +9,7 @@
 #include "quantModeling/risk/regulatory/sa_ccr.hpp"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace quantModeling
@@ -255,6 +256,15 @@ namespace quantModeling
 
     /// The PD floor of CRE32.4.
     inline constexpr Real irb_pd_floor = 0.0005;
+
+    /**
+     * @brief Capital per unit of an internal model's EAD, default risk and
+     *        CVA, for an effective maturity: the default charge caps it at
+     *        five years, BA-CVA does not, and an internal model's EAD is not
+     *        discounted again (MAR50.15). Both are affine in the maturity, the
+     *        default one up to its cap, the CVA one proportional.
+     */
+    std::pair<Real, Real> internal_model_rates(const CapitalTerms &terms, Time maturity);
 
     /**
      * @brief A trade as SA-CCR sees it `t` years from now: maturities and the

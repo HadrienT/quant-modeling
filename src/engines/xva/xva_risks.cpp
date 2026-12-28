@@ -1,6 +1,7 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 
 #include "adjoint_support.hpp"
+#include "path_adjustments.hpp"
 #include "regression_adjoint.hpp"
 
 #include "quantModeling/aad/number.hpp"
@@ -48,6 +49,7 @@ namespace quantModeling
             T a, sigma;
             std::vector<T> hazard_c, hazard_i;
             T lgd_c, lgd_i, spread_b, spread_l;
+            std::vector<T> extra; ///< add_extra_inputs()
 
             /// Every input in the order of XvaRisks::factors.
             std::vector<const T *> all() const
@@ -63,6 +65,8 @@ namespace quantModeling
                     out.push_back(&h);
                 for (const T *x : {&lgd_c, &lgd_i, &spread_b, &spread_l})
                     out.push_back(x);
+                for (const T &x : extra)
+                    out.push_back(&x);
                 return out;
             }
 
@@ -83,6 +87,8 @@ namespace quantModeling
                 q.lgd_i = U(lgd_i);
                 q.spread_b = U(spread_b);
                 q.spread_l = U(spread_l);
+                for (const T &x : extra)
+                    q.extra.emplace_back(x);
                 return q;
             }
         };
@@ -120,6 +126,13 @@ namespace quantModeling
             std::vector<Real> widths;
             std::uint64_t seed = 0;
             std::vector<Callable> callables;
+            /// Initial margin, capital, hazards that follow the value.
+            PathAdjustments adjustments;
+            /// Per trade, its index among the options whose SA-CCR delta is
+            /// the path's, or -1.
+            std::vector<int> capital_option;
+
+            bool flows() const { return collateralised && (plan.needs_cashflows() || adjustments.margin); }
 
             /// XvaValues::smoothing_widths.
             std::vector<Real> all_widths() const
@@ -252,6 +265,7 @@ namespace quantModeling
             T held_today;
             /// Per Fixed::callables: its regressions' coefficients.
             std::vector<std::vector<T>> fitted;
+            AdjustmentSetup<T> adjustments; ///< when the run has some
         };
 
         /// The coefficients of the trades and the dynamics: what a path of the
@@ -378,6 +392,7 @@ namespace quantModeling
         template <class T>
         void build(const Fixed &f, const Params<T> &p, Setup<T> &s)
         {
+            using std::exp;
             Model<T> m(f, p);
             build_terms(f, m, s);
             for (const Callable &c : f.callables)
@@ -387,14 +402,26 @@ namespace quantModeling
 
             // The collateral held today: the call on today's value.
             s.held_today = T(0.0);
+            T value(0.0);
             if (f.collateralised)
             {
-                T value = program_value_today(f.program, s, m);
+                value = program_value_today(f.program, s, m);
                 for (const Callable &c : f.callables)
                     value += f.program.trades[c.trade].quantity * c.slopes.template value_today<T>(p.all());
                 s.held_today =
                     balance_after_call(T(0.0), variation_margin_required(value, f.plan.terms), f.plan.terms);
             }
+            if (!f.adjustments.any())
+                return;
+            if (f.adjustments.options > 0)
+                for (const xva::BondSource &b : f.program.annuity_sources)
+                {
+                    const T G = m.G(b.from, b.to);
+                    s.annuity_exps.push_back(
+                        {T(b.raw * exp(m.log_discount(b.to) - m.log_discount(b.from) - 0.5 * G * G * m.y(b.from))), G});
+                }
+            build_adjustments(f.adjustments, f, p, [&m](Time t)
+                              { return m.log_discount(t); }, value, s.adjustments);
         }
 
         CollateralPlanView view_of(const Fixed &f)
@@ -408,8 +435,14 @@ namespace quantModeling
         struct Workspace
         {
             std::vector<T> state, value, flow, held;
-            explicit Workspace(std::size_t n)
-                : state(n), value(n), flow(n), held(n) {}
+            PathRows<T> rows; ///< of the adjustments that read more than these
+            AdjustmentRows<T> amounts;
+            explicit Workspace(const Fixed &f)
+                : state(f.times.size()), value(f.times.size()), flow(f.times.size()), held(f.times.size())
+            {
+                if (f.adjustments.any())
+                    rows.resize(f.adjustments);
+            }
         };
 
         /**
@@ -555,16 +588,17 @@ namespace quantModeling
         };
 
         /// One path: its state, the value of the netting set at every date,
-        /// the collateral, and its own CVA, DVA, FCA, FBA and unilateral CVA.
+        /// its cash flows when they are read, and the collateral.
         template <class T>
-        void evaluate_path(const Fixed &f, const Setup<T> &s, std::uint64_t path, Workspace<T> &ws,
-                           std::array<T, kXvaOutputs> &out)
+        void simulate_path(const Fixed &f, const Setup<T> &s, std::uint64_t path, Workspace<T> &ws)
         {
             using std::exp;
             const xva::ExposureProgram &prog = f.program;
             const xva::BasicProgramView<T> view = s.view(prog);
             const int n = static_cast<int>(f.times.size());
-            const bool flows = f.collateralised && f.plan.needs_cashflows();
+            const bool flows = f.flows();
+            const auto capital_option = [&f](std::size_t k)
+            { return f.adjustments.options > 0 ? f.capital_option[k] : -1; };
 
             // The draws of the pricing engine: Φ⁻¹(Philox(seed, path, i)).
             PhiloxGaussianSource gaussian(f.seed, path);
@@ -627,10 +661,22 @@ namespace quantModeling
                 const T at_expiry = xva::program_linear_value(view, trade, e, state);
                 const Real width = f.widths[k];
                 const Real v = value_of(at_expiry);
+                const int option = capital_option(k);
+                T *const exercised = option < 0 ? nullptr : &ws.rows.exercised[static_cast<std::size_t>(option)];
+                if (option >= 0)
+                {
+                    *exercised = T(0.0);
+                    for (int i = 0; i < e; ++i)
+                        ws.rows.underlying[static_cast<std::size_t>(option) * f.times.size() +
+                                           static_cast<std::size_t>(i)] =
+                            xva::program_underlying_price(view, trade, i, state);
+                }
                 if (width > 0.0 ? v <= -width : !(v > 0.0))
                     continue;
                 if (!(width > 0.0) || v >= width)
                 {
+                    if (exercised != nullptr)
+                        *exercised = T(1.0);
                     ws.value[e] += q * at_expiry;
                     for (int i = e + 1; i < n; ++i)
                     {
@@ -641,6 +687,8 @@ namespace quantModeling
                     continue;
                 }
                 const T gate = 0.5 + at_expiry / (2.0 * width);
+                if (exercised != nullptr)
+                    *exercised = gate;
                 ws.value[e] += q * gate * at_expiry;
                 for (int i = e + 1; i < n; ++i)
                 {
@@ -653,23 +701,101 @@ namespace quantModeling
             for (std::size_t c = 0; c < f.callables.size(); ++c)
                 add_callable(f, s, c, view, flows, ws);
 
-            const CollateralPlanView plan = view_of(f);
             if (f.collateralised)
-                collateral_balances(plan, ws.value.data(), ws.held.data(), s.held_today);
+                collateral_balances(view_of(f), ws.value.data(), ws.held.data(), s.held_today);
+        }
 
+        /// The discount weight of date i, D(t_i) in the simulation's measure.
+        template <class T>
+        T discount_weight(const Setup<T> &s, const Workspace<T> &ws, std::size_t i)
+        {
+            using std::exp;
+            return s.dynamics.weight_scale[i] * exp(s.dynamics.weight_G[i] * ws.state[i]);
+        }
+
+        /// The exposure of the simulated path at reporting date r, before any
+        /// initial margin.
+        template <class T>
+        T exposure_at(const Fixed &f, const Setup<T> &s, const CollateralPlanView &plan, const Workspace<T> &ws,
+                      std::size_t r)
+        {
+            if (!f.collateralised)
+                return ws.value[static_cast<std::size_t>(f.plan.reporting[r])];
+            return collateralised_value(plan, static_cast<int>(r), ws.value.data(), ws.flow.data(), ws.held.data(),
+                                        s.held_today);
+        }
+
+        /// The simulated path as path_adjustments.hpp reads it.
+        template <class T>
+        void fill_rows(const Fixed &f, const Setup<T> &s, const Workspace<T> &ws, PathRows<T> &rows)
+        {
+            const CollateralPlanView plan = view_of(f);
+            for (std::size_t i = 0; i < f.times.size(); ++i)
+            {
+                rows.value[i] = ws.value[i];
+                if (f.flows())
+                    rows.flow[i] = ws.flow[i];
+                rows.weight[i] = discount_weight(s, ws, i);
+            }
+            for (std::size_t r = 0; r < f.plan.reporting.size(); ++r)
+                rows.exposure[r] = exposure_at(f, s, plan, ws, r);
+        }
+
+        /// The adjustments of one path.
+        template <class T>
+        void evaluate_path(const Fixed &f, const Setup<T> &s, std::uint64_t path, Workspace<T> &ws,
+                           std::array<T, kXvaOutputs> &out)
+        {
+            simulate_path(f, s, path, ws);
+            if (f.adjustments.any())
+            {
+                fill_rows(f, s, ws, ws.rows);
+                evaluate_adjustments(f.adjustments, s.adjustments, ws.rows, ws.amounts, out);
+                return;
+            }
+            const CollateralPlanView plan = view_of(f);
             for (T &o : out)
                 o = T(0.0);
-            const std::size_t m = f.plan.reporting.size();
-            for (std::size_t r = 0; r < m; ++r)
+            for (std::size_t r = 0; r < f.plan.reporting.size(); ++r)
             {
-                const int i = f.plan.reporting[r];
-                const T v = s.dynamics.weight_scale[i] * exp(s.dynamics.weight_G[i] * ws.state[i]) *
-                            (f.collateralised
-                                 ? collateralised_value(plan, static_cast<int>(r), ws.value.data(), ws.flow.data(),
-                                                        ws.held.data(), s.held_today)
-                                 : ws.value[i]);
+                const T v = discount_weight(s, ws, static_cast<std::size_t>(f.plan.reporting[r])) *
+                            exposure_at(f, s, plan, ws, r);
                 accumulate_outputs(v, r, s.weights, out);
             }
+        }
+
+        /// Solves what the adjustments hold, on the paths [first, first + count).
+        void solve(Fixed &f, const Params<Real> &p, const ExposureSimulationSettings &settings,
+                   const XvaRiskInputs &inputs, std::size_t first, std::size_t count, ThreadPool *pool)
+        {
+            if (!f.adjustments.solved())
+                return;
+            Setup<Real> setup;
+            build(f, p, setup);
+            Model<Real> m(f, p);
+            SolveInputs in{inputs, first, count, settings.memory_limit_bytes, {}};
+            for (const Time t : f.times)
+                in.discount.push_back(std::exp(m.log_discount(t)));
+            solve_adjustments(
+                f.adjustments, in,
+                [&]
+                {
+                    Setup<Real> now;
+                    build(f, p, now);
+                    return now.adjustments;
+                },
+                [&]() -> PathReader
+                {
+                    auto ws = std::make_shared<Workspace<Real>>(f);
+                    return [&f, &setup, ws](std::size_t path, PathRows<Real> &rows)
+                    {
+                        simulate_path(f, setup, path, *ws);
+                        fill_rows(f, setup, *ws, rows);
+                        rows.underlying = ws->rows.underlying;
+                        rows.exercised = ws->rows.exercised;
+                    };
+                },
+                pool);
         }
 
     } // namespace
@@ -795,6 +921,11 @@ namespace quantModeling
         add(XvaRiskFactor::MeanReversion, 0.0, "Hull-White mean reversion");
         add(XvaRiskFactor::Sigma, 0.0, "Hull-White volatility");
         add_credit_and_funding(add, inputs, f, p);
+        int options = 0;
+        for (const xva::ProgramTrade &trade : f.program.trades)
+            f.capital_option.push_back(trade.expiry >= 0 && trade.annuity_begin >= 0 ? options++ : -1);
+        f.adjustments = plan_adjustments(inputs, f.times, f.plan, f.capital_option);
+        add_extra_inputs(add, inputs, f.adjustments, p.extra);
 
         // How the fitted values move with the curve and the model: the pilot
         // again, in the inputs before the credit ones.
@@ -955,13 +1086,14 @@ namespace quantModeling
         const auto started = std::chrono::steady_clock::now();
         prepare_risk_run(settings, inputs, run, false, pool);
         const double prepared = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        solve(run.fixed, run.params, settings, inputs, 0, settings.paths, pool);
         const Fixed &f = run.fixed;
         Setup<Real> setup;
         build(f, run.params, setup);
 
         XvaValues result = xva_values_over_batches(
             settings.paths, pool, [&f]
-            { return Workspace<Real>(f.times.size()); },
+            { return Workspace<Real>(f); },
             [&](Workspace<Real> &ws, std::size_t path, std::array<Real, kXvaOutputs> &out)
             { evaluate_path(f, setup, path, ws, out); });
         result.smoothing_widths = f.all_widths();
@@ -978,27 +1110,33 @@ namespace quantModeling
         const auto started = std::chrono::steady_clock::now();
         prepare_risk_run(settings, inputs, run, inputs.move_regressions, pool);
         const double prepared = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        solve(run.fixed, run.params, settings, inputs, 0, settings.paths, pool);
         const Fixed &f = run.fixed;
-        XvaRisks result = xva_risks_over_batches<Params<Number>, Setup<Number>>(
-            settings.paths, pool, run.params.all(),
-            [&](Params<Number> &q, Setup<Number> &setup)
-            {
-                // The inputs are the leaves, in the order of Params::all();
-                // the set-up is recorded once, before the mark.
-                q = run.params.as<Number>();
-                build(f, q, setup);
-                return std::make_unique<Workspace<Number>>(f.times.size());
-            },
-            [&f](const Setup<Number> &setup, std::size_t path, Workspace<Number> &ws,
-                 std::array<Number, kXvaOutputs> &out)
-            { evaluate_path(f, setup, path, ws, out); },
-            [&f](const Setup<Number> &setup, std::size_t output, Real *risks)
-            {
-                for (std::size_t c = 0; c < f.callables.size(); ++c)
-                    f.callables[c].slopes.chain([&](std::size_t j)
-                                                { return const_cast<Number &>(setup.fitted[c][j]).adjoint(output); },
-                                                risks);
-            });
+        const auto adjoint = [&](std::size_t paths)
+        {
+            return xva_risks_over_batches<Params<Number>, Setup<Number>>(
+                paths, pool, run.params.all(),
+                [&](Params<Number> &q, Setup<Number> &setup)
+                {
+                    // The inputs are the leaves, in the order of Params::all();
+                    // the set-up is recorded once, before the mark.
+                    q = run.params.as<Number>();
+                    build(f, q, setup);
+                    return std::make_unique<Workspace<Number>>(f);
+                },
+                [&f](const Setup<Number> &setup, std::size_t path, Workspace<Number> &ws,
+                     std::array<Number, kXvaOutputs> &out)
+                { evaluate_path(f, setup, path, ws, out); },
+                [&f](const Setup<Number> &setup, std::size_t output, Real *risks)
+                {
+                    for (std::size_t c = 0; c < f.callables.size(); ++c)
+                        f.callables[c].slopes.chain([&](std::size_t j)
+                                                    { return const_cast<Number &>(setup.fitted[c][j]).adjoint(output); },
+                                                    risks);
+                },
+                f.adjustments.outputs());
+        };
+        XvaRisks result = adjoint(settings.paths);
         result.smoothing_widths = f.all_widths();
         result.regressions = run.kept;
         result.fit_seconds = run.fit_seconds;
@@ -1006,6 +1144,10 @@ namespace quantModeling
         result.factors = run.factors;
         result.tenors = run.tenors;
         result.labels = run.labels;
+        add_noise_of_solving(
+            run.fixed.adjustments, result,
+            [&](std::size_t first, std::size_t count)
+            { solve(run.fixed, run.params, settings, inputs, first, count, pool); }, adjoint);
         return result;
     }
 
