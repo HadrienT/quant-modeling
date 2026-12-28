@@ -2519,7 +2519,7 @@ export interface components {
             initial_margin: boolean;
             /**
              * Initial Margin Model
-             * @description simm: ISDA SIMM from the sensitivities of each scenario (swaps and European swaptions only). regression: a model of the margin, fitted on the simulated values. auto: SIMM when every trade can give its sensitivities, the regression otherwise
+             * @description simm: ISDA SIMM from the sensitivities of each scenario (swaps, European and Bermudan swaptions). regression: a model of the margin, fitted on the simulated values. auto: SIMM when every trade can give its sensitivities, the regression otherwise
              * @default auto
              * @enum {string}
              */
@@ -8164,6 +8164,12 @@ export interface components {
             /** Delta */
             delta: number;
             /**
+             * Rates
+             * @description The rates the delta is a sensitivity to
+             * @enum {string}
+             */
+            rates: "zero" | "market";
+            /**
              * Total
              * @description Margin received
              */
@@ -9831,7 +9837,7 @@ export interface components {
             csa?: components["schemas"]["CsaInput"] | null;
             /**
              * Device
-             * @description Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back
+             * @description Where the paths are valued. auto: the GPU when the server has one, no trade is a script and the margin is not SIMM to market rates or with a Bermudan, the CPU otherwise; the response says which and why. gpu refuses to fall back
              * @default auto
              * @enum {string}
              */
@@ -9901,6 +9907,13 @@ export interface components {
              * @default 42
              */
             seed: number;
+            /**
+             * Simm Rates
+             * @description The rates SIMM's delta is a sensitivity to: the cash and par swap rates the curve is built from, as the methodology asks (on the CPU), or its zero rates. Read when the initial margin is SIMM
+             * @default market
+             * @enum {string}
+             */
+            simm_rates: "zero" | "market";
             /**
              * Simm Version
              * @description Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it
