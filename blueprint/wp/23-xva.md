@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, the sensitivities of Bermudans and American options through their regressions, a second currency next to shares, scripts on one share, wrong-way risk in every adjustment, the recursive FVA, the volatility of a spot by period, as an option, and the Bermudans' continuation on nodes instead of a regression (#946) (§14.16–§14.17, §14.19–§14.31). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, the sensitivities of Bermudans and American options through their regressions, a second currency next to shares, scripts on one share, wrong-way risk in every adjustment, the recursive FVA, the volatility of a spot by period, as an option, and the Bermudans' continuation on nodes instead of a regression (#946), and a certificate of the regressions' bias on a CVA (#947) (§14.16–§14.17, §14.19–§14.32). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -4037,6 +4037,73 @@ therefore the regression's, a little off the one of the valuation.
 **Not covered.** The two-currency engine and the SIMM per path refuse a Bermudan as
 before, for want of a formula to differentiate and no longer for a pilot.
 
+### 14.32 The bias of a regression on the CVA: a certificate (#947, 2026-12-28)
+
+A regression serves every path with the same error, so the simulation's error bar
+does not show it. The study of #374 (WP 41 §3, PR 951) measured it on trades of its
+own; here it is measured on the engine's scripts.
+
+**The certificate.** `HullWhiteExposureEngine::certify_regression()`
+(`engines/xva/regression_certificate.hpp`), on demand, never run by a request. From
+the state of an outer path at an exposure date it averages again, over $2^l$ inner
+paths, the flows still to come, and returns the bias of
+$\sum_i a_i E[D(t_i) V(t_i)^+]$ with its half-width at 95 %. Levels are coupled by
+the antithetic halves of the inner paths, and the first is read on the same outer
+path as the fitted value; a planning run picks the levels and the samples. It takes
+a netting set without a CSA: closed forms and nodes count as exact. It certifies the
+value under the exercise rule the trade holds, not the rule (§14.24's dual bound
+does that).
+
+**Checks.**
+- A swap written as a script, next to a native swap the other way: the certificate
+  gives the gap to the closed form, path by path the same scenarios
+  (`RegressionCertificate.OnASwapItIsTheGapToTheClosedForm`).
+- A ratchet cap, whose strike remembers the past fixings, has no closed form. A plain
+  nested simulation writes it again (its own payoff in C++, its own paths, under the
+  risk-neutral measure; it takes the date grid from the engine:
+  `qm_script_regression_bias check`). The two regressions, 5 % apart, lead to it (one
+  standard error, `benchmarks/results/2026-12-28-947-script-regression-bias.txt`):
+
+| CVA | 4 buckets of degree 2 (default) | One straight line, wrong on purpose |
+|---|---|---|
+| Engine, by regression, 10⁶ paths | −0.04608 ± 0.00006 | −0.04834 ± 0.00005 |
+| Bias found | +0.00030 ± 0.00004 | −0.00188 ± 0.00011 |
+| Corrected | −0.04638 ± 0.00008 | −0.04646 ± 0.00012 |
+| Paths, CPU | 1.5e7, 19 s | 4.9e6, 8 s |
+| Brute force, K = 64, 256 inner paths | −0.04633 ± 0.00004, −0.04632 ± 0.00008 | |
+
+**Where it says nothing.** A netting set hardly ever worth something (a payer swap at
+10 % or more on a 4 % curve) shows its few positive scenarios to too few samples: the
+half-width is then infinite, not zero, and `bias` means nothing.
+
+**The engine's scripts** (`qm_script_regression_bias bias`, 40 000 pilot paths, what
+the site draws for 10 000; six pilots; bias in % of the CVA's size, > 0 when the CVA
+is too small; ± is the half-width at 95 %; in brackets the standard deviation from
+one pilot to the next, the certificate's own noise removed, which ± leaves out: over
+six pilots it adds 0.1 to 0.4 %):
+
+| Regression | Swap | Ratchet | Target redemption | Average call | Bermudan |
+|---|---|---|---|---|---|
+| 4 buckets (default) | +0.20 ± 0.22 (0.31) | +1.21 ± 0.22 (0.54) | +0.28 ± 0.38 (0.31) | −0.43 ± 0.21 (0.17) | −0.40 ± 0.36 (0.89) |
+| 16 buckets | +0.13 ± 0.22 (0.27) | +0.93 ± 0.22 (0.61) | +0.20 ± 0.38 (0.18) | −0.37 ± 0.21 (0.00) | −0.58 ± 0.38 (0.82) |
+| 4 buckets on the variable | +0.21 ± 0.22 (0.30) | +1.16 ± 0.24 (0.74) | +2.63 ± 0.44 (0.34) | +0.41 ± 0.22 (0.26) | −0.46 ± 0.37 (0.65) |
+| 4 buckets, pilot x 4 | +0.22 ± 0.22 (0.21) | +1.33 ± 0.22 (0.26) | +0.31 ± 0.38 (0.40) | −0.39 ± 0.22 (0.20) | −0.08 ± 0.36 (0.10) |
+| 16 buckets, pilot x 4 | +0.19 ± 0.22 (0.25) | +1.18 ± 0.21 (0.31) | +0.36 ± 0.37 (0.15) | −0.38 ± 0.22 (0.17) | −0.17 ± 0.36 (0.16) |
+
+**The defaults stay, and no figure of the site moves.**
+- *16 buckets instead of 4* takes at most 0.3 % off, on the ratchet, where 0.9 % is
+  left, within the error of the comparison. The study's basis bias of 0.37 % does not
+  show on these scripts.
+- *A pilot four times larger* leaves the bias where it is, for four to five times the
+  fitting time. It narrows the spread from pilot to pilot on the ratchet and the
+  Bermudan.
+- *The script's variable ahead of the state* is no rule: it makes the target
+  redemption swap 2.6 % wrong. It stays behind `bucket_on_variable`, off.
+
+The largest bias, 1.2 %, is of the size of the Monte-Carlo error of a CVA on 10 000
+paths. The certificate is there for the next product or basis; the multi-asset
+scripts, where the study found 21 %, are not in this engine.
+
 ## 15. Tests de propriété
 
 La règle du dépôt (tester des propriétés plutôt que des égalités) s'applique
@@ -4229,6 +4296,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A8 | Pilote sous la mesure historique : la règle de couverture (3 σ du pilote pour 4 σ des scénarios) est une heuristique | à valider sur des dynamiques extrêmes. **Measured (2026-12-27): the rule fails** when the model's mean reversion times the horizon is large (a = 15 %, 20 years), even under ordinary historical dynamics (EE off by 5 % to 13 % of its peak). `PilotCoverage::PerDate` holds 0.8 % on the 72 cases; opt-in, since it moves the PFE and EEPE of the netting sets concerned (§14.24). Open: the default |
 | A9 | Courbe de forwards en dents de scie sur les données DTCC (lissage, ou ajustement de la courbe aux transactions) | visible dans Market et dans tout profil d'exposition |
 | A10 | The Bermudan's continuation on nodes of the state instead of a regression on a pilot (#946) | no pilot, no noise. **Done (2026-12-28, §14.31)**: at most 7e-4 % of the value off the lattice, six to eight times less CPU; under a CSA the regression overstated the EEPE by 4 % to 39 % against the lattice. Open: two currencies, the pathwise risks |
+| A11 | The bias a regression puts in the CVA, invisible in its error bar (#947) | a nested certificate, on demand. **Done (2026-12-28, §14.32)**: 1.2 % at most on five scripts, no better setting found, the defaults stay. Open: scripts under a CSA (#956), several assets |
 
 ### Marge, financement et capital (X5)
 

@@ -52,6 +52,9 @@ namespace quantModeling
     {
         /// The regression of the value on the state and the variables.
         AmcSettings regression;
+        /// Cut the buckets on the first of the script's variables that is a
+        /// number at that date, rather than on the state (#947).
+        bool bucket_on_variable = false;
         /// Paths of the script's own pricing, which gives its value today
         /// and, for a script with exercise(), fits the exercise rule.
         int pricing_paths = 50000;

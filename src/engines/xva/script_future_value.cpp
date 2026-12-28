@@ -34,7 +34,7 @@ namespace quantModeling
           public:
             ScriptFutureValue(std::string script, const ValuationContext &ctx,
                               const HullWhiteCurveModel &model, const ScriptExposureSettings &settings)
-                : script_(std::move(script)), ctx_(ctx), model_(model), regression_(resolved(settings.regression))
+                : script_(std::move(script)), ctx_(ctx), model_(model), regression_(resolved(settings.regression)), state_last_(settings.bucket_on_variable)
             {
                 if (settings.regression.target != RegressionTarget::Realised)
                     throw InvalidInput("script future value: a script is regressed from its own cash flows only");
@@ -203,9 +203,13 @@ namespace quantModeling
                             if (it == by_regime.end())
                                 it = by_regime.insert(by_regime.end(), {key, Points{}});
                             Points &sample = it->second;
-                            sample.rows.push_back(pilot.state_row(p)[i]);
+                            const Real x = pilot.state_row(p)[i];
+                            if (!state_last_)
+                                sample.rows.push_back(x);
                             for (const std::size_t v : f.numbers)
                                 sample.rows.push_back(vars[v]);
+                            if (state_last_)
+                                sample.rows.push_back(x);
                             sample.targets.push_back(future[p] / pilot.deflator_row(p)[i]);
                         }
                         for (auto &[regime, sample] : by_regime)
@@ -255,12 +259,7 @@ namespace quantModeling
                 Scratch &scratch = static_cast<Scratch &>(*workspace);
                 run(scratch, state);
                 if (cashflows != nullptr)
-                {
-                    std::fill(cashflows, cashflows + dates, 0.0);
-                    for (std::size_t e = 0; e < events_.size(); ++e)
-                        cashflows[event_date_[e]] +=
-                            scratch.cumulative[e] - (e == 0 ? 0.0 : scratch.cumulative[e - 1]);
-                }
+                    flows_of(scratch, dates, cashflows);
                 std::array<Real, kMaxRegressors> z{};
                 std::array<Real, kMaxRegressors> key{};
                 for (std::size_t i = 0; i < dates; ++i)
@@ -271,9 +270,9 @@ namespace quantModeling
                         e == kNone ? nullptr : scratch.variables.data() + e * columns();
                     for (std::size_t k = 0; k < f.flags.size(); ++k)
                         key[k] = vars[f.flags[k]];
-                    z[0] = state[i];
+                    z[state_last_ ? f.numbers.size() : 0] = state[i];
                     for (std::size_t k = 0; k < f.numbers.size(); ++k)
-                        z[1 + k] = vars[f.numbers[k]];
+                        z[k + (state_last_ ? 0 : 1)] = vars[f.numbers[k]];
                     // A regime no pilot path was in: nothing to estimate it
                     // from, and it is worth nothing here.
                     values[i] = 0.0;
@@ -284,6 +283,14 @@ namespace quantModeling
                             break;
                         }
                 }
+            }
+
+            void path_cashflows(const Real *state, std::size_t dates, Real *cashflows, Real *,
+                                Workspace *workspace) const override
+            {
+                Scratch &scratch = static_cast<Scratch &>(*workspace);
+                run(scratch, state);
+                flows_of(scratch, dates, cashflows);
             }
 
             // One date at a time: a whole path each call. The engine does not
@@ -316,6 +323,14 @@ namespace quantModeling
                 /// by the values of the flags.
                 std::vector<std::pair<std::vector<Real>, BucketedRegression>> values;
             };
+
+            /// What the path just run pays on each grid date.
+            void flows_of(const Scratch &scratch, std::size_t dates, Real *cashflows) const
+            {
+                std::fill(cashflows, cashflows + dates, 0.0);
+                for (std::size_t e = 0; e < events_.size(); ++e)
+                    cashflows[event_date_[e]] += scratch.cumulative[e] - (e == 0 ? 0.0 : scratch.cumulative[e - 1]);
+            }
 
             static void require_finite(Real x)
             {
@@ -376,6 +391,8 @@ namespace quantModeling
             ValuationContext ctx_;
             const HullWhiteCurveModel &model_;
             AmcSettings regression_;
+            /// The state is the last regressor, after the script's variables.
+            bool state_last_;
             TimeLine events_;
             std::vector<SampleDef> defline_;
             std::size_t variables_ = 0;
