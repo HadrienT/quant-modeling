@@ -3,9 +3,9 @@ the test market of api/tests/test_xva.py (blueprint/wp/23-xva.md, § #154 S1/S2)
 
     PYTHONPATH=. python benchmarks/xva_bermudan_simm_figures.py
 
-What the page shows today (`auto`: the regression model for a Bermudan, SIMM to
-zero rates for swaps and swaptions) against SIMM by name, to zero rates then to
-market rates. CSA with withheld cash flows and initial margin, funding spread 50
+The regression model, SIMM to zero rates, then SIMM to market rates, which `auto`
+gives. Before 2026-12-28 `auto` was the first for a Bermudan, the second for swaps
+and European swaptions. CSA with withheld cash flows and initial margin, funding spread 50
 bp, 10 000 paths, three seeds averaged, on the CPU. No figure of a real market.
 Needs the `quantmodeling` module, and pytest (the test market is a fixture).
 """
@@ -20,7 +20,7 @@ import pytest
 CSA = {"cashflows": "withheld", "initial_margin": True}
 CASES = ("bermudan", "cancellable", "single_swap", "bought_swaption", "directional")
 MODELS = {
-    "auto": ("auto", "zero"),
+    "regression": ("regression", "zero"),
     "SIMM zero": ("simm", "zero"),
     "SIMM market": ("simm", "market"),
 }

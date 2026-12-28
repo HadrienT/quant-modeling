@@ -54,8 +54,8 @@ class CsaInput(BaseModel):
         default="auto",
         description="simm: ISDA SIMM from the sensitivities of each scenario "
         "(swaps, European and Bermudan swaptions). regression: a model of the "
-        "margin, fitted on the simulated values. auto: SIMM when every trade is a "
-        "swap or a European swaption, the regression otherwise",
+        "margin, fitted on the simulated values. auto: SIMM when every trade can "
+        "give its sensitivities, the regression otherwise",
     )
     initial_margin_today: Optional[float] = Field(
         default=None,
@@ -289,10 +289,10 @@ class XvaRequest(BaseModel):
         "default when left out; the response names it",
     )
     simm_rates: Literal["zero", "market"] = Field(
-        default="zero",
-        description="The rates SIMM's delta is a sensitivity to: the zero rates of "
-        "the curve, or the cash and par swap rates it is built from, as the "
-        "methodology asks (on the CPU). Read when the initial margin is SIMM",
+        default="market",
+        description="The rates SIMM's delta is a sensitivity to: the cash and par "
+        "swap rates the curve is built from, as the methodology asks (on the CPU), "
+        "or its zero rates. Read when the initial margin is SIMM",
     )
 
 

@@ -27,13 +27,11 @@ from .trades import _has_asset, _two_currencies
 def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
     """The model of the initial margin, and why. SIMM needs the sensitivities
     of every trade in every scenario: closed forms for swaps and European
-    swaptions, tables for a Bermudan (#154 S1), which takes SIMM when asked by
-    name; a script has none."""
+    swaptions, tables for a Bermudan (#154 S1); a script has none."""
     asked = req.csa.initial_margin_model
     no_formula = sorted(
         {s.kind for s in specs} - {"swap", "swaption", "cashflow", "bermudan"}
     )
-    bermudan = any(s.kind == "bermudan" for s in specs)
     if req.csa.initial_margin_today is not None:
         if asked == "simm":
             raise XvaInputError(
@@ -84,18 +82,12 @@ def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
             "needs. The margin is modelled instead: the 99 % quantile of the move of "
             "the value over ten days, fitted on the simulated paths."
         )
-    if bermudan and asked != "simm":
-        return "regression", (
-            "This portfolio holds a bermudan. The margin is modelled: the 99 % "
-            "quantile of the move of the value over ten days, fitted on the "
-            "simulated paths. ISDA SIMM can be asked for by name."
-        )
     return "simm", (
         "Chosen by hand."
         if asked == "simm"
-        else "Every trade is a swap or a European swaption, whose sensitivities are "
-        "known in closed form in each scenario: the margin is ISDA SIMM itself, the "
-        "rule the industry uses, rather than a model of it."
+        else "Every trade is a swap or a swaption, whose sensitivities are known in "
+        "each scenario: the margin is ISDA SIMM itself, the rule the industry uses, "
+        "rather than a model of it."
     )
 
 

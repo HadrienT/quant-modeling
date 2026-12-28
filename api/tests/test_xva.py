@@ -1165,10 +1165,10 @@ def test_a_sold_swaption_posts_what_the_bought_one_receives():
 
 def test_a_trade_without_a_formula_takes_the_regression_model_and_says_why():
     csa = {"cashflows": "withheld", "initial_margin": True}
-    body = run(portfolio="bermudan", csa=csa)
+    body = run(portfolio="scripted_swap", csa=csa)
     margin = body["initial_margin"]
     assert (margin["requested"], margin["model"]) == ("auto", "regression")
-    assert "bermudan" in margin["reason"] and margin["simm_today"] is None
+    assert "script" in margin["reason"] and margin["simm_today"] is None
     assert margin["today"] > 0
     # Asked for by name, it is refused with the reason, not replaced.
     r = client.post(
@@ -1195,21 +1195,28 @@ def test_a_trade_without_a_formula_takes_the_regression_model_and_says_why():
     assert r.status_code == 422 and "SIMM computes today" in r.text
 
 
-def test_a_bermudan_takes_simm_when_asked_by_name(store):
+def test_a_bermudan_takes_simm(store):
     """#154 S1: the sensitivities of a Bermudan on every path."""
     csa = {"cashflows": "withheld", "initial_margin": True}
-    asked = {**csa, "initial_margin_model": "simm"}
-    body = run(portfolio="bermudan", csa=asked, borrowing_spread=0.005)
+    body = run(portfolio="bermudan", csa=csa, borrowing_spread=0.005)
     margin = body["initial_margin"]
-    assert margin["model"] == "simm" and body["device"] == "cpu"
+    assert (margin["requested"], margin["model"]) == ("auto", "simm")
+    assert body["device"] == "cpu"
     today = margin["simm_today"]
     assert min(today["delta"], today["vega"], today["curvature"]) > 0
     # A bought option: more is received than posted.
     assert today["total_posted"] < today["total"] == pytest.approx(margin["today"])
     # ISDA's weights are those of a stress: more margin than the regression.
-    model = run(portfolio="bermudan", csa=csa, borrowing_spread=0.005)
+    regression = {**csa, "initial_margin_model": "regression"}
+    model = run(portfolio="bermudan", csa=regression, borrowing_spread=0.005)
     assert margin["today"] > 1.5 * model["initial_margin"]["today"]
     assert body["adjustments"]["mva"] < model["adjustments"]["mva"] < 0
+
+    # A run recorded when `auto` was the regression replays as such.
+    event = _recorded(store, portfolio="bermudan", csa=regression)
+    del event["payload"]["request"]["simm_rates"]
+    event["payload"]["request"]["csa"]["initial_margin_model"] = "auto"
+    assert xva_record.replay(event).outcome == valuation_replay.ReplayOutcome.REPRODUCED
 
 
 def test_simm_to_market_rates_is_a_choice_kept_for_the_replay(store):
@@ -1220,7 +1227,8 @@ def test_simm_to_market_rates_is_a_choice_kept_for_the_replay(store):
         for rates in ("zero", "market")
     )
     assert (
-        run(csa=csa, borrowing_spread=0.005)["initial_margin"] == zero["initial_margin"]
+        run(csa=csa, borrowing_spread=0.005)["initial_margin"]
+        == market["initial_margin"]
     )
     before, after = (b["initial_margin"]["simm_today"] for b in (zero, market))
     assert (before["rates"], after["rates"]) == ("zero", "market")
@@ -1230,11 +1238,11 @@ def test_simm_to_market_rates_is_a_choice_kept_for_the_replay(store):
     assert "zero rates are used here" in str(zero["methodology"])
     assert "{simm" not in str(market["methodology"])
 
-    event = _recorded(store, csa=csa, borrowing_spread=0.005, simm_rates="market")
+    event = _recorded(store, csa=csa, borrowing_spread=0.005)
     result = xva_record.replay(event)
     assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
     # A run recorded before the choice existed was to zero rates.
-    event = _recorded(store, csa=csa, borrowing_spread=0.005)
+    event = _recorded(store, csa=csa, borrowing_spread=0.005, simm_rates="zero")
     del event["payload"]["request"]["simm_rates"]
     assert xva_record.replay(event).outcome == valuation_replay.ReplayOutcome.REPRODUCED
 
@@ -1384,6 +1392,8 @@ def test_the_initial_margin_reduced_on_the_card_is_the_cubes(
         "csa": {"initial_margin": True, **csa},
         "borrowing_spread": 0.005,
         "wrong_way_risk": wrong_way_risk,
+        # To market rates SIMM is on the CPU.
+        "simm_rates": "zero",
     }
     cpu = run(device="cpu", **body)
     assert cpu["evaluation"] == "cube"

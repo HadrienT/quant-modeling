@@ -173,7 +173,7 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "move. This is a model of the margin, not the industry's rule (ISDA "
             "SIMM works from sensitivities): if you give today's actual margin, the "
             "whole profile is scaled to start from it.",
-            "When every trade is a swap or a European swaption, the margin is "
+            "When every trade is a swap or a swaption, the margin is "
             "instead ISDA SIMM itself (methodology version {simm_version}, interest "
             "rate risk class), computed in every scenario at every date from the "
             "sensitivities of that scenario: the PV01 at each of the twelve "
@@ -183,8 +183,9 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "flow's sensitivity to its own zero rate, shared between the two "
             "vertices around it; for an option, its vega at the normal volatility "
             "its price implies. {simm_rates} SIMM is "
-            "calibrated on a period of stress and comes out about one and a half times the regression model's margin.",
-            "A Bermudan takes SIMM when it is asked for by name. Its sensitivities "
+            "calibrated on a period of stress and comes out about one and a half "
+            "times the regression model's margin, and more than twice on a Bermudan.",
+            "A Bermudan's sensitivities "
             "are those of the exercise its lattice decides, tabulated before the "
             "simulation and read in every scenario; its vega is split between the "
             "European swaptions on its exercise dates.",
@@ -872,7 +873,7 @@ _SIMM_RATES = {
 
 def methodology(
     simm_version: str,
-    simm_rates: str = "zero",
+    simm_rates: str = "market",
     two_currencies: bool = False,
     equity: bool = False,
     jump: bool = False,

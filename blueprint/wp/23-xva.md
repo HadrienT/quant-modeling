@@ -4400,7 +4400,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | # | Amélioration | Pourquoi |
 |---|---|---|
 | S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression. **Not opened by X8-A1** (2026-12-27): that lot gives the derivative of an average to today's quotes; SIMM needs, on each path and date, the derivative of the trade's value to that date's curve. **Bermudans done (2026-12-28, § #154 S1 below), in the library**; scripts remain |
-| S2 | Sensibilités aux **taux de marché** (jacobienne taux zéro → taux de swap) | la méthodologie le demande (§22) ; l'écart est faible sur une courbe lisse mais non nul. **Done as an option of the library (2026-12-28, § #154 S2 below)**; zero rates stay the default until the site's figures are agreed |
+| S2 | Sensibilités aux **taux de marché** (jacobienne taux zéro → taux de swap) | la méthodologie le demande (§22) ; l'écart est faible sur une courbe lisse mais non nul. **Done as an option of the library (2026-12-28, § #154 S2 below)**; the default of the site since the same day |
 | S3 | Plusieurs devises et sous-courbes, inflation, base de change ; les autres classes de risque | la SIMM codée est celle d'un netting set de taux dans une devise |
 | S4 | Parts de chaque transaction sous SIMM par chemin | aujourd'hui calculées avec la régression recalée sur la SIMM |
 | S5 | Vega : interpolation dans le cube de vols plutôt que la vol propre de chaque swaption | suffisant tant que le modèle n'a qu'une volatilité |
@@ -4842,35 +4842,32 @@ The regression reads the model's own volatility, SIMM ISDA's stress weights, and
 
 The methodology's margin is about 3 % lower on an outright swap at this level of rates, and 8 % higher on the steepener, whose two legs offset less well.
 
-### § #154 S1 and S2 — in the API, on request (2026-12-28)
+### § #154 S1 and S2 — in the API, and the site's defaults (2026-12-28)
 
-**No figure of the site moves.** `initial_margin_model: "auto"` still gives a netting set with a Bermudan the regression model, and SIMM is still to zero rates. What a request can now ask for:
+**The defaults move**, by Hadrien's decision of 2026-12-28 on the figures below: under an initial margin, `initial_margin_model: "auto"` gives SIMM to a netting set with a Bermudan (it gave the regression model), and `simm_rates` is `"market"` (SIMM was to zero rates). The regression model and zero rates can still be asked for. A script keeps the regression model. The response names the rates used (`initial_margin.simm_today.rates`), and the methodology text says which they are.
 
-- `csa.initial_margin_model: "simm"` with a Bermudan, which was refused. A script and a trade of another kind stay refused by name, with the reason;
-- `simm_rates: "market"`, for any netting set under SIMM. The response names the rates used (`initial_margin.simm_today.rates`) and the methodology text says which they are.
+**On the CPU.** SIMM to market rates has no kernel: a margined netting set that ran on the card now runs on the CPU, and the response says so. On 4 CPU cores: 3.8 s for the Bermudan and 8.5 s for the directional book, 20,000 paths, the most the page offers.
 
-**Replay.** `simm_rates` is part of the recorded request. A run recorded before the field existed replays to zero rates, whatever the default becomes.
+**Replay.** `simm_rates` is part of the recorded request. A run recorded before the field existed replays to zero rates, and with the regression model where `auto` chose it for a Bermudan.
 
-**Figures** (`benchmarks/xva_bermudan_simm_figures.py`: synthetic market of the tests, notional of the demo netting sets, CSA with withheld cash flows and initial margin, funding spread 50 bp, 10,000 paths, mean of three seeds, CPU). For a book without a Bermudan the site already shows SIMM to zero rates.
+**Figures** (`benchmarks/xva_bermudan_simm_figures.py`: synthetic market of the tests, notional of the demo netting sets, CSA with withheld cash flows and initial margin, funding spread 50 bp, 10,000 paths, mean of three seeds, CPU). "SIMM, market rates" is the site now.
 
 | Netting set | Margin model | Received today | Posted today | MVA | CVA | DVA | KVA | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| Bermudan, 10y, first right at 1y | **the site today** (regression) | 125,575 | 125,575 | -4,131 | -38.2 | 22.6 | -4,041 | 1.3 |
+| Bermudan, 10y, first right at 1y | **the site before** (regression) | 125,575 | 125,575 | -4,131 | -38.2 | 22.6 | -4,041 | 1.3 |
 | Bermudan, 10y, first right at 1y | SIMM, zero rates | 316,129 | 276,082 | -5,922 | -1.1 | 0.5 | -2,388 | 1.6 |
 | Bermudan, 10y, first right at 1y | SIMM, market rates | 311,592 | 271,545 | -5,683 | -1.7 | 0.9 | -2,468 | 1.8 |
-| Cancellable swap 10y | **the site today** (regression) | 179,441 | 179,441 | -3,757 | -20.5 | 5.6 | -4,417 | 1.4 |
+| Cancellable swap 10y | **the site before** (regression) | 179,441 | 179,441 | -3,757 | -20.5 | 5.6 | -4,417 | 1.4 |
 | Cancellable swap 10y | SIMM, zero rates | 421,573 | 383,430 | -5,412 | -0.6 | 0.1 | -3,470 | 1.8 |
 | Cancellable swap 10y | SIMM, market rates | 408,318 | 370,175 | -5,165 | -0.9 | 0.2 | -3,551 | 1.9 |
-| Payer swap 10y | **the site today** (SIMM, zero rates) | 487,708 | 487,708 | -9,705 | -2.5 | 2.3 | -2,795 | 1.3 |
+| Payer swap 10y | **the site before** (SIMM, zero rates) | 487,708 | 487,708 | -9,705 | -2.5 | 2.3 | -2,795 | 1.3 |
 | Payer swap 10y | SIMM, market rates | 467,508 | 467,508 | -9,286 | -3.9 | 3.5 | -2,998 | 1.6 |
-| Bought swaption | **the site today** (SIMM, zero rates) | 359,854 | 287,910 | -5,590 | -1.4 | 1.0 | -1,730 | 2.3 |
+| Bought swaption | **the site before** (SIMM, zero rates) | 359,854 | 287,910 | -5,590 | -1.4 | 1.0 | -1,730 | 2.3 |
 | Bought swaption | SIMM, market rates | 351,169 | 279,225 | -5,322 | -2.3 | 1.7 | -1,863 | 2.3 |
-| Directional book | **the site today** (SIMM, zero rates) | 1,614,209 | 1,614,209 | -38,396 | -6.5 | 8.3 | -12,388 | 3.8 |
+| Directional book | **the site before** (SIMM, zero rates) | 1,614,209 | 1,614,209 | -38,396 | -6.5 | 8.3 | -12,388 | 3.8 |
 | Directional book | SIMM, market rates | 1,539,266 | 1,539,266 | -36,723 | -11.1 | 12.7 | -13,378 | 4.2 |
 
 Under SIMM a netting set with a Bermudan receives 2.3 to 2.5 times the margin of the regression model, and posts 2.1 to 2.2 times it: ISDA's weights are those of a period of stress. The MVA rises by about 43 %, the KVA falls by 41 % (21 % on the cancellable swap), and the CVA, already small under a margin, almost disappears. The run takes 20 to 30 % longer. Market rates take 1 to 5 % off the margin.
-
-**Left to decide**: whether `auto` gives a Bermudan SIMM, and whether market rates become the default. Both move figures of the site.
 
 ### #154 M4 and M6: the float-for-float cross-currency swap, and two curves in euros (2026-12-28)
 
