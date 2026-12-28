@@ -10,7 +10,7 @@ netting set's collateral agreement.
 
 Equity options enter the netting set too (lot X14): European and American
 options on one or several shares, simulated with the interest rate
-(xva_equity.py).
+(xva_equity.py), next to trades in euros or on the exchange rate if there are.
 
 What the engine cannot hold is left out, and said so in the warnings of the
 response, never approximated in silence.
@@ -394,14 +394,6 @@ def trades(
             said.append(note)
     if not options:
         return _without_regression(specs, said), said, []
-    # Beside the dollar rate the engine has a second currency with its
-    # exchange rate, or shares: not both.
-    if xva._two_currencies(specs):
-        said.append(
-            "This netting set holds trades in euros or on the exchange rate, which "
-            "take the engine's second factor: its equity options are left out."
-        )
-        return _without_regression(specs, said), said, []
     # In the order the shares are first met in the portfolio.
     calibration: Dict[str, DerivativeSpec] = {}
     for _, option in options:
@@ -420,8 +412,7 @@ _REGRESSION = ("bermudan", "script")
 def _without_regression(specs: List[xva._Spec], said: List[str]) -> List[xva._Spec]:
     """The netting set without its trades valued by regression when it has a
     second factor (a second currency or a share), each left out and said: the
-    rest of the netting set is still valued, as the equity options next to a
-    second currency are left out rather than the whole netting set refused
+    rest of the netting set is still valued, rather than refused as a whole
     (#173)."""
     second = xva._two_currencies(specs) or any(
         s.kind in xva._EQUITY_KINDS for s in specs
@@ -474,13 +465,19 @@ def _book(pf: Portfolio, netting_set_id: str) -> xva.Book:
         if calibration:
             try:
                 equity, missing = xva_equity.markets(calibration, as_of)
+                said.extend(missing)
             except xva_equity.EquityUnavailable as exc:
-                raise xva.XvaUnavailable(str(exc)) from exc
-            said.extend(missing)
+                if not xva._two_currencies(specs):
+                    raise xva.XvaUnavailable(str(exc)) from exc
+                # The trades in euros do not need the shares.
+                said.append(
+                    f"The equity options are left out of this netting set: {exc}."
+                )
+            tickers = equity.tickers if equity is not None else []
             specs = [
                 s
                 for s in specs
-                if s.kind not in xva._EQUITY_KINDS or s.underlying in equity.tickers
+                if s.kind not in xva._EQUITY_KINDS or s.underlying in tickers
             ]
         return (
             f"{party.name}: {netting_set.name}",

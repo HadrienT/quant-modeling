@@ -241,7 +241,7 @@ namespace quantModeling
         std::vector<Real> foreign;
         std::vector<Real> spot;
         /// With several assets: the prices of the second one and after, in
-        /// order (`spot` is the first one's).
+        /// order (`spot` is the first one's, or the exchange rate).
         std::vector<std::vector<Real>> other_spots;
     };
 
@@ -264,6 +264,10 @@ namespace quantModeling
      * depend on the ones added after it: with a single asset the cube is
      * that of make_asset_model, bit for bit.
      *
+     * When that model has a second currency, the netting set holds everything:
+     * the exchange rate is asset 0, so the trades of the two-currency engine
+     * keep their paths to the bit, and the shares follow it.
+     *
      * On the CPU, under the pricing measure: no historical scenarios, no
      * SIMM, no device. Closed forms, and options with an early exercise,
      * fitted on a pilot drawn before the run (ExposureSimulationSettings::
@@ -275,7 +279,9 @@ namespace quantModeling
       public:
         explicit CrossCurrencyExposureEngine(const CrossCurrencyHullWhiteModel &model);
         /// Several assets next to the domestic rate. add() is then on the
-        /// first one, add_on_asset() on any, add_domestic() as usual.
+        /// first one, add_on_asset() on any, add_domestic() as usual. With a
+        /// second currency add() and add_foreign() are those of two
+        /// currencies, and the shares are assets 1 and after.
         explicit CrossCurrencyExposureEngine(const MultiAssetHullWhiteModel &model);
 
         /// Adds an FX trade (forward, cross-currency swap); a negative
@@ -325,7 +331,9 @@ namespace quantModeling
          * dividend yield, its price, its volatility and its correlation with
          * the rate, and each pair of assets its correlation
          * (XvaRiskFactor::CorrelationOfAssets). XvaRisks::assets says which
-         * asset a factor belongs to.
+         * asset a factor belongs to. Next to a second currency, asset 0, each
+         * share also adds its correlation with the foreign rate
+         * (CorrelationForeignSpot).
          *
          * Covered: every trade the engine takes — known cash flows (FX
          * forwards, fixed-for-fixed cross-currency swaps), European options

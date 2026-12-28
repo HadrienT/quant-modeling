@@ -2895,6 +2895,10 @@ export interface components {
              * Format: date
              */
             correlation_end: string;
+            /** @description Next to a second currency: of its interest rate and the share */
+            correlation_foreign_rate?: components["schemas"]["CorrelationEstimate"] | null;
+            /** @description Next to a second currency: of the exchange rate (dollars per euro) and the share */
+            correlation_fx?: components["schemas"]["CorrelationEstimate"] | null;
             /** Correlation Series */
             correlation_series: string[];
             /**

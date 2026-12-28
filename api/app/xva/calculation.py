@@ -36,7 +36,14 @@ from ..xva_schemas import (
     XvaTrade,
 )
 from . import sa_cva
-from .base import NOTIONAL, XvaInputError, XvaUnavailable, _BUSINESS_DAYS, _FX_KINDS
+from .base import (
+    NOTIONAL,
+    XvaInputError,
+    XvaUnavailable,
+    _BUSINESS_DAYS,
+    _EQUITY_KINDS,
+    _FX_KINDS,
+)
 from .demos import PORTFOLIOS, _Spec
 from .market import _Rates, _credit, _historical, _rates_market
 from .trades import (
@@ -97,13 +104,63 @@ def _netting_set(
     return label, lesson, specs, None
 
 
-def _two_currency_market(rates: _Rates) -> xva_fx.TwoCurrencyMarket:
+def _two_currency_market(
+    rates: _Rates, correlations: Optional[xva_fx.Correlations] = None
+) -> xva_fx.TwoCurrencyMarket:
     try:
         return xva_fx.market(
-            rates.as_of, rates.times, rates.dfs, (rates.mean_reversion, rates.sigma)
+            rates.as_of,
+            rates.times,
+            rates.dfs,
+            (rates.mean_reversion, rates.sigma),
+            correlations=correlations,
         )
     except xva_fx.TwoCurrencyUnavailable as exc:
         raise XvaUnavailable(str(exc)) from exc
+
+
+def _second_factors(
+    specs: List[_Spec],
+    rates: _Rates,
+    equity: Optional["EquityMarkets"],
+    warnings: List[str],
+) -> Tuple[
+    List[_Spec],
+    Optional["EquityMarkets"],
+    Optional[xva_fx.TwoCurrencyMarket],
+    List[float],
+]:
+    """What is simulated beside the dollar rate: the trades that can be, the
+    shares with their volatilities in the model, and the second currency. Next
+    to a second currency, every correlation is that of one sample."""
+    from .. import xva_equity  # which imports the portfolio modules
+
+    currency = _two_currencies(specs)
+    if not _has_asset(specs):
+        return specs, None, _two_currency_market(rates) if currency else None, []
+    if equity is None:
+        raise XvaInputError("An equity option needs the market of its share.")
+    if not currency:
+        specs, equity, volatilities = _calibrated_shares(specs, rates, equity, warnings)
+        return specs, equity, None, volatilities
+    try:
+        shares, correlations = xva_equity.beside_currency(equity, rates.as_of)
+        kept, shares, volatilities = _calibrated_shares(specs, rates, shares, warnings)
+    except xva_fx.TwoCurrencyUnavailable as exc:
+        raise XvaUnavailable(str(exc)) from exc
+    except (xva_equity.EquityUnavailable, XvaUnavailable) as exc:
+        # The trades in euros do not need the shares.
+        warnings.append(
+            f"The equity options are left out of this netting set, for want of a "
+            f"model of their shares next to the euro: {exc}."
+        )
+        return (
+            [s for s in specs if s.kind not in _EQUITY_KINDS],
+            None,
+            _two_currency_market(rates),
+            [],
+        )
+    return kept, shares, _two_currency_market(rates, correlations), volatilities
 
 
 def _csa_argument(req: Union[XvaRequest, XvaSensitivitiesRequest]) -> Optional[dict]:
@@ -171,37 +228,30 @@ def compute(
         )
     counterparty = _credit(req.counterparty_rating, req.recovery, rates, warnings)
     own = _credit(req.own_rating, req.recovery, rates, warnings)
-    foreign: Optional[xva_fx.TwoCurrencyMarket] = None
     historical: Optional[HistoricalDynamics] = None
-    asset_argument: Optional[dict] = None
-    if _has_asset(specs):
-        if equity is None:
-            raise XvaInputError("An equity option needs the market of its share.")
-        if req.device == "gpu":
-            raise XvaInputError(
-                "The simulation of a share with the interest rate runs on the CPU: "
-                "ask for `auto` or `cpu`."
-            )
-        specs, equity, volatilities = _calibrated_shares(specs, rates, equity, warnings)
-        trades, asset_argument = _asset_trades(specs, rates, equity, volatilities)
-    elif _two_currencies(specs):
-        if req.device == "gpu":
-            raise XvaInputError(
-                "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
-            )
-        foreign = _two_currency_market(rates)
-        trades = _two_currency_trades(specs, rates, foreign)
+    if req.device == "gpu" and (_has_asset(specs) or _two_currencies(specs)):
+        raise XvaInputError(
+            "The simulation of a share with the interest rate runs on the CPU: "
+            "ask for `auto` or `cpu`."
+            if _has_asset(specs)
+            else "The two-currency simulation runs on the CPU: ask for `auto` or `cpu`."
+        )
+    specs, equity, foreign, volatilities = _second_factors(
+        specs, rates, equity, warnings
+    )
+    second: Optional[dict] = None  # what is simulated beside the dollar rate
+    if equity is not None:
+        trades, second = _asset_trades(specs, rates, equity, volatilities, foreign)
+    elif foreign is not None:
+        trades, second = _two_currency_trades(specs, rates, foreign), foreign.argument()
     else:
         historical = _historical(req)
         trades = _trades(specs, rates)
 
     _check_jump(
         req,
-        (
-            [xva_fx.FOREIGN]
-            if foreign is not None
-            else equity.tickers if equity is not None and asset_argument else []
-        ),
+        ([xva_fx.FOREIGN] if foreign is not None else [])
+        + (equity.tickers if equity is not None else []),
         specs,
     )
     csa = _csa_argument(req)
@@ -258,10 +308,10 @@ def compute(
         # Per unit of currency in the library; per reference notional here.
         wrong_way_b=req.wrong_way_risk / NOTIONAL,
         device=req.device,
-        foreign=(foreign.argument() if foreign is not None else asset_argument),
+        foreign=second,
         jump_at_default=req.jump_at_default,
     )
-    if equity is not None and asset_argument is not None:
+    if equity is not None:
         warnings.extend(_equity_warnings(equity, specs))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
             warnings.append(
@@ -371,7 +421,7 @@ def compute(
             "The real-world measure is estimated here for one interest rate. With a "
             "share it would take its expected return as well, which no data pins "
             "down: the profiles are those of the pricing measure."
-            if asset_argument is not None
+            if equity is not None
             else (
                 None
                 if foreign is None
@@ -456,9 +506,7 @@ def compute(
             default_rate=default_rate,
             foreign=_foreign_market(foreign) if foreign is not None else None,
             equities=(
-                _equity_markets(equity, asset_argument["assets"])
-                if equity is not None and asset_argument is not None
-                else []
+                _equity_markets(equity, volatilities) if equity is not None else []
             ),
             equity_correlations=(
                 [
@@ -486,7 +534,7 @@ def compute(
         methodology=methodology(
             req.simm_version,
             two_currencies=foreign is not None,
-            equity=asset_argument is not None,
+            equity=equity is not None,
             jump=bool(req.jump_at_default),
         ),
     )
@@ -506,6 +554,15 @@ def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
             "freely published price implies them."
         )
     ]
+    if equity.with_currency:
+        said.append(
+            f"{'Its' if alone else 'Their'} correlations with the euro rate and with "
+            "the exchange rate are estimated in the same way. Every correlation of "
+            f"this netting set rests on the same {equity.with_currency[0].fx.weeks} "
+            "weeks, those all the series have: they may differ slightly from those "
+            "of a netting set with the euro alone, or with the "
+            f"{'share' if alone else 'shares'} alone."
+        )
     for share in equity.shares:
         if share.volatility_proxied:
             said.append(
@@ -531,8 +588,11 @@ def _correlation_estimate(e: xva_fx.Estimate) -> CorrelationEstimate:
     return CorrelationEstimate(value=e.value, low=e.low, high=e.high, weeks=e.weeks)
 
 
-def _equity_markets(equity: "EquityMarkets", assets: List[dict]) -> List[EquityMarket]:
-    """The shares for the response; `assets`: what the library was given."""
+def _equity_markets(
+    equity: "EquityMarkets", volatilities: List[float]
+) -> List[EquityMarket]:
+    """The shares for the response, with their volatilities in the model."""
+    with_currency = {c.ticker: c for c in equity.with_currency}
     return [
         EquityMarket(
             ticker=share.ticker,
@@ -545,13 +605,23 @@ def _equity_markets(equity: "EquityMarkets", assets: List[dict]) -> List[EquityM
             volatility_proxied=share.volatility_proxied,
             calibration_strike=share.calibration_strike,
             calibration_expiry=share.calibration_expiry,
-            spot_volatility=given["volatility"],
+            spot_volatility=volatility,
             correlation=_correlation_estimate(share.correlation),
             correlation_series=[xva_fx.USD_RATE_SERIES, f"{share.ticker} closes"],
             correlation_start=share.correlation_start,
             correlation_end=share.correlation_end,
+            correlation_foreign_rate=(
+                _correlation_estimate(with_currency[share.ticker].foreign_rate)
+                if with_currency
+                else None
+            ),
+            correlation_fx=(
+                _correlation_estimate(with_currency[share.ticker].fx)
+                if with_currency
+                else None
+            ),
         )
-        for share, given in zip(equity.shares, assets, strict=True)
+        for share, volatility in zip(equity.shares, volatilities, strict=True)
     ]
 
 
@@ -640,9 +710,16 @@ _SPREAD_TENORS = (0.5, 1.0, 3.0, 5.0, 10.0)
 #: years and a CSA, 20 shares take about 0.4 GB a thread, and the production
 #: container has 2 GB (measured on 2026-12-27, WP 23 §14.19).
 _MAX_SHARES_DIFFERENTIATED = 20
+#: The same next to a second currency, whose trades come on top: with 10 shares
+#: the process grows by 0.8 GB, 1.2 GB with options of six to ten years; with 20
+#: by 1.6 and 2.5 GB (measured on 2026-12-28, WP 23, "A second currency and
+#: shares in one netting set").
+_MAX_SHARES_BESIDE_CURRENCY = 10
 #: One adjoint pass over shares at a time: three of them, one per computing
 #: slot (compute_slots.py), would not fit in the container together.
 _SHARES_ADJOINT = threading.Lock()
+#: The exchange rate, as the library names it next to shares.
+_PAIR = f"{xva_fx.FOREIGN}/{xva_fx.DOMESTIC}"
 
 
 def _with_article(kind: str) -> str:
@@ -710,41 +787,49 @@ def compute_sensitivities(
     # X10). The run is then the two-factor one, at a fixed market volatility
     # of each share or of the exchange rate.
     second: Optional[dict] = None
-    second_name = ""
+    names: List[str] = []
     buckets: List[Tuple[int, EquityBucketSource]] = []
-    foreign: Optional[xva_fx.TwoCurrencyMarket] = None
-    if _has_asset(specs):
-        if equity is None:
-            raise XvaInputError("An equity option needs the market of its share.")
-        specs, equity, volatilities = _calibrated_shares(specs, rates, equity, warnings)
-        if len(equity.shares) > _MAX_SHARES_DIFFERENTIATED:
-            raise XvaInputError(
-                "The sensitivities are computed for at most "
-                f"{_MAX_SHARES_DIFFERENTIATED} shares in one netting set, for want "
-                f"of memory: this one has options on {len(equity.shares)}."
+    specs, equity, foreign, volatilities = _second_factors(
+        specs, rates, equity, warnings
+    )
+    if equity is not None:
+        most, where = (
+            (_MAX_SHARES_DIFFERENTIATED, "in one netting set")
+            if foreign is None
+            else (
+                _MAX_SHARES_BESIDE_CURRENCY,
+                "next to trades in euros or on the exchange rate",
             )
-        trades, argument = _asset_trades(specs, rates, equity, volatilities)
-        second_name = ", ".join(equity.tickers)
+        )
+        if len(equity.shares) > most:
+            raise XvaInputError(
+                f"The sensitivities are computed for at most {most} shares {where}, "
+                f"for want of memory: this netting set has options on "
+                f"{len(equity.shares)}."
+            )
+        trades, second = _asset_trades(specs, rates, equity, volatilities, foreign)
+        names = equity.tickers
         # The volatility in the model is calibrated in the run, to the market's.
-        for given, share in zip(argument["assets"], equity.shares, strict=True):
+        for given, share in zip(second["assets"], equity.shares, strict=True):
             del given["volatility"]
             given["market_volatility"] = share.market_volatility
             given["volatility_expiry"] = share.calibration_expiry
         # The equity class of SA-CVA needs a bucket for each share.
         buckets = sa_cva.equity_buckets(equity.tickers, req.equity_buckets)
-        for given, (bucket, _) in zip(argument["assets"], buckets, strict=True):
+        for given, (bucket, _) in zip(second["assets"], buckets, strict=True):
             given["sa_cva_bucket"] = bucket
-        second = argument
-    elif _two_currencies(specs):
-        foreign = _two_currency_market(rates)
-        trades = _two_currency_trades(specs, rates, foreign)
-        second_name = "EUR/USD"
+    elif foreign is not None:
+        trades, second = _two_currency_trades(specs, rates, foreign), foreign.argument()
+    else:
+        trades = _trades(specs, rates)
+    if second is not None and foreign is not None:
+        names = [_PAIR, *names]
         quoted = min(
             foreign.fx_volatilities,
             key=lambda v: abs(v.expiry - foreign.calibration_expiry),
         )
         second = {
-            **foreign.argument(),
+            **second,
             "market_volatility": quoted.market,
             "volatility_expiry": quoted.expiry,
             # The euro side's own quotes: its sensitivities are to them.
@@ -752,8 +837,7 @@ def compute_sensitivities(
             "swaption_vols": foreign.rates.vols,
         }
         second.pop("fx_volatility")
-    else:
-        trades = _trades(specs, rates)
+    second_name = ", ".join(names)
     csa = _csa_argument(req)
     lgd = 1.0 - req.recovery
     horizon = [max(s.start + s.tenor for s in specs)]
@@ -813,11 +897,16 @@ def compute_sensitivities(
     def said(row: dict) -> str:
         """The label of a row of the second factor for a reader: the model
         calls a share a foreign currency."""
-        # The share of the row, or the two of a correlation between shares.
+        # The share or the exchange rate of the row, or the two of a
+        # correlation between them.
         name = " and ".join(row["assets"]) or second_name
         relabel = {
             "foreign zero rate, flat curve": f"dividend yield of {name}",
-            "spot": f"price of {name}" if row["assets"] else f"{name} spot",
+            "spot": (
+                f"price of {name}"
+                if row["assets"] and name != _PAIR
+                else f"{name} spot"
+            ),
             "market volatility of the spot": f"market volatility of {name}",
             "correlation of the domestic rate and the spot": (
                 f"correlation of the dollar rate and {name}"
@@ -1045,7 +1134,18 @@ def _equity_inputs(e: EquityMarket) -> List[Tuple[str, str, str, object]]:
             e.correlation_end.isoformat(),
             e.correlation.value,
         ),
-    ]
+    ] + (
+        [
+            (
+                f"correlations:EUR_EURUSD:{e.ticker}",
+                "db:macro.intl_rates,fx.ecb_reference_rates,prices",
+                e.correlation_end.isoformat(),
+                [e.correlation_foreign_rate.value, e.correlation_fx.value],
+            )
+        ]
+        if e.correlation_foreign_rate is not None and e.correlation_fx is not None
+        else []
+    )
 
 
 def _foreign_inputs(f: Optional[ForeignMarket]) -> List[Tuple[str, str, str, object]]:

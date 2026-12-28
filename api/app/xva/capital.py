@@ -147,6 +147,16 @@ def _capital_method(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
             "at default is read off the simulation instead, as the internal "
             "models method does: 1.4 × the Effective EPE."
         )
+    if _has_asset(specs) and _two_currencies(specs):
+        return "sa_ccr", (
+            "Every trade has a supervisory description for the standardised "
+            "approach (SA-CCR), the method a bank uses without an approved model: "
+            "each currency's rate trades form a hedging set, a forward or a "
+            "cross-currency swap is a foreign-exchange trade, by the notional of its "
+            "euro leg converted into dollars, and an equity option is an equity "
+            "trade, by the price of the shares it is on. The add-ons of the asset "
+            "classes add up, whatever the simulated correlations."
+        )
     if _has_asset(specs):
         return "sa_ccr", (
             "Every trade has a supervisory description for the standardised "

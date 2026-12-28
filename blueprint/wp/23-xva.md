@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, and the dual bound of the Bermudans' rule (§14.16–§14.17, §14.19–§14.24). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule (§14.16–§14.17, §14.19–§14.24), and a second currency next to shares ("A second currency and shares in one netting set", end of §14). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -1280,7 +1280,7 @@ suit les dépendances ; X0 ne demande aucune simulation.
 | **X11 — Contreparties et netting sets du portefeuille** (fait : §14.16) | un portefeuille porte ses contreparties (notation, secteur, recouvrement) et leurs netting sets (CSA ou non) ; un dérivé se traite sous un netting set ; sous-onglet *Counterparties* de la page Portfolio ; contreparties d'exemple | un instrument coté n'a pas de netting set ; un netting set utilisé ne se supprime pas ; le mark d'un dérivé ne dépend pas de qui il fait face |
 | **X12 — Transactions de taux et de change dans le registre** (fait : §14.16 ; sans script) | swap, swaption, bermudan, forward de change, swap de devises et script de taux comme instruments du portefeuille, à termes libres, marqués chaque jour sur la courbe du jour | P&L cumulé = valeur − flux ; un swap traité au pair vaut 0 le jour du trade ; une date sans courbe est une erreur dite, pas un mark ancien |
 | **X13 — xVA d'un netting set du portefeuille** (fait : §14.16 ; sans sensibilités, swap entamé simulé depuis son prochain coupon) | `POST` qui prend le registre et un netting set, en tire les transactions (vie résiduelle, taux fixe du contrat) et appelle le moteur existant ; mêmes panneaux que `/xva`, déplacés dans `shared/` | le portefeuille d'exemple `single_swap` recomposé dans un portefeuille donne les chiffres de `/xva` au bit près |
-| **X14 — Dérivés actions dans le moteur d'exposition** (fait : §14.16 ; options européennes, CPU ; plusieurs actions depuis #173, §14.19 ; American options since, « American options on a share ») | modèle joint taux + action (Hull-White et action lognormale corrélés), options actions du portefeuille dans le netting set ; amélioration A6 du §20 | option achetée : $EE^* = V_0$ ; corrélation nulle et taux déterministe redonnent le profil Black-Scholes fermé |
+| **X14 — Dérivés actions dans le moteur d'exposition** (fait : §14.16 ; options européennes, CPU ; plusieurs actions depuis #173, §14.19, and next to a second currency, end of §14 ; American options since, « American options on a share ») | modèle joint taux + action (Hull-White et action lognormale corrélés), options actions du portefeuille dans le netting set ; amélioration A6 du §20 | option achetée : $EE^* = V_0$ ; corrélation nulle et taux déterministe redonnent le profil Black-Scholes fermé |
 
 ### 14.1 Lot X0 : ce qui est fait, et les choix d'implémentation
 
@@ -2576,8 +2576,8 @@ affiché par `shared/xva/EquityMarketPanel.tsx`.
 
 Limites, dites dans les avertissements de la réponse :
 
-- **pas d'action avec une seconde devise** : une action et l'euro demandent un
-  moteur qui porte les deux. (Une seule action par netting set jusqu'au
+- ~~pas d'action avec une seconde devise~~ (done on 2026-12-28: "A second currency and shares in one netting set", end of §14).
+  (Une seule action par netting set jusqu'au
   2026-12-27 ; several shares since then: §14.19) ;
 - **options européennes seulement** (American options since 2026-12-27, section
   « American options on a share ») : asiatiques, barrières,
@@ -2622,9 +2622,9 @@ Limites, dites dans les avertissements de la réponse :
   donc sans sensibilités adjointes ni seconde devise.
 
 Restent ouverts (the rates scripts are in the ledger, see the update above) : pour les actions,
-une action à côté d'une seconde devise, les options asiatiques, à barrière,
+les options asiatiques, à barrière,
 digitales et lookback, et le smile entre options (several shares per netting
-set are done: §14.19, American options too: §14.21, and the
+set are done: §14.19, also next to a second currency: "A second currency and shares in one netting set", end of §14, American options too: §14.21, and the
 FX and equity classes of the SA-CVA: §14.20) ; la marge
 initiale dans les sensibilités. (The euro side in euro quotes is done:
 §14.17. A day without a mark no longer breaks a position's daily P&L chain: #173, `day_pnl_since`.)
@@ -2848,10 +2848,11 @@ side would not fit in the production container's 2 GB. The valuation takes any n
 of shares as long as its cube holds in 1 GiB, and says so otherwise.
 
 **Limits, stated in the response:** options in dollars (European until the American
-options of §14.21), on the CPU, under the pricing measure; no second currency next to a share; one volatility per share,
+options of §14.21), on the CPU, under the pricing measure; one volatility per share,
 no smile between its options; constant correlations, historical, with their
 intervals; no initial margin in the sensitivities. (The SA-CVA has its equity
-class since 2026-12-27, §14.20.)
+class since 2026-12-27, §14.20. A second currency stands next to the shares
+since 2026-12-28: "A second currency and shares in one netting set", end of §14.)
 
 ### 14.20 SA-CVA with the FX and equity risk classes (#173, 2026-12-27)
 
@@ -3341,6 +3342,103 @@ script inside the exposure engine; a control variate for scripts; the lattice
 itself as the Bermudan's value in the engine, which would do away with its
 regression.
 
+### 14.x A second currency and shares in one netting set (#173, 2026-12-28)
+
+The engine had shares or a second currency beside the dollar rate, and the
+portfolio's equity options were left out of a netting set that held euros, with a
+warning. They are now simulated together. **The figures of such a netting set
+change; those of the others do not, to the last bit.**
+
+**The model.** A share was already a foreign currency whose rate does not move
+(§14.16), so EUR/USD is one more asset of `MultiAssetHullWhiteModel`, the first,
+with a rate that does move. The state is $(x_d, x_f, z_0, z_1, \dots, z_K)$, jointly
+Gaussian, and a step stays exact. Two covariances are new. With
+$H_d = \sigma_d G_d(u,T)$ and $H_f = \sigma_f G_f(u,T)$, that of the forward exchange
+rate and of the forward price of share $k$ is
+
+$$\int_s^t \big[\rho_{0k}\sigma_0\sigma_k + H_d(\rho_{d0}\sigma_0 + \rho_{dk}\sigma_k)
++ H_d^2 - H_f(\rho_{fk}\sigma_k + \rho_{df}H_d)\big]\,du ,$$
+
+the last term being the euro bond the forward exchange rate holds; that of the
+euro rate and of the share is
+$\int_s^t e^{-a_f(t-u)}\sigma_f(\rho_{fk}\sigma_k + \rho_{df}H_d)\,du$. They were
+derived here from the dynamics of §14.15 and checked by simulation, not read in a
+paper. The matrix of the two rates, the exchange rate and the shares must be
+positive definite, or the model refuses it.
+
+**The trades in euros keep their paths.** The exchange rate comes first in the
+Cholesky factor and a share reads a stream of its own, so a trade in euros has, on
+every path, the value it has without the shares. The shares then take a part of
+the normals of the euro rate and of the exchange rate: their paths are not those of
+the engine without euros, their law is.
+
+**The adjoint** gets one more input per share, its correlation with the euro rate;
+the exchange rate keeps its own inputs, and the euro side its quotes (§14.17). For
+the SA-CVA the exchange rate goes to the FX class, the shares to the equity
+buckets, the two curves to one interest-rate bucket each (§14.20).
+
+**The market** (`xva_equity.beside_currency`). Each share also needs its correlation
+with the euro rate and with EUR/USD, on weekly changes over three years, with its
+interval. *Every* correlation of such a netting set, those of the euro side
+included, is then estimated on the weeks all the series have, for the reason of
+§14.19, and the volatility of EUR/USD in the model is calibrated with them. They may
+therefore differ slightly from those of the euro alone: the response says so. When no
+share has a usable market, the options are left out by name and the euros valued.
+
+**Capital.** Nothing new in SA-CCR: each currency's rate trades, the currency pair
+and each share keep their hedging sets, and the asset classes add up. The simulated
+correlations play no part in it.
+
+**Beside the other features.** A jump at default (§14.23) takes a size for the euro
+and one per share. American options are valued next to euros, left out of the
+sensitivities by name, and refused with a jump, as without euros. Bermudans and
+scripts are left out by name. The SIMM, the graphics card, the real-world profiles
+and the stressed calibration stay refused, or absent with their reason.
+
+**Checked** (`testCurrencyAndShares.cpp`, `test_portfolio_xva.py`, `test_sa_cva.py`):
+without a share the run is the two-currency one, bit for bit; a share changes no
+euro trade on any path; the covariances are their integrals and the simulated ones;
+every trade is a martingale; the exposure of an FX forward beside a share is
+Black's formula; euros bought against a share sold have the exposure of
+Margrabe's exchange option, whatever the correlation of the share with the
+exchange rate or with the euro rate; every adjoint sensitivity is the finite
+difference of the same paths, with and without a CSA; every class of the SA-CVA is
+rebuilt from shifted markets. Dropping the euro rate's part of a share's step, or
+the euro bond from the covariance, fails three tests each. The 251 calls to the
+library that the API tests make without a mixed netting set return the same bits
+with the module of before.
+
+**What it changes, on an example.** Nine million euros bought forward at 1.15 for
+five years, and a share of volatility 25 % sold forward for the same dollars, on
+the test market of `test_portfolio_xva.py` (20 000 paths, no CSA). The CVA is
+58 000 dollars when the share has a correlation of −0.5 with EUR/USD, 50 600 at 0
+and 42 200 at +0.5 (errors 340 to 470). In two netting sets it would be
+26 000 + 42 100 = 68 100.
+
+**Cost**, measured on 2026-12-28 on a 4-thread cloud machine that other builds
+shared; a ten-year dollar swap, an FX forward and one option of one to five years
+per share. "Memory" is the growth of the process.
+
+| Shares | Valuation, 10 000 paths | Memory | Sensitivities with a CSA, 5 000 paths | Memory |
+|---|---|---|---|---|
+| 0 | 0.2 s | 0.07 GB | 1.0 s | 0.06 GB |
+| 1 | 0.4 s | 0.12 GB | 1.2 s | 0.15 GB |
+| 10 | 2.0 s | 0.47 GB | 3.7 s | 0.77 GB |
+| 20 | 3.6 s | 0.92 GB | 12.8 s | 1.57 GB |
+| 50 | 9.4 s | 2.2 GB | refused | |
+
+With options of six to ten years the sensitivities take 1.24 GB for 10 shares and
+2.5 GB for 20. Next to euros they are therefore computed for 10 shares at most, one
+request at a time. **An open point, not of this lot:** the same trades without the
+forward take 2.2 GB in the valuation of 50 shares, and 1.4 to 2.3 GB in the
+sensitivities of 20. The bounds of §14.19 count the cube and the tapes, not all the
+process holds, and do not keep it under the 2 GB of the production container.
+
+**Left out:** a third currency; a share in euros; the options on EUR/USD, which the
+engine takes but the binding and the API do not; one volatility per share and for
+the exchange rate; constant correlations, historical, which no free price implies;
+and what the previous paragraph refuses.
+
 ## 15. Tests de propriété
 
 La règle du dépôt (tester des propriétés plutôt que des égalités) s'applique
@@ -3628,6 +3726,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | M6 | Deux courbes en EUR (€STR pour actualiser, Euribor pour projeter) | la courbe €STR est en base depuis `data-ingest` #12 |
 | M7 | Corrélations implicites | aucune source libre connue (options quanto, swaptions en devise croisée non publiées) |
 | M8 | Scripts actions et quanto dans le moteur d'exposition (issue #86) | le modèle joint taux-change existe ; il reste le facteur actions |
+| M11 | A second currency and shares in one netting set (#173) | their options were left out of the netting set. **Done (2026-12-28)**: "A second currency and shares in one netting set", end of §14. Left: a third currency, a share in euros, the options on EUR/USD in the binding and the API |
 | M9 | Autres paires que EUR/USD | le fichier porte JPY, MXN, CAD, AUD ; il faut la courbe et les swaptions de la devise |
 | M10 | `qm.discount_factors` plat avant le premier pilier : l'aligner sur la courbe du moteur, ou revoir ses appelants (`fx.py`) | **Done (2026-11-17)**: the root was `bootstrap_curve`, which solved under a flat discount factor before its first pillar (a 1Y JGB's 6M coupon at the 1Y factor, the first zero rate y²/4 too low, 0.6 bp at 1.6 %) while the engines read its pillars with flat forwards. It now solves and returns its curve under `CurveExtrapolation::FlatForward`, like the multi-curve bootstrap; `qm.discount_factors` and the credit bindings follow. A flat curve comes back exactly from bonds alone, front and back (`BondsAloneRecoverAFlatCurveExactlyFrontAndBack`). Side fix: the spread bump inside `xva_market_risks` (8e-9) was below the credit bootstrap's bisection noise; at 1e-3 of the spread the adjoint matches the full rebuild to 1e-9 |
 

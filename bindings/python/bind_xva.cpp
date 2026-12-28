@@ -408,10 +408,17 @@ namespace
     /// `volatility`, or, for a run at fixed market volatilities, the
     /// `market_volatility` of an option expiring at `volatility_expiry` it is
     /// calibrated to.
+    ///
+    /// With `currencies`, the model of the second currency, the assets stand
+    /// next to it: each gives its correlations with the foreign rate and with
+    /// the exchange rate, and the matrix between them is
+    /// `foreign["asset_correlations"]`, `correlations` being the currency's.
     qm_::MultiAssetHullWhiteModel multi_asset_model(const py::dict &foreign,
                                                     const qm_::HullWhiteCurveModel &domestic,
-                                                    std::vector<NettingSetAsset> &names)
+                                                    std::vector<NettingSetAsset> &names,
+                                                    const qm_::CrossCurrencyHullWhiteModel *currencies = nullptr)
     {
+        std::vector<qm_::Real> with_foreign_rate, with_fx;
         std::vector<qm_::MultiAssetHullWhiteModel::Asset> assets;
         for (const py::handle &h : foreign["assets"].cast<py::list>())
         {
@@ -440,21 +447,53 @@ namespace
                 throw qm_::InvalidInput("xva: sa_cva_bucket is between 1 and 13");
             names.push_back({name, item_or<bool>(a, "index", false), asset.spot, bucket});
             assets.push_back(asset);
+            if (currencies != nullptr)
+            {
+                if (!a.contains("foreign_rate_correlation") || !a.contains("fx_correlation"))
+                    throw qm_::InvalidInput("xva: next to a second currency the asset '" + name +
+                                            "' needs foreign_rate_correlation and fx_correlation");
+                with_foreign_rate.push_back(a["foreign_rate_correlation"].cast<qm_::Real>());
+                with_fx.push_back(a["fx_correlation"].cast<qm_::Real>());
+            }
         }
         // One row per asset; may be left out with a single one.
+        const char *matrix = currencies != nullptr ? "asset_correlations" : "correlations";
         std::vector<qm_::Real> correlations;
-        if (foreign.contains("correlations"))
+        if (foreign.contains(matrix))
         {
-            for (const auto &row : foreign["correlations"].cast<std::vector<std::vector<qm_::Real>>>())
+            for (const auto &row : foreign[matrix].cast<std::vector<std::vector<qm_::Real>>>())
             {
                 if (row.size() != assets.size())
-                    throw qm_::InvalidInput("xva: foreign.correlations has one row and one column per asset");
+                    throw qm_::InvalidInput(std::string("xva: foreign.") + matrix +
+                                            " has one row and one column per asset");
                 correlations.insert(correlations.end(), row.begin(), row.end());
             }
         }
         else if (assets.size() == 1)
             correlations = {1.0};
+        if (currencies != nullptr)
+        {
+            const std::size_t K = assets.size();
+            if (correlations.size() != K * K)
+                throw qm_::InvalidInput("xva: foreign.asset_correlations has one row and one column per asset");
+            // The exchange rate first, then the assets.
+            std::vector<qm_::Real> all((K + 1) * (K + 1), 1.0);
+            for (std::size_t j = 0; j < K; ++j)
+            {
+                all[j + 1] = all[(j + 1) * (K + 1)] = with_fx[j];
+                for (std::size_t k = 0; k < K; ++k)
+                    all[(j + 1) * (K + 1) + k + 1] = correlations[j * K + k];
+            }
+            return qm_::MultiAssetHullWhiteModel(*currencies, assets, std::move(with_foreign_rate), std::move(all));
+        }
         return qm_::MultiAssetHullWhiteModel(domestic, assets, std::move(correlations));
+    }
+
+    /// Whether `foreign` describes a second currency: with `assets` alone it
+    /// does not.
+    bool has_second_currency(const py::dict &foreign)
+    {
+        return !foreign.contains("assets") || foreign.contains("discount_times");
     }
 
     /// How an 'asset_option' can be exercised: 'european' (the default) at
@@ -483,19 +522,22 @@ namespace
     /// SA-CCR description. An FX trade's adjusted notional is that of its
     /// foreign leg in domestic currency (CRE52.34), its hedging set the pair.
     ///
-    /// With `assets` in place of the second currency (lot X14, §14.19), the
-    /// only trade on them is an option, kind 'asset_option', on the one it
-    /// names: an equity trade for SA-CCR, by the price of the units it is on
-    /// (CRE52.36), with its latest exercise date for T (CRE52.42). Two assets are two entities of the same hedging set
+    /// With `assets` (lot X14, §14.19), in place of the second currency or, when
+    /// `with_currency`, next to it, the only trade on them is an option, kind
+    /// 'asset_option', on the one it names: an equity trade for SA-CCR, by the
+    /// price of the units it is on (CRE52.36), with its latest exercise date for
+    /// T (CRE52.42). Two assets are two entities of the same hedging set
     /// (CRE52.66).
     void add_two_currency_trades(qm_::CrossCurrencyExposureEngine &engine, const py::list &trades,
                                  const qm_::CrossCurrencyHullWhiteModel &model, const std::string &pair,
                                  const std::string &foreign_currency,
                                  std::vector<qm_::sa_ccr::Trade> &regulatory_trades,
-                                 const std::vector<NettingSetAsset> &assets = {},
+                                 const std::vector<NettingSetAsset> &assets = {}, bool with_currency = true,
                                  std::vector<std::size_t> *engine_index = nullptr)
     {
         const bool asset = !assets.empty();
+        // The exchange rate is the engine's asset 0.
+        const std::size_t first_asset = with_currency ? 1 : 0;
         const auto keep_index = [&](std::size_t k)
         {
             if (engine_index != nullptr)
@@ -532,7 +574,7 @@ namespace
                 const qm_::Real units = item_or<qm_::Real>(t, "notional", 1.0);
                 const bool call = item_or<bool>(t, "is_call", true);
                 keep_index(engine.add_on_asset(
-                    static_cast<std::size_t>(on - assets.begin()),
+                    first_asset + static_cast<std::size_t>(on - assets.begin()),
                     qm_::VanillaOption(std::make_shared<qm_::PlainVanillaPayoff>(
                                            call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
                                        option_exercise(t, expiry), units),
@@ -572,10 +614,10 @@ namespace
                     in_foreign ? model.spot() : 1.0));
                 continue;
             }
-            if (asset && (kind == "fx_forward" || kind == "cross_currency_swap" ||
-                          item_or<std::string>(t, "currency", "domestic") == "foreign"))
-                throw qm_::InvalidInput("xva: with an asset in the netting set the other trades are "
-                                        "rate trades in the domestic currency");
+            if (!with_currency && (kind == "fx_forward" || kind == "cross_currency_swap" ||
+                                   item_or<std::string>(t, "currency", "domestic") == "foreign"))
+                throw qm_::InvalidInput("xva: with an asset in the netting set and no second currency the other "
+                                        "trades are rate trades in the domestic currency");
             if (kind == "fx_forward")
             {
                 const qm_::Time maturity = t["maturity"].cast<qm_::Time>();
@@ -759,15 +801,11 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         if (historical)
             throw qm_::InvalidInput("xva: the historical measure is not available with two currencies");
         const py::dict f = foreign.cast<py::dict>();
-        // Assets with a known yield in place of the second currency (lot
-        // X14): each one's price is an "exchange rate".
+        // Assets with a known yield, in place of the second currency (lot
+        // X14) or next to it: each one's price is an "exchange rate".
         std::vector<NettingSetAsset> assets;
-        if (f.contains("assets"))
-        {
-            asset_model.emplace(multi_asset_model(f, model, assets));
-            two_currency_engine.emplace(*asset_model);
-        }
-        else
+        const bool with_currency = has_second_currency(f);
+        if (with_currency)
         {
             const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
             const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
@@ -779,19 +817,26 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                 f["spot"].cast<qm_::Real>(), f["fx_volatility"].cast<qm_::Real>(),
                 qm_::CrossCurrencyHullWhiteModel::Correlations{std::get<0>(rho), std::get<1>(rho),
                                                                std::get<2>(rho)});
-            two_currency_engine.emplace(*two_currencies);
         }
+        if (f.contains("assets"))
+        {
+            asset_model.emplace(multi_asset_model(f, model, assets, with_currency ? &*two_currencies : nullptr));
+            two_currency_engine.emplace(*asset_model);
+        }
+        else
+            two_currency_engine.emplace(*two_currencies);
         const auto currency = item_or<std::string>(f, "currency", "EUR");
         add_two_currency_trades(*two_currency_engine, trades, asset_model ? asset_model->asset(0) : *two_currencies,
                                 currency + "/" + item_or<std::string>(f, "domestic_currency", "USD"),
-                                currency, regulatory_trades, assets, &regulatory_index);
+                                currency, regulatory_trades, assets, with_currency, &regulatory_index);
         if (!jump_at_default.empty())
         {
+            // In the order of the engine's assets.
             std::vector<std::string> names;
+            if (with_currency)
+                names.push_back(currency);
             for (const NettingSetAsset &a : assets)
                 names.push_back(a.name);
-            if (!asset_model)
-                names.push_back(currency);
             jumps = jump_sizes(jump_at_default, names);
         }
     }
@@ -1255,6 +1300,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     // one per asset, or that of the exchange rate.
     std::vector<std::pair<qm_::Time, qm_::Real>> vol_quotes;
     std::vector<NettingSetAsset> assets;
+    std::vector<std::string> asset_names; // of the engine's assets, with shares
     // What the foreign curve and rate model were built from, when given: the
     // foreign side's risks are then to these quotes (issue #173).
     std::optional<qm_::XvaMarketQuotes> foreign_quotes;
@@ -1269,14 +1315,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
             vol_quotes.emplace_back(d["volatility_expiry"].cast<qm_::Time>(),
                                     d["market_volatility"].cast<qm_::Real>());
         };
-        if (f.contains("assets"))
-        {
-            for (const py::handle &h : f["assets"].cast<py::list>())
-                keep_quote(h.cast<py::dict>());
-            asset_model.emplace(multi_asset_model(f, model, assets));
-            two_factor_engine.emplace(*asset_model);
-        }
-        else
+        const bool with_currency = has_second_currency(f);
+        if (with_currency)
         {
             keep_quote(f);
             const auto [vol_expiry, market_volatility] = vol_quotes.front();
@@ -1304,12 +1344,26 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
                      f["swaption_vols"].cast<std::vector<std::tuple<qm_::Time, qm_::Time, qm_::Real>>>())
                     foreign_quotes->swaption_vols.push_back({expiry, tenor, vol});
             }
-            two_factor_engine.emplace(*two_factors);
         }
+        if (f.contains("assets"))
+        {
+            for (const py::handle &h : f["assets"].cast<py::list>())
+                keep_quote(h.cast<py::dict>());
+            asset_model.emplace(multi_asset_model(f, model, assets, with_currency ? &*two_factors : nullptr));
+            two_factor_engine.emplace(*asset_model);
+        }
+        else
+            two_factor_engine.emplace(*two_factors);
         foreign_currency = item_or<std::string>(f, "currency", "EUR");
-        add_two_currency_trades(*two_factor_engine, trades, asset_model ? asset_model->asset(0) : *two_factors,
-                                foreign_currency + "/" + item_or<std::string>(f, "domestic_currency", "USD"),
-                                foreign_currency, regulatory_trades, assets);
+        const std::string pair = foreign_currency + "/" + item_or<std::string>(f, "domestic_currency", "USD");
+        add_two_currency_trades(*two_factor_engine, trades, asset_model ? asset_model->asset(0) : *two_factors, pair,
+                                foreign_currency, regulatory_trades, assets, with_currency);
+        // What a row of the second factor is about: next to shares the
+        // exchange rate is named too.
+        if (asset_model && with_currency)
+            asset_names.push_back(pair);
+        for (const NettingSetAsset &a : assets)
+            asset_names.push_back(a.name);
     }
 
     qm_::XvaRiskInputs inputs;
@@ -1411,9 +1465,10 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         for (std::size_t j = 0; j < risks->factors.size(); ++j)
         {
             const qm_::XvaRiskFactor factor = risks->factors[j];
-            if (foreign_market && (factor == qm_::XvaRiskFactor::ForeignZeroRate ||
-                                   factor == qm_::XvaRiskFactor::ForeignMeanReversion ||
-                                   factor == qm_::XvaRiskFactor::ForeignSigma))
+            // (A share's yield is not of the foreign curve.)
+            if (foreign_market && risks->assets[j][0] == 0 &&
+                (factor == qm_::XvaRiskFactor::ForeignZeroRate ||
+                 factor == qm_::XvaRiskFactor::ForeignMeanReversion || factor == qm_::XvaRiskFactor::ForeignSigma))
                 continue;
             const bool of_the_asset = factor == qm_::XvaRiskFactor::Spot ||
                                       factor == qm_::XvaRiskFactor::SpotVolatility ||
@@ -1425,14 +1480,14 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
                                          factor == qm_::XvaRiskFactor::CorrelationDomesticForeign ||
                                          factor == qm_::XvaRiskFactor::CorrelationForeignSpot;
             // A yield that does not move has no rate model of its own.
-            if (!of_the_asset && (!of_the_currency || asset_model))
+            if (!of_the_asset && (!of_the_currency || !two_factors))
                 continue;
             second.push_back(qm_::factor_risk(*risks, j));
             about.emplace_back();
             if (asset_model)
                 for (const std::size_t k : risks->assets[j])
-                    if (about.back().empty() || about.back().back() != assets[k].name)
-                        about.back().push_back(assets[k].name);
+                    if (about.back().empty() || about.back().back() != asset_names[k])
+                        about.back().push_back(asset_names[k]);
         }
         py::list rows = quote_risks(second);
         for (std::size_t j = 0; j < about.size(); ++j)
@@ -1521,7 +1576,9 @@ void register_xva(py::module_ &m)
           "kind 'asset_option' (asset = the name, strike, expiry, is_call, notional in units, exercise "
           "'european' | 'american' (on the dates of the exposure grid) | 'bermudan' (on exercise_times, "
           "the last one the expiry); the last two valued by regression), cash-settled, next to domestic "
-          "rate trades. "
+          "rate trades. With both the second currency's entries and assets, the netting set holds the trades of "
+          "both: correlations is then the currency's, asset_correlations the matrix between the shares, and each "
+          "share gives foreign_rate_correlation and fx_correlation. "
           "jump_at_default ({currency or share name: J > -1}) multiplies that spot by 1 + J when the counterparty "
           "defaults, after the last margin call: cva, the trades' shares and exposure_at_default are then with it, "
           "cva_independent and every other figure without; dva is read where the counterparty is alive. The drift "
@@ -1546,8 +1603,9 @@ void register_xva(py::module_ &m)
           "spot's own volatility, which is calibrated to them) adds a second currency or shares: the "
           "risks of the rate model's inputs are then at a fixed market volatility, second_factor holds "
           "those of the spot, its market volatility, its curve, the foreign rate model and the "
-          "correlations (each row names in assets the share or the two shares it is about). sa_cva then "
-          "counts the FX class and the second currency's rates (its currencies), or the equity class (its "
+          "correlations (each row names in assets the share or the two shares it is about; next to shares the "
+          "exchange rate is one of these names, as 'EUR/USD'). sa_cva then "
+          "counts the FX class and the second currency's rates (its currencies), the equity class (its "
           "equities), each asset in the bucket of MAR50.70 it gives as sa_cva_bucket, 1 to 13, 11 (other "
           "sector) by default; dividend yields and correlations have no risk factor in the text. It is "
           "None for a second currency whose quotes are not given. With "

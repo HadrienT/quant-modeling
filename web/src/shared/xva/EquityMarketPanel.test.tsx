@@ -61,5 +61,36 @@ describe("EquityMarketPanel", () => {
 		expect(within(bbb).getByText("25.0 % (proxy)")).toBeInTheDocument();
 		const pair = screen.getByRole("row", { name: /^AAA, BBB/ });
 		expect(pair).toHaveTextContent("+0.61 [+0.50, +0.70]");
+		expect(screen.queryByText("With the euro rate")).toBeNull();
+	});
+
+	it("says how the shares move with the euro when there are trades in it", () => {
+		const euro = {
+			correlation_foreign_rate: {
+				value: 0.21,
+				low: 0.05,
+				high: 0.35,
+				weeks: 150,
+			},
+			correlation_fx: { value: -0.33, low: -0.46, high: -0.18, weeks: 150 },
+		};
+		const { rerender } = render(
+			<EquityMarketPanel markets={[share("AAA", euro)]} correlations={[]} />,
+		);
+		expect(
+			screen.getByText(/euro rate \+0\.21 \[\+0\.05, \+0\.35\]/),
+		).toHaveTextContent("in dollars −0.33 [−0.46, −0.18]");
+		rerender(
+			<EquityMarketPanel
+				markets={[share("AAA", euro), share("BBB", euro)]}
+				correlations={[]}
+			/>,
+		);
+		expect(
+			screen.getByRole("columnheader", { name: "With the euro in dollars" }),
+		).toBeInTheDocument();
+		expect(screen.getByRole("row", { name: /^BBB/ })).toHaveTextContent(
+			"−0.33 [−0.46, −0.18]",
+		);
 	});
 });

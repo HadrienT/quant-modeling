@@ -259,39 +259,61 @@ def _calibrated_shares(
     )
 
 
+def _option_trade(s: _Spec) -> dict:
+    """An option on a share, as qm.xva_netting_set takes it."""
+    if s.kind == "equity_option":
+        exercise = {"exercise": "european"}
+    elif s.exercise_times is None:
+        exercise = {"exercise": "american"}
+    else:
+        exercise = {"exercise": "bermudan", "exercise_times": list(s.exercise_times)}
+    return {
+        "kind": "asset_option",
+        "asset": s.underlying,
+        "strike": s.rate,
+        "expiry": s.tenor,
+        "is_call": s.payer,
+        "notional": s.notional,
+        "quantity": s.quantity,
+        **exercise,
+    }
+
+
 def _asset_trades(
     specs: List[_Spec],
     rates: _Rates,
     equity: "EquityMarkets",
     volatilities: List[float],
+    foreign: Optional[xva_fx.TwoCurrencyMarket] = None,
 ) -> Tuple[List[dict], dict]:
     """The trades of a netting set with equity options (lot X14), and what
     qm.xva_netting_set takes as `foreign` for the shares, at their
-    `volatilities` in the model (_calibrated_shares)."""
+    `volatilities` in the model (_calibrated_shares); next to a second
+    currency when `foreign` is given."""
+    assets = [
+        {
+            "name": share.ticker,
+            "spot": share.spot,
+            "dividend_yield": share.dividend_yield,
+            "volatility": volatility,
+            "rate_correlation": share.correlation.value,
+            "index": share.index,
+        }
+        for share, volatility in zip(equity.shares, volatilities)
+    ]
+    if foreign is not None:
+        for asset, c in zip(assets, equity.with_currency, strict=True):
+            asset["foreign_rate_correlation"] = c.foreign_rate.value
+            asset["fx_correlation"] = c.fx.value
+        return _two_currency_trades(specs, rates, foreign), {
+            **foreign.argument(),
+            "assets": assets,
+            "asset_correlations": equity.correlation_matrix(),
+        }
     out = []
     for s in specs:
         if s.kind in _EQUITY_KINDS:
-            if s.kind == "equity_option":
-                exercise = {"exercise": "european"}
-            elif s.exercise_times is None:
-                exercise = {"exercise": "american"}
-            else:
-                exercise = {
-                    "exercise": "bermudan",
-                    "exercise_times": list(s.exercise_times),
-                }
-            out.append(
-                {
-                    "kind": "asset_option",
-                    "asset": s.underlying,
-                    "strike": s.rate,
-                    "expiry": s.tenor,
-                    "is_call": s.payer,
-                    "notional": s.notional,
-                    "quantity": s.quantity,
-                    **exercise,
-                }
-            )
+            out.append(_option_trade(s))
         elif s.kind == "cashflow" and s.currency == "USD":
             out.append(_cashflow(s))
         elif s.kind in ("swap", "swaption") and s.currency == "USD":
@@ -316,26 +338,14 @@ def _asset_trades(
             out.append(_rate_trade(s, par, currency="domestic"))
         else:
             raise XvaInputError(
-                f"Next to equity options the engine takes dollar swaps and European "
-                f"swaptions, not a {s.kind.replace('_', ' ')}: its other factors "
-                "are the shares."
+                f"Next to equity options the engine takes swaps, European swaptions, "
+                f"FX forwards and cross-currency swaps, not a {s.kind.replace('_', ' ')}."
             )
-    argument = {
+    return out, {
         "domestic_currency": "USD",
-        "assets": [
-            {
-                "name": share.ticker,
-                "spot": share.spot,
-                "dividend_yield": share.dividend_yield,
-                "volatility": volatility,
-                "rate_correlation": share.correlation.value,
-                "index": share.index,
-            }
-            for share, volatility in zip(equity.shares, volatilities)
-        ],
+        "assets": assets,
         "correlations": equity.correlation_matrix(),
     }
-    return out, argument
 
 
 def _two_currency_trades(
@@ -344,7 +354,7 @@ def _two_currency_trades(
     """The trades of a two-currency netting set at the market: swaps at the
     par rate of their own curve, a forward at the forward exchange rate, a
     cross-currency swap with both legs at par and its notionals at the spot.
-    Each is worth zero today."""
+    Each is worth zero today. An option on a share keeps its own strike."""
     euro = foreign.rates
     out = []
     for s in specs:
@@ -393,6 +403,8 @@ def _two_currency_trades(
                     "quantity": s.quantity,
                 }
             )
+        elif s.kind in _EQUITY_KINDS:
+            out.append(_option_trade(s))
         elif s.kind == "cashflow":
             out.append(_cashflow(s))
         elif s.kind in ("swap", "swaption"):

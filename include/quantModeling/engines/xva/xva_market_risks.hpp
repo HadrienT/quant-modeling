@@ -190,13 +190,14 @@ namespace quantModeling
      * @param risks after fold_spot_volatility_calibration(): the shifts of the
      *        text are those of market volatilities, not of the model's σ_S.
      * @throws InvalidInput when the volatility was not folded, or for a run
-     *         without a second factor.
+     *         without an exchange rate: one without a second factor, or with
+     *         several shares alone.
      */
     sa_cva::FxSensitivity sa_cva_fx_sensitivity(const XvaRisks &risks, std::string currency);
 
     /**
      * @brief The equity class of a rate-and-assets run (MAR50.72, 50.73): one
-     *        entry per asset, in the bucket of Table 11 (MAR50.70) given for
+     *        entry per share (the exchange rate of a second currency is not one), in the bucket of Table 11 (MAR50.70) given for
      *        it, with the same relative shifts as sa_cva_fx_sensitivity().
      *        sa_cva::capital() adds the entries of a bucket: its names move
      *        together. The dividend yield has no risk factor in the text: its

@@ -506,7 +506,9 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
             "dividend yield, and the correlations; with several shares each has its "
-            "own, and each pair of shares its correlation. The correlations are historical "
+            "own, and each pair of shares its correlation; next to the euro each share "
+            "also has one with the euro rate and one with the exchange rate. The "
+            "correlations are historical "
             "estimates: their sensitivities measure what an estimation error costs.",
             "The euro side is reported to its own quotes, like the dollar side: the "
             "Euribor swap rates its curve is bootstrapped from and the euro swaption "
@@ -661,10 +663,10 @@ _EQUITY_SECTIONS = [
             "is taken on the weeks all the series have, so that together they are "
             "those of one sample. The dividend yield is the stored trailing yield, "
             "held constant.",
-            "The shares stand next to dollar swaps and European swaptions. "
-            "Asian, barrier, digital and lookback options, trades in euros and "
-            "options on a share whose market is not stored are left out, and the "
-            "warnings say so. As with two currencies: on the CPU, under the pricing "
+            "The shares stand next to swaps, European swaptions, and trades in euros "
+            "or on the exchange rate. Asian, barrier, digital and lookback options, "
+            "options on a share that is not in dollars and options on a share whose "
+            "market is not stored are left out, and the warnings say so. As with two currencies: on the CPU, under the pricing "
             "measure, with the margin modelled by regression.",
         ],
     ),
@@ -721,6 +723,29 @@ def jump_explanation(jumps: Dict[str, float]) -> str:
     )
 
 
+#: When the netting set holds both.
+_EURO_AND_SHARE_SECTIONS = [
+    (
+        "The euro and the shares together",
+        [
+            "The exchange rate takes the first place among the prices simulated with "
+            "the dollar rate, and the shares come after it. The trades in euros "
+            "therefore keep the scenarios they would have without the shares. Each "
+            "share is correlated with the dollar rate, the euro rate, the exchange "
+            "rate and the other shares; the step between two dates is still drawn "
+            "exactly, all of them being jointly Gaussian.",
+            "Every correlation, those of the euro side included, is estimated on the "
+            "weeks all the series have. Estimated on different weeks they could "
+            "contradict each other. The volatility of the exchange rate in the model "
+            "is calibrated with these correlations.",
+            "What the netting does depends on them: euros bought and a share sold "
+            "offset each other when the share follows the euro. The regulatory "
+            "add-on of SA-CCR does not see it: it adds the asset classes up.",
+        ],
+    ),
+]
+
+
 def methodology(
     simm_version: str,
     two_currencies: bool = False,
@@ -732,6 +757,7 @@ def methodology(
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
+        + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])
     )
     return [

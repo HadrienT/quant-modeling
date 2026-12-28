@@ -3024,6 +3024,28 @@
             "title": "Correlation End",
             "type": "string"
           },
+          "correlation_foreign_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Next to a second currency: of its interest rate and the share"
+          },
+          "correlation_fx": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Next to a second currency: of the exchange rate (dollars per euro) and the share"
+          },
           "correlation_series": {
             "items": {
               "type": "string"
