@@ -49,7 +49,7 @@ target_sources(quantModeling
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
-        src/utils/lets_be_rational.cpp
+        src/engines/analytic/lets_be_rational.cpp
         src/utils/data/sobol_directions.cpp
         src/utils/brownian_pca.cpp
         src/core/date.cpp

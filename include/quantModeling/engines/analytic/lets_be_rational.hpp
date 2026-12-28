@@ -1,5 +1,5 @@
-#ifndef QM_UTILS_LETS_BE_RATIONAL_HPP
-#define QM_UTILS_LETS_BE_RATIONAL_HPP
+#ifndef ENGINE_ANALYTIC_LETS_BE_RATIONAL_HPP
+#define ENGINE_ANALYTIC_LETS_BE_RATIONAL_HPP
 
 /**
  * @file lets_be_rational.hpp
@@ -60,4 +60,4 @@ namespace quantModeling::lets_be_rational
 
 } // namespace quantModeling::lets_be_rational
 
-#endif // QM_UTILS_LETS_BE_RATIONAL_HPP
+#endif // ENGINE_ANALYTIC_LETS_BE_RATIONAL_HPP
