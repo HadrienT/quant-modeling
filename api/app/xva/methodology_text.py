@@ -73,8 +73,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "Each figure carries its Monte-Carlo standard error, computed from the "
             "dispersion of the loss path by path. Rule of thumb shown next to it: "
             "CVA ≈ −credit spread × EPE × maturity.",
-            "The model assumes that default is independent of the level of rates (no "
-            "wrong-way risk) and that the two defaults are independent of each other.",
+            "Unless a scenario of wrong-way risk is asked for, the model assumes that "
+            "default is independent of the level of rates, and always that the two defaults are independent of each other.",
         ],
     ),
     (
@@ -115,10 +115,11 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "exposure and the CVA of the native swap within 0.2 %. An option is not a "
             "combination of bonds, so part of the noise stays: expect a few percent "
             "on the exposure measures of a margined netting set, the more pilot "
-            "paths the closer. A script that pays only on the last date of the "
-            "netting set, such as a cash-settled swaption on its own, gets no "
-            "help from these bonds: under a CSA its effective EPE came out 3 to 41 % "
-            "too high in our tests at the money.",
+            "paths the closer. On the last date of the netting set the level of "
+            "rates itself and options on it take the place of the bonds: a "
+            "script that pays only then, such as a cash-settled swaption on its "
+            "own, had under a CSA an effective EPE within 0.5 % of its closed form "
+            "in our tests.",
             "This is the idea of Andreasen and Savine: the cash flows are the one "
             "description of a trade, and every calculation — value, exposure, "
             "capital — is run on them. So the capital of a scripted trade is the "
@@ -147,9 +148,10 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "netting set is worth 5 % of the notional more. It has no market "
             "quote: it is a scenario, and the figure to read is the ratio of the "
             "CVA with it to the independent CVA, shown side by side. Under a "
-            "collateral agreement the effect nearly disappears: the exposure is "
-            "then the move of the value over ten days, which is no larger where "
-            "the value is high. Funding, margin and capital adjustments keep the "
+            "collateral agreement the effect nearly disappears for swaps: the "
+            "exposure is then the move of the value over ten days, which is no "
+            "larger where the value is high. With options it remains, since their "
+            "value moves more in some scenarios than in others. Funding, margin and capital adjustments keep the "
             "market survival curve; on request (wrong_way_everywhere) each is also "
             "given with the survival of the counterparty on each scenario, beside "
             "them: where the counterparty defaults with the value, the bank funds "
@@ -173,18 +175,26 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "move. This is a model of the margin, not the industry's rule (ISDA "
             "SIMM works from sensitivities): if you give today's actual margin, the "
             "whole profile is scaled to start from it.",
-            "When every trade is a swap or a European swaption, the margin is "
-            "instead ISDA SIMM itself (methodology version {simm_version}, interest rate "
-            "risk class), computed in every scenario at every date from the "
+            "When every trade is a swap or a swaption, the margin is "
+            "instead ISDA SIMM itself (methodology version {simm_version}, interest "
+            "rate risk class), computed in every scenario at every date from the "
             "sensitivities of that scenario: the PV01 at each of the twelve "
             "vertices of the curve, weighted by ISDA's risk weights and aggregated "
             "with its correlations, plus the vega and curvature of the options. The "
             "sensitivities come from the closed forms, not from a bump: each cash "
             "flow's sensitivity to its own zero rate, shared between the two "
             "vertices around it; for an option, its vega at the normal volatility "
-            "its price implies. (SIMM asks for sensitivities to market rates; zero "
-            "rates are used here.) SIMM is calibrated on a period of stress and "
-            "comes out about one and a half times the regression model's margin.",
+            "its price implies. {simm_rates} SIMM is "
+            "calibrated on a period of stress and comes out about one and a half "
+            "times the regression model's margin, and more than twice on a Bermudan.",
+            "A Bermudan's sensitivities "
+            "are those of the exercise its lattice decides, tabulated before the "
+            "simulation and read in every scenario; its vega is split between the "
+            "European swaptions on its exercise dates.",
+            "A script takes SIMM when it is asked for by name. The script is "
+            "differentiated along independent paths, run again with a condition "
+            "turned where a path is close to it, and those derivatives are regressed "
+            "on the state of the scenario, as its value is.",
             "The margin received and the margin posted are two amounts. Each party "
             "computes what it collects from its own sensitivities, so the margin "
             "the bank posts is the SIMM of the opposite sensitivities. Delta and "
@@ -362,7 +372,8 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "A Bermudan is valued there too: its value as a function of rates, and "
             "the exercise rule with it, is computed on the CPU, and the card "
             "evaluates it. So does SIMM on every path, from the sensitivities of "
-            "each scenario. A scripted trade, whose cash flows the script replays, "
+            "each scenario, unless the portfolio holds a Bermudan or the sensitivities "
+            "are taken to market rates. A scripted trade, whose cash flows the script replays, "
             "stays on the CPU. The response says where the paths ran and why.",
         ],
     ),
@@ -821,6 +832,37 @@ _JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
+#: Tenor, in years, of the zero rate `wrong_way_rates` is quoted on. In a
+#: one-factor model another one would only rescale the parameter.
+RATE_LEVEL_TENOR = 5.0
+
+_RATES_HAZARD_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "A hazard that follows the level of rates",
+        [
+            "A hazard that rises with the value of the netting set is wrong-way for "
+            "whoever trades: a payer and a receiver swap both cost more. Here the "
+            "counterparty's hazard follows the level of dollar rates instead: "
+            "λ(t) = exp(a(t) + b × V(t) + c × R(t)), R the "
+            f"{RATE_LEVEL_TENOR:g}-year zero rate of each scenario and b the "
+            "parameter on the value, 0 unless it is asked for too. A name that "
+            "suffers when rates rise is wrong-way for a payer swap and right-way "
+            "for a receiver.",
+            "a(t) is solved as for the dependence on the value, so that the "
+            "counterparty's CDS keeps its market spread: what is known of rates "
+            "today changes nothing, their dispersion does. The parameter is entered "
+            "per percentage point: 0.5 multiplies the hazard by e^0.5 ≈ 1.65 where "
+            "rates are one point higher. It is a scenario, not an estimate.",
+            "With b = 0 each scenario has one survival probability whatever is "
+            "traded, so that a trade's own CVA and its share of the netting set's "
+            "rest on the same hazard. Under a collateral agreement the effect "
+            "nearly disappears for swaps, not for options, whose value moves more "
+            "in some scenarios than in others.",
+        ],
+    ),
+]
+
+
 def jump_explanation(jumps: Dict[str, float]) -> str:
     """What the scenario `jump_at_default` assumes, for the response."""
     moves = ", ".join(
@@ -832,6 +874,54 @@ def jump_explanation(jumps: Dict[str, float]) -> str:
         "Until then the price drifts the other way, so that forwards stay the "
         "market's. A scenario, not an estimate."
     )
+
+
+_FLOATING_SWAP_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "The floating cross-currency swap",
+        [
+            "The two parties exchange notionals, pay each other the floating rate of "
+            "the currency they received, every quarter, and exchange the notionals "
+            "back at maturity. The spread on the euro leg is the basis. An overnight "
+            "rate is read as the rate of the quarter seen from its first day: the "
+            "value is the same up to that day.",
+            "With a notional reset, the dollar notional becomes the value of the euro "
+            "one at the start of every quarter, and the difference is paid. The dollar "
+            "leg is then a chain of three-month loans of an amount set by the exchange "
+            "rate, each worth, before it starts, a formula of the scenario: nothing "
+            "is regressed.",
+            "The basis is set so that the swap is worth zero in this model. With one "
+            "euro curve that is zero; with two, it is minus the gap between Euribor "
+            "and €STR, which is not a cross-currency basis. The market's own "
+            "cross-currency basis is in no free source, and is missing from the "
+            "forward exchange rate too. The quarterly Euribor coupons are read on the "
+            "curve of the traded swaps: the gap between three- and six-month Euribor "
+            "is not modelled. The regulatory add-on treats the swap as a foreign-exchange "
+            "trade up to its final exchange, whether its notional is reset or not.",
+            "Source: Gregory, The xVA Challenge, 4th ed., Wiley, 2020, on "
+            "mark-to-market cross-currency swaps.",
+        ],
+    ),
+]
+
+
+_TWO_CURVE_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Two euro curves",
+        [
+            "Overnight swaps on €STR give the curve that discounts euros; the "
+            "coupons are read on a second curve, built so that the traded Euribor "
+            "swaps, discounted on €STR, are worth zero. The forward exchange rate "
+            "uses the €STR curve. The volatility of each swaption trade and the "
+            "euro rate model are computed on the same two curves.",
+            "One rate is simulated: the gap between the two curves is the one of "
+            "today at every date of the future. The risk of that gap is not in the "
+            "exposure.",
+            "Source: Henrard, Interest Rate Modelling in the Multi-Curve Framework, "
+            "Palgrave Macmillan, 2014, on the deterministic basis.",
+        ],
+    ),
+]
 
 
 #: When the netting set holds both.
@@ -857,28 +947,50 @@ _EURO_AND_SHARE_SECTIONS = [
 ]
 
 
+#: What the delta of SIMM is a sensitivity to, by XvaRequest.simm_rates.
+_SIMM_RATES = {
+    "zero": "(SIMM asks for sensitivities to market rates; zero rates are used here.)",
+    "market": "They are then taken to the market rates the methodology asks for: "
+    "cash rates up to six months, par swap rates from one year on, on the curve of "
+    "the scenario.",
+}
+
+
 def methodology(
     simm_version: str,
+    simm_rates: str = "market",
     two_currencies: bool = False,
     equity: bool = False,
     jump: bool = False,
     term_structure: bool = False,
     issuers: bool = False,
+    two_curves: bool = False,
+    floating_swap: bool = False,
+    rates_hazard: bool = False,
 ) -> List[MethodologySection]:
-    """`simm_version`: the version of ISDA SIMM the margins were computed under."""
+    """`simm_version`, `simm_rates`: the version of ISDA SIMM the margins were
+    computed under, and the rates its sensitivities are to."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
+        + (_TWO_CURVE_SECTIONS if two_curves else [])
+        + (_FLOATING_SWAP_SECTIONS if floating_swap else [])
         + (_EQUITY_SECTIONS if equity else [])
         + (_EURO_AND_SHARE_SECTIONS if two_currencies and equity else [])
         + (_JUMP_SECTIONS if jump else [])
+        + (_RATES_HAZARD_SECTIONS if rates_hazard else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
         + (_ISSUER_SECTIONS if issuers else [])
     )
     return [
         MethodologySection(
             title=t,
-            paragraphs=[x.replace("{simm_version}", simm_version) for x in p],
+            paragraphs=[
+                x.replace("{simm_version}", simm_version).replace(
+                    "{simm_rates}", _SIMM_RATES[simm_rates]
+                )
+                for x in p
+            ],
         )
         for t, p in sections
         # "Named issuers" says what holds then, the rating's curve included.

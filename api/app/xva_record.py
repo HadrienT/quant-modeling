@@ -99,7 +99,7 @@ def _scheme(req: XvaRequest, response: XvaResponse) -> str:
     parts = [SCHEME, INTEGRAL_SCHEME]
     if response.initial_margin is not None:
         parts.append(MARGIN_SCHEME)
-    if req.wrong_way_risk != 0.0 or req.own_wrong_way_risk != 0.0:
+    if req.wrong_way_risk or req.wrong_way_rates or req.own_wrong_way_risk:
         parts.append(HAZARD_SCHEME)
     return ", ".join(parts)
 
@@ -221,6 +221,10 @@ def _limits(body: dict[str, Any], response: XvaResponse) -> list[str]:
     ]
 
 
+#: The demo netting sets that hold a Bermudan.
+_BERMUDAN_PORTFOLIOS = ("bermudan", "cancellable")
+
+
 def replay(event: dict[str, Any]) -> XvaReplayResponse:
     body = event["payload"]
     request = dict(body.get("request", {}))
@@ -231,6 +235,17 @@ def replay(event: dict[str, Any]) -> XvaReplayResponse:
             "be run again"
         )
     request.setdefault("simm_version", FIRST_RECORDED_SIMM_VERSION)
+    if "simm_rates" not in request:
+        # Before the choice existed (#154 S1, S2), SIMM was computed to zero
+        # rates, and `auto` gave the regression model to a Bermudan.
+        request["simm_rates"] = "zero"
+        csa = request.get("csa")
+        if (
+            csa
+            and request.get("portfolio") in _BERMUDAN_PORTFOLIOS
+            and csa.get("initial_margin_model", "auto") == "auto"
+        ):
+            request["csa"] = {**csa, "initial_margin_model": "regression"}
     try:
         req = XvaRequest.model_validate(request)
     except ValidationError as exc:

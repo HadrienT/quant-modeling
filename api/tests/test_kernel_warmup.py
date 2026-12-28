@@ -179,7 +179,7 @@ def test_one_seed_per_model_prices():
         seen.add(model)
         result = price()
         assert result["npv"] == result["npv"], label  # not NaN
-    assert seen == {"black_scholes", "local_vol", "heston", "slv"}
+    assert seen == {"black_scholes", "local_vol", "heston", "slv", "rough_bergomi"}
 
 
 def test_the_seeds_render_the_pages_own_term_sheets(monkeypatch):

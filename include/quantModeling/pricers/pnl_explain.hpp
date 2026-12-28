@@ -3,10 +3,12 @@
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/smile_factors.hpp"
+#include "quantModeling/market/smile_nodes.hpp"
 #include "quantModeling/pricers/book_valuation.hpp"
 
 #include <map>
 #include <string>
+#include <variant>
 #include <vector>
 
 /**
@@ -25,8 +27,9 @@
  *     unexplained = actual - explained, never spread over the other terms
  *
  * The risk factors of an underlying are its spot, its zero rate to each
- * expiry, its dividend yield, and its vol surface reduced to a level, a skew
- * and a curvature per pillar maturity (market/smile_factors.hpp). The
+ * expiry, its dividend yield, and its vol surface reduced to a few numbers per
+ * pillar maturity: a level, a skew and a curvature (market/smile_factors.hpp),
+ * or the vols at fixed moneynesses (market/smile_nodes.hpp). The
  * position's own mark sets the greeks of the open; its move enters the actual
  * P&L only, never the explained one.
  *
@@ -34,6 +37,9 @@
  */
 namespace quantModeling::book
 {
+    /// The vol surface of an underlying as the explain follows it.
+    using VolFactors = std::variant<SmileFactorCurve, SmileNodeCurve>;
+
     struct ExplainRequest
     {
         /// The same positions, in any order, on the two dates: `open` is the
@@ -46,9 +52,9 @@ namespace quantModeling::book
         /// Years between the two dates.
         Time elapsed = 0.0;
         /// The vol factors of each underlying that has options, on both dates,
-        /// on the same pillars.
-        std::map<std::string, SmileFactorCurve> open_factors;
-        std::map<std::string, SmileFactorCurve> close_factors;
+        /// of the same kind, on the same pillars and nodes.
+        std::map<std::string, VolFactors> open_factors;
+        std::map<std::string, VolFactors> close_factors;
     };
 
     /// The explained P&L, in dollars.
@@ -62,7 +68,9 @@ namespace quantModeling::book
         Real gamma = 0.0;
         /// Vega x the move of the vol at the position's strike, cut in four:
         /// the strike moving along the open's smile as the spot and the time to
-        /// expiry move, then the moves of the three factors.
+        /// expiry move, then the moves of the factors. On nodes: the level is
+        /// the vol at the forward, the skew the slope there, and the curvature
+        /// all the rest of the smile's move.
         Real vega_roll = 0.0;
         Real vega_level = 0.0;
         Real vega_skew = 0.0;

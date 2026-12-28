@@ -49,7 +49,7 @@ target_sources(quantModeling
         src/aad/number.cpp
         src/utils/stats.cpp
         src/utils/special_functions.cpp
-        src/utils/lets_be_rational.cpp
+        src/engines/analytic/lets_be_rational.cpp
         src/utils/data/sobol_directions.cpp
         src/utils/brownian_pca.cpp
         src/core/date.cpp
@@ -115,6 +115,7 @@ target_sources(quantModeling
         src/market/cheyette_sv_calibration.cpp
         src/engines/mc/swaption_lsm.cpp
         src/models/rates/cross_currency_hull_white.cpp
+        src/models/rates/smile_map.cpp
         src/models/rates/multi_asset_hull_white.cpp
         src/engines/analytic/hull_white_swaption.cpp
         src/market/hull_white_calibration.cpp
@@ -125,9 +126,12 @@ target_sources(quantModeling
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
         src/risk/funding.cpp
+        src/risk/collateral_choice.cpp
         src/risk/initial_margin.cpp
         src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
+        src/risk/cva_hedges.cpp
+        src/risk/leverage.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
         src/risk/simm_parameters.cpp
@@ -138,6 +142,7 @@ target_sources(quantModeling
         src/engines/xva/hull_white_bermudan_value.cpp
         src/engines/xva/bermudan_nodes.cpp
         src/engines/xva/bermudan_sensitivities.cpp
+        src/engines/xva/script_sensitivities.cpp
         src/engines/xva/regression_future_value.cpp
         src/engines/xva/pilot_targets.cpp
         src/engines/xva/script_future_value.cpp
@@ -152,6 +157,7 @@ target_sources(quantModeling
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/early_exercise_option.cpp
         src/engines/xva/spot_script_future_value.cpp
+        src/engines/xva/path_adjustments.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
@@ -180,6 +186,7 @@ target_sources(quantModeling
         src/market/fx_conventions.cpp
         src/market/slv_calibration.cpp
         src/market/smile_factors.cpp
+        src/market/smile_nodes.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
         src/market/superbucket.cpp
@@ -205,6 +212,7 @@ target_sources(quantModeling
         src/engines/mc/heston_qe.cpp
         src/engines/mc/rough_bergomi_hybrid.cpp
         src/engines/mc/rough_bergomi_surface.cpp
+        src/engines/mc/rough_kernel_factors.cpp
         src/market/rough_bergomi_calibration.cpp
         src/engines/mc/path_simulation.cpp
         src/engines/mc/path_distribution.cpp
@@ -228,6 +236,7 @@ target_sources(quantModeling
         src/pricers/script_route.cpp
         src/pricers/book_valuation.cpp
         src/pricers/pnl_explain.cpp
+        src/pricers/autocall_note.cpp
         src/pricers/adapters/equity_barrier.cpp
         src/pricers/adapters/equity_pde_lv.cpp
         src/pricers/adapters/equity_vanilla.cpp
@@ -393,6 +402,10 @@ if(QM_BUILD_CLI)
   # adjoint differentiation, against one valuation.
   add_executable(qm_xva_aad_bench benchmarks/xva_aad_cost.cpp)
   target_link_libraries(qm_xva_aad_bench PRIVATE quantModeling)
+  # Item B6 of blueprint/wp/23-xva.md §20 (#154): the capital of a CVA and its
+  # hedges, and the leverage ratio.
+  add_executable(qm_xva_capital_figures benchmarks/xva_capital_figures.cpp)
+  target_link_libraries(qm_xva_capital_figures PRIVATE quantModeling)
   # Item G9 of blueprint/wp/23-xva.md §20 (#154): the flows of the margin
   # period by a loop over the period against prefix sums.
   add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
@@ -402,6 +415,9 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # Issue #154 C2: the CVA under a hazard that follows the level of rates.
+  add_executable(qm_wrong_way_rates_study benchmarks/wrong_way_rates_study.cpp)
+  target_link_libraries(qm_wrong_way_rates_study PRIVATE quantModeling)
   # SIMM per path of a Bermudan, to zero and to market rates (#154 S1, S2).
   add_executable(qm_bermudan_simm_bench benchmarks/bermudan_simm.cpp)
   target_link_libraries(qm_bermudan_simm_bench PRIVATE quantModeling)
@@ -410,6 +426,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_xva_regression_risks_bench benchmarks/xva_regression_risks.cpp)
   target_link_libraries(qm_xva_regression_risks_bench PRIVATE quantModeling)
   target_include_directories(qm_xva_regression_risks_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # The smile between the options on a share (#173, blueprint/wp/23-xva.md):
+  # one volatility, each option at its own, and the map of the smile.
+  add_executable(qm_xva_smile_options benchmarks/xva_smile_options.cpp)
+  target_link_libraries(qm_xva_smile_options PRIVATE quantModeling)
   # Issue #947: the bias a regression puts in the CVA of a script on rates.
   add_executable(qm_script_regression_bias benchmarks/script_regression_bias.cpp)
   target_link_libraries(qm_script_regression_bias PRIVATE quantModeling)
@@ -606,6 +626,7 @@ if(QM_BUILD_TESTS)
     tests/testSLVHestonExotics.cpp
     tests/testVarianceRisksCrn.cpp
     tests/testRoughBergomiSimModel.cpp
+    tests/testRoughKernelFactors.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
     tests/testThreadLocale.cpp
@@ -683,6 +704,8 @@ if(QM_BUILD_TESTS)
     tests/testPDECashDividend.cpp
     tests/testBookValuation.cpp
     tests/testPnlExplain.cpp
+    tests/testAutocallNote.cpp
+    tests/testSmileNodes.cpp
     tests/testLocalVolDelta.cpp
     tests/testPDEForward.cpp
     tests/testPDEHeston.cpp
@@ -704,27 +727,33 @@ if(QM_BUILD_TESTS)
     tests/testCrossCurrencyExposure.cpp
     tests/testCrossCurrencyXvaRisks.cpp
     tests/testMultiAssetExposure.cpp
+    tests/testSmileOptions.cpp
     tests/testSpotVolatilityTermStructure.cpp
     tests/testCurrencyAndShares.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testCollateralChoice.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp
     tests/testCollateral.cpp
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
+    tests/testCvaHedges.cpp
+    tests/testLeverageProjection.cpp
     tests/testCapitalFutureDelta.cpp
     tests/testInternalModelCapital.cpp
     tests/testCapitalUnderlyingPaths.cpp
     tests/testCapitalReduction.cpp
     tests/testWrongWayRisk.cpp
+    tests/testWrongWayRates.cpp
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
     tests/testSimmBermudan.cpp
+    tests/testSimmScript.cpp
     tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testRegressionXvaRisks.cpp
     tests/testXvaRisks.cpp
+    tests/testXvaRisksMarginCapital.cpp
     tests/testXvaMarketRisks.cpp
     tests/testSaCvaFxEquity.cpp
     tests/testXvaReport.cpp
@@ -793,6 +822,7 @@ if(QM_BUILD_TESTS)
     tests/testScriptIrPath.cpp
     tests/testScriptIrExercise.cpp
     tests/testScriptIrAd.cpp
+    tests/testScriptIrRoughBergomi.cpp
     tests/testScriptIrLastStep.cpp
     tests/testScriptIrVibrato.cpp
     tests/testScriptBatch.cpp
@@ -854,6 +884,7 @@ if(QM_BUILD_TESTS)
       tests/gpu/testGpuRisks.cpp
       tests/gpu/testGpuPreintegration.cpp
       tests/gpu/testGpuMultiAssetLocalVol.cpp
+      tests/gpu/testGpuRoughBergomi.cpp
       tests/gpu/testGpuSobolIs.cpp
       tests/gpu/testGpuTwoCards.cpp
       tests/gpu/testGpuMlqmc.cpp
@@ -934,6 +965,9 @@ if(QM_ENABLE_CUDA AND QM_BUILD_CLI)
   # coarse path conditioned on the fine one and not, on fixed levels.
   add_executable(qm_gpu_mlqmc_conditional_bench benchmarks/gpu_mlqmc_conditional.cpp)
   target_link_libraries(qm_gpu_mlqmc_conditional_bench PRIVATE quantModeling)
+  # Issue #949: rough Bergomi by its exponential factors, CPU and card.
+  add_executable(qm_gpu_rough_script_bench benchmarks/gpu_rough_script.cpp)
+  target_link_libraries(qm_gpu_rough_script_bench PRIVATE quantModeling)
   add_executable(qm_gpu_risk_bench benchmarks/gpu_risks.cpp)
   target_link_libraries(qm_gpu_risk_bench PRIVATE quantModeling)
   target_compile_definitions(qm_gpu_risk_bench PRIVATE

@@ -51,7 +51,7 @@ def store(monkeypatch):
     monkeypatch.setattr(
         xva_fx,
         "_foreign_rates",
-        lambda as_of: xva_fx.ForeignRates(
+        lambda as_of, two_curves=False: xva_fx.ForeignRates(
             as_of,
             "EUR Euribor, test",
             TIMES,

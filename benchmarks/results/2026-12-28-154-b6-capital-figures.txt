@@ -1,0 +1,53 @@
+$ build/qm_xva_capital_figures 20000 16384 4    (Release, g++-13, 4 cores; WP 23 §14.34, #154 B6)
+
+par rate 4.8600 %, a 0.0318, sigma 117.04 bp
+
+== no collateral
+  CVA -32925, EAD 550857; capital today: default 43491, BA-CVA 100632
+  SA-CVA 167230 = rates 17453 + rate vol 32429 + spread 117348
+  BA-CVA
+    no hedge                     CVA    100632  market risk        0  total    100632  (+0 %)
+    rates                        CVA    100632  market risk    17775  total    118407  (+18 %)
+    credit                       CVA     25158  market risk        0  total     25158  (-75 %)
+    rates and credit             CVA     25158  market risk    17775  total     42933  (-57 %)
+  SA-CVA
+    no hedge                     CVA    167230  market risk        0  total    167230  (+0 %)
+    rates                        CVA    152707  market risk        0  total    152707  (-9 %)
+    credit                       CVA     61399  market risk        0  total     61399  (-63 %)
+    rates and credit             CVA     46877  market risk        0  total     46877  (-72 %)
+  KVA -102628 +- 633 (default alone -38787, BA-CVA hedged -66024)
+  leverage: exposure 550857, Tier 1 16526 against 108092 risk-based (default alone 32618); cost -17633 +- 95 against -76971 (default alone -29090)
+  ageing: years, SA-CVA, BA-CVA, their ratio; the ratio with both hedges
+       0    167230    100632  1.66  0.47
+       1    137490     92655  1.48  0.40
+       2    110113     76356  1.44  0.37
+       3     85638     62126  1.38  0.34
+       5     44884     38137  1.18  0.28
+       7     16086     16282  0.99  0.22
+       9      1632      1996  0.82  0.08
+  KVA with SA-CVA -125434 (today's ratio held: -144879), hedged -60698 (-68526)
+
+== daily margin, no threshold, 10-day margin period
+  CVA -3327, EAD 165257; capital today: default 13047, BA-CVA 30190
+  SA-CVA 16522 = rates 361 + rate vol 3452 + spread 12710
+  BA-CVA
+    no hedge                     CVA     30190  market risk        0  total     30190  (+0 %)
+    rates                        CVA     30190  market risk      380  total     30570  (+1 %)
+    credit                       CVA      7547  market risk        0  total      7547  (-75 %)
+    rates and credit             CVA      7547  market risk      380  total      7928  (-74 %)
+  SA-CVA
+    no hedge                     CVA     16522  market risk        0  total     16522  (+0 %)
+    rates                        CVA     16193  market risk        0  total     16193  (-2 %)
+    credit                       CVA      4685  market risk        0  total      4685  (-72 %)
+    rates and credit             CVA      4356  market risk        0  total      4356  (-74 %)
+  KVA -20158 +- 15 (default alone -7303, BA-CVA hedged -10679)
+  leverage: exposure 165257, Tier 1 4958 against 32428 risk-based (default alone 9785); cost -2111 +- 1 against -15118 (default alone -5477)
+  ageing: years, SA-CVA, BA-CVA, their ratio; the ratio with both hedges
+       0     16522     30190  0.55  0.14
+       1     13795     25606  0.54  0.14
+       2     11287     21194  0.53  0.13
+       3      8911     17006  0.52  0.13
+       5      4677      9541  0.49  0.12
+       7      1533      3783  0.41  0.09
+       9         3       464  0.01  0.00
+  KVA with SA-CVA -13945 (today's ratio held: -14338), hedged -8974 (-9158)

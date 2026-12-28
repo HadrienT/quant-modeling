@@ -647,7 +647,7 @@ namespace quantModeling
                 return product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
             if (!model.describe_device(dm))
                 return "this model runs on the CPU only (the GPU simulates Black-Scholes with a flat rate, "
-                       "local vol, Heston, SLV and, for a script with no event today, Heston-Hull-White)";
+                       "local vol, Heston, SLV, rough Bergomi and, for a script with no event today, Heston-Hull-White)";
             // No limit on the draws per path: past the Joe-Kuo table's 21 201
             // dimensions the Sobol points are padded with Philox, on the
             // device as on the CPU (issue #707).
@@ -717,12 +717,17 @@ namespace quantModeling
             if (!product.has_exercise() && halved->set_refinement(2))
             {
                 SimulationMCResult fine, coarse;
-                if (bias_runs_side_by_side(product, *halved, model, plain))
+                // false: a card or a kernel failed, and the request lets the
+                // CPU take over.
+                const auto side_by_side = [&]() -> bool
                 {
+                    // Held to the cards: falling back to the CPU from here,
+                    // the two runs would share the product's per-path buffers.
                     PricingSettings first = plain, second = plain;
+                    first.mc_device = second.mc_device = ComputeDevice::Gpu;
                     first.mc_gpus = second.mc_gpus = 1;
                     second.mc_first_gpu = plain.mc_first_gpu + 1;
-                    std::exception_ptr failed;
+                    std::exception_ptr fine_failed, coarse_failed;
                     // its kernels count in the caller's kernel log (#626)
                     std::shared_ptr<gpu::KernelScope> scope = gpu::current_kernel_scope();
                     std::thread beside(
@@ -735,7 +740,7 @@ namespace quantModeling
                             }
                             catch (...)
                             {
-                                failed = std::current_exception();
+                                coarse_failed = std::current_exception();
                             }
                         });
                     try
@@ -744,16 +749,35 @@ namespace quantModeling
                     }
                     catch (...)
                     {
-                        beside.join();
-                        throw;
+                        fine_failed = std::current_exception();
                     }
                     beside.join();
-                    if (failed)
-                        std::rethrow_exception(failed);
+                    for (const std::exception_ptr &failed : {fine_failed, coarse_failed})
+                    {
+                        if (!failed)
+                            continue;
+                        try
+                        {
+                            std::rethrow_exception(failed);
+                        }
+                        catch (const gpu::GpuUnavailable &)
+                        {
+                            if (plain.mc_device == ComputeDevice::Gpu)
+                                throw;
+                        }
+                        catch (const InvalidInput &)
+                        {
+                            if (plain.mc_device == ComputeDevice::Gpu)
+                                throw;
+                        }
+                    }
+                    if (fine_failed || coarse_failed)
+                        return false;
                     fine.gpus += coarse.gpus;
                     fine.diagnostics += " | the unhalved run on a second GPU, side by side";
-                }
-                else
+                    return true;
+                };
+                if (!bias_runs_side_by_side(product, *halved, model, plain) || !side_by_side())
                 {
                     fine = simulate_script(product, *halved, plain, pool);
                     coarse = simulate_script(product, model, plain, pool);
@@ -871,6 +895,12 @@ namespace quantModeling
             res.diagnostics += mc::importance_note(drift, plain_se, is_se);
             return res;
         };
+        const auto on_cpu = [&](const char *reason, const std::exception &e)
+        {
+            SimulationMCResult res = simulate<Real>(product, model, settings, pool);
+            res.diagnostics += std::string(" (on the CPU: ") + reason + e.what() + ")";
+            return res;
+        };
         try
         {
             return on_gpu();
@@ -883,9 +913,16 @@ namespace quantModeling
             // the card would have given. Gpu keeps the error (#485).
             if (explicit_gpu)
                 throw;
-            SimulationMCResult res = simulate<Real>(product, model, settings, pool);
-            res.diagnostics += std::string(" (on the CPU: the GPU failed: ") + e.what() + ")";
-            return res;
+            return on_cpu("the GPU failed: ", e);
+        }
+        catch (const InvalidInput &e)
+        {
+            // What only the compiled kernels cover (rough Bergomi, several
+            // underlyings under local vol), when their compilation fails. A
+            // request wrong in itself is refused by the CPU too.
+            if (explicit_gpu)
+                throw;
+            return on_cpu("not on the GPU: ", e);
         }
     }
 
@@ -916,7 +953,7 @@ namespace quantModeling
         if (!describe_for_risks(model, dm))
         {
             why = "this model's risks run on the CPU only (the GPU differentiates Black-Scholes, Heston, local "
-                  "vol and SLV)";
+                  "vol, SLV and rough Bergomi)";
             return std::nullopt;
         }
         if (dm.kind == DeviceModel::Kind::HestonHullWhite)
@@ -944,7 +981,8 @@ namespace quantModeling
         // 47.0, double knock-out call 48.3 against 90.7, no library product
         // slower; 262,144 paths, one V100, 2026-12-28, WP 26 § #747).
         const bool adjoint = !vibrato && (dm.kind == DeviceModel::Kind::LocalVol ||
-                                          dm.kind == DeviceModel::Kind::SLV || (on_curve && dm.n_assets == 1) ||
+                                          dm.kind == DeviceModel::Kind::SLV ||
+                                          dm.kind == DeviceModel::Kind::RoughBergomi || (on_curve && dm.n_assets == 1) ||
                                           (pre && dm.kind == DeviceModel::Kind::Heston));
         if (adjoint && on_curve)
             dm.curve_pillars = pillar_count(dm);
@@ -1627,6 +1665,8 @@ namespace quantModeling
                 dm.kind == DeviceModel::Kind::HestonHullWhite)
                 return "under a stochastic variance the last step's variance comes near zero, where Vibrato's "
                        "likelihood-ratio weight has no finite variance: tick fuzzy for this payoff";
+            if (dm.kind == DeviceModel::Kind::RoughBergomi)
+                return "Vibrato does not cover rough Bergomi, whose last step draws two normals for the spot";
             if (const std::string w = scripting::ir::path_program_unsupported(dm.kind, 1); !w.empty())
                 return w;
             // A comparison at an earlier date: a jump that the pathwise part

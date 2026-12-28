@@ -5,7 +5,9 @@
 #include "quantModeling/market/credit_curve.hpp"
 #include "quantModeling/market/csa.hpp"
 #include "quantModeling/risk/capital.hpp"
+#include "quantModeling/risk/leverage.hpp"
 #include "quantModeling/risk/collateral.hpp"
+#include "quantModeling/risk/collateral_choice.hpp"
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -57,6 +59,11 @@ namespace quantModeling
         /// Also compute XvaReport::funding (#154 B7). No other figure moves.
         bool funding_detail = false;
 
+        /// The collaterals each party may deliver: also compute
+        /// XvaReport::collateral_choice (#154 B7). Needs a CSA. No other
+        /// figure moves: `colva` stays that of `collateral_spread`.
+        std::optional<CollateralChoice> collateral_choice;
+
         Real pfe_confidence = 0.95;
         /// More quantiles of the netting set's value to report with the
         /// exposure (ExposureStatistics::value_quantiles).
@@ -75,11 +82,26 @@ namespace quantModeling
          */
         Real wrong_way_b = 0.0;
         /**
+         * @brief Wrong-way risk through the level of rates (#154 C2,
+         *        HazardDrivers::rates): the counterparty's hazard is
+         *        exp(a(t) + b V(t) + c R(t)), R the zero-coupon rate the
+         *        simulation kept (ExposureSimulationSettings::rate_level_tenor).
+         *        Per unit of rate: 100 bp more multiply the hazard by
+         *        exp(0.01 c).
+         *
+         * It reaches the figures `wrong_way_b` does, in the same way, and
+         * adds to it. A payer swap is wrong-way with c > 0, a receiver
+         * right-way. Alone, it gives each trade of the netting set and the
+         * set itself the same survival. Not with a jump at default.
+         */
+        Real wrong_way_rates = 0.0;
+        /**
          * @brief Also compute every adjustment under the scenario of wrong-way
-         *        risk -- `wrong_way_b`, or the jump at default of the cube --
-         *        into XvaReport::wrong_way (#154 C5). No other figure of the
-         *        report moves. Not with a stressed simulation, whose paths
-         *        are not those the hazard is solved on.
+         *        risk -- `wrong_way_b`, `wrong_way_rates`, or the jump at
+         *        default of the cube -- into XvaReport::wrong_way (#154 C5).
+         *        No other figure of the report moves. Not with a stressed
+         *        simulation, whose paths are not those the hazard is solved
+         *        on.
          */
         bool wrong_way_everywhere = false;
         /**
@@ -142,6 +164,13 @@ namespace quantModeling
         std::optional<CapitalInputs> capital;
         /// CC: the return required on the capital held, typically 10-15 %.
         Real cost_of_capital = 0.10;
+        /**
+         * @brief Fill XvaReport::leverage (risk/leverage.hpp, #154 B6). Needs
+         *        `capital`, whose trades and margin agreement give the add-ons.
+         *        The variation margin of `csa` is taken as cash that meets
+         *        LEV30.24. No other figure depends on it.
+         */
+        std::optional<LeverageTerms> leverage;
     };
 
     struct TradeContribution
@@ -178,7 +207,9 @@ namespace quantModeling
          * adding up to the CVA. Moving the hazard with the weight as well
          * would not: b is per unit of currency, so the CVA is homogeneous of
          * degree one in the trades and 1/b together, and those derivatives
-         * add up to CVA + b ∂CVA/∂b.
+         * add up to CVA + b ∂CVA/∂b. A hazard on rates alone
+         * (XvaInputs::wrong_way_rates) does not hold the trades: the shares
+         * are then the derivatives of the CVA itself.
          */
         Real marginal_cva = 0.0;
         /**
@@ -217,9 +248,10 @@ namespace quantModeling
      * @brief Every adjustment under one scenario of wrong-way risk (#154 C5),
      *        for the totals to be read on one set of assumptions.
      *
-     * Under a hazard that follows the value (XvaInputs::wrong_way_b,
-     * own_wrong_way_b) the expectation of each integral holds the path's own
-     * survivals q_C and q_I in place of the market's S_C and S_I:
+     * Under a hazard that follows the value or the level of rates
+     * (XvaInputs::wrong_way_b, wrong_way_rates, own_wrong_way_b) the
+     * expectation of each integral holds the path's own survivals q_C and
+     * q_I in place of the market's S_C and S_I:
      *
      *   CVA             -LGD_C Σ E[<D V+>_i q_I(t_{i-1}) (q_C(t_{i-1}) - q_C(t_i))]
      *   unilateral CVA  the same with q_I = 1
@@ -294,7 +326,8 @@ namespace quantModeling
         Estimate dva;
         /// The same two with the counterparty's default independent of the
         /// exposure: equal to `cva` and `dva` unless XvaInputs::wrong_way_b
-        /// is set or the cube has a jump at default. cva / cva_independent is the cost of the wrong-way risk.
+        /// or wrong_way_rates is set or the cube has a jump at default.
+        /// cva / cva_independent is the cost of the wrong-way risk.
         Estimate cva_independent;
         Estimate dva_independent;
         /// With XvaInputs::wrong_way_everywhere: every adjustment under the
@@ -313,6 +346,11 @@ namespace quantModeling
         Real fba = 0.0;
         /// With XvaInputs::funding_detail.
         std::optional<FundingDetail> funding;
+        /// With XvaInputs::collateral_choice: the ColVA when the party that
+        /// posts delivers the cheapest collateral, to be read in place of
+        /// `colva`. Under the market's survival, on the paths without a jump,
+        /// whatever scenario of wrong-way risk is asked.
+        std::optional<CollateralChoiceCost> collateral_choice;
         /// Cost (< 0) or gain of the rate paid on the collateral; zero
         /// without a CSA.
         Real colva = 0.0;
@@ -359,6 +397,15 @@ namespace quantModeling
         /// The figures `capital` and `kva` were retained from, when there is
         /// a stressed calibration or an EAD path by path.
         std::optional<CapitalComparison> capital_comparison;
+        /**
+         * @brief With XvaInputs::leverage: the Tier 1 capital under the
+         *        leverage ratio and its cost at cost_of_capital, on the cash
+         *        variation margin of each date, not that of a margin period
+         *        earlier. An alternative to leverage::tier1_share_of_total_capital
+         *        of `kva`, not an addition to it (risk/leverage.hpp). Under
+         *        the market's survival, on the paths without a jump.
+         */
+        std::optional<LeverageProfile> leverage;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread
         /// LGD × average hazard: an order of magnitude to set against `cva`.
         Real cva_rule_of_thumb = 0.0;

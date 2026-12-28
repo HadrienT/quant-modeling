@@ -23,6 +23,8 @@ PortfolioId = Literal[
     "scripted_swap",
     "fx_forward",
     "cross_currency",
+    "cross_currency_floating",
+    "cross_currency_resets",
     "two_currencies",
     "custom",
     # A netting set of a portfolio's ledger (portfolio_xva.py): not one of
@@ -53,9 +55,9 @@ class CsaInput(BaseModel):
     initial_margin_model: Literal["auto", "simm", "regression"] = Field(
         default="auto",
         description="simm: ISDA SIMM from the sensitivities of each scenario "
-        "(swaps and European swaptions only). regression: a model of the margin, "
-        "fitted on the simulated values. auto: SIMM when every trade can give "
-        "its sensitivities, the regression otherwise",
+        "(swaps, European and Bermudan swaptions, scripts). regression: a model of the "
+        "margin, fitted on the simulated values. auto: the "
+        "regression when a trade is a script, SIMM otherwise",
     )
     initial_margin_today: Optional[float] = Field(
         default=None,
@@ -190,11 +192,28 @@ VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
 )
 
 
+EURO_TWO_CURVES_DESCRIPTION = (
+    "For a netting set with euros: €STR swaps give the curve that discounts euros "
+    "and Euribor swaps the one that sets the floating coupons. False, the default: "
+    "the Euribor curve does both. The sensitivities refuse it when there are euros"
+)
+
+
 ISSUER_DESCRIPTION = (
     "A named issuer, whose credit curve is then built from its traded CDS (keys: "
     "`ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. "
     "Refused unless the server turned these curves on. None: the curve of the "
     "rating"
+)
+
+
+WRONG_WAY_RATES_DESCRIPTION = (
+    "Wrong-way risk through the level of dollar rates: the counterparty's hazard rate "
+    "is multiplied by exp(this × change of the 5-year zero rate in percentage "
+    "points). 0 is independence; 0.5 means the hazard rises by about 65 % when "
+    "rates rise by one point, a name that suffers when they do: wrong-way for a "
+    "payer swap, right-way for a receiver. It adds to wrong_way_risk and reaches "
+    "the same figures. Not together with jump_at_default"
 )
 
 
@@ -232,6 +251,13 @@ class XvaRequest(BaseModel):
         "0 is independence, > 0 wrong-way, < 0 right-way; 10 means the hazard "
         "rises by about 65 % when the value rises by 5 % of the reference notional",
     )
+    wrong_way_rates: float = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: 0.0,
+        ge=-1.5,
+        le=1.5,
+        description=WRONG_WAY_RATES_DESCRIPTION,
+    )
     jump_at_default: Dict[str, Annotated[float, Field(ge=-0.95, le=2.0)]] = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=dict,
@@ -239,19 +265,24 @@ class XvaRequest(BaseModel):
         "shares: what the counterparty's default does to the euro ('EUR') or to a "
         "share (its ticker), as a relative move, right after the last margin call. "
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
-        "left out does not move. Not together with wrong_way_risk",
+        "left out does not move. Not together with wrong_way_risk or wrong_way_rates",
     )
     volatility_term_structure: bool = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=EURO_TWO_CURVES_DESCRIPTION,
+    )
     wrong_way_everywhere: bool = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description="Also compute every adjustment -- funding, margin, capital, "
-        "the unilateral CVA -- under the scenario of wrong_way_risk or of "
-        "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
+        "the unilateral CVA -- under the scenario of wrong_way_risk, "
+        "wrong_way_rates or jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
         "Not with a stressed calibration of the capital's exposure model",
     )
     funding_detail: bool = Field(
@@ -277,7 +308,8 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and no trade is a script, the CPU otherwise; the "
+        "has one, no trade is a script and the margin is not SIMM to market "
+        "rates or with a Bermudan, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
     )
     simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
@@ -287,6 +319,12 @@ class XvaRequest(BaseModel):
         description="Version of the ISDA SIMM methodology, when the initial "
         "margin is SIMM: its parameters, recalibrated by ISDA. The current "
         "default when left out; the response names it",
+    )
+    simm_rates: Literal["zero", "market"] = Field(
+        default="market",
+        description="The rates SIMM's delta is a sensitivity to: the cash and par "
+        "swap rates the curve is built from, as the methodology asks (on the CPU), "
+        "or its zero rates. Read when the initial margin is SIMM",
     )
 
 
@@ -302,6 +340,7 @@ class XvaTrade(BaseModel):
         "script",
         "fx_forward",
         "cross_currency_swap",
+        "cross_currency_basis_swap",
         "equity_option",
         "american_option",
         "equity_digital",
@@ -332,6 +371,16 @@ class XvaTrade(BaseModel):
     )
     foreign_rate: Optional[float] = Field(
         default=None, description="The foreign coupon of a cross-currency swap"
+    )
+    foreign_spread: Optional[float] = Field(
+        default=None,
+        description="The basis of a floating cross-currency swap: the spread over "
+        "the foreign floating rate",
+    )
+    resets: Optional[bool] = Field(
+        default=None,
+        description="Of a floating cross-currency swap: true when its domestic "
+        "notional is set back to the value of the foreign one every period",
     )
     start: Optional[float] = Field(
         description="Start of a swap, expiry of a swaption, first exercise date "
@@ -410,7 +459,7 @@ class PricingExposure(ExposureProfileOut):
 
 class WrongWayAdjustments(BaseModel):
     """Every adjustment under the request's scenario of wrong-way risk. With a
-    hazard that follows the value, each scenario's own survival weighs its
+    hazard that follows the value or rates, each scenario's own survival weighs its
     costs, in place of the market's; with a jump at default the costs are read
     while the counterparty is alive and the CVAs after the jump."""
 
@@ -445,7 +494,8 @@ class Adjustments(BaseModel):
     dva: Estimate
     cva_independent: Estimate = Field(
         description="CVA with the counterparty's default independent of the "
-        "exposure; equal to cva unless wrong_way_risk or jump_at_default is set"
+        "exposure; equal to cva unless wrong_way_risk, wrong_way_rates or "
+        "jump_at_default is set"
     )
     dva_independent: Estimate
     cva_unilateral: float
@@ -499,6 +549,9 @@ class SimmToday(BaseModel):
     curvature_posted: float = Field(description="Of the margin posted")
     total_posted: float = Field(description="Margin posted")
     version: str = Field(description="Version of the ISDA SIMM methodology")
+    rates: Literal["zero", "market"] = Field(
+        description="The rates the delta is a sensitivity to"
+    )
 
 
 class InitialMarginOut(BaseModel):
@@ -740,6 +793,11 @@ class ForeignMarket(BaseModel):
     currency: str
     curve_as_of: date
     curve_label: str
+    discount_curve_label: Optional[str] = Field(
+        default=None,
+        description="The curve that discounts, with `euro_two_curves`; none when "
+        "the curve of `curve_label` does both",
+    )
     hull_white: HullWhiteInput
     spot: float = Field(description="Domestic units per unit of foreign currency")
     spot_as_of: date
@@ -978,6 +1036,12 @@ class XvaSensitivitiesRequest(BaseModel):
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="As in the valuation; refused here for a netting set with euros: "
+        "the sensitivities are computed under one euro curve",
     )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)

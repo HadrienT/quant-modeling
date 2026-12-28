@@ -1,6 +1,6 @@
 #include "quantModeling/models/equity/sabr.hpp"
 
-#include "quantModeling/utils/lets_be_rational.hpp"
+#include "quantModeling/engines/analytic/lets_be_rational.hpp"
 #include "quantModeling/utils/stats.hpp"
 
 #include <algorithm>

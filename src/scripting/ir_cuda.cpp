@@ -566,7 +566,7 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         // row's column of the fine sub-step's share, -1 without -- the
         // driver then draws one gaussian a step, as always.
         constant(src, "qm_half_col", l.half ? l.half_col : -1);
-        const int ns = l.n_state();
+        const int ns = l.n_slots();
         src << "\n";
         Emit e;
         switch (kernel)

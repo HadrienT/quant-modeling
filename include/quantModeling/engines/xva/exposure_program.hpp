@@ -289,6 +289,7 @@ namespace quantModeling::xva
         std::vector<BondSource> exp_sources;
         std::vector<CouponSource> coupon_sources;
         std::vector<BondSource> accrued_sources;
+        std::vector<BondSource> annuity_sources;
         std::vector<OptionDateSource> option_date_sources;
         std::vector<OptionBondSource> option_bond_sources;
         /// One per trade.
@@ -488,17 +489,17 @@ namespace quantModeling::xva
     /// The forward swap rate K + side × V / A of the swap the option
     /// exercises into, at grid date i <= expiry (K when no fixed coupon is
     /// left): FutureValue::underlying_price().
-    template <class State>
-    QM_HOST_DEVICE inline Real program_underlying_price(const ProgramView &p, const ProgramTrade &trade, int i,
-                                                        const State &state)
+    template <class T, class State>
+    QM_HOST_DEVICE inline T program_underlying_price(const BasicProgramView<T> &p, const ProgramTrade &trade, int i,
+                                                     const State &state)
     {
         using std::exp;
         const ProgramAnnuity &bonds = p.annuities[trade.annuity_begin + i];
-        Real annuity = 0.0;
+        T annuity(0.0);
         for (int j = bonds.exp_begin; j < bonds.exp_end; ++j)
             annuity += p.annuity_exps[j].amount * exp(-p.annuity_exps[j].G * state[i]);
         if (!(annuity > 0.0))
-            return trade.underlying_rate;
+            return T(trade.underlying_rate);
         return trade.underlying_rate + trade.underlying_side * program_linear_value(p, trade, i, state) / annuity;
     }
 

@@ -29,11 +29,19 @@
  *   K    = m_CVA sqrt(Σ_b K_b² + Σ_b Σ_{c≠b} γ_bc S_b S_c),
  *
  * with S_b = max(-K_b, min(K_b, Σ_k WS_k)) (MAR50.53(3)), and the classes
- * add up (MAR50.43, 50.45). One counterparty gives one bucket for the credit
- * spreads, and one currency one bucket for the interest rates: K = m_CVA K_b.
- * A second currency is a second interest-rate bucket, γ = 50 % with the first
- * (MAR50.54, 50.55). No hedge is recognised in these two classes, so the
- * hedging-disallowance term is zero there.
+ * add up (MAR50.43, 50.45). One currency is one bucket for the interest rates:
+ * K = m_CVA K_b. A second currency is a second bucket, γ = 50 % with the first
+ * (MAR50.54, 50.55). The CVA of one counterparty is in one bucket of the
+ * credit spreads; a hedge on another name brings that name's factors, in its
+ * own bucket, and a hedge on a qualified index those of bucket 8 (MAR50.63 to
+ * 50.65).
+ *
+ * Every class takes the sensitivities of the **eligible hedges** (MAR50.37 to
+ * 50.39): the change of their value for the bank. They net against the
+ * CVA's (MAR50.52), and the term in R = 0.01 keeps a perfect hedge from
+ * bringing the capital to zero (MAR50.53(1)). An instrument is a hedge of the
+ * credit spread or of the exposure as a whole transaction (MAR50.37): the
+ * caller gives all its sensitivities, the interest-rate one of a CDS included.
  *
  * What the text has no factor for has no sensitivity here: a dividend yield, a
  * correlation (MAR50.54 to 50.77 name neither).
@@ -43,8 +51,7 @@
  * reporting one (MAR50.59), or an equity bucket of Table 11 (MAR50.70). With
  * one factor, K_b = sqrt(WS_b² + R (WS_b^hdg)²) and S_b = WS_b, where
  * WS_b = RW_b (s_b^CVA - s_b^hdg) (MAR50.51, 50.52: the CVA counted positive,
- * the hedge's value from the bank's side). These two classes take eligible
- * hedge sensitivities, so the term R = 0.01 is live there.
+ * the hedge's value from the bank's side).
  *
  * The aggregation formulas of MAR50.51 to 50.53 are images in the corpus
  * copy of the text (only their prose is transcribed); the formulas above are
@@ -84,6 +91,20 @@ namespace quantModeling::sa_cva
     inline constexpr std::array<Time, 5> credit_spread_tenors{0.5, 1.0, 3.0, 5.0, 10.0};
     /// Correlation between two tenors of the same name (MAR50.65).
     inline constexpr Real credit_spread_tenor_correlation = 0.90;
+    /// Correlation between two names that are distinct but legally related, and
+    /// between two names that are not (MAR50.65, buckets 1 to 7).
+    inline constexpr Real credit_spread_related_name_correlation = 0.90;
+    inline constexpr Real credit_spread_other_name_correlation = 0.50;
+    /// Correlation between two series of one index, and between two indices
+    /// (MAR50.65, bucket 8).
+    inline constexpr Real credit_index_series_correlation = 0.90;
+    inline constexpr Real credit_index_other_correlation = 0.80;
+    /// Correlation between investment grade and high yield or not rated
+    /// (MAR50.65).
+    inline constexpr Real credit_spread_quality_correlation = 0.80;
+    /// Number of buckets of the class, Table 5 of MAR50.63; the last one holds
+    /// the qualified indices.
+    inline constexpr int credit_spread_bucket_count = 8;
 
     /// The hedging-disallowance parameter R (MAR50.53(1)).
     inline constexpr Real hedging_disallowance = 0.01;
@@ -119,6 +140,14 @@ namespace quantModeling::sa_cva
     /// by sector, and by investment grade against high yield or not rated.
     Real credit_spread_risk_weight(ba_cva::Sector sector, ba_cva::CreditQuality quality);
 
+    /// The same for a qualified index, bucket 8 of Table 7.
+    Real credit_index_risk_weight(ba_cva::CreditQuality quality);
+    /// The bucket of a sector, 1 to 7 (Table 5 of MAR50.63).
+    int credit_spread_bucket(ba_cva::Sector sector);
+    /// Cross-bucket correlation γ_bc of the counterparty credit spreads, Table 6
+    /// of MAR50.64. @throws InvalidInput outside 1 to 8.
+    Real credit_spread_cross_bucket_correlation(int b, int c);
+
     /**
      * @brief The sensitivities to the interest rates of one currency other
      *        than the reporting one (MAR50.54): same units as those of the
@@ -132,6 +161,42 @@ namespace quantModeling::sa_cva
         std::string currency;
         std::array<Real, 5> delta{};
         Real vega = 0.0;
+        /// Those of the eligible hedges' value.
+        std::array<Real, 5> delta_hedge{};
+        Real vega_hedge = 0.0;
+    };
+
+    /**
+     * @brief The sensitivity of an eligible hedge's value to the credit
+     *        spreads of its reference name: > 0 at each tenor for protection
+     *        bought. Entries with the same name are added.
+     */
+    struct CreditSpreadHedge
+    {
+        /// The reference name; empty: the counterparty itself, whose sector
+        /// and quality are then read instead of the two below.
+        std::string name;
+        /// Legally related to the counterparty (MAR50.65). Two names related
+        /// to the counterparty are taken as related to each other.
+        bool legally_related = false;
+        ba_cva::Sector sector = ba_cva::Sector::Other;
+        ba_cva::CreditQuality quality = ba_cva::CreditQuality::HighYieldOrNotRated;
+        /// Per unit of spread, by tenor (credit_spread_tenors).
+        std::array<Real, 5> delta{};
+    };
+
+    /**
+     * @brief The same on a qualified index in bucket 8 (MAR50.63). One with
+     *        more than 75 % of its constituents in one sector belongs to that
+     *        sector's bucket, as a single name (MAR50.50): give it as a
+     *        CreditSpreadHedge. One that is not qualified is looked through.
+     */
+    struct CreditIndexHedge
+    {
+        std::string index; ///< "CDX.NA.IG"
+        std::string series;
+        ba_cva::CreditQuality quality = ba_cva::CreditQuality::HighYieldOrNotRated;
+        std::array<Real, 5> delta{};
     };
 
     /**
@@ -190,6 +255,13 @@ namespace quantModeling::sa_cva
         /// One entry per foreign currency whose rates the CVA depends on
         /// (MAR50.54): its own bucket of the interest-rate class.
         std::vector<InterestRateSensitivity> foreign_interest_rate;
+        /// Those of the eligible hedges' value to the rates of the reporting
+        /// currency, in the units of the two members above.
+        std::array<Real, 5> interest_rate_delta_hedge{};
+        Real interest_rate_vega_hedge = 0.0;
+        /// The eligible hedges of the credit spreads (MAR50.37 to 50.39).
+        std::vector<CreditSpreadHedge> credit_hedges;
+        std::vector<CreditIndexHedge> credit_index_hedges;
     };
 
     struct Capital
@@ -210,8 +282,10 @@ namespace quantModeling::sa_cva
     };
 
     /// @throws InvalidInput on a sensitivity that is not finite, a
-    ///         multiplier below one, an equity bucket outside 1 to 13 or an
-    ///         FX or foreign interest-rate entry without a currency.
+    ///         multiplier below one, an equity bucket outside 1 to 13, an
+    ///         FX or foreign interest-rate entry without a currency, an index
+    ///         without a name, or one name with two sectors, qualities or
+    ///         relations to the counterparty.
     Capital capital(const Sensitivities &s, Real multiplier = default_multiplier);
 
     /**

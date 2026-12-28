@@ -337,6 +337,9 @@ namespace quantModeling
             // them (`barrier * s0`, s0 struck on a past date).
             if (!historical_events_.empty())
                 baseline_ = replay_historical(indexer.count(), historical_fixings);
+            // yf() is a number from here on: a knock-out's level may read it.
+            const std::vector<std::vector<Time>> discount_mats =
+                scripting::DiscountLookupResolver(ctx).resolve(events_);
             if (knock_outs)
             {
                 std::vector<double> known(baseline_.size());
@@ -345,8 +348,6 @@ namespace quantModeling
                 scripting::resolve_knock_out_levels(events_, known, indexer.count());
             }
 
-            const std::vector<std::vector<Time>> discount_mats =
-                scripting::DiscountLookupResolver(ctx).resolve(events_);
             const std::vector<std::vector<StepMonitor>> barriers =
                 scripting::StepMonitorResolver().resolve(events_);
             const std::vector<std::vector<Time>> forward_mats =
@@ -1099,6 +1100,34 @@ namespace quantModeling
                 if (exercised != nullptr)
                     (*exercised)[i] = evaluator_->exercised() ? 1 : 0;
             }
+        }
+
+        /// replay() through an evaluator of the caller's, which the script's
+        /// variables, fixings and exercise rule are set on first (prepare()).
+        void replay(const Scenario<T> &path, std::vector<T> &cumulative, scripting::Evaluator<T> &evaluator) const
+        {
+            cumulative.resize(events_.size());
+            evaluator.initialize();
+            for (std::size_t i = 0; i < events_.size(); ++i)
+            {
+                run_event(path, i, evaluator);
+                cumulative[i] = evaluator.payoff();
+            }
+        }
+        /// The evaluator reads this product's exercise rule: it must not
+        /// outlive it.
+        void prepare(scripting::Evaluator<T> &evaluator) const
+        {
+            evaluator.set_variable_count(variable_names_.size());
+            if (!baseline_.empty())
+            {
+                std::vector<double> values;
+                for (const T &v : baseline_)
+                    values.push_back(to_double(v));
+                evaluator.set_baseline(std::move(values));
+            }
+            if (policy_set_)
+                evaluator.set_exercise_policy(&policy_);
         }
 
       private:
