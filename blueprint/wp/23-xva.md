@@ -4666,7 +4666,7 @@ So under initial margin the error of the CVA's and the DVA's vega is **overstate
 
 **Not covered**, refused by name unless said otherwise:
 
-- a margin regression in several buckets. Their edges are order statistics of the paths' values, so they move with the inputs and make the margin jump; the smoothing also undoes the zero variance of a bucket worth nothing. Measured with four buckets on a swaption, the MVA was off by 44 % and its sensitivity had the wrong sign;
+- a margin regression in several buckets. Their edges are order statistics of the paths' values, so they move with the inputs and make the margin jump; the smoothing also undoes the zero variance of a bucket worth nothing. Measured with four buckets on a swaption, the smoothed MVA was off by 44 %, and its sensitivity to the 5-year rate missed those jumps (−19,560 against −13,994 for a bump of 1e-4);
 - amounts of today that the report refuses (negative, not finite, or a posted one alone), and an SA-CCR exercise date that is not the expiry simulated;
 - a margin that is SIMM, per path or as the regression's anchor. The API's default margin is the SIMM per path for swaps and European swaptions, so its MVA is not the one differentiated here. The amounts of today that anchor the regression are held fixed, not differentiated;
 - the internal model path by path, or together with wrong-way risk in every adjustment;
