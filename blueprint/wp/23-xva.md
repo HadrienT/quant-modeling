@@ -3341,6 +3341,100 @@ script inside the exposure engine; a control variate for scripts; the lattice
 itself as the Bermudan's value in the engine, which would do away with its
 regression.
 
+### 14.x The volatility of a spot by period (#154 M1, 2026-12-28)
+
+One constant $\sigma_S$ reprices one option. The exchange rate and each share
+may now have a volatility constant by period, fitted expiry by expiry. **An
+option of the request, `volatility_term_structure`, off by default**: with one
+volatility every figure is what it was, to the bit; turning it on moves the
+site's (table below), which is the maintainer's decision.
+
+**The fit** (`models/rates/spot_volatility.hpp`, `fit_spot_volatility`). The
+Black variance of an option of expiry $T_i$ is that of the forward **to $T_i$**,
+so the rates' part of every period changes with the expiry. Given the periods
+before, it is a quadratic in the last one's volatility,
+
+$$\sigma_{BS}^2(T_i)\,T_i = A\,\sigma_i^2 + B\,\sigma_i + C,\qquad
+A = T_i - T_{i-1},$$
+
+with $B$ from the correlations of the spot with the two rates over the period
+and $C$ from the periods before and the rates alone. It is solved exactly; the
+first period is the calibration there was. **An expiry without a positive root
+is left out and reported** with the lowest volatility it could have had, never
+clipped: the variance in between would be negative. The next one is fitted from
+the last expiry kept. Past the last expiry the last volatility holds.
+
+**What follows it.** Every integral of the model is split at the breakpoints:
+the transitions, the covariance of two shares with different periods (split at
+both sets), the forward variance of an option on a path, in the engine and on
+the tape of the adjoint. The rest reads those: the American's regression, the
+jump at default, a hazard that follows the exposure, collateral, initial margin.
+SA-CCR reads the supervisory volatilities and the underlying's price on the path,
+no volatility of the model: today's EAD is the same. The stressed calibration
+stays refused with a second factor (§14.22), with or without the option.
+
+**Sensitivities.** One per quoted volatility. Moving a quote moves its own period
+and the ones after it, so the adjoint's derivatives to the periods are folded:
+$\partial/\partial v_j = \sum_{k \ge j} (\partial/\partial\sigma_k)(\partial\sigma_k/\partial v_j)$.
+The vega of SA-CVA moves every volatility of the factor by the same relative
+amount (MAR50.62, MAR50.73): it is $\sum_j v_j\,\partial CVA/\partial v_j$.
+
+**The market.** The exchange rate: the expiries with enough straddles for the
+calibration there was. A share: the expiries of the netting set's options, then
+the listed ones nearest to 1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, at least half a month
+apart, up to the calibration option's; each read off the day's smile as far from
+its forward, in proportion, as the calibration option, where the total variance
+of a surface without arbitrage does not fall (Gatheral & Jacquier 2014). A share
+without a chain keeps its realised volatility, constant, and the response says so.
+
+**By how much it moves the figures**, measured on synthetic markets (20 000 paths,
+seed 42; option off, then on). EUR/USD rising: 5.5 / 6 / 6.8 / 8 % at 3M / 6M / 1Y
+/ 2Y; falling: 9 / 8.2 / 7.5 / 7 %. Share: at-the-money volatility from 40 % at
+1M to 26 % at 2Y.
+
+| Netting set | CVA | DVA | Peak PFE |
+|---|---|---|---|
+| 10Y cross-currency swap, rising | +3.1 % | +6.6 % | +9.1 % |
+| same, CSA | +8.0 % | +8.6 % | +10.9 % |
+| book in two currencies, rising | +3.9 % | +2.7 % | +8.2 % |
+| 10Y cross-currency swap, falling | −1.2 % | −2.7 % | −3.4 % |
+| same, CSA | −4.0 % | −4.4 % | −5.5 % |
+| bought 2Y call | +0.2 % | 0 | +0.6 % |
+| same, CSA | −6.6 % | +16.9 % | +0.5 % |
+| bought 2Y call and 1Y put | +2.0 % | 0 | +0.5 % |
+| American put 2Y | −14.1 % | 0 | +1.0 % |
+| sold 2Y call, bought 1Y put | +39.5 % | +1.9 % | +8.9 % |
+
+The euro book moves because its exposure lives past the last quoted expiry, where
+the last period's volatility replaces the average. A bought European option without
+collateral hardly moves: its CVA is its value times the default probability, and
+its own expiry was already repriced. The short options gain the most: the 1Y put
+is now valued at its own expiry's volatility (the last row's value goes from
+−91 832 to −84 046, its small CVA with it). The American put loses exposure though
+it is worth 1.8 % more: with the variance early and little later, waiting is worth
+less, so it is presumably exercised sooner (the exercise dates were not compared).
+
+**Cost** (4-thread cloud machine, CPU): valuation time unchanged within the noise.
+Twenty shares, the largest netting set differentiated, with five expiries each: sensitivities in
+6.7 s against 6.3 s, 349 rows against 270, the same peak memory of the process
+(1.19 GB, reached by the valuation before it).
+
+**Checked** (`testSpotVolatilityTermStructure.cpp`,
+`test_volatility_term_structure.py`): every expiry kept repriced to 1e-10, for the
+exchange rate and for shares; the simulated option of each expiry against Black
+and the martingales; a step equal to the composition of the steps of constant
+models; equal periods equal to one; an American put against a finite-difference
+scheme with the same periods; the forward with a jump at default against Black;
+each period's derivative against bumps of the same paths, each quote's against a
+new calibration, the vega against a parallel relative move, also through the API
+by moving the smile. Two mutations fail them: the first period's volatility in the
+covariance of a pair (3 tests), a quote that moves its own period only (2 tests).
+
+**Left out**: the smile in strike; the term structure of the correlations; a
+quote past the last expiry; the page `/xva`, which has no switch. The share's
+volatility is still quoted at one moneyness: an option at another strike is
+valued off its own quote, as before. **To decide:** the option as the default.
+
 ## 15. Tests de propriété
 
 La règle du dépôt (tester des propriétés plutôt que des égalités) s'applique
@@ -3620,7 +3714,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| M1 | **Vol de change dépendant du temps** (constante par morceaux, calée échéance par échéance) | un seul $\sigma_S$ ne suit pas la structure par terme : 1 point d'écart à 3 mois et à 2 ans |
+| M1 | **Vol de change dépendant du temps** (constante par morceaux, calée échéance par échéance) | un seul $\sigma_S$ ne suit pas la structure par terme : 1 point d'écart à 3 mois et à 2 ans. **Done as an option, off by default (2026-12-28, §14.x "The volatility of a spot by period")**: the exchange rate and each share, one volatility per period, every kept expiry repriced to 1e-10, an expiry that needs a negative variance left out and named; sensitivities per quote. Open: the option as the site's default (it moves the figures), the smile in strike |
 | M2 | Mesure historique à trois facteurs (deux taux et le change, estimés ensemble) | les portefeuilles à deux devises n'ont que les profils de la mesure de pricing |
 | M3 | Sensibilités par AAD à deux devises ; SIMM avec le delta de change et une seconde courbe | refusées aujourd'hui, avec la raison |
 | M4 | Swap de devises flottant contre flottant, avec base et remise à niveau du notionnel | c'est le standard de marché ; le fixe contre fixe est l'exemple de manuel |
