@@ -1,7 +1,8 @@
 // Issue #747, SLV: numerical smoothing along the spot's own Brownian motion
 // W_perp under Heston times a leverage L(S, t), on SPY's frozen market, for
 // the price, the delta and the gamma of a digital, a daily up-and-out call and
-// a daily double no-touch. A study: nothing of it is in the library.
+// a daily double no-touch. The prototype; its adjoint is in the library since
+// (engines/mc/line_preintegration.hpp, mode `library`).
 //
 //     qm_slv_numerical_smoothing <mode> <fixture> [key=value...]
 //
