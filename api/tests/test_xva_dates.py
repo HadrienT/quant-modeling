@@ -72,6 +72,7 @@ def test_euros_are_valued_on_the_last_day_with_every_curve(curves, two):
     assert r.market.curve_as_of == BEFORE
     (said,) = dated(r)
     assert BEFORE.isoformat() in said and DAY.isoformat() in said
+    assert "Its trades" not in said  # for a portfolio only
     # Nothing of the later day is left: it is the run asked the day before.
     asked_before = compute(today=BEFORE, euro_two_curves=two)
     assert r.adjustments == asked_before.adjustments and not dated(asked_before)
@@ -115,7 +116,7 @@ def test_a_book_is_made_again_on_the_day_of_the_curves(curves):
     assert asked == [DAY, BEFORE]
     # What was said of the first day is dropped.
     assert f"held on {BEFORE}" in r.warnings and f"held on {DAY}" not in r.warnings
-    assert "Trades made after that day are not in it" in dated(r)[0]
+    assert "Its trades are those held on that day" in dated(r)[0]
 
 
 def test_the_euro_curve_is_no_older_than_a_dollar_curve_may_be(curves):

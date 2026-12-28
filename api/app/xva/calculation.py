@@ -126,8 +126,9 @@ def _dated_netting_set(
     warnings: List[str],
 ) -> Tuple[_Rates, str, str, List[_Spec], Optional["EquityMarkets"]]:
     """The dollar market and the netting set on its day: the latest one with a
-    dollar curve, or with euros the latest one with the curves of both currencies,
-    on which everything is then read, the dollar curve included."""
+    dollar curve, or with euros the latest one with the curves of both currencies.
+    The rates of both, the exchange rate, the shares and the trades are then those
+    of that day; the credit curves keep their own dates."""
     rates = _rates_market(today)
     said: List[str] = []
     found = _netting_set(req, book, rates, said)
@@ -142,7 +143,7 @@ def _dated_netting_set(
             said = [
                 f"Valued on {day.isoformat()}, the last day with every swap curve of "
                 f"both currencies: on {latest.isoformat()} a euro one is missing."
-                + (" Trades made after that day are not in it." if book else "")
+                + (" Its trades are those held on that day." if book else "")
             ]
             found = _netting_set(req, book, rates, said)
     warnings.extend(said)
