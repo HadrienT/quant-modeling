@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple, Union
 
 
 from .. import db
@@ -14,9 +14,11 @@ from ..xva_schemas import (
     CreditInput,
     Estimate,
     HistoricalDefaultRate,
+    LeverageOut,
     StressedCapitalOut,
     StressWindow,
     XvaRequest,
+    XvaSensitivitiesRequest,
 )
 from .base import XvaInputError, XvaUnavailable
 from .demos import _Spec
@@ -24,7 +26,9 @@ from .market import _Rates, _stress_window
 from .trades import _has_asset, _two_currencies
 
 
-def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
+def _margin_model(
+    req: Union[XvaRequest, XvaSensitivitiesRequest], specs: List[_Spec]
+) -> Tuple[str, str]:
     """The model of the initial margin, and why. SIMM needs the sensitivities
     of every trade in every scenario: closed forms for swaps and European
     swaptions, tables for a Bermudan, a regression for a script, which takes
@@ -119,7 +123,9 @@ def _default_rate(rating: str) -> HistoricalDefaultRate:
     )
 
 
-def _capital_method(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
+def _capital_method(
+    req: Union[XvaRequest, XvaSensitivitiesRequest], specs: List[_Spec]
+) -> Tuple[str, str]:
     """How the exposure at default is measured, and why. The standardised
     approach works from a supervisory description of each trade (asset class,
     notional, dates, side), which a script does not carry; the internal models
@@ -270,7 +276,7 @@ def _stressed_warnings(stressed: StressedCapitalOut) -> List[str]:
 
 
 def _capital_inputs(
-    req: XvaRequest,
+    req: Union[XvaRequest, XvaSensitivitiesRequest],
     counterparty: CreditInput,
     default_rate: Optional[HistoricalDefaultRate],
     method: str,
@@ -279,6 +285,11 @@ def _capital_inputs(
     """What the capital projection takes: the counterparty's regulatory
     parameters and the cost of capital."""
     c = req.capital
+    if c.leverage_ratio is not None and method != "sa_ccr":
+        raise XvaInputError(
+            "The leverage exposure takes the SA-CCR add-on of each trade: ask for the "
+            "method `sa_ccr`, which a netting set that holds a script does not have."
+        )
     pd = c.pd if c.pd is not None else default_rate.rate
     return {
         "method": method,
@@ -292,6 +303,7 @@ def _capital_inputs(
         "cost_of_capital": c.cost_of_capital,
         "future_ead": c.future_ead,
         "stressed_hull_white": stressed_hull_white,
+        "leverage_ratio": c.leverage_ratio,
     }
 
 
@@ -309,6 +321,20 @@ def _pd_reason(inputs: dict, default_rate: Optional[HistoricalDefaultRate]) -> s
         f"ratings from {d.first_year} to {d.last_year}: {100.0 * d.rate:.2f} % "
         f"({d.defaults} default{'' if d.defaults == 1 else 's'} in {d.years} "
         "years, as the agency reported them to ESMA)." + floored
+    )
+
+
+def _leverage(r: dict, inputs: dict) -> Optional[LeverageOut]:
+    given = r["leverage"]
+    if given is None:
+        return None
+    k, share = r["capital"], given["tier1_share"]
+    return LeverageOut(
+        ratio=inputs["leverage_ratio"],
+        **{name: value for name, value in given.items() if name != "tier1_share"},
+        risk_based_tier1_today=share
+        * (k["default_capital_today"] + k["cva_capital_today"]),
+        risk_based_cost=Estimate(value=share * r["kva"], error=share * r["kva_error"]),
     )
 
 
@@ -351,4 +377,5 @@ def _capital(
         kva_expected_profile=when_by_path("kva_expected_profile"),
         kva_dispersion=when_by_path("kva_dispersion"),
         stressed=stressed,
+        leverage=_leverage(r, inputs),
     )

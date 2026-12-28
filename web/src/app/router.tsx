@@ -140,6 +140,7 @@ const xvaRoute = createRoute({
 		threshold: z.number().min(0).max(1e9).optional(),
 		mta: z.number().min(0).max(1e9).optional(),
 		mpor: z.number().int().min(1).max(60).optional(),
+		leverage: z.boolean().optional(),
 		flows: z.enum(["withheld", "paid", "only_bank_pays"]).optional(),
 		script: z.string().max(8000).optional(),
 		tab: z
