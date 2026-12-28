@@ -152,6 +152,7 @@ target_sources(quantModeling
         src/engines/xva/cross_currency_xva_risks.cpp
         src/engines/xva/early_exercise_option.cpp
         src/engines/xva/spot_script_future_value.cpp
+        src/engines/xva/path_adjustments.cpp
         src/engines/xva/xva_risks.cpp
         src/engines/xva/xva_market_risks.cpp
         src/risk/regulatory/frtb_drc.cpp
@@ -733,6 +734,7 @@ if(QM_BUILD_TESTS)
     tests/testExposureProgram.cpp
     tests/testRegressionXvaRisks.cpp
     tests/testXvaRisks.cpp
+    tests/testXvaRisksMarginCapital.cpp
     tests/testXvaMarketRisks.cpp
     tests/testSaCvaFxEquity.cpp
     tests/testXvaReport.cpp

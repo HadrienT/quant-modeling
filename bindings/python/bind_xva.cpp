@@ -1399,7 +1399,10 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
 namespace
 {
-    const char *const kXvaOutputNames[qm_::kXvaOutputs] = {"cva", "dva", "fca", "fba", "cva_unilateral"};
+    /// The first of qm::XvaOutput. The MVA and the KVA come after them, and
+    /// xva_sensitivities() asks for neither.
+    constexpr std::size_t kXvaOutputsGiven = 5;
+    const char *const kXvaOutputNames[kXvaOutputsGiven] = {"cva", "dva", "fca", "fba", "cva_unilateral"};
 
     py::list quote_risks(const std::vector<qm_::XvaQuoteRisk> &risks)
     {
@@ -1411,7 +1414,7 @@ namespace
             d["expiry"] = q.expiry;
             d["tenor"] = q.tenor;
             d["level"] = q.level;
-            for (std::size_t o = 0; o < qm_::kXvaOutputs; ++o)
+            for (std::size_t o = 0; o < kXvaOutputsGiven; ++o)
                 d[kXvaOutputNames[o]] = estimate_dict(q.risk[o]);
             out.append(d);
         }
@@ -1663,7 +1666,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
 
     py::dict out;
     py::dict adjustments;
-    for (std::size_t o = 0; o < qm_::kXvaOutputs; ++o)
+    for (std::size_t o = 0; o < kXvaOutputsGiven; ++o)
         adjustments[kXvaOutputNames[o]] = estimate_dict(risks->values[o]);
     out["adjustments"] = adjustments;
     py::dict hw;
@@ -1678,7 +1681,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         d["label"] = risks->labels[j];
         d["tenor"] = risks->tenors[j];
         d["level"] = risks->levels[j];
-        for (std::size_t o = 0; o < qm_::kXvaOutputs; ++o)
+        for (std::size_t o = 0; o < kXvaOutputsGiven; ++o)
             d[kXvaOutputNames[o]] = estimate_dict(risks->risk(static_cast<qm_::XvaOutput>(o), j));
         model_risks.append(d);
     }

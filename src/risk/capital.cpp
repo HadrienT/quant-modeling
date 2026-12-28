@@ -97,21 +97,6 @@ namespace quantModeling
             return out;
         }
 
-        /// Capital per unit of EAD, default risk and CVA, for an effective
-        /// maturity: the default charge caps it at five years, BA-CVA does
-        /// not, and an internal model's EAD is not discounted again
-        /// (MAR50.15).
-        std::pair<Real, Real> internal_model_rates(const CapitalInputs &in, Time m)
-        {
-            ba_cva::Counterparty counterparty;
-            counterparty.sector = in.sector;
-            counterparty.quality = in.quality;
-            counterparty.netting_sets.push_back({1.0, m, true});
-            return {irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd, std::min(m, 5.0),
-                                             in.large_financial),
-                    ba_cva::capital_reduced({counterparty})};
-        }
-
         /// The paths [first, first + count) of a one-trade cube, of the
         /// margin held and of the inputs that are on the paths.
         struct Slice
@@ -254,6 +239,17 @@ namespace quantModeling
                           });
         }
     } // namespace
+
+    std::pair<Real, Real> internal_model_rates(const CapitalTerms &in, Time m)
+    {
+        ba_cva::Counterparty counterparty;
+        counterparty.sector = in.sector;
+        counterparty.quality = in.quality;
+        counterparty.netting_sets.push_back({1.0, m, true});
+        return {irb::capital_requirement(std::max(in.pd, irb_pd_floor), in.lgd, std::min(m, 5.0),
+                                         in.large_financial),
+                ba_cva::capital_reduced({counterparty})};
+    }
 
     InternalModelExposure internal_model_exposure(const std::vector<Time> &times,
                                                   const std::vector<Real> &ee,
