@@ -4903,6 +4903,7 @@ In the API, the 10-year swap written as a script (5,000 paths, 4 cores) takes 7.
 
 - just before a fixing the kernel is wide against what is left to move: on a digital, the average margin is within 2 % until a month before and 5 % the day before, but the margin of one path near the threshold is not reliable in the last weeks (reviewer's measure);
 - thresholds of one event closer to each other than the kernel's width are each crossed alone: + 5 % on the delta of an `else if` ladder of 10 bp rungs, under 1 % from 25 bp on, but + 47 % for three thresholds 1 bp apart joined by `and`, or for one threshold written three times in different units; a payoff with a kink at its own condition (`if v > 0 then pays max(v, 0)`) has a delta 3 % too large;
+- a condition on a floored variable has a kernel on one side only: on a digital, the average margin is 2 to 3 % low and the error on one path about twice that of the same digital without the floor (reviewer's measure); testing the variable before its floor avoids it;
 - a threshold tested in one event both on a variable and on the same variable floored there (`if x > 0 and max(x, 0) > 0`) can lose half of its jump; a condition whose gap is a far constant on more than about five paths in six has a kernel too wide, and a wrong sensitivity;
 - a condition that guards an amount with no value on its other side (`if x > 0 then y = sqrt(x)`) is refused by name; `sqrt(max(x, 0))` is accepted;
 - a regime of the script that none of the first 20,000 pilot paths is in has no sensitivity;
