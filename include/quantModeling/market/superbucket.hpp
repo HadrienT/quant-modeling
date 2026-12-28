@@ -108,7 +108,9 @@ namespace quantModeling
      *
      * `surface` is the calibration's, `quotes` and `settings` what it was
      * fitted to and with; `k_min`, `k_max`, `n_strikes` and `n_maturities`
-     * the grid's. The grid reads the levels linearly, so dV/dsigma_loc goes
+     * the grid's, and `forwards` the curve it was built with: its dividends
+     * place columns, and another curve would misplace the vegas without an
+     * error. The grid reads the levels linearly, so dV/dsigma_loc goes
      * straight to them, and andreasen_huge_quote_vegas takes them to the
      * quotes: no Dupire, no tape.
      */
