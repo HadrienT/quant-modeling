@@ -214,8 +214,8 @@ spot, up to two years). For each quote, its vol less a parabola through its thre
 neighbours on each side, scaled so that independent errors give their own standard
 deviation. The figure to set beside section 4's table is `Daily error`: the root mean
 square of its change from one close to the next, over $\sqrt 2$, weighted by vega squared
-as the P&L is. It is a **lower bound**: an error shared by neighbouring strikes moves the
-parabola too and is not seen. On made-up closes it finds 0, 10 and 40 bp to within 6 %
+as the P&L is. An error shared by neighbouring strikes moves the parabola too and **is not
+seen**: the real error can be larger. On made-up closes it finds 0, 10 and 40 bp to within 6 %
 (`api/tests/test_pnl_explain_real.py`).
 
 **Checked on every run**: a contract valued at its stored vol gives its stored mid, to a

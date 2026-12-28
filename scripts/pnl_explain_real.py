@@ -463,7 +463,8 @@ def mark_errors(pairs: list[tuple]) -> dict[str, float]:
       sqrt(2), unweighted. Far below `daily`, a few bad quotes make the error.
     - `half_spread`: the median half-spread.
 
-    An error shared by neighbouring strikes is not seen: each is a lower bound.
+    An error shared by neighbouring strikes is not seen: the real one can be
+    larger.
     """
     changes, weights, levels, level_weights, spreads = [], [], [], [], []
     cache: dict[tuple, dict] = {}
