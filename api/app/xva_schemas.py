@@ -250,6 +250,8 @@ class XvaTrade(BaseModel):
         "cross_currency_swap",
         "equity_option",
         "american_option",
+        "equity_digital",
+        "equity_script",
         "cashflow",
     ]
     currency: str = Field(
@@ -283,6 +285,10 @@ class XvaTrade(BaseModel):
     )
     tenor: Optional[float]
     script: Optional[str] = Field(description="The text of a scripted trade")
+    fixings: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="The closes a script on a share has already read, by date",
+    )
     maturity: float = Field(description="Years to the trade's last payment")
     value_today: float
     value_today_error: Optional[float] = Field(

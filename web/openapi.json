@@ -19025,6 +19025,21 @@
             "description": "The fixed rate of a swap; the delivery rate of an FX forward, in domestic units per foreign unit; the domestic coupon of a cross-currency swap",
             "title": "Fixed Rate"
           },
+          "fixings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The closes a script on a share has already read, by date",
+            "title": "Fixings"
+          },
           "foreign_rate": {
             "anyOf": [
               {
@@ -19056,6 +19071,8 @@
               "cross_currency_swap",
               "equity_option",
               "american_option",
+              "equity_digital",
+              "equity_script",
               "cashflow"
             ],
             "title": "Kind",

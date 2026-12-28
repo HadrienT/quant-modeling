@@ -77,6 +77,10 @@ namespace quantModeling
         const Real *domestic;
         const Real *foreign;
         const Real *spot;
+        /// The same path on every date it was simulated at
+        /// (CrossCurrencyFutureValue::bind_monitoring), when those are more
+        /// than the exposure dates; nullptr when they are the same.
+        const CrossCurrencyPath *monitored = nullptr;
     };
 
     /**
@@ -127,6 +131,22 @@ namespace quantModeling
         virtual Real value_today() const = 0;
         /// Called once, before any path, with the final grid.
         virtual void bind(const std::vector<Time> &grid) = 0;
+
+        // ── A payoff that reads the path between two exposure dates ─────
+
+        /// Dates the path has to be simulated at, without being exposure
+        /// dates: the fixings of a barrier or of an average. The engine
+        /// simulates them and keeps no value there, so that a daily
+        /// barrier costs no memory in the cube. A payment date is one of
+        /// event_times().
+        virtual std::vector<Time> monitoring_times() const { return {}; }
+        /// Called after bind(), with the dates of CrossCurrencyPath::
+        /// monitored: the exposure dates and every trade's monitoring dates.
+        virtual void bind_monitoring(const std::vector<Time> & /*simulated*/) {}
+        /// True when a value depends on what the spot was before its date
+        /// (beyond an exercise, early_exercise()).
+        virtual bool reads_past() const { return false; }
+
         /**
          * @brief The values and cash flows of one path at every grid date.
          * @param values    value at each date of the flows strictly after it.
@@ -150,6 +170,12 @@ namespace quantModeling
             return 0.0;
         }
         virtual Real underlying_price_today() const { return 0.0; }
+        /// underlying_price() at every date of a path.
+        virtual void underlying_prices(const CrossCurrencyPath &path, std::size_t dates, Real *out) const
+        {
+            for (std::size_t i = 0; i < dates; ++i)
+                out[i] = underlying_price(i, path);
+        }
 
         // ── Valuation by regression (lot X4) ────────────────────────────
 
@@ -160,6 +186,13 @@ namespace quantModeling
         /// Fits the trade on independent paths of its own asset. The pilot
         /// may stop before the end of the grid, not before maturity().
         virtual void fit(const CrossCurrencyPilot & /*pilot*/) {}
+        /// For a trade that reads monitoring dates, of which the pilot keeps
+        /// none: called before the pilot is drawn, then with each of its
+        /// paths, from several threads at once.
+        virtual void start_pilot(std::size_t /*paths*/) {}
+        virtual void observe_pilot(std::size_t /*p*/, const CrossCurrencyPath & /*path*/) {}
+        /// The memory, in bytes, of what observe_pilot() keeps until fit().
+        virtual std::size_t pilot_memory(std::size_t /*paths*/) const { return 0; }
         /// The most memory, in bytes, fit() works in, the pilot apart.
         virtual std::size_t fit_memory(std::size_t /*paths*/) const { return 0; }
         /// Monte-Carlo standard error of value_today(); 0 for a closed form.
@@ -187,6 +220,10 @@ namespace quantModeling
      * formula on the forward of each path, with the variance that forward
      * still has to accumulate. With make_asset_model it is an option on an
      * asset under a stochastic rate (lot X14).
+     *
+     * A cash-or-nothing `DigitalOption` is in closed form too: its cash
+     * times P_d(t, T) Φ(±d_2) on the same forward and variance. It pays
+     * where the spot ends strictly beyond the strike.
      *
      * An American or Bermudan `VanillaOption` is the same with an early
      * exercise, valued by regression (make_early_exercise_option).
@@ -287,9 +324,11 @@ namespace quantModeling
      * keep their paths to the bit, and the shares follow it.
      *
      * On the CPU, under the pricing measure: no historical scenarios, no
-     * SIMM, no device. Closed forms, and options with an early exercise,
-     * fitted on a pilot drawn before the run (ExposureSimulationSettings::
-     * pilot_paths); no other trade valued by regression.
+     * SIMM, no device. Closed forms, and two kinds of trades fitted on a
+     * pilot drawn before the run (ExposureSimulationSettings::pilot_paths):
+     * options with an early exercise, and payoff scripts on one asset
+     * (engines/xva/spot_script_future_value.hpp); no rate trade valued by
+     * regression.
      * The model must outlive the engine.
      */
     class CrossCurrencyExposureEngine
@@ -313,6 +352,11 @@ namespace quantModeling
         /// Adds an option on asset k (0 without several of them).
         /// @throws InvalidInput when there is no such asset.
         std::size_t add_on_asset(std::size_t asset, const Instrument &instrument, Real quantity = 1.0);
+        /// The same for a trade built on that asset's model (asset_model(k)).
+        std::size_t add_on_asset(std::size_t asset, std::unique_ptr<CrossCurrencyFutureValue> trade,
+                                 Real quantity = 1.0);
+        /// The model of asset k with the domestic rate.
+        const CrossCurrencyHullWhiteModel &asset_model(std::size_t k) const;
 
         std::size_t trades() const { return trades_.size(); }
 
@@ -387,10 +431,13 @@ namespace quantModeling
             return assets_ != nullptr ? assets_->asset(k) : model_;
         }
 
+        /// The dates simulated: `times` and every trade's monitoring dates.
+        std::vector<Time> simulated_dates(const std::vector<Time> &times) const;
         /// Fits the trades valued by regression, each on a pilot of its
         /// asset. Returns the paths of a pilot, 0 without such a trade.
         std::size_t fit_regressions(const ExposureSimulationSettings &settings,
-                                    const std::vector<Time> &times, ThreadPool *pool);
+                                    const std::vector<Time> &times, const std::vector<Time> &simulated,
+                                    ThreadPool *pool);
 
         /// What a run of xva_risks() or xva_values() is set up with
         /// (src/engines/xva/cross_currency_xva_risks.cpp).

@@ -9722,6 +9722,13 @@ export interface components {
              */
             fixed_rate: number | null;
             /**
+             * Fixings
+             * @description The closes a script on a share has already read, by date
+             */
+            fixings?: {
+                [key: string]: number;
+            } | null;
+            /**
              * Foreign Rate
              * @description The foreign coupon of a cross-currency swap
              */
@@ -9737,7 +9744,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "american_option" | "cashflow";
+            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "american_option" | "equity_digital" | "equity_script" | "cashflow";
             /**
              * Marginal Cva
              * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA

@@ -662,6 +662,21 @@ _EQUITY_SECTIONS = [
             "years, every quarter beyond — or the option's own when it has fewer. "
             "The supervisory add-on of the capital takes its latest exercise date, "
             "and stops on the scenarios that have exercised.",
+            "A digital option is a closed form too. The other products on one share "
+            "— barriers, options on an average, lookbacks, reverse convertibles, "
+            "autocalls, variance swaps — are their own payoff script, played on every "
+            "scenario on the dates of the contract: every close of a daily barrier is "
+            "simulated, even between two dates of the exposure profile, and the closes "
+            "already past are the stored ones. What the script goes on to pay is "
+            "regressed on what the scenario knows: the share, the interest rate, and "
+            "what the script remembers (the average so far, the highest close, the "
+            "level it started from), with one regression for each state of a barrier. "
+            "Once knocked out or redeemed, it is worth nothing. The move of the share "
+            "and of a straddle until the last date, whose cost is known, take part of "
+            "the noise out. The supervisory approach describes a digital option (a "
+            "collar of two European options around its strike) and an option on an "
+            "average (by its average so far), not the others: a netting set that holds "
+            "one has its exposure at default read off the simulation.",
             "A netting set may hold options on several shares. Each share has its "
             "own price, volatility and dividend yield under the one interest rate, "
             "and every pair of them is correlated: options on shares that move "
@@ -673,7 +688,8 @@ _EQUITY_SECTIONS = [
             "volatility of the day's smile at its strike and expiry, or the "
             "share's realised volatility over 63 business days when no option "
             "chain is stored (a proxy, said in the warnings). There is one "
-            "volatility: several options are valued without the smile between them.",
+            "volatility: several options are valued without the smile between them, and "
+            "a digital or a barrier without the smile its price depends on.",
             "The correlation of the share with the interest rate is a historical "
             "estimate — weekly changes of the five-year Treasury yield against "
             "weekly log returns of the share over three years — given with its 95 % "
@@ -683,9 +699,12 @@ _EQUITY_SECTIONS = [
             "those of one sample. The dividend yield is the stored trailing yield, "
             "held constant.",
             "The shares stand next to swaps, European swaptions, and trades in euros "
-            "or on the exchange rate. Asian, barrier, digital and lookback options, "
-            "options on a share that is not in dollars and options on a share whose "
-            "market is not stored are left out, and the warnings say so. As with two currencies: on the CPU, under the pricing "
+            "or on the exchange rate. "
+            "Products with a choice to make other than an American option (a chooser, "
+            "an option on an option), products on several shares, products on a "
+            "share that is not in dollars and trades on a share whose market is not "
+            "stored are left out, and the "
+            "warnings say so. As with two currencies: on the CPU, under the pricing "
             "measure, with the margin modelled by regression.",
         ],
     ),

@@ -317,6 +317,8 @@ namespace quantModeling
             aged.option->exercise = trade.option->exercise - t;
             if (aged.option->exercise <= kTimeEps)
             {
+                if (trade.option->digital_payoff != 0.0)
+                    return std::nullopt; // an amount of cash, no underlying
                 // Past its last exercise date: the underlying, held in the
                 // direction the option gave (a bought call or a sold put
                 // rises with the risk factor).
@@ -357,8 +359,9 @@ namespace quantModeling
         std::optional<sa_ccr::Trade> aged = aged_trade(trade, t);
         if (!(state.underlying + o.shift > 0.0))
         {
-            // ln((P + λ)/(K + λ)) -> -∞: Φ(d) -> 0 and Φ(-d) -> 1 (CRE52.40).
-            if (call)
+            // ln((P + λ)/(K + λ)) -> -∞: Φ(d) -> 0 and Φ(-d) -> 1 (CRE52.40);
+            // a digital put's two legs cancel.
+            if (call || o.digital_payoff != 0.0)
                 return std::nullopt;
             aged->option.reset();
             aged->long_primary_risk_factor = !bought; // a bought put: delta -1
@@ -661,6 +664,8 @@ namespace quantModeling
         {
             const sa_ccr::Trade &trade = in.trades[k];
             const bool rates = trade.subclass == sa_ccr::SubClass::InterestRate;
+            if (trade.option && trade.option->digital_payoff != 0.0)
+                throw InvalidInput("capital projection: a digital option is not on a path table");
             if (on_path[k] >= 0)
             {
                 if (!trade.option)

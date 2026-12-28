@@ -279,6 +279,31 @@ def _option_trade(s: _Spec) -> dict:
     }
 
 
+def _share_trade(s: _Spec, rates: _Rates) -> dict:
+    """A trade on a share, as qm.xva_netting_set takes it."""
+    if s.kind == "equity_digital":
+        return {
+            "kind": "asset_digital",
+            "asset": s.underlying,
+            "strike": s.rate,
+            "expiry": s.tenor,
+            "is_call": s.payer,
+            "cash": s.notional,
+            "quantity": s.quantity,
+        }
+    if s.kind == "equity_script":
+        return {
+            "kind": "asset_script",
+            "asset": s.underlying,
+            "script": s.script,
+            "valuation_date": rates.as_of.isoformat(),
+            "fixings": s.fixings or {},
+            "average": s.average,
+            "quantity": s.quantity,
+        }
+    return _option_trade(s)
+
+
 def _asset_trades(
     specs: List[_Spec],
     rates: _Rates,
@@ -286,7 +311,7 @@ def _asset_trades(
     volatilities: List[float],
     foreign: Optional[xva_fx.TwoCurrencyMarket] = None,
 ) -> Tuple[List[dict], dict]:
-    """The trades of a netting set with equity options (lot X14), and what
+    """The trades of a netting set with trades on shares (lot X14), and what
     qm.xva_netting_set takes as `foreign` for the shares, at their
     `volatilities` in the model (_calibrated_shares); next to a second
     currency when `foreign` is given."""
@@ -313,7 +338,7 @@ def _asset_trades(
     out = []
     for s in specs:
         if s.kind in _EQUITY_KINDS:
-            out.append(_option_trade(s))
+            out.append(_share_trade(s, rates))
         elif s.kind == "cashflow" and s.currency == "USD":
             out.append(_cashflow(s))
         elif s.kind in ("swap", "swaption") and s.currency == "USD":
@@ -404,7 +429,7 @@ def _two_currency_trades(
                 }
             )
         elif s.kind in _EQUITY_KINDS:
-            out.append(_option_trade(s))
+            out.append(_share_trade(s, rates))
         elif s.kind == "cashflow":
             out.append(_cashflow(s))
         elif s.kind in ("swap", "swaption"):
