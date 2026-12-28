@@ -1108,6 +1108,37 @@
         "title": "CapitalOut",
         "type": "object"
       },
+      "CdsQuoteOut": {
+        "properties": {
+          "last_trade": {
+            "format": "date",
+            "title": "Last Trade",
+            "type": "string"
+          },
+          "maturity": {
+            "format": "date",
+            "title": "Maturity",
+            "type": "string"
+          },
+          "spread": {
+            "description": "Median quoted spread of the trades",
+            "title": "Spread",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "maturity",
+          "spread",
+          "trades",
+          "last_trade"
+        ],
+        "title": "CdsQuoteOut",
+        "type": "object"
+      },
       "ChatMessage": {
         "properties": {
           "content": {
@@ -1598,6 +1629,18 @@
             "title": "Id",
             "type": "string"
           },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose curve comes from its traded CDS where the server takes them (xva/issuers.py); None: the rating's",
+            "title": "Issuer"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -1663,6 +1706,18 @@
             "title": "Id",
             "type": "string"
           },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose curve comes from its traded CDS where the server takes them (xva/issuers.py); None: the rating's",
+            "title": "Issuer"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -1722,6 +1777,7 @@
         "type": "object"
       },
       "CreditInput": {
+        "description": "The credit curve of one party: one hazard rate from its rating's spread,\nor, for a named issuer, a curve from its traded CDS.",
         "properties": {
           "as_of": {
             "format": "date",
@@ -1729,16 +1785,86 @@
             "type": "string"
           },
           "hazard": {
+            "description": "Mean hazard rate over five years; at every date for a rating",
             "title": "Hazard",
             "type": "number"
+          },
+          "hazards": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hazards"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "not_cds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a named issuer is given its rating's spread",
+            "title": "Not Cds"
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/CdsQuoteOut"
+            },
+            "title": "Quotes",
+            "type": "array"
           },
           "rating": {
             "title": "Rating",
             "type": "string"
           },
+          "source": {
+            "default": "rating",
+            "enum": [
+              "rating",
+              "cds"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "spread": {
+            "description": "Par spread of a five-year CDS",
             "title": "Spread",
             "type": "number"
+          },
+          "times": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With source cds: the end, in years, of each period of the piecewise-constant hazard rate. The last one, a hundred years, is the rate held after the last quote: the mean up to there",
+            "title": "Times"
           }
         },
         "required": [
@@ -9013,6 +9139,18 @@
             "title": "Netting Set Id",
             "type": "string"
           },
+          "own_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating",
+            "title": "Own Issuer"
+          },
           "own_rating": {
             "default": "A",
             "enum": [
@@ -9113,6 +9251,18 @@
           "netting_set_id": {
             "title": "Netting Set Id",
             "type": "string"
+          },
+          "own_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating",
+            "title": "Own Issuer"
           },
           "own_rating": {
             "default": "A",
@@ -19004,6 +19154,18 @@
           "capital": {
             "$ref": "#/components/schemas/CapitalInput"
           },
+          "counterparty_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating",
+            "title": "Counterparty Issuer"
+          },
           "counterparty_rating": {
             "default": "BBB",
             "enum": [
@@ -19064,6 +19226,18 @@
             "minimum": 0.0,
             "title": "Lending Spread",
             "type": "number"
+          },
+          "own_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating",
+            "title": "Own Issuer"
           },
           "own_rating": {
             "default": "A",
@@ -19454,6 +19628,18 @@
             "title": "Borrowing Spread",
             "type": "number"
           },
+          "counterparty_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating",
+            "title": "Counterparty Issuer"
+          },
           "counterparty_rating": {
             "default": "BBB",
             "enum": [
@@ -19495,6 +19681,18 @@
             "minimum": 0.0,
             "title": "Lending Spread",
             "type": "number"
+          },
+          "own_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating",
+            "title": "Own Issuer"
           },
           "own_rating": {
             "default": "A",
