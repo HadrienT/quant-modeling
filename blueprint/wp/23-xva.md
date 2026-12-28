@@ -4195,7 +4195,8 @@ date are $x(T) - m$, its square less $v$, and eight calls $\max(x(T) - k, 0)$ le
 formula), with strikes $k$ at eight quantiles of $x(T)$ over the paths of the regime that is fitted. A payoff read off $x(T)$ alone is close
 to a fixed combination of calls (static replication, Carr & Madan 1998): almost no noise is left. The
 calls enter only at the dates from which nothing is paid before the last one: next to earlier flows they took
-off nothing that was measured, for half as much CPU time again.
+off nothing that was measured, for half as much CPU time again. A script with seven variables, the
+most allowed, has no column left for them: it keeps the state and its square.
 
 The peak PFE of the 5-year out-of-the-money call is the one figure that moved away from its closed form, from
 within 1 % to +0.9 to +2.3 %: a tail of the state that few pilot paths reach.
@@ -4217,21 +4218,21 @@ four seeds; `benchmarks/results/2026-12-28-978-script-last-date.txt`):
 
 | Option | EEPE, before | EEPE, now | Peak PFE, before | Peak PFE, now |
 |---|---|---|---|---|
-| Put, 5 years, at the money | +10.8 to +41.0 % | −0.06 to +0.21 % | +12.1 to +19.7 % | −0.31 to +0.18 % |
-| Put, 5 years, out of the money | +10.6 to +59.5 % | −0.04 to +0.15 % | +11.8 to +30.4 % | −0.02 to +0.04 % |
+| Put, 5 years, at the money | +10.8 to +41.0 % | −0.06 to +0.20 % | +12.1 to +19.7 % | −0.30 to +0.12 % |
+| Put, 5 years, out of the money | +10.6 to +59.5 % | −0.04 to +0.14 % | +11.8 to +30.4 % | −0.02 to +0.04 % |
 | Call, 5 years, at the money | +7.3 to +28.8 % | −0.04 to −0.01 % | −0.8 to +0.3 % | −0.29 to +0.90 % |
-| Call, 5 years, out of the money | +8.3 to +45.6 % | −0.07 to +0.07 % | −0.5 to +0.9 % | +0.94 to +2.27 % |
-| Put, 1 year, at the money | +3.2 to +12.5 % | −0.24 to +0.09 % | −1.5 to +2.2 % | −0.69 to +1.23 % |
-| Put, 1 year, out of the money | +3.5 to +14.1 % | −0.35 to +0.23 % | +7.5 to +12.0 % | −0.55 to +0.11 % |
-| Call, 1 year, at the money | −0.4 to +5.2 % | +0.08 to +0.13 % | −0.8 to +0.5 % | −0.41 to +0.28 % |
-| Call, 1 year, out of the money | −0.2 to +4.4 % | +0.30 to +0.42 % | −1.1 to +1.0 % | −0.38 to −0.06 % |
+| Call, 5 years, out of the money | +8.3 to +45.6 % | −0.07 to +0.07 % | −0.5 to +0.9 % | +0.93 to +2.27 % |
+| Put, 1 year, at the money | +3.2 to +12.5 % | −0.24 to +0.08 % | −1.5 to +2.2 % | −0.69 to +1.23 % |
+| Put, 1 year, out of the money | +3.5 to +14.1 % | −0.36 to +0.24 % | +7.5 to +12.0 % | −0.56 to +0.09 % |
+| Call, 1 year, at the money | −0.4 to +5.2 % | +0.08 to +0.13 % | −0.8 to +0.5 % | −0.42 to +0.28 % |
+| Call, 1 year, out of the money | −0.2 to +4.4 % | +0.30 to +0.42 % | −1.1 to +1.0 % | −0.39 to −0.06 % |
 
 A payment of zero at year 10 puts the option's date before the last one: it then has the bond controls
 only, and −1.4 to +5.8 % remains on the same options. Calls on the state at each date would take that off
 too; not done.
 
 **The other scripts** of §14.33 hardly move: at most 0.25 points on the EEPE and 0.25 on the peak PFE
-of any of the six seeds, for about the same CPU time.
+of any of the six seeds.
 
 **The site** (`benchmarks/xva_bermudan_figures.py`, synthetic market, seeds 42, 7 and 2026), a cash-settled
 payer swaption, 5 years into 5, written as a script; the bond put of the same file moves alike:
