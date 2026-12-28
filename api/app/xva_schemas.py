@@ -181,6 +181,15 @@ class CapitalInput(BaseModel):
 DEFAULT_SIMM_VERSION = "2.8+2512"
 
 
+VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
+    "For a netting set with euros or shares: the volatility of the exchange rate "
+    "and of each share changes with time, one per period, so that the simulation "
+    "reprices the at-the-money option of every expiry traded (for a share, the "
+    "smile at the calibration option's distance from the forward). False, the "
+    "default: one volatility, that of the longest option"
+)
+
+
 class XvaRequest(BaseModel):
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -215,6 +224,11 @@ class XvaRequest(BaseModel):
         "share (its ticker), as a relative move, right after the last margin call. "
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
         "left out does not move. Not together with wrong_way_risk",
+    )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
     historical: HistoricalInput = Field(default_factory=HistoricalInput)
     paths: int = Field(default=10000, ge=1000, le=50000)
@@ -586,6 +600,27 @@ class FxVolatilityPoint(BaseModel):
     )
 
 
+class SpotVolatilityPoint(BaseModel):
+    """One expiry the volatility of a spot was fitted to."""
+
+    expiry: float
+    strike: Optional[float] = Field(
+        description="Of the option read on the smile of a share; None at the money"
+    )
+    market: float = Field(description="Black volatility of the market")
+    model: float = Field(
+        description="Black volatility of the model: the market's unless left out"
+    )
+    spot_volatility: Optional[float] = Field(
+        description="The model's volatility of the spot over the period that ends "
+        "here; None for an expiry left out"
+    )
+    lowest: Optional[float] = Field(
+        description="For an expiry left out: the lowest market volatility the "
+        "expiries before it allowed"
+    )
+
+
 class ForeignMarket(BaseModel):
     """The second currency of a two-currency netting set (lot X10)."""
 
@@ -597,10 +632,14 @@ class ForeignMarket(BaseModel):
     spot_as_of: date
     spot_volatility: float = Field(
         description="The model's volatility of the spot, calibrated on the "
-        "straddles of `calibration_expiry`"
+        "straddles of `calibration_expiry`; with `volatility_term_structure`, "
+        "its average to that expiry"
     )
     calibration_expiry: float
     fx_volatilities: List[FxVolatilityPoint]
+    volatility_term_structure: List[SpotVolatilityPoint] = Field(
+        default_factory=list, description="Empty unless the request asks for it"
+    )
     fx_window_start: date
     #: Historical estimates on weekly changes: no free market price implies them.
     correlation_rates: CorrelationEstimate
@@ -633,7 +672,12 @@ class EquityMarket(BaseModel):
     calibration_expiry: float
     spot_volatility: float = Field(
         description="The volatility of the share in the model: below the "
-        "market's when rates add to the forward's"
+        "market's when rates add to the forward's; with "
+        "`volatility_term_structure`, its average to the calibration expiry"
+    )
+    volatility_term_structure: List[SpotVolatilityPoint] = Field(
+        default_factory=list,
+        description="Empty unless the request asks for it, or for a proxied volatility",
     )
     correlation: CorrelationEstimate = Field(
         description="Of the interest rate and the share, on weekly changes"
@@ -800,6 +844,11 @@ class XvaSensitivitiesRequest(BaseModel):
     equity_buckets: EquityBuckets = Field(
         default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -809,7 +858,10 @@ class AdjustmentRisks(BaseModel):
     (multiply by 0.0001 for a basis point), with its Monte-Carlo error."""
 
     label: str
-    expiry: float = Field(description="Expiry of a swaption; 0 otherwise")
+    expiry: float = Field(
+        description="Expiry of a swaption, or of a market volatility of a spot that "
+        "has several; 0 otherwise"
+    )
     tenor: float = Field(description="Tenor of the swap, the swaption or the spread")
     level: float = Field(description="The quantity today")
     cva: Estimate

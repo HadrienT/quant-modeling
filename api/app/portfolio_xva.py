@@ -48,6 +48,7 @@ from .xva_schemas import (
     XvaResponse,
     EQUITY_BUCKETS_DESCRIPTION,
     EquityBuckets,
+    VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     XvaSensitivitiesRequest,
     XvaSensitivitiesResponse,
 )
@@ -73,6 +74,11 @@ class PortfolioXvaRequest(BaseModel):
         "share (its ticker), as a relative move, right after the last margin call. "
         "-0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is "
         "left out does not move. Not together with wrong_way_risk",
+    )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
     paths: int = Field(default=10000, ge=1000, le=50000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
@@ -458,6 +464,7 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         capital=CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector),
         wrong_way_risk=req.wrong_way_risk,
         jump_at_default=req.jump_at_default,
+        volatility_term_structure=req.volatility_term_structure,
         paths=req.paths,
         seed=req.seed,
         pfe_confidence=req.pfe_confidence,
@@ -527,6 +534,11 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
     equity_buckets: EquityBuckets = Field(
         default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
+    volatility_term_structure: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -554,6 +566,7 @@ def compute_sensitivities(
         lending_spread=req.lending_spread,
         sector=party.sector,
         equity_buckets=req.equity_buckets,
+        volatility_term_structure=req.volatility_term_structure,
         paths=req.paths,
         seed=req.seed,
     )

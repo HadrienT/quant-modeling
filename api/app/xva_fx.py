@@ -19,9 +19,9 @@ Everything is read from the store, with no fallback:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 import quantmodeling as qm
@@ -32,6 +32,7 @@ from . import (
     fx,
     fx_option_market,
     rates_derivatives,
+    spot_volatility,
     swaption_market,
 )
 
@@ -110,6 +111,43 @@ class TwoCurrencyMarket:
     foreign_fx: Estimate
     correlation_start: date
     correlation_end: date
+    #: One volatility per period, when the request asks for it.
+    term_structure: Optional[spot_volatility.TermStructure] = None
+
+    def with_term_structure(
+        self, usd_hull_white: Tuple[float, float]
+    ) -> "TwoCurrencyMarket":
+        """The same market with the volatility of the exchange rate fitted to
+        every expiry with enough straddles to calibrate on."""
+        quotes = [
+            spot_volatility.Quote(v.expiry, v.market)
+            for v in sorted(self.fx_volatilities, key=lambda v: v.expiry)
+            if v.straddles >= MIN_CALIBRATION_STRADDLES
+        ]
+        hull_white = (self.rates.mean_reversion, self.rates.sigma)
+        try:
+            fitted = spot_volatility.fit(
+                usd_hull_white, hull_white, self.correlations(), quotes
+            )
+            model = qm.cross_currency_fx_volatility_curve(
+                usd_hull_white,
+                hull_white,
+                self.correlations(),
+                fitted.quotes,
+                [v.expiry for v in self.fx_volatilities],
+            )["implied_volatilities"]
+        except RuntimeError as exc:
+            raise TwoCurrencyUnavailable(str(exc)) from exc
+        return replace(
+            self,
+            spot_volatility=fitted.average,
+            calibration_expiry=fitted.quotes[-1][0],
+            fx_volatilities=[
+                replace(v, model=m)
+                for v, m in zip(self.fx_volatilities, model, strict=True)
+            ],
+            term_structure=fitted,
+        )
 
     def correlations(self) -> Tuple[float, float, float]:
         return (
@@ -132,7 +170,11 @@ class TwoCurrencyMarket:
             "discount_factors": self.rates.dfs,
             "hull_white": (self.rates.mean_reversion, self.rates.sigma),
             "spot": self.spot,
-            "fx_volatility": self.spot_volatility,
+            "fx_volatility": (
+                self.spot_volatility
+                if self.term_structure is None
+                else self.term_structure.periods
+            ),
             "correlations": self.correlations(),
         }
 

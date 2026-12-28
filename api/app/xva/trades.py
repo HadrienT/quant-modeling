@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import timedelta
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
 
 import quantmodeling as qm
 
-from .. import xva_fx
+from .. import spot_volatility, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
-    from ..xva_equity import EquityMarkets
+    from ..xva_equity import AssetMarket, EquityMarkets
 from ..xva_schemas import (
     Adjustments,
     Estimate,
@@ -21,6 +22,9 @@ from ..xva_schemas import (
 from .base import XvaInputError, XvaUnavailable, _EQUITY_KINDS, _FX_KINDS
 from .demos import _Spec
 from .market import _Rates
+
+#: The volatility of a share in the model: a number, or [(end, volatility)].
+Volatility = Union[float, List[Tuple[float, float]]]
 
 
 def _discount(rates: _Rates, t: float) -> float:
@@ -223,16 +227,39 @@ def _calibrated_shares(
     rates: _Rates,
     equity: "EquityMarkets",
     warnings: List[str],
-) -> Tuple[List[_Spec], "EquityMarkets", List[float]]:
+    term_structure: bool = False,
+) -> Tuple[List[_Spec], "EquityMarkets", List[Volatility]]:
     """The volatility of each share in the model: the one that gives the
     option it is calibrated on its market Black volatility, once the interest
-    rate's own moves are counted in the forward's. A share without such a
+    rate's own moves are counted in the forward's. With `term_structure`, one
+    per period, fitted at several expiries of its smile (kept in the share's
+    `term_structure`); a share without a smile keeps one volatility. A share without such a
     volatility leaves the netting set with its options, and is said in the
     warnings; an error when no share remains."""
-    volatilities: Dict[str, float] = {}
+    volatilities: Dict[str, Volatility] = {}
+    shares: Dict[str, "AssetMarket"] = {}
     failed: List[Tuple[str, RuntimeError]] = []
     for share in equity.shares:
+        shares[share.ticker] = share
         try:
+            if term_structure and share.smile is not None:
+                fitted = spot_volatility.fit(
+                    (rates.mean_reversion, rates.sigma),
+                    (rates.mean_reversion, 1e-10),
+                    (0.0, share.correlation.value, 0.0),
+                    share.volatility_quotes(
+                        [s.tenor for s in specs if s.underlying == share.ticker]
+                    ),
+                )
+                warnings.extend(fitted.warnings(share.ticker))
+                shares[share.ticker] = replace(share, term_structure=fitted)
+                volatilities[share.ticker] = fitted.periods
+                continue
+            if term_structure:
+                warnings.append(
+                    f"No option chain is stored for {share.ticker}: its volatility "
+                    "has no term structure, and stays constant."
+                )
             volatilities[share.ticker] = qm.cross_currency_fx_volatility(
                 (rates.mean_reversion, rates.sigma),
                 # The dividend yield is known: a rate that does not move.
@@ -254,7 +281,10 @@ def _calibrated_shares(
     out = {ticker for ticker, _ in failed}
     return (
         [s for s in specs if s.underlying not in out],
-        equity.only(list(volatilities)),
+        replace(
+            equity.only(list(volatilities)),
+            shares=tuple(shares[ticker] for ticker in volatilities),
+        ),
         list(volatilities.values()),
     )
 
@@ -263,7 +293,7 @@ def _asset_trades(
     specs: List[_Spec],
     rates: _Rates,
     equity: "EquityMarkets",
-    volatilities: List[float],
+    volatilities: List[Volatility],
 ) -> Tuple[List[dict], dict]:
     """The trades of a netting set with equity options (lot X14), and what
     qm.xva_netting_set takes as `foreign` for the shares, at their

@@ -25,15 +25,30 @@ it. Everything is read from the store, with no fallback:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from itertools import combinations
 from typing import List, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from . import db, portfolio_models, portfolio_valuation, xva_fx
+from . import (
+    db,
+    portfolio_models,
+    portfolio_valuation,
+    spot_volatility,
+    vol_smile,
+    xva_fx,
+)
 from .portfolio_schemas import DerivativeSpec
+
+#: The expiries of the smile the volatility is fitted to, when it may change
+#: with time: the listed one nearest to each of these, up to the calibration
+#: option's.
+TERM_STRUCTURE_TENORS = (1 / 12, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0)
+#: Two expiries closer than this are one: over a few days the noise of two
+#: volatilities is larger than the variance in between.
+MIN_PERIOD = 1 / 24
 
 #: A close older than this is not the price of the day.
 STALE_AFTER_DAYS = 7
@@ -61,6 +76,51 @@ class AssetMarket:
     correlation: xva_fx.Estimate
     correlation_start: date
     correlation_end: date
+    #: The day's smile; None for a proxied volatility.
+    smile: Optional[vol_smile.Smile] = field(default=None, repr=False, compare=False)
+    #: One volatility per period, when the request asks for it.
+    term_structure: Optional[spot_volatility.TermStructure] = None
+
+    def volatility_quotes(
+        self, option_expiries: Sequence[float]
+    ) -> List[spot_volatility.Quote]:
+        """The smile at several expiries, the calibration option's the last one
+        and with its own volatility: those of the other options of the netting
+        set, and listed ones near TERM_STRUCTURE_TENORS.
+
+        Each is read at the strike as far from its forward, in proportion, as
+        the calibration option's: along such strikes the variance of a surface
+        without arbitrage does not fall (Gatheral & Jacquier 2014), which it may
+        along a fixed strike. Without a smile there is one quote."""
+        last = spot_volatility.Quote(
+            self.calibration_expiry, self.market_volatility, self.calibration_strike
+        )
+        if self.smile is None:
+            return [last]
+        listed = self.smile.ttms
+        kept = [last.expiry]
+        nearest = [min(listed, key=lambda t: abs(t - x)) for x in TERM_STRUCTURE_TENORS]
+        # The options' own expiries first: those are the ones to reprice.
+        for t in [*option_expiries, *nearest]:
+            if (
+                listed[0] <= t < last.expiry
+                and t >= MIN_PERIOD
+                and all(abs(t - k) >= MIN_PERIOD for k in kept)
+            ):
+                kept.append(t)
+
+        def forward(t: float) -> float:
+            # The smile is held beyond its last expiry (Smile.implied_vol).
+            return self.smile.forward(min(max(t, listed[0]), listed[-1]))
+
+        moneyness = self.calibration_strike / forward(last.expiry)
+        quotes = []
+        for t in sorted(kept)[:-1]:
+            strike = moneyness * forward(t)
+            quotes.append(
+                spot_volatility.Quote(t, self.smile.implied_vol(strike, t), strike)
+            )
+        return [*quotes, last]
 
 
 @dataclass(frozen=True)
@@ -178,6 +238,7 @@ def market(option: DerivativeSpec, as_of: date) -> AssetMarket:
         correlation=estimate,
         correlation_start=start,
         correlation_end=end,
+        smile=smile,
     )
 
 

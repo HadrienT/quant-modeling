@@ -544,9 +544,41 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
-def sensitivities_methodology(two_factors: bool = False) -> List[MethodologySection]:
-    sections = _SENSITIVITY_SECTIONS + (
-        _TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else []
+_TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "A volatility that changes with time",
+        [
+            "The request asks for the volatility of the exchange rate, or of each "
+            "share, to follow the market's term structure. It is constant by period "
+            "and fitted expiry by expiry: between two expiries it is the one that "
+            "gives the later option its market volatility, the earlier ones being "
+            "known. The forward's variance also holds the moves of the interest "
+            "rates, which are taken out first. Every expiry kept is repriced exactly, "
+            "and each step of the simulation is still drawn exactly.",
+            "For the exchange rate the expiries are those with enough straddles; for "
+            "a share, expiries of its smile, each read as far from the forward, in "
+            "proportion, as the option the share is calibrated on. An expiry whose "
+            "volatility would need a negative variance after the one before it is "
+            "left out and named in the warnings, never corrected in silence. After "
+            "the last expiry the last period's volatility goes on.",
+            "What it changes is when the price moves, not how much by the last "
+            "expiry: the exposure in between, and the options that expire there. "
+            "It is not a smile: at one date every strike has the same volatility.",
+            "The sensitivities are to each expiry's market volatility: raising one "
+            "raises the volatility before it and lowers the one after. SA-CVA's vega "
+            "moves them all by the same relative amount (MAR50.62 and 50.73).",
+        ],
+    ),
+]
+
+
+def sensitivities_methodology(
+    two_factors: bool = False, term_structure: bool = False
+) -> List[MethodologySection]:
+    sections = (
+        _SENSITIVITY_SECTIONS
+        + (_TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else [])
+        + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
     )
     return [MethodologySection(title=t, paragraphs=p) for t, p in sections]
 
@@ -726,6 +758,7 @@ def methodology(
     two_currencies: bool = False,
     equity: bool = False,
     jump: bool = False,
+    term_structure: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`: the version of ISDA SIMM the margins were computed under."""
     sections = (
@@ -733,6 +766,7 @@ def methodology(
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
         + (_EQUITY_SECTIONS if equity else [])
         + (_JUMP_SECTIONS if jump else [])
+        + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
     )
     return [
         MethodologySection(
