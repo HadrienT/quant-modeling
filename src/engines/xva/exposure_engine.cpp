@@ -3,6 +3,7 @@
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/exposure.hpp"
 #include "quantModeling/risk/exposure_metrics.hpp"
+#include "quantModeling/risk/simm_market_rates.hpp"
 #include "quantModeling/risk/simm_math.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
 #include "quantModeling/risk/xva.hpp"
@@ -310,9 +311,38 @@ namespace quantModeling
                                                          model.posted().fit_variance(on_margin));
         }
 
-        /// SIMM from the exposures the trades report at time t.
+        /// The discount factors simm::to_market_rates() reads at one date, as
+        /// functions of the state: P(t, t + tenor | x) = at_zero exp(-G x).
+        class MarketRateCurve
+        {
+          public:
+            MarketRateCurve(const HullWhiteCurveModel &model, const simm::MarginTable &table, Time t)
+            {
+                for (std::size_t j = 0; j < simm::market_rate_points; ++j)
+                {
+                    const Time T = t + simm::market_rate_tenor(table, j);
+                    at_zero_[j] = model.zcb(t, T, 0.0);
+                    G_[j] = model.G(t, T);
+                }
+            }
+
+            void to_market_rates(const simm::MarginTable &table, Real x, simm::Sensitivities &s) const
+            {
+                std::array<Real, simm::market_rate_points> discount;
+                for (std::size_t j = 0; j < discount.size(); ++j)
+                    discount[j] = at_zero_[j] * std::exp(-G_[j] * x);
+                simm::to_market_rates(table, discount.data(), s.delta.data());
+            }
+
+          private:
+            std::array<Real, simm::market_rate_points> at_zero_{}, G_{};
+        };
+
+        /// SIMM from the exposures the trades report at time t and state x; to
+        /// market rates when `curve` is given.
         simm::TwoSidedMargin margin_of(const simm::MarginTable &table, const std::vector<BondExposure> &bonds,
-                                       const std::vector<VolExposure> &vols, Time t)
+                                       const std::vector<VolExposure> &vols, Time t, const MarketRateCurve *curve,
+                                       Real x)
         {
             simm::Sensitivities s;
             for (const BondExposure &b : bonds)
@@ -321,6 +351,8 @@ namespace quantModeling
             for (const VolExposure &v : vols)
                 if (v.expiry > t)
                     simm::add_vega(table, s, v.expiry - t, v.vega_times_vol);
+            if (curve != nullptr)
+                curve->to_market_rates(table, x, s);
             return simm::two_sided_interest_rate_margin(s, table);
         }
 
@@ -593,7 +625,7 @@ namespace quantModeling
         return dynamics;
     }
 
-    bool HullWhiteExposureEngine::device_can_run(const ExposureSimulationSettings &settings,
+    bool HullWhiteExposureEngine::device_can_run(const ExposureSimulationSettings &settings, bool simm,
                                                  std::string &note) const
     {
         if (settings.device == ComputeDevice::Cpu)
@@ -604,10 +636,16 @@ namespace quantModeling
                       ? "this server has no usable CUDA device"
                       : "the pricing library was built without the CUDA backend";
         else
+        {
             for (std::size_t k = 0; k < trades_.size() && why.empty(); ++k)
                 if (!trades_[k].value->has_program())
                     why = "trade " + std::to_string(k) +
                           " is valued by regression on cash flows only the CPU can replay";
+                else if (simm && !trades_[k].value->has_sensitivity_program())
+                    why = "the sensitivities of trade " + std::to_string(k) + " on each path are computed on the CPU";
+            if (why.empty() && simm && settings.simm_rates == SimmRates::Market)
+                why = "SIMM to market rates is computed on the CPU";
+        }
         if (why.empty())
             return true;
         if (settings.device == ComputeDevice::Gpu)
@@ -850,7 +888,8 @@ namespace quantModeling
         return pilot.paths;
     }
 
-    simm::TwoSidedMargin HullWhiteExposureEngine::simm_margin_today(const simm::MarginTable &table) const
+    simm::TwoSidedMargin HullWhiteExposureEngine::simm_margin_today(const simm::MarginTable &table,
+                                                                    SimmRates rates) const
     {
         std::vector<BondExposure> bonds;
         std::vector<VolExposure> vols;
@@ -861,10 +900,11 @@ namespace quantModeling
                 throw InvalidInput(
                     "exposure engine: trade " + std::to_string(k) +
                     " has no closed formula to give the sensitivities SIMM needs; "
-                    "SIMM per path covers swaps and European swaptions");
+                    "SIMM per path covers swaps, European swaptions and Bermudans on nodes");
             scale(bonds, vols, nb, nv, trades_[k].quantity);
         }
-        return margin_of(table, bonds, vols, 0.0);
+        const MarketRateCurve curve(model_, table, 0.0);
+        return margin_of(table, bonds, vols, 0.0, rates == SimmRates::Market ? &curve : nullptr, 0.0);
     }
 
     ExerciseDualBound HullWhiteExposureEngine::exercise_bounds(std::size_t trade,
@@ -880,6 +920,14 @@ namespace quantModeling
         if (rule == nullptr)
             throw InvalidInput("exposure engine: trade " + std::to_string(trade) + " has no fitted exercise rule");
         return exercise_dual_bound(*rule, dynamics.pricing, settings.seed, dual, pool);
+    }
+
+    RateLevel::RateLevel(const HullWhiteCurveModel &model, Time t, Time tenor)
+    {
+        if (!(tenor > 0.0) || !std::isfinite(tenor))
+            throw InvalidInput("exposure engine: the tenor of the level of rates must be finite and > 0");
+        at_zero = -std::log(model.zcb(t, t + tenor, 0.0)) / tenor;
+        slope = model.G(t, t + tenor) / tenor;
     }
 
     RegressionCertificate HullWhiteExposureEngine::certify_regression(
@@ -920,9 +968,11 @@ namespace quantModeling
 
         // (trades [× 2 with cash flows] + the discount weights [+ SIMM
         // received and posted]
-        // [+ the options' underlying]) matrices of doubles.
+        // [+ the options' underlying] [+ the level of rates]) matrices of
+        // doubles.
         const std::size_t matrices =
-            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 2 : 0) + options.size();
+            K * (settings.keep_cashflows ? 2 : 1) + 1 + (settings.simm ? 2 : 0) + options.size() +
+            (settings.rate_level_tenor ? 1 : 0);
         const std::size_t limit_cells = settings.memory_limit_bytes / sizeof(Real);
         if (N > limit_cells / n / matrices)
             throw InvalidInput(
@@ -942,7 +992,7 @@ namespace quantModeling
         const simm::MarginTable simm_table = simm::margin_table(settings.simm_currency_group, settings.simm_version);
         if (settings.simm)
         {
-            const simm::TwoSidedMargin today = simm_margin_today(simm_table);
+            const simm::TwoSidedMargin today = simm_margin_today(simm_table, settings.simm_rates);
             out.simm_today = today.received;
             out.simm_today_posted = today.posted;
             out.simm_version = settings.simm_version;
@@ -961,6 +1011,14 @@ namespace quantModeling
             for (const std::size_t k : options)
                 out.option_underlying[k].resize(N * n);
         }
+        std::vector<RateLevel> rate_level;
+        if (settings.rate_level_tenor)
+        {
+            for (const Time t : out.times)
+                rate_level.emplace_back(model_, t, *settings.rate_level_tenor);
+            out.rate_level_tenor = *settings.rate_level_tenor;
+            out.rate_level.resize(N * n);
+        }
         // The state of path p on the grid, from its own draws.
         const auto draw_state = [&](PhiloxGaussianSource &gaussian, std::size_t p, Real *state,
                                     Real *weights)
@@ -975,8 +1033,11 @@ namespace quantModeling
                     weights[i] = weight_scale[i] * std::exp(weight_G[i] * x);
             }
         };
-        const auto keep_underlying = [&](std::size_t row, const Real *state)
+        // What is read off the state alone.
+        const auto keep_state_readings = [&](std::size_t row, const Real *state)
         {
+            for (std::size_t i = 0; i < rate_level.size(); ++i)
+                out.rate_level[row + i] = rate_level[i](state[i]);
             for (const std::size_t k : options)
             {
                 std::vector<Real> &stored = out.option_underlying[k];
@@ -985,7 +1046,7 @@ namespace quantModeling
             }
         };
 
-        if (device_can_run(settings, out.device_note))
+        if (device_can_run(settings, settings.simm, out.device_note))
         {
             const xva::ExposureProgram program = compiled();
             gpu::ExposureGpuRequest request;
@@ -1022,8 +1083,9 @@ namespace quantModeling
                                  { return std::isfinite(v); }))
                     throw InvalidInput("SIMM: a sensitivity is not finite");
                 // The options' underlying on the CPU, on the same draws: a
-                // supervisory delta needs no more than the state.
-                if (!options.empty())
+                // supervisory delta needs no more than the state, nor does
+                // the level of rates.
+                if (!options.empty() || !rate_level.empty())
                     run_in_chunks(pool, N, kChunk,
                                   [&](std::size_t first, std::size_t last)
                                   {
@@ -1032,7 +1094,7 @@ namespace quantModeling
                                       for (std::size_t p = first; p < last; ++p)
                                       {
                                           draw_state(gaussian, p, state.data(), nullptr);
-                                          keep_underlying(p * n, state.data());
+                                          keep_state_readings(p * n, state.data());
                                       }
                                       return true;
                                   });
@@ -1048,9 +1110,20 @@ namespace quantModeling
             }
         }
 
+        std::vector<MarketRateCurve> curves;
+        if (settings.simm)
+        {
+            for (Trade &trade : trades_)
+                trade.value->prepare_sensitivities();
+            if (settings.simm_rates == SimmRates::Market)
+                for (const Time t : out.times)
+                    curves.emplace_back(model_, simm_table, t);
+        }
+
         const auto run_chunk = [&](std::size_t first, std::size_t last)
         {
             std::vector<Real> state(n), values(n), flows(n);
+            std::vector<std::size_t> regimes(K);
             std::vector<BondExposure> bonds;
             std::vector<VolExposure> vols;
             // This task's scratch for the trades that value a path
@@ -1064,7 +1137,7 @@ namespace quantModeling
             {
                 const std::size_t row = p * n;
                 draw_state(gaussian, p, state.data(), out.discount_weight.data() + row);
-                keep_underlying(row, state.data());
+                keep_state_readings(row, state.data());
                 for (std::size_t k = 0; k < K; ++k)
                 {
                     const Real quantity = trades_[k].quantity;
@@ -1082,6 +1155,9 @@ namespace quantModeling
                     }
                 }
                 if (settings.simm)
+                {
+                    for (std::size_t k = 0; k < K; ++k)
+                        regimes[k] = trades_[k].value->path_regime(state.data(), n);
                     for (std::size_t i = 0; i < n; ++i)
                     {
                         bonds.clear();
@@ -1089,13 +1165,15 @@ namespace quantModeling
                         for (std::size_t k = 0; k < K; ++k)
                         {
                             const std::size_t nb = bonds.size(), nv = vols.size();
-                            trades_[k].value->sensitivities(i, state.data(), bonds, vols);
+                            trades_[k].value->sensitivities_in(regimes[k], i, state.data(), bonds, vols);
                             scale(bonds, vols, nb, nv, trades_[k].quantity);
                         }
-                        const simm::TwoSidedMargin margin = margin_of(simm_table, bonds, vols, out.times[i]);
+                        const simm::TwoSidedMargin margin = margin_of(
+                            simm_table, bonds, vols, out.times[i], curves.empty() ? nullptr : &curves[i], state[i]);
                         out.simm[row + i] = margin.received.total();
                         out.simm_posted[row + i] = margin.posted.total();
                     }
+                }
             }
             return true;
         };
@@ -1293,7 +1371,7 @@ namespace quantModeling
         {
             ExposurePaths head;
             const Dynamics dynamics = prepare(settings, head);
-            if (!device_can_run(settings, result.device_note))
+            if (!device_can_run(settings, request.margin_fit && request.margin_fit->simm_per_path, result.device_note))
             {
                 if (request.device_only)
                     throw gpu::GpuUnavailable(result.device_note);
@@ -1404,7 +1482,7 @@ namespace quantModeling
                     if (asked.anchored_on_simm || asked.simm_per_path)
                     {
                         fit.simm_table = simm::margin_table(settings.simm_currency_group, settings.simm_version);
-                        result.simm_today = simm_margin_today(fit.simm_table);
+                        result.simm_today = simm_margin_today(fit.simm_table, settings.simm_rates);
                         result.simm_version = settings.simm_version;
                         fit.im_today = result.simm_today->received.total();
                         fit.im_today_posted = result.simm_today->posted.total();

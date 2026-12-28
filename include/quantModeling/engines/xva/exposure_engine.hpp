@@ -117,6 +117,14 @@ namespace quantModeling
         PerDate
     };
 
+    /// The rates SIMM's delta is a sensitivity to: the curve's zero rates, or
+    /// the cash and par swap rates it is built from.
+    enum class SimmRates
+    {
+        Zero,
+        Market
+    };
+
     struct ExposureSimulationSettings
     {
         std::size_t paths = 10000;
@@ -167,12 +175,17 @@ namespace quantModeling
          *        each trade gives its sensitivities in that scenario, in
          *        closed form.
          *
-         * Swaps and European swaptions only: a trade valued by regression
-         * (a Bermudan, a script) knows its value as a function of the
-         * model's state, not its sensitivity to each point of the curve, and
-         * simulate() refuses it.
+         * Swaps, European and Bermudan swaptions (the latter on the CPU, from
+         * tables: engines/xva/bermudan_sensitivities.hpp). A trade valued by
+         * regression on a pilot (a script) knows its value as a function of
+         * the model's state, not its sensitivity to each point of the curve,
+         * and simulate() refuses it.
          */
         bool simm = false;
+        /// What SIMM's delta is a sensitivity to. The methodology asks for
+        /// Market (§22, risk/simm_market_rates.hpp), which runs on the CPU;
+        /// Zero is what the margins were computed with before § #154 S2.
+        SimmRates simm_rates = SimmRates::Zero;
         /// Also keep, for each option, the path of the underlying price P
         /// of its supervisory delta (ExposurePaths::option_underlying,
         /// FutureValue::underlying_price): what the capital projection
@@ -222,6 +235,30 @@ namespace quantModeling
         /// CrossCurrencyExposureEngine alone: with one currency there is
         /// nothing to jump, and the one-currency engine refuses it.
         std::optional<JumpAtDefault> jump_at_default;
+        /**
+         * @brief Also keep the level of rates of each scenario, the
+         *        zero-coupon rate of this tenor in years
+         *        (ExposurePaths::rate_level): what
+         *        XvaInputs::wrong_way_rates makes the hazard depend on (#154
+         *        C2). One more matrix of paths × dates; nothing else of the
+         *        cube moves. Computed on the CPU from the same draws when the
+         *        values run on the GPU.
+         *
+         * With one factor every tenor is a line of the same state, of slope
+         * G(t, t + tenor) / tenor: the tenor only sets the unit the
+         * parameter is quoted in.
+         */
+        std::optional<Time> rate_level_tenor;
+    };
+
+    /// The level of rates at `t` as a line of the model's state x(t):
+    /// -ln P(t, t + tenor) / tenor = at_zero + slope x.
+    struct RateLevel
+    {
+        Real at_zero = 0.0, slope = 0.0;
+        /// @throws InvalidInput unless the tenor is positive and finite.
+        RateLevel(const HullWhiteCurveModel &model, Time t, Time tenor);
+        Real operator()(Real x) const { return at_zero + slope * x; }
     };
 
     /**
@@ -686,11 +723,12 @@ namespace quantModeling
 
         /// True when the run can go to the device. Otherwise `note` says why
         /// — or, for a run that insisted on the GPU, the reason is thrown.
-        bool device_can_run(const ExposureSimulationSettings &settings, std::string &note) const;
+        /// `simm`: SIMM on every path is asked for.
+        bool device_can_run(const ExposureSimulationSettings &settings, bool simm, std::string &note) const;
 
         /// ISDA SIMM of the trades taken together, today.
         /// @throws InvalidInput when a trade cannot give its sensitivities.
-        simm::TwoSidedMargin simm_margin_today(const simm::MarginTable &table) const;
+        simm::TwoSidedMargin simm_margin_today(const simm::MarginTable &table, SimmRates rates) const;
 
         /// The trades in the device's terms: bound, and fitted.
         xva::ExposureProgram compiled() const;
