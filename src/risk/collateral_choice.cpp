@@ -404,8 +404,8 @@ namespace quantModeling
         const std::vector<Real> nothing(K, 0.0);
         // What the collateral c of a date earns whoever posted it; without
         // any, the trades are discounted at their own rate.
-        const auto rate = [&held, &posted](Real c, const std::vector<Real> &mean, const std::vector<Real> &x)
-        { return c == 0.0 ? 0.0 : best(c > 0.0 ? held : posted, mean.data(), x); };
+        const auto rate = [&held, &posted](Real c, const std::vector<Real> &mean, const std::vector<Real> &moves)
+        { return c == 0.0 ? 0.0 : best(c > 0.0 ? held : posted, mean.data(), moves); };
         for (std::size_t p = 0; p < N; ++p)
         {
             std::fill(x.begin(), x.end(), 0.0);
