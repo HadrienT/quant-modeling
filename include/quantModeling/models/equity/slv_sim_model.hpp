@@ -427,6 +427,22 @@ namespace quantModeling
             return true;
         }
 
+        /// The QE step matches the variance's conditional mean (Andersen 2008, eq. 17).
+        bool variance_reversion(Real &kappa, Real &theta) const override
+        {
+            if (!std::is_same_v<T, Real> || scheme_ != mc::VarianceScheme::QE)
+                return false;
+            kappa = to_double(kappa_), theta = to_double(theta_);
+            return true;
+        }
+
+        /// inst_vol is L(S, t) sqrt(v).
+        Real variance_state_at(Time t, Real spot, Real inst_vol) const override
+        {
+            const Real root = inst_vol / to_double(mc::leverage_staircase(leverage_grid(), T(spot), t));
+            return root * root;
+        }
+
         const std::vector<T *> &parameters() const override { return params_; }
         const std::vector<std::string> &parameter_labels() const override
         {

@@ -39,14 +39,15 @@ namespace quantModeling
         /// the gain back (Feng & Oosterlee 2014, arXiv 1412.3623, §3.3; for
         /// polynomials the paths needed grow exponentially in the degree,
         /// Glasserman & Yu 2004, as quoted by Zhou et al. 2021, arXiv
-        /// 2106.02263). Measured by qm_lsm_vol_bench on SPY's put, premium
-        /// 3.04 (weekly) and 3.06 (daily) for the PDE: degree 4 on 50 000
-        /// paths left 0.20 and 0.22 of it, degree 6 on 55 000 with the
-        /// control (martingale_control) a third of that. On production's
-        /// two cores the fit takes the time the 50 000 took before its
-        /// regressions were cut in blocks.
+        /// 2106.02263). The hedge (martingale_control) removes most of that
+        /// noise: 400 000 paths then do no better than 55 000 at degree 6,
+        /// and 35 000 lose 0.01 of premium on them, for the time 55 000 took
+        /// without it (WP 16 §16).
         static constexpr int kVolDegree = 6;
-        static constexpr int kVolPilotPaths = 55000;
+        static constexpr int kVolPilotPaths = 35000;
+        /// The same where nothing hedges the paths: martingale_control off, a
+        /// knock-out, a model without deflated_spot_mean (SABR, rough Bergomi).
+        static constexpr int kUnhedgedVolPilotPaths = 55000;
         /// Such a rule's degree at a date is the largest whose least squares
         /// has this many in-the-money rows a column: far from the money the
         /// first dates have a few hundred, and a full basis fits their noise
@@ -59,21 +60,35 @@ namespace quantModeling
         static constexpr std::size_t kErrorGroups = 8;
 
         /**
-         * The deflated spot as a control variate of the regressions, where
-         * the rule reads a stochastic volatility (issue #782; Rasmussen,
-         * "Control Variates for Monte Carlo Valuation of American Options",
-         * J. Comput. Finance 9(1), 2005). M(t) = S(t) / (N(t) E[S(t) / N(t)])
-         * is a martingale, so M(tau) - M(e), tau where the path stops under
-         * the rule of the later dates, has mean zero given the state at e
-         * (optional sampling): regressed beside the basis, it takes out of
-         * the gain what the spot's own moves explain, and the rule is fitted
-         * as by several times more paths. The price stays the value of a
-         * rule on independent paths, hence a lower bound.
+         * Hedge the pilot's paths, where the rule reads a stochastic
+         * volatility (issue #782). M(t) = S(t) / (N(t) E[S(t) / N(t)]) is a
+         * martingale, and so is e^{kappa t} (v(t) - theta) where the model
+         * keeps the variance's mean (ISimulationModel::variance_reversion).
+         * Their moves from a date to the next have mean zero given the state
+         * at the first: regressed beside the basis, they take out of the
+         * gain what they explain of it, and what they explain is taken out
+         * of the path's value before the date before is regressed. The value
+         * a date sees is then that of a position hedged until it is exercised
+         * (Potters, Bouchaud & Sestovic, "Hedged Monte-Carlo", Physica A
+         * 289, 2001, arXiv cond-mat/0008147), with a fraction of the noise.
+         * The price stays the value of a rule on independent paths, hence a
+         * lower bound: the hedge changes the rule only.
          */
         bool martingale_control = true;
-        /// The control's coefficient is a polynomial of this degree in the
-        /// regressors (a delta moves with the state).
+        /// A hedge ratio is a polynomial of this degree in the state.
         static constexpr int kControlDegree = 2;
+        /// The value's degree in the spot and the volatility on the paths no
+        /// exercise is fitted on, which are hedged too.
+        static constexpr int kHedgeDegree = 3;
+        /// With the noise gone the polynomial itself is what misses the
+        /// boundary: bent by the paths near the strike, where waiting is
+        /// worth far more than exercising. The rule is fitted again on the
+        /// box of the paths whose fitted gain is above minus this share of
+        /// its root mean square, and exercises in that box only. What the
+        /// rule loses against the 2D PDE's, daily put at the money: 0.10
+        /// before the hedge, 0.05 with it, 0.03 with both; 0.1 loses the
+        /// least of 0.03, 0.1, 0.3 and 1 in most cases (WP 16 §16).
+        static constexpr double kBoundaryBand = 0.1;
 
         /// Pilot paths of one block of the backward induction. A constant, not
         /// a share of the threads: the blocks are where the regression's sums
@@ -149,14 +164,36 @@ namespace quantModeling
             model.stochastic_vol() && std::any_of(product.defline().begin(), product.defline().end(),
                                                   [](const SampleDef &def)
                                                   { return def.inst_vol; });
+        const std::size_t n_events = product.timeline().size();
+        // The deflated spot over its mean at every date, when the model keeps
+        // it a martingale there, and the volatility: the state and the moves
+        // the regressions hedge with (LsmSettings::martingale_control). A
+        // knock-out conditions the step into its date, whose spot is then not
+        // the model's (as in mc::choose_spot_controls).
+        std::vector<SampleDef> defline = product.defline();
+        std::vector<double> spot_mean(n_events, 0.0);
+        bool control = settings.martingale_control && on_stochastic_vol && model.n_underlyings() == 1;
+        for (const SampleDef &def : defline)
+            for (const StepMonitor &m : def.monitors)
+                control = control && m.kind != StepQuantity::KnockOut;
+        const bool vol_everywhere = control;
+        if (vol_everywhere)
+            for (SampleDef &def : defline)
+                def.inst_vol = true;
+        model.init(product.timeline(), defline);
+        const std::size_t dim = model.sim_dim();
+        for (std::size_t e = 0; e < n_events && control; ++e)
+            control = model.deflated_spot_mean(0, product.timeline()[e], spot_mean[e]) && spot_mean[e] > 0.0;
+        double kappa = 0.0, theta = 0.0;
+        const bool variance_control = control && model.variance_reversion(kappa, theta);
+        const int least_paths = control             ? LsmSettings::kVolPilotPaths
+                                : on_stochastic_vol ? LsmSettings::kUnhedgedVolPilotPaths
+                                                    : 20000;
         const int n_pilot =
             settings.pilot_paths > 0
                 ? settings.pilot_paths
-                : std::min(200000, std::max(on_stochastic_vol ? LsmSettings::kVolPilotPaths : 20000, pricing_paths / 4));
+                : std::min(200000, std::max(least_paths, pricing_paths / 4));
         report.pilot_paths = n_pilot;
-
-        model.init(product.timeline(), product.defline());
-        const std::size_t dim = model.sim_dim();
 
         // What the pilot leaves, a row of all the paths per date (#782): the
         // value exercised there, the regressors, whether the path reached
@@ -165,7 +202,6 @@ namespace quantModeling
         // arrays are left uninitialised: a date no path reaches costs
         // address space, not memory.
         const auto P = static_cast<std::size_t>(n_pilot);
-        const std::size_t n_events = product.timeline().size();
         std::vector<double> never(P);
         std::vector<char> reached(n_events * P, 0);
         const std::unique_ptr<double[]> exercised_value(new double[n_events * P]);
@@ -173,20 +209,10 @@ namespace quantModeling
         // The regressors' count is the script's, known from the first path
         // that reached a date; every path's must be the same.
         std::size_t n = 0;
-        // The deflated spot over its mean at every date, [e P + p], when the
-        // model keeps it a martingale there: the regressions' control
-        // (LsmSettings::martingale_control). A knock-out conditions the step
-        // into its date, whose spot is then not the model's (as in
-        // mc::choose_spot_controls).
-        std::vector<double> spot_mean(n_events, 0.0);
-        bool control = settings.martingale_control && on_stochastic_vol && model.n_underlyings() == 1;
-        for (std::size_t e = 0; e < n_events && control; ++e)
-        {
-            control = model.deflated_spot_mean(0, product.timeline()[e], spot_mean[e]) && spot_mean[e] > 0.0;
-            for (const StepMonitor &m : product.defline()[e].monitors)
-                control = control && m.kind != StepQuantity::KnockOut;
-        }
+        // The hedge's two states, [e P + p]: the deflated spot over its mean,
+        // the variance's square root (the volatility without variance_reversion).
         const std::unique_ptr<double[]> martingale(control ? new double[n_events * P] : nullptr);
+        const std::unique_ptr<double[]> volatility(control ? new double[n_events * P] : nullptr);
         std::once_flag sized;
 
         // Each pilot path p: Philox on a stream the pricing never draws (the
@@ -201,11 +227,11 @@ namespace quantModeling
                           if (parallel)
                           {
                               clone = model.clone();
-                              clone->init(product.timeline(), product.defline());
+                              clone->init(product.timeline(), defline);
                               m = clone.get();
                           }
                           Scenario<Real> path;
-                          allocate_scenario(path, product.defline(), m->n_underlyings());
+                          allocate_scenario(path, defline, m->n_underlyings());
                           std::vector<double> gauss(std::max<std::size_t>(dim, 1));
                           PhiloxGaussianSource source(~seed);
                           const auto state = product.make_pilot_state();
@@ -213,7 +239,7 @@ namespace quantModeling
                           // date: one path alone writes to every date's row.
                           constexpr std::size_t kTogether = 64;
                           std::vector<ExercisePilotPath> out(kTogether);
-                          std::vector<double> moved(control ? n_events * kTogether : 0);
+                          std::vector<double> moved(control ? n_events * kTogether : 0), vols(moved.size());
                           for (std::size_t from = first; from < last; from += kTogether)
                           {
                               const std::size_t count = std::min(kTogether, last - from);
@@ -227,7 +253,14 @@ namespace quantModeling
                                   out[b] = product.exercise_pilot(path, *state);
                                   never[from + b] = out[b].never;
                                   for (std::size_t e = 0; control && e < n_events; ++e)
-                                      moved[e * kTogether + b] = path[e].spots[0] / (path[e].numeraire * spot_mean[e]);
+                                  {
+                                      const Sample<Real> &at = path[e];
+                                      moved[e * kTogether + b] = at.spots[0] / (at.numeraire * spot_mean[e]);
+                                      vols[e * kTogether + b] =
+                                          variance_control
+                                              ? std::sqrt(m->variance_state_at(product.timeline()[e], at.spots[0], at.inst_vol))
+                                              : at.inst_vol;
+                                  }
                                   if (out[b].opportunities.empty())
                                       continue;
                                   std::call_once(sized,
@@ -240,7 +273,10 @@ namespace quantModeling
                                       throw InvalidInput("exercise(): the number of regressors changed between two dates");
                               }
                               for (std::size_t e = 0; control && e < n_events; ++e)
+                              {
                                   std::copy_n(moved.data() + e * kTogether, count, martingale.get() + e * P + from);
+                                  std::copy_n(vols.data() + e * kTogether, count, volatility.get() + e * P + from);
+                              }
                               // A path's opportunities are in date order.
                               for (std::size_t e = 0; e < n_events; ++e)
                                   for (std::size_t b = 0; b < count; ++b)
@@ -256,6 +292,8 @@ namespace quantModeling
                                   }
                           }
                       });
+        if (vol_everywhere) // the product's own samples again
+            model.init(product.timeline(), product.defline());
         if (!regressor_value)
             return report; // no pilot path ever reached an exercise date
         report.regressors = n;
@@ -266,7 +304,22 @@ namespace quantModeling
                                                                          : 2;
         report.degree = degree;
 
-        const std::size_t n_controls = control ? 1 : 0;
+        const std::size_t n_controls = !control ? 0 : variance_control ? 2
+                                                                       : 1;
+        // The hedge's moves from date e to the next on path p, into column
+        // `row` of `block`: nothing after the last date.
+        const auto moves = [&](std::size_t e, std::size_t p, scripting::BlockedExerciseRegression::Block &block,
+                               std::size_t row, double decay)
+        {
+            const std::size_t at = e * P + p;
+            const bool last = e + 1 == n_events;
+            block.controls[row] = last ? 0.0 : martingale[at + P] - martingale[at];
+            if (variance_control)
+            {
+                const double v = volatility[at] * volatility[at], w = last ? 0.0 : volatility[at + P] * volatility[at + P];
+                block.controls[block.stride + row] = last ? 0.0 : (w - theta) - (v - theta) * decay;
+            }
+        };
         // A date's least squares, empty.
         const auto regression_of = [&](int d)
         { return scripting::BlockedExerciseRegression(n, d, n_controls, std::min(d, LsmSettings::kControlDegree)); };
@@ -314,16 +367,159 @@ namespace quantModeling
                 blocks[b].reset(n, size, n_controls);
                 members[b].path.resize(size);
             }
+            // The paths no exercise is fitted on at a date, by the same
+            // blocks: hedged on the spot and the volatility.
+            std::vector<Regression::Block> others(control ? n_blocks : 0);
+            std::vector<std::vector<std::uint32_t>> others_path(others.size());
+            for (std::size_t b = 0; b < others.size(); ++b)
+            {
+                others[b].reset(2, members[b].path.size(), n_controls);
+                others_path[b].resize(members[b].path.size());
+            }
+            std::vector<char> fitted(control ? paths : 0);
             std::vector<double> Y(paths);
             for (std::size_t k = 0; k < paths; ++k)
                 Y[k] = never[offset + k * stride];
-            // The control where each path stops: the last date, until the rule
-            // exercises it.
-            std::vector<double> stopped(control ? paths : 0);
-            for (std::size_t k = 0; k < stopped.size(); ++k)
-                stopped[k] = martingale[(n_events - 1) * P + offset + k * stride];
+            // The rule fitted again on the paths near its boundary and beyond
+            // (LsmSettings::kBoundaryBand), their targets hedged already unless
+            // too few to be. Only at a date that some paths reach with nothing to
+            // decide (`restrict`): the box is then one the rule carries. The
+            // paths left out keep waiting: they join those the box excludes.
+            const auto refit_near_boundary = [&](Regression &regression)
+            {
+                double squares = 0.0;
+                std::size_t rows = 0;
+                for (const Regression::Block &block : blocks)
+                {
+                    double sum = 0.0;
+                    for (std::size_t row = 0; row < block.rows; ++row)
+                        sum += block.gains[row] * block.gains[row];
+                    squares += sum;
+                    rows += block.rows;
+                }
+                const double least = -LsmSettings::kBoundaryBand * std::sqrt(squares / static_cast<double>(rows));
+                std::vector<double> lo(n, kInf), hi(n, -kInf);
+                for (const Regression::Block &block : blocks)
+                    for (std::size_t row = 0; row < block.rows; ++row)
+                        if ((policy.issuer ? -block.gains[row] : block.gains[row]) > least)
+                            for (std::size_t i = 0; i < n; ++i)
+                            {
+                                const double x = block.regressors[i * block.stride + row];
+                                lo[i] = std::min(lo[i], x);
+                                hi[i] = std::max(hi[i], x);
+                            }
+                const auto inside = [&](const Regression::Block &block, std::size_t row)
+                {
+                    for (std::size_t i = 0; i < n; ++i)
+                    {
+                        const double x = block.regressors[i * block.stride + row];
+                        if (x < lo[i] || x > hi[i])
+                            return false;
+                    }
+                    return true;
+                };
+                std::size_t kept = 0;
+                for (const Regression::Block &block : blocks)
+                    for (std::size_t row = 0; row < block.rows; ++row)
+                        kept += inside(block, row) ? 1 : 0;
+                int d = degree;
+                while (d > 0 && kept < LsmSettings::kVolRowsPerColumn * scripting::monomials(n, d).size())
+                    --d;
+                if (d == 0 || kept == rows)
+                    return;
+                regression = Regression(n, d);
+                each_block(
+                    [&](std::size_t b)
+                    {
+                        Regression::Block &block = blocks[b];
+                        Members &mine = members[b];
+                        std::size_t to = 0;
+                        for (std::size_t row = 0; row < block.rows; ++row)
+                        {
+                            const bool keep = inside(block, row);
+                            for (std::size_t i = 0; i < n; ++i)
+                            {
+                                double *x = block.regressors.data() + i * block.stride;
+                                if (keep)
+                                    x[to] = x[row];
+                                else
+                                {
+                                    mine.out_lo[i] = std::min(mine.out_lo[i], x[row]);
+                                    mine.out_hi[i] = std::max(mine.out_hi[i], x[row]);
+                                }
+                            }
+                            if (!keep)
+                                continue;
+                            block.targets[to] = block.targets[row];
+                            mine.path[to++] = mine.path[row];
+                        }
+                        block.rows = to;
+                        regression.moments(block);
+                    });
+                regression.standardise(blocks);
+                each_block([&](std::size_t b)
+                           { regression.reduce(blocks[b]); });
+                regression.solve(blocks);
+                each_block([&](std::size_t b)
+                           { regression.gains(blocks[b]); });
+            };
+            // Take the hedge's part out of the value of the paths of the block.
+            const auto hedge = [&](const Regression::Block &block, const std::vector<std::uint32_t> &path, double sign)
+            {
+                for (std::size_t row = 0; row < block.rows; ++row)
+                    Y[path[row]] += sign * block.explained[row];
+            };
+            // The hedge of the paths `fitted` leaves out at date e.
+            const auto hedge_others = [&](std::size_t e, double decay)
+            {
+                each_block(
+                    [&](std::size_t b)
+                    {
+                        Regression::Block &block = others[b];
+                        block.rows = 0;
+                        const std::size_t first = b * LsmSettings::kInductionBlock;
+                        for (std::size_t k = first; k < first + others_path[b].size(); ++k)
+                        {
+                            if (fitted[k])
+                                continue;
+                            const std::size_t p = offset + k * stride, row = block.rows++;
+                            others_path[b][row] = static_cast<std::uint32_t>(k);
+                            block.targets[row] = Y[k];
+                            block.regressors[row] = martingale[e * P + p];
+                            block.regressors[block.stride + row] = volatility[e * P + p];
+                            moves(e, p, block, row, decay);
+                        }
+                    });
+                std::size_t rows = 0;
+                for (const Regression::Block &block : others)
+                    rows += block.rows;
+                for (int d = LsmSettings::kHedgeDegree; d > 0; --d)
+                {
+                    Regression regression(2, d, n_controls, std::min(d, LsmSettings::kControlDegree));
+                    if (rows < LsmSettings::kVolRowsPerColumn * regression.columns())
+                        continue;
+                    each_block([&](std::size_t b)
+                               { regression.moments(others[b]); });
+                    regression.standardise(others);
+                    each_block([&](std::size_t b)
+                               { regression.reduce(others[b]); });
+                    regression.solve(others);
+                    each_block(
+                        [&](std::size_t b)
+                        {
+                            regression.gains(others[b]);
+                            hedge(others[b], others_path[b], -1.0);
+                        });
+                    return;
+                }
+            };
             for (std::size_t e = n_events; e-- > 0;)
             {
+                const double decay =
+                    variance_control && e + 1 < n_events
+                        ? std::exp(-kappa * (product.timeline()[e + 1] - product.timeline()[e]))
+                        : 1.0;
+                std::fill(fitted.begin(), fitted.end(), char{0});
                 const char *here = reached.data() + e * P;
                 const double *exercised_at = exercised_value.get() + e * P;
                 const double *regressors = regressor_value.get() + e * P * n;
@@ -370,7 +566,10 @@ namespace quantModeling
                         mine.path[row] = static_cast<std::uint32_t>(k);
                         block.targets[row] = ex - Y[k];
                         if (control)
-                            block.controls[row] = stopped[k] - martingale[e * P + p];
+                        {
+                            fitted[k] = 1;
+                            moves(e, p, block, row, decay);
+                        }
                         for (std::size_t i = 0; i < n; ++i)
                             block.regressors[i * block.stride + row] = x[i];
                     }
@@ -382,7 +581,11 @@ namespace quantModeling
                 for (const Members &m : members)
                     count += m.reached, in_money += m.in_money;
                 if (count == 0)
+                {
+                    if (control && e + 1 < n_events)
+                        hedge_others(e, decay);
                     continue;
+                }
                 // A date few paths reach in the money takes a lower degree.
                 std::size_t columns = n_columns;
                 for (int d = degree; on_stochastic_vol && d > 1 && in_money < LsmSettings::kVolRowsPerColumn * columns;)
@@ -391,6 +594,19 @@ namespace quantModeling
                     columns = regression.columns();
                 }
                 const bool restrict = in_money >= 2 * columns && in_money < count;
+                if (control && !restrict && in_money < count)
+                {
+                    // Too few paths in the money to fit: no rule at this date.
+                    // The others say nothing of exercising, and theirs is the
+                    // target `never` - Y with only Y hedged: noise, on which a
+                    // rule without a box would exercise out of the money.
+                    std::fill(fitted.begin(), fitted.end(), char{0});
+                    if (e + 1 < n_events)
+                        hedge_others(e, decay);
+                    if (dates)
+                        dates->push_back({e, static_cast<int>(count), 0.0});
+                    continue;
+                }
                 if (!restrict && in_money < count)
                     each_block([&](std::size_t b)
                                { gather(b, true); });
@@ -398,22 +614,44 @@ namespace quantModeling
                 each_block([&](std::size_t b)
                            { regression.reduce(blocks[b]); });
                 regression.solve(blocks);
+                each_block([&](std::size_t b)
+                           { regression.gains(blocks[b]); });
+                if (control)
+                {
+                    // The hedge: these paths' by their own regression, unless
+                    // they are too few for it, then the others'.
+                    std::size_t rows = 0;
+                    for (const Regression::Block &block : blocks)
+                        rows += block.rows;
+                    if (e + 1 < n_events && rows >= LsmSettings::kVolRowsPerColumn * columns)
+                        each_block(
+                            [&](std::size_t b)
+                            {
+                                // targets = exercised - Y
+                                hedge(blocks[b], members[b].path, 1.0);
+                                for (std::size_t row = 0; row < blocks[b].rows; ++row)
+                                    blocks[b].targets[row] -= blocks[b].explained[row];
+                            });
+                    else
+                        std::fill(fitted.begin(), fitted.end(), char{0});
+                    if (e + 1 < n_events)
+                        hedge_others(e, decay);
+                    if (restrict)
+                        refit_near_boundary(regression);
+                }
                 // The fitted paths the rule exercises take the value
                 // exercised there. (Exercising changes nothing on the others.)
                 each_block(
                     [&](std::size_t b)
                     {
-                        Regression::Block &block = blocks[b];
+                        const Regression::Block &block = blocks[b];
                         Members &mine = members[b];
-                        regression.gains(block);
                         mine.exercised = 0;
                         for (std::size_t row = 0; row < block.rows; ++row)
                             if (policy.issuer ? block.gains[row] < 0.0 : block.gains[row] > 0.0)
                             {
                                 const std::size_t k = mine.path[row];
                                 Y[k] = exercised_at[offset + k * stride];
-                                if (control)
-                                    stopped[k] = martingale[e * P + offset + k * stride];
                                 ++mine.exercised;
                             }
                     });

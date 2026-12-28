@@ -770,6 +770,13 @@ namespace quantModeling
             return true;
         }
 
+        /// The QE step matches the variance's conditional mean (Andersen 2008, eq. 17).
+        bool variance_reversion(Real &kappa, Real &theta) const override
+        {
+            kappa = heston_.kappa, theta = heston_.theta;
+            return true;
+        }
+
         const std::vector<Real *> &parameters() const override { return no_params_; }
         const std::vector<std::string> &parameter_labels() const override { return no_labels_; }
 
