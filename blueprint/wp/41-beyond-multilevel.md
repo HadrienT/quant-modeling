@@ -760,6 +760,16 @@ What a request of the site becomes, 32,768 Sobol paths on a four-core machine wi
 | Phoenix 2y | 100.547 | 100.536 | 0.058 | 564 → 291 | 923 → 641 |
 | Phoenix 5y | 100.487 | 100.473 | 0.051 | 2,542 → 687 | 3,490 → 1,604 |
 
+On one V100, 50,000 Sobol paths, median of 5 runs once the kernels are compiled (`benchmarks/results/2026-12-28-949-rough-script-gpu.txt`; the CPU's 16 threads share the machine, so its times move with the load). Prices, errors and risks print the same as the CPU's:
+
+| Script | Price, CPU factors → card, ms | Price and risks, CPU factors → card, ms |
+|---|---|---|
+| Vanilla 1y | 543 → 25 | 358 → 26 |
+| Vanilla 2y | 526 → 21 | 659 → 25 |
+| Digital 1y | 448 → 25 | 352 → 27 |
+| Phoenix 2y | 517 → 22 | 626 → 25 |
+| Phoenix 5y | 946 → 37 | 1,507 → 43 |
+
 Not covered by the kernels: the knock-out and survival functions of the language (the page renders a knock-out as a threshold on its dates instead, as before), the exact second order and Vibrato (refused with their reason), H as a risk (it is not a differentiated parameter).
 
 ### Verdict
