@@ -554,6 +554,19 @@ _MAX_SHARES_DIFFERENTIATED = 20
 _SHARES_ADJOINT = threading.Lock()
 
 
+def _parallel_vols(currency: str, mean_reversion: float) -> str:
+    """What the volatility rows are worth when the fit stopped at a bound of the
+    mean reversion: sigma alone follows the quotes (issue #815)."""
+    return (
+        f"The {currency} mean reversion ({mean_reversion:.2%}) is at the limit of "
+        "the range the fit allows, so only the model's volatility follows the "
+        f"{currency} swaption quotes. Their sensitivities then all show the same "
+        "move, that of the whole volatility level, split between the rows: their "
+        "sum can be read, as the effect of a parallel move, not which expiry or "
+        "tenor carries the risk."
+    )
+
+
 def compute_sensitivities(
     req: XvaSensitivitiesRequest,
     today: Optional[date] = None,
@@ -664,6 +677,15 @@ def compute_sensitivities(
             "The correlations are historical estimates: their sensitivities say "
             "what an error on them costs, not what can be hedged."
         )
+
+    fits = [("USD", rates)]
+    if foreign is not None:
+        fits.append(("EUR", foreign.rates))
+    warnings += [
+        _parallel_vols(currency, fit.mean_reversion)
+        for currency, fit in fits
+        if not fit.mean_reversion_free
+    ]
 
     warnings.append(
         "Counterparty and own credit curves are rating proxies built from bond "

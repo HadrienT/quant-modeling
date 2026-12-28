@@ -1,0 +1,85 @@
+{
+ "rows": [
+  {
+   "label": "production",
+   "seconds": 24.535898623999856,
+   "athena": 969.8978076805707,
+   "phoenix": 1010.6631741141824,
+   "athena_move": 0.0,
+   "phoenix_move": 0.0
+  },
+  {
+   "label": "half the time steps (100 a year)",
+   "seconds": 14.754924164999466,
+   "athena": 969.890533284233,
+   "phoenix": 1010.6633294242541,
+   "athena_move": -0.0072743963377206455,
+   "phoenix_move": 0.00015531007170466182
+  },
+  {
+   "label": "twice the time steps (400 a year)",
+   "seconds": 51.18403490299988,
+   "athena": 969.8961916704922,
+   "phoenix": 1010.6635597989045,
+   "athena_move": -0.001616010078578256,
+   "phoenix_move": 0.0003856847221186399
+  },
+  {
+   "label": "half the spot cells (200)",
+   "seconds": 10.784021749999738,
+   "athena": 969.893331714604,
+   "phoenix": 1010.665121923343,
+   "athena_move": -0.00447596596677613,
+   "phoenix_move": 0.001947809160583347
+  },
+  {
+   "label": "twice the spot cells (800)",
+   "seconds": 113.63927480100028,
+   "athena": 969.9002239520306,
+   "phoenix": 1010.6623261384992,
+   "athena_move": 0.0024162714598787716,
+   "phoenix_move": -0.0008479756832002749
+  },
+  {
+   "label": "every spot node kept",
+   "seconds": 17.318120371999612,
+   "athena": 969.9016551202953,
+   "phoenix": 1010.664738422875,
+   "athena_move": 0.003847439724609103,
+   "phoenix_move": 0.0015643086925365424
+  },
+  {
+   "label": "twice the variance cells (200)",
+   "seconds": 48.944053768999765,
+   "athena": 969.9007796700837,
+   "phoenix": 1010.6616257698172,
+   "athena_move": 0.002971989512957407,
+   "phoenix_move": -0.0015483443652328788
+  },
+  {
+   "label": "no corrector pass",
+   "seconds": 12.499414873000205,
+   "athena": 969.9108088474891,
+   "phoenix": 1010.7174513310783,
+   "athena_move": 0.013001166918343188,
+   "phoenix_move": 0.054277216895911806
+  },
+  {
+   "label": "spot grid not concentrated (1.0)",
+   "seconds": 24.84568047399989,
+   "athena": 969.8915610219943,
+   "phoenix": 1010.6601892001406,
+   "athena_move": -0.006246658576401387,
+   "phoenix_move": -0.002984914041803677
+  }
+ ],
+ "max_move": 0.054277216895911806,
+ "own_dupire": {
+  "athena": -0.01806326630367039,
+  "phoenix": -0.00944647839969548
+ },
+ "run": {
+  "commit": "d40ae1962a",
+  "seconds": 233
+ }
+}

@@ -74,6 +74,8 @@ class ForeignRates:
     quotes: List[Tuple[float, float]]
     vols: List[Tuple[float, float, float]]
     vol_trades: List[int]
+    #: False when the fit stopped at a bound of the mean reversion.
+    mean_reversion_free: bool
 
 
 @dataclass(frozen=True)
@@ -183,6 +185,7 @@ def _foreign_rates(as_of: date) -> ForeignRates:
         quotes,
         vols,
         [p.trades for p in grid.points],
+        hw["mean_reversion_free"],
     )
 
 

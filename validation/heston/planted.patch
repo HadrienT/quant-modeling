@@ -1,0 +1,212 @@
+diff --git a/include/quantModeling/models/equity/curve_carry.hpp b/include/quantModeling/models/equity/curve_carry.hpp
+index a94c00a..28e55ef 100644
+--- a/include/quantModeling/models/equity/curve_carry.hpp
++++ b/include/quantModeling/models/equity/curve_carry.hpp
+@@ -4,6 +4,7 @@
+ #include "quantModeling/core/timegrid.hpp"
+ #include "quantModeling/core/types.hpp"
+ #include "quantModeling/market/forward_curve.hpp"
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/models/simulation_model.hpp"
+ 
+ #include <algorithm>
+@@ -111,7 +112,7 @@ namespace quantModeling
+             set_steps(steps);
+         }
+ 
+-        Real step_rate(std::size_t k) const { return step_rate_[k]; }
++        Real step_rate(std::size_t k) const { return step_rate_[planted() == 9 ? 0 : k]; }
+         const std::vector<Real> &step_rates() const { return step_rate_; }
+ 
+         /// The events' numeraires, discounts and forward growths.
+diff --git a/include/quantModeling/models/equity/path_steps.hpp b/include/quantModeling/models/equity/path_steps.hpp
+index 138dc42..d255dc1 100644
+--- a/include/quantModeling/models/equity/path_steps.hpp
++++ b/include/quantModeling/models/equity/path_steps.hpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <vector>
+ 
+ #include "quantModeling/core/platform.hpp"
+@@ -24,6 +25,20 @@
+  * changed no price (the existing tests pin them).
+  */
+ 
++namespace quantModeling
++{
++    /// The planted mistake in force (validation/heston/planted.py).
++    inline int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace quantModeling
++
+ namespace quantModeling::mc
+ {
+ 
+@@ -598,7 +613,7 @@ namespace quantModeling::mc
+         const double ekt = exp(-k * dt);
+         const double one_m = 1.0 - ekt;
+         const double m = th + (v - th) * ekt;
+-        const double s2 = v * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (2.0 * k);
++        const double s2 = v * xi * xi * ekt * one_m / k + th * xi * xi * one_m * one_m / (planted() == 8 ? k : 2.0 * k);
+         const double psi = s2 / (m * m);
+ 
+         const double Lr = L * rho;
+@@ -606,7 +621,7 @@ namespace quantModeling::mc
+         const double c = 0.5 * dt * (k * Lr / xi - 0.5 * L * L);
+         const double K1 = c - Lr / xi;
+         const double K2 = c + Lr / xi;
+-        const double K3 = 0.5 * dt * L * L * (1.0 - rho * rho);
++        const double K3 = 0.5 * dt * L * L * (planted() == 10 ? 1.0 : 1.0 - rho * rho);
+         const double K4 = K3;
+         const double A = K2 + 0.5 * K4;
+ 
+@@ -634,7 +649,7 @@ namespace quantModeling::mc
+             v_next = (1.0 - tail <= p) ? 0.0 : log((1.0 - p) / tail) / beta;
+             corrected = A < beta;
+             if (corrected) // E[e^{A V'}] = p + beta (1 - p) / (beta - A): the atom at 0 counts
+-                log_mgf = log(p + beta * (1.0 - p) / (beta - A));
++                log_mgf = planted() == 7 ? log(beta / (beta - A)) : log(p + beta * (1.0 - p) / (beta - A));
+         }
+         const double K0s = corrected ? -log_mgf - (K1 + 0.5 * K3) * v : K0;
+         const double var = K3 * v + K4 * v_next;
+diff --git a/src/engines/analytic/heston_cos.cpp b/src/engines/analytic/heston_cos.cpp
+index 1ca24d3..b848cc2 100644
+--- a/src/engines/analytic/heston_cos.cpp
++++ b/src/engines/analytic/heston_cos.cpp
+@@ -8,6 +8,22 @@
+ #include <sstream>
+ #include <vector>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The planted mistake in force (validation/heston/planted.py).
++    int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+ 
+@@ -139,11 +155,11 @@ namespace quantModeling
+         COSGrid grid;
+         grid.c1 = c1;
+         grid.half_width =
+-            settings.truncation_L * std::sqrt(std::max(c2, Real(1e-12)) + std::sqrt(std::max(c4, Real(0.0))));
++            (planted() == 3 ? 4.0 : settings.truncation_L) * std::sqrt(std::max(c2, Real(1e-12)) + std::sqrt(std::max(c4, Real(0.0))));
+         // The number of terms: n_terms, doubled while the series' last term
+         // is still above tail_tolerance (#471).
+         grid.n_terms = std::max<std::size_t>(settings.n_terms, 2);
+-        while (grid.n_terms < settings.max_terms)
++        while (planted() != 4 && grid.n_terms < settings.max_terms)
+         {
+             const Real omega = grid.omega(grid.n_terms);
+             if (std::abs(phi_of(omega)) / (omega * omega) <=
+@@ -206,7 +222,7 @@ namespace quantModeling
+             for (std::size_t k = 0; k < n_terms; ++k)
+             {
+                 const Real term = phi_rotated[k] * put_u_k(k, a, b);
+-                sum += (k == 0 ? 0.5 : 1.0) * term; // the cosine series' k=0 term is weighted by one-half
++                sum += (k == 0 && planted() != 2 ? 0.5 : 1.0) * term; // the cosine series' k=0 term is weighted by one-half
+             }
+             puts.push_back(discount_factor * strike * sum);
+         }
+diff --git a/src/market/heston_calibration.cpp b/src/market/heston_calibration.cpp
+index c6c3052..6ccce6e 100644
+--- a/src/market/heston_calibration.cpp
++++ b/src/market/heston_calibration.cpp
+@@ -13,6 +13,22 @@
+ #include <sstream>
+ #include <utility>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The planted mistake in force (validation/heston/planted.py).
++    int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+ 
+@@ -171,7 +187,7 @@ namespace quantModeling
+         {
+             if (!std::isfinite(model[i]))
+                 return no_value;
+-            r[i] = (model[i] - market_price_[i]) / market_vega_[i];
++            r[i] = (model[i] - market_price_[i]) / (planted() == 5 ? market_vega_[0] : market_vega_[i]);
+         }
+         return r;
+     }
+@@ -516,6 +532,8 @@ namespace quantModeling
+             calibration::MultiStartSettings multi;
+             multi.scout_iterations = kScoutIterations;
+             multi.finalists = kFinalists;
++            if (planted() == 6)
++                multi.scout_iterations = 2;
+             multi.threads = std::max<std::size_t>(1, available_cpus());
+             result.report = calibration::multi_start_levenberg_marquardt(search, candidates, settings, multi);
+             const HestonSurfaceObjective *previous = nullptr;
+diff --git a/src/models/equity/heston.cpp b/src/models/equity/heston.cpp
+index d8676a2..09ba6fc 100644
+--- a/src/models/equity/heston.cpp
++++ b/src/models/equity/heston.cpp
+@@ -3,6 +3,22 @@
+ #include <algorithm>
+ #include <cmath>
+ 
++#include <cstdlib>
++
++namespace
++{
++    /// The planted mistake in force (validation/heston/planted.py).
++    int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace
++
+ namespace quantModeling
+ {
+ 
+@@ -193,7 +209,7 @@ namespace quantModeling
+         // the O(xi) a vanishing vol of vol leaves.
+         const C one_m_exp = -complex_expm1(-D * ttm);
+         const C term_v0 = (p.v0 / (p.xi * p.xi)) * beta_minus_D * one_m_exp / (Real(1.0) - G * exp_mDt);
+-        const C term_theta = (p.kappa * p.theta / (p.xi * p.xi)) *
++        const C term_theta = (p.kappa * (planted() == 1 ? p.v0 : p.theta) / (p.xi * p.xi)) *
+                              (ttm * beta_minus_D - Real(2.0) * complex_log1p(G * one_m_exp / (Real(1.0) - G)));
+ 
+         return std::exp(term_v0 + term_theta);
