@@ -54,6 +54,9 @@ namespace quantModeling
         Real borrowing_spread = 0.0;
         Real lending_spread = 0.0;
 
+        /// Also compute XvaReport::funding (#154 B7). No other figure moves.
+        bool funding_detail = false;
+
         Real pfe_confidence = 0.95;
         /// More quantiles of the netting set's value to report with the
         /// exposure (ExposureStatistics::value_quantiles).
@@ -241,6 +244,27 @@ namespace quantModeling
         Estimate colva, mva, kva;
     };
 
+    /**
+     * @brief The funding adjustments on the collateral called on the day's
+     *        value (#154 B7), and the FVA of a desk that funds it too.
+     *
+     * The lag of the margin period of risk is that of a default: while both
+     * parties live the calls are answered, and what is left to fund at t is
+     * V(t) - C(t), C(t) called on V(t) -- the threshold, the minimum transfer
+     * amount --, not on V(t - MPoR). XvaReport::fca and fba keep the lagged
+     * exposure. Calls are made on the dates of the simulation. Without a CSA
+     * the first three are the report's own. Under the market's survival, on
+     * the paths without a jump, whatever scenario of wrong-way risk is asked.
+     */
+    struct FundingDetail
+    {
+        Estimate fca, fba;
+        /// FCA + FBA.
+        Estimate fva;
+        /// recursive_fva() (risk/funding.hpp) on the same V - C.
+        Estimate fva_recursive;
+    };
+
     struct XvaReport
     {
         /// Exposure of the netting set (after collateral when there is a CSA).
@@ -282,6 +306,8 @@ namespace quantModeling
         /// margin funds nothing, its cost is the MVA.
         Real fca = 0.0;
         Real fba = 0.0;
+        /// With XvaInputs::funding_detail.
+        std::optional<FundingDetail> funding;
         /// Cost (< 0) or gain of the rate paid on the collateral; zero
         /// without a CSA.
         Real colva = 0.0;

@@ -82,6 +82,13 @@ class PortfolioXvaRequest(BaseModel):
         "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
         "Not with a stressed calibration of the capital's exposure model",
     )
+    funding_detail: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute the funding adjustments on the collateral called "
+        "on the day's value, and the FVA of a desk that funds it as well, in "
+        "`adjustments.funding`. No other figure moves",
+    )
     own_wrong_way_risk: float = Field(
         default_factory=lambda: 0.0,
         ge=-30.0,
@@ -477,6 +484,7 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         jump_at_default=req.jump_at_default,
         wrong_way_everywhere=req.wrong_way_everywhere,
         own_wrong_way_risk=req.own_wrong_way_risk,
+        funding_detail=req.funding_detail,
         paths=req.paths,
         seed=req.seed,
         pfe_confidence=req.pfe_confidence,

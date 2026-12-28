@@ -1966,6 +1966,30 @@ def test_wrong_way_risk_everywhere_is_replayed(store):
     assert xva_record.replay(event).differences == []
 
 
+def test_the_funding_of_the_collateral_of_the_day(store):
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"threshold_counterparty": 1e5, "threshold_bank": 1e5},
+        "borrowing_spread": 0.01,
+        "lending_spread": 0.002,
+    }
+    plain, body = run(**asked), run(**asked, funding_detail=True)
+    for name in ("adjustments", "adjustments_uncollateralised"):
+        assert plain[name]["funding"] is None
+        assert {**body[name], "funding": None} == plain[name]
+    a = body["adjustments_uncollateralised"]
+    f = a["funding"]
+    # Without collateral there is no lag to leave out.
+    assert f["fca"] == {"value": a["fca"], "error": a["fca_error"]}
+    # A cost that is funded in turn is a smaller value to fund.
+    assert f["fva_recursive"]["value"] == pytest.approx(f["fva"]["value"], rel=0.1)
+    assert f["fva_recursive"]["value"] > f["fva"]["value"]
+    # The agreement leaves no more than the threshold to fund.
+    f = body["adjustments"]["funding"]
+    assert a["fca"] < f["fca"]["value"] < 0 < f["fba"]["value"] < a["fba"]
+    assert f["fca"]["value"] != body["adjustments"]["fca"]
+
+
 def test_two_currencies_have_their_sensitivities_too():
     body = sensitivities(portfolio="two_currencies", borrowing_spread=0.004)
     adj = body["adjustments"]

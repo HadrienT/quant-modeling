@@ -1667,6 +1667,8 @@ export interface components {
              * @description Monte-Carlo standard error of the FCA, path by path
              */
             fca_error: number;
+            /** @description When the request asks for funding_detail */
+            funding?: components["schemas"]["FundingDetail"] | null;
             /**
              * Fva Error
              * @description Standard error of FCA + FBA: less than the sum of the two, which come from opposite scenarios
@@ -3239,6 +3241,19 @@ export interface components {
             ratios: components["schemas"]["StatementRow"][];
             /** Rows */
             rows: components["schemas"]["StatementRow"][];
+        };
+        /**
+         * FundingDetail
+         * @description Funding on the collateral called on the day's value: the lag of the
+         *     margin period of risk is that of a default, not of funding.
+         */
+        FundingDetail: {
+            fba: components["schemas"]["Estimate"];
+            fca: components["schemas"]["Estimate"];
+            /** @description FCA + FBA */
+            fva: components["schemas"]["Estimate"];
+            /** @description The FVA when the desk funds the value adjusted for the FVA itself: not linear once the borrowing and lending spreads differ */
+            fva_recursive: components["schemas"]["Estimate"];
         };
         /** FxCorrelationResponse */
         FxCorrelationResponse: {
@@ -5205,6 +5220,11 @@ export interface components {
              * @enum {string}
              */
             device: "auto" | "cpu" | "gpu";
+            /**
+             * Funding Detail
+             * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
+             */
+            funding_detail?: boolean;
             /**
              * Jump At Default
              * @description Wrong-way risk by a jump, for a netting set with euros or shares: what the counterparty's default does to the euro ('EUR') or to a share (its ticker), as a relative move, right after the last margin call. -0.2: it loses 20 %. A scenario, not an estimate; empty for none, what is left out does not move. Not together with wrong_way_risk
@@ -9424,6 +9444,11 @@ export interface components {
              * @enum {string}
              */
             device: "auto" | "cpu" | "gpu";
+            /**
+             * Funding Detail
+             * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
+             */
+            funding_detail?: boolean;
             historical?: components["schemas"]["HistoricalInput"];
             /**
              * Jump At Default

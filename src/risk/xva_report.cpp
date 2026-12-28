@@ -1,6 +1,7 @@
 #include "quantModeling/risk/xva_report.hpp"
 
 #include "quantModeling/risk/exposure_metrics.hpp"
+#include "quantModeling/risk/funding.hpp"
 #include "quantModeling/risk/wrong_way_risk.hpp"
 #include "quantModeling/risk/xva.hpp"
 
@@ -1319,6 +1320,28 @@ namespace quantModeling
         report.mva_error = costs.mva.error;
         report.colva = costs.colva.value;
         report.colva_error = costs.colva.error;
+        if (in.funding_detail)
+        {
+            // What running_costs() reads for the funding, and no more.
+            XvaInputs open;
+            open.counterparty = in.counterparty;
+            open.own = in.own;
+            open.borrowing_spread = in.borrowing_spread;
+            open.lending_spread = in.lending_spread;
+            ExposurePaths called_today;
+            if (in.csa)
+            {
+                Csa unlagged = *in.csa;
+                unlagged.margin_period_of_risk = 0.0;
+                called_today = collateralise(paths, unlagged, trades);
+            }
+            const ExposurePaths &funded = in.csa ? called_today : variation_only;
+            const RunningCosts on_the_day = running_costs(paths, open, trades, funded, exposure_profile(funded), nullptr);
+            report.funding = FundingDetail{on_the_day.fca, on_the_day.fba, on_the_day.fva,
+                                           recursive_fva(funded, in.csa ? netted_values(paths, trades) : std::vector<Real>{},
+                                                         in.counterparty, in.own,
+                                                         {in.borrowing_spread, in.lending_spread})};
+        }
         std::optional<PathCredit> credit;
         // The netting set under variation margin while the counterparty is
         // alive, its spot drifting to the jump.

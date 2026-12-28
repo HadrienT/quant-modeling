@@ -11,6 +11,9 @@ namespace quantModeling
     {
         if (in.capital && in.capital->future_exposure == FutureExposure::PathByPath)
             return "the exposure at default of each path is fitted on the values of every path";
+        if (in.funding_detail)
+            return "the funding of the collateral called on the day, and the recursive FVA, are read off the values "
+                   "of every path";
         if (in.wrong_way_everywhere || in.own_wrong_way_b != 0.0)
             return "wrong-way risk in every adjustment weighs each path by its own survival, which the reduction "
                    "does for the CVA and the DVA alone";

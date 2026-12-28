@@ -283,6 +283,7 @@ def compute(
         jump_at_default=req.jump_at_default,
         wrong_way_everywhere=req.wrong_way_everywhere,
         own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
+        funding_detail=req.funding_detail,
     )
     if equity is not None and asset_argument is not None:
         warnings.extend(_equity_warnings(equity, specs))

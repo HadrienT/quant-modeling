@@ -224,6 +224,13 @@ class XvaRequest(BaseModel):
         "jump_at_default, in `adjustments.wrong_way`. No other figure moves. "
         "Not with a stressed calibration of the capital's exposure model",
     )
+    funding_detail: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="Also compute the funding adjustments on the collateral called "
+        "on the day's value, and the FVA of a desk that funds it as well, in "
+        "`adjustments.funding`. No other figure moves",
+    )
     own_wrong_way_risk: float = Field(
         default_factory=lambda: 0.0,
         ge=-30.0,
@@ -384,6 +391,19 @@ class WrongWayAdjustments(BaseModel):
     kva: Estimate
 
 
+class FundingDetail(BaseModel):
+    """Funding on the collateral called on the day's value: the lag of the
+    margin period of risk is that of a default, not of funding."""
+
+    fca: Estimate
+    fba: Estimate
+    fva: Estimate = Field(description="FCA + FBA")
+    fva_recursive: Estimate = Field(
+        description="The FVA when the desk funds the value adjusted for the FVA "
+        "itself: not linear once the borrowing and lending spreads differ"
+    )
+
+
 class Adjustments(BaseModel):
     cva: Estimate
     dva: Estimate
@@ -419,6 +439,9 @@ class Adjustments(BaseModel):
         "not an average over paths"
     )
     cva_rule_of_thumb: float = Field(description="−spread × EPE × T")
+    funding: Optional[FundingDetail] = Field(
+        default=None, description="When the request asks for funding_detail"
+    )
     wrong_way: Optional[WrongWayAdjustments] = Field(
         default=None,
         description="Every adjustment under the scenario, when the request asks "
