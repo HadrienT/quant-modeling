@@ -125,6 +125,7 @@ target_sources(quantModeling
         src/risk/exposure_paths.cpp
         src/risk/collateral.cpp
         src/risk/funding.cpp
+        src/risk/collateral_choice.cpp
         src/risk/initial_margin.cpp
         src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
@@ -140,6 +141,7 @@ target_sources(quantModeling
         src/engines/xva/hull_white_bermudan_value.cpp
         src/engines/xva/bermudan_nodes.cpp
         src/engines/xva/bermudan_sensitivities.cpp
+        src/engines/xva/script_sensitivities.cpp
         src/engines/xva/regression_future_value.cpp
         src/engines/xva/pilot_targets.cpp
         src/engines/xva/script_future_value.cpp
@@ -724,7 +726,7 @@ if(QM_BUILD_TESTS)
     tests/testSmileOptions.cpp
     tests/testSpotVolatilityTermStructure.cpp
     tests/testCurrencyAndShares.cpp
-    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
+    tests/testEarlyExerciseExposure.cpp    tests/testSpotScriptExposure.cpp    tests/testJumpAtDefault.cpp    tests/testWrongWayEverywhere.cpp    tests/testFunding.cpp    tests/testCollateralChoice.cpp    tests/testExposureRegression.cpp    tests/testBermudanNodes.cpp    tests/testRegressionCertificate.cpp
     tests/testPilotTargets.cpp
     tests/testMlp.cpp
     tests/testExposureScript.cpp
@@ -742,6 +744,7 @@ if(QM_BUILD_TESTS)
     tests/testSimm.cpp
     tests/testSimmPaths.cpp
     tests/testSimmBermudan.cpp
+    tests/testSimmScript.cpp
     tests/testSimmPortfolio.cpp
     tests/testExposureProgram.cpp
     tests/testRegressionXvaRisks.cpp
