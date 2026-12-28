@@ -19,9 +19,9 @@ Everything is read from the store, with no fallback:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 import quantmodeling as qm
@@ -32,6 +32,7 @@ from . import (
     fx,
     fx_option_market,
     rates_derivatives,
+    spot_volatility,
     swaption_market,
 )
 
@@ -89,6 +90,17 @@ class Estimate:
 
 
 @dataclass(frozen=True)
+class Correlations:
+    """The three of the two-currency model, and the weeks they rest on."""
+
+    domestic_foreign: Estimate
+    domestic_fx: Estimate
+    foreign_fx: Estimate
+    start: date
+    end: date
+
+
+@dataclass(frozen=True)
 class FxVolatility:
     expiry: float
     market: float
@@ -112,6 +124,43 @@ class TwoCurrencyMarket:
     foreign_fx: Estimate
     correlation_start: date
     correlation_end: date
+    #: One volatility per period, when the request asks for it.
+    term_structure: Optional[spot_volatility.TermStructure] = None
+
+    def with_term_structure(
+        self, usd_hull_white: Tuple[float, float]
+    ) -> "TwoCurrencyMarket":
+        """The same market with the volatility of the exchange rate fitted to
+        every expiry with enough straddles to calibrate on."""
+        quotes = [
+            spot_volatility.Quote(v.expiry, v.market)
+            for v in sorted(self.fx_volatilities, key=lambda v: v.expiry)
+            if v.straddles >= MIN_CALIBRATION_STRADDLES
+        ]
+        hull_white = (self.rates.mean_reversion, self.rates.sigma)
+        try:
+            fitted = spot_volatility.fit(
+                usd_hull_white, hull_white, self.correlations(), quotes
+            )
+            model = qm.cross_currency_fx_volatility_curve(
+                usd_hull_white,
+                hull_white,
+                self.correlations(),
+                fitted.quotes,
+                [v.expiry for v in self.fx_volatilities],
+            )["implied_volatilities"]
+        except RuntimeError as exc:
+            raise TwoCurrencyUnavailable(str(exc)) from exc
+        return replace(
+            self,
+            spot_volatility=fitted.average(),
+            calibration_expiry=fitted.quotes[-1][0],
+            fx_volatilities=[
+                replace(v, model=m)
+                for v, m in zip(self.fx_volatilities, model, strict=True)
+            ],
+            term_structure=fitted,
+        )
 
     def correlations(self) -> Tuple[float, float, float]:
         return (
@@ -134,7 +183,11 @@ class TwoCurrencyMarket:
             "discount_factors": self.rates.dfs,
             "hull_white": (self.rates.mean_reversion, self.rates.sigma),
             "spot": self.spot,
-            "fx_volatility": self.spot_volatility,
+            "fx_volatility": (
+                self.spot_volatility
+                if self.term_structure is None
+                else self.term_structure.periods
+            ),
             "correlations": self.correlations(),
         }
 
@@ -218,10 +271,9 @@ def _correlation(a: pd.Series, b: pd.Series) -> Estimate:
     return Estimate(rho, math.tanh(z - half), math.tanh(z + half), n)
 
 
-def _correlations(as_of: date) -> Tuple[Estimate, Estimate, Estimate, date, date]:
-    """(rates together, USD rate with the exchange rate, EUR rate with it).
-    The exchange rate is in dollars per euro: a positive correlation with the
-    dollar rate means the euro rises when dollar rates do."""
+def weekly_changes(as_of: date) -> Tuple[pd.Series, pd.Series, pd.Series]:
+    """Weekly changes of the dollar rate, of the euro rate and of the logarithm
+    of the exchange rate, up to `as_of`."""
     since = as_of - timedelta(days=365 * CORRELATION_YEARS)
     usd = db.fred_series(USD_RATE_SERIES, since)
     eur_rows = db.rates_history("intl", EUR_RATE_SERIES, since)
@@ -241,9 +293,16 @@ def _correlations(as_of: date) -> Tuple[Estimate, Estimate, Estimate, date, date
     d_usd = _weekly(usd, as_of).diff().dropna()
     d_eur = _weekly(eur, as_of).diff().dropna()
     d_fx = _weekly(spot, as_of).map(math.log).diff().dropna()
+    return d_usd, d_eur, d_fx
+
+
+def _correlations(as_of: date) -> Correlations:
+    """The exchange rate is in dollars per euro: a positive correlation with
+    the dollar rate means the euro rises when dollar rates do."""
+    d_usd, d_eur, d_fx = weekly_changes(as_of)
     rates_together = _correlation(d_usd, d_eur)
     common = pd.concat([d_usd, d_eur, d_fx], axis=1, join="inner").dropna()
-    return (
+    return Correlations(
         rates_together,
         _correlation(d_usd, d_fx),
         _correlation(d_eur, d_fx),
@@ -257,8 +316,11 @@ def market(
     usd_times: List[float],
     usd_dfs: List[float],
     usd_hull_white: Tuple[float, float],
+    correlations: Optional[Correlations] = None,
 ) -> TwoCurrencyMarket:
     """The EUR side and the exchange rate on the date of the USD curve.
+    `correlations`: those to calibrate with, when the netting set holds shares
+    too and all of them come from one sample (xva_equity.beside_currency).
 
     No fallback: a missing curve, too few swaptions or straddles, or too
     short a history is an explicit TwoCurrencyUnavailable.
@@ -301,8 +363,12 @@ def market(
         )
     target = max(liquid, key=lambda p: p.expiry)
 
-    rates_together, usd_fx, eur_fx, start, end = _correlations(as_of)
-    rho = (rates_together.value, usd_fx.value, eur_fx.value)
+    found = correlations if correlations is not None else _correlations(as_of)
+    rho = (
+        found.domestic_foreign.value,
+        found.domestic_fx.value,
+        found.foreign_fx.value,
+    )
     try:
         fit = qm.cross_currency_fx_volatility(
             usd_hull_white,
@@ -325,11 +391,11 @@ def market(
             for p, model in zip(grid.points, fit["implied_volatilities"])
         ],
         fx_window_start=window_start,
-        domestic_foreign=rates_together,
-        domestic_fx=usd_fx,
-        foreign_fx=eur_fx,
-        correlation_start=start,
-        correlation_end=end,
+        domestic_foreign=found.domestic_foreign,
+        domestic_fx=found.domestic_fx,
+        foreign_fx=found.foreign_fx,
+        correlation_start=found.start,
+        correlation_end=found.end,
     )
 
 

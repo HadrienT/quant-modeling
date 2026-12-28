@@ -83,7 +83,7 @@ $\sigma$ = {{ inputs.sigma | x100 .3f }} %. Two parameters for {{ table vol_coun
 **Exposure.** The state is drawn from its exact Gaussian law at each date of the grid (weekly for a month, monthly for two years, quarterly after,
 with the day before each payment and, under collateral, two dates around the end of the margin period it opens:
 {{ date_grid.single_swap.dates }} dates for 10 years, {{ date_grid.single_swap_csa.dates }} under collateral). In each scenario every trade is valued by its closed form. A European
-swaption becomes its swap, or nothing, at expiry. The decision to exercise a Bermudan comes from a regression on the paths.
+swaption becomes its swap, or nothing, at expiry. A Bermudan is worth, in each scenario, what the lattice that prices it gives there, and is exercised where the swap is worth more.
 With $V$ the value of the netting set and $C$ the collateral held, the exposure is $(V - C)^+$ for the CVA and $(V - C)^-$ for the DVA.
 
 **Credit.** Each party has a constant hazard rate, read from one five-year spread at 40 % recovery: {{ inputs.spreads.0 | .0f }} bp for the

@@ -60,7 +60,8 @@ logger = get_logger()
 
 
 class Busy(Exception):
-    """Every slot stayed taken for SLOT_WAIT_S."""
+    """Every slot stayed taken for SLOT_WAIT_S; or, with a message, what the
+    computation asked for once it had one."""
 
 
 def _calibration_advice(what: str, calibration: cancellation.Calibration) -> str:
@@ -133,7 +134,8 @@ async def run(
         server = "pricing server" if what == "pricing" else "server"
         raise HTTPException(
             status_code=429,
-            detail=f"The {server} is busy: every computing slot ({SLOTS}) is taken. "
+            detail=str(exc)
+            or f"The {server} is busy: every computing slot ({SLOTS}) is taken. "
             "Retry in a few seconds.",
         ) from exc
     except TimeoutError as exc:

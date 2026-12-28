@@ -76,6 +76,13 @@ namespace quantModeling
         const Real *deflator_row(std::size_t p) const { return deflator.data() + p * dates(); }
     };
 
+    /// Per date of the exposure grid, the model states the scenarios reach.
+    struct StateRange
+    {
+        std::vector<Real> from, to;
+        bool operator==(const StateRange &) const = default;
+    };
+
     /// A dependence of a value on today's curve seen from a date t: the
     /// value moves by `amount` times the relative move of P(t, maturity).
     /// For a cash flow c paid at T it is c P(t, T): its present value.
@@ -270,6 +277,22 @@ namespace quantModeling
 
         /// P today; the same quantity as sa_ccr::OptionTerms::underlying_price.
         virtual Real underlying_price_today() const { return 0.0; }
+
+        // ── Valuation on nodes (#946) ─────────────────────────────────
+
+        /// True when value() is read off a table of the state that
+        /// tabulate() must build first.
+        virtual bool needs_range() const { return false; }
+
+        /// Called by the engine after bind() and before fit() or any path,
+        /// when needs_range(): the states to cover, date by date. Called
+        /// again without a bind() when another run on the same grid goes
+        /// elsewhere.
+        virtual void tabulate(const StateRange & /*range*/) {}
+
+        /// Whether value() is a formula of the state, with nothing to
+        /// estimate or tabulate: what the pathwise sensitivities need.
+        bool closed_form() const { return !needs_pilot() && !needs_range(); }
 
         // ── Valuation by regression (lot X4) ────────────────────────────
 

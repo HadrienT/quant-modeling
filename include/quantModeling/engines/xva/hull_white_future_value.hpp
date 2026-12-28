@@ -57,35 +57,48 @@ namespace quantModeling
     /**
      * @brief Bermudan swaption, physically or cash settled, **bought** (a
      *        sold one is a negative quantity in the engine): the one trade
-     *        here without a closed form, valued by regression (lot X4).
+     *        here without a closed form, tabulated on nodes of the state
+     *        (issue #946).
      *
      * Each path carries its **exercise state**. Until it exercises, the
-     * Bermudan is worth its continuation value, a regression on the state
-     * fitted on pilot paths at every date of the grid. On each exercise
-     * date the holder compares that with the value of the swap entered —
-     * exact under Hull-White — and exercises when the swap is worth more
-     * (Longstaff & Schwartz 2001). From then on the trade *is* that swap:
+     * Bermudan is worth its continuation value: at every date of the grid,
+     * the lattice's value at a few nodes of the state and a polynomial
+     * between them (engines/xva/bermudan_nodes.hpp), over the states the
+     * scenarios reach (FutureValue::tabulate). On each exercise date the holder compares that with the value of the swap entered —
+     * exact under Hull-White — and exercises when the swap is worth more.
+     * From then on the trade *is* that swap:
      * its exact value, negative ones included, and its coupons.
      *
      * Cash settled (`bermudan.cash_settled`, lot A4 of §20): the same rule,
-     * fitted on the same targets, but exercising pays the swap's value on
+     * the same continuation, but exercising pays the swap's value on
      * the exercise date as one cash flow, and the trade is worth nothing
      * from then on (Gregory 2020, §11.2.6 note 15). Its exposure is that of
      * the physical one up to the exercise date and zero after, its price
      * the same.
      *
-     * value_today() is the lattice price (hull_white_bermudan_swaption): the
-     * exercise rule fitted here is an estimate of the optimal one, so the
-     * simulated exposure is that of a slightly sub-optimal holder and its
-     * discounted mean starts just below that price. How far below, and an
-     * upper bound: HullWhiteExposureEngine::exercise_bounds().
+     * value_today() is the lattice price (hull_white_bermudan_swaption),
+     * which the exposure's discounted mean starts from.
+     */
+    std::unique_ptr<FutureValue> make_future_value(const BermudanSwaption &bermudan,
+                                                   const HullWhiteCurveModel &model);
+
+    /**
+     * @brief The same trade with its continuation value regressed on the
+     *        state over pilot paths (lot X4; Longstaff & Schwartz 2001), as
+     *        a trade without a lattice has to be: the second opinion on the
+     *        nodes, and what the regression's settings are studied on.
+     *
+     * The rule fitted is an estimate of the optimal one, so the simulated
+     * exposure is that of a slightly sub-optimal holder and its discounted
+     * mean starts just below the lattice price. How far below, and an upper
+     * bound: HullWhiteExposureEngine::exercise_bounds().
      *
      * `settings.target` chooses what the continuation value is regressed
      * from (RegressionTarget; `settings.differential` is not read here).
      */
     std::unique_ptr<FutureValue> make_future_value(const BermudanSwaption &bermudan,
                                                    const HullWhiteCurveModel &model,
-                                                   const AmcSettings &settings = {});
+                                                   const AmcSettings &settings);
 
     /**
      * @brief An amount known today, paid at `time`: worth amount × P(t, time)
@@ -105,7 +118,7 @@ namespace quantModeling
     /**
      * @brief Dispatch on the instrument by the visitor, as the pricing
      *        engines do: closed form for swaps and European swaptions,
-     *        regression for Bermudans.
+     *        nodes for Bermudans.
      * @throws UnsupportedInstrument for anything else.
      */
     std::unique_ptr<FutureValue> make_hull_white_future_value(const Instrument &instrument,

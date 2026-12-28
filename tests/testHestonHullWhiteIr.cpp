@@ -160,7 +160,7 @@ namespace quantModeling
         EXPECT_THROW(ir::path_program(c.product.ir(), c.dm.kind, 1, true), InvalidInput);
         std::string why;
         EXPECT_FALSE(simulate_script_aad_ir(c.product, *c.model, 64, 1, why).has_value());
-        EXPECT_NE(why.find("prices only"), std::string::npos) << why;
+        EXPECT_NE(why.find("tape only"), std::string::npos) << why;
         // Declined with a reason, not thrown: a digital's second order.
         const ScriptedProduct<Real> digital("2025-06-02\n    if spot() > 100 then\n        pays 1\n    endIf\n",
                                             ValuationContext{kToday});

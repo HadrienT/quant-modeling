@@ -667,14 +667,22 @@ static py::dict price_script(const std::string &script, double spot, double rate
         std::string bump_note;
         if (res.risks)
         {
-            if (auto withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis,
-                                                                             spec.heston, kind))
+            // Neither remedy is for Heston-Hull-White. Its lastStepDigital is
+            // the simulated spot's, with no volatility to divide by (the API
+            // warns that its greeks miss the jump), and its adjoint is that of
+            // QE's own path, within its errors of the bumps below Feller too
+            // (WP 34 § #749).
+            const bool euler_adjoint = model != "heston_hull_white";
+            std::optional<scripting::Advice> withheld;
+            if (euler_adjoint)
+                withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis, spec.heston, kind);
+            if (withheld)
             {
                 res.greeks = Greeks{};
                 greeks_withheld = true;
                 aad_advice.push_back(*withheld);
             }
-            else if (scripting::variance_parameter_risks_unreliable(*res.risks, spec.heston, kind))
+            else if (euler_adjoint && scripting::variance_parameter_risks_unreliable(*res.risks, spec.heston, kind))
             {
                 // Below Feller (#311): the variance parameters' risks by
                 // central differences with common random numbers, ten
@@ -1132,7 +1140,8 @@ void register_scripting(py::module_ &m)
           "recalibrated); given, the risks add 'mean_reversion' (a itself), last. "
           "model 'heston_hull_white': Heston (heston = {v0, kappa, theta, xi, rho}, the variance by QE "
           "whatever variance_scheme) under the same Hull-White rates, hull_white = {mean_reversion, sigma, "
-          "rho (equity-rates), rho_variance (variance-rates)}; prices only (greeks by bump), on the CPU or the GPU. "
+          "rho (equity-rates), rho_variance (variance-rates)}; prices on the CPU or the GPU, AAD risks (spot, "
+          "div, v0, kappa, theta, xi, rho, rate_vol, rho_spot_rate, rho_variance_rate and the curve factors) on the CPU. "
           "forward_times / forwards / forward_dfs: the market's forward curve (blueprint/wp/32-forward-curve.md): "
           "black_scholes, local_vol, heston, slv and rough_bergomi on one underlying step on its carry and "
           "discount on its DF(t) (forward_dfs empty: on the flat `rate`), and `rate` and `dividend` are then "

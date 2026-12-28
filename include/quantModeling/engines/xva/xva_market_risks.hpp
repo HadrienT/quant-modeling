@@ -157,6 +157,22 @@ namespace quantModeling
     void fold_spot_volatility_calibration(XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
                                           Time expiry, Real market_volatility, std::size_t asset = 0);
 
+    /**
+     * @brief The same with a spot volatility constant by period
+     *        (calibrated_spot_volatility): each period's risk goes to the
+     *        market volatilities it was fitted with, its own expiry's and
+     *        those before,
+     *
+     *   d/dvol_j = Σ_{k ≥ j} ∂/∂σ_S,k × ∂σ_S,k/∂vol_j.
+     *
+     * The factors SpotVolatility are then the market volatilities, one per
+     * expiry (their tenor).
+     *
+     * @throws InvalidInput as above, or without one quote per period.
+     */
+    void fold_spot_volatility_calibration(XvaRisks &risks, const CrossCurrencyHullWhiteModel &model,
+                                          const std::vector<SpotVolatilityQuote> &quotes, std::size_t asset = 0);
+
     /// One factor of a run as a quote risk: what is both an input of the
     /// model and something read on a market (a spot, a dividend yield), or
     /// an estimate reported as it is (a correlation).
@@ -183,20 +199,21 @@ namespace quantModeling
     /**
      * @brief The FX class of a two-currency run (MAR50.61, 50.62): the
      *        unilateral CVA's change for a relative shift of the exchange rate,
-     *        S dCVA/dS, and of its market volatility, vol dCVA/dvol. The model
-     *        reads one volatility of the exchange rate, so its relative shift
-     *        is that of all of them.
+     *        S dCVA/dS, and of its market volatilities, all by the same
+     *        relative amount: Σ_j vol_j dCVA/dvol_j, one term when the model
+     *        reads one of them.
      *
      * @param risks after fold_spot_volatility_calibration(): the shifts of the
      *        text are those of market volatilities, not of the model's σ_S.
      * @throws InvalidInput when the volatility was not folded, or for a run
-     *         without a second factor.
+     *         without an exchange rate: one without a second factor, or with
+     *         several shares alone.
      */
     sa_cva::FxSensitivity sa_cva_fx_sensitivity(const XvaRisks &risks, std::string currency);
 
     /**
      * @brief The equity class of a rate-and-assets run (MAR50.72, 50.73): one
-     *        entry per asset, in the bucket of Table 11 (MAR50.70) given for
+     *        entry per share (the exchange rate of a second currency is not one), in the bucket of Table 11 (MAR50.70) given for
      *        it, with the same relative shifts as sa_cva_fx_sensitivity().
      *        sa_cva::capital() adds the entries of a bucket: its names move
      *        together. The dividend yield has no risk factor in the text: its

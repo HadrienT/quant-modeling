@@ -848,7 +848,7 @@ namespace quantModeling
         expect_the_cubes_reports(engine, {{"horizon of the margin period", in}}, 1.0);
     }
 
-    // #281 step 5: Bermudans fitted on the host's pilot and evaluated on the
+    // #281 step 5: Bermudans tabulated or fitted on the host and evaluated on the
     // card: the cube, then the whole report, against the CPU's.
     TEST_F(GpuExposureTest, TheBermudansOnTheDeviceAreTheCpus)
     {
@@ -859,8 +859,8 @@ namespace quantModeling
         BermudanSwaption physical{book::swap(m, 1.0, 7.0, true, 0.001), {1.0, 2.0, 3.0, 4.0}};
         BermudanSwaption cash{book::swap(m, 2.0, 6.0, false), {2.0, 4.0}};
         cash.cash_settled = true;
-        engine.add(physical);
-        engine.add(cash, -1.5);
+        engine.add(physical);                                        // on nodes
+        engine.add(make_future_value(cash, m, AmcSettings{}), -1.5); // by regression
         trades.push_back(book::regulatory(m, physical.swap, 4.0, 1.0));
         trades.push_back(book::regulatory(m, cash.swap, 4.0, -1.5));
 

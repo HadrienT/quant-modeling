@@ -20,6 +20,8 @@ const NAMES: Record<string, [name: string, unit: string]> = {
 		"per 1.00 of rate (÷10,000 for the DV01)",
 	],
 	mean_reversion: ["Hull-White a", "per 1.00 of mean reversion"],
+	rho_spot_rate: ["Spot / rate correlation", "per 1.00 of correlation"],
+	rho_variance_rate: ["Variance / rate correlation", "per 1.00 of correlation"],
 	curve_parallel_recal: [
 		"Curve, every quote together, a and σ recalibrated",
 		"per 1.00 of rate (÷10,000 for the DV01)",
@@ -36,6 +38,8 @@ export const MODEL_PARAMETER = new Set([
 	"rho",
 	"eta",
 	"xi0",
+	"rho_spot_rate",
+	"rho_variance_rate",
 	"jump_intensity",
 	"jump_mean",
 	"jump_vol",

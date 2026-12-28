@@ -285,9 +285,8 @@ class ScriptPricingInputs(BaseModel):
             "'heston_hull_white': Heston under those Hull-White rates, its five "
             "parameters fitted to the ticker's surface given the rates and the "
             "correlations hull_white.rho and hull_white.rho_variance (the "
-            "model's own characteristic function); on the CPU or the GPU (device), "
-            "prices with "
-            "greeks_method='none' (no adjoint of its QE variance step)."
+            "model's own characteristic function); prices on the CPU or the GPU "
+            "(device), greeks_method='aad' on the CPU, first order only."
         ),
     )
     hull_white: Optional[HullWhiteInputs] = Field(
@@ -495,7 +494,8 @@ class ScriptPricingInputs(BaseModel):
         description=(
             "'aad': every model parameter's sensitivity (spot, rate, div, vol; "
             "under hull_white also the short rate's sigma and the curve, per "
-            "quote or pillar) from one adjoint Monte-Carlo run "
+            "quote or pillar; under heston_hull_white those, Heston's "
+            "parameters and the two rates correlations) from one adjoint Monte-Carlo run "
             "(blueprint/wp/17-aad.md), at "
             "roughly 3-5x the cost of the price alone rather than a bumped "
             "reprice per parameter. 'bump' is not offered for scripted "

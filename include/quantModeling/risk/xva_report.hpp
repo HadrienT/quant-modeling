@@ -54,6 +54,9 @@ namespace quantModeling
         Real borrowing_spread = 0.0;
         Real lending_spread = 0.0;
 
+        /// Also compute XvaReport::funding (#154 B7). No other figure moves.
+        bool funding_detail = false;
+
         Real pfe_confidence = 0.95;
         /// More quantiles of the netting set's value to report with the
         /// exposure (ExposureStatistics::value_quantiles).
@@ -67,9 +70,30 @@ namespace quantModeling
          *
          * It changes CVA and DVA (the counterparty's survival weighs the
          * bank's own default). The funding, margin and capital adjustments
-         * keep the market survival curve.
+         * keep the market survival curve, unless `wrong_way_everywhere` asks
+         * for them in XvaReport::wrong_way.
          */
         Real wrong_way_b = 0.0;
+        /**
+         * @brief Also compute every adjustment under the scenario of wrong-way
+         *        risk -- `wrong_way_b`, or the jump at default of the cube --
+         *        into XvaReport::wrong_way (#154 C5). No other figure of the
+         *        report moves. Not with a stressed simulation, whose paths
+         *        are not those the hazard is solved on.
+         */
+        bool wrong_way_everywhere = false;
+        /**
+         * @brief The bank's own hazard as a function of the exposure, seen
+         *        from the counterparty, whose value is -V: exp(a_I(t) -
+         *        own_wrong_way_b V(t)), a_I solved on `own` as a is on
+         *        `counterparty`. > 0: the bank defaults more often where it
+         *        owes. The two parties default independently of each other
+         *        given the path.
+         *
+         * Read by XvaReport::wrong_way alone: needs `wrong_way_everywhere`,
+         * and no jump at default.
+         */
+        Real own_wrong_way_b = 0.0;
         /**
          * @brief Whether the errors of the CVA, the DVA and the trades'
          *        shares under wrong-way risk hold the noise of the
@@ -189,6 +213,63 @@ namespace quantModeling
         std::optional<Estimate> kva_dispersion;
     };
 
+    /**
+     * @brief Every adjustment under one scenario of wrong-way risk (#154 C5),
+     *        for the totals to be read on one set of assumptions.
+     *
+     * Under a hazard that follows the value (XvaInputs::wrong_way_b,
+     * own_wrong_way_b) the expectation of each integral holds the path's own
+     * survivals q_C and q_I in place of the market's S_C and S_I:
+     *
+     *   CVA             -LGD_C Σ E[<D V+>_i q_I(t_{i-1}) (q_C(t_{i-1}) - q_C(t_i))]
+     *   unilateral CVA  the same with q_I = 1
+     *   DVA             -LGD_I Σ E[<D V->_i q_C(t_{i-1}) (q_I(t_{i-1}) - q_I(t_i))]
+     *   FCA, FBA, ColVA, MVA, KVA
+     *                   -rate Σ E[<D X q_C q_I>_i] Δt_i, X = V+, V-, C, IM, K
+     *
+     * Exposures, margins and capital are what they were on each path. Where
+     * q_C falls with V, the bank funds less and holds less capital on the
+     * paths where these are large: the FCA and the KVA shrink where the CVA
+     * grows.
+     *
+     * Under a jump at default the hazard stays the market's, and what moves
+     * is the value: every running cost and the DVA are read while the
+     * counterparty is alive, on paths whose spot drifts by the compensator
+     * (JumpAtDefaultPaths::alive), and both CVAs at the spot that has jumped.
+     *
+     * The errors hold the noise of a(t) (XvaInputs::hazard_noise_in_errors)
+     * and, for the MVA, that of the margin's regression.
+     */
+    struct WrongWayAdjustments
+    {
+        Estimate cva, dva, cva_unilateral;
+        Estimate fca, fba;
+        /// FCA + FBA.
+        Estimate fva;
+        Estimate colva, mva, kva;
+    };
+
+    /**
+     * @brief The funding adjustments on the collateral called on the day's
+     *        value (#154 B7), and the FVA of a desk that funds it too.
+     *
+     * The lag of the margin period of risk is that of a default: while both
+     * parties live the calls are answered, and what is left to fund at t is
+     * V(t) - C(t), C(t) called on V(t) -- the threshold, the minimum transfer
+     * amount --, not on V(t - MPoR). XvaReport::fca and fba keep the lagged
+     * exposure. Calls are made on the dates of the simulation. Without a CSA
+     * the first three are the report's own. Under the market's survival, on
+     * the paths without a jump, whatever scenario of wrong-way risk is asked.
+     */
+    struct FundingDetail
+    {
+        Estimate fca, fba;
+        /// FCA + FBA.
+        Estimate fva;
+        /// recursive_fva() (risk/funding.hpp) on the same V - C.
+        Estimate fva_recursive;
+    };
+
     struct XvaReport
     {
         /// Exposure of the netting set (after collateral when there is a CSA).
@@ -216,6 +297,11 @@ namespace quantModeling
         /// is set or the cube has a jump at default. cva / cva_independent is the cost of the wrong-way risk.
         Estimate cva_independent;
         Estimate dva_independent;
+        /// With XvaInputs::wrong_way_everywhere: every adjustment under the
+        /// scenario. Its `cva` and `dva` are those above, unless the bank's
+        /// own hazard moves as well (own_wrong_way_b); the figures below are
+        /// the independent ones. Without any scenario it repeats them.
+        std::optional<WrongWayAdjustments> wrong_way;
         /// CVA ignoring the bank's own default (and any wrong-way risk),
         /// with its Monte-Carlo error, from the CVA of each path.
         Real cva_unilateral = 0.0;
@@ -225,6 +311,8 @@ namespace quantModeling
         /// margin funds nothing, its cost is the MVA.
         Real fca = 0.0;
         Real fba = 0.0;
+        /// With XvaInputs::funding_detail.
+        std::optional<FundingDetail> funding;
         /// Cost (< 0) or gain of the rate paid on the collateral; zero
         /// without a CSA.
         Real colva = 0.0;
@@ -344,7 +432,8 @@ namespace quantModeling
      *         initial margin without a CSA, on capital inputs that do not
      *         describe the netted trades, on a jump at default whose
      *         survival is not `counterparty`'s or that comes with a wrong-way
-     *         hazard, or on whatever exposure_statistics
+     *         hazard, on `own_wrong_way_b` without `wrong_way_everywhere`, on
+     *         the latter with `stressed`, or on whatever exposure_statistics
      *         / collateralise reject.
      *
      * @param pool worker threads for the parts that are independent of each

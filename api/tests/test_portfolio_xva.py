@@ -19,7 +19,7 @@ import pytest
 from api.app import db
 
 from api.app import portfolio_counterparties as cp
-from api.app import portfolio_scripts, portfolio_xva
+from api.app import portfolio_scripts, portfolio_xva, xva_fx
 from api.app.xva import calculation
 from api.app.portfolio_schemas import (
     DerivativeSpec,
@@ -29,6 +29,7 @@ from api.app.portfolio_schemas import (
     Trade,
     add_years,
 )
+from api.app.xva_schemas import CsaInput
 from api.tests import test_xva
 from api.tests.test_xva import AS_OF, PATHS, client, run, store  # noqa: F401
 
@@ -266,7 +267,7 @@ def test_a_cross_currency_swap_already_running_stays_in_the_netting_set():
     assert body["adjustments"]["cva"]["value"] < 0
 
 
-def test_a_bermudan_of_the_ledger_is_valued_by_regression():
+def test_a_bermudan_of_the_ledger_is_valued_without_a_pilot():
     bermudan = RateFxSpec(
         product="bermudan",
         currency="USD",
@@ -281,22 +282,41 @@ def test_a_bermudan_of_the_ledger_is_valued_by_regression():
     assert trade["kind"] == "bermudan" and trade["fixed_rate"] == 0.048
     assert 0.99 < trade["start"] < 1.01 and trade["tenor"] == 9
     # Bought: an asset until it is exercised.
-    assert trade["value_today"] > 0 and body["pilot_paths"] > 0
+    assert trade["value_today"] > 0 and body["pilot_paths"] == 0
     assert body["adjustments"]["cva"]["value"] < 0
-    # No formula on a path: no sensitivities, and it says why.
-    r = risks(_pf(bermudan))
-    assert r.status_code == 422 and "valued by regression" in r.text
+    # Its regression is differentiated (X8-A1), its approximation said.
+    r = risks(_pf(bermudan), paths=20_000)
+    assert r.status_code == 200, r.text
+    base = r.json()
+    assert "exact lattice" in " ".join(base["warnings"])
+
+    # Against the quotes moved together: the curve, the model and the
+    # regression fitted again. A wide move, because a refitted rule jumps.
+    h, valued = 1e-3, {}
+
+    def moved(quotes: dict, move) -> float:
+        kept = dict(quotes)
+        try:
+            for sign in (+1, -1):
+                quotes.update({k: move(v, sign * h) for k, v in kept.items()})
+                body = risks(_pf(bermudan), paths=20_000).json()
+                valued[sign] = body["adjustments"]["cva"]["value"]
+        finally:
+            quotes.update(kept)
+        return (valued[1] - valued[-1]) / (2 * h)
+
+    rates = sum(q["cva"]["value"] for q in base["swap_rates"])
+    assert rates == pytest.approx(moved(test_xva.PAR, lambda q, x: q + x), rel=0.05)
 
 
 def test_what_the_engine_cannot_hold_is_left_out_and_said():
-    digital = _option(
-        product="digital", params={"strike": 100.0, "cash_amount": 5.0, "is_call": True}
-    )
-    body = ledger(_pf(_swap(0.047), digital))
+    chooser = portfolio_scripts.book("chooser", {}, date(2025, 1, 2), "AAA")
+    chooser = chooser.model_copy(update={"expiry": add_years(AS_OF, 1)})
+    body = ledger(_pf(_swap(0.047), chooser))
     assert len(body["trades"]) == 1
-    assert any("European and American options" in w for w in body["warnings"])
+    assert any("exercise()" in w and "Left out" in w for w in body["warnings"])
     # Nothing left to simulate is an error, not an empty result.
-    r = post(_pf(digital))
+    r = post(_pf(chooser))
     assert r.status_code == 422 and "no trade the exposure engine" in r.text
     r = post(_pf(_swap(0.047)), "nowhere")
     assert r.status_code == 422 and "no netting set" in r.text
@@ -526,10 +546,16 @@ def test_each_share_has_its_own_jump_at_default():
     assert 0 > second[0] > 0.5 * second[1]
     r = post(pf, jump_at_default={"CCC": -0.4})
     assert r.status_code == 422 and "names CCC" in r.json()["message"]
-    # Whether an American was exercised is decided on the prices before the jump.
-    pf = _pf(_option(), _option(product="american_vanilla"))
-    r = post(pf, jump_at_default={"AAA": -0.4})
-    assert r.status_code == 422 and "American" in r.json()["message"]
+    # Whether an American was exercised is decided on the prices before the jump:
+    # it is left out, or the answer when nothing else is on the share.
+    american = _option(product="american_vanilla")
+    jump = {"jump_at_default": {"AAA": -0.4}}
+    body = ledger(_pf(_option(), american), **jump)
+    assert body["adjustments"] == ledger(_pf(_option()), **jump)["adjustments"]
+    assert any("American" in w and "jump" in w for w in body["warnings"])
+    for specs in ((american,), (_swap(0.047), american)):
+        r = post(_pf(*specs), **jump)
+        assert r.status_code == 422 and "American" in r.json()["message"]
 
 
 def test_the_first_share_does_not_see_the_others():
@@ -601,19 +627,204 @@ def test_a_share_on_too_few_common_weeks_is_an_explicit_error(monkeypatch):
     assert "common weeks" in r.text and "AAA, BBB" in r.text
 
 
-def test_no_share_next_to_a_second_currency():
-    forward = RateFxSpec(
+# ── Euros and shares in one netting set ──────────────────────────────────────
+
+
+def _forward(rate=1.20, years=3) -> RateFxSpec:
+    return RateFxSpec(
         product="fx_forward",
         currency="EUR",
         notional=9_000_000.0,
         payer=True,
         start=AS_OF,
-        maturity=add_years(AS_OF, 2),
-        fixed_rate=1.20,
+        maturity=add_years(AS_OF, years),
+        fixed_rate=rate,
     )
-    mixed = ledger(_pf(forward, _option(100.0)))
-    assert [t["kind"] for t in mixed["trades"]] == ["fx_forward"]
-    assert any("its equity options are left out" in w for w in mixed["warnings"])
+
+
+@pytest.fixture
+def euro_history(monkeypatch):
+    """Histories of the euro rate and of the exchange rate: the first follows
+    the dollar rate in part, the second the share AAA."""
+    dollar = _rate_history()
+    share = dict(SHARE("AAA", SHARE_DAYS[0]))
+
+    def noise(k):
+        x = math.sin(78.233 * k) * 43758.5453
+        return x - math.floor(x) - 0.5
+
+    walk, euro, fx = 0.0, [], {}
+    for k, d in enumerate(SHARE_DAYS):
+        walk += 0.05 * noise(k)
+        euro.append((d, 0.6 * float(dollar[pd.Timestamp(d)]) + walk))
+        fx[d] = 1.1 * math.exp(0.6 * math.log(share[d] / 100.0) + 0.02 * noise(k + 7))
+    monkeypatch.setattr(
+        db, "rates_history", lambda *a: [x for x in euro if x[0] >= a[2]]
+    )
+    monkeypatch.setattr(
+        xva_fx.fx,
+        "pair_history",
+        lambda _f, _d, since: pd.Series({d: v for d, v in fx.items() if d >= since}),
+    )
+
+
+def test_euros_and_shares_are_simulated_together(euro_history):
+    """#173: before, the equity options were left out next to a second currency."""
+    pf = _pf(
+        _swap(0.047),
+        _forward(),
+        _option(100.0),
+        _option(100.0, underlying="BBB"),
+    )
+    pf.transactions[2].quantity = pf.transactions[3].quantity = 20_000.0
+    both = ledger(pf)
+    assert [t["kind"] for t in both["trades"]] == [
+        "swap",
+        "fx_forward",
+        "equity_option",
+        "equity_option",
+    ]
+    warned = " ".join(both["warnings"])
+    assert "left out" not in warned
+    assert "correlations with the euro rate and with the exchange rate" in warned
+    market = both["market"]
+    assert market["foreign"]["currency"] == "EUR"
+    assert [e["ticker"] for e in market["equities"]] == ["AAA", "BBB"]
+    # Every correlation, those of the euro side too, rests on the same weeks.
+    estimates = [
+        market["foreign"][f"correlation_{k}"]
+        for k in ("rates", "domestic_fx", "foreign_fx")
+    ] + [
+        e[k]
+        for e in market["equities"]
+        for k in ("correlation", "correlation_foreign_rate", "correlation_fx")
+    ]
+    estimates += [c["estimate"] for c in market["equity_correlations"]]
+    assert len(estimates) == 10
+    assert len({e["weeks"] for e in estimates}) == 1
+    assert all(-1 < e["low"] < e["value"] < e["high"] < 1 for e in estimates)
+    # The history was made so.
+    assert market["foreign"]["correlation_rates"]["low"] > 0.2
+    assert market["equities"][0]["correlation_fx"]["low"] > 0.2
+
+    # Each trade alone keeps its value; one netting set costs less than two.
+    euros = ledger(_pf(_swap(0.047), _forward()))
+    shares = _pf(_option(100.0), _option(100.0, underlying="BBB"))
+    for t in shares.transactions:
+        t.quantity = 20_000.0
+    shares = ledger(shares)
+    assert "correlation_fx" not in str(euros["market"]["equities"])
+    assert shares["market"]["equities"][0]["correlation_fx"] is None
+    apart = euros["trades"] + shares["trades"]
+    for t, u in zip(both["trades"], apart, strict=True):
+        assert t["value_today"] == pytest.approx(u["value_today"], rel=1e-3)
+        assert t["standalone_cva"] == pytest.approx(
+            u["standalone_cva"],
+            abs=4 * math.hypot(t["standalone_cva_error"], u["standalone_cva_error"]),
+        )
+    cva = [b["adjustments"]["cva"]["value"] for b in (both, euros, shares)]
+    assert cva[1] + cva[2] < cva[0] < min(cva[1], cva[2])
+
+    # SA-CCR: the asset classes add up, the replacement costs net.
+    ead = [b["capital"]["ead_today"] for b in (both, euros, shares)]
+    assert max(ead[1:]) < ead[0] <= ead[1] + ead[2] + 1e-6
+    titles = [m["title"] for m in both["methodology"]]
+    assert "The euro and the shares together" in titles
+    assert "add up" in both["capital"]["method_reason"]
+
+
+def test_a_jump_at_default_names_the_euro_or_a_share(euro_history):
+    pf = _pf(_forward(), _option())
+    pf.transactions[1].quantity = 20_000.0
+    plain = ledger(pf)
+    jumped = ledger(pf, jump_at_default={"AAA": -0.4})
+    forward, option = (
+        (t["standalone_cva"], u["standalone_cva"])
+        for t, u in zip(jumped["trades"], plain["trades"], strict=True)
+    )
+    assert forward[0] == forward[1]
+    assert 0 > option[0] > 0.5 * option[1]
+    euro = ledger(pf, jump_at_default={"EUR": -0.2})["trades"]
+    assert euro[0]["standalone_cva"] > 0.9 * forward[1]
+    assert euro[1]["standalone_cva"] == option[1]
+
+
+def test_euros_and_shares_say_what_stays_refused(euro_history):
+    pf = _pf(_forward(), _option())
+    simm = {"initial_margin": True, "initial_margin_model": "simm"}
+    pf.counterparties = [
+        c.model_copy(
+            update={
+                "netting_sets": [
+                    n.model_copy(update={"csa": CsaInput(**simm)})
+                    for n in c.netting_sets
+                ]
+            }
+        )
+        for c in pf.counterparties
+    ]
+    r = post(pf)
+    assert r.status_code == 422 and "share" in r.json()["message"]
+    r = post(_pf(_forward(), _option()), device="gpu")
+    assert r.status_code == 422 and "CPU" in r.json()["message"]
+    # A Bermudan is still left out, the rest valued.
+    bermudan = _swap(0.045, start=add_years(AS_OF, 1), years=5).model_copy(
+        update={"product": "bermudan"}
+    )
+    body = ledger(_pf(_forward(), bermudan, _option()))
+    assert [t["kind"] for t in body["trades"]] == ["fx_forward", "equity_option"]
+    assert any("a Bermudan swaption or a script" in w for w in body["warnings"])
+
+
+def test_an_american_stands_next_to_euros(euro_history):
+    american = _option(100.0, call=False, product="american_vanilla")
+    body = ledger(_pf(_forward(), american))
+    forward, option = body["trades"]
+    assert (forward["kind"], option["kind"]) == ("fx_forward", "american_option")
+    alone = ledger(_pf(american))["trades"][0]
+    error = math.hypot(option["value_today_error"], alone["value_today_error"])
+    assert option["value_today"] == pytest.approx(
+        alone["value_today"], rel=1e-3, abs=4 * error
+    )
+    # No jump at default with it; its sensitivities go through its regression.
+    jumped = ledger(_pf(_forward(), american), jump_at_default={"EUR": -0.2})
+    assert [t["kind"] for t in jumped["trades"]] == ["fx_forward"]
+    assert any("jump" in w and "American" in w for w in jumped["warnings"])
+    assert (
+        jumped["adjustments"]
+        == ledger(_pf(_forward()), jump_at_default={"EUR": -0.2})["adjustments"]
+    )
+    r = risks(_pf(_forward(), american)).json()
+    assert not any("Left out" in w for w in r["warnings"])
+    assert any(w.startswith("American options:") for w in r["warnings"])
+    assert {"EUR/USD spot", "price of AAA"} <= {q["label"] for q in r["second_factor"]}
+
+
+def test_without_a_model_of_the_shares_the_euros_are_still_valued(
+    euro_history, monkeypatch
+):
+    """The options leave, and the netting set is that of the euros alone."""
+    alone = ledger(_pf(_forward()))
+    stopped = SHARE("AAA", SHARE_DAYS[0])[:-30]
+    with monkeypatch.context() as m:
+        m.setattr(db, "price_history", lambda ticker, since: stopped)
+        unknown = ledger(_pf(_forward(), _option()))
+    # AAA has a price and a year of weeks with the rate, none with the euro.
+    monkeypatch.setattr(
+        db,
+        "rates_history",
+        lambda *a: (
+            [(d, 2.0 + 0.1 * (k % 7)) for k, d in enumerate(SHARE_DAYS[:300])]
+            if a[2] < SHARE_DAYS[250]
+            else [(d, 2.0 + 0.1 * (k % 7)) for k, d in enumerate(SHARE_DAYS[-100:])]
+        ),
+    )
+    short = ledger(_pf(_forward(), _option()))
+    for body, why in ((unknown, "No close of AAA"), (short, "common weeks")):
+        assert [t["kind"] for t in body["trades"]] == ["fx_forward"]
+        assert body["market"]["equities"] == []
+        assert any("on shares are left out" in w and why in w for w in body["warnings"])
+        assert body["adjustments"] == alone["adjustments"]
 
 
 def test_a_share_without_history_is_an_explicit_error():
@@ -864,6 +1075,56 @@ def test_each_share_of_a_netting_set_has_its_sensitivities(monkeypatch):
     )
 
 
+def test_euros_and_shares_have_their_sensitivities_together(euro_history):
+    pf = _pf(_swap(0.047), _forward(), _option(100.0))
+    pf.transactions[2].quantity = -20_000.0
+    r = risks(pf, seed=5)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    by_label = {q["label"]: q for q in body["second_factor"]}
+    assert set(by_label) == {
+        "EUR/USD spot",
+        "market volatility of EUR/USD",
+        "correlation of dollar and euro rates",
+        "correlation of the dollar rate and EUR/USD",
+        "correlation of the euro rate and EUR/USD",
+        "dividend yield of AAA",
+        "price of AAA",
+        "market volatility of AAA",
+        "correlation of the dollar rate and AAA",
+        "correlation of the euro rate and AAA",
+        "correlation of EUR/USD and AAA",
+    }
+    # Euros bought, a call sold: the netting set offsets more as they move
+    # together, and its CVA, a cost, shrinks.
+    assert by_label["correlation of EUR/USD and AAA"]["cva"]["value"] > 0
+    assert by_label["EUR/USD spot"]["cva"]["value"] < 0
+    assert by_label["price of AAA"]["cva"]["value"] > 0
+    assert len(body["foreign_swap_rates"]) == len(test_xva.EUR_PAR)
+    assert any(q["cva"]["value"] != 0.0 for q in body["foreign_swap_rates"])
+    # SA-CVA has every class.
+    sa = body["sa_cva"]
+    assert [c["currency"] for c in sa["currencies"]] == ["EUR"]
+    assert [e["name"] for e in sa["equities"]] == ["AAA"]
+    classes = [
+        sa[f"capital_{k}"]
+        for k in (
+            "interest_rate_delta",
+            "interest_rate_vega",
+            "credit_spread_delta",
+            "fx_delta",
+            "fx_vega",
+            "equity_delta",
+            "equity_vega",
+        )
+    ]
+    assert min(classes) > 0 and sa["capital"] == pytest.approx(sum(classes))
+    spot = by_label["EUR/USD spot"]
+    assert sa["currencies"][0]["fx_delta"] == pytest.approx(
+        spot["level"] * spot["cva_unilateral"]["value"], rel=1e-9
+    )
+
+
 def test_too_many_shares_for_the_sensitivities_are_refused(monkeypatch):
     monkeypatch.setattr(calculation, "_MAX_SHARES_DIFFERENTIATED", 1)
     pf = _pf(_option(100.0), _option(100.0, underlying="BBB"))
@@ -872,21 +1133,31 @@ def test_too_many_shares_for_the_sensitivities_are_refused(monkeypatch):
     assert len(ledger(pf)["market"]["equities"]) == 2  # still valued
 
 
+def test_fewer_shares_are_differentiated_next_to_euros(monkeypatch, euro_history):
+    monkeypatch.setattr(calculation, "_MAX_SHARES_BESIDE_CURRENCY", 1)
+    options = [_option(100.0), _option(100.0, underlying="BBB")]
+    r = risks(_pf(_forward(), *options))
+    assert r.status_code == 422 and "at most 1 shares next to" in r.text, r.text
+    assert risks(_pf(*options)).status_code == 200
+
+
 def test_the_share_sensitivities_run_one_at_a_time_and_say_when_they_do_not_fit(
     monkeypatch,
 ):
     held = []
 
     def too_large(*args, **kwargs):
-        held.append(calculation._SHARES_ADJOINT.locked())
+        held.append(calculation._LARGE_RUN.locked())
         raise RuntimeError("aad::blocklist: memory ceiling exceeded (1 blocks)")
 
     monkeypatch.setattr(calculation.qm, "xva_sensitivities", too_large)
     r = risks(_pf(_option(100.0)))
     assert r.status_code == 422 and "more memory than one computation" in r.text
     assert "blocklist" not in r.text
-    # Held during the run, given back after its failure.
-    assert held == [True] and not calculation._SHARES_ADJOINT.locked()
+    # Held during the run, given back after its failure; for a regression too.
+    r = client.post("/api/xva/sensitivities", json={"portfolio": "bermudan"})
+    assert r.status_code == 422 and "too many trades" in r.text
+    assert held == [True, True] and not calculation._LARGE_RUN.locked()
 
 
 def test_a_book_of_options_too_large_for_the_container_is_refused():
@@ -901,21 +1172,61 @@ def test_sensitivities_say_what_they_do_not_cover():
     assert r.status_code == 422 and "initial margin" in r.text
     digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
     r = risks(_pf(digital))
-    assert r.status_code == 422 and "no such trade" in r.text
-    # An American is in the valuation and has no formula to differentiate: the
-    # rest of the netting set keeps its sensitivities, and the response says so.
-    american = _option(100.0, product="american_vanilla")
-    r = risks(_pf(american))
-    assert r.status_code == 422 and "an American option, valued by" in r.text
-    alone = risks(_pf(_swap(0.047))).json()
-    mixed = risks(_pf(_swap(0.047), american)).json()
-    assert mixed["adjustments"] == alone["adjustments"]
-    assert mixed["swap_rates"] == alone["swap_rates"]
-    assert "Left out of these sensitivities" in " ".join(mixed["warnings"])
+    assert r.status_code == 422 and "holds a digital option" in r.text
     # A swap already running has its sensitivities: its coupon in progress
     # is a known amount, differentiated like any cash flow.
     body = risks(_pf(_swap(0.045, start=date(2025, 3, 31)))).json()
     assert body["adjustments"]["cva"]["value"] < 0
+
+
+def test_an_american_option_has_its_sensitivities():
+    """X8-A1 of WP 23 §20: before, it was left out of them."""
+    put = _option(100.0, product="american_vanilla", call=False, years=2)
+    pf = _pf(_swap(0.047), put, quantity=1.0)
+    pf.transactions[1].quantity = 3000.0
+    body = risks(pf, seed=5, paths=10_000)
+    assert body.status_code == 200, body.text
+    body = body.json()
+    said = " ".join(body["warnings"])
+    assert "eft out" not in said
+    assert "American options: against" in said and "dates of the simulation" in said
+    by_label = {q["label"]: q for q in body["second_factor"]}
+    # A bought put: more exposure when the share moves more or pays more.
+    vega = by_label["market volatility of AAA"]["cva"]["value"]
+    assert vega < 0 and by_label["dividend yield of AAA"]["cva"]["value"] < 0
+    # In the SA-CVA too.
+    sa = body["sa_cva"]
+    (aaa,) = sa["equities"]
+    assert aaa["vega"] < 0
+    price = by_label["price of AAA"]
+    assert aaa["delta"] == pytest.approx(
+        price["level"] * price["cva_unilateral"]["value"], rel=1e-9
+    )
+    assert sa["capital_equity_vega"] == pytest.approx(abs(aaa["vega"]))
+
+    # Its vega against the volatility moved in the model, its regression
+    # fitted again on each side.
+    from api.app.xva import calculation
+
+    run, valued = calculation.qm.xva_sensitivities, {}
+    h = 0.01
+    for sign in (+1, -1):
+
+        def moved(*args, foreign, sign=sign, **kwargs):
+            for asset in foreign["assets"]:
+                asset["market_volatility"] += sign * h
+            return run(*args, foreign=foreign, **kwargs)
+
+        calculation.qm.xva_sensitivities = moved
+        try:
+            valued[sign] = risks(pf, seed=5, paths=10_000).json()
+        finally:
+            calculation.qm.xva_sensitivities = run
+    finite = (
+        valued[1]["adjustments"]["cva"]["value"]
+        - valued[-1]["adjustments"]["cva"]["value"]
+    ) / (2 * h)
+    assert vega == pytest.approx(finite, rel=0.05)
 
 
 def test_the_audit_record_holds_the_trades_and_not_the_portfolio(store):
@@ -938,6 +1249,19 @@ def test_the_audit_record_names_every_share_and_their_correlation(store):
     names = {i.name for i in payload.market_inputs}
     assert {"spot:AAA", "spot:BBB", "volatility:BBB", "correlation:AAA:BBB"} <= names
     assert {"correlation:DGS5:AAA", "correlation:DGS5:BBB"} <= names
+
+
+def test_the_audit_record_names_the_share_with_the_euro(store, euro_history):
+    store["events"].clear()
+    ledger(_pf(_forward(), _option(100.0)))
+    ((_, payload),) = store["events"]
+    names = {i.name for i in payload.market_inputs}
+    assert {
+        "correlations:USD_EUR_EURUSD",
+        "correlations:EUR_EURUSD:AAA",
+        "spot:AAA",
+        "fx_spot:EURUSD",
+    } <= names
 
 
 def test_the_audit_record_names_an_american_and_its_dates(store):

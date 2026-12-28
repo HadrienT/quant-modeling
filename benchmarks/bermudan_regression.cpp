@@ -1,10 +1,12 @@
 // Items A1, A2 and A8 of blueprint/wp/23-xva.md §20 (issue #154): the
-// Hull-White Bermudan swaption that the exposure engine values by regression,
-// against its lattice.
+// Hull-White Bermudan swaption valued by regression, against its lattice; and of
+// its continuation on nodes, the engine's (issue #946, §14.31).
 //
 //   build/qm_bermudan_regression_bench dual [threads=2] [outer=2000] [inner=500] [pilot=80000]
 //   build/qm_bermudan_regression_bench coverage [threads=2] [paths=4000] [pilot=80000] [seeds=4] [market=0]
 //   build/qm_bermudan_regression_bench targets [threads=2] [paths=4000] [seeds=4]
+//   build/qm_bermudan_regression_bench nodes [threads=2] [paths=20000]
+//   build/qm_bermudan_regression_bench margined [threads=2] [paths=4000] [pilot=40000] [seeds=8]
 //
 // dual      the two bounds of the price under the fitted exercise rule, and
 //           the lattice price between them;
@@ -13,7 +15,10 @@
 //           and with PilotCoverage::PerDate; market 1, 2 or 3 runs one of
 //           the three (maturity, mean reversion) pairs, 0 all of them;
 // targets   the error of the exposure against the pilot's size and the
-//           regression target, with the CPU time of the pilot and the fit.
+//           regression target, with the CPU time of the pilot and the fit;
+// nodes     the regression and the nodes: error of the exposure and CPU time;
+// margined  EPE, EEPE and peak PFE under a CSA whose cash flows are withheld
+//           over the margin period, seed by seed.
 //
 // Errors are against LatticeBermudanValue on the same paths. EE and PFE 97.5 %:
 // root mean square gap over the dates, in % of the exact profile's peak;
@@ -40,6 +45,7 @@
 #include "quantModeling/engines/analytic/swap.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
+#include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 #include "support/hull_white_lattice_value.hpp"
@@ -162,7 +168,7 @@ namespace
                 {
                     const qm::BermudanSwaption b = bermudan(m, 1, maturity, moneyness, payer);
                     qm::HullWhiteExposureEngine engine(m);
-                    engine.add(b);
+                    engine.add(qm::make_future_value(b, m, qm::AmcSettings{}));
                     qm::ExposureSimulationSettings s;
                     s.pilot_paths = pilot;
                     const auto t0 = std::chrono::steady_clock::now();
@@ -264,7 +270,7 @@ namespace
                             s.pilot_dispersion = k == 0 ? std::optional<Real>(0.0) : std::nullopt;
                             s.pilot_coverage = k == 2 ? qm::PilotCoverage::PerDate : qm::PilotCoverage::OneDispersion;
                             qm::HullWhiteExposureEngine engine(m);
-                            auto trade = qm::make_future_value(b, m);
+                            auto trade = qm::make_future_value(b, m, qm::AmcSettings{});
                             const qm::FutureValue &fitted = *trade;
                             engine.add(std::move(trade));
                             cube.trade_values[2] = engine.simulate(s, &pool).trade_values[0];
@@ -356,6 +362,109 @@ namespace
             }
         }
     }
+
+    /// The continuation on nodes (the engine's, #946) against the regression.
+    void nodes(int argc, char **argv, qm::ThreadPool &pool)
+    {
+        const std::size_t paths = static_cast<std::size_t>(argument(argc, argv, 3, 20000));
+        struct Case
+        {
+            const char *name;
+            bool payer;
+            int maturity;
+            std::optional<qm::HistoricalRateDynamics> historical;
+        };
+        const std::vector<Case> cases{
+            {"payer, 10 years", true, 10, std::nullopt},
+            {"receiver, 10 years", false, 10, std::nullopt},
+            {"payer, 20 years", true, 20, std::nullopt},
+            {"payer, 10 years, a 0.10 theta 3 %", true, 10, qm::HistoricalRateDynamics{0.10, 0.03, 0.01}},
+            {"payer, 10 years, vol x 2", true, 10, qm::HistoricalRateDynamics{0.05, 0.04, 0.02}},
+        };
+        const qm::HullWhiteCurveModel m(0.03, 0.01, qm::DiscountCurve(0.04));
+        std::printf("annual rights from year 1, notional 100, flat 4 %%, a = 3 %%, sigma = 1 %%, at the money; %zu paths; s: CPU "
+                    "seconds of simulate(), pilot or nodes included\n",
+                    paths);
+        std::printf("%-34s | %-41s | %-41s\n%-34s", "", "regression on a pilot", "nodes", "");
+        for (int k = 0; k < 2; ++k)
+            std::printf(" | %8s %8s %8s %7s %6s", "EE %", "PFE %", "cont %", "flip%", "s");
+        std::printf("\n");
+        for (const Case &c : cases)
+        {
+            const qm::BermudanSwaption b = bermudan(m, 1, c.maturity, 0.0, c.payer);
+            qm::ExposureSimulationSettings s;
+            s.paths = paths;
+            s.historical = c.historical;
+            qm::HullWhiteExposureEngine reference(m);
+            auto exact = std::make_unique<qm::testing_support::LatticeBermudanValue>(b, m, reach(m, s, c.maturity - 1.0));
+            const qm::FutureValue &lattice = *exact;
+            reference.add(std::move(exact));
+            reference.add(std::make_unique<StateProbe>(b.swap.maturity()));
+            qm::ExposurePaths cube = reference.simulate(s, &pool);
+            cube.trade_values.resize(3);
+            std::printf("%-34s", c.name);
+            for (const bool on_nodes : {false, true})
+            {
+                qm::HullWhiteExposureEngine engine(m);
+                auto trade = on_nodes ? qm::make_future_value(b, m) : qm::make_future_value(b, m, qm::AmcSettings{});
+                const qm::FutureValue &held = *trade;
+                engine.add(std::move(trade));
+                const double t0 = cpu_seconds();
+                cube.trade_values[2] = engine.simulate(s, &pool).trade_values[0];
+                const double seconds = cpu_seconds() - t0;
+                const Error e = error_of(cube, 2, lattice, held, b.exercise_times.back());
+                std::printf(" | %8.1e %8.1e %8.1e %7.3f %6.3f", e.ee, e.pfe, e.value, e.flip, seconds);
+            }
+            std::printf("\n");
+            std::fflush(stdout);
+        }
+    }
+
+    /// Under a CSA the exposure is the move of the value over the margin
+    /// period: the regression's error against the nodes', seed by seed.
+    void margined(int argc, char **argv, qm::ThreadPool &pool)
+    {
+        const std::size_t paths = static_cast<std::size_t>(argument(argc, argv, 3, 4000));
+        const std::size_t pilot = static_cast<std::size_t>(argument(argc, argv, 4, 40000));
+        const int seeds = argument(argc, argv, 5, 8);
+        const qm::HullWhiteCurveModel m(0.03, 0.01, qm::DiscountCurve(0.04));
+        const qm::BermudanSwaption b = bermudan(m, 1, 10, 0.0, true);
+        const qm::Csa csa;
+        qm::CollateralSettings withheld;
+        withheld.cashflows = qm::MarginPeriodCashflows::Withheld;
+        qm::ExposureSimulationSettings s;
+        s.paths = paths;
+        s.pilot_paths = pilot;
+        s.keep_cashflows = true;
+        s.grid.margin_period_of_risk = csa.margin_period_of_risk;
+        s.historical = qm::HistoricalRateDynamics{0.3, 0.025, 0.008};
+        std::printf("payer, 10 years, historical a 0.3, theta 2.5 %%, sigma 0.8 %%; %zu paths, %zu pilot paths; gaps to the "
+                    "lattice on the same paths\n%6s | %10s %10s %10s | %9s %9s %9s | %9s %9s %9s\n",
+                    paths, pilot, "seed", "EPE", "EEPE", "PFE", "regr. %", "%", "%", "nodes %", "%", "%");
+        for (int seed = 1; seed <= seeds; ++seed)
+        {
+            s.seed = seed;
+            const auto figures = [&](std::unique_ptr<qm::FutureValue> trade)
+            {
+                qm::HullWhiteExposureEngine engine(m);
+                engine.add(std::move(trade));
+                const auto x = qm::exposure_statistics(qm::collateralise(engine.simulate(s, &pool), csa, {}, withheld));
+                return std::array<Real, 3>{x.epe, x.eepe, *std::max_element(x.pfe.begin(), x.pfe.end())};
+            };
+            const auto exact = figures(std::make_unique<qm::testing_support::LatticeBermudanValue>(b, m, reach(m, s, 9.0)));
+            const auto fitted = figures(qm::make_future_value(b, m, qm::AmcSettings{}));
+            const auto nodes = figures(qm::make_future_value(b, m));
+            std::printf("%6d | %10.5f %10.5f %10.5f |", seed, exact[0], exact[1], exact[2]);
+            for (const auto &f : {fitted, nodes})
+            {
+                for (std::size_t k = 0; k < 3; ++k)
+                    std::printf(" %+9.1e", 100.0 * (f[k] / exact[k] - 1.0));
+                std::printf(" |");
+            }
+            std::printf("\n");
+            std::fflush(stdout);
+        }
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -371,9 +480,13 @@ int main(int argc, char **argv)
         coverage(argc, argv, pool);
     else if (what == "targets")
         targets(argc, argv, pool);
+    else if (what == "nodes")
+        nodes(argc, argv, pool);
+    else if (what == "margined")
+        margined(argc, argv, pool);
     else
     {
-        std::fprintf(stderr, "usage: %s dual|coverage|targets [threads] ...\n", argv[0]);
+        std::fprintf(stderr, "usage: %s dual|coverage|targets|nodes|margined [threads] ...\n", argv[0]);
         return 2;
     }
     return 0;

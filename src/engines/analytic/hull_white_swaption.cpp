@@ -315,7 +315,7 @@ namespace quantModeling
                                   settings.grid_std_devs * std::sqrt(law.variance));
         }
         // States asked for beyond those the pricing measure reaches: a wider
-        // grid with as many points per unit of x.
+        // grid with as many points per unit of x, up to cover_points.
         std::size_t points = static_cast<std::size_t>(settings.grid_points);
         if (!(settings.cover >= 0.0) || !std::isfinite(settings.cover))
             throw InvalidInput("Bermudan swaption: the states to cover must be finite and >= 0");
@@ -325,9 +325,8 @@ namespace quantModeling
             lo = std::min(lo, -settings.cover);
             hi = std::max(hi, settings.cover);
             const Real wanted = static_cast<Real>(points) * (hi - lo) / width;
-            if (!(wanted <= 20000.0))
-                throw InvalidInput("Bermudan swaption: the states to cover are too far from the pricing measure's");
-            points = 2 * static_cast<std::size_t>(std::ceil(0.5 * wanted)) + 1;
+            const Real most = std::max(static_cast<Real>(settings.cover_points), static_cast<Real>(points));
+            points = 2 * static_cast<std::size_t>(std::ceil(0.5 * std::min(wanted, most))) + 1;
         }
         // The bonds deflated by P(., T_N) move like e^{G x}: a cell where that
         // changes by more than a quarter is too wide for a cubic (0.1 % on 30

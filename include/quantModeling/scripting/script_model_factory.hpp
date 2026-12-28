@@ -4,6 +4,7 @@
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/market/forward_curve.hpp"
 #include "quantModeling/models/equity/rough_bergomi_sim_model.hpp"
+#include "quantModeling/models/hybrid/heston_hull_white_aad_model.hpp"
 #include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
 #include "quantModeling/models/hybrid/hull_white_equity_sim_model.hpp"
 #include "quantModeling/models/equity/bates_sim_model.hpp"
@@ -148,7 +149,8 @@ namespace quantModeling::scripting
      *                   curve-fitted Hull-White rates, rho_{S,r} = hw_rho,
      *                   rho_{v,r} = hw_rho_variance
      *                   (models/hybrid/heston_hull_white_sim_model.hpp);
-     *                   prices only (T = Real), CPU only.
+     *                   its risks from the same path on the tape
+     *                   (heston_hull_white_aad_model.hpp).
      *  "slv":           stochastic-local volatility -- the calibrated Heston
      *                   dynamics times a leverage L(S, t) calibrated so that
      *                   the marginals are the Dupire surface's
@@ -301,21 +303,23 @@ namespace quantModeling::scripting
         }
         if (s.model == "heston_hull_white")
         {
-            if constexpr (!std::is_same_v<T, Real>)
-                throw std::invalid_argument("price_script: heston_hull_white prices only (its QE variance step has "
-                                            "no adjoint form): use bump greeks");
+            if (s.curve_times.size() != s.curve_dfs.size())
+                throw InvalidInput("price_script: heston_hull_white needs as many curve times as discount factors");
+            DiscountCurve curve = s.curve_times.empty()
+                                      ? DiscountCurve(s.rate)
+                                      : DiscountCurve(s.curve_times, s.curve_dfs, CurveExtrapolation::FlatForward);
+            HullWhiteCurveModel rates(s.hw_mean_reversion, s.hw_sigma, curve);
+            const mc::HestonParamsT<double> heston{h.v0, h.kappa, h.theta, h.xi, h.rho};
+            const HestonHullWhiteCorrelations corr{h.rho, s.hw_rho, s.hw_rho_variance};
+            if constexpr (std::is_same_v<T, Real>)
+                return std::make_unique<HestonHullWhiteSimModel>(s.spot, s.dividend, heston, std::move(rates), corr,
+                                                                 s.max_dt, carry_curve());
             else
-            {
-                if (s.curve_times.size() != s.curve_dfs.size())
-                    throw InvalidInput("price_script: heston_hull_white needs as many curve times as discount factors");
-                DiscountCurve curve = s.curve_times.empty()
-                                          ? DiscountCurve(s.rate)
-                                          : DiscountCurve(s.curve_times, s.curve_dfs, CurveExtrapolation::FlatForward);
-                return std::make_unique<HestonHullWhiteSimModel>(
-                    s.spot, s.dividend, mc::HestonParamsT<double>{h.v0, h.kappa, h.theta, h.xi, h.rho},
-                    HullWhiteCurveModel(s.hw_mean_reversion, s.hw_sigma, curve),
-                    HestonHullWhiteCorrelations{h.rho, s.hw_rho, s.hw_rho_variance}, s.max_dt, carry_curve());
-            }
+                return std::make_unique<HestonHullWhiteAadModel<T>>(
+                    s.spot, s.dividend, heston, std::move(rates), corr, s.max_dt,
+                    CurveFactors{s.curve_factor_basis, s.curve_factor_labels, s.curve_factor_mean_reversion,
+                                 s.curve_factor_sigma, !s.curve_factor_mean_reversion.empty()},
+                    carry_curve());
         }
         if (s.model == "short_rate")
         {

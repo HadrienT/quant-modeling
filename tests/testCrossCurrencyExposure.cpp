@@ -496,7 +496,7 @@ namespace quantModeling
         EXPECT_THROW(engine.simulate(), InvalidInput); // no trade
         // A rate trade says which currency it is in.
         EXPECT_THROW(engine.add(swap(m.domestic(), 5.0, 0.0, true)), UnsupportedInstrument);
-        // A Bermudan is valued by regression.
+        // A Bermudan has no closed form on a path.
         const InterestRateSwap underlying = make_swap(1.0, 4.0, 0.04, 1, 4, 100.0, true);
         EXPECT_THROW(engine.add_domestic(BermudanSwaption(underlying, {1.0, 2.0, 3.0})),
                      UnsupportedInstrument);

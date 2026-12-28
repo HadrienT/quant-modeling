@@ -16,7 +16,7 @@
 |---|---|---|
 | CVA and DVA **without collateral**, swaps and European swaptions | **accept under conditions** | a second calculation with no simulation agrees to 0.3 % at worst; what is left is in the inputs |
 | CVA and DVA **under a daily collateral agreement** | **indicative only** | the arithmetic is right, but the figure is set by two assumptions: 25 bp of jump in the 10-year rate at the default multiply it by 3.1, and the length of the margin period moves it by −30 % to +44 % (§7.3) |
-| **Bermudan** swaptions and cancellable swaps, without collateral | **accept under the same conditions** | the arithmetic agrees within 0.70 %; the reserve is the general rule of condition 1, and the value of the option has [its own file](bermudan-hull-white.md) and conditions |
+| **Bermudan** swaptions and cancellable swaps, without collateral | **accept under the same conditions** | the arithmetic agrees within 0.39 %; the reserve is the general rule of condition 1, and the value of the option has [its own file](bermudan-hull-white.md) and conditions |
 | **Wrong-way risk** | **scenario only, not a price** | its one parameter is chosen by the user and no quote fixes it (§6.4) |
 | **Hedging** with the sensitivities | **indicative only** | they are the right derivatives of the model, checked on one swap; no hedge was ever tested, and a rating average cannot be traded |
 
@@ -99,7 +99,7 @@ $\sigma$ = 1.151 %. Two parameters for 20 quotes leave an error of 4.3 bp of vol
 **Exposure.** The state is drawn from its exact Gaussian law at each date of the grid (weekly for a month, monthly for two years, quarterly after,
 with the day before each payment and, under collateral, two dates around the end of the margin period it opens:
 70 dates for 10 years, 90 under collateral). In each scenario every trade is valued by its closed form. A European
-swaption becomes its swap, or nothing, at expiry. The decision to exercise a Bermudan comes from a regression on the paths.
+swaption becomes its swap, or nothing, at expiry. A Bermudan is worth, in each scenario, what the lattice that prices it gives there, and is exercised where the swap is worth more.
 With $V$ the value of the netting set and $C$ the collateral held, the exposure is $(V - C)^+$ for the CVA and $(V - C)^-$ for the DVA.
 
 **Credit.** Each party has a constant hazard rate, read from one five-year spread at 40 % recovery: 121 bp for the
@@ -192,8 +192,8 @@ grid. Its own simulation and its own integral agree to 0.3 %.
 | Until it expires, a paid option is worth its price | 0.5 | 0.34 | % | pass |
 | CVA and DVA on the same dates: no collateral, collateral, wrong-way | 1 | 0.53 | % | pass |
 | The same comparisons and the stressed markets | 3.5 | 2.40 | standard errors | pass |
-| Bermudan options: CVA | 1 | 0.10 | % | pass |
-| Bermudan options: DVA | 1 | 0.70 | % | pass |
+| Bermudan options: CVA | 1 | 0.04 | % | pass |
+| Bermudan options: DVA | 1 | 0.39 | % | pass |
 | Sensitivities against bumps of the challenger | 2 | 0.99 | % | pass |
 | Announced standard error against the spread of 200 seeds | 15 | 3.54 | % | pass |
 | Noise of one run at the page's 5,000 paths, one deviation | 1 | 1.77 | % of the CVA | **fail** |
@@ -206,7 +206,7 @@ grid. Its own simulation and its own integral agree to 0.3 %.
 **How far to trust these limits.** They were written after a first look at the comparisons on this same market, and before the mistakes of §10 were
 planted, so they are weaker evidence than limits set blind. Three rows about the defects changed when these were fixed: the effect of the doubtful quotes
 and the error of the wrong-way rule are gone, since the challenger now applies the same quotes and the same rule, and the dates are now judged on the DVA and on the Bermudans too. A first run also failed the DVA of the bought
-Bermudan: one seed had given it. Forty seeds give 0.43 %: most of it was noise. The announced error also failed once, at 20,000 paths, in an intermediate run
+Bermudan: one seed had given it. Forty seeds give 0.39 %: most of it was noise. The announced error also failed once, at 20,000 paths, in an intermediate run
 not kept here that read the spread from 50 seeds, which know it to 10 %; 200 seeds settle it. The comparisons with a simulation of the challenger
 now use several seeds too, so that its own noise is counted.
 
@@ -335,10 +335,10 @@ lines are means of 8 simulations, and know the gap to 0.3 %.
 
 | Dollars | Challenger | Library | Standard error | Gap | In standard errors |
 |---|---:|---:|---:|---:|---:|
-| Bermudan, 1 to 9 years: CVA | −37,696 | −37,714 | 22 | +0.05 % | 0.9 |
-| Bermudan, 1 to 9 years: DVA | 926 | 930 | 4 | +0.43 % | 1.0 |
-| cancellable swap: CVA | −33,293 | −33,328 | 22 | +0.10 % | 1.6 |
-| cancellable swap: DVA | 73 | 74 | 0 | +0.70 % | 2.6 |
+| Bermudan, 1 to 9 years: CVA | −37,696 | −37,711 | 20 | +0.04 % | 0.8 |
+| Bermudan, 1 to 9 years: DVA | 926 | 929 | 3 | +0.39 % | 1.4 |
+| cancellable swap: CVA | −33,293 | −33,307 | 20 | +0.04 % | 0.6 |
+| cancellable swap: DVA | 73 | 73 | 0 | −0.12 % | 1.2 |
 
 Mean of 40 runs of 50,000 paths; the standard error is that of the mean. The value today of the Bermudan is 508,653 in the library and 508,657 on the challenger's grid.
 The DVA of the bought Bermudan is small and noisy: it exists only after an exercise, when rates have fallen since. Seen from the other party it is the CVA of a sold Bermudan, so that one is noisy too.

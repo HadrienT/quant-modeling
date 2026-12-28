@@ -77,6 +77,60 @@ namespace quantModeling
         bool mean_reversion_risk = false;
     };
 
+    /// The factors with their defaults (one parallel factor when none is
+    /// given) for a curve of `pillars` pillars, or InvalidInput.
+    inline CurveFactors checked_curve_factors(CurveFactors factors, std::size_t pillars)
+    {
+        if (factors.labels.empty())
+        {
+            factors.labels = {"curve_parallel"};
+            factors.basis.assign(pillars, 1.0);
+        }
+        else if (factors.basis.size() != pillars * factors.labels.size() || pillars == 0)
+            throw InvalidInput("hull_white: the curve factors need one row per pillar and one column per label");
+        const std::size_t K = factors.labels.size();
+        if ((!factors.mean_reversion.empty() && factors.mean_reversion.size() != K) ||
+            (!factors.sigma.empty() && factors.sigma.size() != K))
+            throw InvalidInput("hull_white: the factors' mean-reversion and sigma moves need one entry per label");
+        factors.mean_reversion.resize(K, 0.0);
+        factors.sigma.resize(K, 0.0);
+        for (std::size_t k = 0; k < K; ++k)
+            if (factors.mean_reversion[k] != 0.0)
+                factors.mean_reversion_risk = true;
+        return factors;
+    }
+
+    /// A date's log P(0, t) = c − Σ_k θ_k g_k, θ_k the factors' moves.
+    struct CurvePoint
+    {
+        double c = 0.0;
+        std::vector<double> g;
+    };
+
+    /// `factors`: checked_curve_factors'.
+    inline CurvePoint curve_point(const DiscountCurve &curve, const CurveFactors &factors, Time t)
+    {
+        CurvePoint p;
+        p.c = t > 0.0 ? std::log(curve.discount(t)) : 0.0;
+        const std::size_t K = factors.labels.size();
+        p.g.assign(K, 0.0);
+        if (t <= 0.0)
+            return p;
+        const std::vector<Time> &pillars = curve.pillar_times();
+        if (pillars.empty()) // a flat rate: the parallel factor moves it
+        {
+            p.g[0] = t;
+            return p;
+        }
+        // log DF_j = −z_j t_j, so ∂ log P(0, t) / ∂ z_j = −w_j t_j
+        std::vector<std::pair<std::size_t, Real>> w;
+        curve.log_discount_weights(t, w);
+        for (const auto &[j, wj] : w)
+            for (std::size_t k = 0; k < K; ++k)
+                p.g[k] += wj * pillars[j] * factors.basis[j * K + k];
+        return p;
+    }
+
     /**
      * @brief An equity under stochastic Hull-White rates, for scripts
      *        (issue #86: equity-rates hybrids; blueprint/wp/21-rates.md §6).
@@ -133,23 +187,8 @@ namespace quantModeling
         {
             if (!(rho_ >= -1.0 && rho_ <= 1.0))
                 throw InvalidInput("hull_white: the equity-rates correlation must lie in [-1, 1]");
-            const std::size_t pillars = rates_.discount().pillar_times().size();
-            if (factors.labels.empty())
-            {
-                factors.labels = {"curve_parallel"};
-                factors.basis.assign(pillars, 1.0);
-            }
-            else if (factors.basis.size() != pillars * factors.labels.size() || pillars == 0)
-                throw InvalidInput("hull_white: the curve factors need one row per pillar and one column per label");
+            factors = checked_curve_factors(std::move(factors), rates_.discount().pillar_times().size());
             const std::size_t K = factors.labels.size();
-            if ((!factors.mean_reversion.empty() && factors.mean_reversion.size() != K) ||
-                (!factors.sigma.empty() && factors.sigma.size() != K))
-                throw InvalidInput("hull_white: the factors' mean-reversion and sigma moves need one entry per label");
-            factors.mean_reversion.resize(K, 0.0);
-            factors.sigma.resize(K, 0.0);
-            for (std::size_t k = 0; k < K; ++k)
-                if (factors.mean_reversion[k] != 0.0)
-                    factors.mean_reversion_risk = true;
             factors_ = std::move(factors);
             a_risk_ = factors_.mean_reversion_risk;
             theta_.assign(K, T(0.0));
@@ -346,12 +385,7 @@ namespace quantModeling
             }
         }
 
-        /// log P(0, t) = c − Σ_k θ_k g_k.
-        struct Point
-        {
-            double c = 0.0;
-            std::vector<double> g;
-        };
+        using Point = CurvePoint;
         struct Maturity
         {
             Point at;
@@ -373,29 +407,7 @@ namespace quantModeling
             std::vector<Maturity> discounts, forwards;
         };
 
-        Point point(Time t) const
-        {
-            const DiscountCurve &curve = rates_.discount();
-            Point p;
-            p.c = t > 0.0 ? std::log(curve.discount(t)) : 0.0;
-            const std::size_t K = theta_.size();
-            p.g.assign(K, 0.0);
-            if (t <= 0.0)
-                return p;
-            const std::vector<Time> &pillars = curve.pillar_times();
-            if (pillars.empty()) // a flat rate: the parallel factor moves it
-            {
-                p.g[0] = t;
-                return p;
-            }
-            // log DF_j = −z_j t_j, so ∂ log P(0, t) / ∂ z_j = −w_j t_j
-            std::vector<std::pair<std::size_t, Real>> w;
-            curve.log_discount_weights(t, w);
-            for (const auto &[j, wj] : w)
-                for (std::size_t k = 0; k < K; ++k)
-                    p.g[k] += wj * pillars[j] * factors_.basis[j * K + k];
-            return p;
-        }
+        Point point(Time t) const { return curve_point(rates_.discount(), factors_, t); }
 
         /// ln C(t) = −∫_0^t q_c, 0 without a carry curve.
         double log_carry(Time t) const { return carry_ && t > 0.0 ? std::log(carry_->discount(t)) : 0.0; }

@@ -3,29 +3,75 @@
 #include "quantModeling/utils/gauss_legendre.hpp"
 
 #include <cmath>
+#include <string>
 #include <utility>
 
 namespace quantModeling
 {
     namespace
     {
+        /// ∫ f(u, σ_S(u)) du, split where σ_S changes.
         template <class F>
-        Real integrate(Time from, Time to, F f)
+        Real integrate(const SpotVolatility &volatility, Time from, Time to, F f)
         {
-            return gauss_legendre(from, to, f);
+            return over_periods(volatility.ends(), volatility.values(), from, to,
+                                [&f](Time a, Time b, Real s)
+                                { return gauss_legendre(a, b, [&f, s](Time u)
+                                                        { return f(u, s); }); });
+        }
+
+        /// A number for a message.
+        std::string rounded(Real x)
+        {
+            std::string s = std::to_string(x);
+            s.erase(s.find_last_not_of('0') + 1);
+            if (s.back() == '.')
+                s.pop_back();
+            return s;
         }
     } // namespace
 
+    SpotVolatility::SpotVolatility(Real constant)
+        : SpotVolatility({1.0}, {constant}) {}
+
+    SpotVolatility::SpotVolatility(std::vector<Time> ends, std::vector<Real> values)
+        : ends_(std::move(ends)), values_(std::move(values))
+    {
+        if (values_.empty() || ends_.size() != values_.size())
+            throw InvalidInput("spot volatility: one end per value is needed, and one value at least");
+        for (std::size_t k = 0; k < values_.size(); ++k)
+        {
+            if (!(ends_[k] > (k == 0 ? 0.0 : ends_[k - 1])) || !std::isfinite(ends_[k]))
+                throw InvalidInput("spot volatility: the ends of its periods must increase, from above 0");
+            if (!(values_[k] > 0.0) || !std::isfinite(values_[k]))
+                throw InvalidInput("spot volatility: it must be finite and > 0");
+        }
+    }
+
+    Real SpotVolatility::at(Time t) const
+    {
+        std::size_t k = 0;
+        while (k + 1 < values_.size() && ends_[k] < t)
+            ++k;
+        return values_[k];
+    }
+
+    Real CrossCurrencyHullWhiteModel::fx_volatility() const
+    {
+        if (!fx_volatility_.constant())
+            throw InvalidInput("CrossCurrencyHullWhiteModel: the volatility of the spot changes with time; "
+                               "read spot_volatility()");
+        return fx_volatility_.values().front();
+    }
+
     CrossCurrencyHullWhiteModel::CrossCurrencyHullWhiteModel(HullWhiteCurveModel domestic,
                                                              HullWhiteCurveModel foreign, Real spot,
-                                                             Real fx_volatility,
+                                                             SpotVolatility fx_volatility,
                                                              Correlations correlations)
-        : domestic_(std::move(domestic)), foreign_(std::move(foreign)), spot_(spot), fx_volatility_(fx_volatility), rho_(correlations)
+        : domestic_(std::move(domestic)), foreign_(std::move(foreign)), spot_(spot), fx_volatility_(std::move(fx_volatility)), rho_(correlations)
     {
         if (!(spot_ > 0.0) || !std::isfinite(spot_))
             throw InvalidInput("CrossCurrencyHullWhiteModel: the spot must be finite and > 0");
-        if (!(fx_volatility_ > 0.0) || !std::isfinite(fx_volatility_))
-            throw InvalidInput("CrossCurrencyHullWhiteModel: the FX volatility must be finite and > 0");
         const Real df = rho_.domestic_foreign, ds = rho_.domestic_fx, fs = rho_.foreign_fx;
         // Positive definite: the leading minors of the correlation matrix.
         const Real determinant = 1.0 + 2.0 * df * ds * fs - df * df - ds * ds - fs * fs;
@@ -48,13 +94,19 @@ namespace quantModeling
                foreign_.zcb(t, numeraire_maturity, x_foreign);
     }
 
-    Real CrossCurrencyHullWhiteModel::forward_variance_rate(Time u, Time T) const
+    Real CrossCurrencyHullWhiteModel::forward_variance_rate(Time u, Time T, Real s) const
     {
-        const Real s = fx_volatility_;
         const Real d = domestic_.sigma() * domestic_.G(u, T);
         const Real f = foreign_.sigma() * foreign_.G(u, T);
         return s * s + d * d + f * f + 2.0 * rho_.domestic_fx * s * d - 2.0 * rho_.foreign_fx * s * f -
                2.0 * rho_.domestic_foreign * d * f;
+    }
+
+    Real CrossCurrencyHullWhiteModel::forward_variance_between(Time from, Time to, Time T) const
+    {
+        return integrate(fx_volatility_, from, to,
+                         [this, T](Time u, Real s)
+                         { return forward_variance_rate(u, T, s); });
     }
 
     Real CrossCurrencyHullWhiteModel::fx_implied_volatility(Time T) const
@@ -65,9 +117,7 @@ namespace quantModeling
         const int pieces = static_cast<int>(std::ceil(T));
         Real variance = 0.0;
         for (int k = 0; k < pieces; ++k)
-            variance += integrate(T * k / pieces, T * (k + 1) / pieces,
-                                  [this, T](Time u)
-                                  { return forward_variance_rate(u, T); });
+            variance += forward_variance_between(T * k / pieces, T * (k + 1) / pieces, T);
         return std::sqrt(variance / T);
     }
 
@@ -81,9 +131,7 @@ namespace quantModeling
         const int pieces = static_cast<int>(std::ceil(T - t));
         Real variance = 0.0;
         for (int k = 0; k < pieces; ++k)
-            variance += integrate(t + (T - t) * k / pieces, t + (T - t) * (k + 1) / pieces,
-                                  [this, T](Time u)
-                                  { return forward_variance_rate(u, T); });
+            variance += forward_variance_between(t + (T - t) * k / pieces, t + (T - t) * (k + 1) / pieces, T);
         return variance;
     }
 
@@ -94,7 +142,7 @@ namespace quantModeling
             throw InvalidInput("CrossCurrencyHullWhiteModel: need 0 <= s < t <= numeraire maturity");
         const Time T = numeraire_maturity;
         const Real ad = domestic_.mean_reversion(), af = foreign_.mean_reversion();
-        const Real sd = domestic_.sigma(), sf = foreign_.sigma(), ss = fx_volatility_;
+        const Real sd = domestic_.sigma(), sf = foreign_.sigma();
         const Real rdf = rho_.domestic_foreign, rds = rho_.domestic_fx, rfs = rho_.foreign_fx;
 
         // The domestic rate: the one-currency model's transition, unchanged.
@@ -106,15 +154,13 @@ namespace quantModeling
         // drift y_f, the quanto term, and the change to the forward measure
         // through its correlation with the domestic rate.
         out.drift[0] = domestic.drift;
-        out.drift[1] = integrate(s, t,
-                                 [&](Time u)
+        out.drift[1] = integrate(fx_volatility_, s, t,
+                                 [&](Time u, Real ss)
                                  {
                                      return std::exp(-af * (t - u)) *
                                             (foreign_.y(u) - rfs * sf * ss - rdf * sf * sd * domestic_.G(u, T));
                                  });
-        const Real variance_z = integrate(s, t,
-                                          [this, T](Time u)
-                                          { return forward_variance_rate(u, T); });
+        const Real variance_z = forward_variance_between(s, t, T);
         // A martingale: the drift of its logarithm is minus half its variance.
         out.drift[2] = -0.5 * variance_z;
 
@@ -124,14 +170,14 @@ namespace quantModeling
         const Real c01 = rdf * sd * sf *
                          (std::abs(ad + af) > 1e-12 ? -std::expm1(-(ad + af) * (t - s)) / (ad + af)
                                                     : t - s);
-        const Real c02 = integrate(s, t,
-                                   [&](Time u)
+        const Real c02 = integrate(fx_volatility_, s, t,
+                                   [&](Time u, Real ss)
                                    {
                                        return std::exp(-ad * (t - u)) * sd *
                                               (rds * ss - rdf * sf * foreign_.G(u, T) + sd * domestic_.G(u, T));
                                    });
-        const Real c12 = integrate(s, t,
-                                   [&](Time u)
+        const Real c12 = integrate(fx_volatility_, s, t,
+                                   [&](Time u, Real ss)
                                    {
                                        return std::exp(-af * (t - u)) * sf *
                                               (rfs * ss - sf * foreign_.G(u, T) + rdf * sd * domestic_.G(u, T));
@@ -177,8 +223,86 @@ namespace quantModeling
         return root;
     }
 
+    SpotVolatilityFit fit_spot_volatility(const HullWhiteCurveModel &domestic, const HullWhiteCurveModel &foreign,
+                                          const CrossCurrencyHullWhiteModel::Correlations &correlations,
+                                          const std::vector<SpotVolatilityQuote> &quotes)
+    {
+        if (quotes.empty())
+            throw InvalidInput("FX volatility calibration: no option quote");
+        Time before = 0.0;
+        for (const SpotVolatilityQuote &q : quotes)
+        {
+            if (!(q.expiry > before) || !std::isfinite(q.expiry) || !(q.volatility > 0.0) ||
+                !std::isfinite(q.volatility))
+                throw InvalidInput("FX volatility calibration: the expiries must increase, from above 0, and "
+                                   "the market volatilities be > 0");
+            before = q.expiry;
+        }
+
+        std::vector<Time> ends;
+        std::vector<Real> values;
+        std::vector<SpotVolatilityQuote> fitted;
+        std::vector<SpotVolatilityFit::LeftOut> left_out;
+        for (const SpotVolatilityQuote &q : quotes)
+        {
+            const Time T = q.expiry, last = ends.empty() ? 0.0 : ends.back();
+            // The Black variance of T with the volatility s from `last` on.
+            const auto variance = [&](Real s)
+            {
+                std::vector<Time> e = ends;
+                std::vector<Real> v = values;
+                e.push_back(T);
+                v.push_back(s);
+                return CrossCurrencyHullWhiteModel(domestic, foreign, 1.0,
+                                                   SpotVolatility(std::move(e), std::move(v)), correlations)
+                    .forward_variance(0.0, T);
+            };
+            // A s² + B s + C: two evaluations give B and C.
+            const Real target = q.volatility * q.volatility * T, A = T - last;
+            const Real s1 = 0.5 * q.volatility, s2 = 1.5 * q.volatility;
+            const Real v1 = variance(s1), v2 = variance(s2);
+            const Real B = (v2 - v1) / (s2 - s1) - A * (s1 + s2), C = v1 - A * s1 * s1 - B * s1;
+            const Real discriminant = B * B - 4.0 * A * (C - target);
+            const Real root = discriminant >= 0.0 ? (-B + std::sqrt(discriminant)) / (2.0 * A) : -1.0;
+            if (!(root > 0.0))
+            {
+                const Real least = B < 0.0 ? C - B * B / (4.0 * A) : C; // over s > 0
+                left_out.push_back({q, std::sqrt(std::max(least, 0.0) / T)});
+                continue;
+            }
+            // The first one by the formula of a single volatility, to the bit.
+            values.push_back(ends.empty()
+                                 ? calibrated_fx_volatility(domestic, foreign, correlations, T, q.volatility)
+                                 : root);
+            ends.push_back(T);
+            fitted.push_back(q);
+        }
+        if (values.empty())
+            throw InvalidInput("FX volatility calibration: the two rates alone move the forward more "
+                               "than the market's volatility at every expiry");
+        return {SpotVolatility(std::move(ends), std::move(values)), std::move(fitted), std::move(left_out)};
+    }
+
+    SpotVolatility calibrated_spot_volatility(const HullWhiteCurveModel &domestic,
+                                              const HullWhiteCurveModel &foreign,
+                                              const CrossCurrencyHullWhiteModel::Correlations &correlations,
+                                              const std::vector<SpotVolatilityQuote> &quotes)
+    {
+        SpotVolatilityFit fit = fit_spot_volatility(domestic, foreign, correlations, quotes);
+        if (!fit.left_out.empty())
+        {
+            const SpotVolatilityFit::LeftOut &out = fit.left_out.front();
+            throw InvalidInput("FX volatility calibration: at the expiry of " + rounded(out.quote.expiry) +
+                               " years the market volatility " + rounded(out.quote.volatility) +
+                               " is under " + rounded(out.lowest) +
+                               ", what the expiries before it and the rates already give: the variance left "
+                               "to the spot would be negative");
+        }
+        return std::move(fit.volatility);
+    }
+
     CrossCurrencyHullWhiteModel make_asset_model(HullWhiteCurveModel domestic, Real spot,
-                                                 Real dividend_yield, Real volatility,
+                                                 Real dividend_yield, SpotVolatility volatility,
                                                  Real rate_asset_correlation)
     {
         if (!std::isfinite(dividend_yield))
@@ -188,7 +312,7 @@ namespace quantModeling
         HullWhiteCurveModel yield(domestic.mean_reversion(), kDeterministicRateVolatility,
                                   DiscountCurve(dividend_yield));
         return CrossCurrencyHullWhiteModel(
-            std::move(domestic), std::move(yield), spot, volatility,
+            std::move(domestic), std::move(yield), spot, std::move(volatility),
             CrossCurrencyHullWhiteModel::Correlations{0.0, rate_asset_correlation, 0.0});
     }
 

@@ -15,6 +15,9 @@ export function EquityMarketPanel({
 	return markets[0] ? <OneShare market={markets[0]} /> : null;
 }
 
+const interval = (e: XvaEquityMarket["correlation"]) =>
+	`${signedCorrelation(e.value)} [${signedCorrelation(e.low)}, ${signedCorrelation(e.high)}]`;
+
 /**
  * One share: its close
  * and dividend yield, the volatility the model is calibrated to and where it
@@ -23,6 +26,8 @@ export function EquityMarketPanel({
  */
 function OneShare({ market }: { market: XvaEquityMarket }) {
 	const c = market.correlation;
+	const euro = market.correlation_foreign_rate;
+	const fx = market.correlation_fx;
 	return (
 		<section className="flex flex-col gap-1 rounded-sm border border-hairline bg-surface p-3">
 			<h2 className="text-sm font-semibold text-ink">
@@ -45,6 +50,13 @@ function OneShare({ market }: { market: XvaEquityMarket }) {
 				{signedCorrelation(c.low)} to {signedCorrelation(c.high)}), on {c.weeks}{" "}
 				weekly changes of {market.correlation_series.join(" and ")} from{" "}
 				{market.correlation_start} to {market.correlation_end}.
+				{euro && fx && (
+					<>
+						{" "}
+						On the same weeks, with the euro rate {interval(euro)} and with the
+						euro in dollars {interval(fx)}.
+					</>
+				)}
 			</p>
 		</section>
 	);

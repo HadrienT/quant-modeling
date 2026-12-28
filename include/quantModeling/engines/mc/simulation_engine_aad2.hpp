@@ -85,7 +85,7 @@ namespace quantModeling
             throw InvalidInput("simulate_aad_second_order: the direction is not a parameter of the model");
         if (model.has_path_score())
             throw InvalidInput("simulate_aad_second_order: the model's risks have a likelihood-ratio part (a jump "
-                               "count), whose second order is not implemented; use "
+                               "count, a variance held near 0), whose second order is not implemented; use "
                                "simulate_aad_bumped_second_order");
 
         Tape &tape = *Number::tape;

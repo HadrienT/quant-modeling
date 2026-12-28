@@ -153,6 +153,20 @@ namespace quantModeling
         return out;
     }
 
+    PolynomialRegression PolynomialRegression::of_one_regressor(Real centre, Real scale, std::vector<Real> beta)
+    {
+        if (beta.empty() || beta.size() > static_cast<std::size_t>(kMaxDegree) + 1 || !(scale > 0.0))
+            throw InvalidInput("regression: a polynomial needs 1 to " + std::to_string(kMaxDegree + 1) +
+                               " coefficients and a positive scale");
+        PolynomialRegression out;
+        out.fit_.mean = {centre};
+        out.fit_.scale = {scale};
+        out.fit_.degree = static_cast<int>(beta.size()) - 1;
+        out.fit_.terms = scripting::monomials(1, out.fit_.degree);
+        out.fit_.beta = std::move(beta);
+        return out;
+    }
+
     Real PolynomialRegression::operator()(const Real *regressors) const
     {
         if (fit_.beta.empty())
@@ -228,6 +242,16 @@ namespace quantModeling
             if (b + 1 < buckets)
                 out.edges_.push_back(0.5 * (rows[order[last - 1] * n] + rows[order[last] * n]));
         }
+        return out;
+    }
+
+    BucketedRegression BucketedRegression::of_pieces(std::vector<Real> edges, std::vector<PolynomialRegression> pieces)
+    {
+        if (pieces.empty() || edges.size() + 1 != pieces.size() || !std::is_sorted(edges.begin(), edges.end()))
+            throw InvalidInput("regression: the pieces need increasing edges, one between two of them");
+        BucketedRegression out;
+        out.edges_ = std::move(edges);
+        out.buckets_ = std::move(pieces);
         return out;
     }
 

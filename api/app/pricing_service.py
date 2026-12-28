@@ -26,7 +26,7 @@ from .schemas import (
     SwaptionVolFit,
     UnderlyingUsed,
 )
-from . import cancellation, precision
+from . import cancellation, path_budget, precision
 from .telemetry import tracer
 
 #: The path count at which the relative multilevel target is mlmc_rel_eps
@@ -100,6 +100,38 @@ HESTON_ADJOINT_STEPS_PER_YEAR = 504
 HESTON_BUMP_REFINEMENT = 2
 
 
+#: Heston-Hull-White's adjoint run costs the CPU's tape about six times the
+#: price run, so it takes fewer paths: at most this many, and at most this many
+#: path-steps in all (a 5-year product at 64 steps a year: 32,768 paths, about
+#: 5 s on two CPU cores, issue #749), with a margin for a last date a few days
+#: past the year.
+HHW_ADJOINT_PATHS = 65_536
+HHW_ADJOINT_PATH_STEPS = 11_500_000
+SOBOL_REPLICATES = 16  # SimulationSettings::rqmc_replicates
+
+
+def _grid_steps(times, steps_per_year: int) -> int:
+    """The steps of a simulation through these event times (in years), each
+    interval cut to at most 1 / steps_per_year."""
+    steps, last = 0, 0.0
+    for t in times:
+        if t > last:
+            steps += math.ceil((t - last) * steps_per_year - 1e-9)
+            last = t
+    return max(steps, 1)
+
+
+def _hhw_adjoint_paths(req, steps: int) -> int:
+    """The paths of a Heston-Hull-White risk run of this many steps: under
+    Sobol, a count the engine runs as it is (it rounds each replicate to a
+    power of two, up as well as down)."""
+    cap = min(HHW_ADJOINT_PATHS, max(HHW_ADJOINT_PATH_STEPS // steps, 1_000))
+    if req.sampler == "sobol":
+        cap = SOBOL_REPLICATES * 2 ** int(math.log2(cap / SOBOL_REPLICATES))
+        return min(path_budget.rounded(req.n_paths, SOBOL_REPLICATES), cap)
+    return min(req.n_paths, cap)
+
+
 def _risk_run_steps(req, model: str, price_steps: int) -> Dict:
     """How a Heston or SLV risk run steps, against its price run (issue #888).
     Under both, the bumped prices behind the variance risks below Feller step
@@ -136,12 +168,18 @@ def _steps_per_year(req, model: str, script: str = "", valuation_date=None) -> i
     if model not in ("heston", "heston_hull_white"):  # both step v by QE
         return DEFAULT_STEPS_PER_YEAR
     steps = HESTON_STEPS_PER_YEAR
-    dates = [date.fromisoformat(d) for d in _SCRIPT_DATE.findall(script or "")]
-    if dates and valuation_date is not None:
-        life = (max(dates) - valuation_date).days / 365.0
-        if life > 0:
-            steps = max(steps, math.ceil(HESTON_MIN_STEPS / life))
+    life = _script_life(script, valuation_date)
+    if life > 0:
+        steps = max(steps, math.ceil(HESTON_MIN_STEPS / life))
     return min(steps, 504)
+
+
+def _script_life(script: str, valuation_date) -> float:
+    """Years from the valuation date to the script's last date, 0 without one."""
+    dates = [date.fromisoformat(d) for d in _SCRIPT_DATE.findall(script or "")]
+    if not dates or valuation_date is None:
+        return 0.0
+    return max((max(dates) - valuation_date).days / 365.0, 0.0)
 
 
 def _device(req, model: str) -> str:
@@ -237,11 +275,29 @@ def _hard_threshold_greeks(
 
     `script` and `fixings`: the script as priced (a library product started
     today, its first date fixed), whose knock-out levels are then known."""
-    if req.greeks_method != "aad" or req.fuzzy:
+    if req.greeks_method != "aad" or (req.fuzzy and model != "heston_hull_white"):
         return []
     analysis = qm.validate_script(
         script, valuation_date.isoformat(), req.day_count, historical_fixings=fixings
     )["analysis"]
+    if model == "heston_hull_white" and analysis["last_step_digital"]:
+        # No closed form over its last step: the simulated payoff, which
+        # `fuzzy` does not smooth.
+        return [
+            {
+                "code": "greeks_hard_threshold",
+                "severity": "warning",
+                "message": (
+                    "Under this model lastStepDigital is the simulated spot's own "
+                    "jump, so the greeks, computed path by path, miss what it "
+                    "contributes and can read exactly zero. For greeks, write the "
+                    "threshold (if spot() > K then ...) and turn on Fuzzy; the "
+                    "price itself is not affected."
+                ),
+            }
+        ]
+    if req.fuzzy:
+        return []
     jumps = (
         analysis["spot_comparison"]
         or (model == "rough_bergomi" and analysis["spot_threshold_test"])
@@ -2577,6 +2633,10 @@ def price_script(
             )
         market_warnings = market_warnings + hhw_extra["warnings"]
         heston = dict(hhw_fit.heston)
+        if req.greeks_method == "aad":
+            factor_basis, factor_labels, factor_a, factor_sigma = _curve_factors(
+                req, curve_times, curve_dfs, hhw_extra["rates_fit"], hw_params
+            )
     # The hybrids' equity carry (issue 635): the rates stay on the Hull-White
     # curve, the equity's forward is put on the option market's at every
     # expiry by an implied carry curve (hybrid_carry.py); under legacy the
@@ -2651,6 +2711,7 @@ def price_script(
             run_paths = over.pop("n_paths", req.n_paths)
             run_seed = over.pop("seed", req.seed)
             run_steps = over.pop("steps_per_year", price_steps)
+            run_device = over.pop("device", _device(req, model))
             return qm.price_script(
                 script,
                 spot,
@@ -2680,7 +2741,7 @@ def price_script(
                 run_steps,
                 heston=run_heston,
                 leverage_flat=leverage,
-                device=_device(req, model),
+                device=run_device,
                 rng=req.rng.value,
                 control_variate=req.control_variate,
                 antithetic=req.antithetic,
@@ -2731,6 +2792,22 @@ def price_script(
             )
             if model == "heston" and greeks_only and req.greeks_method == "aad":
                 market_warnings += _coarse_step_note(req.steps_per_year)
+        elif model == "heston_hull_white":
+            risk_paths = req.n_paths
+            if req.greeks_method == "aad":
+                # every date the script expands to, a schedule()'s included
+                ahead = qm.validate_script(
+                    script,
+                    valuation_date.isoformat(),
+                    req.day_count,
+                    historical_fixings=fixings,
+                    past_rights_unexercised=True,  # only the dates matter here
+                )["events"]
+                steps = _grid_steps([e["t"] for e in ahead], price_steps)
+                risk_paths = _hhw_adjoint_paths(req, steps)
+            result = _price_then_adjoint(
+                run, req.greeks_method, greeks_only, risk_paths
+            )
         else:
             result = run(req.greeks_method, second, "euler")
         if model == "heston_hull_white" and hhw_extra["risk"]:
@@ -2984,6 +3061,34 @@ def _qe_price_euler_risks(
     return merged
 
 
+def _price_then_adjoint(
+    run, greeks_method: str, greeks_only: bool, risk_paths: int
+) -> Dict:
+    """A price run and, on fewer paths, an adjoint run of the same scheme
+    (Heston-Hull-White, issue #749): the price is the one shown without greeks,
+    and the risks come with their own standard errors. An early exercise is
+    decided by the price run's rule in both. The adjoint is the CPU's tape,
+    whatever the device of the price."""
+    if greeks_method != "aad":
+        return run(greeks_method, False, "qe")
+    if greeks_only:
+        return run("aad", False, "qe", n_paths=risk_paths, device="cpu")
+    priced = run("none", False, "qe", return_exercise_rule=True)
+    rule = priced.pop("exercise_rule", None)
+    risks = run(
+        "aad", False, "qe", n_paths=risk_paths, exercise_rule=rule, device="cpu"
+    )
+    merged = {**priced, "greeks": risks["greeks"], "risks": risks["risks"]}
+    seen = list(priced.get("warnings", []))
+    merged["warnings"] = seen + [w for w in risks.get("warnings", []) if w not in seen]
+    merged["diagnostics"] = (
+        priced.get("diagnostics", "")
+        + f"{path_budget.ADJOINT_RUN} on {risk_paths:,} paths (its price "
+        f"{risks['npv']:.6g}); the price is the price run's"
+    )
+    return merged
+
+
 def _curve_factors(req, times, dfs, rates_fit=None, hw_params=None) -> tuple:
     """The directions the tape differentiates a Hull-White curve in (the
     model's CurveFactors: pillar zero-rate moves per unit of each factor,
@@ -3011,6 +3116,8 @@ def _curve_factors(req, times, dfs, rates_fit=None, hw_params=None) -> tuple:
             return _calibration_factors(
                 jac, tenors, rows, labels, times, dfs, hw_params
             )
+    elif not times:  # a flat rate: the model's own parallel factor
+        return [], [], [], []
     else:
         labels = [f"zero[{t:g}]" for t in times]
         rows = [
@@ -3126,10 +3233,10 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
     error and each parameter's source."""
     from . import heston_hull_white, stochastic_vol
 
-    if req.greeks_method == "aad":
+    if req.second_order and req.greeks_method == "aad":
         raise ValueError(
-            "model='heston_hull_white' prices only: its QE variance step has no "
-            "adjoint, so greeks_method must be 'none' (bump the inputs for risks)"
+            "model='heston_hull_white' has first-order greeks only: gamma, vanna "
+            "and volga are bumps of the GPU's adjoint, which this model does not have"
         )
     if market is None:
         raise ValueError("model='heston_hull_white' requires a ticker")
@@ -3257,6 +3364,7 @@ def _heston_hull_white_inputs(req, market, choice: Dict) -> tuple:
         "interval": interval,
         "risk": hw.rho_spot_rate_risk,
         "risk_warnings": [],
+        "rates_fit": rates_fit,
     }
     return hw_params, curve_times, curve_dfs, fit, extra
 

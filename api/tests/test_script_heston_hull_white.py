@@ -245,9 +245,135 @@ def test_the_historical_correlation_is_the_xva_estimate(store, monkeypatch):
     assert "[-0.42, -0.19]" in names["rho_spot_rate"].source
 
 
-def test_adjoint_greeks_are_refused_by_name(store):
-    with pytest.raises(ValueError, match="greeks_method must be 'none'"):
-        pricing_service.price_script(_req(greeks_method="aad"))
+def test_adjoint_greeks_keep_the_price_and_name_every_parameter(store):
+    kw = dict(hull_white={"sigma": 0.01, "rho": 0.2, "rho_variance": -0.1})
+    plain = pricing_service.price_script(_req(**kw))
+    r = pricing_service.price_script(_req(greeks_method="aad", **kw))
+    assert r.npv == plain.npv and r.mc_std_error == plain.mc_std_error
+    risks = {x.label: x for x in r.risks}
+    heston = {"v0", "kappa", "theta", "xi", "rho"}
+    rates = {"rate_vol", "rho_spot_rate", "rho_variance_rate", "curve_parallel"}
+    assert {"spot", "div"} | heston | rates <= set(risks)
+    zeros = [x for label, x in risks.items() if label.startswith("zero[")]
+    assert zeros  # one per pillar of the government curve, summing to its shift
+    assert sum(x.value for x in zeros) == pytest.approx(risks["curve_parallel"].value)
+    assert r.greeks.delta == risks["spot"].value
+    assert 0.0 < risks["spot"].value < 1.0
+    # below Feller too the variance's risks are the adjoint's, not bumps
+    assert "variance_parameter_risks_by_finite_differences" not in _codes(r)
+    assert "variance_parameter_risks_withheld" not in _codes(r)
+    assert all(math.isfinite(x.value) for x in risks.values())
+    # a pillar past the option's life moves nothing, exactly
+    assert all(x.std_error > 0 or x.value == 0.0 for x in risks.values())
+
+
+def test_adjoint_delta_and_rate_vol_are_the_bumped_prices(store, monkeypatch):
+    """The Heston fit held, the model bumped through the request."""
+    _frozen_heston(monkeypatch)
+    hw = {"sigma": 0.01, "rho": 0.2, "rho_variance": -0.1}
+
+    def price(**bump):
+        return pricing_service.price_script(_req(hull_white={**hw, **bump})).npv
+
+    r = pricing_service.price_script(_req(greeks_method="aad", hull_white=hw))
+    risks = {x.label: x for x in r.risks}
+    for label, field, h in (
+        ("rate_vol", "sigma", 1e-4),
+        ("rho_spot_rate", "rho", 1e-2),
+        ("rho_variance_rate", "rho_variance", 1e-2),
+    ):
+        bump = (price(**{field: hw[field] + h}) - price(**{field: hw[field] - h})) / (
+            2 * h
+        )
+        # the same draws on both sides: far closer than the standard error
+        gap = abs(risks[label].value - bump)
+        assert gap < 0.2 * risks[label].std_error, (label, risks[label], bump)
+
+
+def test_the_adjoint_run_takes_a_bounded_number_of_paths():
+    def paths(n, steps, sampler="sobol"):
+        req = _req(n_paths=n, sampler=sampler)
+        return pricing_service._hhw_adjoint_paths(req, steps)
+
+    assert paths(20_000, 64) == 16_384  # what the engine makes of 20,000
+    assert paths(50_000, 64) == 65_536
+    assert paths(200_000, 64) == 65_536
+    assert paths(200_000, 320) == 32_768
+    assert paths(200_000, 640) == 16_384
+    assert paths(200_000, 640, "pseudo") == 17_968
+    assert paths(10_000, 640, "pseudo") == 10_000
+
+
+def test_the_grid_holds_the_events_and_the_steps_between_them():
+    grid = pricing_service._grid_steps
+    assert grid([5.0], 64) == 320
+    assert grid([i / 250 for i in range(1, 1_251)], 64) == 1_250  # daily, 5 years
+    assert grid([0.0, 0.5, 1.0], 64) == 64
+    assert grid([0.0], 64) == 1
+
+
+@pytest.mark.parametrize("greeks", ["none", "aad"])
+def test_a_script_with_a_past_fixing_has_its_greeks(store, greeks):
+    script = "2026-06-12\n    s = spot()\n2028-09-11\n    pays max(spot() - s, 0)\n"
+    fixings = {"2026-06-12": [100.0]}
+    r = pricing_service.price_script(
+        _req(script, greeks_method=greeks, historical_fixings=fixings)
+    )
+    assert r.npv > 0.0 and bool(r.risks) == (greeks == "aad")
+
+
+def test_the_adjoint_run_counts_a_schedules_dates_and_says_its_paths(
+    store, monkeypatch
+):
+    monkeypatch.setattr(pricing_service, "HHW_ADJOINT_PATH_STEPS", 290_000)
+    script = "schedule(2027-09-10, 2028-09-11, 1Y, US, F)\n    pays spot()\n"
+    r = pricing_service.price_script(_req(script, greeks_method="aad"))
+    assert "greeks from an adjoint run of the same scheme on 2,048 paths" in (
+        r.diagnostics
+    )
+    assert next(x for x in r.risks if x.label == "spot").value > 0.0
+
+
+def test_the_time_limit_learns_nothing_from_a_capped_adjoint(store):
+    from app import path_budget
+
+    path_budget.forget()
+    req = _req(n_paths=50_000, greeks_method="aad")
+    r = pricing_service.price_script(req)
+    priced = type("Priced", (), {"phases": {"engine": 5.0}, "response": r})()
+    path_budget.record("script", req, priced)
+    more = _req(n_paths=1_000_000, greeks_method="aad")
+    assert path_budget.paths_that_fit("script", more, 20.0) is None
+
+
+def test_a_flat_rate_has_its_parallel_risk(store):
+    hw = {"sigma": 0.01, "rho": 0.1, "curve": "flat"}
+    r = pricing_service.price_script(_req(greeks_method="aad", hull_white=hw))
+    assert "curve_parallel" in {x.label for x in r.risks}
+
+
+def test_an_american_put_is_differentiated_under_the_price_runs_rule(store):
+    put = (
+        "2027-03-12 2027-09-13 2028-03-13\n"
+        "    if spot() < 100 and exercise(spot() / 100, vol()) then\n"
+        "        pays 100 - spot()\n    endIf\n"
+    )
+    r = pricing_service.price_script(_req(put, greeks_method="aad"))
+    risks = {x.label: x.value for x in r.risks}
+    assert -1.0 < risks["spot"] < 0.0
+    assert "shared with the price run" not in r.diagnostics  # the price run's own
+
+
+def test_second_order_greeks_are_refused_by_name(store):
+    with pytest.raises(ValueError, match="first-order greeks only"):
+        pricing_service.price_script(_req(greeks_method="aad", second_order=True))
+
+
+def test_last_step_digital_greeks_are_warned_about(store):
+    script = "2026-09-12\n    pays 100 * lastStepDigital(100)\n"
+    for fuzzy in (False, True):
+        r = pricing_service.price_script(_req(script, greeks_method="aad", fuzzy=fuzzy))
+        assert "simulated spot" in _codes(r)["greeks_hard_threshold"].message
 
 
 def test_a_model_scenario_is_refused(store):
@@ -459,3 +585,11 @@ def test_a_request_that_names_no_device_runs_on_the_gpu_at_the_cpus_price(store)
     assert (r.device, cpu.device) == ("gpu", "cpu")
     assert r.npv == pytest.approx(cpu.npv, rel=1e-9)
     assert r.mc_std_error == pytest.approx(cpu.mc_std_error, rel=1e-6)
+
+
+@pytest.mark.skipif(not HAS_GPU, reason="needs a GPU")
+def test_the_greeks_come_from_the_cpu_beside_a_gpu_price(store):
+    r = pricing_service.price_script(_req(greeks_method="aad", device="gpu"))
+    cpu = pricing_service.price_script(_req(greeks_method="aad", device="cpu"))
+    assert r.device == "gpu"
+    assert [x.value for x in r.risks] == [x.value for x in cpu.risks]

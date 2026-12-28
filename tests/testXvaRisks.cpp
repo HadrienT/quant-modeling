@@ -371,7 +371,7 @@ namespace quantModeling
         bad.smoothing_widths = {1.0};
         EXPECT_THROW(engine.xva_risks(settings(100), bad), InvalidInput);
 
-        // A Bermudan is valued by regression.
+        // A Bermudan on its nodes: its regression is what is differentiated.
         engine.add(BermudanSwaption{make_swap(1.0, 5.0, 0.036, 1, 1, 1e6, true), {1.0, 2.0, 3.0}});
         EXPECT_THROW(engine.xva_risks(settings(100), inputs(m, false)), InvalidInput);
 

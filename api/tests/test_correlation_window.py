@@ -111,4 +111,4 @@ def test_two_currency_correlations_ignore_the_days_after_the_as_of_date(
     _store(monkeypatch, 0.5)
     shocked = xva_fx._correlations(AS_OF)  # noqa: SLF001
     assert shocked == calm
-    assert calm[-1] == AS_OF
+    assert calm.end == AS_OF

@@ -650,12 +650,15 @@ namespace quantModeling
         PilotPaths draw_pilot(const ExposureSimulationSettings &settings, const Dynamics &dynamics,
                               const std::vector<Time> &times, std::size_t paths);
 
-        /// Fits the trades valued by regression on a pilot of their own,
+        /// tabulate(), then fits the trades valued by regression on a pilot of their own,
         /// unless they still hold that very fit; `matrices`: how many
         /// matrices of paths × dates the caller will add to it under the
         /// memory limit. Returns the pilot's paths, 0 without such a trade.
         std::size_t fit_regressions(const ExposureSimulationSettings &settings, const Dynamics &dynamics,
                                     const std::vector<Time> &times, std::size_t matrices);
+
+        /// Tells the trades valued on nodes where the scenarios go.
+        void tabulate(const Dynamics &dynamics);
 
         /// True when the run can go to the device. Otherwise `note` says why
         /// — or, for a run that insisted on the GPU, the reason is thrown.
@@ -672,7 +675,7 @@ namespace quantModeling
         /// (src/engines/xva/xva_risks.cpp).
         struct RiskRun;
         void prepare_risk_run(ExposureSimulationSettings &settings, const XvaRiskInputs &inputs,
-                              RiskRun &run);
+                              RiskRun &run, bool slopes, ThreadPool *pool);
 
         const HullWhiteCurveModel &model_;
         std::vector<Trade> trades_;

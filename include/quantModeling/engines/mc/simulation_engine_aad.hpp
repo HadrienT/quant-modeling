@@ -271,6 +271,7 @@ namespace quantModeling
             // The likelihood-ratio part of the risks (ISimulationModel::
             // has_path_score, #495): sum over the batch of f * score.
             const bool scored = m.has_path_score() && n_params > 0;
+            const bool centred = scored && m.centres_path_score();
             std::fill(w.score_term.begin(), w.score_term.end(), 0.0);
             for (std::size_t p = 0; p < batch_size; ++p)
             {
@@ -302,13 +303,14 @@ namespace quantModeling
                         product.payoffs(w.path, w.payoffs);
                 }
                 Number result = agg(w.payoffs);
+                const Real level = centred ? batch_price.mean : 0.0; // of the earlier paths
                 batch_price.add(result.value());
                 if (scored)
                 {
                     std::fill(w.score.begin(), w.score.end(), 0.0);
                     m.add_path_score(w.score);
                     for (std::size_t j = 0; j < n_params; ++j)
-                        w.score_term[j] += result.value() * w.score[j];
+                        w.score_term[j] += (result.value() - level) * w.score[j];
                 }
                 result.propagate_to_mark(); // 6. this path's adjoint -> up to the mark
             }
@@ -501,7 +503,8 @@ namespace quantModeling
         std::vector<double> gauss(std::max<std::size_t>(dim, 1));
         // The likelihood-ratio part of the risks (#495), payoff-major as the risks.
         const bool scored = model.has_path_score() && n_params > 0;
-        std::vector<Real> score(n_params), score_term(m * n_params);
+        const bool centred = scored && model.centres_path_score();
+        std::vector<Real> score(n_params), score_term(m * n_params), level(m, 0.0);
 
         Pcg32 rng = RngFactory(seed).make(0);
         NormalBoxMuller bm;
@@ -528,6 +531,8 @@ namespace quantModeling
                 product.payoffs(path, payoffs);
                 for (std::size_t i = 0; i < m; ++i)
                 {
+                    if (centred)
+                        level[i] = batch_price[i].mean; // of the earlier paths
                     batch_price[i].add(payoffs[i].value());
                     payoffs[i].adjoint(i) = 1.0; // seed this payoff's own component only
                 }
@@ -537,7 +542,7 @@ namespace quantModeling
                     model.add_path_score(score);
                     for (std::size_t i = 0; i < m; ++i)
                         for (std::size_t j = 0; j < n_params; ++j)
-                            score_term[i * n_params + j] += payoffs[i].value() * score[j];
+                            score_term[i * n_params + j] += (payoffs[i].value() - level[i]) * score[j];
                 }
                 Number::propagate_to_mark_multi(); // one pass, every payoff at once
             }
