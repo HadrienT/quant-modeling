@@ -18,8 +18,9 @@ class _Spec:
     description: str
     #: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" |
     #: "cross_currency_swap" | "equity_option" (European) |
-    #: "american_option" | "cashflow" (an amount already fixed: `notional`
-    #: paid at `tenor`)
+    #: "american_option" | "equity_digital" (cash-or-nothing) |
+    #: "equity_script" (a payoff script on one share) | "cashflow" (an amount
+    #: already fixed: `notional` paid at `tenor`)
     kind: str
     #: A payer swap; for an FX trade, the side that receives the euros; a
     #: call, for an equity option.
@@ -28,7 +29,7 @@ class _Spec:
     #: equity option.
     tenor: float
     #: In the trade's currency; in euros for an FX trade; the number of
-    #: shares an equity option is on.
+    #: shares an equity option is on, the cash a digital one pays.
     notional: float
     #: The expiry of a swaption; the first exercise date of a Bermudan.
     start: float = 0.0
@@ -58,6 +59,11 @@ class _Spec:
     #: one at `tenor`; None when it is exercised on any day, which the engine
     #: takes on the dates it simulates.
     exercise_times: Optional[Tuple[float, ...]] = None
+    #: The closes an "equity_script" has already read: ISO date -> [close].
+    fixings: Optional[Dict[str, List[float]]] = None
+    #: An "equity_script" that is an option on an average, for its supervisory
+    #: delta (CRE52.42): {sum, count: the script's variables, strike, is_call}.
+    average: Optional[Dict[str, object]] = None
 
 
 def _swap(tenor: float, payer: bool, notional: float = NOTIONAL) -> _Spec:

@@ -711,6 +711,11 @@ XVA_OPTIONS = {
     "american-call": True,
     "american-put": False,
 }
+#: The library digitals it values in closed form, and which of them are calls.
+XVA_DIGITALS = {"digital-call": True, "digital-put": False}
+#: The library options on an average: the variables of their script that hold
+#: the sum and the number of fixings, what SA-CCR reads them by (CRE52.42).
+XVA_AVERAGES = {"asian-call": {"sum": "acc", "count": "n", "is_call": True}}
 #: Exercise dates never further apart than this many days are "any day": the
 #: xVA engine then exercises on its own dates (a week and its holidays).
 ANY_DAY = 10

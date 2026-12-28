@@ -265,12 +265,36 @@ def _asset_trades(
     equity: "EquityMarkets",
     volatilities: List[float],
 ) -> Tuple[List[dict], dict]:
-    """The trades of a netting set with equity options (lot X14), and what
+    """The trades of a netting set with trades on shares (lot X14), and what
     qm.xva_netting_set takes as `foreign` for the shares, at their
     `volatilities` in the model (_calibrated_shares)."""
     out = []
     for s in specs:
-        if s.kind in _EQUITY_KINDS:
+        if s.kind == "equity_digital":
+            out.append(
+                {
+                    "kind": "asset_digital",
+                    "asset": s.underlying,
+                    "strike": s.rate,
+                    "expiry": s.tenor,
+                    "is_call": s.payer,
+                    "cash": s.notional,
+                    "quantity": s.quantity,
+                }
+            )
+        elif s.kind == "equity_script":
+            out.append(
+                {
+                    "kind": "asset_script",
+                    "asset": s.underlying,
+                    "script": s.script,
+                    "valuation_date": rates.as_of.isoformat(),
+                    "fixings": s.fixings or {},
+                    "average": s.average,
+                    "quantity": s.quantity,
+                }
+            )
+        elif s.kind in _EQUITY_KINDS:
             if s.kind == "equity_option":
                 exercise = {"exercise": "european"}
             elif s.exercise_times is None:

@@ -289,14 +289,13 @@ def test_a_bermudan_of_the_ledger_is_valued_by_regression():
 
 
 def test_what_the_engine_cannot_hold_is_left_out_and_said():
-    digital = _option(
-        product="digital", params={"strike": 100.0, "cash_amount": 5.0, "is_call": True}
-    )
-    body = ledger(_pf(_swap(0.047), digital))
+    chooser = portfolio_scripts.book("chooser", {}, date(2025, 1, 2), "AAA")
+    chooser = chooser.model_copy(update={"expiry": add_years(AS_OF, 1)})
+    body = ledger(_pf(_swap(0.047), chooser))
     assert len(body["trades"]) == 1
-    assert any("European and American options" in w for w in body["warnings"])
+    assert any("exercise()" in w and "Left out" in w for w in body["warnings"])
     # Nothing left to simulate is an error, not an empty result.
-    r = post(_pf(digital))
+    r = post(_pf(chooser))
     assert r.status_code == 422 and "no trade the exposure engine" in r.text
     r = post(_pf(_swap(0.047)), "nowhere")
     assert r.status_code == 422 and "no netting set" in r.text
@@ -901,7 +900,7 @@ def test_sensitivities_say_what_they_do_not_cover():
     assert r.status_code == 422 and "initial margin" in r.text
     digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
     r = risks(_pf(digital))
-    assert r.status_code == 422 and "no such trade" in r.text
+    assert r.status_code == 422 and "holds a digital option" in r.text
     # An American is in the valuation and has no formula to differentiate: the
     # rest of the netting set keeps its sensitivities, and the response says so.
     american = _option(100.0, product="american_vanilla")
