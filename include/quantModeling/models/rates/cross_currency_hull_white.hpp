@@ -106,6 +106,21 @@ namespace quantModeling
         Real forward_variance(Time t, Time T) const;
 
         /**
+         * @brief What paying the spot of a date late is worth: with the spot
+         *        read at `fixing` and paid at `payment`,
+         *
+         *   E_t^{payment}[S(fixing)] = F(t, fixing) exp(C(t)),
+         *   C(t) = −∫_t^fixing σ_d (G_d(u, payment) − G_d(u, fixing))
+         *            (ρ_dS σ_S − ρ_df σ_f G_f(u, fixing) + σ_d G_d(u, fixing)) du:
+         *
+         * F(·, fixing) is a martingale under the forward measure of
+         * `fixing`, and C is its covariance with the density of the one of
+         * `payment` (Girsanov). Deterministic; 0 when the two dates are one.
+         * @throws InvalidInput unless 0 <= t <= fixing <= payment.
+         */
+        Real late_payment_convexity(Time t, Time fixing, Time payment) const;
+
+        /**
          * @brief The exact Gaussian transition of (x_d, x_f, z) from s to t
          *        under the domestic T*-forward measure:
          *

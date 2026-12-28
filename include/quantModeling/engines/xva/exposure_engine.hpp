@@ -52,11 +52,14 @@ namespace quantModeling
      * collateral does not reflect the payment. Each side of a jump then
      * weighs what it lasts, not the step of the grid (#886).
      *
+     * @param shape_times dates between two events where the exposure bends:
+     *        on the grid as they are, without the day before each.
      * @return t_1 < ... < t_n = horizon, without today.
      * @throws InvalidInput unless horizon > 0.
      */
     std::vector<Time> exposure_grid(Time horizon, const std::vector<Time> &event_times,
-                                    const ExposureGridSettings &settings = {});
+                                    const ExposureGridSettings &settings = {},
+                                    const std::vector<Time> &shape_times = {});
 
     /**
      * @brief A jump of the exchange rate or of the shares at the
