@@ -6,7 +6,9 @@
 #include "common.hpp"
 
 #include "quantModeling/market/smile_factors.hpp"
+#include "quantModeling/market/smile_nodes.hpp"
 #include "quantModeling/pricers/book_valuation.hpp"
+#include "quantModeling/pricers/autocall_note.hpp"
 #include "quantModeling/pricers/pnl_explain.hpp"
 
 #include <charconv>
@@ -437,15 +439,46 @@ namespace
 
     // ── P&L explain (blueprint/wp/40-exotic-desk.md) ─────────────────────
 
-    quantModeling::SmileFactorCurve read_factors(const py::handle &h, double t0, const std::string &who)
+    quantModeling::SmileNodeGrid read_grid(const py::handle &nodes, const py::handle &range, const std::string &who)
+    {
+        quantModeling::SmileNodeGrid grid;
+        if (!nodes.is_none())
+            grid.nodes = nums(nodes, who + " node");
+        if (!range.is_none())
+        {
+            const std::vector<Real> ends = nums(range, who + " range");
+            if (ends.size() != 2)
+                bad(who + " range is [lowest, highest]");
+            grid.lowest = ends[0];
+            grid.highest = ends[1];
+        }
+        return grid;
+    }
+
+    /// As smile_node_curve or smile_factor_curve returned it: the first has nodes.
+    bk::VolFactors read_factors(const py::handle &h, double t0, const std::string &who)
     {
         const py::dict d = as_dict(h, who);
-        quantModeling::SmileFactorCurve c;
         const py::object expiries = get(d, "expiries");
         if (expiries.is_none())
             bad(who + " expiries is missing");
+        std::vector<quantModeling::Time> times;
         for (const auto &t : expiries)
-            c.expiries.push_back(time_of(t, t0, who + " expiry"));
+            times.push_back(time_of(t, t0, who + " expiry"));
+        if (d.contains("nodes"))
+        {
+            quantModeling::SmileNodeCurve c;
+            c.grid = read_grid(get(d, "nodes"), get(d, "range"), who);
+            c.expiries = times;
+            const py::object rows = get(d, "vols");
+            if (rows.is_none())
+                bad(who + " vols is missing");
+            for (const auto &row : rows)
+                c.vols.push_back(nums(row, who + " vol"));
+            return c;
+        }
+        quantModeling::SmileFactorCurve c;
+        c.expiries = times;
         const std::vector<Real> level = nums(get(d, "level"), who + " level"), skew = nums(get(d, "skew"), who + " skew"),
                                 curvature = nums(get(d, "curvature"), who + " curvature");
         if (level.size() != c.expiries.size() || skew.size() != level.size() || curvature.size() != level.size())
@@ -482,6 +515,32 @@ namespace
         out["level"] = level;
         out["skew"] = skew;
         out["curvature"] = curvature;
+        return out;
+    }
+
+    py::dict smile_node_curve_py(const py::iterable &slices, const std::vector<double> &pillars, const py::object &nodes,
+                                 const py::object &range)
+    {
+        quantModeling::SmileNodeCurve c;
+        c.grid = read_grid(nodes, range, "smile_node_curve");
+        for (const auto &h : slices)
+        {
+            const py::dict s = as_dict(h, "slice");
+            const Real t = num(get(s, "expiry"), "slice expiry");
+            c.expiries.push_back(t);
+            c.vols.push_back(quantModeling::fit_smile_nodes(nums(get(s, "strikes"), "slice strike"),
+                                                            nums(get(s, "vols"), "slice vol"),
+                                                            num(get(s, "forward"), "slice forward"), t, c.grid)
+                                 .vols());
+        }
+        c.check();
+        if (!pillars.empty())
+            c = c.on(pillars);
+        py::dict out;
+        out["expiries"] = c.expiries;
+        out["nodes"] = c.grid.nodes;
+        out["range"] = std::vector<Real>{c.grid.lowest, c.grid.highest};
+        out["vols"] = c.vols;
         return out;
     }
 
@@ -558,6 +617,102 @@ namespace
         out["build_info"] = build;
         return out;
     }
+
+    bk::AutocallNote read_note(const py::handle &h)
+    {
+        const py::dict d = as_dict(h, "note");
+        bk::AutocallNote n;
+        n.key = get(d, "key").is_none() ? "note" : py::str(get(d, "key")).cast<std::string>();
+        const std::string who = "note " + n.key;
+        n.initial = num(get(d, "initial"), who + " initial");
+        const auto maybe = [&](const char *name, Real &into)
+        {
+            if (!get(d, name).is_none())
+                into = num(get(d, name), who + " " + name);
+        };
+        maybe("recall", n.recall);
+        maybe("protection", n.protection);
+        maybe("coupon", n.coupon);
+        maybe("notional", n.notional);
+        n.observations = nums(get(d, "observations"), who + " observation");
+        if (!get(d, "past").is_none())
+            n.past = get(d, "past").cast<std::size_t>();
+        return n;
+    }
+
+    std::vector<bk::AutocallNote> read_notes(const py::iterable &notes)
+    {
+        std::vector<bk::AutocallNote> out;
+        for (const auto &h : notes)
+            out.push_back(read_note(h));
+        return out;
+    }
+
+    bk::NoteMarket read_note_market(const py::handle &h, const std::string &who)
+    {
+        const py::dict d = as_dict(h, who);
+        const py::dict c = as_dict(get(d, "curve"), who + " curve");
+        const bk::VolFactors vols = read_factors(get(d, "vols"), 0.0, who + " vols");
+        if (!std::holds_alternative<quantModeling::SmileNodeCurve>(vols))
+            bad(who + " vols are those of smile_node_curve");
+        return {num(get(d, "spot"), who + " spot"),
+                {nums(get(c, "times"), who + " curve time"), nums(get(c, "rates"), who + " rate"),
+                 nums(get(c, "dividends"), who + " dividend yield")},
+                std::get<quantModeling::SmileNodeCurve>(vols)};
+    }
+
+    bk::NoteSettings note_settings(int space_steps, int time_steps)
+    {
+        bk::NoteSettings s;
+        s.space_steps = space_steps;
+        s.time_steps = time_steps;
+        return s;
+    }
+
+    py::dict value_notes_py(const py::iterable &notes, const py::dict &market, int space_steps, int time_steps)
+    {
+        const std::vector<bk::AutocallNote> ns = read_notes(notes);
+        const bk::NoteMarket m = read_note_market(market, "market");
+        py::dict values;
+        const bk::NoteModel model(m.vols, note_settings(space_steps, time_steps));
+        for (const bk::AutocallNote &n : ns)
+            values[py::str(n.key)] = model.value(n, m.spot, m.curve);
+        py::dict out;
+        out["values"] = values;
+        out["fit_error"] = model.fit_error();
+        return out;
+    }
+
+    double note_fair_coupon_py(const py::dict &note, const py::dict &market, double value, int space_steps, int time_steps)
+    {
+        return bk::fair_coupon(read_note(note), read_note_market(market, "market"), value,
+                               note_settings(space_steps, time_steps));
+    }
+
+    py::dict explain_notes_py(const py::iterable &notes, const py::dict &open, const py::dict &close, double elapsed,
+                              int space_steps, int time_steps)
+    {
+        const std::vector<bk::AutocallNote> ns = read_notes(notes);
+        const bk::NoteMarket m0 = read_note_market(open, "open"), m1 = read_note_market(close, "close");
+        std::vector<bk::NoteExplain> res;
+        {
+            py::gil_scoped_release release;
+            res = bk::explain_notes(ns, m0, m1, elapsed, note_settings(space_steps, time_steps));
+        }
+        py::dict out;
+        for (const bk::NoteExplain &e : res)
+        {
+            py::dict o = explain_dict(e.pnl);
+            o["event"] = e.event;
+            o["cash"] = e.cash;
+            o["ended"] = e.ended;
+            o["delta"] = e.delta;
+            o["gamma"] = e.gamma;
+            o["vega"] = e.vega;
+            out[py::str(e.key)] = o;
+        }
+        return out;
+    }
 } // namespace
 
 void register_book(py::module_ &m)
@@ -575,10 +730,33 @@ void register_book(py::module_ &m)
           "slices [{expiry (years), forward, strikes, vols}], each fitted by least squares with "
           "vol = level + skew x + curvature x^2, x = ln(K / F) / sqrt(T), then read at the `pillars` (years; none: "
           "the slices' own expiries). Returns {expiries, level, skew, curvature}, as explain_book takes them.");
+    m.def("smile_node_curve", &smile_node_curve_py, py::arg("slices"), py::arg("pillars") = std::vector<double>{},
+          py::arg("nodes") = py::none(), py::arg("range") = py::none(),
+          "A vol surface reduced to the vols of the smile at a few fixed moneynesses per maturity "
+          "(blueprint/wp/40-exotic-desk.md, sections 11 and 12): slices as for smile_factor_curve, each fitted by a "
+          "natural cubic spline of x = ln(K / F) / sqrt(T) through `nodes` (none: -1, -0.6, -0.35, -0.15, 0, 0.15, "
+          "0.35) on the quotes with x in `range` (none: -1.5 to 0.8), then read at the `pillars`. Returns {expiries, "
+          "nodes, range, vols: one row an expiry}, which explain_book takes in place of smile_factor_curve's.");
     m.def("explain_book", &explain_book_py, py::arg("request"),
           "The P&L of a book held still from one close to the next, explained by the sensitivities of the first and "
           "the moves of the risk factors (blueprint/wp/40-exotic-desk.md). request: 'open' and 'close', two value_book "
           "requests on the same positions, and 'vol_factors' {underlying: {open, close}}, each as smile_factor_curve "
-          "returns it, on the same pillars. Returns, per position, per underlying and in total, the actual P&L, its "
+          "or smile_node_curve returns it, both of the same kind and on the same pillars. Returns, per position, per underlying and in total, the actual P&L, its "
           "terms, their sum and what is left unexplained.");
+    m.def("value_notes", &value_notes_py, py::arg("notes"), py::arg("market"), py::arg("space_steps") = 400,
+          py::arg("time_steps") = 200,
+          "Autocallable notes valued by the 1D PDE on the local vol that reprices a surface of smile nodes "
+          "(blueprint/wp/40-exotic-desk.md, section 13). A note: {key, initial (the spot of the issue), coupon (of the "
+          "notional, per period elapsed), past (observations gone by), observations (years to those left), recall = 1, "
+          "protection = 0.7, notional = 100}. market: {spot, curve: {times, rates, dividends}, vols: as smile_node_curve "
+          "returns it}. Returns {values: {key: value}, fit_error: rms, in vol, of the worst expiry}.");
+    m.def("note_fair_coupon", &note_fair_coupon_py, py::arg("note"), py::arg("market"), py::arg("value"),
+          py::arg("space_steps") = 400, py::arg("time_steps") = 200,
+          "The coupon that gives an autocallable note this value.");
+    m.def("explain_notes", &explain_notes_py, py::arg("notes"), py::arg("open"), py::arg("close"), py::arg("elapsed"),
+          py::arg("space_steps") = 400, py::arg("time_steps") = 200,
+          "The P&L of autocallable notes between two closes `elapsed` years apart, in the terms of explain_book plus "
+          "'event', what an observation adds to them; with the cash paid, whether the note ended, and at the open its "
+          "delta and gamma at a fixed vol per strike and its vega to each node, [pillar][node]. Markets as in "
+          "value_notes; the close's curve holds the open's expiries.");
 }

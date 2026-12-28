@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace quantModeling::book
 {
@@ -49,14 +51,63 @@ namespace quantModeling::book
                 fail(who + "its times to expiry on the two dates do not differ by the time elapsed");
         }
 
-        const SmileFactorCurve &factors_of(const std::map<std::string, SmileFactorCurve> &by_key,
-                                           const std::string &key, const char *date)
+        const VolFactors &factors_of(const std::map<std::string, VolFactors> &by_key, const std::string &key,
+                                     const char *date)
         {
             const auto it = by_key.find(key);
             if (it == by_key.end())
                 fail("underlying " + key + " has options and no vol factors at the " + date);
-            it->second.check();
+            std::visit([](const auto &c)
+                       { c.check(); },
+                       it->second);
             return it->second;
+        }
+
+        /// The move of the vol at one strike, as the factors see it.
+        struct VolMove
+        {
+            Real roll = 0.0; ///< the strike sliding along the open's smile
+            Real level = 0.0, skew = 0.0, curvature = 0.0;
+        };
+
+        /// Between moneyness x0 at expiry t0, on the open's surface, and x1 at
+        /// t1 on the close's.
+        VolMove vol_move(const SmileFactorCurve &open, const SmileFactorCurve &close, Real x0, Time t0, Real x1, Time t1)
+        {
+            const SmileFactors before = open.at(t0); // the open's factors, the open's expiry
+            const SmileFactors rolled = open.at(t1); // the open's factors, the close's expiry
+            const SmileFactors after = close.at(t1);
+            return {rolled.vol(x1) - before.vol(x0), after.level - rolled.level, (after.skew - rolled.skew) * x1,
+                    (after.curvature - rolled.curvature) * x1 * x1};
+        }
+
+        VolMove vol_move(const SmileNodeCurve &open, const SmileNodeCurve &close, Real x0, Time t0, Real x1, Time t1)
+        {
+            const SmileNodes before = open.at(t0), rolled = open.at(t1), after = close.at(t1);
+            const Real move = after.vol(x1) - rolled.vol(x1), level = after.vol(0.0) - rolled.vol(0.0),
+                       skew = (after.slope(0.0) - rolled.slope(0.0)) * x1;
+            return {rolled.vol(x1) - before.vol(x0), level, skew, move - level - skew};
+        }
+
+        VolMove vol_move(const VolFactors &open, const VolFactors &close, const std::string &underlying, Real x0,
+                         Time t0, Real x1, Time t1)
+        {
+            if (open.index() != close.index())
+                fail("underlying " + underlying + ": the vol factors must be of the same kind on the two dates");
+            return std::visit(
+                [&](const auto &c0)
+                {
+                    const auto &c1 = std::get<std::decay_t<decltype(c0)>>(close);
+                    if (c0.expiries != c1.expiries)
+                        fail("underlying " + underlying +
+                             ": the vol factors must be on the same pillars on the two dates");
+                    if constexpr (std::is_same_v<std::decay_t<decltype(c0)>, SmileNodeCurve>)
+                        if (!(c0.grid == c1.grid))
+                            fail("underlying " + underlying +
+                                 ": the vol factors must be on the same nodes on the two dates");
+                    return vol_move(c0, c1, x0, t0, x1, t1);
+                },
+                open);
         }
 
         /// The dividends of the open that went ex by the close.
@@ -319,19 +370,12 @@ namespace quantModeling::book
             t.dividend = s.dividend_rho * (u1.dividend_yield - u0.dividend_yield) + s.revised_dividends;
             if (p.kind == PositionKind::Option)
             {
-                const SmileFactorCurve &c0 = factors_of(request.open_factors, p.underlying, "open");
-                const SmileFactorCurve &c1 = factors_of(request.close_factors, p.underlying, "close");
-                if (c0.expiries != c1.expiries)
-                    fail("underlying " + p.underlying + ": the vol factors must be on the same pillars on the two dates");
+                const VolFactors &c0 = factors_of(request.open_factors, p.underlying, "open");
+                const VolFactors &c1 = factors_of(request.close_factors, p.underlying, "close");
                 const Real x0 = smile_moneyness(p.strike, r0.forward, r0.time_to_expiry);
                 const Real x1 = smile_moneyness(p.strike, r1.forward, r1.time_to_expiry);
-                const SmileFactors before = c0.at(r0.time_to_expiry); // the open's factors, the open's expiry
-                const SmileFactors rolled = c0.at(r1.time_to_expiry); // the open's factors, the close's expiry
-                const SmileFactors after = c1.at(r1.time_to_expiry);
-                const Real roll = rolled.vol(x1) - before.vol(x0);
-                const Real level = after.level - rolled.level;
-                const Real skew = (after.skew - rolled.skew) * x1;
-                const Real curvature = (after.curvature - rolled.curvature) * x1 * x1;
+                const auto [roll, level, skew, curvature] =
+                    vol_move(c0, c1, p.underlying, x0, r0.time_to_expiry, x1, r1.time_to_expiry);
                 const Real move = roll + level + skew + curvature;
                 t.vega_roll = s.vega * roll;
                 t.vega_level = s.vega * level;
