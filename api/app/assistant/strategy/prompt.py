@@ -252,7 +252,8 @@ def page_runs() -> str:
         "  that much before the decision.\n"
         f"  It does NOT read {not_read}, and does not allow short selling or\n"
         "  borrowing (no short leg, no rank_weights, proportional,\n"
-        "  betting_against_beta or ts_momentum, no gross above 100%).\n"
+        "  betting_against_beta, ts_momentum, pairs_distance, stat_arb_residual\n"
+        "  or stat_arb_pca, no gross above 100%).\n"
         "  If the user asks for one of these, say so plainly and offer the\n"
         "  nearest strategy this page can run; never swap it silently.\n"
     )
