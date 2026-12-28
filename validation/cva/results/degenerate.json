@@ -1,0 +1,15 @@
+{
+ "option_percent": 0.34273976005464446,
+ "option_price": 293969.5464662036,
+ "option_error_percent": 0.3451778138362412,
+ "forward_gap": 4032.3645144031034,
+ "never": 0.0,
+ "mirror": 0.0,
+ "no_vol": -1751.3653021460825,
+ "no_vol_exact": -1751.3835217517062,
+ "offset": 0.0,
+ "run": {
+  "commit": "3a761fa997",
+  "seconds": 13
+ }
+}
