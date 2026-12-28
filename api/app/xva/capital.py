@@ -130,7 +130,10 @@ def _capital_method(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
     notional, dates, side), which a script does not carry; the internal models
     method reads the exposure off the simulation, whatever the trade."""
     asked = req.capital.method
-    scripted = any(s.kind == "script" for s in specs)
+    scripted = any(
+        s.kind == "script" or (s.kind == "equity_script" and s.average is None)
+        for s in specs
+    )
     if asked == "sa_ccr" and scripted:
         raise XvaInputError(
             "The standardised approach (SA-CCR) needs a supervisory description of "
@@ -147,12 +150,33 @@ def _capital_method(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
             "at default is read off the simulation instead, as the internal "
             "models method does: 1.4 × the Effective EPE."
         )
+    if _has_asset(specs) and _two_currencies(specs):
+        return "sa_ccr", (
+            "Every trade has a supervisory description for the standardised "
+            "approach (SA-CCR), the method a bank uses without an approved model: "
+            "each currency's rate trades form a hedging set, a forward or a "
+            "cross-currency swap is a foreign-exchange trade, by the notional of its "
+            "euro leg converted into dollars, and an equity option is an equity "
+            "trade, by the price of the shares it is on. The add-ons of the asset "
+            "classes add up, whatever the simulated correlations."
+        )
     if _has_asset(specs):
         return "sa_ccr", (
             "Every trade has a supervisory description for the standardised "
             "approach (SA-CCR), the method a bank uses without an approved model: "
             "the rate trades form the dollar hedging set, and an equity option is "
             "an equity trade, by the price of the shares it is on."
+            + (
+                " A digital option is the collar of two European options around its "
+                "strike, capped by its payoff."
+                if any(s.kind == "equity_digital" for s in specs)
+                else ""
+            )
+            + (
+                " An option on an average is described by the average so far."
+                if any(s.kind == "equity_script" for s in specs)
+                else ""
+            )
         )
     if _two_currencies(specs):
         return "sa_ccr", (

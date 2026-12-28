@@ -156,6 +156,13 @@ namespace quantModeling
         /// S_C(t_i): the survival the drift is compensated with, which has to
         /// be that of the adjustments.
         std::vector<Real> survival;
+        /**
+         * @brief Per trade, what the drift before the default multiplies the
+         *        underlying price of ExposurePaths::option_underlying by, date
+         *        by date; empty for a trade whose underlying price is not a
+         *        spot (a swaption) or was not kept.
+         */
+        std::vector<std::vector<Real>> underlying_factor;
         /// Not compensated: `alive` is the cube without the jump.
         bool compensated = true;
         /// The counterparty alive: the spots times S_C(t)^J. What the margin

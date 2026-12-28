@@ -1,6 +1,7 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 
 #include "adjoint_support.hpp"
+#include "regression_adjoint.hpp"
 
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/aad/tape.hpp"
@@ -64,7 +65,44 @@ namespace quantModeling
                     out.push_back(x);
                 return out;
             }
+
+            /// The same inputs in another number type, as constants or leaves.
+            template <class U>
+            Params<U> as() const
+            {
+                Params<U> q;
+                for (const T &z : zero)
+                    q.zero.emplace_back(z);
+                q.a = U(a);
+                q.sigma = U(sigma);
+                for (const T &h : hazard_c)
+                    q.hazard_c.emplace_back(h);
+                for (const T &h : hazard_i)
+                    q.hazard_i.emplace_back(h);
+                q.lgd_c = U(lgd_c);
+                q.lgd_i = U(lgd_i);
+                q.spread_b = U(spread_b);
+                q.spread_l = U(spread_l);
+                return q;
+            }
         };
+
+        /// An option with several exercise dates, valued by regression until it
+        /// is exercised.
+        struct Callable
+        {
+            std::size_t trade;
+            FittedValue fit;
+            RegressionSlopes slopes;
+            /// Per right, the half-width of its ramp.
+            std::vector<Real> widths;
+        };
+
+        /// True for a trade that is a sum of bonds at every date.
+        bool is_linear(const xva::ProgramTrade &trade)
+        {
+            return trade.expiry < 0 && trade.exercise_begin == trade.exercise_end;
+        }
 
         /// What does not depend on the inputs.
         struct Fixed
@@ -81,6 +119,16 @@ namespace quantModeling
             CollateralPlan plan;
             std::vector<Real> widths;
             std::uint64_t seed = 0;
+            std::vector<Callable> callables;
+
+            /// XvaValues::smoothing_widths.
+            std::vector<Real> all_widths() const
+            {
+                std::vector<Real> out = widths;
+                for (const Callable &c : callables)
+                    out.insert(out.end(), c.widths.begin(), c.widths.end());
+                return out;
+            }
 
             /**
              * The trades that are not options, netted: at each date, the
@@ -108,7 +156,7 @@ namespace quantModeling
                 netted_begin.assign(1, 0);
                 linear_trades.clear();
                 for (std::size_t k = 0; k < program.trades.size(); ++k)
-                    if (program.trades[k].expiry < 0)
+                    if (is_linear(program.trades[k]))
                         linear_trades.push_back(k);
                 for (std::size_t i = 0; i < times.size(); ++i)
                 {
@@ -202,15 +250,18 @@ namespace quantModeling
             /// Per output, the weight of each reporting date.
             std::array<std::vector<T>, kXvaOutputs> weights;
             T held_today;
+            /// Per Fixed::callables: its regressions' coefficients.
+            std::vector<std::vector<T>> fitted;
         };
 
+        /// The coefficients of the trades and the dynamics: what a path of the
+        /// pilot reads as well.
         template <class T>
-        void build(const Fixed &f, const Params<T> &p, Setup<T> &s)
+        void build_terms(const Fixed &f, Model<T> &m, Setup<T> &s)
         {
             using std::exp;
             using std::sqrt;
             const xva::ExposureProgram &prog = f.program;
-            Model<T> m(f, p);
             // y(t) is asked for at every grid date, many times over.
             std::map<Time, T> y_cache;
             const auto y = [&](Time t)
@@ -242,6 +293,33 @@ namespace quantModeling
                     const xva::ProgramDate &date = prog.date_records[static_cast<std::size_t>(trade.date_begin) + i];
                     for (int j = date.exp_begin; j < date.exp_end; ++j)
                         s.exps[static_cast<std::size_t>(j)] = bond(prog.exp_sources[static_cast<std::size_t>(j)]);
+                }
+            }
+            // What the exercises enter into, from their dates on. The swaps of
+            // the later dates are parts of the earlier ones' and share their
+            // bonds, up to the amount.
+            std::map<std::pair<Time, Time>, xva::BasicProgramExp<T>> units;
+            for (const Callable &c : f.callables)
+            {
+                const xva::ProgramTrade &trade = prog.trades[c.trade];
+                for (int k = trade.exercise_begin; k < trade.exercise_end; ++k)
+                {
+                    const xva::ProgramExercise &e = prog.exercises[static_cast<std::size_t>(k)];
+                    const xva::ProgramTrade &entered = prog.entered[static_cast<std::size_t>(e.entered)];
+                    const std::size_t end = trade.cash_settled != 0 ? static_cast<std::size_t>(e.date) + 1 : f.times.size();
+                    for (std::size_t i = static_cast<std::size_t>(e.date); i < end; ++i)
+                    {
+                        const xva::ProgramDate &date =
+                            prog.date_records[static_cast<std::size_t>(entered.date_begin) + i];
+                        for (int j = date.exp_begin; j < date.exp_end; ++j)
+                        {
+                            const xva::BondSource &b = prog.exp_sources[static_cast<std::size_t>(j)];
+                            auto at = units.find({b.from, b.to});
+                            if (at == units.end())
+                                at = units.emplace(std::pair{b.from, b.to}, bond({1.0, b.from, b.to})).first;
+                            s.exps[static_cast<std::size_t>(j)] = {T(b.raw * at->second.amount), at->second.G};
+                        }
+                    }
                 }
             }
             s.netted.reserve(f.netted.size());
@@ -295,6 +373,15 @@ namespace quantModeling
                 s.dynamics.weight_G.push_back(G);
                 previous = t;
             }
+        }
+
+        template <class T>
+        void build(const Fixed &f, const Params<T> &p, Setup<T> &s)
+        {
+            Model<T> m(f, p);
+            build_terms(f, m, s);
+            for (const Callable &c : f.callables)
+                s.fitted.push_back(c.slopes.template coefficients<T>());
 
             push_default_and_funding_weights<T>(f, p, s);
 
@@ -302,7 +389,9 @@ namespace quantModeling
             s.held_today = T(0.0);
             if (f.collateralised)
             {
-                const T value = program_value_today(prog, s, m);
+                T value = program_value_today(f.program, s, m);
+                for (const Callable &c : f.callables)
+                    value += f.program.trades[c.trade].quantity * c.slopes.template value_today<T>(p.all());
                 s.held_today =
                     balance_after_call(T(0.0), variation_margin_required(value, f.plan.terms), f.plan.terms);
             }
@@ -321,6 +410,148 @@ namespace quantModeling
             std::vector<T> state, value, flow, held;
             explicit Workspace(std::size_t n)
                 : state(n), value(n), flow(n), held(n) {}
+        };
+
+        /**
+         * An option with several exercise dates on one path, added to the
+         * value (and to the cash flows) of the netting set. On each date the
+         * holder exercises when the entered trade is worth more than waiting,
+         * max(C, 0); the indicator is a ramp over [-width, width] of the
+         * difference. Within it the path holds both: what it exercised into,
+         * in that proportion, and the option for the rest.
+         */
+        template <class T>
+        void add_callable(const Fixed &f, const Setup<T> &s, std::size_t c, const xva::BasicProgramView<T> &view,
+                          bool flows, Workspace<T> &ws)
+        {
+            const Callable &callable = f.callables[c];
+            const xva::ProgramTrade &trade = f.program.trades[callable.trade];
+            const std::vector<T> &fitted = s.fitted[c];
+            const Real q = trade.quantity;
+            const int n = static_cast<int>(f.times.size());
+            const T *state = ws.state.data();
+            const auto waiting = [&](int i)
+            {
+                return xva::program_positive(
+                    callable.fit.value(static_cast<std::size_t>(i), state + i, fitted.data()));
+            };
+            T alive(1.0); // the part of the option still held
+            int i = 0;
+            for (int k = trade.exercise_begin; k < trade.exercise_end; ++k)
+            {
+                const xva::ProgramExercise &e = f.program.exercises[static_cast<std::size_t>(k)];
+                const xva::ProgramTrade &entered = f.program.entered[static_cast<std::size_t>(e.entered)];
+                for (; i < e.date; ++i)
+                    ws.value[i] += q * alive * waiting(i);
+                const T exercise = xva::program_linear_value(view, entered, e.date, state);
+                const T hold = waiting(e.date);
+                const T gain = exercise - hold;
+                const Real width = callable.widths[static_cast<std::size_t>(k - trade.exercise_begin)];
+                const Real v = value_of(gain);
+                const bool whole = width > 0.0 ? v >= width : v >= 0.0 && value_of(exercise) > 0.0;
+                const bool none = !whole && (!(width > 0.0) || v <= -width);
+                ++i;
+                if (none)
+                {
+                    ws.value[e.date] += q * alive * hold;
+                    continue;
+                }
+                const T part = whole ? alive : T(alive * (0.5 + gain / (2.0 * width)));
+                if (trade.cash_settled != 0)
+                {
+                    if (flows)
+                        ws.flow[e.date] += q * part * exercise;
+                }
+                else
+                {
+                    ws.value[e.date] += q * part * exercise;
+                    for (int j = e.date + 1; j < n; ++j)
+                    {
+                        ws.value[j] += q * part * xva::program_linear_value(view, entered, j, state);
+                        if (flows)
+                            ws.flow[j] += q * part * xva::program_linear_cashflow(view, entered, j, state);
+                    }
+                }
+                if (whole)
+                    return;
+                alive = alive - part;
+                ws.value[e.date] += q * alive * hold;
+            }
+        }
+
+        /// One path of the pilot, for regression_slopes(): the paths of
+        /// HullWhiteExposureEngine::draw_pilot and the targets of the fit.
+        struct PilotReplay
+        {
+            const Fixed &f;
+            const Callable &callable;
+            Real dispersion;
+
+            template <class T>
+            struct Space
+            {
+                std::vector<T> state, phi;
+                std::vector<Real> normal;
+            };
+            template <class T>
+            Space<T> workspace() const
+            {
+                return {std::vector<T>(f.times.size()), {}, std::vector<Real>(f.times.size() + 1)};
+            }
+
+            template <class T>
+            void operator()(const Setup<T> &s, Space<T> &ws, std::size_t path, std::uint8_t *memo, bool decide,
+                            Score<T> &score, std::vector<Real> *normal,
+                            const std::vector<std::size_t> &normal_begin) const
+            {
+                using std::exp;
+                const xva::BasicProgramView<T> view = s.view(f.program);
+                const xva::ProgramTrade &trade = f.program.trades[callable.trade];
+                const std::size_t n = f.times.size();
+                PhiloxGaussianSource gaussian(~f.seed, path);
+                T x(dispersion * gaussian.next());
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    x = s.dynamics.decay[i] * x + s.dynamics.drift[i] + s.dynamics.sd[i] * gaussian.next();
+                    ws.state[i] = x;
+                }
+                const auto deflator = [&](std::size_t i)
+                { return T(s.dynamics.weight_scale[i] * exp(s.dynamics.weight_G[i] * ws.state[i])); };
+
+                T held(0.0); // deflated, of the exercise after date i
+                bool any = false;
+                int next = trade.exercise_end;
+                const std::size_t last = static_cast<std::size_t>(f.program.exercises[static_cast<std::size_t>(next - 1)].date);
+                for (std::size_t i = last + 1; i-- > 0;)
+                {
+                    if (decide)
+                        memo[i] = callable.fit.fitted(i)
+                                      ? static_cast<std::uint8_t>(callable.fit.bucket(i, value_of(ws.state[i])) -
+                                                                  callable.fit.bucket_begin[i])
+                                      : std::uint8_t{0};
+                    if (callable.fit.fitted(i))
+                        add_to_score(callable.fit, callable.fit.bucket_begin[i] + (memo[i] & kBucket), &ws.state[i],
+                                     any ? T(held / deflator(i)) : T(0.0), score, ws.phi, normal, normal_begin);
+                    const xva::ProgramExercise &e = f.program.exercises[static_cast<std::size_t>(std::max(next - 1, trade.exercise_begin))];
+                    if (next == trade.exercise_begin || static_cast<std::size_t>(e.date) != i)
+                        continue;
+                    --next;
+                    if (!decide && (memo[i] & kExercised) == 0)
+                        continue;
+                    const T exercise = xva::program_linear_value(view, f.program.entered[static_cast<std::size_t>(e.entered)],
+                                                                 e.date, ws.state.data());
+                    if (decide)
+                    {
+                        const Real v = value_of(exercise), state = value_of(ws.state[i]);
+                        if (!(v > 0.0 && v >= callable.fit.value(i, &state, callable.fit.beta.data())))
+                            continue;
+                        memo[i] |= kExercised;
+                    }
+                    held = exercise * deflator(i);
+                    any = true;
+                }
+                score.today += held;
+            }
         };
 
         /// One path: its state, the value of the netting set at every date,
@@ -386,7 +617,7 @@ namespace quantModeling
                 const xva::ProgramTrade &trade = prog.trades[k];
                 const Real q = trade.quantity;
                 const int e = trade.expiry;
-                if (e < 0)
+                if (e < 0) // a sum of bonds, above, or a callable, below
                     continue;
                 for (int i = 0; i < e; ++i)
                     ws.value[i] += q * xva::program_option_value(view, trade, i, state);
@@ -419,6 +650,9 @@ namespace quantModeling
                 }
             }
 
+            for (std::size_t c = 0; c < f.callables.size(); ++c)
+                add_callable(f, s, c, view, flows, ws);
+
             const CollateralPlanView plan = view_of(f);
             if (f.collateralised)
                 collateral_balances(plan, ws.value.data(), ws.held.data(), s.held_today);
@@ -447,10 +681,13 @@ namespace quantModeling
         std::vector<XvaRiskFactor> factors;
         std::vector<Time> tenors;
         std::vector<std::string> labels;
+        std::shared_ptr<HeldRegressions> kept;
+        double fit_seconds = 0.0;
     };
 
     void HullWhiteExposureEngine::prepare_risk_run(ExposureSimulationSettings &settings,
-                                                   const XvaRiskInputs &inputs, RiskRun &run)
+                                                   const XvaRiskInputs &inputs, RiskRun &run, bool slopes,
+                                                   ThreadPool *pool)
     {
         if (trades_.empty())
             throw InvalidInput("exposure engine: no trade");
@@ -480,16 +717,44 @@ namespace quantModeling
 
         Fixed &f = run.fixed;
         ExposurePaths head;
-        prepare(settings, head);
+        for (std::size_t k = 0; k < trades_.size(); ++k)
+        {
+            if (trades_[k].value->needs_range())
+                throw InvalidInput("xVA risks: trade " + std::to_string(k) +
+                                   " is tabulated on nodes of the state, which are not differentiated; add its "
+                                   "regression instead, make_future_value(bermudan, model, AmcSettings{})");
+            if (trades_[k].value->needs_pilot() && !trades_[k].value->has_program())
+                throw InvalidInput("xVA risks: trade " + std::to_string(k) +
+                                   " is valued by a regression of its cash flows; its sensitivities are not "
+                                   "computed");
+        }
+        const Dynamics dynamics = prepare(settings, head);
+        const auto fitting = std::chrono::steady_clock::now();
+        const std::size_t pilot = fit_regressions(settings, dynamics, head.times, 0);
+        if (pilot > 0)
+            run.fit_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fitting).count();
         f.times = head.times;
         f.seed = settings.seed;
         Real value_today = 0.0;
         for (std::size_t k = 0; k < trades_.size(); ++k)
         {
-            if (!trades_[k].value->closed_form() || !trades_[k].value->compile(f.program))
+            if (!trades_[k].value->compile(f.program))
                 throw InvalidInput("xVA risks: trade " + std::to_string(k) +
-                                   " has no closed form on a path to differentiate; its sensitivities are not computed");
-            f.program.trades.back().quantity = trades_[k].quantity;
+                                   " has no formula on a path; its sensitivities are not computed");
+            xva::ProgramTrade &trade = f.program.trades.back();
+            trade.quantity = trades_[k].quantity;
+            if (trade.exercise_begin < trade.exercise_end)
+            {
+                Callable c;
+                c.trade = k;
+                for (std::size_t i = 0; i < f.times.size(); ++i)
+                {
+                    const xva::ProgramContinuation &at =
+                        f.program.continuations[static_cast<std::size_t>(trade.continuation_begin) + i];
+                    c.fit.add(f.program.buckets, at.bucket_begin, at.buckets);
+                }
+                f.callables.push_back(std::move(c));
+            }
             value_today += trades_[k].quantity * trades_[k].value->value_today();
         }
 
@@ -531,15 +796,104 @@ namespace quantModeling
         add(XvaRiskFactor::Sigma, 0.0, "Hull-White volatility");
         add_credit_and_funding(add, inputs, f, p);
 
+        // How the fitted values move with the curve and the model: the pilot
+        // again, in the inputs before the credit ones.
+        if (!f.callables.empty())
+        {
+            const std::size_t market = p.zero.size() + 2;
+            const HeldRegressions *held = inputs.regressions.get();
+            if (held != nullptr && held->trades.size() != f.callables.size())
+                throw InvalidInput("xVA risks: the regressions held are another netting set's");
+            if (inputs.keep_regressions)
+            {
+                run.kept = std::make_shared<HeldRegressions>();
+                run.kept->trades.resize(f.callables.size());
+            }
+            for (std::size_t c = 0; c < f.callables.size(); ++c)
+            {
+                Callable &callable = f.callables[c];
+                if (held != nullptr)
+                {
+                    const HeldRegression &from = held->trades[c];
+                    if (from.fit.dates() != f.times.size() || from.memo.size() != pilot * f.times.size())
+                        throw InvalidInput("xVA risks: the regressions held are another run's");
+                    callable.fit = from.fit;
+                }
+                callable.slopes.beta = callable.fit.beta;
+                callable.slopes.today = trades_[callable.trade].value->value_today();
+            }
+            if (slopes || held != nullptr || run.kept != nullptr)
+            {
+                Setup<Real> base;
+                {
+                    Model<Real> m(f, p);
+                    build_terms(f, m, base);
+                }
+                // A set-up in this number type takes nine times the memory of
+                // `base`, over a hundred megabytes for twenty Bermudans of 30
+                // years on a margin period's dates: one at a time, and no more
+                // than a quarter of the limit.
+                const std::size_t needed = base.exps.size() * sizeof(xva::BasicProgramExp<Direction>);
+                if (slopes && needed > settings.memory_limit_bytes / 4)
+                    throw InvalidInput("xVA risks: differentiating the regressions of these trades needs " +
+                                       std::to_string(needed >> 20) + " MiB, which exceeds the memory limit; "
+                                                                      "split the netting set, or remove some trades with early exercise");
+                std::vector<Setup<Direction>> tangents(slopes ? 1 : 0);
+                for (std::size_t first = 0; first == 0 || (slopes && first < market); first += kDirections)
+                {
+                    std::vector<std::size_t> moving;
+                    if (slopes)
+                    {
+                        Params<Direction> q = p.as<Direction>();
+                        const std::vector<const Direction *> leaves = q.all();
+                        for (std::size_t j = first; j < std::min(market, first + kDirections); ++j)
+                        {
+                            const_cast<Direction *>(leaves[j])->d[j - first] = 1.0;
+                            moving.push_back(j);
+                        }
+                        tangents[0] = {};
+                        Model<Direction> m(f, q);
+                        build_terms(f, m, tangents[0]);
+                    }
+                    for (std::size_t c = 0; c < f.callables.size(); ++c)
+                    {
+                        Callable &callable = f.callables[c];
+                        const Real today = trades_[callable.trade].value->value_today();
+                        RegressionSlopes part = regression_slopes(
+                            callable.fit, today, moving, pilot, base, tangents,
+                            PilotReplay{f, callable, pilot_dispersion_}, pool, held != nullptr ? &held->trades[c] : nullptr,
+                            run.kept && first == 0 ? &run.kept->trades[c] : nullptr);
+                        if (first == 0)
+                            callable.slopes = std::move(part);
+                        else
+                            callable.slopes.append(part);
+                    }
+                }
+            }
+        }
+
         // The ramp of each option: a fraction of the standard deviation of
         // its underlying's value at the expiry, |dV/dx| sd(x) at the mean
         // state.
         const std::size_t K = f.program.trades.size();
+        std::size_t rights = 0;
+        for (Callable &c : f.callables)
+        {
+            const xva::ProgramTrade &trade = f.program.trades[c.trade];
+            c.widths.assign(static_cast<std::size_t>(trade.exercise_end - trade.exercise_begin), 0.0);
+            rights += c.widths.size();
+        }
         if (!inputs.smoothing_widths.empty())
         {
-            if (inputs.smoothing_widths.size() != K)
-                throw InvalidInput("xVA risks: one smoothing width per trade is needed");
-            f.widths = inputs.smoothing_widths;
+            if (inputs.smoothing_widths.size() != K + rights)
+                throw InvalidInput("xVA risks: one smoothing width per trade is needed, then one per exercise "
+                                   "date of those that have several");
+            auto from = inputs.smoothing_widths.begin();
+            f.widths.assign(from, from + static_cast<std::ptrdiff_t>(K));
+            from += static_cast<std::ptrdiff_t>(K);
+            for (Callable &c : f.callables)
+                for (Real &w : c.widths)
+                    w = *from++;
             return;
         }
         f.widths.assign(K, 0.0);
@@ -572,13 +926,35 @@ namespace quantModeling
             }
             f.widths[k] = inputs.exercise_smoothing * std::abs(slope) * sd[e];
         }
+        for (Callable &c : f.callables)
+        {
+            const xva::ProgramTrade &trade = f.program.trades[c.trade];
+            const xva::ProgramView view = setup.view(f.program);
+            std::vector<Real> state(f.times.size());
+            for (std::size_t k = 0; k < c.widths.size(); ++k)
+            {
+                const xva::ProgramExercise &e =
+                    f.program.exercises[static_cast<std::size_t>(trade.exercise_begin) + k];
+                const std::size_t i = static_cast<std::size_t>(e.date);
+                const xva::ProgramTrade &entered = f.program.entered[static_cast<std::size_t>(e.entered)];
+                const auto gain = [&](Real x)
+                {
+                    state[i] = x;
+                    return xva::program_linear_value(view, entered, e.date, state.data()) -
+                           std::max(c.fit.value(i, &x, c.slopes.beta.data()), 0.0);
+                };
+                c.widths[k] = ramp_width(gain, mean[i], sd[i], inputs.exercise_smoothing);
+            }
+        }
     }
 
     XvaValues HullWhiteExposureEngine::xva_values(ExposureSimulationSettings settings,
                                                   const XvaRiskInputs &inputs, ThreadPool *pool)
     {
         RiskRun run;
-        prepare_risk_run(settings, inputs, run);
+        const auto started = std::chrono::steady_clock::now();
+        prepare_risk_run(settings, inputs, run, false, pool);
+        const double prepared = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         const Fixed &f = run.fixed;
         Setup<Real> setup;
         build(f, run.params, setup);
@@ -588,7 +964,10 @@ namespace quantModeling
             { return Workspace<Real>(f.times.size()); },
             [&](Workspace<Real> &ws, std::size_t path, std::array<Real, kXvaOutputs> &out)
             { evaluate_path(f, setup, path, ws, out); });
-        result.smoothing_widths = f.widths;
+        result.smoothing_widths = f.all_widths();
+        result.regressions = run.kept;
+        result.fit_seconds = run.fit_seconds;
+        result.replay_seconds = f.callables.empty() ? 0.0 : prepared - run.fit_seconds;
         return result;
     }
 
@@ -596,7 +975,9 @@ namespace quantModeling
                                                 const XvaRiskInputs &inputs, ThreadPool *pool)
     {
         RiskRun run;
-        prepare_risk_run(settings, inputs, run);
+        const auto started = std::chrono::steady_clock::now();
+        prepare_risk_run(settings, inputs, run, inputs.move_regressions, pool);
+        const double prepared = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         const Fixed &f = run.fixed;
         XvaRisks result = xva_risks_over_batches<Params<Number>, Setup<Number>>(
             settings.paths, pool, run.params.all(),
@@ -604,26 +985,24 @@ namespace quantModeling
             {
                 // The inputs are the leaves, in the order of Params::all();
                 // the set-up is recorded once, before the mark.
-                const Params<Real> &p = run.params;
-                for (const Real z : p.zero)
-                    q.zero.emplace_back(z);
-                q.a = Number(p.a);
-                q.sigma = Number(p.sigma);
-                for (const Real h : p.hazard_c)
-                    q.hazard_c.emplace_back(h);
-                for (const Real h : p.hazard_i)
-                    q.hazard_i.emplace_back(h);
-                q.lgd_c = Number(p.lgd_c);
-                q.lgd_i = Number(p.lgd_i);
-                q.spread_b = Number(p.spread_b);
-                q.spread_l = Number(p.spread_l);
+                q = run.params.as<Number>();
                 build(f, q, setup);
                 return std::make_unique<Workspace<Number>>(f.times.size());
             },
             [&f](const Setup<Number> &setup, std::size_t path, Workspace<Number> &ws,
                  std::array<Number, kXvaOutputs> &out)
-            { evaluate_path(f, setup, path, ws, out); });
-        result.smoothing_widths = f.widths;
+            { evaluate_path(f, setup, path, ws, out); },
+            [&f](const Setup<Number> &setup, std::size_t output, Real *risks)
+            {
+                for (std::size_t c = 0; c < f.callables.size(); ++c)
+                    f.callables[c].slopes.chain([&](std::size_t j)
+                                                { return const_cast<Number &>(setup.fitted[c][j]).adjoint(output); },
+                                                risks);
+            });
+        result.smoothing_widths = f.all_widths();
+        result.regressions = run.kept;
+        result.fit_seconds = run.fit_seconds;
+        result.replay_seconds = f.callables.empty() ? 0.0 : prepared - run.fit_seconds;
         result.factors = run.factors;
         result.tenors = run.tenors;
         result.labels = run.labels;

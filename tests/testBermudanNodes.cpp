@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-// Issue #946, blueprint/wp/23-xva.md §14.25: the continuation value of
+// Issue #946, blueprint/wp/23-xva.md §14.31: the continuation value of
 // a Hull-White Bermudan on nodes of the state. The lattice asked at every
 // simulated state is the reference; the regression on a pilot, which knows
 // neither the lattice nor the nodes, is the second opinion.

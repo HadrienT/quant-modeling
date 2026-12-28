@@ -1,6 +1,6 @@
 // Items A1, A2 and A8 of blueprint/wp/23-xva.md §20 (issue #154): the
 // Hull-White Bermudan swaption valued by regression, against its lattice; and of
-// its continuation on nodes, the engine's (issue #946, §14.25).
+// its continuation on nodes, the engine's (issue #946, §14.31).
 //
 //   build/qm_bermudan_regression_bench dual [threads=2] [outer=2000] [inner=500] [pilot=80000]
 //   build/qm_bermudan_regression_bench coverage [threads=2] [paths=4000] [pilot=80000] [seeds=4] [market=0]

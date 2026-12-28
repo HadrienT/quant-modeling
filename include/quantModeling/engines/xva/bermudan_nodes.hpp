@@ -15,7 +15,7 @@ namespace quantModeling
     /**
      * @brief The continuation value of a Hull-White Bermudan at every date of
      *        an exposure grid, as piecewise polynomials of the state
-     *        (blueprint/wp/23-xva.md §14.25; issue #946).
+     *        (blueprint/wp/23-xva.md §14.31; issue #946).
      *
      * The state's transition is an exact Gaussian, so a value on nodes at one
      * exercise date gives the value at any earlier date and state by a closed

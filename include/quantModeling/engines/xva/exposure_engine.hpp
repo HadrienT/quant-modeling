@@ -675,7 +675,7 @@ namespace quantModeling
         /// (src/engines/xva/xva_risks.cpp).
         struct RiskRun;
         void prepare_risk_run(ExposureSimulationSettings &settings, const XvaRiskInputs &inputs,
-                              RiskRun &run);
+                              RiskRun &run, bool slopes, ThreadPool *pool);
 
         const HullWhiteCurveModel &model_;
         std::vector<Trade> trades_;

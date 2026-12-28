@@ -15,9 +15,18 @@ NOTIONAL = 10_000_000.0
 FOREIGN_NOTIONAL = 9_000_000.0
 #: The trades that exist only with two currencies.
 _FX_KINDS = ("fx_forward", "cross_currency_swap")
-#: The trades on a share: European options, a closed form on every path, and
-#: options that can be exercised early, valued by regression.
-_EQUITY_KINDS = ("equity_option", "american_option")
+#: The trades on a share: European and digital options, a closed form on every
+#: path; options that can be exercised early and payoff scripts, valued by
+#: regression.
+_EQUITY_KINDS = ("equity_option", "american_option", "equity_digital", "equity_script")
+#: Those with no sensitivity: what each is, and why.
+_NOT_DIFFERENTIATED = {
+    "script": "a script, valued by a regression of its cash flows that is not "
+    "differentiated",
+    "equity_digital": "a digital option is not differentiated here",
+    "equity_script": "a script on a share, valued by a regression that is not "
+    "differentiated",
+}
 #: The series the historical dynamics are estimated on, and from when.
 HISTORY_SERIES = "DGS3MO"
 HISTORY_SINCE = date(1990, 1, 1)

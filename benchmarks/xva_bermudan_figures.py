@@ -1,6 +1,6 @@
 """The xVA figures of the site for a Bermudan, on the test market of
 api/tests/test_xva.py: run at two commits to compare them (issue #946,
-blueprint/wp/23-xva.md section 14.25).
+blueprint/wp/23-xva.md section 14.31).
 
     PYTHONPATH=. python benchmarks/xva_bermudan_figures.py --out before.json
     PYTHONPATH=. python benchmarks/xva_bermudan_figures.py --against before.json

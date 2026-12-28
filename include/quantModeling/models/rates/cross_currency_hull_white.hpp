@@ -3,9 +3,11 @@
 
 #include "quantModeling/models/base.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
+#include "quantModeling/models/rates/spot_volatility.hpp"
 
 #include <array>
 #include <string>
+#include <vector>
 
 namespace quantModeling
 {
@@ -43,6 +45,10 @@ namespace quantModeling
      * and the spot is read back from it, both bonds being closed forms of
      * the rates' states. No time-discretisation error, as in the
      * one-currency engine (ADR-X1).
+     *
+     * σ_S is a number, or a known function of time constant by period
+     * (SpotVolatility): every integral is then split where it changes, and
+     * all of the above stays exact.
      */
     class CrossCurrencyHullWhiteModel final : public IModel
     {
@@ -57,17 +63,22 @@ namespace quantModeling
 
         /**
          * @param spot          domestic units per unit of foreign currency.
-         * @param fx_volatility σ_S, the volatility of the spot.
+         * @param fx_volatility σ_S, the volatility of the spot: a number,
+         *        or one per period.
          * @throws InvalidInput unless spot > 0, σ_S > 0 and the correlation
          *         matrix is positive definite.
          */
         CrossCurrencyHullWhiteModel(HullWhiteCurveModel domestic, HullWhiteCurveModel foreign,
-                                    Real spot, Real fx_volatility, Correlations correlations);
+                                    Real spot, SpotVolatility fx_volatility, Correlations correlations);
 
         const HullWhiteCurveModel &domestic() const { return domestic_; }
         const HullWhiteCurveModel &foreign() const { return foreign_; }
         Real spot() const { return spot_; }
-        Real fx_volatility() const { return fx_volatility_; }
+        /// σ_S when it is constant.
+        /// @throws InvalidInput when it is not: a formula written for one
+        ///         number has no meaning then.
+        Real fx_volatility() const;
+        const SpotVolatility &spot_volatility() const { return fx_volatility_; }
         const Correlations &correlations() const { return rho_; }
 
         /// F(0, T) = S(0) P_f(0, T) / P_d(0, T): covered interest parity.
@@ -118,13 +129,16 @@ namespace quantModeling
         std::string model_name() const noexcept override { return "CrossCurrencyHullWhiteModel"; }
 
       private:
-        /// σ_F(u)² for the forward to T: the squared norm of its volatility.
-        Real forward_variance_rate(Time u, Time T) const;
+        /// σ_F(u)² for the forward to T, where the spot has the volatility
+        /// `s`: the squared norm of its volatility.
+        Real forward_variance_rate(Time u, Time T, Real s) const;
+        /// ∫_from^to σ_F(u; T)² du, split where σ_S changes.
+        Real forward_variance_between(Time from, Time to, Time T) const;
 
         HullWhiteCurveModel domestic_;
         HullWhiteCurveModel foreign_;
         Real spot_;
-        Real fx_volatility_;
+        SpotVolatility fx_volatility_;
         Correlations rho_;
     };
 
@@ -146,6 +160,63 @@ namespace quantModeling
                                   const CrossCurrencyHullWhiteModel::Correlations &correlations,
                                   Time expiry, Real market_volatility);
 
+    /// An at-the-money option quote: the Black volatility of the forward to
+    /// `expiry`.
+    struct SpotVolatilityQuote
+    {
+        Time expiry;
+        Real volatility;
+    };
+
+    struct SpotVolatilityFit
+    {
+        /// One period per quote fitted, ending at its expiry.
+        SpotVolatility volatility;
+        /// The quotes it reprices.
+        std::vector<SpotVolatilityQuote> fitted;
+        /// A quote no volatility of the spot reprices, given the quotes
+        /// before it: from the expiry before to its own, the forward would
+        /// have to gain a variance the two rates alone exceed.
+        struct LeftOut
+        {
+            SpotVolatilityQuote quote;
+            /// The lowest market volatility this expiry could have had.
+            Real lowest;
+        };
+        std::vector<LeftOut> left_out;
+    };
+
+    /**
+     * @brief σ_S constant by period, fitted expiry by expiry: on
+     *        (T_{i-1}, T_i] it is what gives the option of T_i its market
+     *        volatility, those of the earlier periods being known.
+     *
+     * The Black variance of T_i is that of the forward **to T_i**, whose
+     * bonds are not those of the forward to T_{i-1}: the part accumulated
+     * until T_{i-1} is integrated again for it. What the last period adds is
+     * a quadratic in its σ_S, solved exactly. One quote gives
+     * calibrated_fx_volatility(), to the bit.
+     *
+     * A quote that would need a period without a positive σ_S is not
+     * clipped: it is left out and reported, and the next period starts at
+     * the last expiry fitted.
+     *
+     * @param quotes by increasing expiry.
+     * @throws InvalidInput on quotes that are not volatilities or not in
+     *         order, or when none can be fitted.
+     */
+    SpotVolatilityFit fit_spot_volatility(const HullWhiteCurveModel &domestic,
+                                          const HullWhiteCurveModel &foreign,
+                                          const CrossCurrencyHullWhiteModel::Correlations &correlations,
+                                          const std::vector<SpotVolatilityQuote> &quotes);
+
+    /// The same when every quote must be repriced.
+    /// @throws InvalidInput naming the first expiry that cannot be.
+    SpotVolatility calibrated_spot_volatility(const HullWhiteCurveModel &domestic,
+                                              const HullWhiteCurveModel &foreign,
+                                              const CrossCurrencyHullWhiteModel::Correlations &correlations,
+                                              const std::vector<SpotVolatilityQuote> &quotes);
+
     /**
      * @brief An asset that pays a known continuous yield, seen as a foreign
      *        currency (blueprint/wp/23-xva.md §14.16, lot X14): its price is
@@ -162,7 +233,7 @@ namespace quantModeling
      *        the asset's Brownian motions.
      */
     CrossCurrencyHullWhiteModel make_asset_model(HullWhiteCurveModel domestic, Real spot,
-                                                 Real dividend_yield, Real volatility,
+                                                 Real dividend_yield, SpotVolatility volatility,
                                                  Real rate_asset_correlation);
 
     /// σ of the rate that stands for a known yield (make_asset_model).
