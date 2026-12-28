@@ -5365,7 +5365,7 @@ With the regression in one bucket, the default, it is exact and not an approxima
 | margin, internal model | 0.8 to 1.3 | CVA and DVA 1.4 to 2.1, others 0.65 to 1.7 |
 | margin, SA-CCR, wrong-way on both sides | 0.7 to 1.8, the counterparty's b 2.2 on the CVA | CVA and DVA **3.2 to 6.5**, others 0.65 to 2.0 |
 
-So under initial margin the error of the CVA's and the DVA's vega is **overstated**, by up to six times: a regression on an eighth of the paths is noisier than an eighth of the noise. It errs on the safe side but should not be read as the precision of these figures. On fewer paths it is worse.
+So under initial margin the error of the CVA's and the DVA's vega is **overstated**, by up to six times: a regression on an eighth of the paths is noisier than an eighth of the noise. It errs on the safe side but should not be read as the precision of these figures. On fewer paths it is worse. The exchange rate's errors are too wide as well on a small set: 3.5 to 8.3 times on a single forward at 8,192 paths, 1.0 to 1.9 on three trades (second and third reviews of #1006).
 
 **Cost.** One thread, 8,192 paths, everything on: 19 s against 4 s for the valuation of the same run; about half of it goes to the errors. With the margin and the internal model, 11 s against 1.6 s. The tests of the plain sensitivities take 2 to 4 % more time than before (4.6 to 4.9 s for the suite, three runs, about the noise).
 

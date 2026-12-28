@@ -1181,7 +1181,8 @@ def _margin_capital_warnings(req: XvaSensitivitiesRequest, margin: bool) -> List
             "variance nears zero, so the adjustments differ slightly from the "
             "valuation's, by up to about 2 % on 8,192 paths in our tests, more with fewer. The errors of "
             "the CVA's and the DVA's sensitivities to the volatilities come out too "
-            "large, 1.4 to 6.5 times at 8,192 paths, more with fewer."
+            "large, 1.4 to 6.5 times at 8,192 paths, more with fewer; so do those of "
+            "every sensitivity to the exchange rate on a netting set of a few trades."
         )
         if req.csa.initial_margin_today is not None:
             said.append(
