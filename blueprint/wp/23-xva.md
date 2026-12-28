@@ -2736,10 +2736,46 @@ their fit, is refused.
   floor; measured with a bump of $10^{-7}$: $2.3 \cdot 10^{-5}$ at worst.
   From $10^{-6}$ up, a path's exposure changes sign inside the bump and the
   finite difference itself is off by up to 3 %. The same with the euro mean
-  reversion at its lower bound, where the traded vols of 2026-12-18 put it:
+  reversion at its lower bound, where the vols of 2026-12-18 put it as they
+  were read then (#815, below):
   only $\sigma$ then follows the quotes, and every vol weighs about the same.
   The sum of the risks is the parallel bump. Through the API, a ledger
   netting set in `test_portfolio_xva.py` ($4.6 \cdot 10^{-5}$ at worst).
+
+**The 24 bp of the euro fit (#815, 2026-12-27).** On the market of 2026-12-18
+the euro Hull-White fit had its mean reversion at the lower bound and an error
+of 24.4 bp. The cause was the reading of the premiums, not the model: six of
+the 15 points were medians over premiums of the other convention, whole or
+mixed with good ones (0.25Y into 2Y and 30Y, 0.5Y into 5Y, 10Y and 30Y,
+1Y into 30Y: 105 to 139 bp, where the others read 65 to 85). #887 leaves those
+trades out. Rebuilt from the public DTCC files, with the production code before
+and after it:
+
+| EUR fit | Points | Trades | Mean reversion | Sigma | Error |
+|---|---:|---:|---:|---:|---:|
+| 2026-12-18, before #887 | 15 | 112 | 0.01 % (bound) | 90.6 bp | 24.4 bp |
+| 2026-12-18, after | 6 | 37 | 1.77 % | 80.6 bp | 2.7 bp |
+
+| EUR, the 53 days from 2026-10-12 to 2026-12-23 | Before | After |
+|---|---:|---:|
+| median error | 21.6 bp | 4.4 bp |
+| largest error | 37.3 bp | 7.3 bp |
+| days with the mean reversion at its bound | 12 | 1 |
+
+- *Weights and counts would not have mended it.* On the 15 points, weighting by
+  the number of trades, or asking for at least 4, 5, 6 or 8 trades, leaves the
+  mean reversion at its bound and the error between 24 and 28 bp.
+- *Nor was a negative mean reversion asked for.* Let free, it goes to -2.4 % and
+  the error only to 22.7 bp. On the points read after #887 the free fit is the
+  bounded one. The bound stays.
+- *What remains.* 2026-12-07 still ends at the bound, on six points and an error
+  of 4.4 bp (4.2 with a free mean reversion of -1.7 %). With three to fifteen
+  points a day, the euro mean reversion is weakly determined: it ranges from 0 to
+  4.7 % over the 53 days.
+- *Said on the page.* When a fit stops at a bound (`mean_reversion_free` of
+  `calibrate_hull_white`), the sensitivities, dollar or euro, say that their
+  volatility rows all show one move, that of the whole level, and that only
+  their sum, a parallel move, can be read.
 
 **Limites, dites dans la réponse :**
 

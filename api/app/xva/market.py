@@ -44,6 +44,8 @@ class _Rates:
     vols: List[Tuple[float, float, float]]
     #: The number of trades behind each of `vols`, in the same order.
     vol_trades: List[int]
+    #: False when the fit stopped at a bound of the mean reversion.
+    mean_reversion_free: bool
 
 
 def _rates_market(today: Optional[date]) -> _Rates:
@@ -70,6 +72,7 @@ def _rates_market(today: Optional[date]) -> _Rates:
         quotes,
         vols,
         [behind[(expiry, tenor)] for expiry, tenor, _ in vols],
+        hw["mean_reversion_free"],
     )
 
 
