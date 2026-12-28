@@ -5,6 +5,7 @@
 #include "quantModeling/market/credit_curve.hpp"
 #include "quantModeling/market/csa.hpp"
 #include "quantModeling/risk/capital.hpp"
+#include "quantModeling/risk/leverage.hpp"
 #include "quantModeling/risk/collateral.hpp"
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
@@ -142,6 +143,12 @@ namespace quantModeling
         std::optional<CapitalInputs> capital;
         /// CC: the return required on the capital held, typically 10-15 %.
         Real cost_of_capital = 0.10;
+        /**
+         * @brief Fill XvaReport::leverage (risk/leverage.hpp, #154 B6). Needs
+         *        `capital`, whose trades and margin agreement give the add-ons.
+         *        No other figure depends on it.
+         */
+        std::optional<LeverageTerms> leverage;
     };
 
     struct TradeContribution
@@ -359,6 +366,15 @@ namespace quantModeling
         /// The figures `capital` and `kva` were retained from, when there is
         /// a stressed calibration or an EAD path by path.
         std::optional<CapitalComparison> capital_comparison;
+        /**
+         * @brief With XvaInputs::leverage: the Tier 1 capital under the
+         *        leverage ratio and its cost at cost_of_capital, on the cash
+         *        variation margin of each date, not that of a margin period
+         *        earlier. An alternative to leverage::tier1_share_of_total_capital
+         *        of `kva`, not an addition to it (risk/leverage.hpp). Under
+         *        the market's survival, on the paths without a jump.
+         */
+        std::optional<LeverageProfile> leverage;
         /// Gregory's rule of thumb, -spread × EPE × T with the spread
         /// LGD × average hazard: an order of magnitude to set against `cva`.
         Real cva_rule_of_thumb = 0.0;

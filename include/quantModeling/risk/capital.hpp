@@ -42,7 +42,8 @@ namespace quantModeling
      * in the money and is gone where it did not. Without that path the
      * option keeps today's moneyness and, past its last exercise date, is
      * carried as its underlying swap, as if exercised. The market-risk
-     * capital of the hedges and the leverage ratio are left out.
+     * capital of the hedges is in risk/cva_hedges.hpp, the leverage ratio in
+     * risk/leverage.hpp: neither is in the figures below.
      *
      * **The internal models method** (CRE53) is the other way to the
      * exposure at default: EAD = alpha × Effective EPE, read off the

@@ -1052,7 +1052,8 @@ lot X8. Paramètres complets dans MAR50 (à lire, pas à recopier ici).
 Fonds propres Tier 1 / exposition totale non pondérée ≥ **3 %** (plus un
 coussin pour les banques systémiques). Les dérivés y entrent par l'EAD
 SA-CCR, avec une reconnaissance limitée du collatéral : c'est souvent la
-contrainte liante pour les portefeuilles collatéralisés.
+contrainte liante pour les portefeuilles collatéralisés. Measured on one
+netting set in §14.34: there it does not bind, and why.
 
 ### 11.7 KVA
 
@@ -1614,7 +1615,8 @@ et `POST /api/xva/netting-set` ; tests dans `tests/testInitialMargin.cpp`,
   (MAR50.15), bermudan $S$ = première date d'exercice et $T$ = dernière
   (CRE52.32 tableau 1, CRE52.42).
 - **Approximations du capital**, toutes côté réglementaire : ni capital de
-  marché des couvertures ni ratio de levier. Since #154 B5 the supervisory
+  marché des couvertures ni ratio de levier (since #154 B6 the library computes
+  both apart, §14.34). Since #154 B5 the supervisory
   delta of a European option is taken at each path's moneyness (the forward
   swap rate under a swaption, the spot under an equity option), and past its
   exercise date it is carried as its underlying only where it ended in the
@@ -4037,6 +4039,107 @@ therefore the regression's, a little off the one of the valuation.
 **Not covered.** The two-currency engine and the SIMM per path refuse a Bermudan as
 before, for want of a formula to differentiate and no longer for a pilot.
 
+### 14.34 The capital of the CVA hedges, and the leverage ratio (#154 B6, 2026-12-28)
+
+The KVA covered default risk and the CVA charge of an unhedged netting set under the
+reduced BA-CVA. Three things are added, in the library, and no existing figure moves.
+
+**The hedges in SA-CVA.** The FX and equity classes took the sensitivities of eligible
+hedges; the interest rates and the counterparty spread now do. They net against the
+CVA's (MAR50.52) and leave the disallowance $R\sum_k (WS_k^{hdg})^2$, $R = 1\,\%$
+(MAR50.53): a perfect hedge keeps at most a tenth of the charge of a single factor.
+A credit hedge on another name brings that name's own factors: the correlation of the
+names is 90 % when they are legally related and 50 % otherwise, another sector is another
+bucket, a qualified index is bucket 8 (MAR50.63 to 50.65). At 50 %, protection of the same
+size on another bank gains nothing: $\sqrt{1 + 1 - 2 \times 0.5} = 1$.
+
+**One hedge, two places** (`risk/cva_hedges.hpp`, MAR50.11). An eligible external hedge is
+in the CVA capital and out of the market-risk one; an ineligible one is a trading-book
+instrument, capitalised by the FRTB standardised approach (WP 37), and the CVA capital does
+not see it. SA-CVA accepts what hedges the exposure (MAR50.38), BA-CVA credit default swaps
+alone (MAR50.18). So **hedging the rates of a CVA raises the capital under BA-CVA**.
+
+**The leverage ratio** (`risk/leverage.hpp`, LEV30.14 to 30.25). Tier 1 of at least 3 % of
+
+$$
+1.4\,\big(\max(V - C, 0) + \text{AddOn}\big),
+$$
+
+path by path, $C$ the **cash** variation margin of the day: no margin period (it is a
+balance-sheet measure), no initial margin, no independent amount, and a multiplier of one,
+so a netting set deep out of the money keeps its whole add-on. The margined maturity factor
+is used where it lowers the add-on: LEV30.16 says it "may be used". `XvaInputs::leverage`
+fills `XvaReport::leverage` with the profile and its cost at the cost of capital. It is **not
+added to the KVA**: the bank holds the larger of the two requirements, for the whole bank,
+so a netting set has two costs, one for a bank bound by its leverage and one for a bank
+bound by its risk-weighted assets. The second is set at 6/8 of the KVA, the Tier 1 part of
+the 8 % (RBC20.1). No buffer on either side.
+
+**Measured** (`qm_xva_capital_figures`,
+`benchmarks/results/2026-12-28-154-b6-capital-figures.txt`): an invented market, a 10-year
+payer swap of 10 million at par, a financial of investment grade, PD 0.5 %, LGD 45 %;
+20 000 paths, 16 384 for the adjoint. Capital of the CVA today, market risk included:
+
+| Hedges | BA-CVA, no CSA | SA-CVA, no CSA | BA-CVA, daily margin | SA-CVA, daily margin |
+|---|---|---|---|---|
+| none | 100 632 | 167 230 | 30 190 | 16 522 |
+| the rate deltas | **118 407** | 152 707 | 30 570 | 16 193 |
+| the counterparty's spread | 25 158 | 61 399 | 7 547 | 4 685 |
+| both | 42 933 | 46 877 | 7 928 | 4 356 |
+
+The credit hedge is a CDS on the counterparty itself, sized to cancel the stand-alone
+charge in BA-CVA (what is left is the floor $\beta = 25\,\%$, MAR50.20) and every tenor in
+SA-CVA. The rate vega (32 429 without a CSA) is not hedged. The hedge is capitalised alone:
+in a real trading book it nets with the rest.
+
+**SA-CVA over the life of the trade.** SA-CVA's sensitivities exist today; at a future date
+they would take an adjoint run inside each scenario. `kva_with_cva_capital()` scales the
+projected BA-CVA by the ratio of the two charges, read at a few dates on the netting set
+aged along the forward curve, an adjoint run each:
+
+| Years | 0 | 1 | 2 | 3 | 5 | 7 | 9 |
+|---|---|---|---|---|---|---|---|
+| SA-CVA / BA-CVA, no CSA | 1.66 | 1.48 | 1.44 | 1.38 | 1.18 | 0.99 | 0.82 |
+| daily margin | 0.55 | 0.54 | 0.53 | 0.52 | 0.49 | 0.41 | 0.01 |
+
+The ratio falls: today's, held for the whole life, overstates the KVA by 15 % without a CSA
+(−144 879 against −125 434) and by 3 % with one (−14 338 against −13 945).
+
+| KVA | BA-CVA | BA-CVA, both hedges | SA-CVA | SA-CVA, both hedges |
+|---|---|---|---|---|
+| no CSA | −102 628 ± 633 | −66 024 | −125 434 | −60 698 |
+| daily margin | −20 158 ± 15 | −10 679 | −13 945 | −8 974 |
+
+Default risk alone is −38 787 and −7 303 of these. The second column holds today's ratio.
+
+**Leverage against risk-based**, Tier 1:
+
+| | leverage, today | risk-based, today | default risk alone | leverage, cost | risk-based, cost |
+|---|---|---|---|---|---|
+| no CSA | 16 526 | 108 092 | 32 618 | −17 633 ± 95 | −76 971 |
+| daily margin | 4 958 | 32 428 | 9 785 | −2 111 ± 1 | −15 118 |
+
+It does not bind here, with or without collateral. At the same exposure it binds when the
+risk weight is under 3 %/6 % = 50 %; here the default risk alone weighs 99 %. The netting
+sets that make a bank leverage-bound are those with low weights: cleared trades, very good
+names, or a counterparty exempt from the CVA charge.
+
+**Checked.** `testCvaHedges.cpp`: the credit class against a second writing of the text,
+factor by factor with its own copy of the tables, on 60 random sets of names, related or
+not, and indices; a perfect hedge leaves exactly the disallowance; the best ratio is
+$1/(1+R)$; the market-risk capital of one factor by hand. `testLeverageProjection.cpp`:
+without margin it is $1.4\,(EE + \text{AddOn})$ from the exposure profile; under a perfect
+CSA the add-on alone; the EAD is below it at every date; initial margin and independent
+amount change nothing; the error against 40 seeds; an option at each path's moneyness.
+The existing tests of SA-CVA and of the projected capital pass unchanged.
+
+**Left out**: the API and the page; curvature of a hedge by options (SA-CVA sensitivities
+do not give it); the counterparty risk of the hedge; internal hedges; the spread of the
+ratio between the scenarios of a date; the initial margin posted, an asset of the bank in
+the leverage measure; written credit derivatives (LEV30.30). The figures are the Basel
+text's: the European and British versions were not read for this section. The reduction on
+the card refuses the leverage ratio by name.
+
 ## 15. Tests de propriété
 
 La règle du dépôt (tester des propriétés plutôt que des égalités) s'applique
@@ -4239,7 +4342,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | **Done (2026-12-21)**: `historical_exposure(pricing, real_world, inputs)` (`risk/xva_report.hpp`) gives the EE, PFE, EPE and EEPE of the historical scenarios under the report's CSA and initial margin: the DIM is fitted on the pricing cube (the same fit as the report, anchored on today's SIMM when the margin comes from SIMM; SIMM per path falls back to that anchored regression, the historical scenarios carry no SIMM) and read on each historical scenario at its lagged value (`MarginPaths::Independent`). The binding's `risk` block goes through it, so `/xva`'s PFE under initial margin is no longer the variation-margin-only PFE. `XvaReport.InitialMarginShrinksTheHistoricalPfeAndCoversWhatItWasSizedFor`: the margin lowers EE and PFE at every date on the same scenarios; with historical dynamics equal to the pricing model's (a = 3 %, σ = 1 %, θ at the flat 3 % curve), the EEPE left is 5.3 % of the VM-only one under both measures (5.32 % historical, 5.37 % risk-neutral, 10 000 paths), all of it on the coupon dates where the flows paid inside the MPoR are the model (B8), and the 95 % PFE is nil at the other dates under both; at twice the volatility, more than twice the EEPE is left. Without initial margin the figures are those of the former route (`HistoricalExposureWithoutInitialMarginIsTheCollateralisedCubes`) |
 | B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale. **Done (2026-12-19), same bits**: a subset's margin is another function of another value, so there is nothing to cache between subsets in general; what each refit repeated is gone instead. `DynamicInitialMargin::fitted_margin()` reads each path's margin off the fit (no second evaluation, none of P1's noise, which no subset's figure used); the drift and the variance share one pivoted QR per bucket (`BucketedRegressionDesign`, `scripting::ExerciseRegressionDesign`), one factorisation per date instead of two; with two trades the netting set without one is the other alone, two subsets instead of four. `InitialMargin.TheMarginAloneIsTheFittedModelsToTheBit`. The times are to be measured on a quiet machine (`qm_gpu_exposure_bench`, host route) |
 | B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap. **Done (2026-12-21)**: `CapitalInputs::option_underlying` carries, per option, the path of its underlying price P (CRE52.40: spot, forward, the forward swap rate of a swaption); when it is given, `projected_capital` computes the SA-CCR add-on path by path, each option's supervisory delta taking the path's P and the time left to its last exercise date (CRE52.42), with the limits of Φ where P + λ <= 0 (a call has no effective notional, a put is its underlying). Past its last exercise date a European is its underlying where it ended in the money and is gone where it did not (`OptionUnderlyingPaths::exercise_by_moneyness`; a Bermudan, which may have been exercised before, stays carried as its swap). The effective maturity of the IRB charge stays the same on every path. Tests `CapitalFutureDelta.*`: today's moneyness gives today's delta and the same profile to 1e-12, the delta is monotone in P and tends to ±1 deep in the money, each path's EAD is SA-CCR's on that path's trades. The exposure engines export the path of P (`ExposureSimulationSettings::option_underlying`, `ExposurePaths::option_underlying`, `FutureValue::underlying_price`): the forward swap rate K + V/A of the swap a European swaption exercises into in the Hull-White engine (on the CPU from the same draws when the values run on the GPU), the spot of an equity or FX option, and a swaption of either currency, in the two-factor engine; the API's SA-CCR capital passes it on (`bind_xva.cpp`), and the KVA's error batches slice it with the paths. A Bermudan exports none and keeps today's moneyness, carried as its swap past its last exercise date: its exercise state on a path is the regression's, which the capital does not read. Tests `CapitalUnderlyingPaths.*`: today's P is the par rate to 1e-12, deterministic paths keep it, the wired capital is SA-CCR's on each path's trades |
-| B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit) |
+| B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit). **Done in the library (2026-12-28)**, § « The capital of the CVA hedges, and the leverage ratio » of §14: SA-CVA takes the eligible hedges in every class, the ineligible ones have their market-risk capital, the leverage ratio is projected with its cost, and the KVA can be read with SA-CVA. Left: the API and the page |
 | B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR. **First two done (2026-12-28), as an option**: `funding_detail`, § « Funding on the collateral of the day, and the recursive FVA » of §14. Left: the cheapest-to-deliver option; the default (the report's FCA and FBA keep the lagged exposure) |
 | B8 | Exposition sous marge initiale avec le traitement « Paid » des flux : pics de coupons | **Done (2026-11-17)**: the page offers the flow treatment of the margin period (Withheld, Paid, Only the bank pays) and, outside Withheld, says that the spikes on the bank's payment dates are the model, which initial margin does not cover |
 

@@ -127,6 +127,8 @@ target_sources(quantModeling
         src/risk/initial_margin.cpp
         src/risk/initial_margin_fit.cpp
         src/risk/capital.cpp
+        src/risk/cva_hedges.cpp
+        src/risk/leverage.cpp
         src/risk/wrong_way_risk.cpp
         src/risk/simm.cpp
         src/risk/simm_parameters.cpp
@@ -387,6 +389,10 @@ if(QM_BUILD_CLI)
   # adjoint differentiation, against one valuation.
   add_executable(qm_xva_aad_bench benchmarks/xva_aad_cost.cpp)
   target_link_libraries(qm_xva_aad_bench PRIVATE quantModeling)
+  # Item B6 of blueprint/wp/23-xva.md §20 (#154): the capital of a CVA and its
+  # hedges, and the leverage ratio.
+  add_executable(qm_xva_capital_figures benchmarks/xva_capital_figures.cpp)
+  target_link_libraries(qm_xva_capital_figures PRIVATE quantModeling)
   # Item G9 of blueprint/wp/23-xva.md §20 (#154): the flows of the margin
   # period by a loop over the period against prefix sums.
   add_executable(qm_mpor_flows_bench benchmarks/mpor_flows.cpp)
@@ -697,6 +703,8 @@ if(QM_BUILD_TESTS)
     tests/testCollateral.cpp
     tests/testInitialMargin.cpp
     tests/testCapitalProjection.cpp
+    tests/testCvaHedges.cpp
+    tests/testLeverageProjection.cpp
     tests/testCapitalFutureDelta.cpp
     tests/testInternalModelCapital.cpp
     tests/testCapitalUnderlyingPaths.cpp
