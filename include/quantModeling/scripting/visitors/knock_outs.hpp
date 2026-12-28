@@ -10,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -309,6 +310,10 @@ namespace quantModeling::scripting
             std::ptrdiff_t var = -1;
         };
 
+        /// How deep a level is folded, through its expression and those of the
+        /// variables it reads: a bound on the call stack.
+        constexpr int kMaxLevelDepth = 4000;
+
         /// Folds a knock-out level to a number, or a number times one fixing
         /// still to come (see resolve_knock_out_levels).
         class LevelFolder final : public ConstVisitor
@@ -326,7 +331,11 @@ namespace quantModeling::scripting
 
             Level fold(const Node &n)
             {
+                if (depth_ >= kMaxLevelDepth)
+                    unknown("it is defined through too many operations");
+                ++depth_;
                 n.accept(*this);
+                --depth_;
                 return value_;
             }
 
@@ -352,10 +361,12 @@ namespace quantModeling::scripting
                                   static_cast<std::ptrdiff_t>(n.index)};
                         return;
                     }
-                    if (++depth_ > 64)
+                    const auto [known, first_read] = folded_.try_emplace(n.index);
+                    if (first_read)
+                        known->second = fold(*it->second.first);
+                    else if (!known->second)
                         unknown("'" + n.name + "' is defined in terms of itself");
-                    value_ = fold(*it->second.first);
-                    --depth_;
+                    value_ = *known->second;
                     return;
                 }
                 value_ = {n.index < baseline_.size() ? baseline_[n.index] : 0.0};
@@ -441,6 +452,14 @@ namespace quantModeling::scripting
             const std::map<std::size_t, std::pair<const Node *, std::size_t>> &once_;
             const std::vector<char> &more_;
             Level value_;
+            /// The variables read so far, each folded once however often it is
+            /// read (issue #967): following every mention takes a time
+            /// exponential in the depth. Empty while it is being folded, so
+            /// reading it then is a cycle. Kept from a date to the next: the
+            /// knock-outs are resolved in date order, a level that folds at a
+            /// date folds to the same at the later ones, and one that does not
+            /// ends the pass.
+            std::map<std::size_t, std::optional<Level>> folded_;
             int depth_ = 0;
         };
 
@@ -525,7 +544,11 @@ namespace quantModeling::scripting
             /// number times one fixing still to come (1), or neither (-1).
             int fold(const Node &n)
             {
+                if (depth_ >= kMaxLevelDepth)
+                    return kind_ = -1;
+                ++depth_;
                 n.accept(*this);
+                --depth_;
                 return kind_;
             }
 
@@ -544,7 +567,7 @@ namespace quantModeling::scripting
                     return;
                 }
                 const Assigned &a = it->second;
-                if (a.future_other > 0 || a.future_top > 1 || a.event > event || depth_ > 64)
+                if (a.future_other > 0 || a.future_top > 1 || a.event > event)
                 {
                     kind_ = -1;
                     return;
@@ -554,9 +577,12 @@ namespace quantModeling::scripting
                     kind_ = a.event < event && spot->index == 0 ? 1 : -1;
                     return;
                 }
-                ++depth_;
-                kind_ = fold(*a.rhs);
-                --depth_;
+                // -1 while it is being folded: a variable defined in terms of
+                // itself.
+                const auto [known, first_read] = folded_.try_emplace(n.name, -1);
+                if (first_read)
+                    known->second = fold(*a.rhs);
+                kind_ = known->second;
             }
             void visit(const NodeMult &n) override
             {
@@ -592,6 +618,9 @@ namespace quantModeling::scripting
             }
 
             int kind_ = 0;
+            /// The variables read so far, each folded once, kept from a date to
+            /// the next as LevelFolder::folded_: the first -1 ends the pass.
+            std::map<std::string, int> folded_;
             int depth_ = 0;
         };
 
