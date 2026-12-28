@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Next: what its unexplained is made of (section 9, script ready, not run), then section 6 (#929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Next: section 6 (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -172,7 +172,8 @@ to three numbers per pillar. More greeks would not help; better marks would.
 1. ~~Run the test of section 7 on the real closes of S&P 500 options, year by year,
    2018, 2020 and 2022 included. **If it fails, repair the marks before anything
    exotic.**~~ Done on 2026-12-28, passed: section 8.
-2. Tell what the unexplained is made of, quote errors or moves of the surface: section 9.
+2. ~~Tell what the unexplained is made of, quote errors or moves of the surface.~~ Done on 2026-12-28: both,
+   section 10.
 3. Then the ladder of autocallables: their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
@@ -341,3 +342,42 @@ smoothed ones are right.
 quote, errors an expiry shares, and lasting moves of each expiry are each named correctly, in the right part, on both
 books and on all three figures; the explain on the study's own factors gives back the figures of
 `pnl_explain_real.py`.
+
+## 10. What the unexplained is made of
+
+One run, on 2026-12-28, with nothing changed in section 9 or in the script
+(`benchmarks/results/2026-12-28-929-pnl-unexplained-real.txt`): 17 years, 20 books each, no year failed.
+
+**The reading is "both", and it is not fragile**: on the delta- and vega-hedged book the transitory share is 0.58 over
+two days, 0.60 by ranks, 0.51 over five days, all three between 1/3 and 2/3. On the delta-hedged book, shown and not
+judged, it is 0.77, 0.66 and 0.76.
+
+- **The balance moved.** The median year is at 0.81 from 2010 to 2016 and 0.47 from 2017 to 2026; 2022 alone, at
+  0.17, reads as moves. The source of the closes changes in 2024 only (section 7), so it is not the
+  cause of the shift; better quotes or a surface that moves more are both possible, and the run does not say which.
+- **It is mostly between the strikes.** What a parabola misses of the smile is 72 % of the variance of the gap
+  (median year), and is itself mixed (0.56). A contract's distance from the smoothed smile is 21 % and almost all
+  transitory (0.93): that part is quote error. The five constant maturities cost 8 %.
+
+**What would repair the vega-hedged book:**
+
+| Explain | Rank correlation, median | Unexplained / actual (sd) | Years met | Green books |
+|---|---|---|---|---|
+| base (level, skew, curvature at five maturities) | 0.704 | 70 % | 3 of 17 | 49 of 340 |
+| each expiry's own parabola | 0.665 | 74 % | 3 of 17 | 46 of 340 |
+| the smoothed smile | 0.912 | 26 % | **17 of 17** | 314 of 340 |
+| base, contracts marked on the smoothed smile | 0.739 | 61 % | 3 of 17 | 73 of 340 |
+| each expiry's own parabola, same marks | 0.713 | 68 % | 3 of 17 | 60 of 340 |
+
+So cleaning the marks does not repair the explain, and more maturities do not either. A better description of the smile across the
+strikes can.
+
+**What this does not show**
+
+- The smoothed smile follows nearly every quote: its pass is partly by construction. It is a ceiling, not a set
+  of factors a desk could follow. Whether a few more factors come close is not known.
+- In 2021 the smoothed smile leaves more unexplained than the factors do (sd of 1.76 times the actual P&L against 0.86 on
+  the vega-hedged book), with good ranks (0.826): a few days weigh on it. Not looked into.
+- A part of the transitory share between the strikes may come from the fit rather than from the quotes: the
+  parabola is drawn through the 17 nearest strikes of each day, which change. The run does not separate the two.
+- What section 9 says it cannot tell stays true: an error that lasts weeks counts as a move.

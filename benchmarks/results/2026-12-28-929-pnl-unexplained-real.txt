@@ -1,0 +1,77 @@
+code: b3fb981e (patch 517c5325... on edb171fa); module: 56472379; exit code 0; 806 s; started 2026-12-28 14:23:26 CET; --workers 4; api/tests/test_pnl_unexplained_real.py: 8 passed in 41.55s
+
+20 books of 30 lines a year
+
+Delta-hedged book: the vol gap, year by year (medians of the books)
+
+| Year | Quoted throughout, 2 and 5 days | Share: maturity | strike | local | Transitory, 2 days | by ranks | 5 days | maturity | strike | local | Forwards, 2 days | Reading |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2010 | 99 %, 99 % | 0.20 | 0.52 | 0.23 | 0.81 | 0.72 | 0.85 | 0.85 | 0.93 | 0.94 | 0.50 | errors |
+| 2011 | 99 %, 98 % | 0.12 | 0.76 | 0.12 | 0.82 | 0.73 | 0.79 | 0.75 | 0.76 | 1.01 | 0.27 | errors |
+| 2012 | 99 %, 98 % | 0.16 | 0.71 | 0.10 | 0.86 | 0.84 | 0.90 | 0.87 | 0.93 | 0.93 | 0.71 | errors |
+| 2013 | 99 %, 98 % | 0.12 | 0.80 | 0.08 | 0.88 | 0.78 | 0.90 | 0.89 | 0.78 | 0.92 | 0.79 | errors |
+| 2014 | 98 %, 97 % | 0.15 | 0.54 | 0.30 | 0.89 | 0.77 | 0.92 | 0.64 | 0.80 | 1.01 | 0.62 | errors |
+| 2015 | 97 %, 95 % | 0.19 | 0.54 | 0.24 | 0.77 | 0.79 | 0.84 | 0.77 | 0.74 | 0.98 | 0.47 | errors |
+| 2016 | 99 %, 98 % | -0.09 | 1.07 | 0.04 | 0.81 | 0.65 | 0.89 | 0.41 | 0.65 | 0.96 | 0.48 | errors |
+| 2017 | 100 %, 99 % | 0.14 | 0.80 | 0.05 | 0.61 | 0.53 | 0.71 | 0.75 | 0.70 | 0.94 | 0.67 | both |
+| 2018 | 98 %, 97 % | 0.08 | 0.89 | 0.05 | 0.77 | 0.74 | 0.74 | 0.75 | 0.69 | 1.01 | 0.41 | errors |
+| 2019 | 99 %, 98 % | 0.22 | 0.73 | 0.05 | 0.61 | 0.59 | 0.48 | 0.87 | 0.69 | 0.96 | 0.28 | both |
+| 2020 | 90 %, 80 % | 0.24 | 0.59 | 0.16 | 0.55 | 0.45 | 0.54 | 0.89 | 0.43 | 1.03 | 0.80 | both |
+| 2021 | 96 %, 92 % | 0.15 | 0.77 | 0.07 | 0.69 | 0.71 | 0.61 | 0.85 | 0.71 | 0.99 | 0.85 | errors |
+| 2022 | 98 %, 96 % | 0.14 | 0.78 | 0.06 | 0.39 | 0.31 | 0.45 | 0.90 | 0.34 | 1.00 | 0.18 | both |
+| 2023 | 98 %, 96 % | 0.26 | 0.62 | 0.14 | 0.70 | 0.53 | 0.64 | 0.90 | 0.63 | 0.98 | 0.23 | errors |
+| 2024 | 96 %, 90 % | 0.02 | 0.94 | 0.03 | 0.78 | 0.66 | 0.86 | 0.76 | 0.79 | 0.96 | 0.07 | errors |
+| 2025 | 99 %, 99 % | 0.10 | 0.89 | 0.00 | 0.60 | 0.56 | 0.76 | 0.76 | 0.72 | 0.91 | 0.42 | both |
+| 2026 | 98 %, 96 % | 0.11 | 0.86 | 0.03 | 0.54 | 0.46 | 0.60 | 0.78 | 0.53 | 0.99 | 0.03 | both |
+
+Transitory share, median year (lowest to highest): two days 0.77 (0.39 to 0.89); by ranks 0.66 (0.31 to 0.84); five days 0.76 (0.45 to 0.92)
+Reading: errors (fragile: two days errors, by ranks both, five days errors)
+
+Delta-hedged book: the attribution test on other factors and other marks
+
+| Explain | Rank correlation, median | Distance, median | Unexplained / actual (sd) | Years met |
+|---|---|---|---|---|
+| base | 0.909 | 0.052 | 31 % | 17 of 17 |
+| expiry | 0.888 | 0.060 | 35 % | 16 of 17 |
+| smooth | 0.986 | 0.033 | 12 % | 17 of 17 |
+| base, smooth marks | 0.913 | 0.053 | 29 % | 17 of 17 |
+| expiry, smooth marks | 0.894 | 0.060 | 33 % | 16 of 17 |
+
+The gap here against the library's `unexplained_marks`, correlation: 0.99 (0.93 to 1.00)
+
+Delta- and vega-hedged book: the vol gap, year by year (medians of the books)
+
+| Year | Quoted throughout, 2 and 5 days | Share: maturity | strike | local | Transitory, 2 days | by ranks | 5 days | maturity | strike | local | Forwards, 2 days | Reading |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2010 | 99 %, 99 % | 0.12 | 0.61 | 0.28 | 0.81 | 0.71 | 0.84 | 0.56 | 0.94 | 0.82 | 0.92 | errors |
+| 2011 | 99 %, 98 % | 0.09 | 0.69 | 0.22 | 0.78 | 0.72 | 0.85 | 0.63 | 0.94 | 0.83 | 0.63 | errors |
+| 2012 | 99 %, 98 % | 0.09 | 0.61 | 0.27 | 0.84 | 0.75 | 0.85 | 0.73 | 0.85 | 0.93 | 0.94 | errors |
+| 2013 | 99 %, 98 % | 0.05 | 0.58 | 0.37 | 0.86 | 0.82 | 0.83 | 0.83 | 0.77 | 0.90 | 0.72 | errors |
+| 2014 | 98 %, 97 % | 0.06 | 0.51 | 0.39 | 1.06 | 0.81 | 0.88 | 0.58 | 0.98 | 1.14 | 0.71 | errors |
+| 2015 | 97 %, 95 % | 0.07 | 0.59 | 0.34 | 0.66 | 0.71 | 0.80 | 0.71 | 0.80 | 0.88 | 0.68 | both |
+| 2016 | 99 %, 98 % | -0.07 | 0.80 | 0.21 | 0.65 | 0.63 | 0.70 | 0.60 | 0.76 | 0.96 | 0.50 | both |
+| 2017 | 100 %, 99 % | 0.09 | 0.82 | 0.10 | 0.54 | 0.50 | 0.48 | 0.68 | 0.60 | 1.06 | 0.46 | both |
+| 2018 | 98 %, 97 % | 0.06 | 0.70 | 0.22 | 0.50 | 0.37 | 0.50 | 0.74 | 0.36 | 1.14 | 0.81 | both |
+| 2019 | 99 %, 98 % | 0.11 | 0.68 | 0.21 | 0.69 | 0.69 | 0.50 | 0.68 | 0.44 | 1.12 | 0.52 | errors |
+| 2020 | 90 %, 80 % | 0.08 | 0.72 | 0.18 | 0.44 | 0.42 | 0.51 | 0.61 | 0.24 | 0.83 | 0.90 | both |
+| 2021 | 96 %, 92 % | 0.04 | 0.76 | 0.19 | 0.58 | 0.60 | 0.42 | 0.88 | 0.56 | 0.97 | 0.90 | both |
+| 2022 | 98 %, 96 % | 0.08 | 0.73 | 0.17 | 0.17 | 0.07 | 0.22 | 0.88 | 0.38 | 0.79 | 0.28 | moves |
+| 2023 | 98 %, 96 % | 0.09 | 0.76 | 0.12 | 0.44 | 0.34 | 0.28 | 0.85 | 0.36 | 1.07 | 0.28 | both |
+| 2024 | 96 %, 90 % | 0.13 | 0.82 | 0.03 | 0.50 | 0.60 | 0.46 | 0.70 | 0.55 | 0.98 | 0.20 | both |
+| 2025 | 99 %, 99 % | 0.06 | 0.93 | 0.01 | 0.37 | 0.33 | 0.51 | 0.75 | 0.36 | 0.78 | 0.77 | both |
+| 2026 | 98 %, 96 % | 0.06 | 0.90 | 0.04 | 0.36 | 0.38 | 0.38 | 0.83 | 0.50 | 0.29 | 0.12 | both |
+
+Transitory share, median year (lowest to highest): two days 0.58 (0.17 to 1.06); by ranks 0.60 (0.07 to 0.82); five days 0.51 (0.22 to 0.88)
+Reading: both
+
+Delta- and vega-hedged book: the attribution test on other factors and other marks
+
+| Explain | Rank correlation, median | Distance, median | Unexplained / actual (sd) | Years met |
+|---|---|---|---|---|
+| base | 0.704 | 0.089 | 70 % | 3 of 17 |
+| expiry | 0.665 | 0.092 | 74 % | 3 of 17 |
+| smooth | 0.912 | 0.049 | 26 % | 17 of 17 |
+| base, smooth marks | 0.739 | 0.089 | 61 % | 3 of 17 |
+| expiry, smooth marks | 0.713 | 0.100 | 68 % | 3 of 17 |
+
+The gap here against the library's `unexplained_marks`, correlation: 1.00 (0.97 to 1.00)
