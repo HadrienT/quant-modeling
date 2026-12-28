@@ -118,6 +118,7 @@ export function nettingSetRequest(v: XvaView): XvaRequest {
 		seed: SEED,
 		scripts: scripts(v),
 		pfe_confidence: 0.95,
+		simm_rates: "market",
 		device: "auto",
 		...(v.leverage
 			? {

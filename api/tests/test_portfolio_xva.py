@@ -761,6 +761,35 @@ def test_euros_and_shares_are_simulated_together(euro_history):
     assert "add up" in both["capital"]["method_reason"]
 
 
+def test_the_sensitivities_of_a_portfolio_refuse_two_euro_curves():
+    r = client.post(
+        "/api/xva/portfolio/sensitivities",
+        json={
+            "portfolio": _pf(_forward()).model_dump(mode="json"),
+            "netting_set_id": "example-corporate-isda",
+            "euro_two_curves": True,
+        },
+    )
+    assert r.status_code == 422 and "one euro curve" in r.json()["message"]
+
+
+def test_two_euro_curves_hold_next_to_shares(euro_history):
+    pf = _pf(_forward(), _option(100.0))
+    off, on = ledger(pf), ledger(pf, euro_two_curves=True)
+    assert "€STR" in on["market"]["foreign"]["discount_curve_label"]
+    assert on["trades"][0]["value_today"] > off["trades"][0]["value_today"]
+    assert on["trades"][1]["value_today"] == off["trades"][1]["value_today"]
+
+
+def test_two_euro_curves_reach_a_netting_set_of_the_portfolio():
+    pf = _pf(_forward())
+    off, on = ledger(pf), ledger(pf, euro_two_curves=True)
+    assert off["market"]["foreign"]["discount_curve_label"] is None
+    assert "€STR" in on["market"]["foreign"]["discount_curve_label"]
+    # Euros bought at a contract rate, discounted 20 bp lower: worth more.
+    assert on["value_today"] > off["value_today"]
+
+
 def test_a_jump_at_default_names_the_euro_or_a_share(euro_history):
     pf = _pf(_forward(), _option())
     pf.transactions[1].quantity = 20_000.0
@@ -1205,6 +1234,19 @@ def test_sensitivities_say_what_they_do_not_cover():
     # is a known amount, differentiated like any cash flow.
     body = risks(_pf(_swap(0.045, start=date(2025, 3, 31)))).json()
     assert body["adjustments"]["cva"]["value"] < 0
+
+
+def test_the_margin_of_the_sensitivities_is_chosen_on_the_whole_netting_set():
+    # The digital is left out of them; because of it, the margin the valuation
+    # shows is the regression's, not SIMM's.
+    digital = _option(product="digital", params={"strike": 100.0, "is_call": True})
+    pf = _pf(_swap(0.047), digital, netting_set="example-dealer-im")
+    margin = ledger(pf, "example-dealer-im")["initial_margin"]
+    assert margin["model"] == "regression"
+    r = risks(pf, "example-dealer-im", borrowing_spread=0.004)
+    assert r.status_code == 200, r.text
+    assert r.json()["adjustments"]["mva"]["value"] < 0
+    assert any("Left out of these" in w for w in r.json()["warnings"])
 
 
 def test_an_american_option_has_its_sensitivities():

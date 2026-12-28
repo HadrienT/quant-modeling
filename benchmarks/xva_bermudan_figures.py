@@ -6,14 +6,16 @@ blueprint/wp/23-xva.md section 14.31).
     PYTHONPATH=. python benchmarks/xva_bermudan_figures.py --against before.json
 
 Needs the `quantmodeling` module of the commit measured, and pytest (the test
-market is a fixture). Seven cases: the "bermudan" and "cancellable" demo netting
+market is a fixture). Eleven cases: the "bermudan" and "cancellable" demo netting
 sets without a CSA, the first again under a CSA whose cash flows are withheld,
-and a swap written as a script, then the native swap, without and with it
-(issue #956);
+a swap written as a script, then the native swap, without and with it
+(issue #956), and two options written as scripts that pay only on their last
+date, alone in their netting set, without and with it (issue #978);
 10 000 paths, three seeds each. No figure of a real market.
 """
 
 import argparse
+import datetime
 import json
 import sys
 import tempfile
@@ -22,12 +24,40 @@ from pathlib import Path
 import pytest
 
 CSA = {"cashflows": "withheld"}
+
+
+def _year(k: int) -> str:
+    """Year k of a script on the test market, whose curve is dated AS_OF."""
+    return (datetime.date(2026, 9, 30) + datetime.timedelta(days=365 * k)).isoformat()
+
+
+# The right, in five years, to the value of a payer swap of 10 M over the five
+# years after, settled in cash; and to sell a zero-coupon bond of year 10.
+_ANNUITY = " + ".join(f"df({_year(k)})" for k in range(6, 11))
+SWAPTION = f"{_year(5)}\n    pays 10000000 * max(1 - df({_year(10)}) - 0.0495 * ({_ANNUITY}), 0)\n"
+BOND_PUT = f"{_year(5)}\n    pays 10000000 * max(0.785 - df({_year(10)}), 0)\n"
+
 CASES = {
     "bermudan": {"portfolio": "bermudan"},
     "cancellable": {"portfolio": "cancellable"},
     "bermudan, CSA": {"portfolio": "bermudan", "csa": CSA},
     "swap as a script": {"portfolio": "scripted_swap"},
     "swap as a script, CSA": {"portfolio": "scripted_swap", "csa": CSA},
+    "cash-settled swaption as a script": {
+        "portfolio": "custom",
+        "scripts": [{"script": SWAPTION}],
+    },
+    "cash-settled swaption as a script, CSA": {
+        "portfolio": "custom",
+        "scripts": [{"script": SWAPTION}],
+        "csa": CSA,
+    },
+    "bond put as a script": {"portfolio": "custom", "scripts": [{"script": BOND_PUT}]},
+    "bond put as a script, CSA": {
+        "portfolio": "custom",
+        "scripts": [{"script": BOND_PUT}],
+        "csa": CSA,
+    },
     "native swap": {"portfolio": "single_swap"},
     "native swap, CSA": {"portfolio": "single_swap", "csa": CSA},
 }
@@ -97,5 +127,7 @@ if __name__ == "__main__":
             line = f"  {name:12s} {v:16.2f}"
             if before:
                 b = before[case][name]
-                line += f"   before {b:16.2f}   {100.0 * (v / b - 1.0):+7.2f} %"
+                line += f"   before {b:16.2f}"
+                if b:
+                    line += f"   {100.0 * (v / b - 1.0):+7.2f} %"
             print(line)

@@ -1642,6 +1642,8 @@ export interface components {
             expiry: number;
             fba: components["schemas"]["Estimate"];
             fca: components["schemas"]["Estimate"];
+            /** @description With a capital only */
+            kva?: components["schemas"]["Estimate"] | null;
             /** Label */
             label: string;
             /**
@@ -1656,6 +1658,8 @@ export interface components {
             move?: number | null;
             /** Move Label */
             move_label?: string | null;
+            /** @description With an initial margin only */
+            mva?: components["schemas"]["Estimate"] | null;
             /**
              * Tenor
              * @description Tenor of the swap, the swaption or the spread
@@ -2526,7 +2530,7 @@ export interface components {
             initial_margin: boolean;
             /**
              * Initial Margin Model
-             * @description simm: ISDA SIMM from the sensitivities of each scenario (swaps and European swaptions only). regression: a model of the margin, fitted on the simulated values. auto: SIMM when every trade can give its sensitivities, the regression otherwise
+             * @description simm: ISDA SIMM from the sensitivities of each scenario (swaps, European and Bermudan swaptions, scripts). regression: a model of the margin, fitted on the simulated values. auto: the regression when a trade is a script, SIMM otherwise
              * @default auto
              * @enum {string}
              */
@@ -3345,6 +3349,11 @@ export interface components {
             curve_as_of: string;
             /** Curve Label */
             curve_label: string;
+            /**
+             * Discount Curve Label
+             * @description The curve that discounts, with `euro_two_curves`; none when the curve of `curve_label` does both
+             */
+            discount_curve_label?: string | null;
             /** Fx Volatilities */
             fx_volatilities: components["schemas"]["FxVolatilityPoint"][];
             /**
@@ -5630,6 +5639,11 @@ export interface components {
              */
             device: "auto" | "cpu" | "gpu";
             /**
+             * Euro Two Curves
+             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros
+             */
+            euro_two_curves?: boolean;
+            /**
              * Funding Detail
              * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
              */
@@ -5720,6 +5734,11 @@ export interface components {
             equity_buckets?: {
                 [key: string]: number;
             };
+            /**
+             * Euro Two Curves
+             * @description As in the valuation; refused here for a netting set with euros: the sensitivities are computed under one euro curve
+             */
+            euro_two_curves?: boolean;
             /**
              * Lending Spread
              * @default 0
@@ -8196,6 +8215,10 @@ export interface components {
             dva: components["schemas"]["Estimate"];
             fba: components["schemas"]["Estimate"];
             fca: components["schemas"]["Estimate"];
+            /** @description With a capital only */
+            kva?: components["schemas"]["Estimate"] | null;
+            /** @description With an initial margin only */
+            mva?: components["schemas"]["Estimate"] | null;
         };
         /** SeriesValue */
         SeriesValue: {
@@ -8277,6 +8300,12 @@ export interface components {
             curvature_posted: number;
             /** Delta */
             delta: number;
+            /**
+             * Rates
+             * @description The rates the delta is a sensitivity to
+             * @enum {string}
+             */
+            rates: "zero" | "market";
             /**
              * Total
              * @description Margin received
@@ -9885,7 +9914,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            id: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /** Label */
             label: string;
             /** Lesson */
@@ -9945,11 +9974,16 @@ export interface components {
             csa?: components["schemas"]["CsaInput"] | null;
             /**
              * Device
-             * @description Where the paths are valued. auto: the GPU when the server has one and no trade is a script, the CPU otherwise; the response says which and why. gpu refuses to fall back
+             * @description Where the paths are valued. auto: the GPU when the server has one, no trade is a script and the margin is not SIMM to market rates or with a Bermudan, the CPU otherwise; the response says which and why. gpu refuses to fall back
              * @default auto
              * @enum {string}
              */
             device: "auto" | "cpu" | "gpu";
+            /**
+             * Euro Two Curves
+             * @description For a netting set with euros: €STR swaps give the curve that discounts euros and Euribor swaps the one that sets the floating coupons. False, the default: the Euribor curve does both. The sensitivities refuse it when there are euros
+             */
+            euro_two_curves?: boolean;
             /**
              * Funding Detail
              * @description Also compute the funding adjustments on the collateral called on the day's value, and the FVA of a desk that funds it as well, in `adjustments.funding`. No other figure moves
@@ -9999,7 +10033,7 @@ export interface components {
              * @default single_swap
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /**
              * Recovery
              * @default 0.4
@@ -10015,6 +10049,13 @@ export interface components {
              * @default 42
              */
             seed: number;
+            /**
+             * Simm Rates
+             * @description The rates SIMM's delta is a sensitivity to: the cash and par swap rates the curve is built from, as the methodology asks (on the CPU), or its zero rates. Read when the initial margin is SIMM
+             * @default market
+             * @enum {string}
+             */
+            simm_rates: "zero" | "market";
             /**
              * Simm Version
              * @description Version of the ISDA SIMM methodology, when the initial margin is SIMM: its parameters, recalibrated by ISDA. The current default when left out; the response names it
@@ -10099,7 +10140,7 @@ export interface components {
              * Portfolio
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /** Portfolio Label */
             portfolio_label: string;
             risk: components["schemas"]["ExposureProfileOut"] | null;
@@ -10136,9 +10177,8 @@ export interface components {
         };
         /**
          * XvaSensitivitiesRequest
-         * @description The netting set whose CVA, DVA and FVA are differentiated to every
-         *     market quote: every trade but a script, with or without variation
-         *     margin.
+         * @description The netting set whose adjustments are differentiated to every market
+         *     quote: every trade but a script, with or without margin.
          */
         XvaSensitivitiesRequest: {
             /**
@@ -10146,6 +10186,8 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
+            /** @description Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA */
+            capital?: components["schemas"]["CapitalInput"] | null;
             /**
              * Counterparty Issuer
              * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
@@ -10169,6 +10211,11 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Euro Two Curves
+             * @description As in the valuation; refused here for a netting set with euros: the sensitivities are computed under one euro curve
+             */
+            euro_two_curves?: boolean;
+            /**
              * Lending Spread
              * @default 0
              */
@@ -10185,6 +10232,11 @@ export interface components {
              */
             own_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
             /**
+             * Own Wrong Way Risk
+             * @description As in the valuation; needs wrong_way_everywhere
+             */
+            own_wrong_way_risk?: number;
+            /**
              * Paths
              * @default 5000
              */
@@ -10194,7 +10246,7 @@ export interface components {
              * @default single_swap
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /**
              * Recovery
              * @default 0.4
@@ -10217,6 +10269,16 @@ export interface components {
              * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
              */
             volatility_term_structure?: boolean;
+            /**
+             * Wrong Way Everywhere
+             * @description Every adjustment under the scenario of wrong_way_risk, the unilateral CVA and the SA-CVA capital included. Not with the capital of the internal models method
+             */
+            wrong_way_everywhere?: boolean;
+            /**
+             * Wrong Way Risk
+             * @description As in the valuation: the CVA and the DVA, and their sensitivities, are then those of this scenario
+             */
+            wrong_way_risk?: number;
         };
         /** XvaSensitivitiesResponse */
         XvaSensitivitiesResponse: {
@@ -10262,7 +10324,7 @@ export interface components {
             model_risks: components["schemas"]["AdjustmentRisks"][];
             /**
              * Others
-             * @description Losses given default and funding spreads
+             * @description Losses given default and funding spreads; the initial margin's spread, the cost of capital and the wrong-way parameters when they are used
              */
             others: components["schemas"]["AdjustmentRisks"][];
             /** Own Credit */
@@ -10273,7 +10335,7 @@ export interface components {
              * Portfolio
              * @enum {string}
              */
-            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "two_currencies" | "custom" | "ledger";
+            portfolio: "single_swap" | "bought_swaption" | "sold_swaption" | "directional" | "balanced" | "bermudan" | "cancellable" | "scripted_swap" | "fx_forward" | "cross_currency" | "cross_currency_floating" | "cross_currency_resets" | "two_currencies" | "custom" | "ledger";
             /** Portfolio Label */
             portfolio_label: string;
             sa_cva: components["schemas"]["SaCvaOut"];
@@ -10334,6 +10396,11 @@ export interface components {
              * @description The foreign coupon of a cross-currency swap
              */
             foreign_rate?: number | null;
+            /**
+             * Foreign Spread
+             * @description The basis of a floating cross-currency swap: the spread over the foreign floating rate
+             */
+            foreign_spread?: number | null;
             /** Incremental Cva */
             incremental_cva: number;
             /**
@@ -10345,7 +10412,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "equity_option" | "american_option" | "equity_digital" | "equity_script" | "cashflow";
+            kind: "swap" | "swaption" | "bermudan" | "script" | "fx_forward" | "cross_currency_swap" | "cross_currency_basis_swap" | "equity_option" | "american_option" | "equity_digital" | "equity_script" | "cashflow";
             /**
              * Marginal Cva
              * @description Euler share of the CVA (under wrong-way risk, with each scenario's default probability held); none under a CSA
@@ -10370,6 +10437,11 @@ export interface components {
              * @description -1 for a sold option
              */
             quantity: number;
+            /**
+             * Resets
+             * @description Of a floating cross-currency swap: true when its domestic notional is set back to the value of the foreign one every period
+             */
+            resets?: boolean | null;
             /**
              * Script
              * @description The text of a scripted trade

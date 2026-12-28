@@ -27,6 +27,7 @@ from api.app import (
     db,
     rates_derivatives,
     storage,
+    swaption_market,
     xva,
     xva_fx,
     xva_record,
@@ -86,6 +87,8 @@ DEFAULT_RATES = {
 #: compounded), and swaption vols two parameters do not fit exactly, each with
 #: the number of trades behind it.
 EUR_PAR = {t: math.exp(0.035) - 1.0 for t in (1, 2, 5, 10, 30)}
+#: The €STR swaps, 20 bp lower: with euro_two_curves they discount.
+ESTR_PAR = {t: math.exp(0.033) - 1.0 for t in EUR_PAR}
 EUR_VOLS = {
     (0.5, 5): (0.0098, 14),
     (1, 2): (0.0106, 7),
@@ -153,7 +156,12 @@ def store(monkeypatch):
     monkeypatch.setattr(db, "rating_default_rates", default_rates)
 
     def two_currency_market(
-        as_of, usd_times, usd_dfs, usd_hull_white, correlations=None
+        as_of,
+        usd_times,
+        usd_dfs,
+        usd_hull_white,
+        correlations=None,
+        two_curves=False,
     ):
         if not state["euro"]:
             raise xva_fx.TwoCurrencyUnavailable("No Euribor swap curve in the store")
@@ -169,9 +177,15 @@ def store(monkeypatch):
         quotes = [(float(t), r) for t, r in EUR_PAR.items()]
         vols = [(float(e), float(t), v) for (e, t), (v, _) in EUR_VOLS.items()]
         trades = [n for _, n in EUR_VOLS.values()]
-        curve = qm.bootstrap_ois_curve([], quotes)
+        discounting = [(float(t), r) for t, r in ESTR_PAR.items()]
+        curve = qm.bootstrap_ois_curve([], discounting if two_curves else quotes)
         times, dfs = list(curve["times"]), list(curve["discount_factors"])
-        hw = qm.calibrate_hull_white(times, dfs, times, dfs, vols, 1, 1, None)
+        index = (
+            swaption_market.projection_curve(times, dfs, quotes)
+            if two_curves
+            else (times, dfs)
+        )
+        hw = qm.calibrate_hull_white(times, dfs, *index, vols, 1, 1, None)
         return xva_fx.TwoCurrencyMarket(
             rates=xva_fx.ForeignRates(
                 as_of,
@@ -187,6 +201,9 @@ def store(monkeypatch):
                 vols,
                 trades,
                 hw["mean_reversion_free"],
+                index if two_curves else None,
+                "EUR €STR, from traded prices" if two_curves else None,
+                30.0 if two_curves else None,
             ),
             spot=1.1225,
             spot_as_of=as_of,
@@ -1239,23 +1256,30 @@ def test_a_sold_swaption_posts_what_the_bought_one_receives():
     assert sold["adjustments"]["mva"] < 1.04 * bought["adjustments"]["mva"] < 0
 
 
-def test_a_trade_without_a_formula_takes_the_regression_model_and_says_why():
+def test_a_script_takes_the_regression_model_unless_simm_is_asked_for():
     csa = {"cashflows": "withheld", "initial_margin": True}
-    body = run(portfolio="bermudan", csa=csa)
+    body = run(portfolio="scripted_swap", csa=csa)
     margin = body["initial_margin"]
     assert (margin["requested"], margin["model"]) == ("auto", "regression")
-    assert "bermudan" in margin["reason"] and margin["simm_today"] is None
+    assert "script" in margin["reason"] and margin["simm_today"] is None
     assert margin["today"] > 0
-    # Asked for by name, it is refused with the reason, not replaced.
-    r = client.post(
-        "/api/xva/netting-set",
-        json={
-            "paths": PATHS,
-            "portfolio": "bermudan",
-            "csa": {**csa, "initial_margin_model": "simm"},
-        },
+    # Asked for by name, SIMM is that of the same swap as an instrument.
+    simm = {**csa, "initial_margin_model": "simm"}
+    script, native = (
+        run(portfolio=name, csa=simm, borrowing_spread=0.005)
+        for name in ("scripted_swap", "single_swap")
     )
-    assert r.status_code == 422 and "has no formula" in r.text
+    assert script["initial_margin"]["model"] == "simm"
+    # The script has its first coupon as a number from today on, the instrument
+    # until its fixing as a rate: from there on the margins are the same.
+    a, b = script["initial_margin"], native["initial_margin"]
+    assert a["times"] == b["times"]
+    for t, x, y in zip(a["times"], a["expected"], b["expected"]):
+        if t > 0.1:
+            assert x == pytest.approx(y, rel=0.01, abs=5e-3 * b["today"]), t
+    assert script["adjustments"]["mva"] == pytest.approx(
+        native["adjustments"]["mva"], rel=0.005
+    )
     # A margin given for today scales the regression; SIMM computes its own.
     r = client.post(
         "/api/xva/netting-set",
@@ -1269,6 +1293,60 @@ def test_a_trade_without_a_formula_takes_the_regression_model_and_says_why():
         },
     )
     assert r.status_code == 422 and "SIMM computes today" in r.text
+
+
+def test_a_bermudan_takes_simm(store):
+    """#154 S1: the sensitivities of a Bermudan on every path."""
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    body = run(portfolio="bermudan", csa=csa, borrowing_spread=0.005)
+    margin = body["initial_margin"]
+    assert (margin["requested"], margin["model"]) == ("auto", "simm")
+    assert body["device"] == "cpu"
+    today = margin["simm_today"]
+    assert min(today["delta"], today["vega"], today["curvature"]) > 0
+    # A bought option: more is received than posted.
+    assert today["total_posted"] < today["total"] == pytest.approx(margin["today"])
+    # ISDA's weights are those of a stress: more margin than the regression.
+    regression = {**csa, "initial_margin_model": "regression"}
+    model = run(portfolio="bermudan", csa=regression, borrowing_spread=0.005)
+    assert margin["today"] > 1.5 * model["initial_margin"]["today"]
+    assert body["adjustments"]["mva"] < model["adjustments"]["mva"] < 0
+
+    # A run recorded when `auto` was the regression replays as such.
+    for portfolio in ("bermudan", "cancellable"):
+        event = _recorded(store, portfolio=portfolio, csa=regression)
+        del event["payload"]["request"]["simm_rates"]
+        event["payload"]["request"]["csa"]["initial_margin_model"] = "auto"
+        result = xva_record.replay(event)
+        assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED, portfolio
+
+
+def test_simm_to_market_rates_is_a_choice_kept_for_the_replay(store):
+    """#154 S2."""
+    csa = {"cashflows": "withheld", "initial_margin": True}
+    zero, market = (
+        run(csa=csa, borrowing_spread=0.005, simm_rates=rates)
+        for rates in ("zero", "market")
+    )
+    assert (
+        run(csa=csa, borrowing_spread=0.005)["initial_margin"]
+        == market["initial_margin"]
+    )
+    before, after = (b["initial_margin"]["simm_today"] for b in (zero, market))
+    assert (before["rates"], after["rates"]) == ("zero", "market")
+    assert before["total"] != after["total"]
+    assert after["total"] == pytest.approx(before["total"], rel=0.15)
+    assert "par swap rates from one year on" in str(market["methodology"])
+    assert "zero rates are used here" in str(zero["methodology"])
+    assert "{simm" not in str(market["methodology"])
+
+    event = _recorded(store, csa=csa, borrowing_spread=0.005)
+    result = xva_record.replay(event)
+    assert result.outcome == valuation_replay.ReplayOutcome.REPRODUCED
+    # A run recorded before the choice existed was to zero rates.
+    event = _recorded(store, csa=csa, borrowing_spread=0.005, simm_rates="zero")
+    del event["payload"]["request"]["simm_rates"]
+    assert xva_record.replay(event).outcome == valuation_replay.ReplayOutcome.REPRODUCED
 
 
 # ── Lot X7: where the paths are valued ───────────────────────────────────────
@@ -1416,6 +1494,8 @@ def test_the_initial_margin_reduced_on_the_card_is_the_cubes(
         "csa": {"initial_margin": True, **csa},
         "borrowing_spread": 0.005,
         "wrong_way_risk": wrong_way_risk,
+        # To market rates SIMM is on the CPU.
+        "simm_rates": "zero",
     }
     cpu = run(device="cpu", **body)
     assert cpu["evaluation"] == "cube"
@@ -1469,7 +1549,7 @@ def test_a_swap_written_as_a_script_is_the_swap():
     assert k["ead_today"] == pytest.approx(1.4 * scripted["exposure"]["eepe"], rel=1e-6)
     assert b["kva"] < 0
     assert b["kva"] == pytest.approx(a["kva"], rel=0.08)
-    # A script is valued by regression: on the CPU, and no SIMM.
+    # A script is valued by regression: on the CPU, and no SIMM by default.
     assert scripted["device"] == "cpu"
     margined = run(portfolio="scripted_swap", csa={"initial_margin": True})
     assert margined["initial_margin"]["model"] == "regression"
@@ -2175,6 +2255,15 @@ def test_the_capital_of_the_hedged_cva():
         credit["hedged"]["capital_credit_spread_delta"]
         < plain["capital_credit_spread_delta"]
     )
+
+
+def test_the_leverage_ratio_has_no_sensitivities():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "capital": {"leverage_ratio": 0.03}},
+    )
+    assert r.status_code == 422
+    assert "leverage_ratio" in r.text
 
 
 def test_a_hedge_that_does_not_exist_is_refused():

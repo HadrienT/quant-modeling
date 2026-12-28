@@ -150,6 +150,12 @@ namespace quantModeling::xva_adjoint
         /// CapitalPathOption counts them.
         CapitalPathTable sa_ccr;
         std::size_t options = 0;
+        /// SA-CCR: today's exchange rate, and per reporting date the slopes of
+        /// sa_ccr's add-ons and of its capital per unit of exposure in the
+        /// ratio of the exchange rate to it (capital_follows_spot); empty
+        /// where no notional moves.
+        Real spot = 1.0;
+        std::vector<Real> spot_unmargined, spot_margined, spot_rate;
         /// Internal model: E[D(t_r) max(V - C - IM, 0)].
         std::vector<Real> expected_exposure;
         /// Internal model: the capital's rates, affine in the maturity.
@@ -195,6 +201,8 @@ namespace quantModeling::xva_adjoint
         DefaultWeights<T> weights;
         /// The netting set's value today, before collateral.
         T value_today;
+        /// The exchange rate over PathAdjustments::spot: one, with a slope.
+        T spot_ratio;
         /// Internal model: the KVA of the expected exposures as they are.
         T capital_cost;
     };
@@ -453,6 +461,21 @@ namespace quantModeling::xva_adjoint
                 continue;
             }
             const T held = a.margin ? received[r] : T(0.0);
+            const Real rate = a.sa_ccr.default_rate[r] + a.sa_ccr.cva_rate[r];
+            if (!a.spot_unmargined.empty())
+            {
+                // No option is read on the path here (plan_adjustments()).
+                const T move = s.spot_ratio - 1.0, net = x - held;
+                const T unmargined = a.sa_ccr.add_on_unmargined[r] + move * a.spot_unmargined[r];
+                T ead(0.0);
+                if (a.sa_ccr.margined)
+                    ead = sa_ccr::margined_ead(net, unmargined, T(a.sa_ccr.largest_uncalled - held),
+                                               T(a.sa_ccr.add_on_margined[r] + move * a.spot_margined[r]));
+                else
+                    ead = sa_ccr::unmargined_ead(net, unmargined);
+                to(XvaOutput::Kva) -= s.cost_of_capital * (rate + move * a.spot_rate[r]) * alive * ead;
+                continue;
+            }
             const T ead = capital_path_ead(
                 capital, static_cast<int>(r), x, held,
                 [&](const CapitalPathOption &o)
@@ -472,7 +495,7 @@ namespace quantModeling::xva_adjoint
                     }
                     return OptionWeight<T>{tangent(quantModeling::capital_option_weight(o, p), &price, &slope, 1)};
                 });
-            to(XvaOutput::Kva) -= s.cost_of_capital * (a.sa_ccr.default_rate[r] + a.sa_ccr.cva_rate[r]) * alive * ead;
+            to(XvaOutput::Kva) -= s.cost_of_capital * rate * alive * ead;
         }
         if (a.internal_model)
         {
@@ -703,6 +726,7 @@ namespace quantModeling::xva_adjoint
         if (a.own_hazard)
             periods(f.hazard_times_i, p.hazard_i, s.period_i);
         s.value_today = value_today;
+        s.spot_ratio = T(1.0); // the two-currency engine records its own
         s.capital_cost = T(0.0);
         if (a.internal_model && !a.expected_exposure.empty())
         {

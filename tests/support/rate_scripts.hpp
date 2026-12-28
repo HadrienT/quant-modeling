@@ -2,10 +2,12 @@
 #define QM_TESTS_SUPPORT_RATE_SCRIPTS_HPP
 
 #include "quantModeling/engines/analytic/swap.hpp"
+#include "quantModeling/engines/xva/future_value.hpp"
 #include "quantModeling/models/rates/hull_white_curve.hpp"
 #include "quantModeling/pricers/context.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,6 +49,53 @@ namespace quantModeling::testing_support
         }
         return s;
     }
+
+    /// 100 max(phi (P(T, S) - K), 0) paid at T: the closed form that a script
+    /// paying only on its last date is compared with (#978). Jamshidian
+    /// (1989): given the state, the bond is lognormal under the T-forward
+    /// measure, of mean P(t, S) / P(t, T).
+    class BondOption final : public FutureValue
+    {
+      public:
+        /// @param dates put on the grid next to the expiry.
+        BondOption(const HullWhiteCurveModel &m, Time expiry, Time bond, Real strike, int phi,
+                   std::vector<Time> dates = {})
+            : m_(m), T_(expiry), S_(bond), K_(strike), phi_(phi), dates_(std::move(dates))
+        {
+            dates_.push_back(T_);
+        }
+        std::vector<Time> event_times() const override { return dates_; }
+        Time maturity() const override { return T_; }
+        Real value_today() const override { return at(0.0, 0.0); }
+        void bind(const std::vector<Time> &grid) override { grid_ = grid; }
+        Real value(std::size_t i, const Real *state) const override
+        {
+            return grid_[i] < T_ - 1e-9 ? at(grid_[i], state[i]) : 0.0;
+        }
+        Real cashflow(std::size_t i, const Real *state) const override
+        {
+            return std::abs(grid_[i] - T_) < 1e-9 ? 100.0 * std::max(phi_ * (m_.zcb(T_, S_, state[i]) - K_), 0.0) : 0.0;
+        }
+
+      private:
+        Real at(Time t, Real x) const
+        {
+            const auto N = [](Real d)
+            { return 0.5 * std::erfc(-d / std::sqrt(2.0)); };
+            const Real forward = m_.zcb(t, S_, x) / m_.zcb(t, T_, x);
+            // How ln P(T, S) moves with x(T).
+            const Real slope = std::log(m_.zcb(T_, S_, 1.0) / m_.zcb(T_, S_, 0.0));
+            const Real sd = std::abs(slope) * std::sqrt(m_.transition(t, T_, T_).variance);
+            const Real d = std::log(forward / K_) / sd + 0.5 * sd;
+            return 100.0 * m_.zcb(t, T_, x) * phi_ * (forward * N(phi_ * d) - K_ * N(phi_ * (d - sd)));
+        }
+        const HullWhiteCurveModel &m_;
+        Time T_, S_;
+        Real K_;
+        int phi_;
+        std::vector<Time> dates_;
+        std::vector<Time> grid_;
+    };
 
     /// (name, script): a swap (the state and the coupon in progress say
     /// everything), a ratchet cap paid by a yearly premium (its strike
