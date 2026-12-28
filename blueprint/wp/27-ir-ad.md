@@ -1455,3 +1455,33 @@ dates and the jump steps, price, risks and second order on the GPU: what it
 moved and what it costs, measured on SPY's and AAPL's page requests, is in
 WP 26 §26.5 (§ #725). `page_budget.py` was rerun after the switch: all 12
 products within budget.
+
+### 14.21 A last step that something else of its date depends on (issue #959, 2026-12-28)
+
+`lastStepCall(K)` replaces the payoff f(S) by E[f(S) | F], F the path before the
+last step. The price is the same by the tower property when what multiplies it
+is known given F, and another price otherwise. Nothing checked it:
+`if spot() < 105 then pays lastStepCall(100) endIf`, one step of three months
+under Black-Scholes, gave 2.89 where the payoff is worth 0.45 (the issue's
+numbers).
+
+`scripting/visitors/last_step_check.hpp` now follows each value of the script,
+through variables and `if`s, as a sum: each `lastStep*()` it contains, with the
+last date whose spot its factor depends on, and the rest. `ScriptedProduct`
+refuses, under every model, with the date and the payoff to write instead:
+
+- the payment of an expectation multiplied by, or under a condition on,
+  the spot of its date or of a later one: a test, `vol()`, `fwd()`, a
+  knock-out conditioned or as its threshold, a bridge survival, an exercise;
+- the product of two expectations: E[f] E[g] is not E[f g];
+- an expectation in a function that is not linear (`max`, `sqrt`, a
+  comparison, a divisor), or a strike that reads the date's spot.
+
+Sums, and products with amounts known before the date, are what the library
+writes (the phoenix's last date); they are untouched. So is an expectation that
+an `if` on the spot leaves alone, `if spot() > 110 then c = c + 5 endIf`. The
+check reads the structure, not the numbers, and refuses some scripts whose
+price is right: `max(lastStepCall(K), 0)`, `min(lastStepDigital(K), 1)`, the
+same amount written out in both branches of an `if`. Two test scripts
+multiplied a survival by a `lastStepCall` of the same date, to compare engines
+with each other; they now add them.

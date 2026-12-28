@@ -1,9 +1,9 @@
-#ifndef EQUITY_SABR_PDE_2D_HPP
-#define EQUITY_SABR_PDE_2D_HPP
+#ifndef ENGINE_PDE_SABR_PDE_2D_HPP
+#define ENGINE_PDE_SABR_PDE_2D_HPP
 
 #include "quantModeling/core/types.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
-#include "quantModeling/models/equity/sabr_pde.hpp"
+#include "quantModeling/engines/pde/sabr_pde.hpp"
 
 #include <cstddef>
 #include <vector>

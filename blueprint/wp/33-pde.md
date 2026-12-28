@@ -19,7 +19,7 @@ What exists today:
 |---|---|
 | `engines/pde/european_vanilla.cpp` | The only PDE engine: Crank-Nicolson in 1D under Black-Scholes at constant vol. Its grid is fixed at ln(S/K) ∈ [−1, 1], so puts are up to 20 % off at high σ√T (#411). It has no Rannacher start, a uniform grid, and reads `vol_sigma()`, so it ignores the local-vol surface. |
 | Registry | It declares `EquityAmericanVanillaOption × BlackScholes × PDEFiniteDifference`, but the adapter throws (`equity_vanilla_american.cpp`). |
-| `models/equity/sabr_pde.hpp` | A second, isolated solver: forward Dupire in K for arbitrage-free SABR, Crank-Nicolson plus Rannacher, with a linear boundary instead of the paper's conservative flux. |
+| `engines/pde/sabr_pde.hpp` | A second, isolated solver: forward Dupire in K for arbitrage-free SABR, Crank-Nicolson plus Rannacher, with a linear boundary instead of the paper's conservative flux. |
 | SLV | Calibrated by particles (#432, Muguruza's estimator), with seed noise of about ±0.5 % in price at 50,000 particles (#454). The leverage sits on the Dupire grid (K, T). |
 | Local vol | Priced by Monte Carlo only. A vanilla or an American under Dupire has no deterministic engine. |
 

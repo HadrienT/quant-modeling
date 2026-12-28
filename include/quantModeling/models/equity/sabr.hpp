@@ -32,7 +32,7 @@ namespace quantModeling
      * asymptotic (singular perturbation) formula every SABR calibration
      * starts from. Known to produce negative risk-neutral densities for low
      * strikes when beta is away from 1 and/or nu is large and/or maturity is
-     * long; market/sabr_pde.hpp's arbitrage-free solver is what to use when
+     * long; engines/pde/sabr_pde.hpp's arbitrage-free solver is what to use when
      * that matters (CMS, digitals, deep wings). Guards the z -> 0 removable
      * singularity (z/x(z) -> 1) directly on z rather than on K == F: z is
      * also exactly 0 whenever nu == 0, at every strike, not only at the

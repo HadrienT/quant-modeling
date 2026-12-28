@@ -1,4 +1,4 @@
-#include "quantModeling/models/equity/sabr_pde.hpp"
+#include "quantModeling/engines/pde/sabr_pde.hpp"
 
 #include "quantModeling/engines/pde/pde_forward_1d.hpp"
 #include "quantModeling/engines/pde/pde_model_1d.hpp"

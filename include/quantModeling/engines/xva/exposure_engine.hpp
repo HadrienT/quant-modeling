@@ -5,6 +5,7 @@
 #include "quantModeling/engines/xva/exposure_program.hpp"
 #include "quantModeling/engines/xva/exercise_dual.hpp"
 #include "quantModeling/engines/xva/future_value.hpp"
+#include "quantModeling/engines/xva/regression_certificate.hpp"
 #include "quantModeling/engines/xva/xva_risks.hpp"
 #include "quantModeling/instruments/base.hpp"
 #include "quantModeling/market/historical_rate_dynamics.hpp"
@@ -643,6 +644,26 @@ namespace quantModeling
          */
         ExerciseDualBound exercise_bounds(std::size_t trade, const ExposureSimulationSettings &settings = {},
                                           const ExerciseDualSettings &dual = {}, ThreadPool *pool = nullptr);
+
+        /**
+         * @brief How far the regressions simulate(settings) fits put the CVA
+         *        of the netting set without a CSA from its value
+         *        (engines/xva/regression_certificate.hpp, #947): the bias of
+         *        Σ_i a_i E[D(t_i) V(t_i)⁺], which the simulation's error bar
+         *        does not show.
+         *
+         * Opt-in: a nested simulation, to run on a new product or a new
+         * regression; nothing else of the engine runs it.
+         *
+         * @param weights fills a_i, one per date of the grid it is given: with
+         *        −LGD × the default probability of (t_{i−1}, t_i], CVA.
+         * @throws InvalidInput when no trade is valued by regression, or under
+         *         the historical measure: an adjustment is a price.
+         */
+        RegressionCertificate
+        certify_regression(const std::function<void(const std::vector<Time> &times, std::vector<Real> &on_positive)> &weights,
+                           const ExposureSimulationSettings &settings = {},
+                           const RegressionCertificateSettings &certificate = {}, ThreadPool *pool = nullptr);
 
         /// Standard deviation of the pilot's starting state in the last
         /// simulate(): 0 unless the main simulation ran under the historical
