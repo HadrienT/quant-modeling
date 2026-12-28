@@ -48,6 +48,8 @@ namespace quantModeling
         Real sigma() const { return sigma_; }
         const DiscountCurve &discount() const { return discount_; }
         const DiscountCurve &projection() const { return projection_; }
+        /// Whether the index projects on the discount curve itself.
+        bool single_curve() const;
 
         /// G(t, T) = (1 − e^{−a(T−t)}) / a.
         Real G(Time t, Time T) const;

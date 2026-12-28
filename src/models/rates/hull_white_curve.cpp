@@ -25,6 +25,13 @@ namespace quantModeling
         return -std::expm1(-a_ * (T - t)) / a_;
     }
 
+    bool HullWhiteCurveModel::single_curve() const
+    {
+        return discount_.pillar_times() == projection_.pillar_times() &&
+               discount_.pillar_discount_factors() == projection_.pillar_discount_factors() &&
+               discount_.discount(1.0) == projection_.discount(1.0);
+    }
+
     Real HullWhiteCurveModel::y(Time t) const
     {
         return sigma_ * sigma_ * -std::expm1(-2.0 * a_ * t) / (2.0 * a_);
