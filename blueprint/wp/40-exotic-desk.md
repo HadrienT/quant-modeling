@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. Next: the ladder (section 6, #929) |
+| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. The ladder of autocallables is designed (section 13) and coded, the note, its explain and the replay under five hedges tested on a simulated market; its run on the real closes is next (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -569,7 +569,8 @@ recalled note leaves an empty account. The script is then run once on the server
 
 ### Order of the work
 
-1. One rebate per date in the PDE's knock-out, and the note's pricer, checked against the Athena script.
-2. The note's greeks and explain.
-3. The replay, on a simulated market.
+1. ~~One rebate per date in the PDE's knock-out, and the note's pricer, checked against the Athena script.~~ Done
+   (`pricers/autocall_note.hpp`, `qm.value_notes`).
+2. ~~The note's greeks and explain.~~ Done (`qm.explain_notes`).
+3. ~~The replay, on a simulated market.~~ Done (`scripts/pnl_autocall_ladder_real.py`).
 4. The run on the real closes, and its results here.

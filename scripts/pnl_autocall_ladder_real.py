@@ -1,0 +1,796 @@
+#!/usr/bin/env python3
+"""A ladder of autocallables, hedged and explained day by day on the real closes
+of S&P 500 options (WP 40, section 13, #929).
+
+One note is sold on the first usable session of each month, and has its own account
+under each of five hedges. Two answers: how much of the ladder's daily P&L the
+explain follows, and which hedge leaves the least uncertain cash once a note is
+over. The design, the hedges and the way they are judged were written in the work
+package before the first run; the closes, their filter and the marks are those of
+`pnl_explain_real.py`.
+
+Choices the design left open, made before the first run too:
+
+- **A session is usable** when it is stored, and the expiries it shares with the usable
+  one before (a week away or more, five quotes in the nodes' range) are three at least and
+  reach one year. The others are skipped: the position is carried over them. A
+  day of P&L longer than one session counts in the accounts, not in the attribution test.
+- **A contract without a usable quote** is marked between its neighbours' vols, or on the
+  nodes' surface when its whole expiry is missing, and is then left out of the
+  attribution on both sides. Its half-spread is the last one seen. Shares printed.
+- **A pair of closes the note's model refuses** keeps the hedge ratios of the day before; counted.
+- **Hedge options** have 60 days to run at least when bought, the forward 45, so that none
+  expires before the next month's trade.
+
+It prints aggregates only: no quote, price or vol of a contract. Read only, four connections at
+most. From the repository root, with the API's environment and the database's PG* variables:
+
+    PGHOST=... nice -n 15 python scripts/pnl_autocall_ladder_real.py --workers 24
+    PGHOST=... python scripts/pnl_autocall_ladder_real.py --years 2018 2019 2020   # a quick look
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import multiprocessing
+import sys
+import time
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import quantmodeling as qm
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pnl_explain_real as real  # noqa: E402
+from pnl_explain_study import (  # noqa: E402
+    MULTIPLIER,
+    PILLARS,
+    Line,
+    attribution,
+)
+
+NODES = (-1.0, -0.6, -0.35, -0.15, 0.0, 0.15, 0.35)
+RANGE = (-1.5, 0.8)
+NOTIONAL = 100.0
+PERIODS, MONTHS = 4, 6  # two years, observed every six months
+PROTECTION = 0.7
+HEDGES = ("none", "spot", "vega", "term", "skew")
+AGAINST = "spot"
+COMPARED = ("vega", "term", "skew")
+GROUPS = (0.5, 1.0, 2.0)  # the pillars up to each, and the option's maturity
+SKEW_STRIKE = 0.85  # of the forward
+OPTION_DAYS, FORWARD_DAYS = 60, 45
+CASH_RATE = 0.25  # years: a shorter rate drawn from parity is mostly its noise
+FORWARD_COST = 0.25e-4  # of the notional traded
+SECONDS = 365.0 * 86400.0
+BLOCK = 24  # months of issue
+CONFIDENCE = 1.0 - 0.10 / len(COMPARED)
+DRAWS = 10_000
+
+
+# ── The closes, chained ──────────────────────────────────────────────────────
+
+
+@dataclass
+class Pair:
+    """Two usable sessions in a row, and the surface of each on what they share."""
+
+    a: real.Day
+    b: real.Day
+    elapsed: float
+    open: dict
+    close: dict
+    reach: float  # the longest expiry shared, in years
+    one_session: bool
+
+
+def in_range(x: real.Expiry) -> int:
+    y = np.log(x.strikes / x.forward) / math.sqrt(x.ttm)
+    return int(np.sum((y >= RANGE[0]) & (y <= RANGE[1])))
+
+
+def market(d: real.Day, shared: list[date], ages: list[float]) -> dict:
+    """A close as the library's note reads it; `ages`: the years to each expiry."""
+    xs = [d.expiries[e] for e in shared]
+    rates = [-math.log(x.discount) / x.ttm for x in xs]
+    carry = [math.log(x.forward / d.spot) / x.ttm for x in xs]
+    slices = [
+        {"expiry": x.ttm, "forward": x.forward, "strikes": x.strikes, "vols": x.vols}
+        for x in xs
+    ]
+    vols = qm.smile_node_curve(slices, list(PILLARS), list(NODES), list(RANGE))
+    curve = {
+        "times": ages,
+        "rates": rates,
+        "dividends": [r - c for r, c in zip(rates, carry)],
+    }
+    return {"spot": d.spot, "curve": curve, "vols": vols}
+
+
+def join(a: real.Day, b: real.Day, one_session: bool) -> Pair | None:
+    shared = [
+        e
+        for e in sorted(a.expiries)
+        if e in b.expiries
+        and real.days_to(b, e) >= 7
+        and min(in_range(d.expiries[e]) for d in (a, b)) >= 5
+    ]
+    if len(shared) < 3 or a.expiries[shared[-1]].ttm < 1.0:
+        return None
+    elapsed = (b.as_of - a.as_of).total_seconds() / SECONDS
+    ages = [a.expiries[e].ttm for e in shared]
+    later = [t - elapsed for t in ages]
+    if any(abs(t - b.expiries[e].ttm) > 1e-4 for t, e in zip(later, shared)):
+        raise RuntimeError(f"{b.date}: the times to expiry do not follow the clock")
+    try:
+        ends = market(a, shared, ages), market(b, shared, later)
+    except qm.InvalidInput:
+        return None
+    return Pair(a, b, elapsed, *ends, ages[-1], one_session)
+
+
+def chain(sessions: list[date], days: dict) -> tuple[list[Pair], int]:
+    """The usable sessions two by two, and how many sessions were skipped."""
+    pairs, last, skipped = [], None, 0
+    for i, d in enumerate(sessions):
+        if d not in days:
+            skipped += 1
+            continue
+        if last is None:
+            last = i
+            continue
+        p = join(days[sessions[last]], days[d], i == last + 1)
+        if p is None:
+            skipped += 1
+            if not pairs:  # nothing holds on the first one: start again here
+                last = i
+            continue
+        pairs.append(p)
+        last = i
+    return pairs, skipped
+
+
+# ── The notes ────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Note:
+    first: int  # the pair it opens on
+    initial: float
+    observed: list[int]  # the pairs that end on an observation, those stored
+    dates: list[datetime]  # of the four observations
+    coupon: float = 0.0
+    last: int | None = None  # the pair it ends on; None: alive at the last close
+    paid: float = 0.0
+    recalled: bool = False
+
+    @property
+    def key(self) -> str:
+        return f"N{self.first}"
+
+    def request(self, i: int, pairs: list[Pair]) -> dict:
+        """The note as the library sees it at the open of pair i, sold."""
+        now = pairs[i].a.as_of
+        left = [t for t in self.dates if t > now]
+        return {
+            "key": self.key,
+            "initial": self.initial,
+            "coupon": self.coupon,
+            "protection": PROTECTION,
+            "notional": -NOTIONAL,
+            "past": PERIODS - len(left),
+            "observations": [(t - now).total_seconds() / SECONDS for t in left],
+        }
+
+
+def add_months(d: date, n: int) -> date:
+    m = d.month - 1 + n
+    first = date(d.year + m // 12, m % 12 + 1, 1)
+    following = date(first.year + first.month // 12, first.month % 12 + 1, 1)
+    return min(first + timedelta(days=d.day - 1), following - timedelta(days=1))
+
+
+def issue(pairs: list[Pair]) -> list[Note]:
+    """One on the first usable session of each month. An observation falls on the
+    first usable session of its date or after; those past the last close keep
+    the calendar's date."""
+    closes = [p.b.date for p in pairs]
+    notes, month = [], None
+    for i, p in enumerate(pairs):
+        d = p.a.date
+        if (d.year, d.month) == month:
+            continue
+        month = (d.year, d.month)
+        observed, dates = [], []
+        for k in range(1, PERIODS + 1):
+            due = add_months(d, MONTHS * k)
+            j = int(np.searchsorted(np.array(closes), due))
+            if j < len(pairs):
+                observed.append(j)
+                dates.append(pairs[j].b.as_of)
+            else:
+                dates.append(p.a.as_of + (due - d))
+        notes.append(Note(i, p.a.spot, observed, dates))
+    return notes
+
+
+def settle(note: Note, pairs: list[Pair]) -> None:
+    """When it ended and what it paid, from the spots alone."""
+    for k, j in enumerate(note.observed):
+        level = pairs[j].b.spot / note.initial
+        if level >= 1.0:
+            note.paid = NOTIONAL * (1.0 + note.coupon * (k + 1))
+        elif k == PERIODS - 1:
+            note.paid = NOTIONAL * (1.0 if level >= PROTECTION else level)
+        else:
+            continue
+        note.last, note.recalled = j, level >= 1.0
+        return
+
+
+# ── The hedges ───────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Contract:
+    """A line at one close: its mark, and what it does per unit of the index."""
+
+    price: float
+    delta: float
+    vega: float
+    x: float
+    ttm: float
+    half_spread: float | None  # None: no usable quote
+    stored: bool  # its expiry is
+
+
+def curve_value(m: dict, name: str, t: float) -> float:
+    return float(np.interp(t, m["curve"]["times"], m["curve"][name]))
+
+
+def contract(p: Pair, end: str, line: Line) -> Contract:
+    """Black at the contract's mark, on its expiry's forward and discount; on the
+    note's curve and surface when the expiry is not stored."""
+    d, m = (p.a, p.open) if end == "open" else (p.b, p.close)
+    stored = d.expiries.get(line.expiry)
+    half = None
+    if stored is not None:
+        t, forward, discount = stored.ttm, stored.forward, stored.discount
+        vol, i = real.mark(stored, line.strike)
+        half = None if i is None else float(stored.half_spreads[i])
+    else:
+        # A day at least, were it to expire in a hole of the closes.
+        t = max((line.settles - d.as_of).total_seconds() / SECONDS, 1.0 / 365.0)
+        r, q = curve_value(m, "rates", t), curve_value(m, "dividends", t)
+        forward, discount = d.spot * math.exp((r - q) * t), math.exp(-r * t)
+        vol = surface_vol(m["vols"], line.strike, forward, t)
+    sd = vol * math.sqrt(t)
+    d1 = math.log(forward / line.strike) / sd + 0.5 * sd
+    sign = 1.0 if line.call else -1.0
+    n1, n2 = (0.5 * math.erfc(-sign * z / math.sqrt(2.0)) for z in (d1, d1 - sd))
+    density = math.exp(-0.5 * d1 * d1) / math.sqrt(2.0 * math.pi)
+    return Contract(
+        price=discount * sign * (forward * n1 - line.strike * n2),
+        delta=sign * discount * forward / d.spot * n1,
+        vega=discount * forward * density * math.sqrt(t),
+        x=math.log(line.strike / forward) / math.sqrt(t),
+        ttm=t,
+        half_spread=half,
+        stored=stored is not None,
+    )
+
+
+def surface_vol(vols: dict, strike: float, forward: float, t: float) -> float:
+    """Read off the nodes: straight between them, enough for a missing expiry."""
+    ts, rows = np.array(vols["expiries"]), np.array(vols["vols"])
+    x = math.log(strike / forward) / math.sqrt(t)
+    smile = np.array([np.interp(x, vols["nodes"], row) for row in rows])
+    at = float(np.clip(t, ts[0], ts[-1]))
+    return math.sqrt(float(np.interp(at, ts, smile**2 * ts)) / at)
+
+
+@dataclass(eq=False)
+class Listed(Line):
+    """The study's line, one unit, known by its contract."""
+
+    settles: datetime | None = None
+
+    def __hash__(self) -> int:
+        return hash((self.expiry, self.strike, self.call))
+
+    def __eq__(self, other) -> bool:
+        return (self.expiry, self.strike, self.call) == (
+            other.expiry,
+            other.strike,
+            other.call,
+        )
+
+
+def choose(p: Pair, maturity: float, moneyness: float) -> Listed | None:
+    """The quoted contract nearest to this maturity and share of the forward: a call at
+    the money, a put below. Its expiry is stored at both closes."""
+    expiries = [
+        e
+        for e in p.a.expiries
+        if e in p.b.expiries and real.days_to(p.a, e) >= OPTION_DAYS
+    ]
+    if not expiries:
+        return None
+    e = min(expiries, key=lambda k: abs(p.a.expiries[k].ttm - maturity))
+    x = p.a.expiries[e]
+    strike = float(x.strikes[np.argmin(np.abs(x.strikes - moneyness * x.forward))])
+    settles = p.a.as_of + timedelta(seconds=x.ttm * SECONDS)
+    call = moneyness >= 1.0
+    return Listed(f"{e}{strike:g}{'C' if call else 'P'}", e, strike, call, 1.0, settles)
+
+
+def pillar_weights(vols: dict, t: float) -> np.ndarray:
+    """How the vol at t moves with the vol of each pillar, at the money: the total
+    variance is linear between them."""
+    ts, atm = np.array(vols["expiries"]), np.array(vols["vols"])[:, NODES.index(0.0)]
+    out = np.zeros(len(ts))
+    if t <= ts[0] or t >= ts[-1]:
+        out[0 if t <= ts[0] else -1] = 1.0
+        return out
+    i = int(np.searchsorted(ts, t, side="right"))
+    w = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
+    total = (1 - w) * atm[i - 1] ** 2 * ts[i - 1] + w * atm[i] ** 2 * ts[i]
+    vol = math.sqrt(total / t)
+    out[i - 1] = (1 - w) * atm[i - 1] * ts[i - 1] / (vol * t)
+    out[i] = w * atm[i] * ts[i] / (vol * t)
+    return out
+
+
+def options_for(hedge: str, p: Pair, vega: np.ndarray) -> dict[Listed, float]:
+    """The options that cancel what the hedge looks at of the note's vega, given per
+    pillar and node."""
+    if hedge in ("none", "spot"):
+        return {}
+    ts = np.array(p.open["vols"]["expiries"])
+    level = vega.sum(axis=1)
+    if not np.any(level):
+        return {}
+    centre = float(np.abs(level) @ ts / np.abs(level).sum())
+    if hedge == "term":
+        picked = [choose(p, t, 1.0) for t in GROUPS]
+    else:
+        picked = [choose(p, centre, 1.0)]
+        if hedge == "skew":
+            picked.append(choose(p, centre, SKEW_STRIKE))
+    lines = list(dict.fromkeys(x for x in picked if x is not None))
+    if not lines:
+        return {}
+    marks = [contract(p, "open", x) for x in lines]
+    if hedge == "term":
+        edges = np.searchsorted(GROUPS, ts - 1e-9)
+        want = np.array([level[edges == g].sum() for g in range(len(GROUPS))])
+        each = [
+            [c.vega * w[edges == g].sum() for g in range(len(GROUPS))]
+            for c in marks
+            for w in [pillar_weights(p.open["vols"], c.ttm)]
+        ]
+    elif hedge == "skew":
+        want = np.array([level.sum(), float((vega @ np.array(NODES)).sum())])
+        each = [[c.vega, c.vega * c.x] for c in marks]
+    else:
+        want, each = np.array([level.sum()]), [[c.vega] for c in marks]
+    q = np.linalg.lstsq(np.array(each).T, -want, rcond=None)[0]
+    return {x: float(k) for x, k in zip(lines, q)}
+
+
+@dataclass
+class Account:
+    """One note under one hedge. Cash, then what the hedge cost, each earning the
+    three-month rate."""
+
+    cash: float = NOTIONAL
+    costs: float = 0.0
+    options: dict = field(default_factory=dict)
+    forward: tuple[date, float] | None = None
+    spreads: dict = field(default_factory=dict)
+    seen: Counter = field(default_factory=Counter)
+    daily: dict = field(default_factory=dict)  # pair -> (actual, explained)
+
+    def trade(self, p: Pair, end: str, target: dict) -> None:
+        for line in dict.fromkeys([*self.options, *target]):
+            change = target.get(line, 0.0) - self.options.get(line, 0.0)
+            c = contract(p, end, line)
+            self.note_spread(line, c)
+            self.cash -= change * c.price
+            self.costs += abs(change) * self.spreads.get(line, 0.0)
+        self.options = {k: q for k, q in target.items() if q != 0.0}
+
+    def note_spread(self, line: Listed, c: Contract) -> None:
+        if c.half_spread is not None:
+            self.spreads[line] = c.half_spread
+
+    def set_forward(self, p: Pair, end: str, expiry: date | None, q: float) -> None:
+        before = self.forward
+        if before is not None and (expiry != before[0]):
+            self.costs += FORWARD_COST * abs(before[1]) * forward_price(p, end, before)
+            before = None
+        if expiry is None:
+            self.forward = None
+            return
+        change = q - (before[1] if before else 0.0)
+        self.forward = (expiry, q)
+        self.costs += FORWARD_COST * abs(change) * forward_price(p, end, self.forward)
+
+
+def forward_price(p: Pair, end: str, held: tuple[date, float]) -> float:
+    d, m = (p.a, p.open) if end == "open" else (p.b, p.close)
+    if held[0] in d.expiries:
+        return d.expiries[held[0]].forward
+    # Its expiry is missing today: on the note's curve, at noon or so of its date.
+    t = max((held[0] - d.date).days, 1) / 365.0
+    carry = curve_value(m, "rates", t) - curve_value(m, "dividends", t)
+    return d.spot * math.exp(carry * t)
+
+
+def forward_expiry(p: Pair) -> date | None:
+    both = [
+        e
+        for e in sorted(p.a.expiries)
+        if e in p.b.expiries and real.days_to(p.a, e) >= FORWARD_DAYS
+    ]
+    return next((e for e in both if e.month % 3 == 0), both[0] if both else None)
+
+
+def explained_hedge(p: Pair, account: Account) -> tuple[float, float, int]:
+    """(actual, explained) of the hedge over the pair, by explain_book, over the
+    lines whose expiry is stored at both closes; and how many are not."""
+    lines = [x for x in account.options if x.expiry in p.a.expiries]
+    lines = [x for x in lines if x.expiry in p.b.expiries]
+    expiry, q = account.forward or (None, 0.0)
+    left_out = len(account.options) - len(lines)
+    if expiry is not None and not (expiry in p.a.expiries and expiry in p.b.expiries):
+        left_out += 1
+        expiry = None
+    if expiry is None:
+        if not lines:
+            return 0.0, 0.0, left_out
+        future, q = lines[0].expiry, 0.0
+    else:
+        future = expiry
+    at_open, at_close = (real.side(d, lines, future) for d in (p.a, p.b))
+    curves = {"open": p.open["vols"], "close": p.close["vols"]}
+    request = {
+        "open": at_open,
+        "close": at_close,
+        "vol_factors": {n: curves for n in at_open["underlyings"]},
+    }
+    try:
+        answer = qm.explain_book(request)["positions"]
+    except qm.InvalidInput:
+        return 0.0, 0.0, left_out + len(lines) + 1
+    weights = {x.key: account.options[x] for x in lines} | {"F": q}
+    return (
+        *(
+            sum(w * answer[k][f] for k, w in weights.items()) / MULTIPLIER
+            for f in ("actual", "explained")
+        ),
+        left_out,
+    )
+
+
+def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Account:
+    """The note's life under one hedge. `greeks`: pair -> what explain_notes says of
+    the note there, or None when the model refused the pair."""
+    account, known, month = Account(), None, None
+    end = note.last if note.last is not None else len(pairs) - 1
+    for i in range(note.first, end + 1):
+        p, g = pairs[i], greeks.get(i)
+        if g is not None:
+            known = g
+        else:
+            account.seen["model refused"] += 1
+        account.seen["days"] += 1
+        if hedge != "none" and known is not None:
+            if (p.a.date.year, p.a.date.month) != month or i - 1 in note.observed:
+                month = (p.a.date.year, p.a.date.month)
+                target = options_for(hedge, p, np.array(known["vega"]))
+                account.trade(p, "open", target)
+                expiry = forward_expiry(p)
+            else:
+                expiry = account.forward[0] if account.forward else forward_expiry(p)
+            delta = known["delta"] + sum(
+                q * contract(p, "open", x).delta for x, q in account.options.items()
+            )
+            if expiry is not None:
+                # A forward moves with the spot by F / S, the change being paid daily.
+                here = forward_price(p, "open", (expiry, 0.0)) / p.a.spot
+                account.set_forward(p, "open", expiry, -delta / here)
+        # The day.
+        actual, explained, left_out = explained_hedge(p, account)
+        account.seen["lines"] += len(account.options) + (account.forward is not None)
+        account.seen["left out"] += left_out
+        if g is not None:
+            event = g["event"]
+            account.daily[i] = (
+                g["actual"] + actual,
+                g["explained"] + explained,
+                g["explained"] - event + explained,
+            )
+        grown = math.exp(curve_value(p.open, "rates", CASH_RATE) * p.elapsed)
+        account.cash *= grown
+        account.costs *= grown
+        if account.forward is not None:
+            move = forward_price(p, "close", account.forward) - forward_price(
+                p, "open", account.forward
+            )
+            account.cash += account.forward[1] * move
+    p = pairs[end]
+    account.trade(p, "close", {})
+    account.set_forward(p, "close", None, 0.0)
+    if note.last is not None:
+        account.cash -= note.paid
+    return account
+
+
+# ── The runs, in parallel ────────────────────────────────────────────────────
+
+# What the workers share: filled before they are forked, only read after.
+PAIRS: list[Pair] = []
+NOTES: list[Note] = []
+GREEKS: dict[int, dict[int, dict]] = {}
+
+
+def _coupon(k: int) -> float:
+    n = NOTES[k]
+    n.coupon = 0.0
+    request = {**n.request(n.first, PAIRS), "notional": NOTIONAL}
+    try:
+        return qm.note_fair_coupon(request, PAIRS[n.first].open, NOTIONAL)
+    except qm.InvalidInput:
+        return math.nan  # not issued
+
+
+def _explain(i: int) -> tuple[int, dict | None, float]:
+    p = PAIRS[i]
+    live = [n for n in NOTES if n.first <= i and (n.last is None or i <= n.last)]
+    if not live:
+        return i, {}, 0.0
+    try:
+        out = qm.explain_notes(
+            [n.request(i, PAIRS) for n in live], p.open, p.close, p.elapsed
+        )
+        fit = qm.value_notes([], p.open)["fit_error"]
+    except qm.InvalidInput:
+        return i, None, math.nan
+    for n in live:
+        if out[n.key]["ended"] != (n.last == i):
+            raise RuntimeError("the library and the replay do not end a note together")
+        if n.last == i and abs(out[n.key]["cash"] + n.paid) > 1e-9 * NOTIONAL:
+            raise RuntimeError("the library and the replay do not pay the same")
+    return i, out, fit
+
+
+def _accounts(k: int) -> dict[str, Account]:
+    return {h: run_account(NOTES[k], h, PAIRS, GREEKS[k]) for h in HEDGES}
+
+
+def replay(sessions: list[date], days: dict, workers: int) -> dict:
+    global PAIRS, NOTES, GREEKS
+    PAIRS, skipped = chain(sessions, days)
+    if not PAIRS:
+        raise RuntimeError("no two usable sessions in a row")
+    NOTES = issue(PAIRS)
+
+    def each(job, tasks: list, chunk: int = 1) -> list:
+        if workers == 1:
+            return [job(t) for t in tasks]
+        context = multiprocessing.get_context("fork")
+        with ProcessPoolExecutor(workers, mp_context=context) as pool:
+            return list(pool.map(job, tasks, chunksize=chunk))
+
+    for n, c in zip(NOTES, each(_coupon, list(range(len(NOTES))))):
+        n.coupon = c
+    unissued = sum(math.isnan(n.coupon) for n in NOTES)
+    NOTES = [n for n in NOTES if not math.isnan(n.coupon)]
+    for n in NOTES:
+        settle(n, PAIRS)
+    started, fits, refused = time.monotonic(), [], 0
+    GREEKS = {k: {} for k in range(len(NOTES))}
+    of = {n.key: k for k, n in enumerate(NOTES)}
+    for i, out, fit in each(_explain, list(range(len(PAIRS))), 4):
+        if out is None:
+            refused += 1
+            continue
+        fits.append(fit)
+        for key, g in out.items():
+            GREEKS[of[key]][i] = g
+    print(f"notes explained in {time.monotonic() - started:.0f} s", file=sys.stderr)
+    accounts = each(_accounts, list(range(len(NOTES))))
+    return {
+        "skipped": skipped,
+        "refused": refused,
+        "unissued": unissued,
+        "fit_error": [float(np.median(fits)), float(np.max(fits))],
+        "accounts": accounts,
+        "pairs": PAIRS,
+        "notes": NOTES,
+    }
+
+
+# ── What is read of it ───────────────────────────────────────────────────────
+
+
+def ratio_interval(cash: np.ndarray, base: np.ndarray, seed: int = 929) -> list[float]:
+    """Of the ratio of two standard deviations, by blocks of neighbouring notes,
+    the same ones on both sides (a circular block bootstrap)."""
+    n = len(cash)
+    block = min(BLOCK, n)
+    rng = np.random.default_rng(seed)
+    starts = rng.integers(n, size=(DRAWS, math.ceil(n / block)))
+    index = (starts[:, :, None] + np.arange(block)).reshape(DRAWS, -1)[:, :n] % n
+    ratio = np.std(cash[index], axis=1) / np.std(base[index], axis=1)
+    tail = 50.0 * (1.0 - CONFIDENCE)
+    return [float(np.percentile(ratio, q)) for q in (tail, 100.0 - tail)]
+
+
+def summary(run: dict) -> dict:
+    notes, accounts, pairs = run["notes"], run["accounts"], run["pairs"]
+    over = [k for k, n in enumerate(notes) if n.last is not None]
+    out = {
+        "notes": len(notes),
+        "over": len(over),
+        "recalled": dict(
+            Counter(
+                notes[k].observed.index(notes[k].last) + 1
+                for k in over
+                if notes[k].recalled
+            )
+        ),
+        "below protection": sum(
+            not notes[k].recalled and notes[k].paid < NOTIONAL for k in over
+        ),
+        "coupon": [
+            float(np.percentile([n.coupon for n in notes], q)) for q in (0, 50, 100)
+        ],
+        "short surface": sum(pairs[n.first].reach < 2.0 for n in notes),
+        **{k: run[k] for k in ("skipped", "refused", "unissued", "fit_error")},
+        "pairs": len(pairs),
+        "hedges": {},
+        "years": {},
+    }
+    after = {
+        h: np.array([accounts[k][h].cash - accounts[k][h].costs for k in over])
+        for h in HEDGES
+    }
+    for h in HEDGES:
+        x = np.sort(after[h])
+        seen = sum((accounts[k][h].seen for k in range(len(notes))), Counter())
+        out["hedges"][h] = {
+            "sd": float(np.std(x)),
+            "sd before costs": float(np.std([accounts[k][h].cash for k in over])),
+            "mean": float(np.mean(x)),
+            "costs": float(np.mean([accounts[k][h].costs for k in over])),
+            "worst": float(x[0]),
+            "tail": float(np.mean(x[: max(1, len(x) // 10)])),
+            "left out": seen["left out"] / max(seen["lines"], 1),
+        }
+        if h in COMPARED and len(over) >= 2 * BLOCK:
+            lo, hi = ratio_interval(after[h], after[AGAINST])
+            verdict = "better" if hi < 1 else "worse" if lo > 1 else "not told apart"
+            out["hedges"][h] |= {"ratio": [lo, hi], "verdict": verdict}
+    for h in HEDGES:
+        ladder: dict[int, np.ndarray] = {}
+        for one in accounts:
+            for i, v in one[h].daily.items():
+                ladder[i] = ladder.get(i, 0.0) + np.array(v)
+        for year in sorted({pairs[i].b.date.year for i in ladder}):
+            days = [
+                i
+                for i in sorted(ladder)
+                if pairs[i].b.date.year == year and pairs[i].one_session
+            ]
+            if len(days) < 20:
+                continue
+            a, e, without = np.array([ladder[i] for i in days]).T
+            square = (a - e - np.mean(a - e)) ** 2
+            out["years"].setdefault(year, {})[h] = {
+                "days": len(days),
+                "with": attribution(a, e),
+                "without": attribution(a, without),
+                "sd": float(np.std(a)),
+                "worst": [
+                    pairs[days[j]].b.date.isoformat()
+                    for j in np.argsort(square)[::-1][:5]
+                ],
+            }
+    return out
+
+
+def report(s: dict) -> str:
+    recalled = ", ".join(
+        f"{v} at {MONTHS * k} months" for k, v in sorted(s["recalled"].items())
+    )
+    low, middle, high = (100 * c for c in s["coupon"])
+    out = [
+        f"{s['notes']} notes ({s['unissued']} not issued, no price), {s['over']} over: recalled {recalled or 'none'}; "
+        f"{s['below protection']} below the protection level.",
+        f"Coupon per half-year: {middle:.2f} % (from {low:.2f} to {high:.2f}). "
+        f"{s['short surface']} notes issued on quotes shorter than two years.",
+        f"{s['pairs']} days of P&L, {s['skipped']} sessions skipped, {s['refused']} days "
+        f"refused by the model. Fit of the local vol: {1e4 * s['fit_error'][0]:.1f} bp "
+        f"(median), {1e4 * s['fit_error'][1]:.1f} (worst).",
+        "",
+        "Final cash of a note, % of its notional, after costs",
+        "| Hedge | sd | before costs | mean | costs | worst | worst tenth | lines left out | sd / spot's | |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for h, x in s["hedges"].items():
+        ratio = f"{x['ratio'][0]:.2f} to {x['ratio'][1]:.2f}" if "ratio" in x else ""
+        out.append(
+            f"| {h} | {x['sd']:.2f} | {x['sd before costs']:.2f} | {x['mean']:+.2f} | "
+            f"{x['costs']:.2f} | {x['worst']:+.2f} | {x['tail']:+.2f} | "
+            f"{100 * x['left out']:.1f} % | {ratio} | {x.get('verdict', '')} |"
+        )
+    out += [
+        "",
+        "The ladder's daily P&L: unexplained / actual (sd), rank correlation, distance, zone; "
+        "then the same without the event line",
+        "| Year | Hedge | Days | Unexplained | Corr. | Dist. | Zone | Unexpl. | Corr. | Dist. | Zone |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for year, hedges in s["years"].items():
+        for h, x in hedges.items():
+            cells = " | ".join(
+                f"{100 * t['unexplained']:.0f} % | {t['correlation']:.3f} | "
+                f"{t['distance']:.3f} | {t['zone'] or '-'}"
+                for t in (x["with"], x["without"])
+            )
+            out.append(f"| {year} | {h} | {x['days']} | {cells} |")
+    out += ["", "The five days that weigh most in the unexplained, vega hedge"]
+    out += [
+        f"- {year}: {', '.join(h['vega']['worst'])}"
+        for year, h in s["years"].items()
+        if "vega" in h
+    ]
+    return "\n".join(out)
+
+
+def _load(year: int) -> tuple[list[date], dict]:
+    sys.path.insert(0, str(ROOT / "api"))
+    import psycopg
+    from app import db
+
+    with psycopg.connect(db._dsn()) as conn:
+        conn.read_only = True
+        conn.execute("SET max_parallel_workers_per_gather = 0")
+        return real.read_days(
+            conn, real.source_of(year), date(year, 1, 1), date(year, 12, 31)
+        )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--years", type=int, nargs="*", default=list(range(2010, 2027)), metavar="YEAR"
+    )
+    ap.add_argument("--workers", type=int, default=4, help="processes that compute")
+    ap.add_argument("--json", help="write the figures here (aggregates)")
+    a = ap.parse_args()
+    sessions, days = [], {}
+    with ProcessPoolExecutor(4) as pool:  # the connections: four at most
+        for s, d in pool.map(_load, sorted(a.years)):
+            sessions += s
+            days |= d
+    result = summary(replay(sessions, days, a.workers))
+    if a.json:
+        Path(a.json).write_text(json.dumps(result))
+    print(report(result))
+
+
+if __name__ == "__main__":
+    main()
