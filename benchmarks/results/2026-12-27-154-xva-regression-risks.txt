@@ -1,0 +1,98 @@
+# qm_xva_regression_risks_bench (#154 X8-A1; blueprint/wp/23-xva.md), 2026-12-27, cloud container, 4 shared cores.
+# cost was run on 2026-12-28 with nothing else running, the rest beside other builds (no times in it).
+
+### bermudans 32000
+payer 10Y, 3.9 %: CVA -33019.8 (170.1), lattice -32994.0; DVA 861.2, lattice 900.2
+  CVA  zero, all    reference  -1.5569e+06 | adjoint  -1.5457e+06 (7.3e+03)   -0.7% | still   -70.2% | sharp    +9.9%
+  DVA  zero, all    reference        46342 | adjoint        48626 (6.3e+03)   +4.9% | still  +459.4% | sharp  -282.7%
+  CVA  zero 5Y      reference   6.5064e+05 | adjoint   6.6109e+05 (3.3e+03)   +1.6% | still   -45.3% | sharp    -3.7%
+  DVA  zero 5Y      reference        58242 | adjoint        51357 (2.7e+03)  -11.8% | still   -95.7% | sharp   -55.7%
+  CVA  zero 10Y     reference  -3.5972e+06 | adjoint  -3.5951e+06 (1.1e+04)   -0.1% | still   -57.2% | sharp    +2.8%
+  DVA  zero 10Y     reference  -1.0756e+05 | adjoint  -1.0762e+05 (3.3e+03)   +0.0% | still  -326.2% | sharp   +82.7%
+  CVA  reversion    reference   1.2992e+05 | adjoint    1.303e+05 (1.0e+03)   +0.3% | still   -41.6% | sharp    -0.8%
+  DVA  reversion    reference       1041.4 | adjoint       1150.2 (5.7e+01)  +10.4% | still -1352.5% | sharp  -104.7%
+  CVA  volatility   reference  -2.9598e+06 | adjoint   -2.966e+06 (1.7e+04)   +0.2% | still   -40.6% | sharp    -0.4%
+  DVA  volatility   reference        45960 | adjoint        44991 (1.2e+03)   -2.1% | still  +308.6% | sharp   +24.7%
+receiver 10Y, 3.9 %: CVA -31941.2 (163.9), lattice -31954.2; DVA 699.0, lattice 703.5
+  CVA  zero, all    reference   2.1336e+06 | adjoint   2.1368e+06 (8.0e+03)   +0.1% | still   -34.8% | sharp    -1.8%
+  DVA  zero, all    reference       -68640 | adjoint       -65049 (6.6e+03)   -5.2% | still  +312.1% | sharp  -194.8%
+  CVA  zero 5Y      reference  -5.4024e+05 | adjoint  -5.3799e+05 (2.4e+03)   -0.4% | still   -31.7% | sharp    -4.0%
+  DVA  zero 5Y      reference       -56425 | adjoint       -52743 (2.3e+03)   -6.5% | still   -69.6% | sharp   -53.3%
+  CVA  zero 10Y     reference   3.9073e+06 | adjoint   3.9113e+06 (1.2e+04)   +0.1% | still   -33.7% | sharp    -1.9%
+  DVA  zero 10Y     reference        70531 | adjoint        76723 (3.6e+03)   +8.8% | still  -449.7% | sharp  +121.2%
+  CVA  reversion    reference   1.2944e+05 | adjoint   1.2955e+05 (8.6e+02)   +0.1% | still   -21.5% | sharp    +0.3%
+  DVA  reversion    reference      -621.21 | adjoint      -646.53 (6.7e+01)   +4.1% | still +2051.1% | sharp   -47.6%
+  CVA  volatility   reference   -2.867e+06 | adjoint  -2.8676e+06 (1.4e+04)   +0.0% | still   -24.6% | sharp    -0.4%
+  DVA  volatility   reference        70688 | adjoint        69641 (1.5e+03)   -1.5% | still  +136.4% | sharp   -11.8%
+payer 10Y, 3.0 %: CVA -52129.0 (221.7), lattice -52119.4; DVA 1072.3, lattice 1086.7
+  CVA  zero, all    reference  -2.1256e+06 | adjoint  -2.1275e+06 (7.9e+03)   +0.1% | still   -50.4% | sharp    +7.6%
+  DVA  zero, all    reference       1847.4 | adjoint        -3932 (5.6e+03) -312.8% | still +9898.6% | sharp -6108.8%
+  CVA  zero 5Y      reference   7.5458e+05 | adjoint   7.6065e+05 (3.0e+03)   +0.8% | still   -27.3% | sharp    -4.2%
+  DVA  zero 5Y      reference        54430 | adjoint        56845 (2.3e+03)   +4.4% | still   -56.0% | sharp   -36.6%
+  CVA  zero 10Y     reference  -4.5102e+06 | adjoint  -4.5116e+06 (1.1e+04)   +0.0% | still   -39.9% | sharp    +1.8%
+  DVA  zero 10Y     reference  -1.8841e+05 | adjoint  -1.8576e+05 (3.2e+03)   -1.4% | still  -159.8% | sharp   +30.7%
+  CVA  reversion    reference    1.183e+05 | adjoint   1.1855e+05 (1.1e+03)   +0.2% | still   -21.0% | sharp    -4.5%
+  DVA  reversion    reference      -2123.4 | adjoint      -1774.7 (1.8e+02)  -16.4% | still  +285.4% | sharp  +164.1%
+  CVA  volatility   reference  -2.7007e+06 | adjoint   -2.708e+06 (1.8e+04)   +0.3% | still   -33.5% | sharp    -4.7%
+  DVA  volatility   reference        78761 | adjoint        76961 (4.6e+03)   -2.3% | still  +157.4% | sharp  +111.6%
+
+### americans 64000
+put 105, 2Y, r 5 %, q 1 %: CVA -0.093729 (1.6e-04), reference -0.092634
+  CVA  spot         reference     0.001118 | adjoint    0.0009829 (3.6e-05)  -12.1% | still   -15.0% | sharp  +241.4%
+  CVA  volatility   reference     -0.50481 | adjoint     -0.51068 (1.8e-03)   +1.2% | still   +87.6% | sharp   -17.7%
+  CVA  rate         reference       1.2234 | adjoint       1.2387 (9.3e-03)   +1.3% | still  +220.5% | sharp   -43.3%
+  CVA  dividend     reference     -0.93584 | adjoint     -0.94502 (6.8e-03)   +1.0% | still  +200.2% | sharp   -38.8%
+put 90, 5Y, r 4 %, q 0: CVA -0.216322 (4.6e-04), reference -0.214925
+  CVA  spot         reference    0.0026902 | adjoint    0.0027424 (5.7e-05)   +1.9% | still    -3.3% | sharp  +147.8%
+  CVA  volatility   reference      -1.5388 | adjoint      -1.5302 (4.0e-03)   -0.6% | still   +41.8% | sharp   +13.5%
+  CVA  rate         reference       4.1504 | adjoint       4.0627 (1.9e-02)   -2.1% | still  +130.9% | sharp   -19.6%
+  CVA  dividend     reference      -2.9322 | adjoint      -2.8773 (1.2e-02)   -1.9% | still  +112.6% | sharp   -11.3%
+call 100, 3Y, r 3 %, q 6 %: CVA -0.146831 (3.3e-04), reference -0.144103
+  CVA  spot         reference   -0.0032004 | adjoint   -0.0033247 (5.2e-05)   +3.9% | still    +1.6% | sharp  +106.4%
+  CVA  volatility   reference     -0.78668 | adjoint     -0.79687 (2.8e-03)   +1.3% | still   +57.8% | sharp   -14.1%
+  CVA  rate         reference      -1.6027 | adjoint      -1.5823 (1.1e-02)   -1.3% | still  +154.0% | sharp   -25.3%
+  CVA  dividend     reference        2.187 | adjoint       2.1519 (1.6e-02)   -1.6% | still  +175.3% | sharp   -31.9%
+
+### rates 32000
+put 105, 2Y, r 5 %, q 1 %: CVA -0.096246 (2.3e-04), reference -0.096248
+  CVA  spot         reference    0.0011243 | adjoint   0.00098262 (5.2e-05)  -12.6% | still   -15.6% | sharp  +243.2%
+  CVA  volatility   reference     -0.51316 | adjoint     -0.51742 (2.5e-03)   +0.8% | still   +86.4% | sharp   -17.4%
+  CVA  rate         reference       1.3176 | adjoint       1.3416 (1.4e-02)   +1.8% | still  +225.9% | sharp   -46.1%
+  CVA  dividend     reference     -0.99401 | adjoint      -1.0165 (1.0e-02)   +2.3% | still  +206.0% | sharp   -41.2%
+  CVA  rate vol     reference     -0.40167 | adjoint     -0.43046 (1.5e-02)   +7.2% | still   +60.8% | sharp   -80.7%
+put 90, 5Y, r 4 %, q 0: CVA -0.240479 (8.6e-04), reference -0.241109
+  CVA  spot         reference    0.0030141 | adjoint    0.0028848 (7.8e-05)   -4.3% | still   -11.5% | sharp  +130.5%
+  CVA  volatility   reference      -1.6157 | adjoint       -1.602 (6.0e-03)   -0.8% | still   +40.1% | sharp   +13.7%
+  CVA  rate         reference       5.4849 | adjoint       5.5667 (6.4e-02)   +1.5% | still  +132.6% | sharp   -33.2%
+  CVA  dividend     reference      -3.6859 | adjoint      -3.7006 (3.5e-02)   +0.4% | still  +112.1% | sharp   -24.2%
+  CVA  rate vol     reference      -5.7774 | adjoint      -6.1481 (2.0e-01)   +6.4% | still    -2.9% | sharp   -73.4%
+call 100, 3Y, r 3 %, q 6 %: CVA -0.152281 (5.1e-04), reference -0.151928
+  CVA  spot         reference   -0.0034884 | adjoint   -0.0032953 (7.3e-05)   -5.5% | still    -8.1% | sharp   +92.7%
+  CVA  volatility   reference     -0.78624 | adjoint     -0.80277 (4.0e-03)   +2.1% | still   +56.6% | sharp   -12.2%
+  CVA  rate         reference      -1.6604 | adjoint      -1.7048 (1.7e-02)   +2.7% | still  +162.2% | sharp   -26.1%
+  CVA  dividend     reference       2.2892 | adjoint       2.3446 (2.5e-02)   +2.4% | still  +186.2% | sharp   -32.9%
+  CVA  rate vol     reference      -0.8065 | adjoint     -0.85805 (2.7e-02)   +6.4% | still   +62.9% | sharp   -69.5%
+
+### seeds 5000
+Bermudan payer 10Y, 3.9 %, 24 seeds, 5000 paths, pilot 20000
+  zero rate 1Y                       mean      -6386.5  between seeds  3.9e+03  reported  3.8e+03  ratio 1.04
+  zero rate 2Y                       mean        56214  between seeds  8.2e+03  reported  8.2e+03  ratio 1.00
+  zero rate 3Y                       mean   2.6232e+05  between seeds  1.2e+04  reported  8.6e+03  ratio 1.41
+  zero rate 5Y                       mean   6.4935e+05  between seeds  1.5e+04  reported  8.8e+03  ratio 1.66
+  zero rate 7Y                       mean   1.0876e+06  between seeds  1.4e+04  reported    1e+04  ratio 1.32
+  zero rate 10Y                      mean  -3.6127e+06  between seeds    3e+04  reported  2.9e+04  ratio 1.05
+  Hull-White mean reversion          mean   1.3082e+05  between seeds  2.5e+03  reported  2.6e+03  ratio 0.94
+  Hull-White volatility              mean  -2.9766e+06  between seeds  4.2e+04  reported  4.4e+04  ratio 0.96
+American put 105, 2Y, 24 seeds, 5000 paths, pilot 20000
+  domestic zero rate, flat curve     mean       1.3337  between seeds    0.036  reported    0.037  ratio 0.96
+  foreign zero rate, flat curve      mean      -1.0099  between seeds    0.025  reported    0.026  ratio 0.96
+  domestic Hull-White volatility     mean     -0.45441  between seeds    0.044  reported    0.044  ratio 1.00
+  spot                               mean    0.0010236  between seeds  0.00012  reported  0.00013  ratio 0.92
+  spot volatility                    mean     -0.51451  between seeds   0.0054  reported   0.0064  ratio 0.84
+
+### cost 5000
+Bermudan payer 10Y           valuation 0.30 s (paths 0.02, fit 0.26); risks 1.20 s (paths 0.19, fit and replay 0.99), 17 inputs
+Bermudan payer 20Y           valuation 0.59 s (paths 0.05, fit 0.47); risks 2.48 s (paths 0.51, fit and replay 1.91), 17 inputs
+put 105, 2Y, r 5 %, q 1 %    valuation 0.26 s (paths 0.02, fit 0.24); risks 0.95 s (paths 0.16, fit and replay 0.80), 19 inputs
+put 90, 5Y, r 4 %, q 0       valuation 0.38 s (paths 0.03, fit 0.35); risks 1.33 s (paths 0.25, fit and replay 1.07), 19 inputs
+call 100, 3Y, r 3 %, q 6 %   valuation 0.30 s (paths 0.02, fit 0.28); risks 1.04 s (paths 0.19, fit and replay 0.85), 19 inputs

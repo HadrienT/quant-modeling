@@ -14,6 +14,7 @@
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/risk/xva.hpp"
 #include "quantModeling/utils/accumulators.hpp"
+#include "quantModeling/utils/dual.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
@@ -49,6 +50,19 @@ namespace quantModeling::xva_adjoint
     inline double value_of(const Number &x)
     {
         return x.value();
+    }
+
+    /// The forward-mode number of the pilot replays (regression_adjoint.hpp).
+    inline constexpr int kDirections = 8;
+    using Direction = dual::Dual<kDirections>;
+
+    inline Direction expm1_of(const Direction &x)
+    {
+        return expm1(x);
+    }
+    inline double value_of(const Direction &x)
+    {
+        return x.v;
     }
 
     /**
@@ -442,10 +456,14 @@ namespace quantModeling::xva_adjoint
      * before the mark, and returns the thread's workspace; then
      * `evaluate(setup, path, workspace, out)` is replayed after the mark for
      * each path. The caller fills in what names the factors.
+     *
+     * `chain(setup, output, risks)` adds, at the end of a batch, what reaches
+     * the inputs without the tape: through leaves of the set-up whose
+     * derivatives are known (fitted coefficients, regression_adjoint.hpp).
      */
-    template <class NumberParams, class NumberSetup, class Record, class Evaluate>
+    template <class NumberParams, class NumberSetup, class Record, class Evaluate, class Chain>
     XvaRisks xva_risks_over_batches(std::size_t paths, ThreadPool *pool, const std::vector<const Real *> &levels,
-                                    const Record &record, const Evaluate &evaluate)
+                                    const Record &record, const Evaluate &evaluate, const Chain &chain)
     {
         const std::size_t N = paths;
         const std::size_t batches = (N + kBatch - 1) / kBatch;
@@ -502,9 +520,12 @@ namespace quantModeling::xva_adjoint
                 for (std::size_t o = 0; o < kXvaOutputs; ++o)
                 {
                     means[b][o] = sum[o] / static_cast<Real>(size);
+                    Real *row = batch_risks.data() + (b * kXvaOutputs + o) * P;
                     for (std::size_t j = 0; j < P; ++j)
-                        batch_risks[(b * kXvaOutputs + o) * P + j] =
-                            const_cast<Number *>(leaves[j])->adjoint(o) / static_cast<Real>(size);
+                        row[j] = const_cast<Number *>(leaves[j])->adjoint(o);
+                    chain(st.setup, o, row);
+                    for (std::size_t j = 0; j < P; ++j)
+                        row[j] /= static_cast<Real>(size);
                 }
                 st.tape.reset_adjoints_before_mark();
             });

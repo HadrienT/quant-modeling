@@ -9549,8 +9549,8 @@ export interface components {
         /**
          * XvaSensitivitiesRequest
          * @description The netting set whose CVA, DVA and FVA are differentiated to every
-         *     market quote. Swaps and European swaptions, with or without variation
-         *     margin: what the adjoint run covers.
+         *     market quote: every trade but a script, with or without variation
+         *     margin.
          */
         XvaSensitivitiesRequest: {
             /**
@@ -9679,12 +9679,12 @@ export interface components {
             second_factor?: components["schemas"]["AdjustmentRisks"][];
             /**
              * Seconds Adjoint
-             * @description Wall time of the paths with every sensitivity
+             * @description Wall time of the paths with every sensitivity, regressions included
              */
             seconds_adjoint: number;
             /**
              * Seconds Valuation
-             * @description Wall time of the same paths without sensitivities
+             * @description Wall time of the same without sensitivities
              */
             seconds_valuation: number;
             /** Seed */

@@ -1,6 +1,7 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 
 #include "adjoint_support.hpp"
+#include "regression_adjoint.hpp"
 #include "two_factor_streams.hpp"
 
 #include "quantModeling/risk/collateral.hpp"
@@ -52,6 +53,10 @@ namespace quantModeling
         inline Number cdf_of(const Number &x)
         {
             return Number(aad::normal_cdf(x));
+        }
+        inline Direction cdf_of(const Direction &x)
+        {
+            return normal_cdf(x);
         }
 
         /// The second currency, or one asset: its curve (or yield) and rate
@@ -106,6 +111,66 @@ namespace quantModeling
                     out.push_back(x);
                 return out;
             }
+
+            /// Where in all() are the inputs the paths of asset k depend on:
+            /// the domestic rate's and its own.
+            std::vector<std::size_t> of_asset(std::size_t k) const
+            {
+                const std::size_t d = zero_d.size(), shared = d + assets.front().zero_f.size();
+                std::vector<std::size_t> out(d);
+                std::iota(out.begin(), out.end(), 0);
+                const auto add = [&out](std::size_t from, std::size_t count)
+                {
+                    for (std::size_t j = 0; j < count; ++j)
+                        out.push_back(from + j);
+                };
+                add(shared, 2);
+                if (k == 0)
+                {
+                    add(d, assets.front().zero_f.size());
+                    add(shared + 2, 7);
+                }
+                else
+                    add(shared + 9 + 4 * (k - 1), 4);
+                return out;
+            }
+
+            /// The same inputs in another number type, as constants or leaves.
+            template <class U>
+            Params<U> as() const
+            {
+                Params<U> q;
+                for (const T &z : zero_d)
+                    q.zero_d.emplace_back(z);
+                q.a_d = U(a_d);
+                q.sigma_d = U(sigma_d);
+                q.assets.resize(assets.size());
+                for (std::size_t k = 0; k < assets.size(); ++k)
+                {
+                    const AssetParams<T> &from = assets[k];
+                    AssetParams<U> &to = q.assets[k];
+                    for (const T &z : from.zero_f)
+                        to.zero_f.emplace_back(z);
+                    to.a_f = U(from.a_f);
+                    to.sigma_f = U(from.sigma_f);
+                    to.spot = U(from.spot);
+                    to.sigma_s = U(from.sigma_s);
+                    to.rho_df = U(from.rho_df);
+                    to.rho_ds = U(from.rho_ds);
+                    to.rho_fs = U(from.rho_fs);
+                }
+                for (const T &rho : rho_assets)
+                    q.rho_assets.emplace_back(rho);
+                for (const T &h : hazard_c)
+                    q.hazard_c.emplace_back(h);
+                for (const T &h : hazard_i)
+                    q.hazard_i.emplace_back(h);
+                q.lgd_c = U(lgd_c);
+                q.lgd_i = U(lgd_i);
+                q.spread_b = U(spread_b);
+                q.spread_l = U(spread_l);
+                return q;
+            }
         };
 
         /// Where the correlation of assets j < k is in Params::rho_assets.
@@ -155,6 +220,22 @@ namespace quantModeling
             };
             std::vector<Option> options;
 
+            /// What an early exercise adds to the European it is an option
+            /// with, regressed on ln(S / K) and the rates' states.
+            struct Early
+            {
+                std::size_t option; ///< into `options`
+                std::vector<bool> exercisable;
+                bool exercised_today;
+                FittedValue fit;
+                RegressionSlopes slopes; ///< its `today`: the premium's
+                /// Per date up to the expiry, the half-width of the ramp.
+                std::vector<Real> widths;
+            };
+            std::vector<Early> early;
+            /// Per option, its place in `early`, or -1 for a European.
+            std::vector<int> early_of;
+
             /// The swaps and swaptions of each currency, and the half-width
             /// of the ramp of each one that is an option (0 otherwise).
             xva::ExposureProgram program_d, program_f;
@@ -167,6 +248,16 @@ namespace quantModeling
             CollateralPlan plan;
 
             bool flows() const { return collateralised && plan.needs_cashflows(); }
+
+            /// XvaValues::smoothing_widths.
+            std::vector<Real> all_widths() const
+            {
+                std::vector<Real> out = widths_d;
+                out.insert(out.end(), widths_f.begin(), widths_f.end());
+                for (const Early &e : early)
+                    out.insert(out.end(), e.widths.begin(), e.widths.end());
+                return out;
+            }
         };
 
         /// ln P(0, t) of one of the two curves, in T, kept by date.
@@ -439,6 +530,8 @@ namespace quantModeling
             };
             std::vector<OptionDate> option_dates;
             std::vector<std::size_t> option_offset;
+            /// Per Fixed::early: its regressions' coefficients.
+            std::vector<std::vector<T>> fitted;
 
             /// The swaps and swaptions of each currency.
             ProgramSetup<T> program_d, program_f;
@@ -448,6 +541,37 @@ namespace quantModeling
             /// The collateral held today: the call on today's value.
             T held_today;
         };
+
+        /// A bond P(t, T) given the state: P(0, T) / P(0, t) e^{-½ G² y(t)} e^{-G x}.
+        template <class T>
+        Bond<T> bond_seen(Curve<T> &curve, const T &G, const T &y, Time t, Time maturity, Real amount)
+        {
+            using std::exp;
+            return {T(amount * exp(curve.log_discount(maturity) - curve.log_discount(t) - 0.5 * G * G * y)), G};
+        }
+
+        /// What an option's European is read from at grid date t, before its
+        /// expiry: `m` holds the domestic curve, `own` the asset's.
+        template <class T>
+        typename Setup<T>::OptionDate option_date(Model<T> &m, Model<T> &own, Time t, Time expiry)
+        {
+            using std::sqrt;
+            return {bond_seen(m.domestic, m.G_d(t, expiry), m.y_d(t), t, expiry, 1.0),
+                    bond_seen(own.foreign, own.G_f(t, expiry), own.y_f(t), t, expiry, 1.0),
+                    T(sqrt(own.forward_variance(t, expiry)))};
+        }
+
+        /// The European at that date, for one unit.
+        template <class T>
+        T european(const typename Setup<T>::OptionDate &date, const Fixed::Option &o, const T &x_d, const T &x_f,
+                   const T &spot)
+        {
+            using std::exp;
+            const T domestic = date.domestic.amount * exp(-date.domestic.G * x_d);
+            const T foreign = date.foreign.amount * exp(-date.foreign.G * x_f);
+            const T forward = spot * foreign / domestic;
+            return T(domestic * black(forward, o.strike, date.deviation, o.call));
+        }
 
         template <class T>
         void build(const Fixed &f, const Params<T> &p, Setup<T> &s)
@@ -463,13 +587,6 @@ namespace quantModeling
             // currency, on its own: the first model has both.
             Model<T> &m = *models.front();
             const Time horizon = f.times.back();
-
-            // A bond P(t, T) given the state: P(0, T) / P(0, t) e^{-½ G² y(t)} e^{-G x}.
-            const auto bond = [&](Curve<T> &curve, const T &G, const T &y, Time t, Time maturity, Real amount)
-            {
-                return Bond<T>{
-                    T(amount * exp(curve.log_discount(maturity) - curve.log_discount(t) - 0.5 * G * G * y)), G};
-            };
 
             Time previous = 0.0;
             for (std::size_t i = 0; i < n; ++i)
@@ -505,12 +622,12 @@ namespace quantModeling
 
                 s.offset_d.push_back(s.bonds_d.size());
                 for (std::size_t j = f.first_d[i]; j < f.flows_d.size(); ++j)
-                    s.bonds_d.push_back(bond(m.domestic, m.G_d(t, f.flows_d[j].time), y_d, t, f.flows_d[j].time,
-                                             f.flows_d[j].amount));
+                    s.bonds_d.push_back(bond_seen(m.domestic, m.G_d(t, f.flows_d[j].time), y_d, t, f.flows_d[j].time,
+                                                  f.flows_d[j].amount));
                 s.offset_f.push_back(s.bonds_f.size());
                 for (std::size_t j = f.first_f[i]; j < f.flows_f.size(); ++j)
-                    s.bonds_f.push_back(bond(m.foreign, m.G_f(t, f.flows_f[j].time), y_f.front(), t, f.flows_f[j].time,
-                                             f.flows_f[j].amount));
+                    s.bonds_f.push_back(bond_seen(m.foreign, m.G_f(t, f.flows_f[j].time), y_f.front(), t, f.flows_f[j].time,
+                                                  f.flows_f[j].amount));
                 previous = t;
             }
 
@@ -519,14 +636,10 @@ namespace quantModeling
                 Model<T> &own = *models[o.asset];
                 s.option_offset.push_back(s.option_dates.size());
                 for (std::size_t i = 0; i < o.expiry_index; ++i)
-                {
-                    const Time t = f.times[i];
-                    s.option_dates.push_back(
-                        {bond(m.domestic, m.G_d(t, o.expiry), m.y_d(t), t, o.expiry, 1.0),
-                         bond(own.foreign, own.G_f(t, o.expiry), own.y_f(t), t, o.expiry, 1.0),
-                         T(sqrt(own.forward_variance(t, o.expiry)))});
-                }
+                    s.option_dates.push_back(option_date(m, own, f.times[i], o.expiry));
             }
+            for (const Fixed::Early &e : f.early)
+                s.fitted.push_back(e.slopes.template coefficients<T>());
 
             RateSide<T> side_d{p.a_d, p.sigma_d, m.domestic}, side_f{p.assets.front().a_f, p.assets.front().sigma_f, m.foreign};
             build_program(f.program_d, side_d, s.program_d);
@@ -544,8 +657,20 @@ namespace quantModeling
                     value += flow.amount * exp(m.domestic.log_discount(flow.time));
                 for (const Fixed::Flow &flow : f.flows_f)
                     foreign += flow.amount * exp(m.foreign.log_discount(flow.time));
-                for (const Fixed::Option &o : f.options)
+                for (std::size_t k = 0; k < f.options.size(); ++k)
                 {
+                    const Fixed::Option &o = f.options[k];
+                    if (f.early_of[k] >= 0)
+                    {
+                        const Fixed::Early &e = f.early[static_cast<std::size_t>(f.early_of[k])];
+                        if (e.exercised_today)
+                        {
+                            const T &spot = p.assets[o.asset].spot;
+                            value += o.notional * (o.call ? T(spot - o.strike) : T(o.strike - spot));
+                            continue;
+                        }
+                        value += o.notional * e.slopes.template value_today<T>(p.all());
+                    }
                     Model<T> &own = *models[o.asset];
                     const T bond_d = exp(m.domestic.log_discount(o.expiry));
                     const T forward = p.assets[o.asset].spot * exp(own.foreign.log_discount(o.expiry)) / bond_d;
@@ -643,6 +768,187 @@ namespace quantModeling
             }
         }
 
+        /// What the regressions of an early exercise read.
+        template <class T>
+        void early_regressors(const T &log_spot, Real strike, const T &x_d, const T &x_f, std::array<T, kStates> &z)
+        {
+            z[0] = log_spot - std::log(strike);
+            z[1] = x_d;
+            z[2] = x_f;
+        }
+
+        /**
+         * An option exercised early on one path, added to the value (and to
+         * the cash flows) of the netting set. Until it is exercised it is
+         * worth its European and the premium regressed; exercised, it pays at
+         * once and nothing is left. The indicator is a ramp over
+         * [-width, width] of what exercising is worth above waiting.
+         */
+        template <class T>
+        void add_early(const Fixed::Option &o, const Fixed::Early &e, const std::vector<T> &fitted,
+                       const typename Setup<T>::OptionDate *dates, const T *x_f, const T *spot, bool flows,
+                       Workspace<T> &ws)
+        {
+            using std::log;
+            const auto intrinsic = [&](std::size_t i)
+            { return o.call ? T(spot[i] - o.strike) : T(o.strike - spot[i]); };
+            T alive(1.0); // the part of the option still held
+            std::array<T, kStates> z;
+            for (std::size_t i = 0; i < o.expiry_index; ++i)
+            {
+                T waiting = european<T>(dates[i], o, ws.x_d[i], x_f[i], spot[i]);
+                if (e.fit.fitted(i))
+                {
+                    early_regressors<T>(log(spot[i]), o.strike, ws.x_d[i], x_f[i], z);
+                    waiting += xva::program_positive(e.fit.value(i, z.data(), fitted.data()));
+                }
+                if (e.exercisable[i])
+                {
+                    const T payoff = intrinsic(i);
+                    const T gain = payoff - waiting;
+                    const Real width = e.widths[i], v = value_of(gain);
+                    const bool whole = width > 0.0 ? v >= width : v >= 0.0 && value_of(payoff) > 0.0;
+                    if (whole || (width > 0.0 && v > -width))
+                    {
+                        const T part = whole ? alive : T(alive * (0.5 + gain / (2.0 * width)));
+                        if (flows)
+                            ws.flow[i] += o.notional * part * payoff;
+                        if (whole)
+                            return;
+                        alive = alive - part;
+                    }
+                }
+                ws.value[i] += o.notional * alive * waiting;
+            }
+            if (!flows)
+                return;
+            const T payoff = intrinsic(o.expiry_index);
+            if (value_of(payoff) > 0.0)
+                ws.flow[o.expiry_index] += o.notional * alive * payoff;
+        }
+
+        /// What a path of one asset's pilot reads.
+        template <class T>
+        struct PilotSetup
+        {
+            std::vector<typename Model<T>::Transition> steps;
+            std::vector<T> log_spot_scale, weight_scale, G_d, G_f;
+            std::vector<typename Setup<T>::OptionDate> dates;
+        };
+
+        /// `o`: an option on asset k, whose pilot it is.
+        template <class T>
+        PilotSetup<T> pilot_setup(const Fixed &f, const Params<T> &p, const Fixed::Option &o)
+        {
+            using std::exp;
+            using std::log;
+            Model<T> m(f, p, o.asset);
+            const Time horizon = f.times.back();
+            PilotSetup<T> s;
+            Time previous = 0.0;
+            for (std::size_t i = 0; i < o.expiry_index; ++i)
+            {
+                const Time t = f.times[i];
+                s.steps.push_back(m.transition(previous, t, horizon));
+                const T G_d = m.G_d(t, horizon), G_f = m.G_f(t, horizon);
+                const T convexity = 0.5 * G_d * G_d * m.y_d(t);
+                const T log_d = m.domestic.log_discount(t);
+                s.weight_scale.push_back(T(exp(log_d + convexity)));
+                s.log_spot_scale.push_back(T(log(p.assets[o.asset].spot) + m.foreign.log_discount(t) - log_d +
+                                             0.5 * G_f * G_f * m.y_f(t) - convexity));
+                s.G_d.push_back(G_d);
+                s.G_f.push_back(G_f);
+                s.dates.push_back(option_date(m, m, t, o.expiry));
+                previous = t;
+            }
+            return s;
+        }
+
+        /// One path of the pilot, for regression_slopes(): the paths of
+        /// CrossCurrencyExposureEngine::fit_regressions and the targets of the
+        /// fit, what an exercise is worth above the European.
+        struct PilotReplay
+        {
+            const Fixed &f;
+            const Fixed::Option &o;
+            const Fixed::Early &e;
+
+            template <class T>
+            struct Space
+            {
+                std::vector<T> x_d, x_f, log_spot, phi;
+                PhiloxGaussianSource draw_d, draw_f, draw_s;
+            };
+            template <class T>
+            Space<T> workspace() const
+            {
+                const std::size_t n = o.expiry_index;
+                const std::uint64_t seed = ~f.seed;
+                return {std::vector<T>(n), std::vector<T>(n), std::vector<T>(n), {}, PhiloxGaussianSource(seed), PhiloxGaussianSource(seed ^ xva_streams::of_asset(xva_streams::kForeignStream, o.asset)), PhiloxGaussianSource(seed ^ xva_streams::of_asset(xva_streams::kFxStream, o.asset))};
+            }
+
+            template <class T>
+            void operator()(const PilotSetup<T> &s, Space<T> &ws, std::size_t path, std::uint8_t *memo, bool decide,
+                            Score<T> &score, std::vector<Real> *normal,
+                            const std::vector<std::size_t> &normal_begin) const
+            {
+                using std::exp;
+                const std::size_t n = o.expiry_index;
+                ws.draw_d.set_path(path);
+                ws.draw_f.set_path(path);
+                ws.draw_s.set_path(path);
+                T d(0.0), x(0.0), z(0.0);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const typename Model<T>::Transition &step = s.steps[i];
+                    const Real z0 = ws.draw_d.next(), z1 = ws.draw_f.next(), z2 = ws.draw_s.next();
+                    d = step.decay[0] * d + step.drift[0] + step.cholesky[0] * z0;
+                    x = step.decay[1] * x + step.drift[1] + step.cholesky[1] * z0 + step.cholesky[2] * z1;
+                    z = z + step.drift[2] + step.cholesky[3] * z0 + step.cholesky[4] * z1 + step.cholesky[5] * z2;
+                    ws.x_d[i] = d;
+                    ws.x_f[i] = x;
+                    ws.log_spot[i] = s.log_spot_scale[i] + z - s.G_d[i] * d + s.G_f[i] * x;
+                }
+                const auto deflator = [&](std::size_t i)
+                { return T(s.weight_scale[i] * exp(s.G_d[i] * ws.x_d[i])); };
+                T held(0.0); // deflated, above the European
+                bool any = false;
+                std::array<T, kStates> at;
+                for (std::size_t i = n; i-- > 0;)
+                {
+                    early_regressors<T>(ws.log_spot[i], o.strike, ws.x_d[i], ws.x_f[i], at);
+                    const bool fitted = e.fit.fitted(i);
+                    if (decide)
+                        memo[i] = fitted ? static_cast<std::uint8_t>(e.fit.bucket(i, value_of(at[0])) -
+                                                                     e.fit.bucket_begin[i])
+                                         : std::uint8_t{0};
+                    if (fitted)
+                        add_to_score(e.fit, e.fit.bucket_begin[i] + (memo[i] & kBucket), at.data(),
+                                     any ? T(held / deflator(i)) : T(0.0), score, ws.phi, normal, normal_begin);
+                    if (!e.exercisable[i] || (!decide && (memo[i] & kExercised) == 0))
+                        continue;
+                    const T spot = exp(ws.log_spot[i]);
+                    const T payoff = o.call ? T(spot - o.strike) : T(o.strike - spot);
+                    if (decide && !(value_of(payoff) > 0.0))
+                        continue;
+                    const T waiting = european<T>(s.dates[i], o, ws.x_d[i], ws.x_f[i], spot);
+                    if (decide)
+                    {
+                        std::array<Real, kStates> levels;
+                        for (std::size_t k = 0; k < kStates; ++k)
+                            levels[k] = value_of(at[k]);
+                        if (value_of(payoff) <
+                            value_of(waiting) + std::max(e.fit.value(i, levels.data(), e.fit.beta.data()), 0.0))
+                            continue;
+                        memo[i] |= kExercised;
+                    }
+                    held = (payoff - waiting) * deflator(i);
+                    any = true;
+                }
+                score.today += held;
+            }
+        };
+
         /// One path: the three factors, the value of the netting set at
         /// every date, and its own CVA, DVA, FCA, FBA and unilateral CVA.
         template <class T>
@@ -708,6 +1014,12 @@ namespace quantModeling
                 const Fixed::Option &o = f.options[k];
                 const typename Setup<T>::OptionDate *dates = s.option_dates.data() + s.option_offset[k];
                 const T *x_f = ws.x_f.data() + o.asset * n, *spot = ws.spot.data() + o.asset * n;
+                if (f.early_of[k] >= 0)
+                {
+                    const std::size_t e = static_cast<std::size_t>(f.early_of[k]);
+                    add_early(o, f.early[e], s.fitted[e], dates, x_f, spot, flows, ws);
+                    continue;
+                }
                 for (std::size_t i = 0; i < o.expiry_index; ++i)
                 {
                     const T domestic = dates[i].domestic.amount * exp(-dates[i].domestic.G * ws.x_d[i]);
@@ -718,8 +1030,11 @@ namespace quantModeling
             }
 
             if (flows)
-                for (const Fixed::Option &o : f.options)
+                for (std::size_t k = 0; k < f.options.size(); ++k)
                 {
+                    if (f.early_of[k] >= 0)
+                        continue;
+                    const Fixed::Option &o = f.options[k];
                     // Settled in cash at the expiry.
                     const T &spot = ws.spot[o.asset * n + o.expiry_index];
                     const T payoff = o.call ? T(spot - o.strike) : T(o.strike - spot);
@@ -791,10 +1106,13 @@ namespace quantModeling
         std::vector<Time> tenors;
         std::vector<std::string> labels;
         std::vector<std::array<std::size_t, 2>> assets;
+        std::shared_ptr<HeldRegressions> kept;
+        double fit_seconds = 0.0;
     };
 
     void CrossCurrencyExposureEngine::prepare_risk_run(ExposureSimulationSettings &settings,
-                                                       const XvaRiskInputs &inputs, RiskRun &run) const
+                                                       const XvaRiskInputs &inputs, RiskRun &run, bool slopes,
+                                                       ThreadPool *pool)
     {
         if (trades_.empty())
             throw InvalidInput("two-currency engine: no trade");
@@ -817,16 +1135,15 @@ namespace quantModeling
             settings.grid.margin_period_of_risk = inputs.csa->margin_period_of_risk;
         }
 
-        for (std::size_t k = 0; k < trades_.size(); ++k)
-            if (trades_[k].value->needs_pilot())
-                throw InvalidInput("two-currency xVA risks: trade " + std::to_string(k) + " is " +
-                                   trades_[k].value->name() +
-                                   ", valued by regression: it has no formula on a path to "
-                                   "differentiate, and its sensitivities are not computed");
-
         Fixed &f = run.fixed;
         f.times = grid(settings.grid);
         f.seed = settings.seed;
+        for (const Trade &trade : trades_)
+            trade.value->bind(f.times);
+        const auto fitting = std::chrono::steady_clock::now();
+        const std::size_t pilot = fit_regressions(settings, f.times, pool);
+        if (pilot > 0)
+            run.fit_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fitting).count();
 
         // The netting set in flat terms, quantities included. A rate trade
         // of one currency gives the one-currency engine's own terms, which
@@ -837,10 +1154,9 @@ namespace quantModeling
         for (std::size_t k = 0; k < trades_.size(); ++k)
         {
             const Real q = trades_[k].quantity;
-            trades_[k].value->bind(f.times);
             value_today += q * trades_[k].value->value_today();
             const std::size_t flows_d = terms.domestic.size(), flows_f = terms.foreign.size();
-            const std::size_t options = terms.options.size();
+            const std::size_t options = terms.options.size(), early = terms.early.size();
             const std::size_t rate_d = terms.domestic_program.trades.size();
             const std::size_t rate_f = terms.foreign_program.trades.size();
             if (!trades_[k].value->describe(terms))
@@ -855,6 +1171,22 @@ namespace quantModeling
                 const auto &o = terms.options[j];
                 f.options.push_back({o.strike, o.expiry, o.call, q * o.notional, grid_index(f.times, o.expiry),
                                      trades_[k].asset});
+                f.early_of.push_back(-1);
+            }
+            for (std::size_t j = early; j < terms.early.size(); ++j)
+            {
+                const auto &e = terms.early[j];
+                f.early_of.push_back(static_cast<int>(f.early.size()));
+                Fixed::Early &to = f.early.emplace_back();
+                to.option = f.options.size();
+                f.options.push_back({e.terms.strike, e.terms.expiry, e.terms.call, q * e.terms.notional,
+                                     grid_index(f.times, e.terms.expiry), trades_[k].asset});
+                to.exercisable = e.exercisable;
+                to.exercised_today = e.exercised_today;
+                to.fit.regressors = e.foreign_moves ? 3 : 2;
+                for (const BucketedRegression &r : e.premium)
+                    to.fit.add(r);
+                to.slopes.today = e.premium_today;
             }
             for (std::size_t j = rate_d; j < terms.domestic_program.trades.size(); ++j)
                 terms.domestic_program.trades[j].quantity = q;
@@ -963,23 +1295,77 @@ namespace quantModeling
         owner = {0, 0};
         add_credit_and_funding(add, inputs, f, p);
 
+        // How the fitted premiums move with the inputs of the paths: the pilot
+        // again.
+        if (!f.early.empty())
+        {
+            const HeldRegressions *held = inputs.regressions.get();
+            if (held != nullptr && held->trades.size() != f.early.size())
+                throw InvalidInput("xVA risks: the regressions held are another netting set's");
+            if (inputs.keep_regressions)
+            {
+                run.kept = std::make_shared<HeldRegressions>();
+                run.kept->trades.resize(f.early.size());
+            }
+            for (std::size_t c = 0; c < f.early.size(); ++c)
+            {
+                Fixed::Early &e = f.early[c];
+                const Fixed::Option &o = f.options[e.option];
+                const HeldRegression *from = held != nullptr ? &held->trades[c] : nullptr;
+                if (from != nullptr)
+                {
+                    if (from->fit.dates() != e.fit.dates() || from->memo.size() != pilot * e.fit.dates())
+                        throw InvalidInput("xVA risks: the regressions held are another run's");
+                    e.fit = from->fit;
+                }
+                const Real today = e.slopes.today;
+                e.slopes.beta = e.fit.beta;
+                if (!slopes && from == nullptr && run.kept == nullptr)
+                    continue;
+                const std::vector<std::size_t> moving = slopes ? p.of_asset(o.asset) : std::vector<std::size_t>{};
+                std::vector<PilotSetup<Direction>> tangents;
+                for (std::size_t first = 0; first < moving.size(); first += kDirections)
+                {
+                    Params<Direction> q = p.as<Direction>();
+                    const std::vector<const Direction *> leaves = q.all();
+                    for (std::size_t j = first; j < std::min(moving.size(), first + kDirections); ++j)
+                        const_cast<Direction *>(leaves[moving[j]])->d[j - first] = 1.0;
+                    tangents.push_back(pilot_setup(f, q, o));
+                }
+                e.slopes = regression_slopes(e.fit, today, moving, pilot, pilot_setup(f, p, o), tangents,
+                                             PilotReplay{f, o, e}, pool, from,
+                                             run.kept ? &run.kept->trades[c] : nullptr);
+            }
+        }
+
         // The ramp of each swaption: a fraction of the standard deviation of
         // its swap's value at the expiry, |dV/dx| sd(x) at the mean state of
         // its own rate, in its own currency.
         const std::size_t count_d = f.program_d.trades.size(), count_f = f.program_f.trades.size();
+        std::size_t early_dates = 0;
+        for (Fixed::Early &e : f.early)
+        {
+            e.widths.assign(e.exercisable.size(), 0.0);
+            early_dates += e.widths.size();
+        }
         if (!inputs.smoothing_widths.empty())
         {
-            if (inputs.smoothing_widths.size() != count_d + count_f)
-                throw InvalidInput("xVA risks: one smoothing width per rate trade is needed");
+            if (inputs.smoothing_widths.size() != count_d + count_f + early_dates)
+                throw InvalidInput("xVA risks: one smoothing width per rate trade is needed, then one per date up "
+                                   "to the expiry of each option exercised early");
             f.widths_d.assign(inputs.smoothing_widths.begin(),
                               inputs.smoothing_widths.begin() + static_cast<std::ptrdiff_t>(count_d));
-            f.widths_f.assign(inputs.smoothing_widths.begin() + static_cast<std::ptrdiff_t>(count_d),
-                              inputs.smoothing_widths.end());
+            auto from = inputs.smoothing_widths.begin() + static_cast<std::ptrdiff_t>(count_d);
+            f.widths_f.assign(from, from + static_cast<std::ptrdiff_t>(count_f));
+            from += static_cast<std::ptrdiff_t>(count_f);
+            for (Fixed::Early &e : f.early)
+                for (Real &w : e.widths)
+                    w = *from++;
             return;
         }
         f.widths_d.assign(count_d, 0.0);
         f.widths_f.assign(count_f, 0.0);
-        if (!(inputs.exercise_smoothing > 0.0) || count_d + count_f == 0)
+        if (!(inputs.exercise_smoothing > 0.0) || count_d + count_f + early_dates == 0)
             return;
         Setup<Real> setup;
         build(f, p, setup);
@@ -1020,13 +1406,65 @@ namespace quantModeling
         };
         ramps(f.program_d, setup.program_d, false, f.widths_d);
         ramps(f.program_f, setup.program_f, true, f.widths_f);
+
+        // The ramp of an early exercise, in ln S at the mean of the rates.
+        const std::size_t A = p.assets.size();
+        for (std::size_t c = 0; c < f.early.size(); ++c)
+        {
+            Fixed::Early &e = f.early[c];
+            const Fixed::Option &o = f.options[e.option];
+            const typename Setup<Real>::OptionDate *dates = setup.option_dates.data() + setup.option_offset[e.option];
+            // The law of (x_d, x_f, z) of the asset, date by date.
+            std::array<Real, 3> mean{};
+            std::array<std::array<Real, 3>, 3> covariance{};
+            for (std::size_t i = 0; i < o.expiry_index; ++i)
+            {
+                const auto &step = setup.steps[i * A + o.asset];
+                const std::array<Real, 3> decay{step.decay[0], step.decay[1], 1.0};
+                const auto &l = step.cholesky;
+                // The last factor's own row, whatever moves it.
+                const Real rows[3][3] = {{l[0], 0.0, 0.0}, {l[1], l[2], 0.0}, {l[3], l[4], l[5]}};
+                for (std::size_t j = 0; j < 3; ++j)
+                {
+                    mean[j] = decay[j] * mean[j] + step.drift[j];
+                    for (std::size_t k = 0; k < 3; ++k)
+                    {
+                        covariance[j][k] *= decay[j] * decay[k];
+                        for (std::size_t r = 0; r < 3; ++r)
+                            covariance[j][k] += rows[j][r] * rows[k][r];
+                    }
+                }
+                if (!e.exercisable[i])
+                    continue;
+                const std::array<Real, 3> slope{-setup.G_d[i], setup.G_f[i * A + o.asset], 1.0};
+                Real centre = std::log(setup.spot_scale[i * A + o.asset]), variance = 0.0;
+                for (std::size_t j = 0; j < 3; ++j)
+                {
+                    centre += slope[j] * mean[j];
+                    for (std::size_t k = 0; k < 3; ++k)
+                        variance += slope[j] * slope[k] * covariance[j][k];
+                }
+                const auto gain = [&](Real log_spot)
+                {
+                    const Real spot = std::exp(log_spot);
+                    std::array<Real, kStates> z;
+                    early_regressors<Real>(log_spot, o.strike, mean[0], mean[1], z);
+                    return (o.call ? spot - o.strike : o.strike - spot) -
+                           european<Real>(dates[i], o, mean[0], mean[1], spot) -
+                           std::max(e.fit.value(i, z.data(), e.slopes.beta.data()), 0.0);
+                };
+                e.widths[i] = ramp_width(gain, centre, std::sqrt(variance), inputs.exercise_smoothing);
+            }
+        }
     }
 
     XvaValues CrossCurrencyExposureEngine::xva_values(ExposureSimulationSettings settings,
                                                       const XvaRiskInputs &inputs, ThreadPool *pool)
     {
         RiskRun run;
-        prepare_risk_run(settings, inputs, run);
+        const auto started = std::chrono::steady_clock::now();
+        prepare_risk_run(settings, inputs, run, false, pool);
+        const double prepared = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         const Fixed &f = run.fixed;
         Setup<Real> setup;
         build(f, run.params, setup);
@@ -1036,8 +1474,10 @@ namespace quantModeling
             { return Workspace<Real>(f, f.foreign.size()); },
             [&](Workspace<Real> &ws, std::size_t path, std::array<Real, kXvaOutputs> &out)
             { evaluate_path(f, setup, path, ws, out); });
-        result.smoothing_widths = f.widths_d;
-        result.smoothing_widths.insert(result.smoothing_widths.end(), f.widths_f.begin(), f.widths_f.end());
+        result.smoothing_widths = f.all_widths();
+        result.regressions = run.kept;
+        result.fit_seconds = run.fit_seconds;
+        result.replay_seconds = f.early.empty() ? 0.0 : prepared - run.fit_seconds;
         return result;
     }
 
@@ -1045,7 +1485,9 @@ namespace quantModeling
                                                     const XvaRiskInputs &inputs, ThreadPool *pool)
     {
         RiskRun run;
-        prepare_risk_run(settings, inputs, run);
+        const auto started = std::chrono::steady_clock::now();
+        prepare_risk_run(settings, inputs, run, inputs.move_regressions, pool);
+        const double prepared = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         const Fixed &f = run.fixed;
         XvaRisks result = xva_risks_over_batches<Params<Number>, Setup<Number>>(
             settings.paths, pool, run.params.all(),
@@ -1053,44 +1495,24 @@ namespace quantModeling
             {
                 // The inputs are the leaves, in the order of Params::all();
                 // the set-up is recorded once, before the mark.
-                const Params<Real> &p = run.params;
-                for (const Real z : p.zero_d)
-                    q.zero_d.emplace_back(z);
-                q.a_d = Number(p.a_d);
-                q.sigma_d = Number(p.sigma_d);
-                q.assets.resize(p.assets.size());
-                for (std::size_t k = 0; k < p.assets.size(); ++k)
-                {
-                    const AssetParams<Real> &from = p.assets[k];
-                    AssetParams<Number> &to = q.assets[k];
-                    for (const Real z : from.zero_f)
-                        to.zero_f.emplace_back(z);
-                    to.a_f = Number(from.a_f);
-                    to.sigma_f = Number(from.sigma_f);
-                    to.spot = Number(from.spot);
-                    to.sigma_s = Number(from.sigma_s);
-                    to.rho_df = Number(from.rho_df);
-                    to.rho_ds = Number(from.rho_ds);
-                    to.rho_fs = Number(from.rho_fs);
-                }
-                for (const Real rho : p.rho_assets)
-                    q.rho_assets.emplace_back(rho);
-                for (const Real h : p.hazard_c)
-                    q.hazard_c.emplace_back(h);
-                for (const Real h : p.hazard_i)
-                    q.hazard_i.emplace_back(h);
-                q.lgd_c = Number(p.lgd_c);
-                q.lgd_i = Number(p.lgd_i);
-                q.spread_b = Number(p.spread_b);
-                q.spread_l = Number(p.spread_l);
+                q = run.params.as<Number>();
                 build(f, q, setup);
-                return std::make_unique<Workspace<Number>>(f, p.assets.size());
+                return std::make_unique<Workspace<Number>>(f, f.foreign.size());
             },
             [&f](const Setup<Number> &setup, std::size_t path, Workspace<Number> &ws,
                  std::array<Number, kXvaOutputs> &out)
-            { evaluate_path(f, setup, path, ws, out); });
-        result.smoothing_widths = f.widths_d;
-        result.smoothing_widths.insert(result.smoothing_widths.end(), f.widths_f.begin(), f.widths_f.end());
+            { evaluate_path(f, setup, path, ws, out); },
+            [&f](const Setup<Number> &setup, std::size_t output, Real *risks)
+            {
+                for (std::size_t c = 0; c < f.early.size(); ++c)
+                    f.early[c].slopes.chain([&](std::size_t j)
+                                            { return const_cast<Number &>(setup.fitted[c][j]).adjoint(output); },
+                                            risks);
+            });
+        result.smoothing_widths = f.all_widths();
+        result.regressions = run.kept;
+        result.fit_seconds = run.fit_seconds;
+        result.replay_seconds = f.early.empty() ? 0.0 : prepared - run.fit_seconds;
         result.factors = run.factors;
         result.tenors = run.tenors;
         result.labels = run.labels;

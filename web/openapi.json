@@ -18649,7 +18649,7 @@
         "type": "object"
       },
       "XvaSensitivitiesRequest": {
-        "description": "The netting set whose CVA, DVA and FVA are differentiated to every\nmarket quote. Swaps and European swaptions, with or without variation\nmargin: what the adjoint run covers.",
+        "description": "The netting set whose CVA, DVA and FVA are differentiated to every\nmarket quote: every trade but a script, with or without variation\nmargin.",
         "properties": {
           "borrowing_spread": {
             "default": 0.0,
@@ -18898,12 +18898,12 @@
             "type": "array"
           },
           "seconds_adjoint": {
-            "description": "Wall time of the paths with every sensitivity",
+            "description": "Wall time of the paths with every sensitivity, regressions included",
             "title": "Seconds Adjoint",
             "type": "number"
           },
           "seconds_valuation": {
-            "description": "Wall time of the same paths without sensitivities",
+            "description": "Wall time of the same without sensitivities",
             "title": "Seconds Valuation",
             "type": "number"
           },

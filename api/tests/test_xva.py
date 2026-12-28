@@ -1703,11 +1703,24 @@ def test_sensitivities_under_a_csa_and_what_is_not_differentiated():
         assert r.status_code == 422, r.text
         return r.text
 
-    assert "valued by regression" in refused(portfolio="bermudan")
-    assert "valued by regression" in refused(portfolio="scripted_swap")
+    assert "not differentiated" in refused(portfolio="scripted_swap")
     assert "scripts" in refused(portfolio="custom")
     assert "initial margin" in refused(csa={"initial_margin": True})
     assert refused(paths=50_000)
+
+
+def test_the_page_differentiates_a_bermudan_and_says_how():
+    """X8-A1 of WP 23 §20: before, a refusal. Its figures are checked in
+    test_portfolio_xva.py, where its strike is a contract's."""
+    body = sensitivities(portfolio="bermudan")
+    said = " ".join(body["warnings"])
+    assert "exact lattice" in said and "exercise dates" in said
+    assert "American" not in said
+    assert any("early exercise" in s["title"] for s in body["methodology"])
+    assert body["cost_ratio"] > 1.0
+    # The bank bought it: more volatility, more exposure, more CVA.
+    assert sum(v["cva"]["value"] for v in body["swaption_vols"]) < 0
+    assert body["sa_cva"]["capital_interest_rate_vega"] > 0
 
 
 # ── Lot X10: two currencies ──────────────────────────────────────────────────

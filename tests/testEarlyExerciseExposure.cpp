@@ -449,31 +449,9 @@ namespace quantModeling
         EXPECT_LT(martingale_gap(cube, 1), 4.0);
     }
 
-    TEST(EarlyExerciseExposure, TheAdjointRefusesItByItsNameAndTheTermsAreChecked)
+    TEST(EarlyExerciseExposure, TheTermsAreChecked)
     {
         const CrossCurrencyHullWhiteModel m = share(0.04, 0.02);
-        XvaRiskInputs in;
-        in.counterparty = CreditCurve(0.03);
-        in.own = CreditCurve(0.01);
-        const auto refusal = [&](const VanillaOption &o)
-        {
-            CrossCurrencyExposureEngine engine(m);
-            engine.add(european(100.0, true, 1.0));
-            engine.add(o);
-            try
-            {
-                engine.xva_risks(settings(200), in);
-            }
-            catch (const InvalidInput &e)
-            {
-                return std::string(e.what());
-            }
-            return std::string();
-        };
-        EXPECT_NE(refusal(american(100.0, false, 1.0)).find("trade 1 is an American option"), std::string::npos);
-        EXPECT_NE(refusal(bermudan(100.0, false, {0.5, 1.0})).find("trade 1 is a Bermudan option"),
-                  std::string::npos);
-
         CrossCurrencyExposureEngine engine(m);
         EXPECT_THROW(engine.add(american(-1.0, false, 1.0)), InvalidInput);
         EXPECT_THROW(engine.add(american(100.0, false, 0.0)), InvalidInput);

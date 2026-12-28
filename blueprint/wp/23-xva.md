@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, and the dual bound of the Bermudans' rule (§14.16–§14.17, §14.19–§14.24). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, and the sensitivities of Bermudans and American options through their regressions (§14.16–§14.17, §14.19–§14.24 and the last subsection of §14). On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -2154,7 +2154,8 @@ Fed by the two-factor adjoint since 2026-12-27: see §14.20.
 
 - **pas à travers la régression** : bermudans et scripts sont refusés avec la
   raison. Il faudrait écrire la régression évaluée (polynômes par bucket,
-  état d'exercice) dans le type de nombre générique ;
+  état d'exercice) dans le type de nombre générique. *Update (#154 X8-A1,
+  2026-12-27)*: done for Bermudans, last subsection of this section ;
 - **pas sur GPU** : la version CPU est validée, l'adjoint par chemin sans
   tape reste à écrire ;
 - marge initiale, wrong-way risk et capital ne sont pas dérivés ; un MTA ou
@@ -2986,7 +2987,8 @@ the add-on also stops on the paths that have exercised
 is left of a cash-settled option, where the European's description would keep a
 delta near one on exactly those paths.
 
-**The adjoint refuses it**, naming the trade and its kind ("trade 1 is an American
+**The adjoint refused it** (until #154 X8-A1, last subsection of §14: its regression is
+now differentiated, and the option is in the sensitivities and the SA-CVA), naming the trade and its kind ("trade 1 is an American
 option, valued by regression"). The API leaves the option out of a portfolio's
 sensitivities and of its SA-CVA, and says so: the rest of the netting set keeps
 them, as before this lot. The valuation, which has the option, and the
@@ -3341,6 +3343,108 @@ script inside the exposure engine; a control variate for scripts; the lattice
 itself as the Bermudan's value in the engine, which would do away with its
 regression.
 
+### 14.x Sensitivities through a regression (#154 X8-A1, 2026-12-27)
+
+A netting set with a Bermudan had no sensitivities, and an American option was left out of
+them and of the SA-CVA. Both are now differentiated by the same adjoint run (`xva_risks`, both
+engines). Scripts and the regression twins are still refused, by the trade's number.
+
+**What depends on the market.** On a path the option is worth $\phi(x)\cdot\beta$. The state
+$x$ and the discounting were already on the tape. Three things were not:
+
+1. *The coefficients.* $\beta$ solves $\sum_p \phi(x_p)\,(Y_p - \phi(x_p)\cdot\beta) = 0$ on the
+   pilot, $Y_p$ what path $p$ goes on to receive. By the implicit function theorem
+   $$\frac{d\beta}{d\theta} = H^{-1}\,\frac{d}{d\theta}\sum_p \phi(x_p)\,(Y_p - \phi(x_p)\cdot\hat\beta),
+   \qquad H = \sum_p \phi\phi^\top .$$
+   The pilot is replayed once in forward mode, eight inputs at a time (`utils/dual.hpp`). The
+   coefficients are then leaves of the tape, and their adjoints are taken to the inputs by
+   $d\beta/d\theta$ at the end of each batch.
+2. *The rule on the pilot.* Held: each pilot path keeps its exercise date and its bucket. At
+   the best rule the value is stationary in the rule (envelope theorem), so this costs nothing
+   to first order. The fitted rule is only close to the best one: **this is the approximation**.
+3. *The rule on the scenarios.* Not held. An exercised option is no longer exposed, so the CVA
+   is not stationary in the rule and the envelope argument does not apply. The exercise is a
+   ramp of 0.05 standard deviation of the state on each side of the boundary, as for the
+   swaptions of §14.13.
+
+Today's value, which a CSA's first call reads, moves by the pilot's mean payoff. The
+code is in `src/engines/xva/regression_adjoint.hpp`.
+
+**Checked** (`testRegressionXvaRisks.cpp`). Without a ramp the values are the pricing engine's.
+The adjoint is the central difference of the same estimator, its rule and buckets held
+(`XvaRiskInputs::regressions`), within 2e-5: Bermudans bought, sold and cash settled, options on two
+shares and on an exchange rate, with and without a CSA. Then against references that owe nothing to a regression, bumped widely:
+the lattice for Bermudans on the same paths, a backward induction for Americans under a rate
+that does not move. Each part removed in turn (coefficients still, no ramp, today's value still)
+fails 5, 3 and 2 of the 8 tests.
+
+Gap to the reference, in % of it (`qm_xva_regression_risks_bench`,
+`benchmarks/results/2026-12-27-154-xva-regression-risks.txt`). "Still": coefficients held.
+"Sharp": no ramp.
+
+| CVA of a Bermudan, 32 000 paths | Input | Shipped | Still | Sharp |
+|---|---|---|---|---|
+| payer 10Y, 3.9 % | zero rates, together | −0.7 | −70 | +10 |
+| | zero 5Y / 10Y | +1.6 / −0.1 | −45 / −57 | −3.7 / +2.8 |
+| | mean reversion / volatility | +0.3 / +0.2 | −42 / −41 | −0.8 / −0.4 |
+| receiver 10Y, 3.9 % | zero rates, together | +0.1 | −35 | −1.8 |
+| | zero 5Y / 10Y | −0.4 / +0.1 | −32 / −34 | −4.0 / −1.9 |
+| | mean reversion / volatility | +0.1 / 0.0 | −22 / −25 | +0.3 / −0.4 |
+
+A payer struck at 3.0 % is within 0.8 %. The DVA of a bought Bermudan is about a fortieth of its CVA: its sensitivities are within 12 %, partly noise (errors of 2 % to 14 %); on the 3.0 %
+payer the parallel one is nil within its error.
+
+| CVA of an American, 64 000 paths | Input | Shipped | Still | Sharp |
+|---|---|---|---|---|
+| put 105, 2Y, $r$ 5 %, $q$ 1 % | share price | **−12.1** | −15 | +241 |
+| | volatility / rate / dividend | +1.2 / +1.3 / +1.0 | +88 / +221 / +200 | −18 / −43 / −39 |
+| put 90, 5Y, $r$ 4 %, $q$ 0 | share price | +1.9 | −3.3 | +148 |
+| | volatility / rate / dividend | −0.6 / −2.1 / −1.9 | +42 / +131 / +113 | +14 / −20 / −11 |
+| call 100, 3Y, $r$ 3 %, $q$ 6 % | share price | +3.9 | +1.6 | +106 |
+| | volatility / rate / dividend | +1.3 / −1.3 / −1.6 | +58 / +154 / +175 | −14 / −25 / −32 |
+
+The 12 % on a share's price is 0.15 % of the CVA per 1 % of spot: the delta of the paths and
+that of their rule nearly cancel. The gap is the same (−12.6 %) against the engine's own values
+revalued with a new fit, so it is the boundary held on the pilot, not the ramp (widths of 0.02,
+0.05 and 0.10 give the same figures). With 16 buckets instead of 4 it falls to
+between 5 % and 8 %, the other way (a trial, not in the results file): the default basis puts the boundary slightly off, where the envelope
+argument no longer holds exactly. The CVA itself is 0.7 % to 1.9 % above the reference for the same
+reason. The basis is not changed here, since it would move every American's figures.
+Under a rate that moves there is no exact price: against the engine's own values, volatility,
+rate and dividend are within 2.7 % and the rate's volatility within 7.2 %.
+
+**The error reported** is that of the scenarios and leaves out the pilot's noise. Over 24 seeds
+of both (5 000 paths) the true dispersion is 1.0 to 1.7 times the error for a Bermudan (1.66 on
+the 5-year pillar), 0.8 to 1.0 times for an American.
+
+**Cost**, one thread, 5 000 paths, quiet machine: Bermudan 10Y 1.20 s against 0.30 s for its
+value, 20Y 2.48 against 0.59, American put 2Y 0.95 against 0.26: about four valuations for 17 to
+19 inputs. Nearly all of it is the pilot, trade by trade. `seconds_adjoint`,
+`seconds_valuation` and `cost_ratio` include the fit and the replay.
+
+**Memory**, process peak on two threads (production has two cores and 2 GB), under a CSA, 1 000
+paths: 20 Bermudans of 30 years 1.5 GB (0.87 GB for their valuation alone), 10 of them 0.9 GB; 20
+American options of 10 years on 20 shares 1.35 GB. So one adjoint over shares *or* through
+regressions at a time (`_SHARES_ADJOINT`); the replay's set-up is held to a quarter of the
+engine's limit, lowered to 1 GB; past it, or past the tape's ceiling, a 422 says to split the
+netting set. Those 20-trade cases take 73 s to 85 s: at more paths the 120 s limit of a request answers
+first (408).
+
+**API.** The page and the portfolio differentiate Bermudans and Americans, SA-CVA included, and
+the warnings state the approximation and the gaps above. A script of a portfolio is left
+out with a warning (its whole netting set was refused); the page's portfolios made of
+scripts are refused. Without such a trade every figure is the same to the bit (five page
+portfolios with no CSA, a CSA and a transfer amount, and a netting set on two shares).
+
+**With the other features**: initial margin, a jump at default, wrong-way risk, the historical
+measure and the capital adjustments are not differentiated, as before. A Bermudan or a script next to a share
+or a second currency is not in the simulation, so not in the sensitivities.
+
+**Left out**: scripts and twins; the SIMM per path of a Bermudan (S1), which needs the
+derivative of its value on each path and date to that date's curve; the pilot's noise in
+the errors; a finer basis for Americans; one replay for all the trades of a netting set, which
+would cut the time of large ones; the GPU (A2 of X8).
+
 ## 15. Tests de propriété
 
 La règle du dépôt (tester des propriétés plutôt que des égalités) s'applique
@@ -3550,7 +3654,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression |
+| S1 | Sensibilités d'un **bermudan** et d'un **script** par chemin (AAD à travers la régression, ou régression des sensibilités) | la SIMM par chemin est refusée dès qu'un netting set en contient un ; l'API retombe sur la régression. **Not opened by X8-A1** (2026-12-27): that lot gives the derivative of an average to today's quotes; SIMM needs, on each path and date, the derivative of the trade's value to that date's curve |
 | S2 | Sensibilités aux **taux de marché** (jacobienne taux zéro → taux de swap) | la méthodologie le demande (§22) ; l'écart est faible sur une courbe lisse mais non nul |
 | S3 | Plusieurs devises et sous-courbes, inflation, base de change ; les autres classes de risque | la SIMM codée est celle d'un netting set de taux dans une devise |
 | S4 | Parts de chaque transaction sous SIMM par chemin | aujourd'hui calculées avec la régression recalée sur la SIMM |
@@ -3562,7 +3666,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
-| A1 | **À travers la régression** : bermudans et scripts dans la passe adjointe (coefficients figés, polynômes évalués dans le type générique) | le libellé du lot le demandait ; ces portefeuilles n'ont pas de sensibilités |
+| A1 | **À travers la régression** : bermudans et scripts dans la passe adjointe (coefficients figés, polynômes évalués dans le type générique) | le libellé du lot le demandait ; ces portefeuilles n'ont pas de sensibilités. **Done for Bermudans and American options (2026-12-27)**, last subsection of §14: the regression itself is differentiated, since holding the coefficients still puts the CVA's sensitivities off by 22 % to 226 %, the share's price excepted. Scripts stay out |
 | A2 | **Adjoint sur GPU**, par chemin et sans tape, comme la vol locale du WP 19 | l'adjoint sur tape plafonne à 8 threads (cache) ; la carte fait le pricing en 0,2 s |
 | A3 | Raccourcir la tape d'un chemin (un nœud par date pour les termes nettés, dérivées recalculées à la passe arrière) | deux mégaoctets par chemin : c'est ce qui empêche le passage à l'échelle |
 | A4 | Lisser aussi les sauts du collatéral (MTA, arrondi) | laissés de côté aujourd'hui, avec un avertissement |
@@ -3748,7 +3852,7 @@ The KVA differs from the report's by 1.6e-15 relative, its error by 1.3e-11 (a d
 
 **What stays on the host.** The pilot and its fit: they give the same regressions whichever device runs the paths, so the device moves no figure. A fit is kept as long as the grid, the pilot's paths, its seed, its dispersion and the measure are the same: the netting set with and without its CSA is fitted once.
 
-**What stays on the cube.** A scripted trade: its regressors are the script's variables, which only a replay of the script on each path gives. The reason says so. The adjoint (`xva_risks`) refuses a trade valued by regression, as before: it differentiates closed forms.
+**What stays on the cube.** A scripted trade: its regressors are the script's variables, which only a replay of the script on each path gives. The reason says so. The adjoint (`xva_risks`) refuses a scripted trade; Bermudans have been differentiated since #154 X8-A1.
 
 **Oracle.** `ExposureProgram.ABermudanFittedOnItsPilotGivesItsOwnValuesAndCashFlows` (the program against the trade), `AnEngineUsedAgainGivesTheFiguresOfAFreshOne` (the fit kept, to the bit) and `GpuExposureTest.TheBermudansOnTheDeviceAreTheCpus`: values and flows of the cube at 1e-12, then the whole `XvaReport` at 1e-9 on five cases, two cards against one with a tolerance of zero.
 
