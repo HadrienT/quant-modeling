@@ -57,6 +57,20 @@ namespace quantModeling
         struct LevelMoments
         {
             Moments fitted, gap, change;
+
+            /// A bound at 97.5 % on the share of the samples whose halves
+            /// disagree, from the few that did (Poisson: 3.7 for none).
+            Real share_of_changes() const
+            {
+                const Real k = static_cast<Real>(change.events);
+                return (k + 2.0 * std::sqrt(k) + 3.7) / change.n;
+            }
+            /// The mean square of the gap where it is not zero: the size a
+            /// change that was not seen would have.
+            Real square_when_seen() const
+            {
+                return gap.events > 0 ? gap.squares / static_cast<Real>(gap.events) : 0.0;
+            }
         };
 
         /// One thread's: outer paths, their fitted value and the inner paths
@@ -116,15 +130,22 @@ namespace quantModeling
                     halves[2 * m < inner ? 0 : 1] += later;
                 }
                 const Real discount = deflator(date);
-                const auto positive = [&](Real flows, std::size_t paths)
-                { return std::max(known + flows / (static_cast<Real>(paths) * discount), 0.0); };
+                const auto average = [&](Real flows, std::size_t paths)
+                { return known + flows / (static_cast<Real>(paths) * discount); };
                 const Real scale = (weights_[date] < 0.0 ? -1.0 : 1.0) * cumulative_.back() * discount;
-                const Real fine = positive(halves[0] + halves[1], inner);
+                const Real fine = std::max(average(halves[0] + halves[1], inner), 0.0);
                 Sample out;
                 out.fitted = scale * std::max(fitted, 0.0);
                 out.gap = out.fitted - scale * fine;
                 if (level > 0)
-                    out.change = scale * (fine - 0.5 * (positive(halves[0], inner / 2) + positive(halves[1], inner / 2)));
+                {
+                    // Zero when the halves have the same sign, and set so: the
+                    // rounding left by the subtraction would pass for a change
+                    // measured with a tiny error.
+                    const Real one = average(halves[0], inner / 2), two = average(halves[1], inner / 2);
+                    if ((one > 0.0) != (two > 0.0))
+                        out.change = scale * (fine - 0.5 * std::max(one, two));
+                }
                 return out;
             }
 
@@ -274,8 +295,12 @@ namespace quantModeling
         std::vector<Real> gap, change;
         Moments fitted;
         // c by least squares on the deepest levels, where E[change] = -c 2^-l
-        // holds: weight 4^-l / var(mean).
-        Real cross = 0.0, square = 0.0;
+        // holds: weight 4^-l / var(mean). Only those that saw enough changes: on
+        // a handful, the mean and its error are small together, and the level
+        // that missed the most would weigh the most.
+        const int deep = settings.planning_levels / 2;
+        Real cross = 0.0, square = 0.0, unseen = 0.0;
+        std::vector<Real> bound;
         for (int l = 0; l <= settings.planning_levels; ++l)
         {
             const LevelMoments m = level_run(0, l, settings.planning_samples);
@@ -285,17 +310,27 @@ namespace quantModeling
             // theoretical decay by more than half.
             change.push_back(l < 2 ? m.change.variance()
                                    : std::max(m.change.variance(), 0.5 * change.back() * std::pow(2.0, -1.5)));
+            bound.push_back(l > 0 ? m.share_of_changes() * m.square_when_seen() : 0.0);
+            if (l == deep)
+                unseen = std::ldexp(m.share_of_changes() * std::sqrt(m.square_when_seen()), l);
             const Real error = m.change.error();
-            if (l >= settings.planning_levels / 2 && error > 0.0)
+            if (l >= deep && m.change.events >= kEvents)
             {
                 const Real h = std::ldexp(1.0, -l);
                 cross -= m.change.mean() * h / (error * error);
                 square += h * h / (error * error);
             }
         }
+        // No deep level saw enough changes: c and the variances are then what
+        // the changes may be without having shown. Little next to a value
+        // nearly always positive, a lot next to one that hardly ever is.
+        const bool enough = square > 0.0;
+        if (!enough)
+            for (std::size_t l = 1; l < change.size(); ++l)
+                change[l] = std::max(change[l], bound[l]);
         for (int l = settings.planning_levels + 1; l <= settings.max_level; ++l)
             change.push_back(change.back() * std::pow(2.0, -1.5));
-        const Real c = square > 0.0 ? std::abs(cross / square) + 1.96 / std::sqrt(square) : 0.0;
+        const Real c = enough ? std::abs(cross / square) + 1.96 / std::sqrt(square) : unseen;
         const Real scale = std::abs(fitted.mean());
 
         // ── The estimate ────────────────────────────────────────────────

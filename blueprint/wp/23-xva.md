@@ -4076,6 +4076,15 @@ does that).
 10 % or more on a 4 % curve) shows its few positive scenarios to too few samples: the
 half-width is then infinite, not zero, and `bias` means nothing.
 
+*A little less out of the money, at 8 or 9 %,* the first version could state a bias of half
+the CVA within 1 % when there was none: 17 runs of 40 at 9 %. The planning run took rounding for
+sign changes, then extrapolated the deep levels from the handful of true ones. A review found it.
+A change is now exactly zero when the two halves have the same sign, and a constant resting on
+fewer than 30 sign changes is replaced by a bound on what was not seen. The truth is then inside the interval
+in 186 runs of 186 (rates of 0 to 10 % on the 4 % curve, 19 of them with an infinite half-width);
+`RegressionCertificate.AnExposureSeldomPositiveIsNotGivenABiasItDoesNotHave`.
+The figures of this section, computed again with the corrected version, are the same to every digit shown.
+
 **The engine's scripts** (`qm_script_regression_bias bias`, 40 000 pilot paths, what
 the site draws for 10 000; six pilots; bias in % of the CVA's size, > 0 when the CVA
 is too small; ± is the half-width at 95 %; in brackets the standard deviation from
@@ -4131,6 +4140,12 @@ small regime fewer, at fifty paths a coefficient.
 forward measure, where its discount factor is known: $C$ is then zero, and what is
 computed of it is rounding, whose mean is not zero once scaled. A review found it;
 `ExposureScript.TheBondControlsLeaveWhatIsEstimated` holds it.
+
+*So a script that pays only on that last date gets no control, and keeps the defect.* A review measured
+it on bond options written as scripts, against a closed form (10 000 paths, 40 000 pilot paths,
+four seeds): the EEPE under a CSA is 7 to 41 % too high for a 5-year option on a 10-year bond at the money,
+3 to 13 % for a one-year one, and more, on small amounts, out of the money. A payment of zero five years later
+brings it to −0.5 to +3.7 %. The site's text says so; the correction is #978.
 
 **What it gives** (`qm_script_regression_bias margined`, 10 000 paths, 40 000 pilot
 paths, historical measure, cash flows withheld; range of the gap to the reference

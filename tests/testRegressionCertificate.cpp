@@ -178,6 +178,37 @@ namespace quantModeling
         EXPECT_TRUE(engine.certify_regression(cva_weights, settings(1000), c).reached);
     }
 
+    TEST(RegressionCertificate, AnExposureSeldomPositiveIsNotGivenABiasItDoesNotHave)
+    {
+        // At 9 % the swap is worth something on enough samples for a variance,
+        // but hardly any inner average changes sign: what is not seen must be
+        // in the half-width. A review found a bias of half the CVA there,
+        // stated within 1 %, for four seeds in ten.
+        const HullWhiteCurveModel m = model();
+        const Real rate = 0.09;
+        int certified = 0;
+        for (const std::uint64_t seed : {1u, 5u, 7u, 9u})
+        {
+            SCOPED_TRACE(seed);
+            ExposureSimulationSettings s = settings(40000);
+            s.seed = seed;
+            HullWhiteExposureEngine fitted(m), exact(m);
+            fitted.add(make_script_future_value(testing_support::payer_swap_script(m, 10, rate), script_context(), m));
+            exact.add(make_swap(0.0, 10.0, rate, 1, 1, 100.0));
+            std::vector<Real> gap = cva_by_path(fitted.simulate(s));
+            const std::vector<Real> without = cva_by_path(exact.simulate(s));
+            for (std::size_t p = 0; p < gap.size(); ++p)
+                gap[p] -= without[p];
+            const MeanAndError truth = estimate(gap);
+            RegressionCertificateSettings c;
+            c.max_paths = 1'000'000;
+            const RegressionCertificate r = fitted.certify_regression(cva_weights, s, c);
+            EXPECT_LE(std::abs(r.bias - truth.mean), r.half_width + 3.0 * truth.error);
+            certified += std::isfinite(r.half_width) ? 1 : 0;
+        }
+        EXPECT_GE(certified, 3); // not by refusing every time
+    }
+
     TEST(RegressionCertificate, TheFlowsOfAPathAreThoseOfItsEvaluation)
     {
         const HullWhiteCurveModel m = model();
