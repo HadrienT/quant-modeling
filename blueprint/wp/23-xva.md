@@ -4471,9 +4471,9 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | M1 | **Vol de change dépendant du temps** (constante par morceaux, calée échéance par échéance) | un seul $\sigma_S$ ne suit pas la structure par terme : 1 point d'écart à 3 mois et à 2 ans. **Done as an option, off by default (2026-12-28, §14.30)**: the exchange rate and each share, one volatility per period, every kept expiry repriced to 1e-10, an expiry that needs a negative variance left out and named; sensitivities per quote. Open: the option as the site's default (it moves the figures), the smile in strike |
 | M2 | Mesure historique à trois facteurs (deux taux et le change, estimés ensemble) | les portefeuilles à deux devises n'ont que les profils de la mesure de pricing |
 | M3 | Sensibilités par AAD à deux devises ; SIMM avec le delta de change et une seconde courbe | refusées aujourd'hui, avec la raison |
-| M4 | Swap de devises flottant contre flottant, avec base et remise à niveau du notionnel | c'est le standard de marché ; le fixe contre fixe est l'exemple de manuel |
+| M4 | Swap de devises flottant contre flottant, avec base et remise à niveau du notionnel | c'est le standard de marché ; le fixe contre fixe est l'exemple de manuel. **Done in the library (2026-12-28)**: § « #154 M4 and M6 » below. Left: the API and the page |
 | M5 | Saut du change au défaut de la contrepartie (wrong-way risk, C1) | le multi-devise existe maintenant. **Done (2026-12-27)** with C1 |
-| M6 | Deux courbes en EUR (€STR pour actualiser, Euribor pour projeter) | la courbe €STR est en base depuis `data-ingest` #12 |
+| M6 | Deux courbes en EUR (€STR pour actualiser, Euribor pour projeter) | la courbe €STR est en base depuis `data-ingest` #12. **Done in the library (2026-12-28)**: § « #154 M4 and M6 » below. Left: the API, as an option (it moves the figures) |
 | M7 | Corrélations implicites | aucune source libre connue (options quanto, swaptions en devise croisée non publiées) |
 | M8 | Scripts actions et quanto dans le moteur d'exposition (issue #86) | le modèle joint taux-change existe ; il reste le facteur actions. **One share done (2026-12-28)**: §14.27. Open: a script on several shares, quanto |
 | M11 | A second currency and shares in one netting set (#173) | their options were left out of the netting set. **Done (2026-12-28)**: §14.25. Left: a third currency, a share in euros, the options on EUR/USD in the binding and the API |
@@ -4781,3 +4781,43 @@ One standard error is 0.1 to 0.7 % of the CVA. The DVA moves by less than 2.5 %.
 **Tests.** `WrongWayRisk.TheCdsOfEveryPeriodIsRepricedWhateverB`, `TheQuotedCdsIsRepricedUnderWrongWayRisk` (both fail with the old rule and with the risky bond), `AHazardIsFoundOnShortPeriodsForAGoodName` (fails with the risky bond).
 
 **Records already in the audit trail.** An `xva.valuation` recorded under a wrong-way scenario holds the old CVA; its replay says so. A record without one is not concerned.
+
+### #154 M4 and M6: the float-for-float cross-currency swap, and two curves in euros (2026-12-28)
+
+Delivered, in the library: `instruments/fx/cross_currency_basis_swap.hpp`, `make_cross_currency_basis_swap()` and `par_cross_currency_basis()` (`src/engines/xva/cross_currency_basis_swap.cpp`), `CrossCurrencyHullWhiteModel::late_payment_convexity()`. No figure of the site moves: nothing there builds this swap or gives a currency a second curve yet.
+
+**The product.** Each leg pays a floating rate and a spread in its currency; the spread of the foreign leg is the quoted basis. With `resets`, the domestic (dollar) notional becomes the euro one at the spot of the day at the start of every period, and the difference is paid: the interbank standard for EUR/USD. Legs of a constant notional are the one-currency engine's own trades (a swap whose fixed leg pays nothing, and a notional at maturity), so they keep its sensitivities.
+
+**The resetting leg** is a chain of loans of N_f S(s) from s to e. At t before s, with β the ratio between the growth on the index's curve and on the discount curve, and m the spread:
+
+  V(t) = N_f S(t) P_f(t, s) [ β − 1 + m τ (P_d(t, e) / P_d(t, s)) e^{C(t)} ].
+
+The spread is paid at e on a spot read at s. The forward to s is a martingale under the measure of s, not of e, hence
+
+  C(t) = −∫_t^s σ_d (G_d(u, e) − G_d(u, s)) (ρ_dS σ_S − ρ_df σ_f G_f(u, s) + σ_d G_d(u, s)) du,
+
+deterministic. No regression, no approximation. On one curve and without a spread the loans to come are worth nothing, and only the running one is left.
+
+**Two curves.** `HullWhiteCurveModel` already carried a projection curve at a deterministic basis; the two-currency engine takes it as the foreign model. €STR discounts and makes the forward exchange rate, Euribor sets the coupons. Each leg says which of the two its index is (`FloatingIndex`): a swap on €STR and one on Euribor live in the same netting set. The same pair of curves can carry the market's cross-currency basis: €STR to project, and a discount curve implied by the forward exchange rates. No such quote is in the store, so with €STR as the discount curve the par basis of a €STR swap against SOFR is 0 by construction, and what the market quotes is not reproduced.
+
+**What it changes** (flat curves, dollar 4 %, €STR 2.5 %, Euribor 20 bp above, σ_S 9 %, ten years, quarterly, 100 euros, 50,000 paths, counterparty hazard 2 %, loss 60 %, no collateral):
+
+| Swap | Peak of the expected exposure | CVA |
+|---|---|---|
+| Constant notional | 28.2, just before maturity | −1.264 ± 0.007 |
+| Reset every quarter | 2.3 | −0.125 ± 0.0002 |
+
+On Euribor the par basis is −20.1 bp, and at that basis both figures are the same.
+
+**The grid between two resets.** The exposure starts again from zero at each reset and grows like the square root of the time since. Beyond two years the grid is quarterly: with quarterly resets it held a zero and a peak, and the CVA came out a fifth too small (−0.102, against −0.127 on a weekly grid). The leg now asks for two dates inside each period, at 1/9 and 4/9 of it (`shape_times()`), which leaves 2 %. No other trade has such dates: their grid is unchanged.
+
+**Tests** (`tests/testCrossCurrencyBasisSwap.cpp`). The flows are rebuilt path by path from the factors, as the term sheet states them; every leg is a martingale once its flows are put back, with two curves in both currencies and large spreads; at a reset date the value on a path is today's formula applied to a new swap on that path's curves and spot (1e-9), which checks how the formula moves with both rates and the spot; the convexity is measured on the paths of a spot read at 4 years and paid at 9, and each of its three terms compared with its limit without mean reversion; the default grid is held to a weekly one. Each term was removed in turn (the convexity, β − 1, the dependence on either rate, the fixing) and a test fails each time. The Euribor swaps the projection curve is built from reprice on the engine, discounted on €STR.
+
+**Limits.**
+
+- an overnight index is read as the rate of the period seen from its start, as for the SOFR swaps of the engine: the value is the same up to that date, and differs inside the period;
+- a jump at default is refused with a notional reset: the notional in progress would be read on the jumped spot of an earlier date;
+- no sensitivities with a notional reset, nor under two curves (M3, X8-A6);
+- the domestic leg alone can reset, on the dates of its coupons;
+- the choice of index is this swap's alone: a plain euro swap added with `add_foreign()` is on the projection curve, Euribor;
+- left: the API and the page, after #966 and #968.
