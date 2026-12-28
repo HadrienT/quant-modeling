@@ -231,7 +231,7 @@ Moves from the model, with each rival's error on the same vols:
 | Heston, fitted to expiries from three months | 0.68 | −0.1 | −0.9 | −0.7 |
 | Local vol | given back | −1.1 | +1.7 | −8.1 |
 | Stochastic local vol | given back | +1.4 | −0.2 | −0.1 |
-| Rough Bergomi | 0.51 | −3.6 | −4.9 | −2.4 |
+| Rough Bergomi | 0.51 | −3.5 | −4.9 | −2.4 |
 | Black-Scholes at the money, dismissed | no smile | −28.5 | +2.8 | −16.6 |
 
 - **Heston with one parameter held elsewhere.** Halving or doubling $\kappa$ misses the vols by 0.57 point, against 0.37 at best:

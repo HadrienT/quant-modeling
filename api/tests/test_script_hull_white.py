@@ -77,3 +77,48 @@ def test_a_currency_without_a_curve_is_an_error_not_a_flat_rate(monkeypatch):
 def test_hull_white_without_spot_and_vol_needs_a_ticker():
     with pytest.raises(ValidationError, match="requires spot and vol"):
         ScriptRequest(script="2027-09-29\n    pays 1\n", model="hull_white", rate=0.0)
+
+
+# ── The library's digitals and knock-outs (#975) ─────────────────────────────
+
+
+def _library(product: str, greeks: str = "aad", **kw):
+    from app.schemas import ScriptedProductRequest
+
+    base = dict(
+        product=product,
+        model="hull_white",
+        spot=100.0,
+        vol=0.25,
+        rate=0.0,
+        hull_white={"sigma": 0.01, "rho": 0.2},
+        valuation_date=TODAY,
+        n_paths=50_000,
+        seed=3,
+        greeks_method=greeks,
+    )
+    return pricing_service.price_scripted_product(
+        ScriptedProductRequest(**{**base, **kw})
+    )
+
+
+@pytest.mark.parametrize("product", ["digital-call", "digital-put", "phoenix-autocall"])
+def test_a_library_jump_has_the_vega_of_its_bumped_price(curve, product):
+    """The model has no closed form over its last step, so lastStepDigital's
+    own greeks read zero there: the library takes them from the smoothed
+    threshold. Before, the digitals showed a delta and a vega of 0 and the
+    phoenix, whose redemption is a digital, a vega of -130 for -488."""
+    r = _library(product)
+    assert "greeks from a second run" in r.diagnostics
+    assert not any(w.code == "greeks_hard_threshold" for w in r.warnings)
+    assert len({w.code for w in r.warnings}) == len(r.warnings)
+    up, dn = (_library(product, "none", vol=v).npv for v in (0.26, 0.24))
+    vega = next(x for x in r.risks if x.label == "vol")
+    assert vega.value == pytest.approx((up - dn) / 0.02, rel=0.05)
+    assert vega.std_error > 0
+
+
+def test_a_library_digital_priced_as_the_user_asks_is_warned_about(curve):
+    r = _library("digital-call", fuzzy=True)
+    assert r.greeks.delta == 0.0
+    assert any(w.code == "greeks_hard_threshold" for w in r.warnings)

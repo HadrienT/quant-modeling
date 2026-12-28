@@ -125,6 +125,8 @@ const xvaRoute = createRoute({
 				"scripted_swap",
 				"fx_forward",
 				"cross_currency",
+				"cross_currency_floating",
+				"cross_currency_resets",
 				"two_currencies",
 				"custom",
 			])

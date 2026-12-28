@@ -7,6 +7,7 @@
 #include "quantModeling/risk/capital.hpp"
 #include "quantModeling/risk/leverage.hpp"
 #include "quantModeling/risk/collateral.hpp"
+#include "quantModeling/risk/collateral_choice.hpp"
 #include "quantModeling/risk/initial_margin.hpp"
 #include "quantModeling/risk/exposure_paths.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -57,6 +58,11 @@ namespace quantModeling
 
         /// Also compute XvaReport::funding (#154 B7). No other figure moves.
         bool funding_detail = false;
+
+        /// The collaterals each party may deliver: also compute
+        /// XvaReport::collateral_choice (#154 B7). Needs a CSA. No other
+        /// figure moves: `colva` stays that of `collateral_spread`.
+        std::optional<CollateralChoice> collateral_choice;
 
         Real pfe_confidence = 0.95;
         /// More quantiles of the netting set's value to report with the
@@ -340,6 +346,11 @@ namespace quantModeling
         Real fba = 0.0;
         /// With XvaInputs::funding_detail.
         std::optional<FundingDetail> funding;
+        /// With XvaInputs::collateral_choice: the ColVA when the party that
+        /// posts delivers the cheapest collateral, to be read in place of
+        /// `colva`. Under the market's survival, on the paths without a jump,
+        /// whatever scenario of wrong-way risk is asked.
+        std::optional<CollateralChoiceCost> collateral_choice;
         /// Cost (< 0) or gain of the rate paid on the collateral; zero
         /// without a CSA.
         Real colva = 0.0;

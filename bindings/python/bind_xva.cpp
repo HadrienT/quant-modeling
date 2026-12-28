@@ -26,6 +26,7 @@
 #include "quantModeling/engines/xva/spot_script_future_value.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
+#include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/instruments/fx/cross_currency_swap.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
 #include "quantModeling/risk/xva_report.hpp"
@@ -722,6 +723,24 @@ namespace
         return out;
     }
 
+    /// A cross-currency basis swap, floating for floating (#154 M4), read from
+    /// its dict. The spread and the choice of index are the foreign leg's.
+    qm_::CrossCurrencyBasisSwap cross_currency_basis_swap(const py::dict &t)
+    {
+        qm_::CrossCurrencyBasisSwap swap(t["maturity"].cast<qm_::Time>(), t["foreign_notional"].cast<qm_::Real>(),
+                                         t["domestic_notional"].cast<qm_::Real>());
+        swap.foreign_spread = item_or<qm_::Real>(t, "foreign_spread", 0.0);
+        swap.frequency = item_or<int>(t, "frequency", 4);
+        swap.receive_foreign = item_or<bool>(t, "receive_foreign", true);
+        swap.resets = item_or<bool>(t, "resets", false);
+        const auto index = item_or<std::string>(t, "foreign_index", "projection");
+        if (index != "projection" && index != "discount")
+            throw qm_::InvalidInput("xva: a foreign_index is 'projection' or 'discount', not '" + index + "'");
+        if (index == "discount")
+            swap.foreign_index = qm_::FloatingIndex::Discount;
+        return swap;
+    }
+
     /// The trades of a two-currency netting set (lot X10): rate trades of
     /// either currency, FX forwards and cross-currency swaps, each with its
     /// SA-CCR description. An FX trade's adjusted notional is that of its
@@ -882,6 +901,7 @@ namespace
                 continue;
             }
             if (!with_currency && (kind == "fx_forward" || kind == "cross_currency_swap" ||
+                                   kind == "cross_currency_basis_swap" ||
                                    item_or<std::string>(t, "currency", "domestic") == "foreign"))
                 throw qm_::InvalidInput("xva: with an asset in the netting set and no second currency the other "
                                         "trades are rate trades in the domestic currency");
@@ -908,9 +928,19 @@ namespace
                                                      receive_foreign == (quantity > 0.0), maturity));
                 continue;
             }
+            if (kind == "cross_currency_basis_swap")
+            {
+                const qm_::CrossCurrencyBasisSwap swap = cross_currency_basis_swap(t);
+                keep_index(engine.add(swap, quantity));
+                // An FX trade up to its final exchange. A reset does not shorten
+                // it: that would lower its add-on under a year.
+                regulatory_trades.push_back(fx_trade(swap.foreign_notional * std::abs(quantity),
+                                                     swap.receive_foreign == (quantity > 0.0), swap.maturity));
+                continue;
+            }
             if (kind != "swap" && kind != "swaption")
                 throw qm_::InvalidInput("xva: with two currencies a trade is a swap, a swaption, an "
-                                        "fx_forward or a cross_currency_swap, not '" +
+                                        "fx_forward, a cross_currency_swap or a cross_currency_basis_swap, not '" +
                                         kind + "'");
             const auto currency = item_or<std::string>(t, "currency", "domestic");
             if (currency != "domestic" && currency != "foreign")
@@ -1054,6 +1084,37 @@ static std::vector<qm_::Real> jump_sizes(const py::dict &jumps, const std::vecto
     return sizes;
 }
 
+/// The two-currency model of a `foreign` argument, on the domestic one.
+static qm_::CrossCurrencyHullWhiteModel second_currency_model(const py::dict &f, const qm_::HullWhiteCurveModel &model)
+{
+    const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
+    const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
+    const qm_::DiscountCurve discount = rate_curve(f["discount_times"].cast<std::vector<qm_::Time>>(),
+                                                   f["discount_factors"].cast<std::vector<qm_::Real>>());
+    if (f.contains("projection_times") != f.contains("projection_factors"))
+        throw qm_::InvalidInput("xva: the foreign projection curve needs its times and its factors");
+    // The index's own curve, when it is not the discount curve (#154 M6).
+    const qm_::DiscountCurve projection = f.contains("projection_times")
+                                              ? rate_curve(f["projection_times"].cast<std::vector<qm_::Time>>(),
+                                                           f["projection_factors"].cast<std::vector<qm_::Real>>())
+                                              : discount;
+    return qm_::CrossCurrencyHullWhiteModel(
+        model, qm_::HullWhiteCurveModel(hw.first, hw.second, discount, projection), f["spot"].cast<qm_::Real>(),
+        spot_volatility(f["fx_volatility"]),
+        qm_::CrossCurrencyHullWhiteModel::Correlations{std::get<0>(rho), std::get<1>(rho), std::get<2>(rho)});
+}
+
+/// The spread on the foreign leg at which a cross-currency basis swap is worth
+/// nothing today.
+static qm_::Real cross_currency_par_basis_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
+                                               std::pair<qm_::Real, qm_::Real> hull_white, const py::dict &foreign,
+                                               const py::dict &trade)
+{
+    const qm_::HullWhiteCurveModel model(hull_white.first, hull_white.second,
+                                         rate_curve(std::move(dt), std::move(dd)));
+    return qm_::par_cross_currency_basis(cross_currency_basis_swap(trade), second_currency_model(foreign, model));
+}
+
 static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
                                      std::pair<qm_::Real, qm_::Real> hull_white, const py::list &trades,
                                      const std::pair<std::vector<qm_::Time>, std::vector<qm_::Real>> &counterparty_hazard,
@@ -1112,16 +1173,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         const bool with_currency = has_second_currency(f);
         if (with_currency)
         {
-            const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
-            const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
-            two_currencies.emplace(
-                model,
-                qm_::HullWhiteCurveModel(hw.first, hw.second,
-                                         rate_curve(f["discount_times"].cast<std::vector<qm_::Time>>(),
-                                                    f["discount_factors"].cast<std::vector<qm_::Real>>())),
-                f["spot"].cast<qm_::Real>(), spot_volatility(f["fx_volatility"]),
-                qm_::CrossCurrencyHullWhiteModel::Correlations{std::get<0>(rho), std::get<1>(rho),
-                                                               std::get<2>(rho)});
+            two_currencies.emplace(second_currency_model(f, model));
         }
         if (f.contains("assets"))
         {
@@ -1241,6 +1293,12 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                     "' (regression, regression_on_simm, simm)");
         settings.simm = inputs.margin_model != qm_::XvaInputs::MarginModel::Regression;
         settings.simm_version = item_or<std::string>(m, "simm_version", qm_::simm::default_version);
+        // What its delta is a sensitivity to (blueprint/wp/23-xva.md § #154 S2).
+        const auto simm_rates = item_or<std::string>(m, "simm_rates", "zero");
+        if (simm_rates == "market")
+            settings.simm_rates = qm_::SimmRates::Market;
+        else if (simm_rates != "zero")
+            throw qm_::InvalidInput("xva: unknown simm_rates '" + simm_rates + "' (zero, market)");
     }
     if (!capital.is_none())
     {
@@ -1457,6 +1515,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         margin["curvature_posted"] = simm_today->posted.curvature;
         margin["total_posted"] = simm_today->posted.total();
         margin["version"] = simm_version;
+        margin["rates"] = settings.simm_rates == qm_::SimmRates::Market ? "market" : "zero";
         out["simm_today"] = margin;
     }
     else
@@ -1630,6 +1689,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         if (with_currency)
         {
             vol_quotes.push_back(volatility_quotes(f));
+            if (f.contains("projection_times"))
+                throw qm_::InvalidInput("xva: the sensitivities are computed under one curve per currency");
             const qm_::Real spot = f["spot"].cast<qm_::Real>();
             const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
             const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
@@ -1855,6 +1916,10 @@ void register_xva(py::module_ &m)
           "lowest)], the quotes that would need a negative variance after the expiry before them, with the "
           "lowest volatility each could have had; and the model's Black volatilities at `expiries`. Raises "
           "when no quote can be fitted.");
+    m.def("cross_currency_par_basis", &cross_currency_par_basis_impl, py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("hull_white"), py::arg("foreign"), py::arg("trade"),
+          "The spread on the foreign leg at which a 'cross_currency_basis_swap' is worth nothing today: "
+          "`foreign` and `trade` as xva_netting_set takes them, the trade's foreign_spread being ignored.");
     m.def("xva_netting_set", &xva_netting_set_impl, py::arg("discount_times"), py::arg("discount_factors"),
           py::arg("hull_white"), py::arg("trades"), py::arg("counterparty_hazard"), py::arg("own_hazard"),
           py::arg("lgd_counterparty") = 0.6, py::arg("lgd_own") = 0.6, py::arg("csa") = py::none(),
@@ -1873,9 +1938,10 @@ void register_xva(py::module_ &m)
           "quantity: a rates-only payoff script); hazard curves are (times, hazards); csa a dict of its "
           "terms or None; historical (a, theta, sigma) adds the risk-measure profiles. initial_margin "
           "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm', "
-          "simm_version, one of simm_versions()) "
+          "simm_version, one of simm_versions(); simm_rates 'zero' | 'market', what SIMM's delta is a "
+          "sensitivity to) "
           "projects the margin both parties post and gives the MVA — by regression, or as ISDA SIMM "
-          "from the sensitivities of each path (swaps and European swaptions only); "
+          "from the sensitivities of each path (swaps, European and Bermudan swaptions, scripts; Bermudans, scripts and simm_rates 'market' on the CPU); "
           "collateral_spread (what the CSA pays over the discount rate) the ColVA; capital (a dict: pd, lgd, "
           "sector, investment_grade, large_financial, cost_of_capital, method 'sa_ccr' | "
           "'internal_model') the IRB and BA-CVA capital and the KVA, on an exposure at default "
@@ -1895,7 +1961,11 @@ void register_xva(py::module_ &m)
           "by period, as a share's volatility below) adds a second currency: trades are then swaps "
           "and swaptions with currency 'domestic' | 'foreign', kind 'fx_forward' (strike, maturity, "
           "notional in foreign currency) and kind 'cross_currency_swap' (maturity, foreign_notional, "
-          "domestic_notional, foreign_rate, domestic_rate, frequency, receive_foreign); everything is "
+          "domestic_notional, foreign_rate, domestic_rate, frequency, receive_foreign) and kind "
+          "'cross_currency_basis_swap', floating for floating (maturity, foreign_notional, domestic_notional, "
+          "foreign_spread, frequency, receive_foreign, resets: the domestic notional back at the spot at "
+          "each period, foreign_index 'projection' | 'discount'); projection_times and projection_factors: "
+          "the curve the foreign index is read on, when it is not the discount curve; everything is "
           "in domestic currency, on the CPU, without the historical measure or SIMM. "
           "foreign with assets (a list of dicts: name, spot, dividend_yield, volatility, rate_correlation, "
           "index) holds shares instead, each with a known yield and lognormal under the Hull-White rate; "

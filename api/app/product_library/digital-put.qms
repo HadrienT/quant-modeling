@@ -12,7 +12,8 @@
 # The mirror of the digital call: together they pay the payout for sure.
 # Written on the call's lastStepDigital, the probability over the model's
 # last step (Giles & Szpruch 2012, section 3.5): the threshold's price, smooth.
-# Its greeks under Heston, SLV and rough Bergomi: as the call's (#372).
+# Its greeks under Heston, SLV, rough Bergomi and the Hull-White models: as the
+# call's (#372, #975).
 
 2027-01-04
     strike = 1.0

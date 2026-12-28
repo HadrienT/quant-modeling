@@ -428,7 +428,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
         kind = scripting::ModelKind::Heston; // a stochastic vol: its own forward smile
         model_note = " | model rough_bergomi (H=" + std::to_string(spec.rb_H) + " eta=" +
                      std::to_string(spec.rb_eta) + " rho=" + std::to_string(spec.rb_rho) +
-                     ", forward variance curve, hybrid scheme on a daily grid)";
+                     ", forward variance curve, daily grid, the kernel as six exponentials)";
     }
     else if (model == "hull_white")
     {
@@ -677,12 +677,13 @@ static py::dict price_script(const std::string &script, double spot, double rate
         std::string bump_note;
         if (res.risks)
         {
-            // Neither remedy is for Heston-Hull-White. Its lastStepDigital is
-            // the simulated spot's, with no volatility to divide by (the API
-            // warns that its greeks miss the jump), and its adjoint is that of
-            // QE's own path, within its errors of the bumps below Feller too
-            // (WP 34 § #749).
-            const bool euler_adjoint = model != "heston_hull_white";
+            // Neither remedy is for rough Bergomi, whose kind is Heston's too:
+            // its variance is lognormal, with no Feller condition (#949). Nor
+            // for Heston-Hull-White: its lastStepDigital is the simulated
+            // spot's, with no volatility to divide by (the API warns that its
+            // greeks miss the jump), and its adjoint is that of QE's own path,
+            // within its errors of the bumps below Feller too (WP 34 § #749).
+            const bool euler_adjoint = model != "heston_hull_white" && model != "rough_bergomi";
             std::optional<scripting::Advice> withheld;
             if (euler_adjoint)
                 withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis, spec.heston, kind);

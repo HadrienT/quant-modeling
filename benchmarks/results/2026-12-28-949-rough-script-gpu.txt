@@ -1,0 +1,38 @@
+# Tesla V100-PCIE-16GB, 16 CPU threads on a shared machine (its load moves the CPU times).
+# qm_gpu_rough_script_bench 50000 5 (issue #949)
+index, utilization.gpu [%], memory.used [MiB], clocks.current.sm [MHz]
+0, 0 %, 1888 MiB, 1245 MHz
+1, 0 %, 844 MiB, 1245 MHz
+ 09:26:08 up 8 days, 21:07,  5 users,  load average: 5.82, 6.78, 5.60
+50000 Sobol paths, median of 5 runs, 16 CPU threads, 1 card(s)
+  vanilla 1y price        cpu hybrid        354.9 ms   8.01522 +- 0.02767
+  vanilla 1y price        cpu factors       542.8 ms   8.01729 +- 0.02751
+  vanilla 1y price        gpu factors        24.8 ms   8.01729 +- 0.02751
+  vanilla 1y price+risks  gpu factors        26.1 ms   8.01729 +- 0.02751, delta 0.69494 +- 0.00111, eta -0.9794, rho 0.4175
+  vanilla 1y price+risks  cpu hybrid        410.1 ms   8.01522 +- 0.02767, delta 0.69495 +- 0.00106, eta -0.9808, rho 0.4113
+  vanilla 1y price+risks  cpu factors       358.1 ms   8.01729 +- 0.02751, delta 0.69494 +- 0.00111, eta -0.9794, rho 0.4175
+  vanilla 2y price        cpu hybrid        666.1 ms   12.09023 +- 0.04370
+  vanilla 2y price        cpu factors       525.6 ms   12.09316 +- 0.04377
+  vanilla 2y price        gpu factors        21.1 ms   12.09316 +- 0.04377
+  vanilla 2y price+risks  gpu factors        25.3 ms   12.09316 +- 0.04377, delta 0.72551 +- 0.00125, eta -1.5199, rho 0.6954
+  vanilla 2y price+risks  cpu hybrid        996.7 ms   12.09023 +- 0.04370, delta 0.72522 +- 0.00121, eta -1.5237, rho 0.7064
+  vanilla 2y price+risks  cpu factors       659.2 ms   12.09316 +- 0.04377, delta 0.72551 +- 0.00125, eta -1.5199, rho 0.6954
+  digital 1y price        cpu hybrid        231.8 ms   61.48037 +- 0.08997
+  digital 1y price        cpu factors       448.3 ms   61.48207 +- 0.09112
+  digital 1y price        gpu factors        25.1 ms   61.48207 +- 0.09112
+  digital 1y price+risks  gpu factors        26.5 ms   61.48207 +- 0.09112, delta 2.19826 +- 0.03883, eta 6.2936, rho -15.0973
+  digital 1y price+risks  cpu hybrid        406.5 ms   61.48037 +- 0.08997, delta 2.17777 +- 0.03558, eta 6.0797, rho -13.4081
+  digital 1y price+risks  cpu factors       352.3 ms   61.48207 +- 0.09112, delta 2.19826 +- 0.03883, eta 6.2936, rho -15.0973
+  phoenix 2y price        cpu hybrid        677.2 ms   100.55135 +- 0.02623
+  phoenix 2y price        cpu factors       516.5 ms   100.54361 +- 0.02594
+  phoenix 2y price        gpu factors        22.1 ms   100.54361 +- 0.02594
+  phoenix 2y price+risks  gpu factors        25.2 ms   100.54395 +- 0.02585, delta -0.10328 +- 0.04852, eta -0.0824, rho 0.7778
+  phoenix 2y price+risks  cpu hybrid        981.7 ms   100.55095 +- 0.02617, delta 0.06954 +- 0.07871, eta 0.1197, rho -1.1069
+  phoenix 2y price+risks  cpu factors       625.7 ms   100.54395 +- 0.02585, delta -0.10328 +- 0.04852, eta -0.0824, rho 0.7778
+  phoenix 5y price        cpu hybrid       3101.1 ms   100.48986 +- 0.03300
+  phoenix 5y price        cpu factors       946.1 ms   100.48566 +- 0.03096
+  phoenix 5y price        gpu factors        36.5 ms   100.48566 +- 0.03096
+  phoenix 5y price+risks  gpu factors        43.3 ms   100.48525 +- 0.03086, delta -0.02853 +- 0.06804, eta 1.3035, rho 2.2903
+  phoenix 5y price+risks  cpu hybrid       3874.5 ms   100.48980 +- 0.03309, delta -0.08719 +- 0.05721, eta -0.0500, rho 0.2709
+  phoenix 5y price+risks  cpu factors      1506.5 ms   100.48525 +- 0.03086, delta -0.02853 +- 0.06804, eta 1.3035, rho 2.2903
+ 09:27:07 up 8 days, 21:08,  5 users,  load average: 10.86, 8.08, 6.13
