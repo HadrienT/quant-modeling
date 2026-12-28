@@ -5,10 +5,13 @@
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/models/hybrid/hull_white_equity_sim_model.hpp"
 
+#include <Eigen/Dense>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 namespace quantModeling
@@ -34,7 +37,7 @@ namespace quantModeling
           public:
             ScriptFutureValue(std::string script, const ValuationContext &ctx,
                               const HullWhiteCurveModel &model, const ScriptExposureSettings &settings)
-                : script_(std::move(script)), ctx_(ctx), model_(model), regression_(resolved(settings.regression))
+                : script_(std::move(script)), ctx_(ctx), model_(model), regression_(resolved(settings.regression)), state_last_(settings.bucket_on_variable), bond_controls_(settings.bond_controls)
             {
                 if (settings.regression.target != RegressionTarget::Realised)
                     throw InvalidInput("script future value: a script is regressed from its own cash flows only");
@@ -121,7 +124,8 @@ namespace quantModeling
             {
                 const std::size_t width = 1 + variables_;
                 const std::size_t kept = fits_.size() + events_.size() * columns();
-                return paths * (kept + 1 + 2 * (width + 1)) * sizeof(Real) +
+                const std::size_t controls = bond_controls_ ? 2 * std::min(events_.size(), kMaxControls / 3) : 0;
+                return paths * (kept + 1 + 2 * (width + 1 + controls)) * sizeof(Real) +
                        regression_memory(paths, width, regression_);
             }
 
@@ -170,9 +174,10 @@ namespace quantModeling
                 std::vector<Real> future(N, 0.0);
                 struct Points
                 {
-                    std::vector<Real> rows, targets;
+                    std::vector<Real> rows, targets, controls;
                 };
                 std::vector<Real> key;
+                const std::vector<Real> slopes = bond_controls_ ? weight_slopes(pilot) : std::vector<Real>{};
                 for (std::size_t i = n; i-- > 0;)
                 {
                     Fit &f = fits_[i];
@@ -187,6 +192,7 @@ namespace quantModeling
                     if (e == kNone || e + 1 < E)
                     {
                         const std::size_t width = 1 + f.numbers.size();
+                        const std::vector<Bond> bonds = controls_at(pilot, slopes, i, e == kNone ? 0 : e + 1, width);
                         std::vector<std::pair<std::vector<Real>, Points>> by_regime;
                         for (std::size_t p = 0; p < N; ++p)
                         {
@@ -203,15 +209,29 @@ namespace quantModeling
                             if (it == by_regime.end())
                                 it = by_regime.insert(by_regime.end(), {key, Points{}});
                             Points &sample = it->second;
-                            sample.rows.push_back(pilot.state_row(p)[i]);
+                            const Real x = pilot.state_row(p)[i];
+                            if (!state_last_)
+                                sample.rows.push_back(x);
                             for (const std::size_t v : f.numbers)
                                 sample.rows.push_back(vars[v]);
-                            sample.targets.push_back(future[p] / pilot.deflator_row(p)[i]);
+                            if (state_last_)
+                                sample.rows.push_back(x);
+                            const Real *deflator = pilot.deflator_row(p);
+                            sample.targets.push_back(future[p] / deflator[i]);
+                            for (const Bond &b : bonds)
+                            {
+                                const Real bond = b.scale * std::exp(b.slope * x), c = deflator[b.date] / deflator[i] - bond;
+                                sample.controls.push_back(c);
+                                sample.controls.push_back(c * c - bond * bond * b.spread);
+                            }
                         }
                         for (auto &[regime, sample] : by_regime)
+                        {
+                            take_off_controls(sample.rows, width, sample.controls, bonds.size(), sample.targets);
                             f.values.emplace_back(regime, BucketedRegression::fit(sample.rows, width,
                                                                                   sample.targets,
                                                                                   regression_));
+                        }
                     }
                     for (std::size_t p = 0; p < N; ++p)
                         future[p] += flows[p * n + i] * pilot.deflator_row(p)[i];
@@ -255,12 +275,7 @@ namespace quantModeling
                 Scratch &scratch = static_cast<Scratch &>(*workspace);
                 run(scratch, state);
                 if (cashflows != nullptr)
-                {
-                    std::fill(cashflows, cashflows + dates, 0.0);
-                    for (std::size_t e = 0; e < events_.size(); ++e)
-                        cashflows[event_date_[e]] +=
-                            scratch.cumulative[e] - (e == 0 ? 0.0 : scratch.cumulative[e - 1]);
-                }
+                    flows_of(scratch, dates, cashflows);
                 std::array<Real, kMaxRegressors> z{};
                 std::array<Real, kMaxRegressors> key{};
                 for (std::size_t i = 0; i < dates; ++i)
@@ -271,9 +286,9 @@ namespace quantModeling
                         e == kNone ? nullptr : scratch.variables.data() + e * columns();
                     for (std::size_t k = 0; k < f.flags.size(); ++k)
                         key[k] = vars[f.flags[k]];
-                    z[0] = state[i];
+                    z[state_last_ ? f.numbers.size() : 0] = state[i];
                     for (std::size_t k = 0; k < f.numbers.size(); ++k)
-                        z[1 + k] = vars[f.numbers[k]];
+                        z[k + (state_last_ ? 0 : 1)] = vars[f.numbers[k]];
                     // A regime no pilot path was in: nothing to estimate it
                     // from, and it is worth nothing here.
                     values[i] = 0.0;
@@ -284,6 +299,14 @@ namespace quantModeling
                             break;
                         }
                 }
+            }
+
+            void path_cashflows(const Real *state, std::size_t dates, Real *cashflows, Real *,
+                                Workspace *workspace) const override
+            {
+                Scratch &scratch = static_cast<Scratch &>(*workspace);
+                run(scratch, state);
+                flows_of(scratch, dates, cashflows);
             }
 
             // One date at a time: a whole path each call. The engine does not
@@ -301,6 +324,11 @@ namespace quantModeling
             /// A variable with at most this many values on the pilot paths is
             /// a state, not a number.
             static constexpr std::size_t kMaxStates = 4;
+            /// Columns of controls the targets are regressed on, at most.
+            static constexpr std::size_t kMaxControls = 48;
+            /// The standard deviation, relative to itself, below which a
+            /// discount factor is taken as known.
+            static constexpr Real kLeastMove = 1e-6;
 
             /// What the regression sees of a path's past: the script's
             /// variables and, for a script with exercise() or call(), whether
@@ -316,6 +344,175 @@ namespace quantModeling
                 /// by the values of the flags.
                 std::vector<std::pair<std::vector<Real>, BucketedRegression>> values;
             };
+
+            /// The bond paying one on grid date `date`, seen from an earlier
+            /// date in state x: scale exp(slope x). `spread`: e^v − 1, v the
+            /// variance of the logarithm of the discount factor to `date`.
+            struct Bond
+            {
+                std::size_t date;
+                Real scale, slope, spread;
+            };
+
+            /// The discount weight of the pilot is exp(a + G x) at each date:
+            /// G at each event, from the two paths furthest apart among the
+            /// first ones.
+            std::vector<Real> weight_slopes(const PilotPaths &pilot) const
+            {
+                std::vector<Real> slopes;
+                for (const std::size_t date : event_date_)
+                {
+                    std::size_t low = 0, high = 0;
+                    for (std::size_t p = 1; p < std::min<std::size_t>(pilot.paths, 1000); ++p)
+                    {
+                        low = pilot.state_row(p)[date] < pilot.state_row(low)[date] ? p : low;
+                        high = pilot.state_row(p)[date] > pilot.state_row(high)[date] ? p : high;
+                    }
+                    const Real gap = pilot.state_row(high)[date] - pilot.state_row(low)[date];
+                    slopes.push_back(
+                        gap > 0.0 ? std::log(pilot.deflator_row(high)[date] / pilot.deflator_row(low)[date]) / gap : 0.0);
+                }
+                return slopes;
+            }
+
+            /**
+             * Bonds to the events from `first` on, seen from grid date i: all
+             * of them, or as many as kMaxControls columns hold, spread over
+             * them, the last included.
+             *
+             * Under the engine's measure the discount factor to the last date
+             * of the grid is known: a bond that pays there controls nothing,
+             * and what is computed of it is rounding, whose mean is not zero.
+             * A bond whose discount factor moves by less than kLeastMove is
+             * left out.
+             */
+            std::vector<Bond> controls_at(const PilotPaths &pilot, const std::vector<Real> &slopes, std::size_t i,
+                                          std::size_t first, std::size_t width) const
+            {
+                std::vector<Bond> all;
+                for (std::size_t e = first; e < slopes.size(); ++e)
+                {
+                    const std::size_t date = event_date_[e];
+                    const Time t = pilot.times[i], T = pilot.times[date];
+                    const Real spread = std::expm1(slopes[e] * slopes[e] * model_.transition(t, T, T).variance);
+                    if (!(spread > kLeastMove * kLeastMove))
+                        continue;
+                    const Real at_zero = model_.zcb(t, T, 0.0);
+                    all.push_back({date, at_zero, std::log(model_.zcb(t, T, 1.0) / at_zero), spread});
+                }
+                return spread_over(all, kMaxControls / (2 + width));
+            }
+
+            /// `n` of the elements at most, spread over them, the last included.
+            template <class T>
+            static std::vector<T> spread_over(const std::vector<T> &all, std::size_t n)
+            {
+                if (all.size() <= n)
+                    return all;
+                std::vector<T> some;
+                for (std::size_t k = 1; k <= n; ++k)
+                    some.push_back(all[(k * all.size()) / n - 1]);
+                return some;
+            }
+
+            /**
+             * Subtracts from the targets the combination of the controls that
+             * explains them best next to a quadratic of the state and the
+             * variables: least squares over the whole sample. `controls` holds
+             * for each path and bond C = D(T)/D(t) − P and C² less its
+             * expectation. C also enters times the state and each variable,
+             * known at t: the hedge of an option depends on them.
+             */
+            static void take_off_controls(const std::vector<Real> &rows, std::size_t width,
+                                          const std::vector<Real> &controls, std::size_t held, std::vector<Real> &targets)
+            {
+                const std::size_t N = targets.size(), basis = 1 + 2 * width, each = 2 + width;
+                // Fifty points a coefficient at least: fewer bonds on a small
+                // sample, or none.
+                std::vector<std::size_t> used(held);
+                std::iota(used.begin(), used.end(), std::size_t{0});
+                used = spread_over(used, N / 50 > basis ? (N / 50 - basis) / each : 0);
+                const std::size_t bonds = used.size(), columns = basis + each * bonds;
+                if (bonds == 0)
+                    return;
+                std::vector<Real> mean(width, 0.0), scale(width, 0.0), size(2 * held, 0.0);
+                for (std::size_t p = 0; p < N; ++p)
+                {
+                    for (std::size_t k = 0; k < width; ++k)
+                        mean[k] += rows[p * width + k] / static_cast<Real>(N);
+                    for (std::size_t c = 0; c < size.size(); ++c)
+                        size[c] += controls[p * size.size() + c] * controls[p * size.size() + c] / static_cast<Real>(N);
+                }
+                for (std::size_t p = 0; p < N; ++p)
+                    for (std::size_t k = 0; k < width; ++k)
+                        scale[k] += std::pow(rows[p * width + k] - mean[k], 2) / static_cast<Real>(N);
+                const auto inverse = [](Real variance)
+                { return variance > 0.0 ? 1.0 / std::sqrt(variance) : 0.0; };
+                std::transform(scale.begin(), scale.end(), scale.begin(), inverse);
+                std::transform(size.begin(), size.end(), size.begin(), inverse);
+
+                const auto index = [](std::size_t k)
+                { return static_cast<Eigen::Index>(k); };
+                // The rows [from, from + count), one a column.
+                constexpr std::size_t kBlock = 256;
+                Eigen::MatrixXd block(index(columns), index(kBlock));
+                const auto fill_block = [&](std::size_t from, std::size_t count)
+                {
+                    for (std::size_t r = 0; r < count; ++r)
+                    {
+                        const Real *x = rows.data() + (from + r) * width, *c = controls.data() + (from + r) * 2 * held;
+                        Real *out = block.data() + r * columns, *z = out + 1;
+                        out[0] = 1.0;
+                        for (std::size_t k = 0; k < width; ++k)
+                        {
+                            z[k] = scale[k] * (x[k] - mean[k]);
+                            z[width + k] = z[k] * z[k];
+                        }
+                        Real *at = out + basis;
+                        for (const std::size_t b : used)
+                        {
+                            at[0] = size[2 * b] * c[2 * b];
+                            at[1] = size[2 * b + 1] * c[2 * b + 1];
+                            for (std::size_t k = 0; k < width; ++k)
+                                at[2 + k] = at[0] * z[k];
+                            at += each;
+                        }
+                    }
+                };
+                Eigen::MatrixXd normal = Eigen::MatrixXd::Zero(index(columns), index(columns));
+                Eigen::VectorXd right = Eigen::VectorXd::Zero(index(columns));
+                for (std::size_t from = 0; from < N; from += kBlock)
+                {
+                    const std::size_t count = std::min(kBlock, N - from);
+                    fill_block(from, count);
+                    normal.selfadjointView<Eigen::Lower>().rankUpdate(block.leftCols(index(count)));
+                    right.noalias() += block.leftCols(index(count)) *
+                                       Eigen::Map<const Eigen::VectorXd>(targets.data() + from, index(count));
+                }
+                // Bonds to dates close together are nearly the same control: a
+                // small ridge keeps their coefficients finite. Any coefficients
+                // leave the expectation alone.
+                normal.diagonal().array() += 1e-9 * static_cast<Real>(N);
+                const Eigen::VectorXd beta = normal.selfadjointView<Eigen::Lower>().ldlt().solve(right);
+                if (!beta.allFinite())
+                    return;
+                const Eigen::Index controlled = index(columns - basis);
+                for (std::size_t from = 0; from < N; from += kBlock)
+                {
+                    const std::size_t count = std::min(kBlock, N - from);
+                    fill_block(from, count);
+                    Eigen::Map<Eigen::VectorXd>(targets.data() + from, index(count)).noalias() -=
+                        block.block(index(basis), 0, controlled, index(count)).transpose() * beta.tail(controlled);
+                }
+            }
+
+            /// What the path just run pays on each grid date.
+            void flows_of(const Scratch &scratch, std::size_t dates, Real *cashflows) const
+            {
+                std::fill(cashflows, cashflows + dates, 0.0);
+                for (std::size_t e = 0; e < events_.size(); ++e)
+                    cashflows[event_date_[e]] += scratch.cumulative[e] - (e == 0 ? 0.0 : scratch.cumulative[e - 1]);
+            }
 
             static void require_finite(Real x)
             {
@@ -376,6 +573,9 @@ namespace quantModeling
             ValuationContext ctx_;
             const HullWhiteCurveModel &model_;
             AmcSettings regression_;
+            /// The state is the last regressor, after the script's variables.
+            bool state_last_;
+            bool bond_controls_;
             TimeLine events_;
             std::vector<SampleDef> defline_;
             std::size_t variables_ = 0;

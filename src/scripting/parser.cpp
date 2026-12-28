@@ -61,6 +61,39 @@ namespace quantModeling::scripting
     {
     }
 
+    // ── bounds (issue #967) ──────────────────────────────────────────────────
+
+    Parser::Nested::Nested(Parser &parser)
+        : parser_(parser)
+    {
+        // Before the increment: a throw here runs no destructor.
+        if (parser_.nesting_ >= kMaxNesting)
+            parser_.fail("the script is nested too deeply (more than " + std::to_string(kMaxNesting) +
+                             " levels of parentheses, calls or ifs)",
+                         parser_.current());
+        ++parser_.nesting_;
+    }
+
+    void Parser::count_operator(const Token &at)
+    {
+        if (++operators_ > kMaxOperators)
+            fail("more than " + std::to_string(kMaxOperators) +
+                     " operators in one statement: split it over several variables",
+                 at);
+    }
+
+    namespace
+    {
+        std::size_t count_nodes(const Node &n)
+        {
+            std::size_t count = 1;
+            for (const ExprTree &child : n.arguments)
+                if (child)
+                    count += count_nodes(*child);
+            return count;
+        }
+    } // namespace
+
     // ── cursor ───────────────────────────────────────────────────────────────
 
     const Token &Parser::current() const
@@ -220,6 +253,7 @@ namespace quantModeling::scripting
 
     void Parser::parse_event(std::vector<Event> &events)
     {
+        const Token &header = current();
         std::vector<Date> dates;
         if (check(TokenKind::Schedule))
         {
@@ -251,6 +285,16 @@ namespace quantModeling::scripting
         }
         expect(TokenKind::Dedent, "the end of the event block");
 
+        // Before the block is copied to each date.
+        std::size_t block = 1;
+        for (const ExprTree &s : statements)
+            block += count_nodes(*s);
+        nodes_ += block * dates.size();
+        if (nodes_ > kMaxNodes)
+            fail("the script is too large once its dates are expanded: this block is repeated on " +
+                     std::to_string(dates.size()) + " dates",
+                 header);
+
         for (std::size_t k = 0; k < dates.size(); ++k)
         {
             Event event;
@@ -273,6 +317,7 @@ namespace quantModeling::scripting
 
     ExprTree Parser::parse_statement()
     {
+        operators_ = 0;
         ExprTree inner;
         if (check(TokenKind::If))
             inner = parse_if();
@@ -369,6 +414,7 @@ namespace quantModeling::scripting
 
     ExprTree Parser::parse_if()
     {
+        const Nested nested(*this);
         expect(TokenKind::If, "'if'");
 
         auto node = std::make_unique<NodeIf>();
@@ -408,16 +454,22 @@ namespace quantModeling::scripting
     ExprTree Parser::parse_cond_or()
     {
         ExprTree left = parse_cond_and();
-        while (match(TokenKind::Or))
+        while (check(TokenKind::Or))
+        {
+            count_operator(advance());
             left = make_binary_node<NodeOr>(std::move(left), parse_cond_and());
+        }
         return left;
     }
 
     ExprTree Parser::parse_cond_and()
     {
         ExprTree left = parse_cond_elem();
-        while (match(TokenKind::And))
+        while (check(TokenKind::And))
+        {
+            count_operator(advance());
             left = make_binary_node<NodeAnd>(std::move(left), parse_cond_elem());
+        }
         return left;
     }
 
@@ -452,6 +504,7 @@ namespace quantModeling::scripting
 
     ExprTree Parser::parse_cond_elem()
     {
+        const Nested nested(*this);
         if (match(TokenKind::Not))
             return make_unary_node<NodeNot>(parse_cond_elem());
 
@@ -521,10 +574,12 @@ namespace quantModeling::scripting
 
     ExprTree Parser::parse_expr()
     {
+        const Nested nested(*this);
         ExprTree left = parse_term();
         while (check(TokenKind::Plus) || check(TokenKind::Minus))
         {
-            const bool plus = advance().kind == TokenKind::Plus;
+            const bool plus = check(TokenKind::Plus);
+            count_operator(advance());
             ExprTree right = parse_term();
             left = plus ? make_binary_node<NodeAdd>(std::move(left),
                                                     std::move(right))
@@ -539,7 +594,8 @@ namespace quantModeling::scripting
         ExprTree left = parse_factor();
         while (check(TokenKind::Star) || check(TokenKind::Slash))
         {
-            const bool star = advance().kind == TokenKind::Star;
+            const bool star = check(TokenKind::Star);
+            count_operator(advance());
             ExprTree right = parse_factor();
             left = star ? make_binary_node<NodeMult>(std::move(left),
                                                      std::move(right))
@@ -552,9 +608,11 @@ namespace quantModeling::scripting
     ExprTree Parser::parse_factor()
     {
         ExprTree base = parse_unary();
-        if (match(TokenKind::Caret))
-            return make_binary_node<NodePow>(std::move(base), parse_factor());
-        return base;
+        if (!check(TokenKind::Caret))
+            return base;
+        const Nested nested(*this);
+        advance();
+        return make_binary_node<NodePow>(std::move(base), parse_factor());
     }
 
     ExprTree Parser::parse_unary()
@@ -856,6 +914,9 @@ namespace quantModeling::scripting
 
     std::vector<Event> parse_script(const std::string &source)
     {
+        if (source.size() > Parser::kMaxSourceLength)
+            throw InvalidInput("the script has " + std::to_string(source.size()) + " characters, over the " +
+                               std::to_string(Parser::kMaxSourceLength) + " it may have");
         Lexer lexer(source);
         std::vector<Token> tokens = lexer.tokenize();
         Parser parser(std::move(tokens), source);

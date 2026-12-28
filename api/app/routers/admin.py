@@ -1,6 +1,7 @@
 """Router — administration: the replay of a recorded valuation (blueprint
-WP 18e, `replay.py`), of a recorded xVA (`xva_record.py`) or of a recorded
-backtest (`backtest/record.py`), and the pages shown to visitors
+WP 18e, `replay.py`), of a recorded xVA (`xva_record.py`), of a recorded
+market risk capital (`frtb_record.py`) or of a recorded backtest
+(`backtest/record.py`), and the pages shown to visitors
 (`site_pages.py`)."""
 
 from __future__ import annotations
@@ -15,12 +16,14 @@ from ..audit.payloads import SitePagesPayload
 from ..audit.store import AuditStoreUnavailable, get_store
 from ..auth import require_admin
 from ..backtest import record as backtest_record
-from .. import db, site_pages, xva, xva_record
+from .. import db, frtb_record, site_pages, xva, xva_record
+from ..frtb_market import FrtbUnavailable
 from ..replay import NotAValuation, ReplayResponse, replay
 
 Replayed = Union[
     ReplayResponse,
     xva_record.XvaReplayResponse,
+    frtb_record.FrtbReplayResponse,
     backtest_record.BacktestReplayResponse,
 ]
 
@@ -36,14 +39,14 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
         422: {"description": "The event is not a replayable valuation."},
         503: {
             "description": "The audit database is not configured or unreachable, "
-            "or the market data an xVA needs is missing."
+            "or the market data an xVA or a capital needs is missing."
         },
     },
 )
 async def replay_valuation_endpoint(
     event_id: str, _admin: str = Depends(require_admin)
 ) -> Replayed:
-    """Re-runs the valuation, the xVA or the backtest recorded under `event_id`
+    """Re-runs the valuation, the xVA, the capital or the backtest recorded under `event_id`
     and compares: `reproduced`, `drifted_inputs` (which datum), `drifted_code`
     (from which build to which) or `not_reproduced`."""
     try:
@@ -55,10 +58,11 @@ async def replay_valuation_endpoint(
     run = {
         backtest_record.EVENT_TYPE: backtest_record.replay,
         xva_record.EVENT_TYPE: xva_record.replay,
+        frtb_record.EVENT_TYPE: frtb_record.replay,
     }.get(event.get("type"), replay)
     try:
         return await run_in_threadpool(run, event)
-    except (db.StoreUnavailable, xva.XvaUnavailable) as exc:
+    except (db.StoreUnavailable, xva.XvaUnavailable, FrtbUnavailable) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except xva.XvaInputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -90,7 +94,9 @@ async def put_pages(
 ) -> site_pages.SitePages:
     """Replaces the list of pages hidden from visitors."""
     try:
-        pages = await run_in_threadpool(site_pages.save, body.hidden, by=admin)
+        pages = await run_in_threadpool(
+            site_pages.save, body.hidden, by=admin, known=body.known
+        )
     except site_pages.UnknownPage as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     emit("admin.site_pages", SitePagesPayload(hidden=pages.hidden))

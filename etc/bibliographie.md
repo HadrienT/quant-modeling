@@ -117,7 +117,7 @@ Reprise exacte des `references` de `web/src/shared/products/docs.ts`.
 | Référence | Où |
 |---|---|
 | ★ Hagan, Kumar, Lesniewski & Woodward, « Managing Smile Risk », *Wilmott Magazine*, septembre 2002, 84–108 | `models/equity/sabr.hpp`, `market/sabr_calibration.hpp`, swaptions SABR décalé |
-| Hagan, Kumar, Lesniewski & Woodward, « Arbitrage-Free SABR », *Wilmott Magazine*, 2014 | `models/equity/sabr_pde.hpp` |
+| Hagan, Kumar, Lesniewski & Woodward, « Arbitrage-Free SABR », *Wilmott Magazine*, 2014 | `engines/pde/sabr_pde.hpp` |
 | Le Floc'h & Kennedy, « Finite Difference Techniques for Arbitrage-Free SABR », *Journal of Computational Finance*, 2017 (SSRN 2015) | Schéma de `sabr_pde.hpp` |
 | Andreasen & Huge, « ZABR — Expansions for the Masses », SSRN, 2011 | Formulation EDP reprise dans `sabr_pde.hpp` |
 

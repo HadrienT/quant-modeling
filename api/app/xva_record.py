@@ -6,7 +6,7 @@ Every run of `/api/xva/netting-set` and `/api/xva/portfolio` emits an
 hashes of what was read from the store. `replay` runs the request again and
 says what came of it, with the verdicts of the pricing replay (`replay.py`).
 
-Three limits, stated in the response or as an explicit refusal:
+Four limits, stated in the response or as an explicit refusal:
 
 - The market is the one the store holds **now**: the xVA service reads the
   latest curve, vols and spreads, not those of a past date. A replay made
@@ -20,6 +20,9 @@ Three limits, stated in the response or as an explicit refusal:
   defects back: `differences` gives both figures of those that moved, and
   `limits` says why. The outcome is `drifted_code` if the market inputs are
   unchanged, `drifted_inputs` otherwise, which is read first.
+- A run that names an issuer (#928) holds both credit curves, and is replayed on
+  them: neither the CDS trades published since nor a revision of a rating's
+  spread is reported.
 - A netting set of a portfolio is recorded with the terms of its trades, not
   with the ledger they came from: it cannot be run again, and is refused.
 """
@@ -43,9 +46,12 @@ from .audit.payloads import (
     XvaValuationPayload,
 )
 from .request_context import current_ip_hash
-from .xva_schemas import XvaRequest, XvaResponse
+from .xva_schemas import CreditInput, XvaRequest, XvaResponse
 
 EVENT_TYPE = "xva.valuation"
+#: Where the recorded request holds the credit curves of the counterparty and of
+#: the bank, when the request names an issuer.
+CREDIT_CURVES = "credit_curves"
 
 #: The version of ISDA SIMM the runs recorded before a request named one were
 #: computed under. A fact about the past: it does not follow the default.
@@ -118,6 +124,12 @@ def payload(
             | ({"script": t.script} if t.kind == "equity_script" else {})
             for t in response.trades
         ]  # fmt: skip
+    curves = (response.market.counterparty, response.market.own)
+    if any(c.issuer is not None for c in curves):
+        # The trades behind these curves leave their window day after day, and a
+        # day may have a usable curve or not: both curves are recorded whole,
+        # those of a rating included, and a replay runs on them.
+        request[CREDIT_CURVES] = [c.model_dump(mode="json") for c in curves]
     hw = response.market.hull_white
     return XvaValuationPayload(
         request=request,
@@ -226,7 +238,12 @@ def replay(event: dict[str, Any]) -> XvaReplayResponse:
             f"the recorded request is no longer valid for an xVA: {exc}"
         ) from exc
 
-    response = xva.compute(req)
+    recorded_curves = request.get(CREDIT_CURVES)
+    if recorded_curves:
+        counterparty, own = map(CreditInput.model_validate, recorded_curves)
+        response = xva.compute(req, credit_curves=(counterparty, own))
+    else:
+        response = xva.compute(req)
 
     recorded = XvaResult(**body["result"])
     replayed = _result(response)

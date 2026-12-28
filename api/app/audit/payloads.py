@@ -172,6 +172,34 @@ class XvaValuationPayload(BaseModel):
     ip_hash: str | None = None
 
 
+# ── frtb.capital (blueprint/wp/37-frtb-sa.md §13) ───────────────────────────
+
+
+class FrtbCharges(BaseModel):
+    """The charges under one text, in the payload's currency."""
+
+    rules: str
+    sensitivities: float
+    default_risk: float
+    residual_risk: float
+    total: float
+
+
+class FrtbCapitalPayload(BaseModel):
+    """The market risk capital of a trial portfolio under each text, with what
+    it takes to run it again: the request with its day (no credential), and the
+    date and hash of each market input."""
+
+    request: dict[str, Any]
+    request_hash: str
+    currency: str
+    market_inputs: list[MarketInput]
+    result: list[FrtbCharges]
+    timing: ValuationTiming
+    code: CodeVersion
+    ip_hash: str | None = None
+
+
 # ── backtest.run (blueprint/wp/24-backtest.md, lot B8) ───────────────────────
 
 

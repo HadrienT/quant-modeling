@@ -204,7 +204,7 @@ namespace quantModeling
             "2027-06-01\n    pays survivalAbove(80) * survivalBelow(140) * max(spot() - 100, 0)\n",
             "2026-12-01\n    a = survivalBelow(130)\n"
             "2027-06-01\n    pays a * survivalBelow(125) * max(spot() - 100, 0)\n",
-            "2026-12-01\n    a = spot()\n2027-06-01\n    pays survivalAbove(85) * lastStepCall(100) + a / 1000\n",
+            "2026-12-01\n    a = spot()\n2027-06-01\n    pays survivalAbove(85) * max(spot() - 100, 0) + lastStepCall(100) + a / 1000\n",
         };
     } // namespace
 

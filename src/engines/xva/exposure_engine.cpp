@@ -882,6 +882,23 @@ namespace quantModeling
         return exercise_dual_bound(*rule, dynamics.pricing, settings.seed, dual, pool);
     }
 
+    RegressionCertificate HullWhiteExposureEngine::certify_regression(
+        const std::function<void(const std::vector<Time> &, std::vector<Real> &)> &weights,
+        const ExposureSimulationSettings &settings, const RegressionCertificateSettings &certificate, ThreadPool *pool)
+    {
+        if (settings.historical)
+            throw InvalidInput("exposure engine: a CVA's regression is certified under the pricing measure");
+        ExposurePaths out;
+        const Dynamics dynamics = prepare(settings, out);
+        std::vector<Real> on_positive(out.times.size(), 0.0);
+        weights(out.times, on_positive);
+        fit_regressions(settings, dynamics, out.times, 0);
+        std::vector<CertifiedTrade> trades;
+        for (const Trade &trade : trades_)
+            trades.push_back({trade.value.get(), trade.quantity});
+        return regression_certificate(trades, dynamics.pricing, on_positive, settings.seed, certificate, pool);
+    }
+
     ExposurePaths HullWhiteExposureEngine::simulate(const ExposureSimulationSettings &settings,
                                                     ThreadPool *pool)
     {

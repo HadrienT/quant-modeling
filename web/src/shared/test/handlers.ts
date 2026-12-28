@@ -2,6 +2,7 @@ import { HttpResponse, http } from "msw";
 import * as fx from "./fixtures";
 import backtest from "./backtest.fixtures.json";
 import rates from "./rates.fixtures.json";
+import frtb from "./frtb.fixtures.json";
 import xva from "./xva.fixtures.json";
 
 /**
@@ -108,6 +109,13 @@ export const handlers = [
 
 	// Rates: real responses of the API (dumped once), keyed by what the
 	// request asks for. Before the catch-all pricing handler.
+	http.get("*/api/frtb/portfolios", () => HttpResponse.json(frtb.portfolios)),
+	http.post("*/api/frtb/capital", async ({ request }) => {
+		const body = (await request.json()) as { portfolio?: string };
+		return HttpResponse.json(
+			body.portfolio === "rates" ? frtb.rates : frtb.desk,
+		);
+	}),
 	http.get("*/api/xva/portfolios", () => HttpResponse.json(xva.portfolios)),
 	http.post("*/api/xva/netting-set", async ({ request }) => {
 		const body = (await request.json()) as {

@@ -213,6 +213,15 @@ namespace quantModeling
                     cashflows[i] = cashflow(i, state);
         }
 
+        /// The cash flows of one path alone, for a caller that replays many
+        /// of them (engines/xva/regression_certificate.hpp). `scratch`: grid-size,
+        /// overwritten. The default is evaluate_path().
+        virtual void path_cashflows(const Real *state, std::size_t dates, Real *cashflows, Real *scratch,
+                                    Workspace *workspace) const
+        {
+            evaluate_path(state, dates, scratch, cashflows, workspace);
+        }
+
         // ── On a device (lot X7) ────────────────────────────────────────
 
         /**

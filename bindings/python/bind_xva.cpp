@@ -386,8 +386,15 @@ namespace
                         "'internal_model'), which reads the exposure off the simulation");
                 const qm_::ValuationContext ctx{
                     qm_::Date::from_iso(t["valuation_date"].cast<std::string>())};
-                engine.add(qm_::make_script_future_value(t["script"].cast<std::string>(), ctx, model),
-                           quantity);
+                const auto script = t["script"].cast<std::string>();
+                // Built without the GIL (issue #967): a script long to
+                // analyse holds its own thread, not every request of the API.
+                auto value = [&]
+                {
+                    const py::gil_scoped_release release;
+                    return qm_::make_script_future_value(script, ctx, model);
+                }();
+                engine.add(std::move(value), quantity);
                 continue;
             }
             const bool is_swap = kind == "swap";
@@ -636,8 +643,15 @@ namespace
     {
         const auto model = qm_::make_asset_model(qm_::HullWhiteCurveModel(0.05, 0.01, qm_::DiscountCurve(0.03)),
                                                  100.0, 0.0, 0.2, 0.0);
-        auto trade = qm_::make_spot_script_future_value(
-            script, qm_::ValuationContext{qm_::Date::from_iso(valuation_date)}, fixings_of(fixings), model);
+        const qm_::ValuationContext ctx{qm_::Date::from_iso(valuation_date)};
+        const std::map<qm_::Date, std::vector<double>> past = fixings_of(fixings);
+        std::size_t variables = 0;
+        auto trade = [&]
+        {
+            const py::gil_scoped_release release; // issue #967
+            variables = qm_::ScriptedProduct<qm_::Real>(script, ctx, {}, past).variable_names().size();
+            return qm_::make_spot_script_future_value(script, ctx, past, model);
+        }();
         py::dict out;
         out["maturity"] = trade->maturity();
         out["payments"] = trade->event_times();
@@ -646,18 +660,14 @@ namespace
         // few states, which only its paths tell: a script with many variables
         // is fitted once on a few of them, to hear now what the engine would
         // say of it (`remembers N numbers`).
-        if (qm_::ScriptedProduct<qm_::Real>(script, qm_::ValuationContext{qm_::Date::from_iso(valuation_date)}, {},
-                                            fixings_of(fixings))
-                    .variable_names()
-                    .size() +
-                2 >
-            qm_::kMaxRegressors)
+        if (variables + 2 > qm_::kMaxRegressors)
         {
             qm_::CrossCurrencyExposureEngine engine(model);
             engine.add(std::move(trade));
             qm_::ExposureSimulationSettings few;
             few.paths = 16;
             few.pilot_paths = 1000;
+            const py::gil_scoped_release release;
             engine.simulate(few);
         }
         return out;
@@ -767,8 +777,13 @@ namespace
                     script_settings.average_sum = a["sum"].cast<std::string>();
                     script_settings.average_count = a["count"].cast<std::string>();
                 }
-                auto value = qm_::make_spot_script_future_value(t["script"].cast<std::string>(), ctx, fixings,
-                                                                engine.asset_model(first_asset + k), script_settings);
+                const auto script = t["script"].cast<std::string>();
+                auto value = [&]
+                {
+                    const py::gil_scoped_release release; // issue #967, as above
+                    return qm_::make_spot_script_future_value(script, ctx, fixings, engine.asset_model(first_asset + k),
+                                                              script_settings);
+                }();
                 if (average)
                 {
                     const py::dict a = t["average"].cast<py::dict>();
@@ -1798,8 +1813,8 @@ void register_xva(py::module_ &m)
           "(CRE53.7), both in capital_comparison, and future_ead 'path_by_path' takes the EAD of a future "
           "date from the state of each path instead of the profile expected today ('expected_profile'). wrong_way_b makes the counterparty's hazard exp(a(t) + b V(t)) "
           "(Hull & White 2012), per unit of currency; cva_independent is then the CVA without it. "
-          "device 'cpu' | 'gpu' | 'auto' is where the paths are valued: the GPU takes swaps and "
-          "European swaptions without SIMM per path; 'auto' falls back to the CPU and says why in "
+          "device 'cpu' | 'gpu' | 'auto' is where the paths are valued: the GPU takes swaps, "
+          "European and Bermudan swaptions, not scripts; 'auto' falls back to the CPU and says why in "
           "device_note. foreign (a dict: discount_times, discount_factors, hull_white (a, sigma), spot in "
           "domestic units per foreign unit, fx_volatility, correlations (domestic-foreign, domestic-fx, "
           "foreign-fx), currency, domestic_currency; fx_volatility a number, or [(end, volatility)], constant "
@@ -1845,7 +1860,8 @@ void register_xva(py::module_ &m)
           py::arg("seed") = 42, py::arg("threads") = 0, py::arg("sector") = "other",
           py::arg("investment_grade") = false, py::arg("exercise_smoothing") = 0.05,
           py::arg("foreign") = py::none(),
-          "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps and European swaptions to every "
+          "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps, European and Bermudan swaptions "
+          "(the last by a regression, which is differentiated) and options on shares to every "
           "market quote, by adjoint differentiation (blueprint/wp/23-xva.md, lot X8). The market is rebuilt "
           "from its quotes: swap_rates [(tenor, par rate)] are bootstrapped into the curve, swaption_vols "
           "[(expiry, tenor, normal vol)] calibrate Hull-White, counterparty_spreads [(tenor, spread)] "

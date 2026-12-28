@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Replay Valuation Endpoint
-         * @description Re-runs the valuation, the xVA or the backtest recorded under `event_id`
+         * @description Re-runs the valuation, the xVA, the capital or the backtest recorded under `event_id`
          *     and compares: `reproduced`, `drifted_inputs` (which datum), `drifted_code`
          *     (from which build to which) or `not_reproduced`.
          */
@@ -557,6 +557,43 @@ export interface paths {
         };
         /** Credit Spreads Overview */
         get: operations["credit_spreads_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/frtb/capital": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Frtb Capital Endpoint
+         * @description The capital of a trial portfolio under each text, on stored market data.
+         */
+        post: operations["frtb_capital"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/frtb/portfolios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Frtb Portfolios */
+        get: operations["frtb_portfolios"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2060,6 +2097,26 @@ export interface components {
             /** Times */
             times: number[];
         };
+        /** CdsQuoteOut */
+        CdsQuoteOut: {
+            /**
+             * Last Trade
+             * Format: date
+             */
+            last_trade: string;
+            /**
+             * Maturity
+             * Format: date
+             */
+            maturity: string;
+            /**
+             * Spread
+             * @description Median quoted spread of the trades
+             */
+            spread: number;
+            /** Trades */
+            trades: number;
+        };
         /** ChatMessage */
         ChatMessage: {
             /** Content */
@@ -2295,6 +2352,11 @@ export interface components {
         "Counterparty-Input": {
             /** Id */
             id: string;
+            /**
+             * Issuer
+             * @description A named issuer, whose curve comes from its traded CDS where the server takes them (xva/issuers.py); None: the rating's
+             */
+            issuer?: string | null;
             /** Name */
             name: string;
             /** Netting Sets */
@@ -2326,6 +2388,11 @@ export interface components {
         "Counterparty-Output": {
             /** Id */
             id: string;
+            /**
+             * Issuer
+             * @description A named issuer, whose curve comes from its traded CDS where the server takes them (xva/issuers.py); None: the rating's
+             */
+            issuer?: string | null;
             /** Name */
             name: string;
             /** Netting Sets */
@@ -2348,19 +2415,51 @@ export interface components {
              */
             sector: "sovereign" | "local_government" | "financial" | "basic_materials_energy_industrials" | "consumer_transport_administrative" | "technology_telecommunications" | "health_care_utilities_professional" | "other";
         };
-        /** CreditInput */
+        /**
+         * CreditInput
+         * @description The credit curve of one party: one hazard rate from its rating's spread,
+         *     or, for a named issuer, a curve from its traded CDS.
+         */
         CreditInput: {
             /**
              * As Of
              * Format: date
              */
             as_of: string;
-            /** Hazard */
+            /**
+             * Hazard
+             * @description Mean hazard rate over five years; at every date for a rating
+             */
             hazard: number;
+            /** Hazards */
+            hazards?: number[] | null;
+            /** Issuer */
+            issuer?: string | null;
+            /**
+             * Not Cds
+             * @description Why a named issuer is given its rating's spread
+             */
+            not_cds?: string | null;
+            /** Quotes */
+            quotes?: components["schemas"]["CdsQuoteOut"][];
             /** Rating */
             rating: string;
-            /** Spread */
+            /**
+             * Source
+             * @default rating
+             * @enum {string}
+             */
+            source: "rating" | "cds";
+            /**
+             * Spread
+             * @description Par spread of a five-year CDS
+             */
             spread: number;
+            /**
+             * Times
+             * @description With source cds: the end, in years, of each period of the piecewise-constant hazard rate. The last one, a hundred years, is the rate held after the last quote: the mean up to there
+             */
+            times?: number[] | null;
         };
         /** CreditSpreadsResponse */
         CreditSpreadsResponse: {
@@ -3233,6 +3332,220 @@ export interface components {
             rate: number;
             /** Start */
             start: number;
+        };
+        /**
+         * FrtbCapital
+         * @description The capital of the portfolio under one rule set, in USD.
+         */
+        FrtbCapital: {
+            /** Applies From */
+            applies_from: string | null;
+            /** Applies To */
+            applies_to: string | null;
+            /**
+             * Binding Scenario
+             * @enum {string}
+             */
+            binding_scenario: "LOW" | "MEDIUM" | "HIGH";
+            /** Classes */
+            classes: components["schemas"]["FrtbClassCharge"][];
+            /** Default Buckets */
+            default_buckets: components["schemas"]["FrtbDefaultBucket"][];
+            /** Default Risk */
+            default_risk: number;
+            /** Label */
+            label: string;
+            /** Multiplier */
+            multiplier: number;
+            /** Residual Risk */
+            residual_risk: number;
+            /**
+             * Rules
+             * @enum {string}
+             */
+            rules: "BASEL" | "EU" | "EU_RELIEF" | "UK" | "US";
+            /** Scenarios */
+            scenarios: components["schemas"]["FrtbScenarioTotal"][];
+            /** Sensitivities */
+            sensitivities: number;
+            /** Text */
+            text: string;
+            /** Total */
+            total: number;
+        };
+        /**
+         * FrtbCharges
+         * @description The charges under one text, in the payload's currency.
+         */
+        FrtbCharges: {
+            /** Default Risk */
+            default_risk: number;
+            /** Residual Risk */
+            residual_risk: number;
+            /** Rules */
+            rules: string;
+            /** Sensitivities */
+            sensitivities: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * FrtbClassCharge
+         * @description The charges of one risk class in the binding scenario.
+         */
+        FrtbClassCharge: {
+            /** Curvature */
+            curvature: number;
+            /** Delta */
+            delta: number;
+            /**
+             * Risk Class
+             * @enum {string}
+             */
+            risk_class: "GIRR" | "CSR_NON_SEC" | "EQUITY" | "COMMODITY" | "FX";
+            /** Vega */
+            vega: number;
+        };
+        /** FrtbDefaultBucket */
+        FrtbDefaultBucket: {
+            /** Bucket */
+            bucket: string;
+            /** Hedge Benefit Ratio */
+            hedge_benefit_ratio: number;
+            /** Net Long */
+            net_long: number;
+            /** Net Short */
+            net_short: number;
+            /** Requirement */
+            requirement: number;
+        };
+        /** FrtbMarketInput */
+        FrtbMarketInput: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Label */
+            label: string;
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "observed" | "stale" | "proxied";
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "rate" | "price" | "vol";
+            /** Value */
+            value: number;
+        };
+        /** FrtbPortfolioInfo */
+        FrtbPortfolioInfo: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "desk" | "rates" | "credit" | "equity";
+            /** Label */
+            label: string;
+            /** Lesson */
+            lesson: string;
+        };
+        /** FrtbPortfoliosResponse */
+        FrtbPortfoliosResponse: {
+            /** Portfolios */
+            portfolios: components["schemas"]["FrtbPortfolioInfo"][];
+        };
+        /** FrtbReplayResponse */
+        FrtbReplayResponse: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            current_code: components["schemas"]["CodeBuild"];
+            /** Differences */
+            differences: components["schemas"]["api__app__xva_record__DriftedFigure"][];
+            /** Drifted Inputs */
+            drifted_inputs: components["schemas"]["DriftedInput"][];
+            /** Event Id */
+            event_id: string;
+            outcome: components["schemas"]["ReplayOutcome"];
+            /** Portfolio */
+            portfolio: string;
+            /** Recorded */
+            recorded: components["schemas"]["FrtbCharges"][];
+            recorded_code: components["schemas"]["CodeBuild"];
+            /** Replayed */
+            replayed: components["schemas"]["FrtbCharges"][];
+        };
+        /** FrtbRequest */
+        FrtbRequest: {
+            /**
+             * As Of
+             * @description The day the trades are dealt and valued on, on the last data stored up to it; today when absent.
+             */
+            as_of?: string | null;
+            /**
+             * Portfolio
+             * @default desk
+             * @enum {string}
+             */
+            portfolio: "desk" | "rates" | "credit" | "equity";
+        };
+        /** FrtbResponse */
+        FrtbResponse: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Capital */
+            capital: components["schemas"]["FrtbCapital"][];
+            /** Compute Ms */
+            compute_ms: number;
+            /**
+             * Currency
+             * @default USD
+             * @constant
+             */
+            currency: "USD";
+            /** Market */
+            market: components["schemas"]["FrtbMarketInput"][];
+            /** Methodology */
+            methodology: components["schemas"]["MethodologySection"][];
+            /**
+             * Portfolio
+             * @enum {string}
+             */
+            portfolio: "desk" | "rates" | "credit" | "equity";
+            /** Trades */
+            trades: components["schemas"]["FrtbTrade"][];
+            /** Warnings */
+            warnings: string[];
+        };
+        /** FrtbScenarioTotal */
+        FrtbScenarioTotal: {
+            /**
+             * Scenario
+             * @enum {string}
+             */
+            scenario: "LOW" | "MEDIUM" | "HIGH";
+            /** Total */
+            total: number;
+        };
+        /** FrtbTrade */
+        FrtbTrade: {
+            /** Label */
+            label: string;
+            /** Terms */
+            terms: string;
+            /** Value */
+            value: number;
         };
         /** FundamentalsResponse */
         FundamentalsResponse: {
@@ -5254,6 +5567,11 @@ export interface components {
             /** Netting Set Id */
             netting_set_id: string;
             /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
+            /**
              * Own Rating
              * @default A
              * @enum {string}
@@ -5322,6 +5640,11 @@ export interface components {
             lending_spread: number;
             /** Netting Set Id */
             netting_set_id: string;
+            /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
             /**
              * Own Rating
              * @default A
@@ -7950,6 +8273,8 @@ export interface components {
         SitePagesUpdate: {
             /** Hidden */
             hidden: string[];
+            /** Known */
+            known?: string[] | null;
         };
         /** SmileOut */
         SmileOut: {
@@ -9487,6 +9812,11 @@ export interface components {
             borrowing_spread: number;
             capital?: components["schemas"]["CapitalInput"];
             /**
+             * Counterparty Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            counterparty_issuer?: string | null;
+            /**
              * Counterparty Rating
              * @default BBB
              * @enum {string}
@@ -9519,6 +9849,11 @@ export interface components {
              * @default 0
              */
             lending_spread: number;
+            /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
             /**
              * Own Rating
              * @default A
@@ -9688,6 +10023,11 @@ export interface components {
              */
             borrowing_spread: number;
             /**
+             * Counterparty Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            counterparty_issuer?: string | null;
+            /**
              * Counterparty Rating
              * @default BBB
              * @enum {string}
@@ -9707,6 +10047,11 @@ export interface components {
              * @default 0
              */
             lending_spread: number;
+            /**
+             * Own Issuer
+             * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
+             */
+            own_issuer?: string | null;
             /**
              * Own Rating
              * @default A
@@ -10069,7 +10414,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReplayResponse"] | components["schemas"]["XvaReplayResponse"] | components["schemas"]["BacktestReplayResponse"];
+                    "application/json": components["schemas"]["ReplayResponse"] | components["schemas"]["XvaReplayResponse"] | components["schemas"]["FrtbReplayResponse"] | components["schemas"]["BacktestReplayResponse"];
                 };
             };
             /** @description Not an administrator. */
@@ -10093,7 +10438,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The audit database is not configured or unreachable, or the market data an xVA needs is missing. */
+            /** @description The audit database is not configured or unreachable, or the market data an xVA or a capital needs is missing. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -11345,6 +11690,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    frtb_capital: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FrtbRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FrtbResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    frtb_portfolios: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FrtbPortfoliosResponse"];
                 };
             };
         };
