@@ -129,6 +129,10 @@ namespace quantModeling
         void init(const TimeLine &product_timeline,
                   const std::vector<SampleDef> &defline) override
         {
+            // The constructor's rule again, for a parameter bumped in place: a
+            // negative intensity has a compensator and no jumps.
+            if (to_double(lambda_) < 0.0)
+                throw InvalidInput("BatesSimModel: lambda must be >= 0");
             refuse_bridge_survivals(defline, "BatesSimModel");
             has_last_step_ = mc::asks_last_step(defline);
             // Knock-outs (#369): the spot's step conditioned on survival,

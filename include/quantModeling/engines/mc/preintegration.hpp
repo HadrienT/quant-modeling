@@ -83,8 +83,9 @@ namespace quantModeling
     {
       public:
         /// |y| beyond which nothing is integrated: a Gaussian mass below
-        /// 1e-315.
-        static constexpr double kMaxY = 38.0;
+        /// 1e-299. The adjoint divides by the density, and the inverse of
+        /// norm_pdf(y) overflows from 37.6: a root there gave NaN.
+        static constexpr double kMaxY = 37.0;
 
         /**
          * `model` has run init() on hard_defline() and

@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -192,37 +193,87 @@ namespace quantModeling
         const std::vector<SampleDef> defline = hard_defline(p.defline());
         const ForwardCurve curve =
             ForwardCurve::from_pillars(100.0, {0.25, 0.5, 1.5}, {101.5, 101.0, 106.0}, {0.988, 0.975, 0.93});
-        for (const bool qe : {false, true})
-            for (const bool on_curve : {false, true})
+        // Several jumps in one step: 20 a year on steps of 1/50, 6 % of them.
+        Params crowded = kFeller;
+        crowded[kLambda] = 20.0;
+        for (const auto &[qe, on_curve, many] :
+             {std::tuple{false, false, false}, std::tuple{false, true, false}, std::tuple{true, false, false},
+              std::tuple{true, true, false}, std::tuple{false, false, true}, std::tuple{true, false, true}})
+        {
+            const Params &params = many ? crowded : exact_params(qe);
+            auto m = bates(params, many ? 1.0 / 50.0 : 1.0 / 252.0, qe);
+            if (on_curve)
             {
-                const Params &params = exact_params(qe);
-                auto m = bates(params, 1.0 / 252.0, qe);
-                if (on_curve)
-                {
-                    ASSERT_TRUE(m.set_forward_curve(curve));
-                }
-                m.init(p.timeline(), defline);
-                ASSERT_TRUE(m.prepare_affine_log_spot());
-                Scenario<Real> path;
-                allocate_scenario(path, defline, 1);
-                std::vector<Real> A(defline.size()), c(defline.size());
-                double worst = 0.0, jumped = 0.0;
-                const double T = p.timeline().back();
-                for (std::uint64_t k = 0; k < 50; ++k)
-                {
-                    const std::vector<double> z = draws(m.sim_dim(), 1, k);
-                    double y = 0.0;
-                    m.affine_log_spot(z, A, c, y);
-                    const double affine = score(m);
-                    m.generate_path(as_generated(qe, z, params[7]), path);
-                    EXPECT_EQ(affine, score(m));
-                    jumped += affine > -T + 0.25 ? 1.0 : 0.0; // N >= 1: N / lambda - T
-                    for (std::size_t e = 0; e < path.size(); ++e)
-                        worst = std::max(worst, std::fabs(std::log(path[e].spots[0]) - A[e] - c[e] * y));
-                }
-                EXPECT_LT(worst, 1e-12) << (qe ? "QE" : "Euler") << (on_curve ? " on a curve" : "");
-                EXPECT_GT(jumped, 35.0); // 1 - e^-2 = 86 %
+                ASSERT_TRUE(m.set_forward_curve(curve));
             }
+            m.init(p.timeline(), defline);
+            ASSERT_TRUE(m.prepare_affine_log_spot());
+            Scenario<Real> path;
+            allocate_scenario(path, defline, 1);
+            std::vector<Real> A(defline.size()), c(defline.size());
+            double worst = 0.0, jumped = 0.0;
+            const double T = p.timeline().back();
+            for (std::uint64_t k = 0; k < 50; ++k)
+            {
+                const std::vector<double> z = draws(m.sim_dim(), 1, k);
+                double y = 0.0;
+                m.affine_log_spot(z, A, c, y);
+                const double affine = score(m);
+                m.generate_path(as_generated(qe, z, params[7]), path);
+                EXPECT_EQ(affine, score(m));
+                jumped += affine > -T + 0.25 ? 1.0 : 0.0; // N >= 1: N / lambda - T
+                for (std::size_t e = 0; e < path.size(); ++e)
+                    worst = std::max(worst, std::fabs(std::log(path[e].spots[0]) - A[e] - c[e] * y));
+            }
+            EXPECT_LT(worst, 1e-12) << (qe ? "QE" : "Euler") << (on_curve ? " on a curve" : "");
+            EXPECT_GT(jumped, 35.0); // 1 - e^-2 = 86 %
+        }
+    }
+
+    // The adjoint of a payoff integrated by nodes divides by the density at
+    // the root: 1 / norm_pdf(37.8) is infinite, and the sample was NaN.
+    TEST(PreintegrationBates, ARootFarInTheTailLeavesTheAdjointFinite)
+    {
+        const ScriptedProduct<Real> p = product(kPower);
+        const std::vector<SampleDef> defline = hard_defline(p.defline());
+        BatesSimModel<Real> m = bates(kFeller);
+        m.init(p.timeline(), defline);
+        ASSERT_TRUE(m.prepare_affine_log_spot());
+        const std::vector<double> z = draws(m.sim_dim(), 6, 0);
+        std::vector<Real> A(defline.size()), c(defline.size());
+        double y = 0.0;
+        m.affine_log_spot(z, A, c, y);
+        for (const double root : {36.9, 37.8, -36.9, -37.8})
+        {
+            Params moved = kFeller; // the level 105 of the last date at `root`
+            moved[0] *= std::exp(std::log(105.0) - A.back() - c.back() * root);
+            const ScriptedProduct<Number> q = product<Number>(kPower);
+            BatesSimModel<Number> n = bates<Number>(moved);
+            aad::Tape &tape = *Number::tape;
+            tape.rewind();
+            n.put_parameters_on_tape();
+            ASSERT_TRUE(preintegrates(q, n));
+            Preintegrator<Number> pre(q, n, nullptr);
+            tape.mark();
+            Number v = pre(z);
+            v.propagate_to_mark();
+            Number::propagate_mark_to_start();
+            EXPECT_TRUE(std::isfinite(v.value())) << root;
+            for (std::size_t j = 0; j < n.num_params(); ++j)
+                EXPECT_TRUE(std::isfinite(n.parameters()[j]->adjoint())) << root << ", parameter " << j;
+            tape.clear();
+        }
+    }
+
+    // At no jumps a central bump of the intensity asks for a negative one.
+    TEST(PreintegrationBates, ABumpBelowNoJumpsIsRefused)
+    {
+        Params p = kSpy;
+        p[kLambda] = 0.0;
+        BatesSimModel<Number> m = bates<Number>(p);
+        EXPECT_THROW(simulate_aad_bumped_second_order(product<Number>(kDigital), m, kLambda, 64), InvalidInput);
+        EXPECT_EQ(m.parameters()[kLambda]->value(), 0.0);
+        EXPECT_NO_THROW(simulate_aad_bumped_second_order(product<Number>(kDigital), m, 0, 64));
     }
 
     // ── the integral, path by path ──────────────────────────────────────────
