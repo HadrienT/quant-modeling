@@ -409,7 +409,7 @@ namespace quantModeling
         EXPECT_EQ(engine.simulate(settings).simm_today.total(), 0.0);
 
         std::vector<Time> exercise = {1.0, 2.0, 3.0};
-        engine.add(BermudanSwaption{payer(m, 1.0, 4.0), exercise});
+        engine.add(make_future_value(BermudanSwaption{payer(m, 1.0, 4.0), exercise}, m, AmcSettings{}));
         settings.simm = true;
         EXPECT_THROW(engine.simulate(settings), InvalidInput);
 

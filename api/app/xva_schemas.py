@@ -53,9 +53,9 @@ class CsaInput(BaseModel):
     initial_margin_model: Literal["auto", "simm", "regression"] = Field(
         default="auto",
         description="simm: ISDA SIMM from the sensitivities of each scenario "
-        "(swaps and European swaptions only). regression: a model of the margin, "
-        "fitted on the simulated values. auto: SIMM when every trade can give "
-        "its sensitivities, the regression otherwise",
+        "(swaps, European and Bermudan swaptions, scripts). regression: a model of the "
+        "margin, fitted on the simulated values. auto: the "
+        "regression when a trade is a script, SIMM otherwise",
     )
     initial_margin_today: Optional[float] = Field(
         default=None,
@@ -277,7 +277,8 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and no trade is a script, the CPU otherwise; the "
+        "has one, no trade is a script and the margin is not SIMM to market "
+        "rates or with a Bermudan, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
     )
     simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
@@ -287,6 +288,12 @@ class XvaRequest(BaseModel):
         description="Version of the ISDA SIMM methodology, when the initial "
         "margin is SIMM: its parameters, recalibrated by ISDA. The current "
         "default when left out; the response names it",
+    )
+    simm_rates: Literal["zero", "market"] = Field(
+        default="market",
+        description="The rates SIMM's delta is a sensitivity to: the cash and par "
+        "swap rates the curve is built from, as the methodology asks (on the CPU), "
+        "or its zero rates. Read when the initial margin is SIMM",
     )
 
 
@@ -499,6 +506,9 @@ class SimmToday(BaseModel):
     curvature_posted: float = Field(description="Of the margin posted")
     total_posted: float = Field(description="Margin posted")
     version: str = Field(description="Version of the ISDA SIMM methodology")
+    rates: Literal["zero", "market"] = Field(
+        description="The rates the delta is a sensitivity to"
+    )
 
 
 class InitialMarginOut(BaseModel):

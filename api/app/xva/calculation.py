@@ -471,6 +471,7 @@ def compute(
             "spread": req.borrowing_spread,
             "model": margin_model,
             "simm_version": req.simm_version,
+            "simm_rates": req.simm_rates,
         }
     default_rate = (
         _default_rate(req.counterparty_rating) if req.capital.pd is None else None
@@ -753,6 +754,7 @@ def compute(
         warnings=warnings,
         methodology=methodology(
             req.simm_version,
+            simm_rates=req.simm_rates,
             two_currencies=foreign is not None,
             equity=equity is not None,
             jump=bool(req.jump_at_default),
