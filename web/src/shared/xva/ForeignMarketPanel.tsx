@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { XvaForeignMarket } from "@/shared/api";
 import { bp, pct, tenorLabel } from "./format";
 
@@ -8,14 +9,17 @@ const signedCorrelation = (v: number) =>
  * What the second currency rests on: its rate model, the exchange rate and
  * its volatility read on traded straddles, and the three correlations —
  * historical estimates, shown with their confidence interval because no
- * price implies them.
+ * price implies them. `curvesControl` is the page's switch between one euro
+ * curve and two.
  */
 export function ForeignMarketPanel({
 	market,
 	domestic,
+	curvesControl,
 }: {
 	market: XvaForeignMarket;
 	domestic: string;
+	curvesControl?: ReactNode;
 }) {
 	const pair = `${market.currency}/${domestic}`;
 	const correlations = [
@@ -48,6 +52,26 @@ export function ForeignMarketPanel({
 					valued in {domestic}.
 				</p>
 			</div>
+			{curvesControl && (
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+					{curvesControl}
+					<p className="min-w-0 flex-1 basis-60 text-xs leading-relaxed text-ink-muted">
+						{market.discount_curve_label ? (
+							<>
+								Euros are discounted on €STR and the floating coupons read on
+								Euribor. {market.discount_curve_label} €STR swaps are fewer: on
+								some days a point of that curve rests on three trades.
+							</>
+						) : (
+							<>
+								Off: the Euribor curve discounts euros and sets the floating
+								coupons. On: €STR discounts, as banks do for collateralised
+								trades.
+							</>
+						)}
+					</p>
+				</div>
+			)}
 			<div className="grid gap-4 lg:grid-cols-2">
 				<div className="flex flex-col gap-1">
 					<table className="w-full text-sm">

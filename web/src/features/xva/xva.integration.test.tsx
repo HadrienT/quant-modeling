@@ -107,6 +107,14 @@ describe("controls", () => {
 			threshold_counterparty: 0,
 		});
 		expect(margined.wrong_way_risk).toBe(10);
+		// Two euro curves: asked of the adjustments, never of the sensitivities,
+		// which refuse them.
+		const two = { ...DEFAULT_VIEW, two_curves: true };
+		expect(nettingSetRequest(DEFAULT_VIEW)).not.toHaveProperty(
+			"euro_two_curves",
+		);
+		expect(nettingSetRequest(two)).toMatchObject({ euro_two_curves: true });
+		expect(sensitivitiesRequest(two)).not.toHaveProperty("euro_two_curves");
 		// The sensitivities are asked for the same netting set.
 		expect(sensitivitiesRequest({ ...DEFAULT_VIEW, csa: "vm" })).toMatchObject({
 			portfolio: "single_swap",
