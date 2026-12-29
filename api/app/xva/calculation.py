@@ -1214,7 +1214,9 @@ def _capital_differentiated(
     return method
 
 
-def _margin_capital_warnings(req: XvaSensitivitiesRequest, margin: bool) -> List[str]:
+def _margin_capital_warnings(
+    req: XvaSensitivitiesRequest, margin: bool, specs: List[_Spec]
+) -> List[str]:
     """What the figures under an initial margin or wrong-way risk are worth,
     with the measures of WP 23 (« #154 X8-A6 »)."""
     said = []
@@ -1222,11 +1224,18 @@ def _margin_capital_warnings(req: XvaSensitivitiesRequest, margin: bool) -> List
         said.append(
             "Initial margin: the regression of the margin is smoothed where its fitted "
             "variance nears zero, so the adjustments differ slightly from the "
-            "valuation's, by up to about 2 % on 8,192 paths in our tests, more with fewer. The errors of "
-            "the CVA's and the DVA's sensitivities to the volatilities come out too "
-            "large, 1.4 to 6.5 times at 8,192 paths, more with fewer; so do those of "
+            "valuation's, by up to about 3 % on 8,192 paths in our tests, more with "
+            "fewer. The errors of the CVA's and the DVA's sensitivities to the "
+            "volatilities come out too large, 1.4 to 6.5 times at 8,192 paths, more with fewer; so do those of "
             "every sensitivity to the exchange rate on a netting set of a few trades."
         )
+        if any(s.kind == "american_option" for s in specs):
+            said.append(
+                "Initial margin with an American option: where the option makes up most "
+                "of the netting set and is in the money, the DVA differed from the "
+                "valuation's by up to 11 % and the MVA by up to 24 % in our tests, "
+                "2,000 to 20,000 paths, on small amounts."
+            )
         if req.csa.initial_margin_today is not None:
             said.append(
                 "The initial margin given for today is held fixed: its own move with "
@@ -1439,7 +1448,7 @@ def compute_sensitivities(
         warnings.extend(sa_cva.bucket_warnings(tickers, buckets, req.equity_buckets))
 
     warnings.extend(_regression_warnings(specs))
-    warnings.extend(_margin_capital_warnings(req, margin is not None))
+    warnings.extend(_margin_capital_warnings(req, margin is not None, specs))
     fits = [("USD", rates)]
     if foreign is not None:
         fits.append(("EUR", foreign.rates))
