@@ -54,6 +54,9 @@ PAIR = "EUR USD"
 MIN_CALIBRATION_STRADDLES = 10
 #: EUR swaption vol points below which the euro rate model is not calibrated.
 MIN_VOL_POINTS = 3
+#: How far back the EUR swaptions are read when the usual window gives too few on
+#: every day allowed, as over Christmas and New Year (#1028).
+LONGEST_WINDOW_DAYS = 21
 #: Rate series the correlations are estimated on: five-year yields, the
 #: middle of the curve the trades live on.
 USD_RATE_SERIES = "DGS5"
@@ -94,6 +97,8 @@ class ForeignRates:
     discount_end: Optional[float] = None
     #: True when longer Euribor swaps were left out for want of a discount curve.
     swaps_left_out: bool = False
+    #: Where the swaption window starts when it had to be longer than usual.
+    long_window_start: Optional[date] = None
 
     def index_curve(self) -> Tuple[List[float], List[float]]:
         """The curve the floating coupons are read on."""
@@ -218,9 +223,9 @@ class TwoCurrencyMarket:
         return out
 
 
-def _window(day: date) -> date:
+def _window(day: date, length: int = rates_derivatives.MARKET_WINDOW_DAYS) -> date:
     """The first day whose trades a market of `day` is calibrated on."""
-    return day - timedelta(days=rates_derivatives.MARKET_WINDOW_DAYS)
+    return day - timedelta(days=length)
 
 
 def _euro_vols(
@@ -228,11 +233,20 @@ def _euro_vols(
     trades: List[db.SwaptionTrade],
     euribor: Dict[date, List[db.SwapRate]],
     estr: Optional[Dict[date, List[db.SwapRate]]],
-) -> swaption_market.VolGrid:
-    """The EUR swaption vols of the window of `as_of`, from `trades` and curves
-    that may cover more days."""
-    kept = [t for t in trades if _window(as_of) <= t.report_date <= as_of]
-    return swaption_market.atm_normal_vols(kept, euribor, estr)
+    longest: int = rates_derivatives.MARKET_WINDOW_DAYS,
+) -> Tuple[swaption_market.VolGrid, date]:
+    """The EUR swaption vols of `as_of` and the first day of their window, from
+    `trades` and curves that may cover more days. The window is the usual one; when
+    it gives too few points, the shortest one that gives enough, up to `longest`
+    days."""
+    for length in range(rates_derivatives.MARKET_WINDOW_DAYS, longest + 1):
+        start = _window(as_of, length)
+        grid = swaption_market.atm_normal_vols(
+            [t for t in trades if start <= t.report_date <= as_of], euribor, estr
+        )
+        if len(grid.points) >= MIN_VOL_POINTS:
+            break
+    return grid, start
 
 
 def common_day(
@@ -243,18 +257,20 @@ def common_day(
     curve (SOFR, Euribor and, with `two_curves`, €STR) and enough EUR swaptions in
     its window to calibrate the euro rate. Around Christmas neither is a given:
     dollar trades and no euro one on 2026-12-24 (#1014), nine EUR swaptions from
-    the 24th to the 28th (#1028). No older than a dollar curve may be."""
+    the 24th to the 28th (#1028). No older than a dollar curve may be. When no day has
+    enough swaptions, the latest one with every curve, on a longer window."""
     oldest = (today or date.today()) - timedelta(
         days=rates_derivatives.MARKET_STALE_AFTER_DAYS
     )
     needed = {"SOFR": rates_derivatives.SOFR_SWAP, "Euribor": EURIBOR_SWAP}
     if two_curves:
         needed["€STR"] = ESTR_SWAP
-    # From the start of the oldest window: its trades are priced on these curves.
+    # From the start of the longest window: its trades are priced on these curves.
+    first = _window(oldest, LONGEST_WINDOW_DAYS)
     curves = {
         name: {
             d: rates
-            for d, rates in db.dtcc_swap_curves(product, _window(oldest)).items()
+            for d, rates in db.dtcc_swap_curves(product, first).items()
             if len(rates) >= 5 and d <= as_of
         }
         for name, product in needed.items()
@@ -271,22 +287,26 @@ def common_day(
             f"needs; the latest of each: {names} (run data-ingest's dtcc-swap-rates "
             "source)"
         )
-    trades = db.dtcc_swaption_trades(EURIBOR_SWAP, _window(oldest))
-    points: Dict[date, int] = {}
+    trades = db.dtcc_swaption_trades(EURIBOR_SWAP, first)
+    euro = (trades, curves["Euribor"], curves.get("€STR"))
     for day in sorted(common, reverse=True):
-        grid = _euro_vols(day, trades, curves["Euribor"], curves.get("€STR"))
-        points[day] = len(grid.points)
-        if points[day] >= MIN_VOL_POINTS:
+        grid, _ = _euro_vols(day, *euro)
+        if len(grid.points) >= MIN_VOL_POINTS:
             if day == as_of:
                 return day, None
             if as_of not in common:
                 return day, "a euro swap curve is missing"
             return day, "too few euro swaptions can be used to calibrate its rate model"
-    counts = ", ".join(f"{n} on {day.isoformat()}" for day, n in points.items())
+    latest = max(common)
+    grid, start = _euro_vols(latest, *euro, LONGEST_WINDOW_DAYS)
+    if len(grid.points) >= MIN_VOL_POINTS:
+        return latest, None if latest == as_of else "a euro swap curve is missing"
     raise TwoCurrencyUnavailable(
         f"No day since {oldest.isoformat()} has enough usable EUR swaptions to calibrate "
-        f"a model: {MIN_VOL_POINTS} vol points are needed, and the "
-        f"{rates_derivatives.MARKET_WINDOW_DAYS} days before each give {counts}"
+        f"a model in the {rates_derivatives.MARKET_WINDOW_DAYS} days before it: "
+        f"{MIN_VOL_POINTS} vol points are needed. Even those traded from "
+        f"{start.isoformat()} to {latest.isoformat()}, the last day with every curve, "
+        f"give {len(grid.points)}"
     )
 
 
@@ -309,8 +329,8 @@ def _estr_curves(as_of: date, since: date) -> Dict[date, List[db.SwapRate]]:
 def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
     """The Euribor curve of `as_of` and Hull-White calibrated on the EUR
     swaptions of the window before it; discounted on €STR with `two_curves`."""
-    window_start = _window(as_of)
-    curves = db.dtcc_swap_curves(EURIBOR_SWAP, window_start)
+    first = _window(as_of, LONGEST_WINDOW_DAYS)
+    curves = db.dtcc_swap_curves(EURIBOR_SWAP, first)
     complete = {
         d: rates for d, rates in curves.items() if len(rates) >= 5 and d <= as_of
     }
@@ -319,13 +339,13 @@ def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
             f"No Euribor swap curve for {as_of.isoformat()} in the store (run "
             "data-ingest's dtcc-swap-rates source)"
         )
-    estr = _estr_curves(as_of, window_start) if two_curves else None
+    estr = _estr_curves(as_of, first) if two_curves else None
     trades = [
         t
-        for t in db.dtcc_swaption_trades(EURIBOR_SWAP, window_start)
+        for t in db.dtcc_swaption_trades(EURIBOR_SWAP, first)
         if t.report_date <= as_of
     ]
-    grid = _euro_vols(as_of, trades, complete, estr)
+    grid, window_start = _euro_vols(as_of, trades, complete, estr, LONGEST_WINDOW_DAYS)
     if len(grid.points) < MIN_VOL_POINTS:
         raise TwoCurrencyUnavailable(
             f"Only {len(grid.points)} EUR swaption vol points could be built from the "
@@ -376,6 +396,7 @@ def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
         ),
         discount_end,
         swaps_left_out,
+        window_start if window_start < _window(as_of) else None,
     )
 
 

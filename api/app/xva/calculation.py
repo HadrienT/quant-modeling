@@ -11,7 +11,14 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tupl
 
 import quantmodeling as qm
 
-from .. import cancellation, compute_slots, option_smiles, spot_volatility, xva_fx
+from .. import (
+    cancellation,
+    compute_slots,
+    option_smiles,
+    rates_derivatives,
+    spot_volatility,
+    xva_fx,
+)
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     from ..xva_equity import AssetMarket, EquityMarkets
@@ -180,6 +187,14 @@ def _two_currency_market(
                 f"The €STR swaps of {rates.as_of.isoformat()} stop at {end:g} years and "
                 f"a trade in euros runs to {longest:g}: there is no curve to discount "
                 "it on. Ask for one euro curve, or for a shorter trade."
+            )
+        since = market.rates.long_window_start
+        if since is not None:
+            warnings.append(
+                f"The euro rate model is calibrated on the swaptions traded since "
+                f"{since.isoformat()}, a longer window than usual: the "
+                f"{rates_derivatives.MARKET_WINDOW_DAYS} days before "
+                f"{rates.as_of.isoformat()} have too few."
             )
         if market.rates.swaps_left_out:
             warnings.append(
