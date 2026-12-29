@@ -5,6 +5,7 @@ come from a fake store by product and by day, the rest from test_xva.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -207,7 +208,7 @@ def test_three_points_are_enough_and_two_are_not(quiet):
     quiet["points"] = 2
     with pytest.raises(xva.XvaUnavailable) as error:
         compute()
-    assert f"give 0 on {DAY}, 2 on {BEFORE}" in str(error.value)
+    assert f"to {DAY} give 2" in str(error.value)
 
 
 def test_the_overnight_curve_counts_in_the_vols_too(quiet, curves):
@@ -219,19 +220,55 @@ def test_the_overnight_curve_counts_in_the_vols_too(quiet, curves):
 
 
 def test_the_day_chosen_is_one_the_euro_market_is_built_on(quiet):
-    """The same count in common_day and in the calibration, which refuses DAY."""
+    """The same swaptions in common_day and in the calibration."""
     for two in (False, True):
         day, _ = COMMON_DAY(DAY, DAY, two)
         assert day == BEFORE
-        assert xva_fx._foreign_rates(day, two).vol_points == len(POINTS)
-        with pytest.raises(xva_fx.TwoCurrencyUnavailable, match="Only 0 EUR"):
-            xva_fx._foreign_rates(DAY, two)
+        euro = xva_fx._foreign_rates(day, two)
+        assert euro.vol_points == len(POINTS) and euro.long_window_start is None
 
 
 def test_swaptions_traded_after_a_day_do_not_count_for_it(quiet):
     """A point takes three trades: BEFORE has two and DAY one, which BEFORE must
-    not borrow."""
+    not borrow. The set stays on DAY, on a longer window."""
     quiet["days"] = [quiet["days"][0]] * 2 + [DAY]
-    with pytest.raises(xva.XvaUnavailable) as error:
-        compute()
-    assert f"give 0 on {DAY}, 0 on {BEFORE}" in str(error.value)
+    assert COMMON_DAY(DAY, DAY) == (DAY, None)
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_a_longer_window_when_no_day_has_enough_swaptions(quiet, curves, two):
+    """The latest day, on the shortest window that gives enough points."""
+    longest = xva_fx.LONGEST_WINDOW_DAYS
+    traded = DAY - timedelta(days=longest)
+    quiet["days"] = [traded] * 3
+    for product in (EURIBOR, ESTR):
+        curves[product][traded] = CURVE
+    assert COMMON_DAY(DAY, DAY, two) == (DAY, None)
+    euro = xva_fx._foreign_rates(DAY, two)
+    assert euro.vol_points == len(POINTS) and euro.long_window_start == traded
+    assert traded.isoformat() in euro.label
+    # The euro curve of DAY missing: the day before, whose window reaches further.
+    del curves[EURIBOR][DAY]
+    assert COMMON_DAY(DAY, DAY, two) == (BEFORE, "a euro swap curve is missing")
+    # One day more is too old.
+    curves[EURIBOR][DAY] = CURVE
+    older = traded - timedelta(days=1)
+    quiet["days"] = [older] * 3
+    curves[EURIBOR] = {DAY: CURVE, older: CURVE}
+    curves[ESTR] = {DAY: CURVE, older: CURVE}
+    with pytest.raises(xva_fx.TwoCurrencyUnavailable, match="usable EUR swaptions"):
+        COMMON_DAY(DAY, DAY, two)
+
+
+def test_a_longer_window_is_said(monkeypatch):
+    market = xva_fx.market
+    since = DAY - timedelta(days=15)
+
+    def longer(*args, **kwargs):
+        m = market(*args, **kwargs)
+        return replace(m, rates=replace(m.rates, long_window_start=since))
+
+    assert not [w for w in compute().warnings if "longer window" in w]
+    monkeypatch.setattr(xva_fx, "market", longer)
+    (said,) = [w for w in compute().warnings if "longer window" in w]
+    assert f"since {since}" in said
