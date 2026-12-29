@@ -163,7 +163,10 @@ def test_the_parts_agree_with_the_hard_script(curved, product):
             device="cpu",
             greeks_method="aad",
             fuzzy=True,
-            default_eps=t.eps,
+            # in units of the spot: the bare 0.003 % of it was a width almost
+            # no path falls in, so the run missed the jumps (zero[1] of the
+            # put -0.0087, -0.0120 +- 0.0003 by bumping the hard price, #747)
+            default_eps=product_templates.width(t.eps, curved.spot),
         ),
         library=True,
         start_today=True,
