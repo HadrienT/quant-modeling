@@ -650,5 +650,19 @@ be on a line within 0.05 % of the notional. A day that fails is treated as one w
 and the limit of 100 bp off, and the results are to be shown both ways. The error of the fit now weighs each strike by its vega too, so the
 limit does not compare with the first run's.
 
-Notes are never left out for their result. **Still to do**: confirm on the server that the notes furthest from the median are those hedged on a wrong vega, then
-run the ladder again, with and without the checks.
+**Confirmed on the real notes** (2026-12-29, `benchmarks/results/2026-12-29-929-far-notes.txt`): the first run's furthest notes were valued again on every day their
+options were traded, and the vega that sized the hedge compared with the vega to a move of all vols together.
+
+| Days whose vega was off by more than 20 % | before | after |
+|---|---|---|
+| the 14 notes furthest from the median (vega and skew hedges) | 99 of 142 | 1 of 142 |
+| 19 typical notes | 7 of 165 | 8 of 165 |
+
+The ten furthest notes carried 92 % of the squared distances under the vega hedge, 84 % under the skew one. The largest vega was 1,408 times the note's usual one, 2.3 after.
+
+**The nine days left are most likely the check's own error, not the vega's** (seen on made-up notes, not on these). The two valuations it compares are each on a grid of their own, laid
+from the local vol: now and then a point moves to the next cell and a value jumps by 0.015 to 0.08 of 100, hence a vega off by 7 to 40. The nodes' vegas are taken on
+one frozen grid. On 576 made-up notes partway through their life, that check finds 34 gaps; with both valuations on the frozen grid, 4 are left, all on
+surfaces whose fit is over 100 bp off, refused anyway. So the check refuses a few good days, on which the hedge keeps the day before's ratios.
+
+Notes are never left out for their result. **Still to do**: the second run, with and without the checks, compared with the first on the notes they share, since the fix lets more notes be issued.
