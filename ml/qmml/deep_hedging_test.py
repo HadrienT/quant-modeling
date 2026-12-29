@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import multiprocessing
 from pathlib import Path
 
 import torch
@@ -20,12 +21,13 @@ from . import paths, risk
 from .deep_hedging_study import Job, draw, final_jobs, new_policy
 from .hedging import Hedge, Policy, replay
 from .hedging_table import CALL, SPOT, rules
-from .optimal_hedge import solve
+from .optimal_hedge import OptimalBand, solve
 
 VALIDATION = (100_000, 1)
 TEST = (200_000, 20261229)
 HODGES_NEUBERGER_AVERSIONS = tuple(2.0**k for k in range(-2, 7))
 T4 = 2.7764451052  # Student, 4 degrees of freedom, 97.5 %
+EXACT_COSTS = (0.0, 0.002, 0.01)
 COSTS = (0.0005, 0.002, 0.01)
 STEPS = 64
 PREMIUM = CALL.price(
@@ -76,13 +78,19 @@ def compare(
     }
 
 
-def tuned_rules(cost: float, validation: paths.Paths) -> dict[str, tuple[int, Policy]]:
+def solved(args: tuple[float, float, int, int]) -> OptimalBand:
+    cost, aversion, spots, positions = args
+    return solve(CALL, SPOT, STEPS, cost, aversion, spots, positions)
+
+
+def tuned_rules(
+    cost: float, validation: paths.Paths, bands: dict[float, OptimalBand]
+) -> dict[str, tuple[int, Policy]]:
     """Each rule at its best setting on the validation paths."""
     chosen = {}
     candidates = rules(cost, STEPS)
     candidates["Hodges-Neuberger"] = {
-        f"a = {a:g}": (1, solve(CALL, SPOT, STEPS, cost, a, 301, 201))
-        for a in HODGES_NEUBERGER_AVERSIONS
+        f"a = {a:g}": (1, band) for a, band in bands.items()
     }
     for name, settings in candidates.items():
         values = {
@@ -100,54 +108,76 @@ def trained(job: Job, folder: Path) -> Policy:
     return policy
 
 
+Score = tuple[float, torch.Tensor, float]
+
+
+def score(args: tuple[Job, Path, int, int]) -> tuple[str, Score]:
+    """A network's risk, each path's part and its mean gap to the delta."""
+    job, folder, count, seed = args
+    torch.set_num_threads(1)
+    market = draw(job.steps, count, seed)
+    done = hedge(market, trained(job, folder), job.cost)
+    delta = CALL.delta(market.times[:-1], market.spots[:, :-1])
+    gap = (done.positions - delta).abs().mean().item()
+    value, parts = terms(done.pnl, job.measure)
+    return job.name, (value, parts, gap)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trained", type=Path, required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--rehearse", action="store_true")
+    parser.add_argument("--paths", type=int, help="with --rehearse only")
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
+    torch.multiprocessing.set_sharing_strategy("file_system")
     torch.set_num_threads(args.threads)
+    if args.paths and not args.rehearse:
+        parser.error("the size of the test set is fixed by the protocol")
     count, seed = VALIDATION if args.rehearse else TEST
+    count = args.paths or count
+    tuning_count = args.paths or VALIDATION[0]
     jobs = final_jobs(args.config)
 
+    with multiprocessing.get_context("spawn").Pool(args.threads) as pool:
+        work = [(j, args.trained, count, seed) for j in jobs]
+        scores_of = dict(pool.imap_unordered(score, work))
+        fine = [(c, 1.0, 601, 401) for c in EXACT_COSTS]
+        coarse = [(c, a, 301, 201) for c in COSTS for a in HODGES_NEUBERGER_AVERSIONS]
+        bands = dict(zip(fine + coarse, pool.map(solved, fine + coarse, chunksize=1)))
+
     def networks(
-        measure: str, cost: float, market: paths.Paths, scored: str | None = None
+        measure: str, cost: float, steps: int = STEPS
     ) -> list[tuple[float, torch.Tensor]]:
-        steps = market.times.shape[0] - 1
         return [
-            terms(hedge(market, trained(j, args.trained), cost).pnl, scored or measure)
+            scores_of[j.name][:2]
             for j in jobs
             if (j.measure, j.cost, j.steps) == (measure, cost, steps)
         ]
 
-    validation, market = draw(STEPS, *VALIDATION), draw(STEPS, count, seed)
+    validation, market = draw(STEPS, tuning_count, VALIDATION[1]), draw(
+        STEPS, count, seed
+    )
     report: dict[str, object] = {"paths": count, "seed": seed, "premium": PREMIUM}
 
     exact = {}
-    for cost in (0.0, 0.002, 0.01):
-        optimum = solve(CALL, SPOT, STEPS, cost, 1.0)
+    for cost in EXACT_COSTS:
+        optimum = bands[(cost, 1.0, 601, 401)]
         found = terms(hedge(market, optimum, cost).pnl, "entropic1")
-        gap = compare(networks("entropic1", cost, market), found)
+        gap = compare(networks("entropic1", cost), found)
         gap["optimal_price"] = optimum.price
         gap["passed"] = gap["mean"] + gap["half_width"] <= 0.02
         exact[f"{cost:g}"] = gap
     report["H1"] = exact
 
-    delta = CALL.delta(market.times[:-1], market.spots[:, :-1])
     position_gaps = [
-        (hedge(market, trained(j, args.trained), 0.0).positions - delta)
-        .abs()
-        .mean()
-        .item()
-        for j in jobs
-        if j.measure == "cvar50" and j.steps == STEPS
+        scores_of[j.name][2] for j in jobs if j.measure == "cvar50" and j.steps == STEPS
     ]
     excess = {}
     for steps in (16, 32, 64, 128):
-        dated = draw(steps, count, seed)
-        values = [v for v, _ in networks("cvar50", 0.0, dated)]
+        values = [v for v, _ in networks("cvar50", 0.0, steps)]
         excess[steps] = sum(values) / len(values) - PREMIUM
     x = torch.tensor([math.log(n) for n in excess], dtype=torch.float64)
     y = torch.tensor([math.log(v) for v in excess.values()], dtype=torch.float64)
@@ -161,7 +191,7 @@ def main() -> None:
         "passed": mean_gap <= 0.02 and -0.6 <= slope.item() <= -0.4,
     }
 
-    learned = {c: networks("cvar95", c, market) for c in (0.0, *COSTS)}
+    learned = {c: networks("cvar95", c) for c in (0.0, *COSTS)}
     steps_up = {}
     for low, high in zip((0.0, *COSTS), COSTS):
         n = len(learned[high])
@@ -181,7 +211,11 @@ def main() -> None:
 
     main_table, holm = {}, {}
     for cost in COSTS:
-        chosen = tuned_rules(cost, validation)
+        chosen = tuned_rules(
+            cost,
+            validation,
+            {a: bands[(cost, a, 301, 201)] for a in HODGES_NEUBERGER_AVERSIONS},
+        )
         scores = {
             name: terms(hedge(market, policy, cost, stride).pnl, "cvar95")
             for name, (stride, policy) in chosen.items()
