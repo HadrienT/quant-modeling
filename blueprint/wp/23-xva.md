@@ -4477,10 +4477,13 @@ As in §14.4: the volatilities are known, the long-run levels are not, and they 
 
 **The dollar rate can revert alone and not here** (checked 2026-12-29, after the first run on the store: 0.11 ± 0.05
 for a netting set in dollars, none seen for two currencies). The first reads `DGS3MO` since 1990, the second its weeks
-common with the euro rate, since September 2004. The window is what differs, not the method: on the investment rate
-of the 13-week bill auctions (TreasuryDirect, weekly), the one-currency estimator gives 0.122 ± 0.057 since 1990 and
-0.047 ± 0.088 since September 2004, below its error, and the joint estimator finds none there either (computed once
-with the binding, by hand; the ECB deposit rate stands for the euro one). The one-currency estimator has no guard: over the shorter window it would have kept 0.047. The
+common with the euro rate, since September 2004. It is mostly the window. On the investment rate of the 13-week bill
+auctions (TreasuryDirect, weekly), which stands for `DGS3MO` here, the one-currency estimator gives 0.122 ± 0.057 since
+1990 and 0.047 ± 0.088 since September 2004; the joint one gives 0.058 ± 0.088 on the shorter window (ECB deposit rate
+for the euro one; computed once, by hand). The two samples do not contradict each other: the longer one measures the
+reversion better. The guard does the rest: an estimate below its error is dropped for two currencies, where the
+one-currency view would still show 0.047. The threshold is close: with EFFR in place of the bill the joint estimate is
+0.081 ± 0.079, and is kept. The
 page says what "none seen" means.
 
 **The simulation** (`ExposureSimulationSettings::historical_currencies`, `CrossCurrencyExposureEngine`). Exact joint

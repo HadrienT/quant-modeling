@@ -444,8 +444,36 @@ describe("two currencies", () => {
 		expect(
 			screen.getByText(/“None seen” does not mean there is none/),
 		).toBeInTheDocument();
+		// The dollar rate shows one here: nothing to say of its longer history.
+		expect(screen.queryByText(/reads a longer history/)).toBeNull();
 		expect(row(/^USD 3-month rate/)).toHaveTextContent(/bp set/);
 		expect(row(/^EUR\/USD/)).toHaveTextContent("2.0 % a year");
+	});
+
+	it("says that the dollar rate alone is read on a longer history", async () => {
+		const h = ccs.market.historical_currencies!;
+		wrap(
+			<ExposurePanel
+				data={{
+					...ccs,
+					market: {
+						...ccs.market,
+						historical_currencies: {
+							...h,
+							domestic: {
+								...h.domestic,
+								mean_reversion: 0,
+								long_run_rate: null,
+							},
+						},
+					},
+				}}
+			/>,
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Real-world measure" }),
+		);
+		expect(screen.getByText(/reads a longer history/)).toBeInTheDocument();
 	});
 
 	it("has the pricing measure only without a usable history, and says why", () => {
