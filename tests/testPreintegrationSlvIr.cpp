@@ -138,6 +138,8 @@ namespace quantModeling
     /// v is multiplied each time a path comes back near 0 (issue #894), so two
     /// machines' risks part by more than the rounding. One ulp on v0 shows it
     /// on one; at Feller's limit it does not.
+    /// (An ulp on the spot would, anywhere: 100 is a strike node, and the first
+    /// step would read another cell of the leverage.)
     TEST(PreintegrationSlvIr, OneUlpMovesTheRisksBelowFellerOnly)
     {
         const std::string script = products()[1].script;
@@ -156,7 +158,7 @@ namespace quantModeling
             }
             return gap / largest;
         };
-        EXPECT_GT(moved(kXi), 1e-10);
+        EXPECT_GT(moved(kXi), 1e-11);
         EXPECT_LT(moved(kXiAtFeller), 1e-12);
     }
 

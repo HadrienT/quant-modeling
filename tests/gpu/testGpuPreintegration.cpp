@@ -165,9 +165,10 @@ namespace quantModeling
                 if (on_curve && std::string(c.name) != "up-and-out")
                     continue;
                 const std::string what = std::string(c.name) + (on_curve ? ", curve" : "");
-                for (const double xi : {on_line::kXiAtFeller, on_line::kXi})
+                for (const auto &[steep, xi] : {std::pair{false, on_line::kXiAtFeller}, std::pair{true, on_line::kXiAtFeller},
+                                                std::pair{false, on_line::kXi}})
                 {
-                    SLVSimModel<Real> m = on_line::slv<Real>(false, xi), h = on_line::slv<Real>(false, xi);
+                    SLVSimModel<Real> m = on_line::slv<Real>(steep, xi), h = on_line::slv<Real>(steep, xi);
                     if (on_curve)
                     {
                         ASSERT_TRUE(m.set_forward_curve(kCurve) && h.set_forward_curve(kCurve));
@@ -179,10 +180,10 @@ namespace quantModeling
                     ASSERT_TRUE(cpu.has_value()) << what << ": " << why;
                     if (xi == on_line::kXiAtFeller)
                     {
-                        expect_same_risks(*gpu, *cpu, what + ", at Feller's limit");
+                        expect_same_risks(*gpu, *cpu, what + (steep ? ", steep, at Feller's limit" : ", at Feller's limit"));
                         continue;
                     }
-                    EXPECT_NEAR(gpu->price, cpu->price, 1e-3 * cpu->price_std_error) << what;
+                    EXPECT_NEAR(gpu->price, cpu->price, test_support::price_tolerance(cpu->price)) << what;
                     ASSERT_EQ(gpu->risk_labels, cpu->risk_labels) << what;
                     double largest = 0.0;
                     for (const Real r : cpu->risks)
