@@ -94,6 +94,10 @@ namespace quantModeling::scripting::ir
         int dir_col = -1;
         int integral0() const { return ko() + (knock_out ? 1 : 0); }
         int n_state() const { return integral0() + n_integral; }
+        /// SLV's (Preintegration::on_line): the spot itself, the variance
+        /// and c; the draws' own y after every slot, read by no adjoint.
+        bool on_line = false;
+        int own_y() const { return n_state() + n_rough; }
         /// Rough Bergomi's factors (DeviceModel::Roughness), after every
         /// other slot: the path's array holds n_slots() of them, but no
         /// checkpoint does -- they and slot 1, the Volterra Gaussian the
@@ -101,8 +105,8 @@ namespace quantModeling::scripting::ir
         /// adjoint enters them, and only slot 1 is read by one.
         int n_rough = 0;
         int rough0() const { return n_state(); }
-        int n_slots() const { return n_state() + n_rough; }
-        bool driven_by_draws_alone(int slot) const { return n_rough > 0 && (slot == 1 || slot >= rough0()); }
+        int n_slots() const { return n_state() + n_rough + (on_line ? 1 : 0); }
+        bool driven_by_draws_alone(int slot) const { return (n_rough > 0 && slot == 1) || slot >= n_state(); }
 
         // theta: the differentiable parameters first, in the CPU model's
         // label order (mc::dual_directions), then what is not differentiated
@@ -259,6 +263,9 @@ namespace quantModeling::scripting::ir
         /// ints (Frame::grid_table), the theta offsets absolute. Empty for
         /// one grid.
         std::vector<std::int32_t> grid_table;
+        /// The adjoint's backward sweep ends here: the steps before move with
+        /// no parameter (a preintegrated payoff's first passes, on a line).
+        int first_differentiated_step = 0;
     };
 
     /**

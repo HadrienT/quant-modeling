@@ -669,6 +669,7 @@ extern "C" __device__ void qm_init_adjoint(const QmFrame *f);
 extern "C" __device__ void qm_step_adjoint(const QmFrame *f);
 extern "C" __device__ void qm_event_adjoint(int kind, const QmFrame *f);
 extern "C" __device__ double qm_path(const void *unit, void *draws);
+extern "C" __device__ int qm_passes();
 
 /**
  * One path forward, then back (blueprint/wp/27-ir-ad.md §5.2). Forward, the
@@ -684,6 +685,9 @@ extern "C" __device__ double qm_path(const void *unit, void *draws);
  * trail, parameters 0 to n_risks - 1, then the forward curve's pillars, kept
  * in the unit's strided rows (their count is the request's data: one kernel
  * serves every curve, issue #560).
+ * In passes (qm_passes(), ir_preintegration.hpp "on a line") a step names its
+ * draws, a date saves the whole state, since the end of a pass starts the next
+ * path, and the first passes, which no parameter moves, save nothing.
  */
 extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth)
 {
@@ -706,14 +710,22 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     qm_init(&f);
     long c = 0;
     int d = 0;
+    const bool passes = qm_passes() != 0;
+    const int first = passes ? u.first_differentiated_step : 0, date0 = passes ? 0 : n_model;
     for (int s = 0; s < u.n_steps; ++s)
     {
+        const bool back = !passes || s >= first;
         if (u.step_draws[s])
         {
-            for (int k = 0; k < n_model; ++k)
-                ck[(c++) * rows] = st[k];
-            for (int j = 0; j < n_surv; ++j)
-                ck[(c++) * rows] = st[surv0 + j];
+            if (passes)
+                d = u.step_draws[s] - 1;
+            if (back)
+            {
+                for (int k = 0; k < n_model; ++k)
+                    ck[(c++) * rows] = st[k];
+                for (int j = 0; j < n_surv; ++j)
+                    ck[(c++) * rows] = st[surv0 + j];
+            }
             f.dat = u.step_rows + s * step_cols;
             step_draws([&](int i, int k)
                        { return draws.at(i, k); }, d, f.dat, z, factors);
@@ -723,8 +735,9 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
         const int e = u.step_event[s];
         if (e < 0)
             continue;
-        for (int i = n_model; i < n_state; ++i)
-            ck[(c++) * rows] = st[i];
+        if (back)
+            for (int i = date0; i < n_state; ++i)
+                ck[(c++) * rows] = st[i];
         f.dat = u.event_rows + e * event_cols;
         f.tm = u.terms + u.term_begin[e];
         qm_event(u.kind[e], &f);
@@ -764,12 +777,12 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
     f.lpil = lpil;
     f.pil_stride = static_cast<int>(rows);
     f.cell = &cell;
-    for (int s = u.n_steps - 1; s >= 0; --s)
+    for (int s = u.n_steps - 1; s >= first; --s)
     {
         const int e = u.step_event[s];
         if (e >= 0)
         {
-            for (int i = n_state - 1; i >= n_model; --i)
+            for (int i = n_state - 1; i >= date0; --i)
                 st[i] = ck[(--c) * rows];
             f.dat = u.event_rows + e * event_cols;
             f.tm = u.terms + u.term_begin[e];
@@ -777,7 +790,7 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
         }
         if (u.step_draws[s])
         {
-            --d;
+            d = passes ? u.step_draws[s] - 1 : d - 1;
             for (int j = n_surv - 1; j >= 0; --j)
                 st[surv0 + j] = ck[(--c) * rows];
             for (int k = n_model - 1; k >= 0; --k)
@@ -789,7 +802,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
         }
     }
     f.dat = u.baseline;
-    qm_init_adjoint(&f);
+    if (!passes) // the first differentiated pass started the path
+        qm_init_adjoint(&f);
     for (int p = 0; p < pillar0; ++p)
         cell.trail.add(p, lth[p]);
     for (int j = 0; j < n_pillars; ++j)

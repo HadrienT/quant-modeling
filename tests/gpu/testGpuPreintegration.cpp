@@ -8,6 +8,7 @@
 
 #include "../support/cpu_gpu_tolerance.hpp"
 #include "../support/preintegration_cases.hpp"
+#include "../support/preintegration_slv.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -147,6 +148,56 @@ namespace quantModeling
                           simulate_aad(product<Number>(script), *t, 1 << 16, 23, first_aad_payoff, RngKind::Philox,
                                        SamplerKind::Sobol),
                           "phoenix");
+    }
+
+    /// SLV, on a line: the CPU's run of the same program, whose roots are not
+    /// the tape's to the last digit (testPreintegrationSlvIr.cpp).
+    TEST_F(GpuPreintegrationTest, SlvRisksAreTheProgramsOnTheCpu)
+    {
+        namespace on_line = test_support::preintegration_slv;
+        for (const on_line::Named &c : on_line::products())
+            for (const bool on_curve : {false, true})
+            {
+                if (on_curve && std::string(c.name) != "up-and-out")
+                    continue;
+                const std::string what = std::string(c.name) + (on_curve ? ", curve" : "");
+                SLVSimModel<Real> m = on_line::slv<Real>(), h = on_line::slv<Real>();
+                if (on_curve)
+                {
+                    ASSERT_TRUE(m.set_forward_curve(kCurve) && h.set_forward_curve(kCurve));
+                }
+                std::string why;
+                const auto gpu = simulate_script_aad_gpu(on_line::product<Real>(c.script), m, 4096, 23, why);
+                ASSERT_TRUE(gpu.has_value()) << what << ": " << why;
+                const auto cpu = simulate_script_aad_ir(on_line::product<Real>(c.script), h, 4096, 23, why);
+                ASSERT_TRUE(cpu.has_value()) << what << ": " << why;
+                expect_same_risks(*gpu, *cpu, what);
+            }
+    }
+
+    /// The page's sampler: the tape's figures within their errors, and the
+    /// same bits on one card and on all.
+    TEST_F(GpuPreintegrationTest, SlvSobolRisksOnAnyNumberOfCards)
+    {
+        namespace on_line = test_support::preintegration_slv;
+        const std::string script = on_line::products()[1].script;
+        const auto run = [&](int cards)
+        {
+            SLVSimModel<Real> m = on_line::slv<Real>();
+            std::string why;
+            auto r = simulate_script_aad_gpu(on_line::product<Real>(script), m, 1 << 16, 23, why, SamplerKind::Sobol, cards);
+            if (!r)
+                throw InvalidInput(why);
+            return *r;
+        };
+        const AADSimulResults one = run(1), all = run(0);
+        EXPECT_EQ(one.price, all.price);
+        EXPECT_EQ(one.risks, all.risks);
+        SLVSimModel<Number> t = on_line::slv<Number>();
+        const AADSimulResults tape = simulate_aad(on_line::product<Number>(script), t, 1 << 16, 23, first_aad_payoff,
+                                                  RngKind::Philox, SamplerKind::Sobol);
+        EXPECT_NEAR(one.price, tape.price, 4.0 * tape.price_std_error);
+        EXPECT_NEAR(one.risks[0], tape.risks[0], 4.0 * tape.risk_std_errors[0]);
     }
 
     TEST_F(GpuPreintegrationTest, WhatTheKernelsDoNotCoverStaysOnTheCpu)

@@ -37,7 +37,7 @@ namespace quantModeling::scripting::ir
         if (!why.empty())
             return why;
         if (script.preintegration)
-            return preintegration_unsupported(kind, n_assets);
+            return preintegration_unsupported(kind, n_assets, script.preintegration->on_line);
         if (script.has_knock_out && n_assets != 1)
             return "knockOutAbove() / knockOutBelow() cover one underlying";
         if (script.has_knock_out && kind == DeviceModel::Kind::HestonHullWhite)
@@ -1090,6 +1090,50 @@ namespace quantModeling::scripting::ir
                     const bool slv = l.kind == DeviceModel::Kind::SLV;
                     const std::int32_t S = state(0), V = state(1);
                     const std::int32_t dt = data(slv ? 1 : 0), sqdt = data(slv ? 2 : 1);
+                    if (l.on_line)
+                    {
+                        // SLVSimModel's step on a line (#747): the draws of W
+                        // moved by the pass's shift of y, the variance's as
+                        // they are; and d ln S / dy, which no adjoint enters.
+                        const int h = l.th_heston;
+                        const std::int32_t k = theta(h + 1), th = theta(h + 2), xi = theta(h + 3), rho = theta(h + 4);
+                        const std::int32_t zero = b.constant(0.0), one = b.constant(1.0), half = b.constant(0.5);
+                        const std::int32_t floor = b.constant(1e-4), dir = data(l.dir_col), z_v = draw(1);
+                        const std::int32_t shift =
+                            b.value(Op::Hold, state(l.integral0() + Preintegration::kShift));
+                        const std::int32_t z_own = b.add(draw(0), b.mul(shift, dir));
+                        // the leverage: slv_corrected_leverage with e = rise covariance
+                        const std::int32_t L0 = b.value(Op::GridLev, S, data(0));
+                        const std::int32_t rise = b.mul(b.value(Op::GridLevSlope, S, data(0)), S);
+                        const std::int32_t vq = b.value(Op::Max, V, zero);
+                        const std::int32_t mean = b.add(th, b.mul(b.sub(vq, th), invariant(4, k)));
+                        const std::int32_t vbar = b.value(Op::Max, b.mul(half, b.add(vq, mean)), b.constant(1e-14));
+                        const std::int32_t w =
+                            b.mul(b.add(b.mul(b.mul(half, vq), dt), b.mul(b.mul(k, b.sub(th, vq)), data(3))),
+                                  b.div(one, vbar));
+                        const std::int32_t covariance = b.mul(b.mul(b.mul(b.constant(2.0), rho), xi), w);
+                        const std::int32_t inside = b.add(one, b.mul(rise, covariance));
+                        const std::int32_t correction = b.value(Op::Sqrt, b.value(Op::Max, inside, floor));
+                        const std::int32_t L = b.mul(L0, correction);
+                        const std::int32_t v_plus = b.value(Op::Max, V, b.constant(mc::variance_floor()));
+                        const std::int32_t sd = b.mul(b.value(Op::Sqrt, v_plus), sqdt);
+                        const std::int32_t half_var = b.mul(b.mul(half, v_plus), dt);
+                        const std::int32_t own = b.mul(sd, invariant(7, rho));
+                        const std::int32_t shock = b.add(b.mul(b.mul(sd, rho), z_v), b.mul(own, z_own));
+                        const std::int32_t drift = b.mul(b.sub(rate(), theta(l.th_div)), dt);
+                        out(0, b.mul(S, exp(b.add(b.sub(drift, b.mul(b.mul(L, L), half_var)), b.mul(L, shock)))));
+                        out(1, b.add(b.add(V, b.mul(b.mul(k, b.sub(th, v_plus)), dt)), b.mul(b.mul(xi, sd), z_v)));
+                        const std::int32_t dL =
+                            b.add(b.mul(rise, correction),
+                                  b.select(b.value(Op::Gt, inside, floor),
+                                           b.div(b.mul(b.mul(b.mul(half, L0), rise), covariance), correction), zero));
+                        const std::int32_t c = state(2);
+                        const std::int32_t moved =
+                            b.mul(b.mul(dL, c), b.sub(shock, b.mul(b.mul(b.constant(2.0), L), half_var)));
+                        out(2, b.value(Op::Hold, b.add(c, b.add(moved, b.mul(b.mul(L, own), dir)))));
+                        out(l.own_y(), b.add(state(l.own_y()), b.mul(draw(0), dir)));
+                        break;
+                    }
                     // slv_step reads its leverage before anything else:
                     // mc::slv_step_leverage, operation for operation (#672)
                     std::int32_t lev = -1;

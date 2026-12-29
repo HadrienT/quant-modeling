@@ -1,0 +1,122 @@
+#include <gtest/gtest.h>
+
+#include "quantModeling/engines/mc/script_engine.hpp"
+#include "quantModeling/engines/mc/simulation_engine_aad.hpp"
+#include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/scripting/ir_path.hpp"
+#include "quantModeling/scripting/ir_preintegration.hpp"
+#include "support/preintegration_slv.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+// The risks preintegrated on a line (SLV, issue #747) as a path program
+// (scripting/ir_preintegration.hpp), the one the kernels run: against the
+// tape's (engines/mc/line_preintegration.hpp) on the same draws. The two do not
+// find the roots alike -- two Newton steps here, a search to 1e-5 there -- so
+// they agree within the noise of their difference, a small part of either's.
+
+namespace quantModeling
+{
+    namespace
+    {
+        using aad::Number;
+        namespace ir = scripting::ir;
+        using namespace test_support::preintegration_slv;
+
+        /// The price, the spot's, rho's and the whole leverage's.
+        std::vector<double> figures(const AADSimulResults &r)
+        {
+            double rho = 0.0, leverage = 0.0;
+            for (std::size_t j = 0; j < r.risks.size(); ++j)
+                if (r.risk_labels[j] == "rho")
+                    rho = r.risks[j];
+                else if (r.risk_labels[j].starts_with("leverage"))
+                    leverage += r.risks[j];
+            return {r.price, r.risks[0], rho, leverage};
+        }
+    } // namespace
+
+    TEST(PreintegrationSlvIr, TheRisksAreTheTapesWithinTheRoots)
+    {
+        const std::vector<std::string> names{"price", "spot", "rho", "leverage"};
+        constexpr std::uint64_t kSeeds = 6;
+        for (const Named &c : products())
+        {
+            std::vector<double> s1(4, 0.0), s2(4, 0.0), error(4, 0.0), size(4, 0.0);
+            for (std::uint64_t seed = 1; seed <= kSeeds; ++seed)
+            {
+                SLVSimModel<Real> m = slv<Real>();
+                SLVSimModel<Number> t = slv<Number>();
+                std::string why;
+                const auto ir = simulate_script_aad_ir(product<Real>(c.script), m, 1024, seed, why);
+                ASSERT_TRUE(ir.has_value()) << c.name << ": " << why;
+                EXPECT_NE(ir->diagnostics.find("analytic preintegration"), std::string::npos) << ir->diagnostics;
+                const AADSimulResults tape =
+                    simulate_aad(product<Number>(c.script), t, 1024, seed, first_aad_payoff, RngKind::Philox);
+                ASSERT_NE(tape.diagnostics.find("Newton"), std::string::npos) << tape.diagnostics;
+                ASSERT_EQ(ir->risk_labels, tape.risk_labels);
+                const std::vector<double> a = figures(*ir), b = figures(tape);
+                for (std::size_t i = 0; i < 4; ++i)
+                {
+                    s1[i] += a[i] - b[i], s2[i] += (a[i] - b[i]) * (a[i] - b[i]);
+                    size[i] = std::max(size[i], std::fabs(b[i]));
+                }
+                error[0] += tape.price_std_error, error[1] += tape.risk_std_errors[0];
+                // Two roots a rounding apart must not leave a sample of their own.
+                EXPECT_LT(ir->risk_std_errors[0], 1.25 * tape.risk_std_errors[0]) << c.name << ", seed " << seed;
+            }
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                const double mean = s1[i] / kSeeds, sd = std::sqrt(std::max(0.0, s2[i] / kSeeds - mean * mean) / (kSeeds - 1));
+                EXPECT_LT(std::fabs(mean), 5.0 * sd + 1e-4 * size[i]) << c.name << ", " << names[i];
+                if (i < 2)
+                {
+                    EXPECT_LT(std::fabs(mean), 0.35 * error[i] / kSeeds) << c.name << ", " << names[i];
+                }
+            }
+        }
+    }
+
+    /// The pillars among the risks: moving every forward by 1 % is moving the spot.
+    TEST(PreintegrationSlvIr, OnAForwardCurveThePillarsAreRisksToo)
+    {
+        const ForwardCurve curve =
+            ForwardCurve::from_pillars(100.0, {0.25, 0.5, 1.5}, {101.5, 101.0, 106.0}, {0.988, 0.975, 0.93});
+        SLVSimModel<Real> m = slv<Real>();
+        SLVSimModel<Number> t = slv<Number>();
+        ASSERT_TRUE(m.set_forward_curve(curve) && t.set_forward_curve(curve));
+        const std::string script = products()[1].script;
+        std::string why;
+        const auto ir = simulate_script_aad_ir(product<Real>(script), m, 2048, 3, why);
+        ASSERT_TRUE(ir.has_value()) << why;
+        const AADSimulResults tape = simulate_aad(product<Number>(script), t, 2048, 3, first_aad_payoff, RngKind::Philox);
+        ASSERT_EQ(ir->risk_labels, tape.risk_labels);
+        for (std::size_t j = 0; j < tape.risks.size(); ++j)
+            if (!tape.risk_labels[j].starts_with("leverage"))
+            {
+                EXPECT_NEAR(ir->risks[j], tape.risks[j], tape.risk_std_errors[j] + 1e-9) << tape.risk_labels[j];
+            }
+    }
+
+    TEST(PreintegrationSlvIr, WhatItDoesNotCoverSaysWhy)
+    {
+        std::string why;
+        // More roots than kMaxLanes.
+        std::string many = "2027-01-01\n";
+        for (int i = 0; i < 9; ++i)
+            many += "    if spot() > " + std::to_string(80 + 5 * i) + " then pays 1 endIf\n";
+        SLVSimModel<Real> m = slv<Real>();
+        EXPECT_FALSE(simulate_script_aad_ir(product<Real>(many), m, 64, 1, why).has_value());
+        EXPECT_FALSE(why.empty());
+        // The risks' program only.
+        const ScriptedProduct<Real> p = product<Real>(products()[0].script);
+        const ir::Script on_line = ir::preintegrated_script(p.ir(), *p.preintegration_plan(), why, true);
+        ASSERT_TRUE(why.empty()) << why;
+        EXPECT_NO_THROW((void)ir::path_program(on_line, DeviceModel::Kind::SLV, 1, true));
+        EXPECT_THROW((void)ir::path_program(on_line, DeviceModel::Kind::SLV, 1, false), InvalidInput);
+        EXPECT_FALSE(ir::path_program_unsupported(on_line, DeviceModel::Kind::Heston, 1).empty());
+    }
+} // namespace quantModeling

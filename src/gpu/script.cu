@@ -725,6 +725,7 @@ namespace quantModeling::gpu
             u.step_draws = v.draws;
             u.step_event = v.event;
             u.n_steps = v.n_steps;
+            u.first_differentiated_step = data.first_differentiated_step;
             u.grid_K = v.grid.K;
             u.grid_T = v.grid.T_grid;
             u.grid_nK = v.grid.nK;
@@ -1233,32 +1234,38 @@ namespace quantModeling::gpu
         // Per thread: the compiled adjoint's checkpoints (the model's
         // state per drawing step, the script's variables and the payoff
         // per date).
-        long trail_len = 0;
+        // In passes (a preintegrated payoff under SLV, #747) the steps no
+        // parameter moves save nothing, and a date saves the whole state.
+        long trail_len = 0, drawing = 0, dates = static_cast<long>(events_of(req));
+        for (int d : req.model->draws)
+            drawing += d ? 1 : 0;
+        if (layout.on_line)
         {
-            long drawing = 0;
-            for (int d : req.model->draws)
-                drawing += d ? 1 : 0;
+            const int first = scripting::ir::path_data(layout, *req.model, *req.ir, req.discount_mats, req.baseline)
+                                  .first_differentiated_step;
+            drawing = dates = 0;
+            for (std::size_t s = static_cast<std::size_t>(first); s < req.model->t.size(); ++s)
+            {
+                drawing += req.model->draws[s] ? 1 : 0;
+                dates += req.model->event[s] >= 0 ? 1 : 0;
+            }
+        }
+        {
             // per date, what qm_drive saves: every slot past the
             // model's (the variables, the payoff, and the last step's
             // forward and variance when the script reads them)
             // per drawing step: the model's state and the survivals'
             // running products
             trail_len = drawing * (layout.n_model + layout.n_surv) +
-                        static_cast<long>(events_of(req)) * (layout.n_state() - layout.n_model);
+                        dates * (layout.n_state() - (layout.on_line ? 0 : layout.n_model));
         }
         trail_len = std::max<long>(trail_len, 1);
         // and its gradient trail's pairs, at most: every statement of a
         // block runs at most once a run (the IR has no loops), so the
         // bound holds by construction (issue #342)
         long cap = 0;
-        {
-            long drawing = 0;
-            for (int d : req.model->draws)
-                drawing += d ? 1 : 0;
-            cap = drawing * compiled.grid_writes_step +
-                  static_cast<long>(events_of(req)) * compiled.grid_writes_event +
-                  compiled.grid_writes_init + layout.n_risks;
-        }
+        cap = drawing * compiled.grid_writes_step + dates * compiled.grid_writes_event +
+              compiled.grid_writes_init + layout.n_risks;
         if (cap > INT32_MAX / 2)
             throw InvalidInput("GPU: the per-path adjoint's gradient trail would be too long");
         cap = std::max<long>(cap, 1);

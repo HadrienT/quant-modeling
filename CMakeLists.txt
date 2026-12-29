@@ -600,6 +600,7 @@ if(QM_BUILD_TESTS)
     tests/testPreintegrationRoughBergomi.cpp
     tests/testPreintegrationAutocalls.cpp
     tests/testPreintegrationSlv.cpp
+    tests/testPreintegrationSlvIr.cpp
     tests/testPreintegrationIr.cpp
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
