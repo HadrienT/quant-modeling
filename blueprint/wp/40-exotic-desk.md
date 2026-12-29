@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. The ladder of autocallables is designed (section 13) and coded, the note, its explain and the replay under five hedges tested on a simulated market; its first run on the real closes is not usable, some hedges having been sized on wrong vegas: section 14 gives the defect and its fix, and the second run is next (#929) |
+| **Status** | *In progress* (2026-12-29): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. The ladder of autocallables is designed (section 13) and coded, the note, its explain and the replay under five hedges tested on a simulated market; its first run on the real closes was not usable, some hedges having been sized on wrong vegas (section 14). The second (section 15) shows no hedge with options doing better than the forward alone once the costs are paid (#929) |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -604,7 +604,7 @@ Near the recall level, the grid's error on a note reaches 0.015 of 100 with six 
    (`pricers/autocall_note.hpp`, `qm.value_notes`).
 2. ~~The note's greeks and explain.~~ Done (`qm.explain_notes`).
 3. ~~The replay, on a simulated market.~~ Done (`scripts/pnl_autocall_ladder_real.py`).
-4. The run on the real closes. The first one is not usable: section 14.
+4. ~~The run on the real closes.~~ Done: the first one was not usable (section 14), the second gives the results (section 15).
 
 ## 14. The ladder's first run on real closes: not usable, and the fix
 
@@ -665,4 +665,55 @@ from the local vol: now and then a point moves to the next cell and a value jump
 one frozen grid. On 576 made-up notes partway through their life, that check finds 34 gaps; with both valuations on the frozen grid, 4 are left, all on
 surfaces whose fit is over 100 bp off, refused anyway. So the check refuses a few good days, on which the hedge keeps the day before's ratios.
 
-Notes are never left out for their result. **Still to do**: the second run, with and without the checks, compared with the first on the notes they share, since the fix lets more notes be issued.
+Notes are never left out for their result. The second run, with and without the checks, is in section 15.
+
+## 15. The ladder on the real closes: results
+
+Run on 2026-12-29 at 0238f0af, once with the checks of section 14 and once without (`benchmarks/results/2026-12-29-929-ladder.txt`, `-ladder-unchecked.txt`,
+`-ladder-common-notes.txt`). 4,205 days from January 2010 to December 2026. With the checks: 185 notes issued, 19 not, 178 over, of which 136 recalled at six months; none ended below its
+protection level.
+
+**No hedge with options is shown to do better than the forward alone.** Final cash after costs, % of the notional, by the rule fixed in section 13:
+
+| Hedge | sd | typical | mean | costs | worst note | sd over the spot hedge's | verdict | without the checks |
+|---|---|---|---|---|---|---|---|---|
+| none | 3.86 | 1.65 | −6.53 | 0.00 | −21.34 | | | |
+| spot | 1.89 | 0.80 | −1.09 | 0.02 | −6.80 | | | |
+| vega | 1.50 | 0.62 | −1.94 | 1.13 | −9.73 | 0.62 to 1.14 | not told apart | 0.59 to 1.09, not told apart |
+| term | 1.49 | 0.67 | −1.95 | 1.27 | −9.01 | 0.62 to 1.11 | not told apart | 0.60 to 1.06, not told apart |
+| skew | 2.77 | 0.70 | −2.52 | 1.79 | −14.79 | 1.04 to 2.18 | worse | 0.95 to 2.11, not told apart |
+
+- **Skew is worse with the checks and not told apart without**: that verdict hangs on the treatment of the poor closes, so it is not a firm one.
+- **What the options save, their spreads take back.** Before costs, the three hedges with options have a sd of 1.11 to 1.13, against 1.90 for the forward. That is a
+  description: section 13 judges after costs, and no interval was planned before them.
+- The options are traded every month at the stored half-spread, crossed in full. A desk that nets its notes would trade less; this was not tried.
+- On the 161 notes whose two years are over, the standard deviations are 1.95, 1.57, 1.54 and 2.88 (spot, vega, term, skew): the same picture.
+
+**The fix is what changed the figures, not the checks.** On the 126 notes over in every run, sd after costs:
+
+| Hedge | first run | second, with the checks | second, without |
+|---|---|---|---|
+| spot | 3.13 | 2.00 | 2.08 |
+| vega | 96.69 | 1.49 | 1.49 |
+| term | 98.40 | 1.51 | 1.52 |
+| skew | 196.64 | 2.88 | 2.84 |
+
+**The explain of the ladder's daily P&L** (shown, not judged): the unexplained over the actual P&L, the median of 17 years, and the years within the two thresholds of MAR32.
+
+| Hedge | with the checks | without |
+|---|---|---|
+| none | 2 %, 16 of 17 | 6 %, 17 of 17 |
+| spot | 11 %, 17 of 17 | 17 %, 17 of 17 |
+| vega | 20 %, 16 of 17 | 24 %, 17 of 17 |
+| term | 20 %, 16 of 17 | 24 %, 17 of 17 |
+| skew | 23 %, 16 of 17 | 29 %, 17 of 17 |
+
+Section 12 left about 43 % on vega-hedged vanillas. The year missed with the checks is 2017, which keeps 28 days.
+
+**To keep in mind**
+- **The checks leave out 778 days of 4,205**: 487 for a fit over 100 bp off, 291 for a fit that jumps, some of the latter being good days (section 14). They fall mostly in 2014 to 2019 and in 2023; 2017, when vols were lowest, keeps
+  28 days of 249. These days leave the attribution and not the accounts, so the unexplained with the checks is that of the days whose marks can be trusted. Without them, a few days take the vega hedge to 185 % in 2016 and 149 % in 2017.
+- 66 sessions are skipped for want of quotes in common with their neighbours.
+- 106 of the 185 notes were issued on quotes shorter than their two years: their last part is priced on extrapolated vols.
+- The notes overlap: 178 of them, but some 8 stretches of two years that do not. The intervals are wide for that reason.
+- The two checks and the fix came after the first run was read. The hedges, the measure, the interval and the rule of the verdict did not change since section 13.
