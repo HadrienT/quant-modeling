@@ -88,170 +88,225 @@ namespace quantModeling
         return out;
     }
 
+    Real SmileMap::Point::quantile(Real level) const
+    {
+        const Real s = level * deviation, d2 = -std::log(strike) / s - 0.5 * s;
+        // P(S < K) = N(-d2) + K φ(d2) ds/dK, and one less it: the smaller of
+        // the two is inverted, for the wings.
+        const Real slope = strike * norm_pdf(d2) * level * skew;
+        const Real below = norm_cdf(-d2) + slope, above = norm_cdf(d2) - slope;
+        if (!(below > 0.0 && above > 0.0))
+            return std::nan("");
+        return below < above ? inverse_normal_cdf(below) : -inverse_normal_cdf(above);
+    }
+
     SmileMap::SmileMap(const std::vector<SmileQuote> &quotes, Real forward, Time expiry, Real deviation)
-        : expiry_(expiry)
+        : expiry_(expiry), deviation_(deviation)
     {
         if (!(forward > 0.0) || !(expiry > 0.0) || !(deviation > 0.0) || !std::isfinite(forward) ||
             !std::isfinite(expiry) || !std::isfinite(deviation))
             throw InvalidInput("smile map: the forward, the expiry and the deviation must be finite and > 0");
         const Real root = std::sqrt(expiry);
-        struct Point
-        {
-            Real strike, deviation, quantile; ///< strike over the forward
-        };
-        std::vector<Point> points;
+        std::vector<Real> quantiles;
         for (const SmileQuote &q : quotes)
         {
             if (!(q.strike > 0.0) || !(q.volatility > 0.0) || !std::isfinite(q.strike) ||
                 !std::isfinite(q.volatility) || !std::isfinite(q.skew) ||
-                (!points.empty() && !(q.strike / forward > points.back().strike)))
+                (!points_.empty() && !(q.strike / forward > points_.back().strike)))
                 throw InvalidInput("smile map: the quotes must be volatilities at increasing strikes");
-            const Real K = q.strike / forward, s = q.volatility * root;
-            const Real d2 = -std::log(K) / s - 0.5 * s;
-            // P(S < K) = N(-d2) + K φ(d2) ds/dK, and one less it: the smaller
-            // of the two is inverted, for the wings.
-            const Real slope = K * norm_pdf(d2) * q.skew * forward * root;
-            const Real below = norm_cdf(-d2) + slope, above = norm_cdf(d2) - slope;
-            const bool law = below > 0.0 && above > 0.0;
-            points.push_back({K, s, !law ? std::nan("") : below < above ? inverse_normal_cdf(below)
-                                                                        : -inverse_normal_cdf(above)});
+            points_.push_back({q.strike / forward, q.volatility * root, q.skew * forward * root});
+            quantiles.push_back(points_.back().quantile(1.0));
         }
-        if (points.size() < 5)
+        if (points_.size() < 5)
             throw InvalidInput("smile map: at least five quotes are needed");
 
         // From the middle of the law outwards, the quantiles must increase.
-        std::size_t middle = points.size();
-        for (std::size_t j = 0; j < points.size(); ++j)
-            if (std::isfinite(points[j].quantile) &&
-                (middle == points.size() || std::abs(points[j].quantile) < std::abs(points[middle].quantile)))
+        const std::size_t count = points_.size();
+        std::size_t middle = count;
+        for (std::size_t j = 0; j < count; ++j)
+            if (std::isfinite(quantiles[j]) &&
+                (middle == count || std::abs(quantiles[j]) < std::abs(quantiles[middle])))
                 middle = j;
         const auto refuse = [&](Real strike)
         {
             throw InvalidInput("smile map: the market's probabilities do not decrease with the strike near " +
                                std::to_string(strike * forward) + ": its smile has a butterfly arbitrage");
         };
-        if (middle == points.size() || std::abs(points[middle].quantile) > 1.0)
+        if (middle == count || std::abs(quantiles[middle]) > 1.0)
             refuse(1.0);
         std::size_t first = middle, end = middle + 1;
-        while (first > 0 && points[first - 1].quantile < points[first].quantile)
+        while (first > 0 && quantiles[first - 1] < quantiles[first])
             --first;
-        while (end < points.size() && points[end].quantile > points[end - 1].quantile)
+        while (end < count && quantiles[end] > quantiles[end - 1])
             ++end;
-        if (first > 0 && points[first].quantile > -kWing)
-            refuse(points[first].strike);
-        if (end < points.size() && points[end - 1].quantile < kWing)
-            refuse(points[end - 1].strike);
-        range_ = {points[first].strike, points[end - 1].strike, first > 0, end < points.size()};
+        if (first > 0 && quantiles[first] > -kWing)
+            refuse(points_[first].strike);
+        if (end < count && quantiles[end - 1] < kWing)
+            refuse(points_[end - 1].strike);
+        range_ = {points_[first].strike, points_[end - 1].strike, first > 0, end < count};
+        points_ = std::vector<Point>(points_.begin() + static_cast<std::ptrdiff_t>(first),
+                                     points_.begin() + static_cast<std::ptrdiff_t>(end));
+        set_pieces();
+        for (std::size_t j = 0; j < g_.slope.size(); ++j)
+            if (!(g_.slope[j] > 0.0) || !std::isfinite(g_.slope[j]))
+                refuse(g_.y[std::min(j, g_.y.size() - 1)]);
+    }
 
-        for (std::size_t j = first; j < end; ++j)
+    SmileMap SmileMap::at(Real deviation) const
+    {
+        if (!(deviation > 0.0) || !std::isfinite(deviation))
+            throw InvalidInput("smile map: the deviation must be finite and > 0");
+        SmileMap moved = *this;
+        const Real level = deviation / deviation_;
+        for (Point &p : moved.points_)
         {
-            log_x_.push_back(deviation * points[j].quantile - 0.5 * deviation * deviation);
-            x_.push_back(std::exp(log_x_.back()));
-            y_.push_back(points[j].strike);
+            p.deviation *= level;
+            p.skew *= level;
+        }
+        moved.deviation_ = deviation;
+        moved.set_pieces();
+        for (const Real slope : moved.g_.slope)
+            if (!(slope > 0.0) || !std::isfinite(slope))
+                throw InvalidInput("smile map: the smile has a butterfly arbitrage when its volatilities are " +
+                                   std::to_string(level) + " times the quoted ones");
+        return moved;
+    }
+
+    void SmileMap::set_pieces()
+    {
+        g_ = fit(1.0);
+        constexpr Real h = 1e-4;
+        const Pieces up = fit(1.0 + h), down = fit(1.0 - h);
+        slope_moves_.clear();
+        intercept_moves_.clear();
+        for (std::size_t j = 0; j < g_.slope.size(); ++j)
+        {
+            slope_moves_.push_back((up.slope[j] - down.slope[j]) / (2.0 * h));
+            intercept_moves_.push_back((up.intercept[j] - down.intercept[j]) / (2.0 * h));
+        }
+    }
+
+    SmileMap::Pieces SmileMap::fit(Real level) const
+    {
+        const Real deviation = level * deviation_;
+        const std::size_t n = points_.size();
+        Pieces g;
+        for (const Point &p : points_)
+        {
+            g.log_x.push_back(deviation * p.quantile(level) - 0.5 * deviation * deviation);
+            g.x.push_back(std::exp(g.log_x.back()));
+            g.y.push_back(p.strike);
         }
         // Chords of a convex function lie above it: the points are moved so
         // that the pieces have no bias, which would accumulate over a strip.
-        const std::size_t n = x_.size();
-        const std::vector<Real> exact = y_;
         for (std::size_t j = 1; j + 1 < n; ++j)
         {
-            const Real below = x_[j] - x_[j - 1], above = x_[j + 1] - x_[j];
-            const Real bend = (exact[j + 1] - exact[j]) / above - (exact[j] - exact[j - 1]) / below;
-            y_[j] -= below * above / (6.0 * (below + above)) * bend;
+            const Real below = g.x[j] - g.x[j - 1], above = g.x[j + 1] - g.x[j];
+            const Real bend = (points_[j + 1].strike - points_[j].strike) / above -
+                              (points_[j].strike - points_[j - 1].strike) / below;
+            g.y[j] -= below * above / (6.0 * (below + above)) * bend;
         }
         // In the wings, the slope that gives the price of the last strike.
         const auto wing = [&](std::size_t j, bool call)
         {
-            const Point &p = points[first + j];
-            return black(1.0, p.strike, -std::log(p.strike), p.deviation, call).price /
-                   black(1.0, x_[j], -log_x_[j], deviation, call).price;
+            const Point &p = points_[j];
+            return black(1.0, p.strike, -std::log(p.strike), level * p.deviation, call).price /
+                   black(1.0, g.x[j], -g.log_x[j], deviation, call).price;
         };
-        slope_.push_back(wing(0, false));
+        g.slope.push_back(wing(0, false));
         for (std::size_t j = 1; j < n; ++j)
-            slope_.push_back((y_[j] - y_[j - 1]) / (x_[j] - x_[j - 1]));
-        slope_.push_back(wing(n - 1, true));
+            g.slope.push_back((g.y[j] - g.y[j - 1]) / (g.x[j] - g.x[j - 1]));
+        g.slope.push_back(wing(n - 1, true));
         for (std::size_t j = 0; j <= n; ++j)
         {
-            if (!(slope_[j] > 0.0) || !std::isfinite(slope_[j]))
-                refuse(y_[std::min(j, n - 1)]);
             const std::size_t at = std::min(j, n - 1);
-            intercept_.push_back(y_[at] - slope_[j] * x_[at]);
+            g.intercept.push_back(g.y[at] - g.slope[j] * g.x[at]);
         }
-        if (!(std::abs(scale(deviation).value - 1.0) < 0.01))
+        Real mean = g.intercept.front() + g.slope.front();
+        for (std::size_t j = 0; j < n; ++j)
+            mean += (g.slope[j + 1] - g.slope[j]) * black(1.0, g.x[j], -g.log_x[j], deviation, true).price;
+        if (!(std::abs(mean - 1.0) < 0.01))
             throw InvalidInput("smile map: the quotes do not give the forward back; they are too far apart, or the "
                                "deviation is too large");
-    }
-
-    SmileMap::Scale SmileMap::scale(Real deviation) const
-    {
-        const Value mean = expected_forward(1.0, deviation, 1.0, 1.0);
-        return {1.0 / mean.value, -mean.deviation / (mean.value * mean.value)};
+        for (std::vector<Real> *part : {&g.y, &g.slope, &g.intercept})
+            for (Real &value : *part)
+                value /= mean;
+        return g;
     }
 
     SmileMap::Kink SmileMap::kink(Real y) const
     {
-        const std::size_t j = static_cast<std::size_t>(std::lower_bound(y_.begin(), y_.end(), y) - y_.begin());
-        return {j, (y - intercept_[j]) / slope_[j]};
+        const std::size_t j = static_cast<std::size_t>(std::lower_bound(g_.y.begin(), g_.y.end(), y) - g_.y.begin());
+        return {j, (y - g_.intercept[j]) / g_.slope[j]};
     }
 
-    Real SmileMap::simulated_strike(Real strike, Real forward_today, Real scale) const
+    Real SmileMap::simulated_strike(Real strike, Real forward_today) const
     {
-        return forward_today * kink(strike / (scale * forward_today)).x;
+        return forward_today * kink(strike / forward_today).x;
     }
 
-    SmileMap::Value SmileMap::option(Real forward, Real deviation, Real forward_today, Real scale, Real strike,
-                                     bool call) const
+    SmileMap::Value SmileMap::option(Real forward, Real deviation, Real forward_today, Real strike, bool call) const
     {
-        const Kink at = kink(strike / (scale * forward_today));
+        const Kink at = kink(strike / forward_today);
         const Real log_forward = std::log(forward / forward_today);
         const Real side = call ? 1.0 : -1.0;
-        // The piece the strike is on, then what each point beyond it adds.
+        // The piece the strike is on, then what each point beyond it adds. G is
+        // continuous, so the points themselves add nothing by moving: the
+        // level reads the moves of the pieces alone.
         const Black own = black(forward, forward_today * at.x, at.x > 0.0 ? log_forward - std::log(at.x) : 0.0,
                                 deviation, call);
-        const Real slope = slope_[at.piece];
+        const Real slope = g_.slope[at.piece];
         Value v{slope * own.price, slope * own.in, slope * own.vega,
-                side * intercept_[at.piece] * own.exercised, 0.0};
-        const auto add = [&](std::size_t j, Real weight)
+                side * g_.intercept[at.piece] * own.exercised,
+                side * (slope_moves_[at.piece] * forward * own.in +
+                        intercept_moves_[at.piece] * forward_today * own.exercised)};
+        const auto add = [&](std::size_t j, std::size_t to, std::size_t from)
         {
-            const Black b = black(forward, forward_today * x_[j], log_forward - log_x_[j], deviation, call);
+            const Real weight = g_.slope[to] - g_.slope[from];
+            const Black b = black(forward, forward_today * g_.x[j], log_forward - g_.log_x[j], deviation, call);
             v.value += weight * b.price;
             v.forward += weight * b.in;
             v.deviation += weight * b.vega;
-            v.forward_today -= side * weight * x_[j] * b.exercised;
+            v.forward_today -= side * weight * g_.x[j] * b.exercised;
+            v.level += side * ((slope_moves_[to] - slope_moves_[from]) * forward * b.in +
+                               (intercept_moves_[to] - intercept_moves_[from]) * forward_today * b.exercised);
         };
         if (call)
-            for (std::size_t j = at.piece; j < x_.size(); ++j)
-                add(j, slope_[j + 1] - slope_[j]);
+            for (std::size_t j = at.piece; j < g_.x.size(); ++j)
+                add(j, j + 1, j);
         else
             for (std::size_t j = at.piece; j-- > 0;)
-                add(j, slope_[j] - slope_[j + 1]);
-        v.value *= scale;
-        v.forward *= side * scale;
-        v.deviation *= scale;
-        v.forward_today *= scale;
-        v.scale = (v.value + side * strike * own.exercised) / scale;
+                add(j, j, j + 1);
+        v.forward *= side;
         v.value = std::max(v.value, 0.0);
         return v;
     }
 
-    SmileMap::Value SmileMap::expected_forward(Real forward, Real deviation, Real forward_today, Real scale) const
+    SmileMap::Value SmileMap::expected_forward(Real forward, Real deviation, Real forward_today) const
     {
         const Real log_forward = std::log(forward / forward_today);
-        Value v{intercept_.front() * forward_today + slope_.front() * forward, slope_.front(), 0.0,
-                intercept_.front(), 0.0};
-        for (std::size_t j = 0; j < x_.size(); ++j)
+        Value v{g_.intercept.front() * forward_today + g_.slope.front() * forward, g_.slope.front(), 0.0,
+                g_.intercept.front(), slope_moves_.front() * forward + intercept_moves_.front() * forward_today};
+        for (std::size_t j = 0; j < g_.x.size(); ++j)
         {
-            const Real weight = slope_[j + 1] - slope_[j];
-            const Black b = black(forward, forward_today * x_[j], log_forward - log_x_[j], deviation, true);
+            const Real weight = g_.slope[j + 1] - g_.slope[j];
+            const Black b = black(forward, forward_today * g_.x[j], log_forward - g_.log_x[j], deviation, true);
             v.value += weight * b.price;
             v.forward += weight * b.in;
             v.deviation += weight * b.vega;
-            v.forward_today -= weight * x_[j] * b.exercised;
+            v.forward_today -= weight * g_.x[j] * b.exercised;
+            v.level += (slope_moves_[j + 1] - slope_moves_[j]) * forward * b.in +
+                       (intercept_moves_[j + 1] - intercept_moves_[j]) * forward_today * b.exercised;
         }
-        for (Real *part : {&v.value, &v.forward, &v.deviation, &v.forward_today})
-            *part *= scale;
-        v.scale = v.value / scale;
         return v;
+    }
+
+    std::shared_ptr<const SmileMap> smile_under(const std::shared_ptr<const SmileMap> &map, Real deviation)
+    {
+        // The same model computes it with other roundings.
+        if (std::abs(deviation - map->deviation()) <= 1e-13 * deviation)
+            return map;
+        return std::make_shared<const SmileMap>(map->at(deviation));
     }
 
     SmileCurve::SmileCurve(Function f, Real centre, Real width, Real deviation)

@@ -886,6 +886,20 @@
             "title": "Future Ead",
             "type": "string"
           },
+          "leverage_ratio": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.2,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also compute the Tier 1 capital under the leverage ratio and its cost, in `capital.leverage`, for this minimum ratio, buffers included (0.03 in the Basel text, LEV20.7). With sa_ccr alone. No other figure moves; None, the default, does not",
+            "title": "Leverage Ratio"
+          },
           "lgd": {
             "anyOf": [
               {
@@ -1042,6 +1056,17 @@
               }
             ],
             "description": "With future_ead path_by_path: the KVA the expected profile gives"
+          },
+          "leverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeverageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the request gives a leverage_ratio"
           },
           "lgd": {
             "title": "Lgd",
@@ -2168,6 +2193,64 @@
         "title": "CurvesResult",
         "type": "object"
       },
+      "CvaHedgesInput": {
+        "additionalProperties": false,
+        "description": "The share of each sensitivity of the CVA that hedges offset, tenor by\ntenor: 0 for none, 1 for all of it.",
+        "properties": {
+          "credit_spread": {
+            "default": 0.0,
+            "description": "By protection bought on the counterparty itself",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Credit Spread",
+            "type": "number"
+          },
+          "equity_delta": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Equity Delta",
+            "type": "number"
+          },
+          "equity_vega": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Equity Vega",
+            "type": "number"
+          },
+          "fx_delta": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fx Delta",
+            "type": "number"
+          },
+          "fx_vega": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fx Vega",
+            "type": "number"
+          },
+          "interest_rate_delta": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Interest Rate Delta",
+            "type": "number"
+          },
+          "interest_rate_vega": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Interest Rate Vega",
+            "type": "number"
+          }
+        },
+        "title": "CvaHedgesInput",
+        "type": "object"
+      },
       "DataRead": {
         "properties": {
           "days": {
@@ -3249,6 +3332,14 @@
             "description": "The Black volatility the model is calibrated to",
             "title": "Market Volatility",
             "type": "number"
+          },
+          "option_smiles": {
+            "description": "What its European, American and digital options are valued on, one per expiry. Empty for a proxied volatility and with a jump at default: they are then valued at `spot_volatility`",
+            "items": {
+              "$ref": "#/components/schemas/OptionSmileOut"
+            },
+            "title": "Option Smiles",
+            "type": "array"
           },
           "spot": {
             "title": "Spot",
@@ -7352,6 +7443,71 @@
         "title": "LeverageFit",
         "type": "object"
       },
+      "LeverageOut": {
+        "description": "The netting set under the leverage ratio (Basel framework, LEV30.14 to\n30.25). An alternative to the risk-based capital, not an addition to it: the\nbank holds the larger of the two, for all its business.",
+        "properties": {
+          "cost": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "Cost of that Tier 1 over the life of the netting set, for a bank bound by its leverage ratio"
+          },
+          "expected_exposure": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Exposure",
+            "type": "array"
+          },
+          "expected_exposure_error": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Expected Exposure Error",
+            "type": "array"
+          },
+          "exposure_today": {
+            "description": "1.4 \u00d7 (value less the cash variation margin, floored at zero, + the SA-CCR add-on with a multiplier of one)",
+            "title": "Exposure Today",
+            "type": "number"
+          },
+          "ratio": {
+            "title": "Ratio",
+            "type": "number"
+          },
+          "risk_based_cost": {
+            "$ref": "#/components/schemas/Estimate",
+            "description": "6/8 of the KVA: the same for a bank bound by its risk-weighted assets"
+          },
+          "risk_based_tier1_today": {
+            "description": "What it is compared with: the Tier 1 part, 6/8, of the default risk and CVA capital today",
+            "title": "Risk Based Tier1 Today",
+            "type": "number"
+          },
+          "tier1_today": {
+            "title": "Tier1 Today",
+            "type": "number"
+          },
+          "times": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Times",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ratio",
+          "exposure_today",
+          "tier1_today",
+          "risk_based_tier1_today",
+          "times",
+          "expected_exposure",
+          "expected_exposure_error",
+          "cost",
+          "risk_based_cost"
+        ],
+        "title": "LeverageOut",
+        "type": "object"
+      },
       "LocalVolSurfaceResponse": {
         "description": "Dupire local-volatility surface grid.",
         "properties": {
@@ -8603,6 +8759,61 @@
           "event"
         ],
         "title": "OptionJournal",
+        "type": "object"
+      },
+      "OptionSmileOut": {
+        "description": "The smile the options of one expiry on a share are valued on, each at\nits own implied volatility.",
+        "properties": {
+          "cut_high": {
+            "description": "The same at `high`",
+            "title": "Cut High",
+            "type": "boolean"
+          },
+          "cut_low": {
+            "description": "True when an arbitrage in the volatilities stops them at `low`",
+            "title": "Cut Low",
+            "type": "boolean"
+          },
+          "expiry": {
+            "title": "Expiry",
+            "type": "number"
+          },
+          "high": {
+            "description": "The highest one",
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "description": "The lowest strike the volatilities are followed to",
+            "title": "Low",
+            "type": "number"
+          },
+          "strikes": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Strikes",
+            "type": "array"
+          },
+          "volatilities": {
+            "description": "Black, one per strike",
+            "items": {
+              "type": "number"
+            },
+            "title": "Volatilities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expiry",
+          "strikes",
+          "volatilities",
+          "low",
+          "high",
+          "cut_low",
+          "cut_high"
+        ],
+        "title": "OptionSmileOut",
         "type": "object"
       },
       "OptionStrategyData": {
@@ -12942,6 +13153,62 @@
         "title": "SaCvaEquity",
         "type": "object"
       },
+      "SaCvaHedgedOut": {
+        "description": "The capital of the CVA with the hedges asked for, by class.",
+        "properties": {
+          "capital": {
+            "description": "SA-CVA, which recognises every hedge above; a perfect one still leaves the hedging disallowance (MAR50.53)",
+            "title": "Capital",
+            "type": "number"
+          },
+          "capital_credit_spread_delta": {
+            "title": "Capital Credit Spread Delta",
+            "type": "number"
+          },
+          "capital_equity_delta": {
+            "title": "Capital Equity Delta",
+            "type": "number"
+          },
+          "capital_equity_vega": {
+            "title": "Capital Equity Vega",
+            "type": "number"
+          },
+          "capital_fx_delta": {
+            "title": "Capital Fx Delta",
+            "type": "number"
+          },
+          "capital_fx_vega": {
+            "title": "Capital Fx Vega",
+            "type": "number"
+          },
+          "capital_interest_rate_delta": {
+            "title": "Capital Interest Rate Delta",
+            "type": "number"
+          },
+          "capital_interest_rate_vega": {
+            "title": "Capital Interest Rate Vega",
+            "type": "number"
+          },
+          "market_risk_if_ineligible": {
+            "description": "Under BA-CVA the hedges of the exposure -- rates, currency, shares -- are not eligible (MAR50.18): the market-risk capital they then add (MAR50.11), by the FRTB standardised approach, on a trading book that holds nothing else, a vega at an expiry of one year",
+            "title": "Market Risk If Ineligible",
+            "type": "number"
+          }
+        },
+        "required": [
+          "capital_interest_rate_delta",
+          "capital_interest_rate_vega",
+          "capital_credit_spread_delta",
+          "capital_fx_delta",
+          "capital_fx_vega",
+          "capital_equity_delta",
+          "capital_equity_vega",
+          "capital",
+          "market_risk_if_ineligible"
+        ],
+        "title": "SaCvaHedgedOut",
+        "type": "object"
+      },
       "SaCvaOut": {
         "description": "The standardised approach for CVA risk (MAR50), from the sensitivities\nof the unilateral CVA. The reporting currency is the dollar.",
         "properties": {
@@ -13010,6 +13277,17 @@
             },
             "title": "Equities",
             "type": "array"
+          },
+          "hedged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaCvaHedgedOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the request gives cva_hedges"
           },
           "interest_rate_delta": {
             "description": "Sensitivity to the risk-free yield of each tenor, per unit",
@@ -19748,7 +20026,7 @@
                 "type": "null"
               }
             ],
-            "description": "Also differentiate the KVA, on this capital. Neither with a stressed calibration nor with an exposure at default path by path; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA"
+            "description": "Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA"
           },
           "counterparty_issuer": {
             "anyOf": [
@@ -19786,6 +20064,17 @@
               }
             ],
             "description": "None for an uncollateralised netting set"
+          },
+          "cva_hedges": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CvaHedgesInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also compute the capital of the hedged CVA, in `sa_cva.hedged`. No other figure moves"
           },
           "equity_buckets": {
             "additionalProperties": {

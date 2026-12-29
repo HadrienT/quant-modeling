@@ -406,3 +406,26 @@ def test_the_bucket_of_a_share():
     assert "^SPX is taken as a qualified index" in said and "not checked" in said
     assert "no option on ZZZ" in said and "AAA" not in said
     assert sa_cva.bucket_warnings(["AAA"], [(8, "given")], {"AAA": 8}) == []
+
+
+def test_each_hedge_acts_on_its_own_class():
+    market = with_both()
+    plain = run(market)["sa_cva"]
+    classes = {
+        "interest_rate_delta": "capital_interest_rate_delta",
+        "interest_rate_vega": "capital_interest_rate_vega",
+        "credit_spread": "capital_credit_spread_delta",
+        "fx_delta": "capital_fx_delta",
+        "fx_vega": "capital_fx_vega",
+        "equity_delta": "capital_equity_delta",
+        "equity_vega": "capital_equity_vega",
+    }
+    for hedge, hedged_class in classes.items():
+        hedged = run({**market, "cva_hedges": {hedge: 1.0}})["sa_cva"]["hedged"]
+        for name in classes.values():
+            if name == hedged_class:
+                assert hedged[name] < 0.5 * plain[name], (hedge, name)
+            else:
+                assert hedged[name] == pytest.approx(plain[name]), (hedge, name)
+        # Protection on the counterparty is eligible under BA-CVA too.
+        assert (hedged["market_risk_if_ineligible"] == 0) == (hedge == "credit_spread")
