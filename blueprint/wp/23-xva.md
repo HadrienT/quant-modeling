@@ -4486,6 +4486,10 @@ one-currency view would still show 0.047. The threshold is close: with EFFR in p
 0.081 ± 0.079, and is kept. The
 page says what "none seen" means.
 
+**Two correlations of the USD and EUR rates are on the page** (2026-12-29: +0.67 with the second currency, +0.11 with
+the real-world measure). The first is that of the pricing model, on 5-year rates over three years, the second that of
+the 3-month rates since September 2004: other rates and another window. The page says so under the table.
+
 **The simulation** (`ExposureSimulationSettings::historical_currencies`, `CrossCurrencyExposureEngine`). Exact joint
 Gaussian steps of $(r_d, r_f, \ln S)$ from today's, on the draws of the pricing run; the cube is undiscounted and
 the xVA integrals refuse it. A dollar trade has the cube of the one-currency engine under the same dynamics, bit
