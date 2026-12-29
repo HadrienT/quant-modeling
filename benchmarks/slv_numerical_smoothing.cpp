@@ -25,6 +25,9 @@
 //   gpu     that program on one card: the greeks run's delta, its error over
 //           `reps` seeds of `paths` paths and its time, against the
 //           thresholds smoothed over the site's width
+//   bump    the delta with no smoothing and no preintegration: central
+//           differences of the hard price, +-1 % and +-0.5 % of the spot, on
+//           common draws (Euler, `reps` seeds of `paths` Sobol points)
 // keys: paths [4096] (points a replicate) reps [64] seed [1] tol [1e-6]
 // nodes [4] audit [1] particles [50000] cache [file of the leverage] only [one
 // product: digital, up-and-out, no-touch]
@@ -947,6 +950,33 @@ namespace
         }
     }
 
+    void bump(const Product &p, const SLVSimModel<Real> &m, double s0)
+    {
+        const ScriptedProduct<Real> s = script<Real>(p, 0.0); // simulate() prices the hard script under SLV
+        for (const double h : {0.01, 0.005})
+        {
+            std::vector<double> value;
+            for (int k = 0; k < integer("reps"); ++k)
+            {
+                double price[2];
+                for (const int side : {0, 1})
+                {
+                    SLVSimModel<Real> model = m;
+                    model.set_variance_scheme(mc::VarianceScheme::Euler);
+                    *model.parameters()[0] = s0 * (side == 0 ? 1.0 + h : 1.0 - h);
+                    PricingSettings ps;
+                    ps.mc_paths = integer("paths"), ps.mc_seed = integer("seed") + k;
+                    ps.mc_sampler = SamplerKind::Sobol, ps.mc_rng = RngKind::Philox, ps.mc_device = ComputeDevice::Cpu;
+                    price[side] = simulate<Real>(s, model, ps).values[0];
+                }
+                value.push_back(0.01 * (price[0] - price[1]) / (2.0 * h));
+            }
+            const Stat v = stat(value.size(), [&](std::size_t k)
+                                { return value[k]; });
+            std::printf("%-11s hard price +-%.1f %%  delta %10.5f +- %8.5f\n", p.name.c_str(), 100.0 * h, v.mean, v.se);
+        }
+    }
+
     void on_gpu(const Product &p, const SLVSimModel<Real> &m, double s0)
     {
         std::vector<double> widths{p.eps.back(), 0.0};
@@ -1039,7 +1069,7 @@ int main(int argc, char **argv)
                 kv["seed"].c_str(), kv["tol"].c_str(), kv["nodes"].c_str());
     SLVSimModel<Real> slv{m.spot, 0.0, 0.0, h.v0, h.kappa, h.theta, h.xi, h.rho, g.K_grid, g.T_grid, g.leverage, 1.0 / 504};
     slv.set_forward_curve(*m.curve);
-    const bool generated = mode == "program" || mode == "gpu";
+    const bool generated = mode == "program" || mode == "gpu" || mode == "bump";
     const auto list = generated ? program_products(m.spot) : products(m.spot);
     for (const Product &p : list)
     {
@@ -1048,6 +1078,11 @@ int main(int argc, char **argv)
         if (mode == "gpu")
         {
             on_gpu(p, slv, m.spot);
+            continue;
+        }
+        if (mode == "bump")
+        {
+            bump(p, slv, m.spot);
             continue;
         }
         if (mode == "library" || mode == "program")
