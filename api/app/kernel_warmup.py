@@ -170,6 +170,8 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
         # differ. Early exercise is not skipped: pricing_service sends it to
         # the GPU like the rest (a run the CPU takes is reported, no kernel).
         scripts = [product_templates.render(slug, {}, today, start=today)]
+        # the terms each script was rendered with, for its parts
+        sheets: List[dict] = [{}]
         if slug in page_terms:
             page_script = ps.render_term_sheet(
                 ScriptedProductRequest(
@@ -180,6 +182,7 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
             )
             if page_script not in scripts:
                 scripts.insert(0, page_script)
+                sheets.insert(0, page_terms[slug])
         n = t.underlyings
         # the page's generator (philox), else the request's default
         page_rng = (
@@ -241,6 +244,26 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                         # kernels (the IR's Milstein region)
                         **(ps._step_scheme(req, model) if n == 1 else {}),
                     )
+                    integrated = fuzzy and model in t.preintegrated_models
+                    if integrated:
+                        # that model's greeks run integrates the thresholds
+                        # instead (pricing_service._preintegrated_greeks)
+                        kw.update(fuzzy=False, preintegration=True)
+                    run = script
+                    if integrated and t.parts and model in (t.parts_models or (model,)):
+                        # priced as parts there: the greeks of its knock-out
+                        run = next(
+                            part
+                            for _, part in product_templates.render_parts(
+                                slug,
+                                sheets[which].get("terms", {}),
+                                today,
+                                maturity=sheets[which].get("maturity"),
+                                expiry=sheets[which].get("expiry"),
+                                start=today,
+                            )
+                            if "knockOut" in part
+                        )
                     if n > 1:
                         kw.update(
                             spots=[spot] * n,
@@ -293,7 +316,11 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                     variant = (
                         greeks
                         + (" second order" if second else "")
-                        + (f" smoothed at {t.eps:g}" if fuzzy else "")
+                        + (
+                            " preintegrated"
+                            if integrated
+                            else f" smoothed at {t.eps:g}" if fuzzy else ""
+                        )
                     )
                     default = (greeks, second, fuzzy) in page
                     rank = (0 if model in AUTO_MODELS else 1) if default else 2
@@ -302,7 +329,7 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                             rank,
                             f"library {slug} {model} {variant}"
                             + (", template defaults" if which else ""),
-                            lambda script=script, kw=kw: q.price_script(
+                            lambda script=run, kw=kw: q.price_script(
                                 script, spot, rate, div, vol, today.isoformat(), **kw
                             ),
                         )

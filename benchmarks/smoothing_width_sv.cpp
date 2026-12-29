@@ -12,6 +12,14 @@
 //     ref_paths [262144] ref_seeds [16] h [0.01]    the reference
 //     threads [4] library [api/app/product_library]
 //     market [benchmarks/data/slv_spy_2026-12-04.txt] particles [50000]
+//     pre [0]   1: the page's greeks against the analytic preintegration's
+//               (issue #747) instead of a sweep of widths; both greeks runs then
+//               step as the page's do since #888, 504 times a year under Heston
+//               too, and the reference steps with them
+//     device [cpu]   gpu, with pre=1: every run on one V100, as the page's
+//               `mean d.`: the delta averaged over s0 +- 1 %, which the
+//               reference is at h = 0.01 (its bias against the delta at s0)
+//     cache []  a file that keeps the SLV leverage from one run to the next
 //
 //   greek      per 1 % of the initial level: delta s0 / 100, gamma (s0 / 100)^2
 //   reference  central differences, +- h s0 on common draws, of the price with
@@ -28,8 +36,10 @@
 // on the page. The products the page prices as parts (under every model or under
 // Heston alone, `# parts-models:`) are measured on their knock-out part.
 
+#include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
+#include "quantModeling/engines/mc/variance_risks_crn.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/market/slv_calibration.hpp"
 #include "quantModeling/models/equity/bates_sim_model.hpp"
@@ -38,6 +48,7 @@
 #include "slv_market.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -144,11 +155,12 @@ namespace
     /// The script as the page prices it (width 0) or as its greeks run smooths
     /// it: every comparison, the knock-outs and the last step as thresholds.
     template <class T>
-    qm::ScriptedProduct<T> product(const Script &s, double s0, double width)
+    qm::ScriptedProduct<T> product(const Script &s, double s0, double width, bool pre = false)
     {
         const qm::Date start = qm::Date::from_iso(kLibraryStart);
         qm::ScriptSettings set;
         set.terms_as_parameters = true;
+        set.preintegration = pre;
         std::string text = s.text;
         if (width > 0.0)
         {
@@ -163,6 +175,7 @@ namespace
     {
         qm_bench::Market market;
         std::optional<qm::SLVLeverageGrid> leverage; ///< SLV; none: Heston
+        double heston_steps = 64.0;                  ///< HESTON_STEPS_PER_YEAR
 
         template <class T>
         std::unique_ptr<qm::ISimulationModel<T>> model(double spot, double life) const
@@ -173,14 +186,56 @@ namespace
                 m = std::make_unique<qm::SLVSimModel<T>>(
                     T(spot), T(0.0), T(0.0), T(h.v0), T(h.kappa), T(h.theta), T(h.xi), T(h.rho), leverage->K_grid,
                     leverage->T_grid, std::vector<T>(leverage->leverage.begin(), leverage->leverage.end()), 1.0 / 504);
-            else // HESTON_STEPS_PER_YEAR, HESTON_MIN_STEPS
+            else // and HESTON_MIN_STEPS
                 m = std::make_unique<qm::BatesSimModel<T>>(T(spot), T(0.0), T(0.0), T(h.v0), T(h.kappa), T(h.theta),
                                                            T(h.xi), T(h.rho), T(0.0), T(0.0), T(0.0),
-                                                           1.0 / std::max(64.0, std::ceil(32.0 / life)));
+                                                           1.0 / std::max(heston_steps, std::ceil(32.0 / life)));
             m->set_forward_curve(*market.curve);
             return m;
         }
+        /// The bumped prices of the variance parameters below Feller
+        /// (pricing_service._risk_run_steps): by QE, on twice the price's steps.
+        qm::scripting::ScriptModelSpec bumped() const
+        {
+            qm::scripting::ScriptModelSpec spec;
+            spec.model = leverage ? "slv" : "heston";
+            spec.spot = market.spot, spec.heston = market.heston, spec.forward_curve = market.curve;
+            spec.max_dt = leverage ? 1.0 / 504 : 1.0 / 128;
+            spec.variance_scheme = qm::mc::VarianceScheme::QE;
+            if (leverage)
+                spec.K_grid = leverage->K_grid, spec.T_grid = leverage->T_grid, spec.leverage_flat = leverage->leverage;
+            return spec;
+        }
     };
+
+    /// The leverage grid a former run kept in `file`; none without one.
+    std::optional<qm::SLVLeverageGrid> cached(const std::string &file)
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (file.empty() || !in)
+            return std::nullopt;
+        qm::SLVLeverageGrid g;
+        for (auto *v : {&g.K_grid, &g.T_grid, &g.leverage})
+        {
+            std::size_t n = 0;
+            in.read(reinterpret_cast<char *>(&n), sizeof n);
+            v->resize(n);
+            in.read(reinterpret_cast<char *>(v->data()), static_cast<std::streamsize>(n * sizeof(double)));
+        }
+        return g;
+    }
+    void keep(const std::string &file, const qm::SLVLeverageGrid &g)
+    {
+        if (file.empty())
+            return;
+        std::ofstream out(file, std::ios::binary);
+        for (const auto *v : {&g.K_grid, &g.T_grid, &g.leverage})
+        {
+            const std::size_t n = v->size();
+            out.write(reinterpret_cast<const char *>(&n), sizeof n);
+            out.write(reinterpret_cast<const char *>(v->data()), static_cast<std::streamsize>(n * sizeof(double)));
+        }
+    }
 
     struct Moments
     {
@@ -224,7 +279,7 @@ namespace
     }
 
     Greeks reference(const World &w, const qm::ScriptedProduct<Real> &p, double life, int paths, int seeds, double rel,
-                     qm::ThreadPool *pool)
+                     qm::ThreadPool *pool, bool gpu = false)
     {
         Greeks g;
         const double s0 = w.market.spot, h = rel * s0, unit = s0 / 100.0;
@@ -235,9 +290,13 @@ namespace
             set.mc_seed = 1000 + k; // the page's runs keep their own draws
             set.mc_rng = qm::RngKind::Philox;
             set.mc_sampler = qm::SamplerKind::Sobol;
-            set.mc_device = qm::ComputeDevice::Cpu;
+            set.mc_device = gpu ? qm::ComputeDevice::Gpu : qm::ComputeDevice::Cpu;
+            set.mc_gpus = 1;
             const auto price = [&](double spot)
-            { return qm::simulate<Real>(p, *w.model<Real>(spot, life), set, pool).npv(); };
+            {
+                const auto m = w.model<Real>(spot, life);
+                return gpu ? qm::simulate_script(p, *m, set).npv() : qm::simulate<Real>(p, *m, set, pool).npv();
+            };
             const double mid = price(s0), up = price(s0 + h), down = price(s0 - h);
             g.price.add(mid);
             g.delta.add((up - down) / (2.0 * h) * unit);
@@ -254,13 +313,143 @@ namespace
                     s.sign * page.mean(), err, s.sign * bias, 100.0 * bias / std::abs(ref.mean()) * s.sign, s.sign * bias / err,
                     s.sign * bias / std::hypot(page.error(), ref.error()), std::hypot(bias, err));
     }
+
+    /// One route's greeks: the adjoint's delta and parallel rate risks, the
+    /// gamma by the page's bump, then the variance parameters by theirs.
+    struct Route
+    {
+        std::vector<std::string> labels;
+        std::vector<Moments> greeks;
+        double seconds = 0.0; ///< the fastest adjoint run
+        std::string note;     ///< of the engine, on the method it took
+    };
+    void add(Route &r, std::size_t &at, const std::string &label, double x, double se)
+    {
+        if (at == r.greeks.size())
+            r.labels.push_back(label), r.greeks.emplace_back();
+        r.greeks[at++].add(x, se);
+    }
+    Route route(const World &w, const Script &s, double width, double life, int paths, int seeds, qm::ThreadPool *pool,
+                bool gpu)
+    {
+        Route out;
+        out.seconds = 1e300;
+        const auto p = product<Number>(s, w.market.spot, width, width == 0.0);
+        const auto real = product<Real>(s, w.market.spot, width, width == 0.0);
+        const double s0 = w.market.spot, h = 0.01 * s0, unit = s0 / 100.0;
+        for (int k = 1; k <= seeds; ++k)
+        {
+            std::vector<std::vector<Real>> up, down;
+            const auto run = [&](double spot, std::vector<std::vector<Real>> *batches)
+            {
+                if (gpu)
+                {
+                    const auto m = w.model<Real>(spot, life);
+                    std::string why;
+                    const auto r = qm::simulate_script_aad_gpu(real, *m, static_cast<std::size_t>(paths),
+                                                               static_cast<std::uint64_t>(k), why,
+                                                               qm::SamplerKind::Sobol, 1);
+                    if (!r)
+                        throw qm::InvalidInput(why);
+                    if (batches != nullptr)
+                        for (std::size_t b = 0; b < r->replicate_risks.size(); b += r->risks.size())
+                            batches->push_back({r->replicate_risks[b]});
+                    return *r;
+                }
+                const auto m = w.model<Number>(spot, life);
+                return qm::simulate_aad(p, *m, static_cast<std::size_t>(paths), static_cast<std::uint64_t>(k),
+                                        qm::first_aad_payoff, qm::RngKind::Philox, qm::SamplerKind::Sobol, batches,
+                                        pool);
+            };
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto r = run(s0, nullptr);
+            out.seconds = std::min(
+                out.seconds, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+            out.note = r.diagnostics;
+            (void)run(s0 + h, &up), (void)run(s0 - h, &down);
+            Moments second;
+            double ends = 0.0; // the deltas at s0 +- h, summed
+            for (std::size_t b = 0; b < up.size(); ++b)
+            {
+                second.add((up[b][0] - down[b][0]) / (2.0 * h));
+                ends += (up[b][0] + down[b][0]) / static_cast<double>(up.size());
+            }
+            std::size_t at = 0;
+            add(out, at, "delta", r.risks[0] * unit, r.risk_std_errors[0] * unit);
+            // The delta averaged over s0 +- h by Simpson's rule: what the
+            // reference's central difference is, its own bias included.
+            add(out, at, "mean d.", (ends + 4.0 * r.risks[0]) / 6.0 * unit, r.risk_std_errors[0] * unit);
+            add(out, at, "gamma", second.mean() * unit * unit, second.error() * unit * unit);
+            for (std::size_t j = 1; j < r.risks.size(); ++j)
+                if (r.risk_labels[j] == "rate" || r.risk_labels[j] == "div") // the pillars sum to these
+                    add(out, at, r.risk_labels[j], r.risks[j], r.risk_std_errors[j]);
+            qm::PricingSettings set;
+            set.mc_paths = paths, set.mc_seed = k, set.mc_sampler = qm::SamplerKind::Sobol;
+            set.mc_device = gpu ? qm::ComputeDevice::Gpu : qm::ComputeDevice::Cpu;
+            set.mc_gpus = 1;
+            std::string why;
+            const auto v = qm::variance_parameter_risks_crn(real, w.bumped(), set, pool, why);
+            if (!v)
+                throw qm::InvalidInput(why);
+            for (std::size_t j = 0; j < v->labels.size(); ++j)
+                add(out, at, v->labels[j] + "*", v->values[j], v->std_errors[j]);
+        }
+        return out;
+    }
+
+    /// Before and after: the page's greeks, the preintegration's, the hard
+    /// price's central differences.
+    void compare(const World &w, const std::vector<Script> &list, int paths, int seeds, int ref_paths, int ref_seeds,
+                 double h, qm::ThreadPool *pool, bool gpu)
+    {
+        std::printf("%-32s %-8s | %10s %8s | %10s %8s %6s | %10s %8s %6s | %7s\n", "product", "greek", "reference",
+                    "error", "page", "error", "z", "pre", "error", "z", "var");
+        for (const Script &s : list)
+        {
+            const double s0 = w.market.spot;
+            const auto hard = product<Real>(s, s0, 0.0);
+            const auto pre = product<Number>(s, s0, 0.0, true);
+            if (!pre.preintegration_refusal().empty())
+            {
+                std::printf("%-32s refused: %s\n", s.name.c_str(), pre.preintegration_refusal().c_str());
+                continue;
+            }
+            const double life = hard.timeline().back(), width = s.eps * s0;
+            const Route b = route(w, s, 0.0, life, paths, seeds, pool, gpu);
+            if (b.note.find("preintegration") == std::string::npos)
+            {
+                std::printf("%-32s not preintegrated: %s\n", s.name.c_str(), b.note.c_str());
+                continue;
+            }
+            const Route a = route(w, s, width, life, paths, seeds, pool, gpu);
+            const Greeks ref = reference(w, hard, life, ref_paths, ref_seeds, h, pool, gpu);
+            for (std::size_t j = 0; j < a.greeks.size(); ++j)
+            {
+                const Moments &x = a.greeks[j], &y = b.greeks[j];
+                std::printf("%-32s %-8s | ", s.name.c_str(), a.labels[j].c_str());
+                const Moments *r = j <= 1 ? &ref.delta : j == 2 ? &ref.gamma
+                                                                : nullptr;
+                const auto z = [&](const Moments &m)
+                { return r ? (m.mean() - r->mean()) / std::hypot(m.error(), r->error()) : 0.0; };
+                if (r)
+                    std::printf("%10.5g %8.2g | ", s.sign * r->mean(), r->error());
+                else
+                    std::printf("%10s %8s | ", "", "");
+                std::printf("%10.5g %8.2g %6.1f | %10.5g %8.2g %6.1f | %7.2f\n", s.sign * x.mean(), x.run_error(),
+                            s.sign * z(x), s.sign * y.mean(), y.run_error(), s.sign * z(y),
+                            x.reported / std::max(y.reported, 1e-300));
+            }
+            std::printf("%-32s ms       | %10s %8s | %10.2f %8s %6s | %10.2f\n", s.name.c_str(), "", "", 1e3 * a.seconds, "", "",
+                        1e3 * b.seconds);
+        }
+    }
 } // namespace
 
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::map<std::string, std::string> kv{
-        {"model", "heston"}, {"only", ""}, {"eps", ""}, {"terms", ""}, {"paths", "50000"}, {"seeds", "16"}, {"ref_paths", "262144"}, {"ref_seeds", "16"}, {"h", "0.01"}, {"threads", "4"}, {"library", "api/app/product_library"}, {"market", "benchmarks/data/slv_spy_2026-12-04.txt"}, {"particles", "50000"}};
+        {"model", "heston"}, {"only", ""}, {"eps", ""}, {"terms", ""}, {"paths", "50000"}, {"seeds", "16"}, {"ref_paths", "262144"}, {"ref_seeds", "16"}, {"h", "0.01"}, {"threads", "4"}, {"library", "api/app/product_library"}, {"market", "benchmarks/data/slv_spy_2026-12-04.txt"}, {"particles", "50000"}, {"pre", "0"}, {"cache", ""}, {"device", "cpu"}};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -284,10 +473,25 @@ int main(int argc, char **argv)
         cal.n_particles = std::stoul(kv["particles"]);
         cal.max_dt = 1.0 / 504;
         cal.estimator = qm::SLVConditionalEstimator::exact_gaussian;
-        w.leverage = qm::calibrate_slv_leverage(w.market.spot, w.market.rate, w.market.dividend, h, w.market.K_grid,
-                                                w.market.T_grid, w.market.sigma_loc, cal, &*w.market.curve);
+        w.leverage = cached(kv["cache"]);
+        if (!w.leverage)
+        {
+            w.leverage = qm::calibrate_slv_leverage(w.market.spot, w.market.rate, w.market.dividend, h, w.market.K_grid,
+                                                    w.market.T_grid, w.market.sigma_loc, cal, &*w.market.curve);
+            keep(kv["cache"], *w.leverage);
+        }
     }
     const int paths = std::stoi(kv["paths"]), seeds = std::stoi(kv["seeds"]);
+    if (kv["pre"] == "1")
+    {
+        std::printf("%s, %s: %d paths, %d seeds; reference %s paths, %s seeds, h %s. error: one run's; *: bumped prices\n",
+                    w.market.name.c_str(), kv["model"].c_str(), paths, seeds, kv["ref_paths"].c_str(),
+                    kv["ref_seeds"].c_str(), kv["h"].c_str());
+        w.heston_steps = 504.0; // HESTON_ADJOINT_STEPS_PER_YEAR
+        compare(w, scripts(kv["library"], kv["model"], kv["only"], kv["terms"]), paths, seeds,
+                std::stoi(kv["ref_paths"]), std::stoi(kv["ref_seeds"]), std::stod(kv["h"]), &pool, kv["device"] == "gpu");
+        return 0;
+    }
     std::printf("%s, %s (Feller %.2f): %d paths, %d seeds; reference %s paths, %s seeds, h %s%s%s\n"
                 "%-32s %7s  %-6s | %10s %9s | %10s %9s | %10s %9s %8s %7s | %9s\n",
                 w.market.name.c_str(), kv["model"].c_str(), 2.0 * h.kappa * h.theta / (h.xi * h.xi), paths, seeds,

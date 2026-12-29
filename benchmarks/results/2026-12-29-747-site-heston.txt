@@ -1,0 +1,124 @@
+commit 1c1d77bed82d03f23a46413249cf2cafc41f8464, card 0; frozen during a deployment, so a wall time may include it
+$ qm_smoothing_width_sv_bench pre=1 device=gpu model=heston paths=50000 seeds=16 ref_seeds=16 threads=4
+start 2026-12-29 09:32:38
+SPY 2026-12-04, heston: 50000 paths, 16 seeds; reference 262144 paths, 16 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+accumulator                      refused: numerical smoothing cannot take this script: 52 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+athena-autocall                  delta    |     2.3704   0.0095 |     2.3675    0.033   -0.2 |     2.3743     0.02    0.3 |    2.69
+athena-autocall                  gamma    |   -0.15609    0.023 |   -0.15813    0.012   -0.1 |    -0.1591   0.0053   -0.1 |    5.15
+athena-autocall                  rate     |                     |    -893.09      6.1    0.0 |    -886.12      2.6    0.0 |    5.33
+athena-autocall                  div      |                     |    -519.59      6.3    0.0 |    -522.39      2.7    0.0 |    5.53
+athena-autocall                  v0*      |                     |    -165.46      7.2    0.0 |     -163.7      4.6    0.0 |    2.49
+athena-autocall                  kappa*   |                     |    -3.5908     0.17    0.0 |    -3.6503     0.12    0.0 |    2.04
+athena-autocall                  theta*   |                     |    -789.57       14    0.0 |    -787.83      9.8    0.0 |    2.06
+athena-autocall                  xi*      |                     |     11.264      0.7    0.0 |     11.604     0.51    0.0 |    1.87
+athena-autocall                  rho*     |                     |    -11.987      1.1    0.0 |    -12.487     0.69    0.0 |    2.40
+athena-autocall                  ms       |                     |      40.26                 |      47.33
+barrier-reverse-convertible      refused: numerical smoothing cannot take this script: 250 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+bonus-certificate (part)         delta    |    -5.2895   0.0039 |    -5.3041     0.11   -0.7 |    -5.2943    0.018   -0.8 |   35.59
+bonus-certificate (part)         gamma    |    0.14715   0.0024 |    0.16513     0.07    1.0 |    0.14605   0.0029   -0.4 |  578.01
+bonus-certificate (part)         rate     |                     |    -687.13      8.2    0.0 |    -687.63      1.4    0.0 |   35.44
+bonus-certificate (part)         div      |                     |     591.88      8.2    0.0 |     592.21      1.3    0.0 |   39.09
+bonus-certificate (part)         v0*      |                     |     -190.2       12    0.0 |    -197.57      4.6    0.0 |    7.31
+bonus-certificate (part)         kappa*   |                     |   -0.91555     0.21    0.0 |   -0.82238    0.084    0.0 |    6.02
+bonus-certificate (part)         theta*   |                     |    -539.06       18    0.0 |    -536.04      7.8    0.0 |    5.46
+bonus-certificate (part)         xi*      |                     |    0.15697     0.81    0.0 |    0.21549      0.4    0.0 |    4.16
+bonus-certificate (part)         rho*     |                     |     63.851        1    0.0 |     63.853     0.44    0.0 |    5.60
+bonus-certificate (part)         ms       |                     |      19.68                 |      21.59
+corridor-variance-swap           refused: numerical smoothing cannot take this script: 496 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+digital-call                     delta    |     1.6712   0.0025 |     1.6692    0.019   -0.4 |     1.6635   0.0056   -2.7 |   11.02
+digital-call                     gamma    |   -0.14274   0.0065 |    -0.1326   0.0082    1.5 |   -0.13451    0.001    1.3 |   66.26
+digital-call                     rate     |                     |     102.29      1.9    0.0 |     101.59     0.58    0.0 |   10.35
+digital-call                     div      |                     |    -166.92      1.9    0.0 |    -166.35     0.56    0.0 |   11.02
+digital-call                     v0*      |                     |    -35.908      2.4    0.0 |    -37.398      1.1    0.0 |    4.49
+digital-call                     kappa*   |                     |    -2.1034    0.053    0.0 |     -2.135    0.028    0.0 |    3.68
+digital-call                     theta*   |                     |    -157.26      4.2    0.0 |    -160.82      2.3    0.0 |    3.30
+digital-call                     xi*      |                     |     6.5788     0.21    0.0 |     6.6832     0.13    0.0 |    2.64
+digital-call                     rho*     |                     |    -15.658     0.38    0.0 |    -15.563     0.17    0.0 |    4.96
+digital-call                     ms       |                     |      13.42                 |      13.22
+digital-put                      delta    |    -1.6712   0.0025 |    -1.6692    0.019    0.4 |    -1.6635   0.0056    2.7 |   11.02
+digital-put                      gamma    |    0.14274   0.0065 |     0.1326   0.0082   -1.5 |    0.13451    0.001   -1.3 |   66.26
+digital-put                      rate     |                     |    -197.37      1.9    0.0 |    -196.66     0.58    0.0 |   10.35
+digital-put                      div      |                     |     166.92      1.9    0.0 |     166.35     0.56    0.0 |   11.02
+digital-put                      v0*      |                     |     35.908      2.4    0.0 |     37.398      1.1    0.0 |    4.49
+digital-put                      kappa*   |                     |     2.1034    0.053    0.0 |      2.135    0.028    0.0 |    3.68
+digital-put                      theta*   |                     |     157.26      4.2    0.0 |     160.82      2.3    0.0 |    3.30
+digital-put                      xi*      |                     |    -6.5788     0.21    0.0 |    -6.6832     0.13    0.0 |    2.64
+digital-put                      rho*     |                     |     15.658     0.38    0.0 |     15.563     0.17    0.0 |    4.96
+digital-put                      ms       |                     |      14.91                 |      13.28
+double-barrier-call              delta    |     3.2285   0.0048 |     3.1435    0.089   -4.0 |     3.2397    0.013    1.9 |   48.21
+double-barrier-call              gamma    |    -0.2626   0.0098 |   -0.29951    0.063   -2.2 |   -0.27698   0.0032   -1.5 |  380.07
+double-barrier-call              rate     |                     |     254.14      8.3    0.0 |     261.62      1.2    0.0 |   48.93
+double-barrier-call              div      |                     |     -308.2      8.4    0.0 |    -316.21      1.2    0.0 |   47.41
+double-barrier-call              v0*      |                     |    -23.565      5.9    0.0 |    -19.019      1.9    0.0 |    9.71
+double-barrier-call              kappa*   |                     |   -0.91492     0.12    0.0 |   -0.73782    0.048    0.0 |    6.58
+double-barrier-call              theta*   |                     |    -105.98       10    0.0 |    -87.819      4.1    0.0 |    5.93
+double-barrier-call              xi*      |                     |     3.8241     0.38    0.0 |      3.242     0.19    0.0 |    4.23
+double-barrier-call              rho*     |                     |     -55.85     0.67    0.0 |    -55.187      0.2    0.0 |   11.28
+double-barrier-call              ms       |                     |      19.42                 |      22.81
+double-no-touch                  delta    |    -1.3935    0.004 |     -1.465    0.098   -2.3 |    -1.3642    0.014    4.9 |   51.81
+double-no-touch                  gamma    |   -0.80588   0.0093 |   -0.82183    0.067   -0.9 |   -0.81012   0.0054   -0.4 |  153.20
+double-no-touch                  rate     |                     |    -124.42      4.2    0.0 |     -121.4     0.48    0.0 |   76.14
+double-no-touch                  div      |                     |     91.485      4.2    0.0 |     88.263     0.49    0.0 |   75.11
+double-no-touch                  v0*      |                     |    -308.06        7    0.0 |    -303.68      2.6    0.0 |    7.34
+double-no-touch                  kappa*   |                     |    -4.2583    0.082    0.0 |      -4.23     0.03    0.0 |    7.29
+double-no-touch                  theta*   |                     |    -502.61      7.4    0.0 |    -500.91      2.6    0.0 |    8.16
+double-no-touch                  xi*      |                     |     16.075     0.32    0.0 |     15.891     0.16    0.0 |    4.22
+double-no-touch                  rho*     |                     |    -23.441     0.48    0.0 |    -23.491     0.17    0.0 |    7.73
+double-no-touch                  ms       |                     |      13.56                 |      10.61
+down-and-in-put (part)           delta    |    0.64556   0.0022 |    0.64456    0.037   -0.1 |    0.64693   0.0055    0.5 |   46.46
+down-and-in-put (part)           gamma    |  -0.055891   0.0013 |  -0.060792    0.025   -0.8 |  -0.056209    0.001   -0.2 |  641.63
+down-and-in-put (part)           rate     |                     |     91.096      3.1   -0.0 |     91.638      0.5   -0.0 |   38.61
+down-and-in-put (part)           div      |                     |    -80.435      3.1   -0.0 |    -80.952     0.47   -0.0 |   43.39
+down-and-in-put (part)           v0*      |                     |     4.3215      4.1   -0.0 |     6.9611      1.2   -0.0 |   11.28
+down-and-in-put (part)           kappa*   |                     |    -1.1895    0.073   -0.0 |    -1.2198    0.026   -0.0 |    7.81
+down-and-in-put (part)           theta*   |                     |    -31.273      6.5   -0.0 |    -32.311      2.4   -0.0 |    7.57
+down-and-in-put (part)           xi*      |                     |     4.4593     0.28   -0.0 |     4.4324     0.12   -0.0 |    5.78
+down-and-in-put (part)           rho*     |                     |    -15.675     0.39   -0.0 |    -15.647     0.16   -0.0 |    5.86
+down-and-in-put (part)           ms       |                     |      19.41                 |      21.32
+ladder-call                      refused: numerical smoothing cannot take this script: max() on a quantity that is not one date's spot against a level known today
+one-touch                        refused: numerical smoothing cannot take this script: 249 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+phoenix-autocall                 delta    |    0.35131   0.0072 |    0.33666    0.061   -0.6 |    0.34944    0.023   -0.2 |    6.93
+phoenix-autocall                 gamma    | -0.0024187   0.0069 |  -0.013973    0.041   -0.8 |   0.010439   0.0093    1.7 |   19.34
+phoenix-autocall                 rate     |                     |    -703.28      6.3    0.0 |    -702.45        2    0.0 |    9.79
+phoenix-autocall                 div      |                     |     -108.7      6.1    0.0 |    -109.47      1.7    0.0 |   13.09
+phoenix-autocall                 v0*      |                     |    -121.84      9.4    0.0 |    -122.26      4.6    0.0 |    4.16
+phoenix-autocall                 kappa*   |                     |  -0.064256     0.16    0.0 |  -0.062204    0.086    0.0 |    3.58
+phoenix-autocall                 theta*   |                     |    -401.46       14    0.0 |     -399.5      7.3    0.0 |    3.68
+phoenix-autocall                 xi*      |                     |     1.2941     0.67    0.0 |     1.2118      0.4    0.0 |    2.77
+phoenix-autocall                 rho*     |                     |     9.9834        1    0.0 |     10.326     0.52    0.0 |    3.95
+phoenix-autocall                 ms       |                     |      27.49                 |      36.63
+range-accrual                    refused: numerical smoothing cannot take this script: 498 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+reverse-convertible              delta    |      2.464  0.00092 |     2.4616     0.01   -0.9 |     2.4632    0.006   -0.5 |    2.96
+reverse-convertible              gamma    |   -0.16682  0.00035 |   -0.16687   0.0035   -0.1 |   -0.16661  0.00056    0.5 |   39.47
+reverse-convertible              rate     |                     |    -742.89      1.1    0.0 |    -742.64     0.69    0.0 |    2.53
+reverse-convertible              div      |                     |    -246.16        1    0.0 |    -246.32      0.6    0.0 |    2.96
+reverse-convertible              v0*      |                     |    -175.48      3.2    0.0 |    -175.25      2.7    0.0 |    1.44
+reverse-convertible              kappa*   |                     |    -3.6431    0.081    0.0 |    -3.6228     0.07    0.0 |    1.35
+reverse-convertible              theta*   |                     |    -618.36      6.8    0.0 |    -616.58      5.8    0.0 |    1.37
+reverse-convertible              xi*      |                     |     10.621     0.41    0.0 |      10.52     0.35    0.0 |    1.37
+reverse-convertible              rho*     |                     |    -7.2279     0.34    0.0 |    -7.1243     0.24    0.0 |    2.04
+reverse-convertible              ms       |                     |      14.20                 |      14.05
+shark-fin (part)                 delta    |     3.0817   0.0056 |     3.0594     0.16   -0.6 |     3.1023    0.015    2.8 |  106.79
+shark-fin (part)                 gamma    |   -0.54323    0.012 |   -0.51636     0.12    0.9 |   -0.52676   0.0042    1.4 |  772.74
+shark-fin (part)                 rate     |                     |     298.31       15    0.0 |     301.44      1.5    0.0 |   96.90
+shark-fin (part)                 div      |                     |     -321.1       15    0.0 |    -324.32      1.5    0.0 |   96.37
+shark-fin (part)                 v0*      |                     |    -52.921      7.3    0.0 |    -53.078        2    0.0 |   13.05
+shark-fin (part)                 kappa*   |                     |    -3.1017     0.15    0.0 |    -3.1293    0.056    0.0 |    6.99
+shark-fin (part)                 theta*   |                     |    -241.48       12    0.0 |    -243.07      4.7    0.0 |    7.11
+shark-fin (part)                 xi*      |                     |     10.557     0.49    0.0 |     10.581     0.22    0.0 |    5.08
+shark-fin (part)                 rho*     |                     |    -68.932     0.71    0.0 |    -69.132     0.21    0.0 |   11.68
+shark-fin (part)                 ms       |                     |      19.93                 |      22.60
+twin-win                         refused: numerical smoothing cannot take this script: 250 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+up-and-out-call                  delta    |      3.178   0.0044 |     3.0983    0.087   -4.0 |     3.1903    0.012    2.2 |   50.22
+up-and-out-call                  gamma    |   -0.26361   0.0093 |   -0.29843    0.063   -2.1 |   -0.27682   0.0024   -1.4 |  696.97
+up-and-out-call                  rate     |                     |      264.7      8.3    0.0 |      271.7      1.2    0.0 |   48.97
+up-and-out-call                  div      |                     |    -320.74      8.3    0.0 |    -328.27      1.2    0.0 |   47.67
+up-and-out-call                  v0*      |                     |    -9.1852      5.8    0.0 |    -5.1535      1.6    0.0 |   12.58
+up-and-out-call                  kappa*   |                     |   -0.94513     0.13    0.0 |   -0.78055    0.047    0.0 |    7.34
+up-and-out-call                  theta*   |                     |    -66.325       10    0.0 |    -49.577        4    0.0 |    6.58
+up-and-out-call                  xi*      |                     |     3.7605     0.38    0.0 |     3.2306     0.18    0.0 |    4.67
+up-and-out-call                  rho*     |                     |    -56.242      0.7    0.0 |    -55.506     0.18    0.0 |   15.50
+up-and-out-call                  ms       |                     |      19.56                 |      20.81
+exit 0
+end 2026-12-29 09:38:15
