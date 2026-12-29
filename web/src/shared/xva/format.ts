@@ -1,3 +1,5 @@
+import type { XvaQuoteRisk } from "@/shared/api";
+
 /** Formatting of the xVA page's figures. Money is in the curve's currency. */
 
 const INT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -64,3 +66,10 @@ const TWO = new Intl.NumberFormat("en-US", {
 export function twoDecimals(v: number): string {
 	return TWO.format(v);
 }
+
+/** An adjustment whose sensitivities are shown. */
+export type RiskKey = "cva" | "dva" | "fca" | "fba" | "mva" | "kva";
+
+/** Null for an MVA without margin, a KVA not covered: never offered then. */
+export const riskOf = (r: XvaQuoteRisk, adjustment: RiskKey) =>
+	r[adjustment] ?? { value: 0, error: 0 };
