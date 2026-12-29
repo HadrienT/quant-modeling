@@ -230,7 +230,8 @@ class UnusableDays(BaseModel):
     )
     action: list[str] = Field(
         ...,
-        description="marked_at_mid, marked_by_model, mark_carried, "
+        description="marked_at_mid, marked_by_model, marked_on_index, "
+        "mark_carried, "
         "opening_postponed, closing_postponed.",
     )
     detail: list[str]

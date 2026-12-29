@@ -18350,7 +18350,7 @@
         "description": "The days whose data the engine could not use, and what it did instead\n(quant-backtest ADR-031): one row per day and action, columnar.",
         "properties": {
           "action": {
-            "description": "marked_at_mid, marked_by_model, mark_carried, opening_postponed, closing_postponed.",
+            "description": "marked_at_mid, marked_by_model, marked_on_index, mark_carried, opening_postponed, closing_postponed.",
             "items": {
               "type": "string"
             },

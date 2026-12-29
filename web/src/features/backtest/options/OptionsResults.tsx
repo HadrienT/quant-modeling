@@ -52,7 +52,7 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 				</div>
 				<GrowthChart
 					title="Equity"
-					subtitle="Cash plus the options at their mark: the mid, else Black-76 at the last implied vol, else the last mark."
+					subtitle="Cash plus the options at their mark: the mid, else Black-76 at the last implied vol."
 					dates={data.dates}
 					series={[{ label: "Equity", values: data.equity }]}
 					marks={unusableDates(data)}
@@ -68,6 +68,7 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 				<dd className="font-mono text-ink">
 					{formatNumber(data.marks.mid ?? 0, "integer")} at the mid,{" "}
 					{formatNumber(data.marks.model ?? 0, "integer")} by the model,{" "}
+					{formatNumber(data.marks.index ?? 0, "integer")} on the index close,{" "}
 					{formatNumber(data.marks.carried ?? 0, "integer")} kept from the day
 					before
 				</dd>

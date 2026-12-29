@@ -14,6 +14,7 @@ const REASONS: Record<string, string> = {
 const ACTIONS: Record<string, string> = {
 	marked_at_mid: "Marked at the mid, unchecked",
 	marked_by_model: "Marked by the model",
+	marked_on_index: "Marked by the model, on the index close",
 	mark_carried: "Last mark kept",
 	opening_postponed: "Opening postponed",
 	closing_postponed: "Renewal postponed",
@@ -28,7 +29,9 @@ export function UnusableDays({ data }: { data: BacktestOptions }) {
 	const count = unusableDates(data).length;
 	const estimated = new Set(
 		days.date.filter((_, i) =>
-			["marked_by_model", "mark_carried"].includes(days.action[i]!),
+			["marked_by_model", "marked_on_index", "mark_carried"].includes(
+				days.action[i]!,
+			),
 		),
 	).size;
 	const postponed = new Set(

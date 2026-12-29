@@ -29,7 +29,9 @@ describe("days without usable data", () => {
 		expect(rows[0]).toHaveTextContent("No forward");
 		expect(rows[0]).toHaveTextContent("Opening postponed");
 		expect(rows[0]).toHaveTextContent(run.unusable_days.detail[0]!);
-		expect(within(table).getByText("Last mark kept")).toBeInTheDocument();
+		expect(
+			within(table).getByText("Marked by the model, on the index close"),
+		).toBeInTheDocument();
 		expect(within(table).getByText("Quote off parity")).toBeInTheDocument();
 		expect(
 			screen.getByText(/The equity is an estimate on 3/),

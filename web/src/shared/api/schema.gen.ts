@@ -9529,7 +9529,7 @@ export interface components {
         UnusableDays: {
             /**
              * Action
-             * @description marked_at_mid, marked_by_model, mark_carried, opening_postponed, closing_postponed.
+             * @description marked_at_mid, marked_by_model, marked_on_index, mark_carried, opening_postponed, closing_postponed.
              */
             action: string[];
             /** Date */
