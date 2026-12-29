@@ -281,10 +281,10 @@ def common_day(
                 return day, None
             if as_of not in common:
                 return day, "a euro swap curve is missing"
-            return day, "too few euro swaptions were traded to calibrate its rate model"
+            return day, "too few euro swaptions can be used to calibrate its rate model"
     counts = ", ".join(f"{n} on {day.isoformat()}" for day, n in points.items())
     raise TwoCurrencyUnavailable(
-        f"No day since {oldest.isoformat()} has enough EUR swaption trades to calibrate "
+        f"No day since {oldest.isoformat()} has enough usable EUR swaptions to calibrate "
         f"a model: {MIN_VOL_POINTS} vol points are needed, and the "
         f"{rates_derivatives.MARKET_WINDOW_DAYS} days before each give {counts}"
     )
