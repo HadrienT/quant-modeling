@@ -1234,31 +1234,35 @@ namespace quantModeling::gpu
         // Per thread: the compiled adjoint's checkpoints (the model's
         // state per drawing step, the script's variables and the payoff
         // per date).
-        // In passes (a preintegrated payoff under SLV, #747) the steps no
-        // parameter moves save nothing, and a date saves the whole state.
         long trail_len = 0, drawing = 0, dates = static_cast<long>(events_of(req));
         for (int d : req.model->draws)
             drawing += d ? 1 : 0;
+        // per date, what qm_drive saves: every slot past the model's (the
+        // variables, the payoff, and the last step's forward and variance
+        // when the script reads them)
+        long saved = dates * (layout.n_state() - layout.n_model);
         if (layout.on_line)
         {
-            const int first = scripting::ir::path_data(layout, *req.model, *req.ir, req.discount_mats, req.baseline)
+            // In passes (a preintegrated payoff under SLV, #747) the steps no
+            // parameter moves save nothing, and a date the slots it writes.
+            namespace ir = scripting::ir;
+            const auto writes = ir::event_writes(ir::path_program(*req.ir, req.model->kind, req.model->n_assets, true));
+            const int first = ir::path_data(layout, *req.model, *req.ir, req.discount_mats, req.baseline)
                                   .first_differentiated_step;
-            drawing = dates = 0;
+            drawing = dates = saved = 0;
             for (std::size_t s = static_cast<std::size_t>(first); s < req.model->t.size(); ++s)
             {
                 drawing += req.model->draws[s] ? 1 : 0;
-                dates += req.model->event[s] >= 0 ? 1 : 0;
+                if (const int e = req.model->event[s]; e >= 0)
+                {
+                    ++dates;
+                    const int block = req.ir->event_block[static_cast<std::size_t>(e)];
+                    saved += static_cast<long>(writes[static_cast<std::size_t>(block)].size());
+                }
             }
         }
-        {
-            // per date, what qm_drive saves: every slot past the
-            // model's (the variables, the payoff, and the last step's
-            // forward and variance when the script reads them)
-            // per drawing step: the model's state and the survivals'
-            // running products
-            trail_len = drawing * (layout.n_model + layout.n_surv) +
-                        dates * (layout.n_state() - (layout.on_line ? 0 : layout.n_model));
-        }
+        // per drawing step: the model's state and the survivals' running products
+        trail_len = drawing * (layout.n_model + layout.n_surv) + saved;
         trail_len = std::max<long>(trail_len, 1);
         // and its gradient trail's pairs, at most: every statement of a
         // block runs at most once a run (the IR has no loops), so the

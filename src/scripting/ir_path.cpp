@@ -1697,6 +1697,21 @@ namespace quantModeling::scripting::ir
         val.assign(std::max<std::size_t>(longest, 1), 0.0);
     }
 
+    std::vector<std::vector<int>> event_writes(const PathProgram &p)
+    {
+        std::vector<std::vector<int>> out;
+        for (const Block &event : p.events)
+        {
+            std::vector<int> &slots = out.emplace_back();
+            for (const Out &o : event.outs)
+                if (o.cls == Op::State && o.index < p.layout.n_state())
+                    slots.push_back(o.index);
+            std::sort(slots.begin(), slots.end());
+            slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+        }
+        return out;
+    }
+
     double run_path(const PathProgram &p, const PathData &data, const DeviceModel &model, const Script &script,
                     mc::PathDraws &draws, double sign, PathScratch &scratch)
     {

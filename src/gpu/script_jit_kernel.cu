@@ -670,6 +670,7 @@ extern "C" __device__ void qm_step_adjoint(const QmFrame *f);
 extern "C" __device__ void qm_event_adjoint(int kind, const QmFrame *f);
 extern "C" __device__ double qm_path(const void *unit, void *draws);
 extern "C" __device__ int qm_passes();
+extern "C" __device__ int qm_event_saves(int kind, int slot);
 
 /**
  * One path forward, then back (blueprint/wp/27-ir-ad.md §5.2). Forward, the
@@ -686,8 +687,9 @@ extern "C" __device__ int qm_passes();
  * in the unit's strided rows (their count is the request's data: one kernel
  * serves every curve, issue #560).
  * In passes (qm_passes(), ir_preintegration.hpp "on a line") a step names its
- * draws, a date saves the whole state, since the end of a pass starts the next
- * path, and the first passes, which no parameter moves, save nothing.
+ * draws, a date saves the slots it writes, the model's among them (the end of
+ * a pass starts the next path), and the first passes, which no parameter moves,
+ * save nothing.
  */
 extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *st, double *ast, double *lth)
 {
@@ -737,7 +739,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
             continue;
         if (back)
             for (int i = date0; i < n_state; ++i)
-                ck[(c++) * rows] = st[i];
+                if (!passes || qm_event_saves(u.kind[e], i))
+                    ck[(c++) * rows] = st[i];
         f.dat = u.event_rows + e * event_cols;
         f.tm = u.terms + u.term_begin[e];
         qm_event(u.kind[e], &f);
@@ -783,7 +786,8 @@ extern "C" __device__ double qm_drive(const void *unit_, void *draws_, double *s
         if (e >= 0)
         {
             for (int i = n_state - 1; i >= date0; --i)
-                st[i] = ck[(--c) * rows];
+                if (!passes || qm_event_saves(u.kind[e], i))
+                    st[i] = ck[(--c) * rows];
             f.dat = u.event_rows + e * event_cols;
             f.tm = u.terms + u.term_begin[e];
             qm_event_adjoint(u.kind[e], &f);

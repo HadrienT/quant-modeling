@@ -230,6 +230,10 @@ namespace quantModeling::scripting::ir
         std::vector<Block> events; ///< the script's distinct blocks, bound to the state
     };
 
+    /// Per event block, the checkpointed slots it writes, in order: what an
+    /// adjoint in passes (PathLayout::on_line) saves before it.
+    std::vector<std::vector<int>> event_writes(const PathProgram &program);
+
     /// "" when `path_program` covers the model, else why not.
     std::string path_program_unsupported(DeviceModel::Kind kind, int n_assets);
     /// The same, for a script: its bridge survivals need one underlying
