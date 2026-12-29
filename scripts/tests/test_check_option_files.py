@@ -116,6 +116,19 @@ def test_what_cannot_is_refused_before_the_site_is_touched(site, settings, why):
             assert touch not in calls, command
 
 
+@pytest.mark.parametrize("what", ["folder", "file"])
+def test_files_the_container_could_not_read_are_refused(site, what):
+    folder = site.parent / "data-ingest/my files"
+    held = folder / "chain_history/optionsdx/2021-07.parquet"
+    held.parent.mkdir()
+    held.touch(mode=0o644)
+    settings = f"QM_OPTION_HISTORY=files\nQM_OPTION_FILES_DIR={FOLDER}"
+    assert run(site, settings, "check_option_files.sh")[0].returncode == 0
+    (folder if what == "folder" else held).chmod(0o700 if what == "folder" else 0o600)
+    done, _ = run(site, settings, "check_option_files.sh")
+    assert done.returncode == 1 and "cannot be read by the container" in done.stderr
+
+
 def test_the_default_folder_comes_with_the_checkout():
     """With no setting and no script, a bare `docker compose up` has its mount."""
     tracked = subprocess.run(
