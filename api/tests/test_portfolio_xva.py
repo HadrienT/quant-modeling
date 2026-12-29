@@ -223,7 +223,9 @@ def test_a_hazard_on_the_level_of_rates_reads_the_side_of_the_swap(payer):
     before = plain["adjustments"]["cva"]
     for body in (up, down):
         assert title in [s["title"] for s in body["methodology"]]
-        assert body["adjustments"]["cva_independent"] == before
+        test_xva._expect_unmoved(
+            body["adjustments"]["cva_independent"], before, body, plain
+        )
         # The only trade carries the whole CVA.
         (trade,) = body["trades"]
         assert trade["marginal_cva"] == pytest.approx(
