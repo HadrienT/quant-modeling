@@ -256,7 +256,9 @@ def store(monkeypatch):
     monkeypatch.setattr(xva_fx, "market", two_currency_market)
     # Every curve is stored on the day of the dollar one (test_xva_dates.py has
     # the other case).
-    monkeypatch.setattr(xva_fx, "common_day", lambda as_of, today, two_curves: as_of)
+    monkeypatch.setattr(
+        xva_fx, "common_day", lambda as_of, today, two_curves: (as_of, None)
+    )
     events = []
     monkeypatch.setattr(
         xva_router,

@@ -1,6 +1,6 @@
-"""The day a netting set is valued on (issue #1014): the latest one with every swap
-curve it needs, and nothing later than the date asked. The curves come from a fake
-store by product and by day, the rest from test_xva.
+"""The day a netting set is valued on (issues #1014, #1028): the latest one with every
+swap curve and enough swaptions, and nothing later than the date asked. The curves
+come from a fake store by product and by day, the rest from test_xva.
 """
 
 from __future__ import annotations
@@ -72,6 +72,7 @@ def test_euros_are_valued_on_the_last_day_with_every_curve(curves, two):
     assert r.market.curve_as_of == BEFORE
     (said,) = dated(r)
     assert BEFORE.isoformat() in said and DAY.isoformat() in said
+    assert "a euro swap curve is missing" in said
     assert "Its trades" not in said  # for a portfolio only
     # Nothing of the later day is left: it is the run asked the day before.
     asked_before = compute(today=BEFORE, euro_two_curves=two)
@@ -160,3 +161,77 @@ def test_the_route_values_it_too(curves, monkeypatch):
     )
     assert r.status_code == 200, r.text
     assert r.json()["market"]["curve_as_of"] == BEFORE.isoformat()
+
+
+# ── Too few euro swaptions (issue #1028) ─────────────────────────────────────
+
+
+@pytest.fixture
+def quiet(curves, monkeypatch):
+    """Every curve on every day, and EUR swaptions on one day only: the first of
+    the window of BEFORE, which that of DAY no longer reaches."""
+    traded = BEFORE - timedelta(days=rates_derivatives.MARKET_WINDOW_DAYS)
+    for product in (SOFR, EURIBOR, ESTR):
+        curves[product] = {d: CURVE for d in (DAY, BEFORE, traded)}
+    state = {"points": len(POINTS), "days": [traded] * 3}
+    dollars = db.dtcc_swaption_trades
+
+    def trades(product, since):
+        if product == SOFR:
+            return dollars(product, since)
+        return [
+            trade(e, t, vol=0.0125 - 0.0002 * t, day=day)
+            for e, t in POINTS[: state["points"]]
+            for day in state["days"]
+            if day >= since
+        ]
+
+    monkeypatch.setattr(db, "dtcc_swaption_trades", trades)
+    return state
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_a_day_with_too_few_euro_swaptions_is_passed_over(quiet, two):
+    r = compute(euro_two_curves=two)
+    assert r.market.curve_as_of == BEFORE
+    (said,) = dated(r)
+    assert f"on {DAY} too few euro swaptions can be used" in said
+    asked_before = compute(today=BEFORE, euro_two_curves=two)
+    assert r.adjustments == asked_before.adjustments and not dated(asked_before)
+    assert compute("single_swap").market.curve_as_of == DAY
+
+
+def test_three_points_are_enough_and_two_are_not(quiet):
+    quiet["points"] = 3
+    assert compute().market.curve_as_of == BEFORE
+    quiet["points"] = 2
+    with pytest.raises(xva.XvaUnavailable) as error:
+        compute()
+    assert f"give 0 on {DAY}, 2 on {BEFORE}" in str(error.value)
+
+
+def test_the_overnight_curve_counts_in_the_vols_too(quiet, curves):
+    """Without the €STR curve of their day, the swaptions give no point."""
+    curves[ESTR] = {d: CURVE for d in (DAY, BEFORE)}
+    assert compute().market.curve_as_of == BEFORE
+    with pytest.raises(xva.XvaUnavailable, match="enough usable EUR swaptions"):
+        compute(euro_two_curves=True)
+
+
+def test_the_day_chosen_is_one_the_euro_market_is_built_on(quiet):
+    """The same count in common_day and in the calibration, which refuses DAY."""
+    for two in (False, True):
+        day, _ = COMMON_DAY(DAY, DAY, two)
+        assert day == BEFORE
+        assert xva_fx._foreign_rates(day, two).vol_points == len(POINTS)
+        with pytest.raises(xva_fx.TwoCurrencyUnavailable, match="Only 0 EUR"):
+            xva_fx._foreign_rates(DAY, two)
+
+
+def test_swaptions_traded_after_a_day_do_not_count_for_it(quiet):
+    """A point takes three trades: BEFORE has two and DAY one, which BEFORE must
+    not borrow."""
+    quiet["days"] = [quiet["days"][0]] * 2 + [DAY]
+    with pytest.raises(xva.XvaUnavailable) as error:
+        compute()
+    assert f"give 0 on {DAY}, 0 on {BEFORE}" in str(error.value)
