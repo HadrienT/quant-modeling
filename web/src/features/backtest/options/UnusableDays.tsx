@@ -34,9 +34,13 @@ export function UnusableDays({ data }: { data: BacktestOptions }) {
 			),
 		),
 	).size;
-	const postponed = new Set(
-		days.date.filter((_, i) => days.action[i]!.endsWith("postponed")),
-	).size;
+	// A sale refused for lack of a quote waits too: the journal holds it.
+	const postponed = new Set([
+		...days.date.filter((_, i) => days.action[i]!.endsWith("postponed")),
+		...data.journal.date.filter(
+			(_, i) => data.journal.event[i] === "rejected_no_quote",
+		),
+	]).size;
 	return (
 		<div className="rounded-md border border-hairline bg-surface">
 			<PanelHeader label="Days without usable data">
@@ -46,7 +50,7 @@ export function UnusableDays({ data }: { data: BacktestOptions }) {
 			</PanelHeader>
 			<p className="px-4 py-3 text-sm text-ink-secondary">
 				{count === 0
-					? "Every close of this run had the data its rules needed."
+					? "None listed by the engine. An expiry whose forward was rejected that day is not read, so the rules may have passed over it without a line here."
 					: `The equity is an estimate on ${estimated} of these days, and a trade waited for the next close on ${postponed}. Such days are more frequent in a crisis: read the drawdown and the volatility of this run with them in mind.`}
 			</p>
 			{count > 0 && (

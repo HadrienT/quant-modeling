@@ -8994,8 +8994,16 @@
             "type": "array"
           },
           "price": {
+            "description": "None on a refused order: there was no usable quote.",
             "items": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Price",
             "type": "array"

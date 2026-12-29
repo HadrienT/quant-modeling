@@ -49,8 +49,6 @@ describe("days without usable data", () => {
 				detail: [],
 			},
 		});
-		expect(
-			screen.getByText(/had the data its rules needed/),
-		).toBeInTheDocument();
+		expect(screen.getByText(/None listed by the engine/)).toBeInTheDocument();
 	});
 });

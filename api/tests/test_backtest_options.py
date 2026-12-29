@@ -2,6 +2,7 @@
 its forwards and the settlements, reshaped for `qb.option_strategy`, on a
 synthetic Black-76 market whose rows stand for the database's."""
 
+import json
 import math
 import os
 import time
@@ -150,6 +151,30 @@ def test_a_day_without_a_forward_is_shown_and_does_not_stop_the_run(store, monke
     assert days.expiry == [clean.journal.expiry[0]]
     assert (days.reason, days.action) == (["no_forward"], ["marked_at_mid"])
     assert result.equity == pytest.approx(clean.equity)
+
+
+def test_a_refused_renewal_is_a_readable_result(store, monkeypatch):
+    """Its journal line has no price: null, since NaN is not JSON."""
+    script = SCRIPT.replace("roll at_expiry", "roll every(5d)")
+    assert script != SCRIPT
+    request = options.OptionStrategyRequest(
+        script=script, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal
+    held, due = (first.expiry[0], first.strike[0]), first.date[1]
+
+    def quotes(*args):
+        rows = [list(q) for q in store.quotes(*args)]
+        for q in rows:
+            if q[0] == due and (q[1], q[3]) == held and not q[2]:
+                q[4] = 0.0
+        return [tuple(q) for q in rows]
+
+    monkeypatch.setattr(db, "option_history_quotes", quotes)
+    result = options.run_option_strategy(request)
+    line = result.journal.event.index("rejected_no_quote")
+    assert result.journal.date[line] == due and result.journal.price[line] is None
+    json.dumps(result.model_dump(mode="json"), allow_nan=False)
 
 
 def test_the_weeklies_settle_on_the_close_and_read_no_settlement(store):

@@ -5479,8 +5479,11 @@ export interface components {
             expiry: string[];
             /** Mid */
             mid: (number | null)[];
-            /** Price */
-            price: number[];
+            /**
+             * Price
+             * @description None on a refused order: there was no usable quote.
+             */
+            price: (number | null)[];
             /** Quantity */
             quantity: number[];
             /** Strike */
