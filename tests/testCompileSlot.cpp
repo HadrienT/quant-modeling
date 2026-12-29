@@ -99,16 +99,22 @@ namespace quantModeling::gpu
         for (int i = 0; i < 20; ++i)
         {
             int at_request = 0;
+            std::atomic<bool> served{false};
             std::thread request(
                 [&]
                 {
                     const CompileSlot::Hold hold(slot, Caller::Request);
                     at_request = started;
+                    served = true;
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                     // the background let the request finish
                     EXPECT_EQ(started, at_request);
                 });
+            while (slot.requests_waiting() == 0 && !served)
+                std::this_thread::yield();
+            const int when_waiting = started; // one that took the slot may not have counted itself yet
             request.join();
+            EXPECT_LE(at_request, when_waiting + 1);
         }
         // A request that waits keeps the background out until it is served.
         std::thread first, second;

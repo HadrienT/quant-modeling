@@ -637,7 +637,9 @@ image builds** (issue #560):
    last use (issue #786: on 2026-12-19 the cache held 3,645 kernels against
    the image's 371, and compiling them all again held one of the container's
    two cores for hours). A request never waits for this rebuild unless its own
-   kernel must be compiled, and then for one compilation at most (until
+   kernel must be compiled, and then for
+   one of the rebuild's compilations at most per kernel, after the other
+   requests' (until
    2026-12-29 every script on the GPU waited, and timed out: 1,596 stale kernels
    after a change of the embedded kernel). The rebuild still keeps one core
    busy. Nothing is priced and no GPU memory is taken. Logs

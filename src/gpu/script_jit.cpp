@@ -1,6 +1,7 @@
 #include "script_jit.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <cstdint>
@@ -305,23 +306,26 @@ namespace quantModeling::gpu::jit
 
         /// Written to a temporary file and renamed: a reader never sees half
         /// a file, and two processes writing the same kernel write the same
-        /// bytes. Failures are silent (the cache is an optimisation).
-        void write_disk(const std::string &source, int kernel, int arch, const Compiled &c)
+        /// bytes. False when the file
+        /// could not be written, a full disk for instance (the cache is an
+        /// optimisation: a request goes on without it).
+        bool write_disk(const std::string &source, int kernel, int arch, const Compiled &c)
         {
             const std::filesystem::path path = disk_path(source, kernel, arch);
             if (path.empty())
-                return;
+                return false;
             std::error_code ec;
             std::filesystem::create_directories(path.parent_path(), ec);
             if (ec)
-                return;
+                return false;
             std::filesystem::path tmp = path;
-            tmp += ".tmp" + std::to_string(static_cast<long long>(
-                                std::chrono::steady_clock::now().time_since_epoch().count()));
+            static std::atomic<unsigned> serial{0};
+            tmp += ".tmp" + std::to_string(static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count())) +
+                   "-" + std::to_string(serial++); // two threads may write the same kernel
             {
                 std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
                 if (!out)
-                    return;
+                    return false;
                 const std::uint64_t linked_with = kernel_hash(kernel), source_size = source.size(),
                                     cubin_size = c.cubin.size();
                 const std::int32_t stored_arch = arch, stored_kernel = kernel;
@@ -333,16 +337,20 @@ namespace quantModeling::gpu::jit
                 out.write(reinterpret_cast<const char *>(&cubin_size), sizeof cubin_size);
                 out.write(source.data(), static_cast<std::streamsize>(source.size()));
                 out.write(c.cubin.data(), static_cast<std::streamsize>(c.cubin.size()));
+                out.close(); // the last bytes reach the disk here
                 if (!out)
                 {
-                    out.close();
                     std::filesystem::remove(tmp, ec);
-                    return;
+                    return false;
                 }
             }
             std::filesystem::rename(tmp, path, ec);
             if (ec)
+            {
                 std::filesystem::remove(tmp, ec);
+                return false;
+            }
+            return true;
         }
 
         /// The cubin stored for this source in the kernel cache, else among
@@ -410,19 +418,24 @@ namespace quantModeling::gpu::jit
         /// A stale kernel's source compiled again onto the disk, after every
         /// request that waits for a compilation. Not kept in memory: the
         /// process may never price the script, and there can be thousands.
-        bool rebuild_on_disk(const std::string &source, int kernel, int arch)
+        enum class OnDisk
+        {
+            Ready,
+            DoesNotCompile,
+            NotWritten
+        };
+        OnDisk rebuild_on_disk(const std::string &source, int kernel, int arch)
         {
             if (read_disk(source, kernel, arch)) // the image's, or a request built it already
-                return true;
+                return OnDisk::Ready;
             const CompileSlot::Hold hold(compile_slot(), CompileSlot::Caller::Background);
             if (read_disk(source, kernel, arch)) // while this waited
-                return true;
+                return OnDisk::Ready;
             std::string why;
             const std::shared_ptr<const Compiled> built = build(source, kernel, arch, why);
             if (!built)
-                return false;
-            write_disk(source, kernel, arch, *built);
-            return true;
+                return OnDisk::DoesNotCompile;
+            return write_disk(source, kernel, arch, *built) ? OnDisk::Ready : OnDisk::NotWritten;
         }
     } // namespace
 
@@ -516,9 +529,12 @@ namespace quantModeling::gpu::jit
             const std::filesystem::path target = disk_path(source, kernel, arch);
             std::error_code absent;
             const auto target_used = std::filesystem::last_write_time(target, absent); // a request may have built it already
-            const bool ok = rebuild_on_disk(source, kernel, arch);
+            const OnDisk result = rebuild_on_disk(source, kernel, arch);
+            const bool ok = result == OnDisk::Ready;
             ok ? ++out.rebuilt : ++out.failed;
-            if (ok) // a rebuild is not a use: the age is the script's
+            if (result == OnDisk::NotWritten)
+                break; // a full disk: the stale files keep their sources for the next start
+            if (ok)    // a rebuild is not a use: the age is the script's
                 std::filesystem::last_write_time(target, absent ? used : std::max(used, target_used), ec);
             std::filesystem::remove(path, ec);
         }

@@ -422,7 +422,7 @@ namespace quantModeling
 
         gpu::ScriptKernelsRebuilt r;
         std::atomic<bool> done{false};
-        std::thread rebuild(
+        std::jthread rebuild( // joins if a price throws
             [&]
             {
                 r = gpu::rebuild_script_kernels(0);
@@ -440,6 +440,23 @@ namespace quantModeling
         EXPECT_EQ(r.rebuilt, kStale);
         EXPECT_EQ(r.failed, 0);
         EXPECT_GE(priced, 5 * kStale);
+
+        // Nor for the compilation another request asked for.
+        done = false;
+        std::jthread other(
+            [&]
+            {
+                price("105.1111");
+                done = true;
+            });
+        priced = 0;
+        while (!done)
+        {
+            EXPECT_TRUE(same_bits(price(ready).npv(), alone.npv()));
+            priced += !done;
+        }
+        other.join();
+        EXPECT_GE(priced, 5);
 
         unsetenv("QM_KERNEL_CACHE_DIR");
         gpu::forget_compiled_scripts();
