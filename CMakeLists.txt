@@ -614,6 +614,7 @@ if(QM_BUILD_TESTS)
     tests/testRoughKernelFactors.cpp
     tests/testSchwartzSmithSimModel.cpp
     tests/testThreadPool.cpp
+    tests/testCompileSlot.cpp
     tests/testThreadLocale.cpp
     tests/testRNGSkipTo.cpp
     tests/testParallelAAD.cpp

@@ -1,6 +1,7 @@
 #include "script_jit.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <nvJitLink.h>
 #include <nvrtc.h>
 
+#include "quantModeling/gpu/compile_slot.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/gpu/script.hpp"
 #include "quantModeling/gpu/thread_locale.hpp"
@@ -304,23 +306,26 @@ namespace quantModeling::gpu::jit
 
         /// Written to a temporary file and renamed: a reader never sees half
         /// a file, and two processes writing the same kernel write the same
-        /// bytes. Failures are silent (the cache is an optimisation).
-        void write_disk(const std::string &source, int kernel, int arch, const Compiled &c)
+        /// bytes. False when the file
+        /// could not be written, a full disk for instance (the cache is an
+        /// optimisation: a request goes on without it).
+        bool write_disk(const std::string &source, int kernel, int arch, const Compiled &c)
         {
             const std::filesystem::path path = disk_path(source, kernel, arch);
             if (path.empty())
-                return;
+                return false;
             std::error_code ec;
             std::filesystem::create_directories(path.parent_path(), ec);
             if (ec)
-                return;
+                return false;
             std::filesystem::path tmp = path;
-            tmp += ".tmp" + std::to_string(static_cast<long long>(
-                                std::chrono::steady_clock::now().time_since_epoch().count()));
+            static std::atomic<unsigned> serial{0};
+            tmp += ".tmp" + std::to_string(static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count())) +
+                   "-" + std::to_string(serial++); // two threads may write the same kernel
             {
                 std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
                 if (!out)
-                    return;
+                    return false;
                 const std::uint64_t linked_with = kernel_hash(kernel), source_size = source.size(),
                                     cubin_size = c.cubin.size();
                 const std::int32_t stored_arch = arch, stored_kernel = kernel;
@@ -332,16 +337,20 @@ namespace quantModeling::gpu::jit
                 out.write(reinterpret_cast<const char *>(&cubin_size), sizeof cubin_size);
                 out.write(source.data(), static_cast<std::streamsize>(source.size()));
                 out.write(c.cubin.data(), static_cast<std::streamsize>(c.cubin.size()));
+                out.close(); // the last bytes reach the disk here
                 if (!out)
                 {
-                    out.close();
                     std::filesystem::remove(tmp, ec);
-                    return;
+                    return false;
                 }
             }
             std::filesystem::rename(tmp, path, ec);
             if (ec)
+            {
                 std::filesystem::remove(tmp, ec);
+                return false;
+            }
+            return true;
         }
 
         /// The cubin stored for this source in the kernel cache, else among
@@ -363,6 +372,8 @@ namespace quantModeling::gpu::jit
 
         struct Cache
         {
+            /// The maps', never held through a disk read or a compilation: a
+            /// script whose kernel is ready takes it several times a run.
             std::mutex mu;
             /// (architecture, source) -> its cubin, or the reason it failed.
             std::map<std::tuple<int, int, std::string>, std::pair<std::shared_ptr<const Compiled>, std::string>> built;
@@ -376,6 +387,55 @@ namespace quantModeling::gpu::jit
         {
             static Cache c;
             return c;
+        }
+
+        /// Where the compilations queue: one at a time, a request's first.
+        CompileSlot &compile_slot()
+        {
+            static CompileSlot s;
+            return s;
+        }
+
+        /// The architecture to compile for; 0 and `why` when it is unknown.
+        int target_arch(int device, std::string &why)
+        {
+            // A compile-only process (issue #560) names its architecture and
+            // never asks the driver: NVRTC and nvJitLink need neither a GPU nor
+            // the driver, only the target.
+            if (const int only = compile_only_arch(); only != 0)
+                return only;
+            if (!driver().ok)
+            {
+                why = "the CUDA driver does not expose the module functions";
+                return 0;
+            }
+            const int arch = arch_of(device);
+            if (arch == 0)
+                why = "the device's architecture is unknown";
+            return arch;
+        }
+
+        /// A stale kernel's source compiled again onto the disk, after every
+        /// request that waits for a compilation. Not kept in memory: the
+        /// process may never price the script, and there can be thousands.
+        enum class OnDisk
+        {
+            Ready,
+            DoesNotCompile,
+            NotWritten
+        };
+        OnDisk rebuild_on_disk(const std::string &source, int kernel, int arch)
+        {
+            if (read_disk(source, kernel, arch)) // the image's, or a request built it already
+                return OnDisk::Ready;
+            const CompileSlot::Hold hold(compile_slot(), CompileSlot::Caller::Background);
+            if (read_disk(source, kernel, arch)) // while this waited
+                return OnDisk::Ready;
+            std::string why;
+            const std::shared_ptr<const Compiled> built = build(source, kernel, arch, why);
+            if (!built)
+                return OnDisk::DoesNotCompile;
+            return write_disk(source, kernel, arch, *built) ? OnDisk::Ready : OnDisk::NotWritten;
         }
     } // namespace
 
@@ -410,8 +470,8 @@ namespace quantModeling::gpu::jit
     {
         Rebuilt out;
         const std::string dir = disk_cache_dir();
-        const int arch = compile_only_arch() != 0 ? compile_only_arch() : driver().ok ? arch_of(device)
-                                                                                      : 0;
+        std::string no_arch;
+        const int arch = target_arch(device, no_arch);
         std::error_code ec;
         if (dir.empty() || arch == 0 || !std::filesystem::is_directory(dir, ec))
             return out;
@@ -469,10 +529,12 @@ namespace quantModeling::gpu::jit
             const std::filesystem::path target = disk_path(source, kernel, arch);
             std::error_code absent;
             const auto target_used = std::filesystem::last_write_time(target, absent); // a request may have built it already
-            std::string why;
-            const bool ok = compile(source, kernel, device, why) != nullptr; // reads, or builds and writes, the current file
+            const OnDisk result = rebuild_on_disk(source, kernel, arch);
+            const bool ok = result == OnDisk::Ready;
             ok ? ++out.rebuilt : ++out.failed;
-            if (ok) // a rebuild is not a use: the age is the script's
+            if (result == OnDisk::NotWritten)
+                break; // a full disk: the stale files keep their sources for the next start
+            if (ok)    // a rebuild is not a use: the age is the script's
                 std::filesystem::last_write_time(target, absent ? used : std::max(used, target_used), ec);
             std::filesystem::remove(path, ec);
         }
@@ -554,43 +616,49 @@ namespace quantModeling::gpu::jit
     {
         if (cached)
             *cached = false;
-        // A compile-only process (issue #560) names its architecture and
-        // never asks the driver: NVRTC and nvJitLink need neither a GPU nor
-        // the driver, only the target.
-        const int only = compile_only_arch();
-        if (only == 0 && !driver().ok)
-        {
-            why = "the CUDA driver does not expose the module functions";
-            return nullptr;
-        }
-        const int arch = only != 0 ? only : arch_of(device);
+        const int arch = target_arch(device, why);
         if (arch == 0)
-        {
-            why = "the device's architecture is unknown";
             return nullptr;
-        }
         Cache &c = cache();
-        // One compilation at a time: the same script asked twice at once is
-        // built once.
-        const std::lock_guard<std::mutex> lock(c.mu);
         const auto key = std::make_tuple(kernel, arch, events_source);
-        const auto it = c.built.find(key);
-        if (it != c.built.end())
+        // This source's entry, a failure's included (null and its reason).
+        const auto in_memory = [&](std::shared_ptr<const Compiled> &found)
         {
+            const std::lock_guard<std::mutex> lock(c.mu);
+            const auto it = c.built.find(key);
+            if (it == c.built.end())
+                return false;
+            found = it->second.first;
             why = it->second.second;
             if (cached)
-                *cached = it->second.first != nullptr;
-            return it->second.first;
-        }
-        std::shared_ptr<const Compiled> built = read_disk(events_source, kernel, arch);
-        if (!built)
+                *cached = found != nullptr;
+            return true;
+        };
+        // Kept for the life of the process. Two threads may have read the same
+        // file: both get the first one's cubin, which `loaded` is keyed by.
+        const auto keep = [&](std::shared_ptr<const Compiled> built)
         {
-            built = build(events_source, kernel, arch, why);
-            if (built)
-                write_disk(events_source, kernel, arch, *built);
-        }
-        c.built.emplace(key, std::make_pair(built, why));
-        return built;
+            const std::lock_guard<std::mutex> lock(c.mu);
+            const auto &entry = c.built.emplace(key, std::make_pair(std::move(built), why)).first->second;
+            why = entry.second;
+            return entry.first;
+        };
+        std::shared_ptr<const Compiled> found;
+        if (in_memory(found))
+            return found;
+        if (auto read = read_disk(events_source, kernel, arch))
+            return keep(std::move(read));
+        // One compilation at a time: the same script asked twice at once is
+        // built once, the second finds it when its turn comes.
+        const CompileSlot::Hold hold(compile_slot(), CompileSlot::Caller::Request);
+        if (in_memory(found))
+            return found;
+        if (auto read = read_disk(events_source, kernel, arch)) // the rebuild's, meanwhile
+            return keep(std::move(read));
+        std::shared_ptr<const Compiled> built = build(events_source, kernel, arch, why);
+        if (built)
+            write_disk(events_source, kernel, arch, *built);
+        return keep(std::move(built));
     }
 
     void *kernel(const std::shared_ptr<const Compiled> &c, int device, const char *name, std::string &why)
