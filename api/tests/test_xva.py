@@ -1415,22 +1415,33 @@ _ROUTE_FIELDS = {
 }
 
 
-def _expect_same_figures(got, want, path="response"):
+def _expect_same_figures(got, want, path="response", rel=1e-9, abs=1e-6):
     """Every figure of two responses, to 1e-9 of its value (a millionth of a
     currency unit for one that is zero to rounding), everything else equal."""
     if isinstance(want, dict):
         assert set(got) == set(want), path
         for key in want:
             if path != "response" or key not in _ROUTE_FIELDS:
-                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+                _expect_same_figures(got[key], want[key], f"{path}.{key}", rel, abs)
     elif isinstance(want, list):
         assert len(got) == len(want), path
         for k, (a, b) in enumerate(zip(got, want)):
-            _expect_same_figures(a, b, f"{path}[{k}]")
+            _expect_same_figures(a, b, f"{path}[{k}]", rel, abs)
     elif isinstance(want, float) and got is not None:
-        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+        assert got == pytest.approx(want, rel=rel, abs=abs), path
     else:
         assert got == want, path
+
+
+def _expect_unmoved(got, want, body, plain):
+    """Figures of `body` that its options leave as in `plain`: to the bit when
+    both responses come from the same device by the same route. An option that
+    the card does not reduce sends its request to the cube, whose sums are the
+    reduction's to the last bits only (#1012)."""
+    if all(body[route] == plain[route] for route in ("device", "evaluation")):
+        assert got == want
+    else:
+        _expect_same_figures(got, want, "figures", rel=1e-12, abs=1e-9)
 
 
 @pytest.mark.parametrize(
@@ -1630,14 +1641,22 @@ def test_the_stressed_calibration_is_the_most_volatile_period_of_credit_stress(
     assert s["sigma"] > s["current_sigma"] and s["retained_today"] == "stressed"
     assert s["ead_today_stressed"] == k["ead_today"] > s["ead_today_current"]
     alone = run(capital={"method": "internal_model"}, historical=historical)
-    assert s["ead_today_current"] == alone["capital"]["ead_today"]
-    assert s["kva_current"]["value"] == alone["adjustments"]["kva"]
+    _expect_unmoved(
+        [s["ead_today_current"], s["kva_current"]["value"]],
+        [alone["capital"]["ead_today"], alone["adjustments"]["kva"]],
+        body,
+        alone,
+    )
     assert body["adjustments"]["kva"] <= s["kva_stressed"]["value"] + 1e-9
     assert body["adjustments"]["kva"] < s["kva_current"]["value"]
     # Off by default, and nothing but the capital moves.
     assert alone["capital"]["stressed"] is None
-    assert body["adjustments"]["cva"] == alone["adjustments"]["cva"]
-    assert body["exposure"] == alone["exposure"]
+    _expect_unmoved(
+        [body["adjustments"]["cva"], body["exposure"]],
+        [alone["adjustments"]["cva"], alone["exposure"]],
+        body,
+        alone,
+    )
     # The window is a market input of the audit record.
     names = [n for n, *_ in xva.market_inputs(xva_schemas.XvaResponse(**body))]
     assert "stressed_volatility:DGS3MO" in names
@@ -1688,9 +1707,13 @@ def test_the_ead_path_by_path_keeps_today_and_says_what_it_adds_to_the_kva():
     a, b = profile["capital"], by_path["capital"]
     assert (a["future_ead"], b["future_ead"]) == ("expected_profile", "path_by_path")
     assert a["kva_dispersion"] is None and b["stressed"] is None
-    assert b["ead_today"] == a["ead_today"]
     kva = by_path["adjustments"]["kva"]
-    assert b["kva_expected_profile"]["value"] == profile["adjustments"]["kva"]
+    _expect_unmoved(
+        [b["ead_today"], b["kva_expected_profile"]["value"]],
+        [a["ead_today"], profile["adjustments"]["kva"]],
+        by_path,
+        profile,
+    )
     assert b["kva_dispersion"]["value"] == pytest.approx(
         kva - profile["adjustments"]["kva"]
     )
@@ -2076,7 +2099,7 @@ def test_wrong_way_risk_in_every_adjustment_is_given_beside_the_others(store):
     for name in ("adjustments", "adjustments_uncollateralised"):
         a, w = body[name], body[name]["wrong_way"]
         # Nothing that was there moves.
-        assert {**a, "wrong_way": None} == plain[name]
+        _expect_unmoved({**a, "wrong_way": None}, plain[name], body, plain)
         assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
         assert w["fva"]["value"] == pytest.approx(
             w["fca"]["value"] + w["fba"]["value"], rel=1e-12
@@ -2157,7 +2180,7 @@ def test_the_funding_of_the_collateral_of_the_day(store):
     plain, body = run(**asked), run(**asked, funding_detail=True)
     for name in ("adjustments", "adjustments_uncollateralised"):
         assert plain[name]["funding"] is None
-        assert {**body[name], "funding": None} == plain[name]
+        _expect_unmoved({**body[name], "funding": None}, plain[name], body, plain)
     a = body["adjustments_uncollateralised"]
     f = a["funding"]
     # Without collateral there is no lag to leave out.
@@ -2169,6 +2192,113 @@ def test_the_funding_of_the_collateral_of_the_day(store):
     f = body["adjustments"]["funding"]
     assert a["fca"] < f["fca"]["value"] < 0 < f["fba"]["value"] < a["fba"]
     assert f["fca"]["value"] != body["adjustments"]["fca"]
+
+
+def test_the_leverage_ratio_moves_no_other_figure():
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"threshold_counterparty": 1e5, "threshold_bank": 1e5},
+    }
+    plain = run(**asked)
+    body = run(**asked, capital={"leverage_ratio": 0.03})
+    assert body["adjustments"] == plain["adjustments"]
+    for name, adjustments in (
+        ("capital", "adjustments"),
+        ("capital_uncollateralised", "adjustments_uncollateralised"),
+    ):
+        k = body[name]
+        leverage = k["leverage"]
+        assert plain[name]["leverage"] is None
+        assert {**k, "leverage": None} == plain[name]
+        # LEV20.7: 3 % of the exposure, in Tier 1.
+        assert leverage["tier1_today"] == pytest.approx(
+            0.03 * leverage["exposure_today"]
+        )
+        assert leverage["risk_based_tier1_today"] == pytest.approx(
+            0.75 * (k["default_capital_today"] + k["cva_capital_today"])
+        )
+        assert leverage["risk_based_cost"]["value"] == pytest.approx(
+            0.75 * body[adjustments]["kva"]
+        )
+        assert leverage["cost"]["value"] < 0 < leverage["exposure_today"]
+        assert len(leverage["times"]) == len(leverage["expected_exposure"])
+        assert min(leverage["expected_exposure"]) >= 0
+    # Twice the minimum, twice the cost.
+    doubled = run(**asked, capital={"leverage_ratio": 0.06})["capital"]["leverage"]
+    assert doubled["cost"]["value"] == pytest.approx(
+        2 * body["capital"]["leverage"]["cost"]["value"]
+    )
+
+
+def test_the_leverage_ratio_is_refused_where_it_cannot_be_computed():
+    for capital, paths, reason in (
+        ({"leverage_ratio": 0.03, "method": "internal_model"}, PATHS, "SA-CCR"),
+        ({"leverage_ratio": 0.03}, 50_000, "leverage_ratio"),
+    ):
+        r = client.post(
+            "/api/xva/netting-set",
+            json={"portfolio": "single_swap", "paths": paths, "capital": capital},
+        )
+        assert r.status_code == 422, r.text
+        assert reason in r.text
+
+
+def test_the_capital_of_the_hedged_cva():
+    asked = {"portfolio": "two_currencies"}
+    plain = sensitivities(**asked)["sa_cva"]
+    assert plain["hedged"] is None
+    unhedged = sensitivities(**asked, cva_hedges={})["sa_cva"]
+    hedged = unhedged.pop("hedged")
+    del plain["hedged"]
+    assert unhedged == plain
+    # No hedge: the same capital, and nothing for the trading book.
+    assert hedged["market_risk_if_ineligible"] == 0.0
+    classes = [k for k in hedged if k.startswith("capital")]
+    assert len(classes) == 8
+    for name in classes:
+        assert hedged[name] == pytest.approx(plain[name])
+    rates = sensitivities(**asked, cva_hedges={"interest_rate_delta": 1.0})["sa_cva"]
+    hedged = rates["hedged"]
+    # What is left of a perfect hedge is the disallowance of MAR50.53: 1 % of
+    # the sum of the squares, tenor by tenor, in each currency.
+    euro = plain["currencies"][0]
+    weights = plain["interest_rate_risk_weights"]
+    left = sum(
+        0.01 * (w * s) ** 2
+        for side in (plain["interest_rate_delta"], euro["interest_rate_delta"])
+        for w, s in zip(weights, side, strict=True)
+    )
+    assert hedged["capital_interest_rate_delta"] == pytest.approx(math.sqrt(left))
+    # Only the hedged class moves.
+    for name in classes:
+        if name not in ("capital", "capital_interest_rate_delta"):
+            assert hedged[name] == pytest.approx(plain[name])
+    assert hedged["market_risk_if_ineligible"] > 0
+    # Protection on the counterparty is eligible under both approaches.
+    credit = sensitivities(**asked, cva_hedges={"credit_spread": 1.0})["sa_cva"]
+    assert credit["hedged"]["market_risk_if_ineligible"] == 0.0
+    assert (
+        credit["hedged"]["capital_credit_spread_delta"]
+        < plain["capital_credit_spread_delta"]
+    )
+
+
+def test_the_leverage_ratio_has_no_sensitivities():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "capital": {"leverage_ratio": 0.03}},
+    )
+    assert r.status_code == 422
+    assert "leverage_ratio" in r.text
+
+
+def test_a_hedge_that_does_not_exist_is_refused():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "cva_hedges": {"credit_spred": 1.0}},
+    )
+    assert r.status_code == 422
+    assert "credit_spred" in r.text
 
 
 def test_two_currencies_have_their_sensitivities_too():

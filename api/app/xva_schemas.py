@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .schemas import MethodologySection
 
@@ -175,6 +175,16 @@ class CapitalInput(BaseModel):
         le=1,
         description="Regulatory loss given default; unset takes the foundation "
         "approach's 45 % for a financial counterparty, 40 % otherwise",
+    )
+    leverage_ratio: Optional[float] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        gt=0,
+        le=0.2,
+        description="Also compute the Tier 1 capital under the leverage ratio and "
+        "its cost, in `capital.leverage`, for this minimum ratio, buffers included "
+        "(0.03 in the Basel text, LEV20.7). With sa_ccr alone. No other figure "
+        "moves; None, the default, does not",
     )
 
 
@@ -625,6 +635,34 @@ class StressedCapitalOut(BaseModel):
     )
 
 
+class LeverageOut(BaseModel):
+    """The netting set under the leverage ratio (Basel framework, LEV30.14 to
+    30.25). An alternative to the risk-based capital, not an addition to it: the
+    bank holds the larger of the two, for all its business."""
+
+    ratio: float
+    exposure_today: float = Field(
+        description="1.4 × (value less the cash variation margin, floored at zero, "
+        "+ the SA-CCR add-on with a multiplier of one)"
+    )
+    tier1_today: float
+    risk_based_tier1_today: float = Field(
+        description="What it is compared with: the Tier 1 part, 6/8, of the default "
+        "risk and CVA capital today"
+    )
+    times: List[float]
+    expected_exposure: List[float]
+    expected_exposure_error: List[float]
+    cost: Estimate = Field(
+        description="Cost of that Tier 1 over the life of the netting set, for a "
+        "bank bound by its leverage ratio"
+    )
+    risk_based_cost: Estimate = Field(
+        description="6/8 of the KVA: the same for a bank bound by its risk-weighted "
+        "assets"
+    )
+
+
 class CapitalOut(BaseModel):
     """Regulatory capital of the netting set: today's, and projected."""
 
@@ -672,6 +710,9 @@ class CapitalOut(BaseModel):
     stressed: Optional[StressedCapitalOut] = Field(
         default=None,
         description="Both calibrations, when a stressed one was asked for",
+    )
+    leverage: Optional[LeverageOut] = Field(
+        default=None, description="When the request gives a leverage_ratio"
     )
 
 
@@ -821,6 +862,21 @@ class ForeignMarket(BaseModel):
     correlation_series: List[str]
 
 
+class OptionSmileOut(BaseModel):
+    """The smile the options of one expiry on a share are valued on, each at
+    its own implied volatility."""
+
+    expiry: float
+    strikes: List[float]
+    volatilities: List[float] = Field(description="Black, one per strike")
+    low: float = Field(description="The lowest strike the volatilities are followed to")
+    high: float = Field(description="The highest one")
+    cut_low: bool = Field(
+        description="True when an arbitrage in the volatilities stops them at `low`"
+    )
+    cut_high: bool = Field(description="The same at `high`")
+
+
 class EquityMarket(BaseModel):
     """A share of a netting set that holds equity options (lot X14): a
     lognormal price under the Hull-White rate, with a known dividend yield."""
@@ -849,6 +905,12 @@ class EquityMarket(BaseModel):
     volatility_term_structure: List[SpotVolatilityPoint] = Field(
         default_factory=list,
         description="Empty unless the request asks for it, or for a proxied volatility",
+    )
+    option_smiles: List[OptionSmileOut] = Field(
+        default_factory=list,
+        description="What its European, American and digital options are valued on, "
+        "one per expiry. Empty for a proxied volatility and with a jump at default: "
+        "they are then valued at `spot_volatility`",
     )
     correlation: CorrelationEstimate = Field(
         description="Of the interest rate and the share, on weekly changes"
@@ -1004,6 +1066,27 @@ EQUITY_BUCKETS_DESCRIPTION = (
 EquityBucketSource = Literal["given", "index", "unassigned"]
 
 
+HedgeShare = Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class CvaHedgesInput(BaseModel):
+    """The share of each sensitivity of the CVA that hedges offset, tenor by
+    tenor: 0 for none, 1 for all of it."""
+
+    # A misspelt name would otherwise be a hedge silently left out.
+    model_config = ConfigDict(extra="forbid")
+
+    interest_rate_delta: HedgeShare = 0.0
+    interest_rate_vega: HedgeShare = 0.0
+    credit_spread: HedgeShare = Field(
+        default=0.0, description="By protection bought on the counterparty itself"
+    )
+    fx_delta: HedgeShare = 0.0
+    fx_vega: HedgeShare = 0.0
+    equity_delta: HedgeShare = 0.0
+    equity_vega: HedgeShare = 0.0
+
+
 class XvaSensitivitiesRequest(BaseModel):
     """The netting set whose adjustments are differentiated to every market
     quote: every trade but a script, with or without margin."""
@@ -1036,11 +1119,17 @@ class XvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    cva_hedges: Optional[CvaHedgesInput] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        description="Also compute the capital of the hedged CVA, in "
+        "`sa_cva.hedged`. No other figure moves",
+    )
     capital: Optional[CapitalInput] = Field(
         default_factory=lambda: None,
-        description="Also differentiate the KVA, on this capital. Neither with a "
-        "stressed calibration nor with an exposure at default path by path; "
-        "sa_ccr takes neither a Bermudan nor an option beside a second factor. "
+        description="Also differentiate the KVA, on this capital. Not with a "
+        "stressed calibration, an exposure at default path by path or a "
+        "leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. "
         "None: no KVA",
     )
     wrong_way_risk: float = Field(
@@ -1157,6 +1246,28 @@ class SaCvaEquity(BaseModel):
     vega_risk_weight: float
 
 
+class SaCvaHedgedOut(BaseModel):
+    """The capital of the CVA with the hedges asked for, by class."""
+
+    capital_interest_rate_delta: float
+    capital_interest_rate_vega: float
+    capital_credit_spread_delta: float
+    capital_fx_delta: float
+    capital_fx_vega: float
+    capital_equity_delta: float
+    capital_equity_vega: float
+    capital: float = Field(
+        description="SA-CVA, which recognises every hedge above; a perfect one still "
+        "leaves the hedging disallowance (MAR50.53)"
+    )
+    market_risk_if_ineligible: float = Field(
+        description="Under BA-CVA the hedges of the exposure -- rates, currency, "
+        "shares -- are not eligible (MAR50.18): the market-risk capital they then "
+        "add (MAR50.11), by the FRTB standardised approach, on a trading book that "
+        "holds nothing else, a vega at an expiry of one year"
+    )
+
+
 class SaCvaOut(BaseModel):
     """The standardised approach for CVA risk (MAR50), from the sensitivities
     of the unilateral CVA. The reporting currency is the dollar."""
@@ -1186,6 +1297,9 @@ class SaCvaOut(BaseModel):
     capital_equity_delta: float
     capital_equity_vega: float
     capital: float
+    hedged: Optional[SaCvaHedgedOut] = Field(
+        default=None, description="When the request gives cva_hedges"
+    )
     sector: str
     investment_grade: bool
 

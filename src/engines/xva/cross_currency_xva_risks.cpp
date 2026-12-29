@@ -496,12 +496,14 @@ namespace quantModeling
             return value_of(price) < 0.0 ? T(0.0) : price;
         }
 
-        /// What an option on a SmileMap reads beside the path: F(0, T) and the
-        /// scale of the map. Neither is read without one.
+        /// What an option on a SmileMap reads beside the path: the map of the
+        /// model, F(0, T) and the logarithm of the deviation to T, which moves
+        /// the map. None is read without one.
         template <class T>
         struct SmileInputs
         {
-            T forward_today{}, scale{};
+            std::shared_ptr<const SmileMap> map;
+            T forward_today{}, level{};
         };
 
         /// A function of the smile as one of T: its value, and its derivatives
@@ -512,7 +514,7 @@ namespace quantModeling
             return T(v.value + v.forward * (forward - value_of(forward)) +
                      v.deviation * (deviation - value_of(deviation)) +
                      v.forward_today * (in.forward_today - value_of(in.forward_today)) +
-                     v.scale * (in.scale - value_of(in.scale)));
+                     v.level * (in.level - value_of(in.level)));
         }
 
         /// The option's undiscounted price given the simulated forward.
@@ -521,8 +523,8 @@ namespace quantModeling
         {
             if (!o.smile)
                 return black(forward, o.strike, deviation, o.call);
-            return on_the_smile(o.smile->option(value_of(forward), value_of(deviation), value_of(in.forward_today),
-                                                value_of(in.scale), o.strike, o.call),
+            return on_the_smile(in.map->option(value_of(forward), value_of(deviation), value_of(in.forward_today),
+                                               o.strike, o.call),
                                 forward, deviation, in);
         }
 
@@ -733,13 +735,14 @@ namespace quantModeling
         SmileInputs<T> smile_inputs(Model<T> &m, Model<T> &own, const T &spot, const Fixed::Option &o)
         {
             using std::exp;
+            using std::log;
             using std::sqrt;
             if (!o.smile)
                 return {};
             const T deviation = sqrt(own.forward_variance(0.0, o.expiry));
-            const SmileMap::Scale scale = o.smile->scale(value_of(deviation));
-            return {T(spot * exp(own.foreign.log_discount(o.expiry) - m.domestic.log_discount(o.expiry))),
-                    T(scale.value + scale.slope * (deviation - value_of(deviation)))};
+            return {smile_under(o.smile, value_of(deviation)),
+                    T(spot * exp(own.foreign.log_discount(o.expiry) - m.domestic.log_discount(o.expiry))),
+                    T(log(deviation))};
         }
 
         /// The spot an option is written on, at a date before its expiry (or
@@ -755,8 +758,8 @@ namespace quantModeling
                                             : T(date->foreign.amount * exp(-date->foreign.G * x_f) /
                                                 (date->domestic.amount * exp(-date->domestic.G * x_d)));
             const T deviation = date == nullptr ? T(0.0) : date->deviation, forward = spot * carry;
-            return T(on_the_smile(o.smile->expected_forward(value_of(forward), value_of(deviation),
-                                                            value_of(in.forward_today), value_of(in.scale)),
+            return T(on_the_smile(in.map->expected_forward(value_of(forward), value_of(deviation),
+                                                           value_of(in.forward_today)),
                                   forward, deviation, in) /
                      carry);
         }

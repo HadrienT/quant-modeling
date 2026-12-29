@@ -59,8 +59,6 @@ namespace quantModeling
 
         /// f_k at t; at a date where it jumps, the value before.
         Real forward_spread(Time t) const;
-        /// Its mean over (from, to], from < to.
-        Real average_forward(Time from, Time to) const;
     };
 
     /// The forward spreads between `dates` that two discount curves imply:
@@ -125,8 +123,10 @@ namespace quantModeling
         /// The same with known spreads, max_k f_k(t): the counterpart of
         /// CollateralChoiceCurve::intrinsic_discount.
         Estimate intrinsic;
-        /// colva - intrinsic, on the same paths: < 0 where the bank holds the
-        /// collateral (the counterparty has the option), > 0 where it posts.
+        /// colva - intrinsic, on the same paths: as a rule < 0 where the bank
+        /// holds the collateral (the counterparty has the option), > 0 where
+        /// it posts; the reservation of
+        /// CollateralChoiceCurve::intrinsic_discount applies.
         Estimate time_value;
     };
 
@@ -146,8 +146,8 @@ namespace quantModeling
      * φ - f. With two lists, a threshold or a margin period of risk it is an
      * approximation, of the second order in the spreads.
      *
-     * By periods of the cube's dates, trapezoid, each period on the mean of
-     * its forwards. Each path of the cube draws one path of the spreads,
+     * By periods between the cube's dates and the jumps of the forwards,
+     * trapezoid. Each path of the cube draws one path of the spreads,
      * whatever the lists, so that two choices on the same assets are compared
      * on the same scenarios.
      *
