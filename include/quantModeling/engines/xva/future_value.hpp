@@ -269,6 +269,10 @@ namespace quantModeling
             return false;
         }
 
+        /// Called by the engine before fit(): whether the sensitivities will
+        /// be asked for. A trade that regresses them needs the pilot for it.
+        virtual void request_sensitivities(bool /*wanted*/) {}
+
         /**
          * @brief Called by the engine once the trade can be valued (after
          *        bind(), tabulate() and fit()) and before sensitivities() on
@@ -287,6 +291,16 @@ namespace quantModeling
                                       std::vector<BondExposure> &bonds, std::vector<VolExposure> &vols) const
         {
             return sensitivities(i, state, bonds, vols);
+        }
+
+        /// What the engine calls, on the path evaluate_path() has just run
+        /// with this workspace: a trade that replays a path keeps there what
+        /// it has decided.
+        virtual bool sensitivities_on_path(const Workspace * /*workspace*/, std::size_t path_regime, std::size_t i,
+                                           const Real *state, std::vector<BondExposure> &bonds,
+                                           std::vector<VolExposure> &vols) const
+        {
+            return sensitivities_in(path_regime, i, state, bonds, vols);
         }
 
         /// Whether a kernel can compute the sensitivities from compile()'s

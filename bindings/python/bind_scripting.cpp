@@ -269,7 +269,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              const std::shared_ptr<FittedExerciseRule> &exercise_rule,
                              bool return_exercise_rule, const std::string &exercise_variance_scheme,
                              bool exercise_rule_error, const std::string &variance_bump_scheme,
-                             int variance_bump_steps_per_year, int exercise_steps_per_year)
+                             int variance_bump_steps_per_year, int exercise_steps_per_year,
+                             const py::object &cancel)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -301,6 +302,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
     script_settings.terms_as_parameters = terms_as_parameters;
     script_settings.past_rights_unexercised = past_rights_unexercised;
     script_settings.knock_outs_as_thresholds = knock_outs_as_thresholds;
+    // One poll for every run of this call: once told to stop, none goes on.
+    if (auto stop = stop_test(cancel))
+        script_settings.stop = std::make_shared<StopPoll>(std::move(stop));
     // The flows a seasoned product already paid (its historical events'
     // `pays`, undiscounted): not in today's price, but a holder received them.
     const double historical_payments = [&]
@@ -428,7 +432,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
         kind = scripting::ModelKind::Heston; // a stochastic vol: its own forward smile
         model_note = " | model rough_bergomi (H=" + std::to_string(spec.rb_H) + " eta=" +
                      std::to_string(spec.rb_eta) + " rho=" + std::to_string(spec.rb_rho) +
-                     ", forward variance curve, hybrid scheme on a daily grid)";
+                     ", forward variance curve, daily grid, the kernel as six exponentials)";
     }
     else if (model == "hull_white")
     {
@@ -677,12 +681,13 @@ static py::dict price_script(const std::string &script, double spot, double rate
         std::string bump_note;
         if (res.risks)
         {
-            // Neither remedy is for Heston-Hull-White. Its lastStepDigital is
-            // the simulated spot's, with no volatility to divide by (the API
-            // warns that its greeks miss the jump), and its adjoint is that of
-            // QE's own path, within its errors of the bumps below Feller too
-            // (WP 34 § #749).
-            const bool euler_adjoint = model != "heston_hull_white";
+            // Neither remedy is for rough Bergomi, whose kind is Heston's too:
+            // its variance is lognormal, with no Feller condition (#949). Nor
+            // for Heston-Hull-White: its lastStepDigital is the simulated
+            // spot's, with no volatility to divide by (the API warns that its
+            // greeks miss the jump), and its adjoint is that of QE's own path,
+            // within its errors of the bumps below Feller too (WP 34 § #749).
+            const bool euler_adjoint = model != "heston_hull_white" && model != "rough_bergomi";
             std::optional<scripting::Advice> withheld;
             if (euler_adjoint)
                 withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis, spec.heston, kind);
@@ -1102,9 +1107,11 @@ void register_scripting(py::module_ &m)
           py::arg("exercise_rule") = std::shared_ptr<FittedExerciseRule>{}, py::arg("return_exercise_rule") = false,
           py::arg("exercise_variance_scheme") = "", py::arg("exercise_rule_error") = false,
           py::arg("variance_bump_scheme") = "euler", py::arg("variance_bump_steps_per_year") = 0,
-          py::arg("exercise_steps_per_year") = 0,
+          py::arg("exercise_steps_per_year") = 0, py::arg("cancel") = py::none(),
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
-          "timeline simulation engine. return_exercise_rule: a price run returns the early-exercise "
+          "timeline simulation engine. cancel: a callable without argument, true to stop; a simulation "
+          "on the CPU reads it about every 50 ms and ends with SimulationStopped (a run on the GPU does not). "
+          "It never changes the result of a run that is not stopped. return_exercise_rule: a price run returns the early-exercise "
           "rule it fitted as 'exercise_rule', which an adjoint run of the same request takes as "
           "exercise_rule instead of fitting its own; exercise_variance_scheme: the scheme an adjoint "
           "run fits its rule under when it has to ('' : its own), at exercise_steps_per_year (0: its own); "

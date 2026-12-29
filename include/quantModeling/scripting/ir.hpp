@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -124,6 +125,7 @@ namespace quantModeling::scripting::ir
         Abs,
         Ncdf,    ///< the standard normal CDF, 0.5 erfc(-a / sqrt 2) (the last-step expectations, WP 27 §8 rung 1)
         Floor,   ///< floor(a) (a table's cell, #751)
+        Hold,    ///< a, held fixed: no derivative (the nodes of a rule exact whatever its nodes, #747)
         InvNcdf, ///< its inverse, inverse_normal_cdf(a) (a knock-out's conditioned draw, #369); the device's normcdfinv
         Smooth,  ///< smooth(a, b): b <= 0 ? [a > 0] : clamp01((a + b) / (b + b))
         // ── crisp logic: 1.0 or 0.0 ─────────────────────────────────────────
@@ -274,6 +276,7 @@ namespace quantModeling::scripting::ir
             case Op::Abs:
             case Op::Ncdf:
             case Op::Floor:
+            case Op::Hold:
             case Op::InvNcdf:
             case Op::ThetaAt:
             case Op::Not:
@@ -372,6 +375,8 @@ namespace quantModeling::scripting::ir
         }
     };
 
+    struct Preintegration; // ir_preintegration.hpp
+
     /// A script: its distinct blocks, and which one each event runs (the
     /// dates of a schedule share theirs).
     struct Script
@@ -397,6 +402,10 @@ namespace quantModeling::scripting::ir
         /// -- what the path's data rows tabulate (ir_path.cpp path_data), as
         /// the engine's discount lists do for df().
         std::vector<std::vector<Time>> event_fwd_mats;
+        /// Its payoff integrated along the spot's own Brownian motion (#747,
+        /// ir_preintegration.hpp): the events are then those of the
+        /// integral, and the path's program is built from this.
+        std::shared_ptr<const Preintegration> preintegration;
 
         std::size_t n_events() const { return event_block.size(); }
         const Block &event(std::size_t e) const { return blocks[static_cast<std::size_t>(event_block[e])]; }
@@ -745,6 +754,9 @@ namespace quantModeling::scripting::ir
                     break;
                 case Op::Floor:
                     r = std::floor(a);
+                    break;
+                case Op::Hold:
+                    r = a;
                     break;
                 case Op::InvNcdf:
                     r = inverse_normal_cdf(a);

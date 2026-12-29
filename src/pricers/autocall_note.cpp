@@ -204,7 +204,7 @@ namespace quantModeling::book
     {
         check(note);
         const ForwardCurve forwards = forward_curve(spot, curve);
-        const std::vector<Real> times = andreasen_huge_maturities(impl_->surface, 30);
+        const std::vector<Real> times = andreasen_huge_maturities(impl_->surface, forwards, 30);
         const AndreasenHugeRange range = andreasen_huge_grid_range(impl_->surface, forwards, times);
         const GridLocalVol vol =
             build_local_vol_grid(impl_->surface, forwards, range.k_min, range.k_max, 120, times);

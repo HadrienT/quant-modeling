@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .schemas import MethodologySection
 
@@ -23,6 +23,8 @@ PortfolioId = Literal[
     "scripted_swap",
     "fx_forward",
     "cross_currency",
+    "cross_currency_floating",
+    "cross_currency_resets",
     "two_currencies",
     "custom",
     # A netting set of a portfolio's ledger (portfolio_xva.py): not one of
@@ -53,9 +55,9 @@ class CsaInput(BaseModel):
     initial_margin_model: Literal["auto", "simm", "regression"] = Field(
         default="auto",
         description="simm: ISDA SIMM from the sensitivities of each scenario "
-        "(swaps and European swaptions only). regression: a model of the margin, "
-        "fitted on the simulated values. auto: SIMM when every trade can give "
-        "its sensitivities, the regression otherwise",
+        "(swaps, European and Bermudan swaptions, scripts). regression: a model of the "
+        "margin, fitted on the simulated values. auto: the "
+        "regression when a trade is a script, SIMM otherwise",
     )
     initial_margin_today: Optional[float] = Field(
         default=None,
@@ -174,6 +176,16 @@ class CapitalInput(BaseModel):
         description="Regulatory loss given default; unset takes the foundation "
         "approach's 45 % for a financial counterparty, 40 % otherwise",
     )
+    leverage_ratio: Optional[float] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        gt=0,
+        le=0.2,
+        description="Also compute the Tier 1 capital under the leverage ratio and "
+        "its cost, in `capital.leverage`, for this minimum ratio, buffers included "
+        "(0.03 in the Basel text, LEV20.7). With sa_ccr alone. No other figure "
+        "moves; None, the default, does not",
+    )
 
 
 #: The version of the ISDA SIMM methodology used when a request names none:
@@ -187,6 +199,13 @@ VOLATILITY_TERM_STRUCTURE_DESCRIPTION = (
     "reprices the at-the-money option of every expiry traded (for a share, the "
     "smile at the calibration option's distance from the forward). False, the "
     "default: one volatility, that of the longest option"
+)
+
+
+EURO_TWO_CURVES_DESCRIPTION = (
+    "For a netting set with euros: €STR swaps give the curve that discounts euros "
+    "and Euribor swaps the one that sets the floating coupons. False, the default: "
+    "the Euribor curve does both. The sensitivities refuse it when there are euros"
 )
 
 
@@ -263,6 +282,11 @@ class XvaRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=EURO_TWO_CURVES_DESCRIPTION,
+    )
     wrong_way_everywhere: bool = Field(
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
@@ -294,7 +318,8 @@ class XvaRequest(BaseModel):
     device: Literal["auto", "cpu", "gpu"] = Field(
         default="auto",
         description="Where the paths are valued. auto: the GPU when the server "
-        "has one and no trade is a script, the CPU otherwise; the "
+        "has one, no trade is a script and the margin is not SIMM to market "
+        "rates or with a Bermudan, the CPU otherwise; the "
         "response says which and why. gpu refuses to fall back",
     )
     simm_version: Literal["2.8+2512", "2.9+2606"] = Field(
@@ -304,6 +329,12 @@ class XvaRequest(BaseModel):
         description="Version of the ISDA SIMM methodology, when the initial "
         "margin is SIMM: its parameters, recalibrated by ISDA. The current "
         "default when left out; the response names it",
+    )
+    simm_rates: Literal["zero", "market"] = Field(
+        default="market",
+        description="The rates SIMM's delta is a sensitivity to: the cash and par "
+        "swap rates the curve is built from, as the methodology asks (on the CPU), "
+        "or its zero rates. Read when the initial margin is SIMM",
     )
 
 
@@ -319,6 +350,7 @@ class XvaTrade(BaseModel):
         "script",
         "fx_forward",
         "cross_currency_swap",
+        "cross_currency_basis_swap",
         "equity_option",
         "american_option",
         "equity_digital",
@@ -349,6 +381,16 @@ class XvaTrade(BaseModel):
     )
     foreign_rate: Optional[float] = Field(
         default=None, description="The foreign coupon of a cross-currency swap"
+    )
+    foreign_spread: Optional[float] = Field(
+        default=None,
+        description="The basis of a floating cross-currency swap: the spread over "
+        "the foreign floating rate",
+    )
+    resets: Optional[bool] = Field(
+        default=None,
+        description="Of a floating cross-currency swap: true when its domestic "
+        "notional is set back to the value of the foreign one every period",
     )
     start: Optional[float] = Field(
         description="Start of a swap, expiry of a swaption, first exercise date "
@@ -517,6 +559,9 @@ class SimmToday(BaseModel):
     curvature_posted: float = Field(description="Of the margin posted")
     total_posted: float = Field(description="Margin posted")
     version: str = Field(description="Version of the ISDA SIMM methodology")
+    rates: Literal["zero", "market"] = Field(
+        description="The rates the delta is a sensitivity to"
+    )
 
 
 class InitialMarginOut(BaseModel):
@@ -590,6 +635,34 @@ class StressedCapitalOut(BaseModel):
     )
 
 
+class LeverageOut(BaseModel):
+    """The netting set under the leverage ratio (Basel framework, LEV30.14 to
+    30.25). An alternative to the risk-based capital, not an addition to it: the
+    bank holds the larger of the two, for all its business."""
+
+    ratio: float
+    exposure_today: float = Field(
+        description="1.4 × (value less the cash variation margin, floored at zero, "
+        "+ the SA-CCR add-on with a multiplier of one)"
+    )
+    tier1_today: float
+    risk_based_tier1_today: float = Field(
+        description="What it is compared with: the Tier 1 part, 6/8, of the default "
+        "risk and CVA capital today"
+    )
+    times: List[float]
+    expected_exposure: List[float]
+    expected_exposure_error: List[float]
+    cost: Estimate = Field(
+        description="Cost of that Tier 1 over the life of the netting set, for a "
+        "bank bound by its leverage ratio"
+    )
+    risk_based_cost: Estimate = Field(
+        description="6/8 of the KVA: the same for a bank bound by its risk-weighted "
+        "assets"
+    )
+
+
 class CapitalOut(BaseModel):
     """Regulatory capital of the netting set: today's, and projected."""
 
@@ -637,6 +710,9 @@ class CapitalOut(BaseModel):
     stressed: Optional[StressedCapitalOut] = Field(
         default=None,
         description="Both calibrations, when a stressed one was asked for",
+    )
+    leverage: Optional[LeverageOut] = Field(
+        default=None, description="When the request gives a leverage_ratio"
     )
 
 
@@ -758,6 +834,11 @@ class ForeignMarket(BaseModel):
     currency: str
     curve_as_of: date
     curve_label: str
+    discount_curve_label: Optional[str] = Field(
+        default=None,
+        description="The curve that discounts, with `euro_two_curves`; none when "
+        "the curve of `curve_label` does both",
+    )
     hull_white: HullWhiteInput
     spot: float = Field(description="Domestic units per unit of foreign currency")
     spot_as_of: date
@@ -779,6 +860,21 @@ class ForeignMarket(BaseModel):
     correlation_start: date
     correlation_end: date
     correlation_series: List[str]
+
+
+class OptionSmileOut(BaseModel):
+    """The smile the options of one expiry on a share are valued on, each at
+    its own implied volatility."""
+
+    expiry: float
+    strikes: List[float]
+    volatilities: List[float] = Field(description="Black, one per strike")
+    low: float = Field(description="The lowest strike the volatilities are followed to")
+    high: float = Field(description="The highest one")
+    cut_low: bool = Field(
+        description="True when an arbitrage in the volatilities stops them at `low`"
+    )
+    cut_high: bool = Field(description="The same at `high`")
 
 
 class EquityMarket(BaseModel):
@@ -809,6 +905,12 @@ class EquityMarket(BaseModel):
     volatility_term_structure: List[SpotVolatilityPoint] = Field(
         default_factory=list,
         description="Empty unless the request asks for it, or for a proxied volatility",
+    )
+    option_smiles: List[OptionSmileOut] = Field(
+        default_factory=list,
+        description="What its European, American and digital options are valued on, "
+        "one per expiry. Empty for a proxied volatility and with a jump at default: "
+        "they are then valued at `spot_volatility`",
     )
     correlation: CorrelationEstimate = Field(
         description="Of the interest rate and the share, on weekly changes"
@@ -964,10 +1066,30 @@ EQUITY_BUCKETS_DESCRIPTION = (
 EquityBucketSource = Literal["given", "index", "unassigned"]
 
 
+HedgeShare = Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class CvaHedgesInput(BaseModel):
+    """The share of each sensitivity of the CVA that hedges offset, tenor by
+    tenor: 0 for none, 1 for all of it."""
+
+    # A misspelt name would otherwise be a hedge silently left out.
+    model_config = ConfigDict(extra="forbid")
+
+    interest_rate_delta: HedgeShare = 0.0
+    interest_rate_vega: HedgeShare = 0.0
+    credit_spread: HedgeShare = Field(
+        default=0.0, description="By protection bought on the counterparty itself"
+    )
+    fx_delta: HedgeShare = 0.0
+    fx_vega: HedgeShare = 0.0
+    equity_delta: HedgeShare = 0.0
+    equity_vega: HedgeShare = 0.0
+
+
 class XvaSensitivitiesRequest(BaseModel):
-    """The netting set whose CVA, DVA and FVA are differentiated to every
-    market quote: every trade but a script, with or without variation
-    margin."""
+    """The netting set whose adjustments are differentiated to every market
+    quote: every trade but a script, with or without margin."""
 
     portfolio: PortfolioId = "single_swap"
     counterparty_rating: Rating = "BBB"
@@ -997,6 +1119,44 @@ class XvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    cva_hedges: Optional[CvaHedgesInput] = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: None,
+        description="Also compute the capital of the hedged CVA, in "
+        "`sa_cva.hedged`. No other figure moves",
+    )
+    capital: Optional[CapitalInput] = Field(
+        default_factory=lambda: None,
+        description="Also differentiate the KVA, on this capital. Not with a "
+        "stressed calibration, an exposure at default path by path or a "
+        "leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. "
+        "None: no KVA",
+    )
+    wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="As in the valuation: the CVA and the DVA, and their "
+        "sensitivities, are then those of this scenario",
+    )
+    wrong_way_everywhere: bool = Field(
+        default_factory=lambda: False,
+        description="Every adjustment under the scenario of wrong_way_risk, the "
+        "unilateral CVA and the SA-CVA capital included. Not with the capital of "
+        "the internal models method",
+    )
+    own_wrong_way_risk: float = Field(
+        default_factory=lambda: 0.0,
+        ge=-30.0,
+        le=30.0,
+        description="As in the valuation; needs wrong_way_everywhere",
+    )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="As in the valuation; refused here for a netting set with euros: "
+        "the sensitivities are computed under one euro curve",
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -1019,6 +1179,10 @@ class AdjustmentRisks(BaseModel):
     cva_unilateral: Estimate = Field(
         description="The regulatory CVA's: the bank assumed default-free"
     )
+    mva: Optional[Estimate] = Field(
+        default=None, description="With an initial margin only"
+    )
+    kva: Optional[Estimate] = Field(default=None, description="With a capital only")
     move: Optional[float] = Field(
         default=None,
         description="For a quantity that is not a rate: the move the page shows "
@@ -1038,6 +1202,10 @@ class SensitivityAdjustments(BaseModel):
     fca: Estimate
     fba: Estimate
     cva_unilateral: Estimate
+    mva: Optional[Estimate] = Field(
+        default=None, description="With an initial margin only"
+    )
+    kva: Optional[Estimate] = Field(default=None, description="With a capital only")
 
 
 class SaCvaCurrency(BaseModel):
@@ -1078,6 +1246,28 @@ class SaCvaEquity(BaseModel):
     vega_risk_weight: float
 
 
+class SaCvaHedgedOut(BaseModel):
+    """The capital of the CVA with the hedges asked for, by class."""
+
+    capital_interest_rate_delta: float
+    capital_interest_rate_vega: float
+    capital_credit_spread_delta: float
+    capital_fx_delta: float
+    capital_fx_vega: float
+    capital_equity_delta: float
+    capital_equity_vega: float
+    capital: float = Field(
+        description="SA-CVA, which recognises every hedge above; a perfect one still "
+        "leaves the hedging disallowance (MAR50.53)"
+    )
+    market_risk_if_ineligible: float = Field(
+        description="Under BA-CVA the hedges of the exposure -- rates, currency, "
+        "shares -- are not eligible (MAR50.18): the market-risk capital they then "
+        "add (MAR50.11), by the FRTB standardised approach, on a trading book that "
+        "holds nothing else, a vega at an expiry of one year"
+    )
+
+
 class SaCvaOut(BaseModel):
     """The standardised approach for CVA risk (MAR50), from the sensitivities
     of the unilateral CVA. The reporting currency is the dollar."""
@@ -1107,6 +1297,9 @@ class SaCvaOut(BaseModel):
     capital_equity_delta: float
     capital_equity_vega: float
     capital: float
+    hedged: Optional[SaCvaHedgedOut] = Field(
+        default=None, description="When the request gives cva_hedges"
+    )
     sector: str
     investment_grade: bool
 
@@ -1121,7 +1314,8 @@ class XvaSensitivitiesResponse(BaseModel):
     counterparty_spreads: List[AdjustmentRisks]
     own_credit: List[AdjustmentRisks]
     others: List[AdjustmentRisks] = Field(
-        description="Losses given default and funding spreads"
+        description="Losses given default and funding spreads; the initial margin's "
+        "spread, the cost of capital and the wrong-way parameters when they are used"
     )
     foreign_swap_rates: List[AdjustmentRisks] = Field(
         default_factory=list,

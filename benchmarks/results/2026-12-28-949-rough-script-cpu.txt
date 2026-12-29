@@ -1,0 +1,22 @@
+# 4-core cloud machine, no card. qm_gpu_rough_script_bench 32768 5 (issue #949)
+32768 Sobol paths, median of 5 runs, 4 CPU threads, 0 card(s)
+  vanilla 1y price        cpu hybrid        205.0 ms   7.96622 +- 0.03454
+  vanilla 1y price        cpu factors       179.5 ms   7.96773 +- 0.03455
+  vanilla 1y price+risks  cpu hybrid        395.4 ms   7.96622 +- 0.03454, delta 0.69408 +- 0.00233, eta -1.0166, rho 0.3346
+  vanilla 1y price+risks  cpu factors       345.2 ms   7.96773 +- 0.03455, delta 0.69412 +- 0.00231, eta -1.0130, rho 0.3379
+  vanilla 2y price        cpu hybrid        562.6 ms   12.05290 +- 0.07490
+  vanilla 2y price        cpu factors       288.0 ms   12.05538 +- 0.07500
+  vanilla 2y price+risks  cpu hybrid        947.8 ms   12.05290 +- 0.07490, delta 0.72433 +- 0.00207, eta -1.5209, rho 0.7183
+  vanilla 2y price+risks  cpu factors       652.8 ms   12.05538 +- 0.07500, delta 0.72475 +- 0.00202, eta -1.5156, rho 0.7185
+  digital 1y price        cpu hybrid        204.1 ms   61.47781 +- 0.19477
+  digital 1y price        cpu factors       181.9 ms   61.48557 +- 0.19780
+  digital 1y price+risks  cpu hybrid        401.8 ms   61.47781 +- 0.19477, delta 2.24232 +- 0.05625, eta 6.0355, rho -13.2789
+  digital 1y price+risks  cpu factors       351.4 ms   61.48557 +- 0.19780, delta 2.27857 +- 0.06067, eta 5.9829, rho -14.8188
+  phoenix 2y price        cpu hybrid        564.2 ms   100.54679 +- 0.05878
+  phoenix 2y price        cpu factors       290.6 ms   100.53609 +- 0.05719
+  phoenix 2y price+risks  cpu hybrid        923.0 ms   100.54635 +- 0.05868, delta 0.09832 +- 0.14390, eta -0.1169, rho -0.4362
+  phoenix 2y price+risks  cpu factors       640.5 ms   100.53671 +- 0.05708, delta -0.03364 +- 0.08052, eta -0.0945, rho 0.5389
+  phoenix 5y price        cpu hybrid       2542.0 ms   100.48733 +- 0.05149
+  phoenix 5y price        cpu factors       686.5 ms   100.47347 +- 0.05040
+  phoenix 5y price+risks  cpu hybrid       3489.5 ms   100.48712 +- 0.05165, delta -0.09853 +- 0.08592, eta -0.1740, rho 1.2893
+  phoenix 5y price+risks  cpu factors      1604.2 ms   100.47282 +- 0.05037, delta -0.02002 +- 0.11769, eta 1.3455, rho -1.4960

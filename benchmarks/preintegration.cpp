@@ -17,6 +17,11 @@
 //                           year, Sobol, smoothed at their `# eps:` -- against
 //                           the preintegration on the same seeds 1..<seeds>
 //   site-time <dir> <paths> <repeats>       the same runs' times, one thread
+//   gpu <dir> <paths> <seeds>       the site's comparison on the GPU: the
+//                           kernels generated from the IR, each route as the
+//                           page runs it, then the preintegrated one
+//   gpu-time <dir> <paths> <repeats>        those runs' times, one card, and
+//                           the preintegrated risks by the tangent's kernel
 //   tangent <paths>         gamma by adjoint over tangent against the bump of
 //                           the adjoint, on scripts with one level date
 //
@@ -28,13 +33,18 @@
 #include "smoothed_last_step.hpp"
 
 #include "quantModeling/engines/mc/preintegration.hpp"
+#include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad2.hpp"
+#include "quantModeling/engines/mc/sobol_bridge_host.hpp"
 #include "quantModeling/engines/mc/variance_risks_crn.hpp"
+#include "quantModeling/gpu/device.hpp"
+#include "quantModeling/gpu/script.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
 #include "quantModeling/models/equity/bates_sim_model.hpp"
 #include "quantModeling/models/equity/bs_sim_model.hpp"
+#include "quantModeling/scripting/ir_preintegration.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 
 #include <algorithm>
@@ -616,6 +626,160 @@ namespace
             }
     }
 
+    // ── the same on the GPU ─────────────────────────────────────────────────
+
+    /// The engine's risks on Sobol replicates: the tangent kernel for the
+    /// page's smoothed greeks, the adjoint's when preintegrated.
+    qm::AADSimulResults gpu_risks(const qm::ScriptedProduct<Real> &p, const Law &l, double spot, int paths,
+                                  std::uint64_t seed, int cards)
+    {
+        auto m = site_model<Real>(l, spot);
+        std::string why;
+        auto r = qm::simulate_script_aad_gpu(p, m, static_cast<std::size_t>(paths), seed, why,
+                                             qm::SamplerKind::Sobol, cards);
+        if (!r)
+            throw qm::InvalidInput(why);
+        return *r;
+    }
+    qm::SimulationMCResult gpu_price(const qm::ScriptedProduct<Real> &p, const Law &l, int paths, int seed, int cards)
+    {
+        auto m = site_model<Real>(l);
+        m.set_variance_scheme(qm::mc::VarianceScheme::QE);
+        qm::PricingSettings s = site_settings(paths, seed);
+        s.mc_device = qm::ComputeDevice::Gpu;
+        s.mc_gpus = cards;
+        return qm::simulate_script(p, m, s);
+    }
+    /// The preintegrated risks by the tangent's kernel, which the engine does
+    /// not take under Heston.
+    void gpu_tangent_risks(const qm::ScriptedProduct<Real> &p, const Law &l, int paths, std::uint64_t seed)
+    {
+        namespace ir = qm::scripting::ir;
+        auto m = site_model<Real>(l);
+        qm::DeviceModel dm;
+        std::string why;
+        if (!qm::preintegrates(p, m) || !m.describe_device(dm))
+            throw qm::InvalidInput("not preintegrated");
+        dm.variance_scheme = qm::mc::VarianceScheme::Euler;
+        const ir::Script script = ir::preintegrated_script(p.ir(), *p.preintegration_plan(), why);
+        if (!why.empty())
+            throw qm::InvalidInput(why);
+        dm = ir::with_piece_steps(std::move(dm), script);
+        std::vector<std::vector<qm::Time>> mats;
+        for (const qm::SampleDef &d : p.defline())
+            mats.push_back(d.discount_mats);
+        qm::gpu::ScriptGpuRequest req;
+        req.program = &p.program();
+        req.ir = &script;
+        req.model = &dm;
+        req.baseline = p.baseline();
+        req.discount_mats = ir::with_piece_events(std::move(mats), script);
+        req.antithetic = false;
+        req.seed = seed;
+        req.n_units = static_cast<std::uint64_t>(qm::sobol_points_per_replicate(
+            static_cast<std::size_t>(paths), static_cast<std::size_t>(qm::kAadRqmcReplicates)));
+        const qm::mc::SobolTables tables =
+            qm::mc::sobol_tables(m.sim_dim(), seed, qm::kAadRqmcReplicates, m.brownian_layout(), true);
+        req.sobol = &tables;
+        (void)qm::gpu::simulate_script_duals(req);
+    }
+
+    /// The scripts of `dir` the kernels preintegrate; the others, and why.
+    std::vector<SiteScript> gpu_site_scripts(const std::string &dir, bool print)
+    {
+        std::vector<SiteScript> out;
+        for (SiteScript &s : accepted_site_scripts(dir, print))
+        {
+            const auto p = site_product<Real>(s, true);
+            std::string why;
+            (void)qm::scripting::ir::preintegrated_script(p.ir(), *p.preintegration_plan(), why);
+            if (why.empty())
+                out.push_back(std::move(s));
+            else if (print)
+                std::printf("on the CPU: %-29s %s\n", s.name.c_str(), why.c_str());
+        }
+        return out;
+    }
+
+    void gpu_site(const std::string &dir, int paths, int seeds)
+    {
+        const std::vector<SiteScript> scripts = gpu_site_scripts(dir, true);
+        const Law &l = kSiteLaw;
+        std::printf("\n%s, %s, %d paths, seeds 1 to %d. error: one run's, root mean square; gap: site - pre, paired\n"
+                    "%-24s %-8s %11s %9s | %11s %9s | %10s %9s %6s | %8s %8s\n",
+                    qm::gpu::device_name(0).c_str(), l.name, paths, seeds, "product", "greek", "site", "error", "pre",
+                    "error", "gap", "error", "z", "variance", "(spread)");
+        for (const SiteScript &s : scripts)
+        {
+            const auto smoothed = site_product<Real>(s, false), pre = site_product<Real>(s, true);
+            const auto priced = site_priced(s, false), priced_pre = site_priced(s, true);
+            Paired qe, euler, gamma;
+            std::vector<Paired> risks;
+            std::vector<std::string> labels;
+            for (int k = 1; k <= seeds; ++k)
+            {
+                const auto seed = static_cast<std::uint64_t>(k);
+                const auto qa = gpu_price(priced, l, paths, k, 0), qb = gpu_price(priced_pre, l, paths, k, 0);
+                qe.add(qa.npv(), qa.std_error(), qb.npv(), qb.std_error());
+                const auto a = gpu_risks(smoothed, l, kSiteSpot, paths, seed, 0);
+                const auto b = gpu_risks(pre, l, kSiteSpot, paths, seed, 0);
+                euler.add(a.price, a.price_std_error, b.price, b.price_std_error);
+                labels = a.risk_labels;
+                risks.resize(labels.size());
+                for (std::size_t j = 0; j < risks.size(); ++j)
+                    risks[j].add(a.risks[j], a.risk_std_errors[j], b.risks[j], b.risk_std_errors[j]);
+                // the page's second order: the spot bumped by 1 % on the delta, replicate by replicate
+                double value[2], error[2];
+                for (const int i : {0, 1})
+                {
+                    const auto &p = i == 0 ? smoothed : pre;
+                    const double h = 1e-2 * kSiteSpot;
+                    const auto up = gpu_risks(p, l, kSiteSpot + h, paths, seed, 0);
+                    const auto down = gpu_risks(p, l, kSiteSpot - h, paths, seed, 0);
+                    Moments d;
+                    for (std::size_t r = 0; r < up.replicate_risks.size(); r += labels.size())
+                        d.add((up.replicate_risks[r] - down.replicate_risks[r]) / (2.0 * h));
+                    value[i] = d.mean(), error[i] = d.error();
+                }
+                gamma.add(value[0], error[0], value[1], error[1]);
+            }
+            qe.print(s.name, "price");
+            euler.print(s.name, "(Euler)"); // the greeks run's own price
+            for (std::size_t j = 0; j < risks.size() && labels[j].rfind("jump", 0) != 0; ++j)
+                risks[j].print(s.name, labels[j].c_str());
+            gamma.print(s.name, "gamma");
+        }
+    }
+
+    void gpu_time(const std::string &dir, int paths, int repeats)
+    {
+        std::printf("ms a run of %d paths, %s, one card, kernels compiled, the fastest of %d interleaved runs\n"
+                    "%-24s %9s %9s %6s %9s | %9s %9s %6s\n",
+                    paths, qm::gpu::device_name(0).c_str(), repeats, "product", "greeks", "pre", "ratio", "tangent",
+                    "price", "pre", "ratio");
+        const Law &l = kSiteLaw;
+        for (const SiteScript &s : gpu_site_scripts(dir, false))
+        {
+            const auto smoothed = site_product<Real>(s, false), pre = site_product<Real>(s, true);
+            const auto priced = site_priced(s, false), priced_pre = site_priced(s, true);
+            const std::vector<std::function<void()>> runs = {[&]
+                                                             { (void)gpu_risks(smoothed, l, kSiteSpot, paths, 1, 1); },
+                                                             [&]
+                                                             { (void)gpu_risks(pre, l, kSiteSpot, paths, 1, 1); },
+                                                             [&]
+                                                             { gpu_tangent_risks(pre, l, paths, 1); },
+                                                             [&]
+                                                             { (void)gpu_price(priced, l, paths, 1, 1); },
+                                                             [&]
+                                                             { (void)gpu_price(priced_pre, l, paths, 1, 1); }};
+            for (const auto &run : runs) // compiled, or read from the cache
+                run();
+            const std::vector<double> t = fastest(repeats, runs);
+            std::printf("%-24s %9.2f %9.2f %6.2f %9.2f | %9.2f %9.2f %6.2f\n", s.name.c_str(), 1e3 * t[0], 1e3 * t[1],
+                        t[1] / t[0], 1e3 * t[2], 1e3 * t[3], 1e3 * t[4], t[4] / t[3]);
+        }
+    }
+
     void tangent(int paths)
     {
         const std::vector<Product> products = {
@@ -673,18 +837,27 @@ int main(int argc, char **argv)
         crn(n > 0 ? n : 1 << 13);
     else if (mode == "tangent")
         tangent(n > 0 ? n : 1 << 14);
-    else if ((mode == "site" || mode == "site-time") && argc > 2)
+    else if ((mode == "site" || mode == "site-time" || mode == "gpu" || mode == "gpu-time") && argc > 2)
     {
         const auto number = [&](int i, int otherwise)
         { return argc > i ? std::atoi(argv[i]) : otherwise; };
         if (mode == "site")
             site(argv[2], number(3, 50000), number(4, 16), number(5, 1));
-        else
+        else if (mode == "site-time")
             site_time(argv[2], number(3, 1 << 12), number(4, 5));
+        else if (qm::gpu::device_count() == 0)
+        {
+            std::fprintf(stderr, "no CUDA device\n");
+            return 1;
+        }
+        else if (mode == "gpu")
+            gpu_site(argv[2], number(3, 1 << 16), number(4, 16));
+        else
+            gpu_time(argv[2], number(3, 1 << 18), number(4, 5));
     }
     else
     {
-        std::fprintf(stderr, "mode: check, delta, price, time, crn, site, site-time or tangent\n");
+        std::fprintf(stderr, "mode: check, delta, price, time, crn, site, site-time, gpu, gpu-time or tangent\n");
         return 2;
     }
     return 0;

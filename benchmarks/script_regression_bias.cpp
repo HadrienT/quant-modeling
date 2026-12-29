@@ -5,6 +5,7 @@
 //   build/qm_script_regression_bias bias [threads=2] [pilot=40000] [seeds=3] [script=all]
 //   build/qm_script_regression_bias check [threads=2] [outer=200000] [seed=1]
 //   build/qm_script_regression_bias margined [threads=2] [seeds=4] [script=all]
+//   build/qm_script_regression_bias terminal [threads=2] [seeds=4]
 //
 // bias   per script and regression: the bias of the CVA (a negative number) in
 //        % of its size, so that > 0 is a CVA too small, the
@@ -17,7 +18,9 @@
 //        and the historical measure (#956): EEPE and peak PFE with and without
 //        ScriptExposureSettings::bond_controls, against the same swap in closed
 //        form or, for the other scripts, against ten times the pilot with the
-//        controls (that reference has a noise of its own).
+//        controls (that reference has a noise of its own);
+// terminal  the same for scripts whose only payment is on the last date of the
+//        grid (#978): options on a zero-coupon bond, against their closed form.
 //
 // Notional 100, flat curve at 4 %, a = 3 %, sigma = 1 %, hazard 2 %, loss 60 %.
 
@@ -302,6 +305,39 @@ namespace
         }
     }
 
+    /// EEPE, peak PFE and CPU seconds of simulate() of one trade under a CSA
+    /// that withholds its cash flows, historical measure.
+    std::array<double, 3> margined_figures(const qm::HullWhiteCurveModel &m, std::unique_ptr<qm::FutureValue> trade,
+                                           std::size_t pilot, int seed, qm::ThreadPool &pool)
+    {
+        qm::ExposureSimulationSettings s;
+        s.paths = 10000;
+        s.pilot_paths = pilot;
+        s.seed = static_cast<std::uint64_t>(seed);
+        s.keep_cashflows = true;
+        s.memory_limit_bytes = std::size_t{4} << 30;
+        s.grid.margin_period_of_risk = qm::Csa{}.margin_period_of_risk;
+        s.historical = qm::HistoricalRateDynamics{0.3, 0.025, 0.008};
+        qm::HullWhiteExposureEngine engine(m);
+        engine.add(std::move(trade));
+        qm::CollateralSettings withheld;
+        withheld.cashflows = qm::MarginPeriodCashflows::Withheld;
+        const double t0 = cpu_seconds();
+        const qm::ExposurePaths cube = engine.simulate(s, &pool);
+        const double seconds = cpu_seconds() - t0;
+        const auto x = qm::exposure_statistics(qm::collateralise(cube, qm::Csa{}, {}, withheld));
+        return {x.eepe, *std::max_element(x.pfe.begin(), x.pfe.end()), seconds};
+    }
+
+    std::unique_ptr<qm::FutureValue> scripted(const qm::HullWhiteCurveModel &m, const std::string &script, bool controls,
+                                              int pricing_paths = 50000)
+    {
+        qm::ScriptExposureSettings trade;
+        trade.bond_controls = controls;
+        trade.pricing_paths = pricing_paths;
+        return qm::make_script_future_value(script, qm::testing_support::script_context(), m, trade);
+    }
+
     void margined(int argc, char **argv, qm::ThreadPool &pool)
     {
         const int seeds = argument(argc, argv, 3, 4);
@@ -318,37 +354,11 @@ namespace
                 continue;
             for (int seed = 1; seed <= seeds; ++seed)
             {
-                const auto figures = [&](std::unique_ptr<qm::FutureValue> trade, std::size_t pilot)
-                {
-                    qm::ExposureSimulationSettings s;
-                    s.paths = 10000;
-                    s.pilot_paths = pilot;
-                    s.seed = static_cast<std::uint64_t>(seed);
-                    s.keep_cashflows = true;
-                    s.memory_limit_bytes = std::size_t{4} << 30;
-                    s.grid.margin_period_of_risk = qm::Csa{}.margin_period_of_risk;
-                    s.historical = qm::HistoricalRateDynamics{0.3, 0.025, 0.008};
-                    qm::HullWhiteExposureEngine engine(m);
-                    engine.add(std::move(trade));
-                    qm::CollateralSettings withheld;
-                    withheld.cashflows = qm::MarginPeriodCashflows::Withheld;
-                    const double t0 = cpu_seconds();
-                    const qm::ExposurePaths cube = engine.simulate(s, &pool);
-                    const double seconds = cpu_seconds() - t0;
-                    const auto x = qm::exposure_statistics(qm::collateralise(cube, qm::Csa{}, {}, withheld));
-                    return std::array<double, 3>{x.eepe, *std::max_element(x.pfe.begin(), x.pfe.end()), seconds};
-                };
-                const auto scripted = [&](bool controls, int pricing_paths)
-                {
-                    qm::ScriptExposureSettings trade;
-                    trade.bond_controls = controls;
-                    trade.pricing_paths = pricing_paths;
-                    return qm::make_script_future_value(script, qm::testing_support::script_context(), m, trade);
-                };
                 const auto exact = name == "swap"
-                                       ? figures(qm::make_future_value(qm::make_swap(0.0, 10.0, par, 1, 1, 100.0), m), 0)
-                                       : figures(scripted(true, 1000000), 400000);
-                const auto without = figures(scripted(false, 50000), 40000), with = figures(scripted(true, 50000), 40000);
+                                       ? margined_figures(m, qm::make_future_value(qm::make_swap(0.0, 10.0, par, 1, 1, 100.0), m), 0, seed, pool)
+                                       : margined_figures(m, scripted(m, script, true, 1000000), 400000, seed, pool);
+                const auto without = margined_figures(m, scripted(m, script, false), 40000, seed, pool),
+                           with = margined_figures(m, scripted(m, script, true), 40000, seed, pool);
                 std::printf("%-18s %4d | %8.4f %8.4f", name.c_str(), seed, exact[0], exact[1]);
                 for (const auto &f : {without, with})
                     std::printf(" | %+8.2f %+8.2f %6.1f", 100.0 * (f[0] / exact[0] - 1.0), 100.0 * (f[1] / exact[1] - 1.0),
@@ -357,6 +367,39 @@ namespace
                 std::fflush(stdout);
             }
         }
+    }
+
+    void terminal(int argc, char **argv, qm::ThreadPool &pool)
+    {
+        const int seeds = argument(argc, argv, 3, 4);
+        const qm::HullWhiteCurveModel m = model();
+        std::printf("10 000 paths, 40 000 pilot paths; gaps to the closed form in %%; at the money: K = P(0, 10) / P(0, expiry); "
+                    "+ 0: a payment of 0 at year 10\n%-26s %4s | %8s %8s | %8s %8s | %8s %8s | %8s %8s\n",
+                    "option on the 10-year bond", "seed", "EEPE", "PFE", "without", "", "with", "", "with, +0", "");
+        for (const int expiry : {5, 1})
+            for (const int phi : {-1, 1})
+                for (const double moneyness : {1.0, phi > 0 ? 1.05 : 0.95})
+                {
+                    const double strike =
+                        std::stod(std::to_string(moneyness * m.discount().discount(10.0) / m.discount().discount(expiry)));
+                    const std::string bond = "df(" + qm::testing_support::script_year(10) + ")", k = std::to_string(strike);
+                    const std::string script = qm::testing_support::script_year(expiry) + "\n    pays 100 * max(" +
+                                               (phi > 0 ? bond + " - " + k : k + " - " + bond) + ", 0)\n";
+                    const std::string longer = script + qm::testing_support::script_year(10) + "\n    pays 0\n";
+                    const std::string name = std::string(phi > 0 ? "call " : "put ") + std::to_string(expiry) + "y, K = " + k;
+                    for (int seed = 1; seed <= seeds; ++seed)
+                    {
+                        const auto exact = margined_figures(
+                            m, std::make_unique<qm::testing_support::BondOption>(m, expiry, 10.0, strike, phi), 0, seed, pool);
+                        std::printf("%-26s %4d | %8.4f %8.4f", name.c_str(), seed, exact[0], exact[1]);
+                        for (const auto &f : {margined_figures(m, scripted(m, script, false), 40000, seed, pool),
+                                              margined_figures(m, scripted(m, script, true), 40000, seed, pool),
+                                              margined_figures(m, scripted(m, longer, true), 40000, seed, pool)})
+                            std::printf(" | %+8.2f %+8.2f", 100.0 * (f[0] / exact[0] - 1.0), 100.0 * (f[1] / exact[1] - 1.0));
+                        std::printf("\n");
+                        std::fflush(stdout);
+                    }
+                }
     }
 } // namespace
 
@@ -373,9 +416,11 @@ int main(int argc, char **argv)
         check(argc, argv, pool);
     else if (what == "margined")
         margined(argc, argv, pool);
+    else if (what == "terminal")
+        terminal(argc, argv, pool);
     else
     {
-        std::fprintf(stderr, "usage: %s bias|check|margined [threads] ...\n", argv[0]);
+        std::fprintf(stderr, "usage: %s bias|check|margined|terminal [threads] ...\n", argv[0]);
         return 2;
     }
     return 0;

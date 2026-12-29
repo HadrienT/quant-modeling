@@ -1,4 +1,5 @@
 #include "quantModeling/scripting/ir_path.hpp"
+#include "quantModeling/scripting/ir_preintegration.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/knock_out.hpp"
 #include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
@@ -24,6 +25,8 @@ namespace quantModeling::scripting::ir
             case DeviceModel::Kind::SLV:
             case DeviceModel::Kind::HestonHullWhite:
                 return n_assets == 1 ? "" : "Heston, SLV and Heston-Hull-White have one underlying";
+            case DeviceModel::Kind::RoughBergomi:
+                return n_assets == 1 ? "" : "rough Bergomi has one underlying";
         }
         return "unknown model";
     }
@@ -33,10 +36,14 @@ namespace quantModeling::scripting::ir
         std::string why = path_program_unsupported(kind, n_assets);
         if (!why.empty())
             return why;
+        if (script.preintegration)
+            return preintegration_unsupported(kind, n_assets);
         if (script.has_knock_out && n_assets != 1)
             return "knockOutAbove() / knockOutBelow() cover one underlying";
         if (script.has_knock_out && kind == DeviceModel::Kind::HestonHullWhite)
             return "knockOutAbove() / knockOutBelow(): Heston-Hull-White does not condition its steps on a knock-out";
+        if (script.has_knock_out && kind == DeviceModel::Kind::RoughBergomi)
+            return "knockOutAbove() / knockOutBelow() do not run under rough Bergomi";
         if (script.has_knock_out)
         {
             std::ptrdiff_t ref_var = -1;
@@ -94,6 +101,12 @@ namespace quantModeling::scripting::ir
     PathLayout path_layout(DeviceModel::Kind kind, int n_assets, const Script &script, bool risk, bool last_step,
                            bool half, bool milstein, bool curve, int pillars)
     {
+        if (script.preintegration)
+        {
+            if (last_step || half || milstein)
+                throw InvalidInput("script IR: a preintegrated payoff has no Vibrato, multilevel or Milstein path");
+            return preintegrated_layout(kind, n_assets, script, risk, curve, pillars);
+        }
         PathLayout l;
         l.kind = kind;
         l.n_assets = n_assets;
@@ -168,6 +181,22 @@ namespace quantModeling::scripting::ir
                 l.n_theta = 10;
                 l.th_table = 10; // the coupling tables follow the scalars
                 l.step_cols = DeviceModel::HhwStep::kCols;
+                break;
+            case DeviceModel::Kind::RoughBergomi:
+                // The spot and the Volterra Gaussian; the factors apart
+                // (PathLayout::n_rough). Three draws: the two W1 reads, the
+                // spot's own.
+                l.n_model = 2;
+                l.factors = 3;
+                l.th_spot = 0, l.th_rate = 1, l.th_div = 2;
+                l.th_rough = 3;
+                l.n_theta = l.n_risks = 6;
+                l.n_rough = DeviceModel::Roughness::kFactors;
+                // dt, sqrt(dt), dt / 2, the forward variance and the
+                // compensator at the step's start, then sqrt(1 - rho^2) as
+                // step_block's invariant term
+                l.rough_scheme_col0 = 8;
+                l.step_cols = l.rough_scheme_col0 + 2 + 3 * l.n_rough;
                 break;
         }
         int max_df = -1, max_fwd = -1;
@@ -246,6 +275,11 @@ namespace quantModeling::scripting::ir
             l.pil_event_col0 = l.event_cols;
             l.event_cols += 2 * PathLayout::kPillarTerms * l.n_factor_cols;
         }
+        if (l.n_rough > 0 && script.has_vol)
+        {
+            l.rough_vol_col0 = l.event_cols;
+            l.event_cols += 2;
+        }
         if (script.has_vol && (kind == DeviceModel::Kind::LocalVol || kind == DeviceModel::Kind::SLV))
             l.vol_col = risk ? 0 : l.event_cols++;
         return l;
@@ -288,6 +322,18 @@ namespace quantModeling::scripting::ir
 
     namespace
     {
+        /// Rough Bergomi's variance xi exp(eta I - eta^2 / 2 v), I the
+        /// state's Gaussian, xi and v from the data row.
+        std::int32_t rough_variance(Builder &b, const PathLayout &l, int xi_col, int compensator_col)
+        {
+            const std::int32_t eta = b.input(Op::Theta, l.th_rough + 1);
+            const std::int32_t half_eta2 = b.mul(b.mul(b.constant(0.5), eta), eta);
+            const std::int32_t wick =
+                b.value(Op::Exp, b.sub(b.mul(eta, b.input(Op::State, 1)),
+                                       b.mul(half_eta2, b.input(Op::Data, compensator_col))));
+            return b.mul(b.input(Op::Data, xi_col), wick);
+        }
+
         /// vol() (issue #691): the volatility of spot(0) at the date, from the
         /// path's state as the CPU models fill Sample::inst_vol, operation
         /// for operation.
@@ -308,36 +354,35 @@ namespace quantModeling::scripting::ir
                 case DeviceModel::Kind::SLV:
                     return b.mul(b.value(Op::GridLev, b.input(Op::State, 0), b.input(Op::Data, l.vol_col)),
                                  sqrt_variance(mc::variance_floor()));
+                case DeviceModel::Kind::RoughBergomi:
+                    return b.value(Op::Sqrt, rough_variance(b, l, l.rough_vol_col0, l.rough_vol_col0 + 1));
             }
             throw InvalidInput("script IR: vol() under an unknown model");
         }
     } // namespace
 
-    namespace
+    /// A monitored quantity of a model without a closed form over its
+    /// last step: the payoff of the simulated spot S, last_step_expectation
+    /// at zero variance.
+    std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S)
     {
-        /// A monitored quantity of a model without a closed form over its
-        /// last step: the payoff of the simulated spot S, last_step_expectation
-        /// at zero variance.
-        std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S)
+        const std::int32_t zero = b.constant(0.0), K = b.constant(q.level);
+        switch (q.kind)
         {
-            const std::int32_t zero = b.constant(0.0), K = b.constant(q.level);
-            switch (q.kind)
-            {
-                case StepQuantity::LastStepForward:
-                    return S;
-                case StepQuantity::LastStepVariance:
-                    return zero;
-                case StepQuantity::LastStepCall:
-                    return b.value(Op::Max, b.sub(S, K), zero);
-                case StepQuantity::LastStepPut:
-                    return b.value(Op::Max, b.sub(K, S), zero);
-                case StepQuantity::LastStepDigital:
-                    return b.value(Op::Gt, S, K);
-                default:
-                    throw InvalidInput("script IR: a bridge survival or a knock-out under a model without them");
-            }
+            case StepQuantity::LastStepForward:
+                return S;
+            case StepQuantity::LastStepVariance:
+                return zero;
+            case StepQuantity::LastStepCall:
+                return b.value(Op::Max, b.sub(S, K), zero);
+            case StepQuantity::LastStepPut:
+                return b.value(Op::Max, b.sub(K, S), zero);
+            case StepQuantity::LastStepDigital:
+                return b.value(Op::Gt, S, K);
+            default:
+                throw InvalidInput("script IR: a bridge survival or a knock-out under a model without them");
         }
-    } // namespace
+    }
 
     Block bind_event(const Block &event, const PathLayout &l)
     {
@@ -513,6 +558,10 @@ namespace quantModeling::scripting::ir
                 out.outs.push_back({Op::State, l.n_assets, kPrimal, b.input(Op::Theta, l.th_heston), false});
             for (int k = l.n_assets + 1; l.th_heston >= 0 && k < l.n_model; ++k) // Hull-White's x and int x
                 out.outs.push_back({Op::State, k, kPrimal, b.constant(0.0), false});
+            if (l.n_rough > 0)
+                out.outs.push_back({Op::State, 1, kPrimal, b.constant(0.0), false});
+            for (int i = 0; i < l.n_rough; ++i)
+                out.outs.push_back({Op::State, l.rough0() + i, kPrimal, b.constant(0.0), false});
             for (int i = 0; i < l.n_vars; ++i)
                 out.outs.push_back({Op::State, l.var0() + i, kPrimal, b.input(Op::Data, i), false});
             out.outs.push_back({Op::State, l.pay(), kPrimal, b.constant(0.0), false});
@@ -761,6 +810,16 @@ namespace quantModeling::scripting::ir
                           b.mul(K2, v_next));
                 return QeDraw{v_next, mean, var};
             };
+            // Preintegrated (#747): ln S after the step, and what its own
+            // Brownian motion adds to c and w, given the standard deviation
+            // `sd` and the draw `z` of that part of the step.
+            const auto own_motion = [&](std::int32_t log_spot, std::int32_t sd, std::int32_t z)
+            {
+                const std::int32_t dir = data(l.dir_col);
+                out(0, log_spot);
+                out(l.n_model - 2, b.add(state(l.n_model - 2), b.mul(sd, dir)));
+                out(l.n_model - 1, b.add(state(l.n_model - 1), b.mul(z, dir)));
+            };
             const int n = l.n_assets;
             // The step's rate: r, or on a forward curve the curve's carry
             // over the step plus r (WP 32 F4), as the CPU model's T(c_k) + r.
@@ -798,6 +857,11 @@ namespace quantModeling::scripting::ir
                             z = knock_out(z, [&]
                                           { return b.value(Op::Log, state(a)); }, m, sz);
                         const std::int32_t x = b.add(m, b.mul(sz, z));
+                        if (l.preintegrated) // one asset
+                        {
+                            own_motion(b.add(state(0), x), sz, z);
+                            continue;
+                        }
                         last(a, state(a), m, sz);
                         const std::int32_t S_next = b.mul(state(a), exp(x));
                         out(a, S_next);
@@ -1077,6 +1141,12 @@ namespace quantModeling::scripting::ir
                                                                             { return b.value(Op::Log, S); }, qe_mean, qe_sd)
                                                                 : zs;
                         const std::int32_t x = b.add(qe_mean, b.mul(qe_sd, zs_eff));
+                        if (l.preintegrated)
+                        {
+                            own_motion(b.add(S, x), qe_sd, zs);
+                            out(1, v_next);
+                            break;
+                        }
                         out(0, b.mul(S, exp(x)));
                         if (l.last_step) // as the Euler step leaves them: forward S e^{(r-q)dt}, L^2 v+ dt
                         {
@@ -1092,6 +1162,22 @@ namespace quantModeling::scripting::ir
                     }
                     const std::int32_t v_plus = b.value(Op::Max, V, b.constant(mc::variance_floor()));
                     const std::int32_t sqrt_v = b.value(Op::Sqrt, v_plus);
+                    if (l.preintegrated)
+                    {
+                        // The two gaussians read as W's and the variance's,
+                        // as BatesSimModel::affine_log_spot: the same law.
+                        const int h = l.th_heston;
+                        const std::int32_t rho = theta(h + 4), z_own = draw(0), z_v = draw(1);
+                        const std::int32_t rho_c = b.value(Op::Sqrt, b.sub(b.constant(1.0), b.mul(rho, rho)));
+                        const std::int32_t sd = b.mul(sqrt_v, sqdt), own = b.mul(sd, rho_c);
+                        const std::int32_t mean =
+                            b.mul(b.sub(b.sub(rate(), theta(l.th_div)), b.mul(b.constant(0.5), v_plus)), dt);
+                        own_motion(b.add(S, b.add(mean, b.add(b.mul(b.mul(sd, rho), z_v), b.mul(own, z_own)))), own,
+                                   z_own);
+                        out(1, b.add(b.add(V, b.mul(b.mul(theta(h + 1), b.sub(theta(h + 2), v_plus)), dt)),
+                                     b.mul(b.mul(theta(h + 3), sd), z_v)));
+                        break;
+                    }
                     std::int32_t log_return = -1, m = -1, sz = -1;
                     // the spot's draw, conditioned at a knock-out date; it
                     // drives the variance below too (heston_variance_step)
@@ -1135,6 +1221,35 @@ namespace quantModeling::scripting::ir
                                  b.mul(b.mul(theta(h + 3), sqrt_v), b.mul(sqdt, dW))));
                     break;
                 }
+                case DeviceModel::Kind::RoughBergomi:
+                {
+                    // RoughBergomiSimModel::generate_path by the factors: the
+                    // spot from V at the step's start, then the Gaussian the
+                    // next variance reads (mc::RoughFactorScheme).
+                    const std::int32_t S = state(0), z0 = draw(0), z1 = draw(1);
+                    const std::int32_t V = rough_variance(b, l, 3, 4);
+                    const std::int32_t rho = theta(l.th_rough + 2);
+                    const std::int32_t dW = b.add(b.mul(rho, b.mul(data(1), z0)),
+                                                  b.mul(invariant(5, rho), b.mul(data(1), draw(2))));
+                    const std::int32_t drift = b.mul(b.sub(rate(), theta(l.th_div)), data(0));
+                    out(0, b.mul(S, exp(b.add(b.sub(b.mul(b.value(Op::Sqrt, V), dW), b.mul(V, data(2))), drift))));
+                    if (l.last_step) // given V: forward S e^{(r - q) dt}, log-variance V dt
+                    {
+                        out(l.last0(), b.mul(S, exp(drift)));
+                        out(l.last0() + 1, b.mul(V, data(0)));
+                    }
+                    const int c = l.rough_scheme_col0, decay = c + 2, gain0 = decay + l.n_rough, gain1 = gain0 + l.n_rough;
+                    std::int32_t gaussian = b.add(b.mul(data(c), z0), b.mul(data(c + 1), z1));
+                    for (int m = 0; m < l.n_rough; ++m)
+                    {
+                        const std::int32_t past = b.mul(data(decay + m), state(l.rough0() + m));
+                        gaussian = b.add(gaussian, past);
+                        out(l.rough0() + m,
+                            b.add(past, b.add(b.mul(data(gain0 + m), z0), b.mul(data(gain1 + m), z1))));
+                    }
+                    out(1, gaussian);
+                    break;
+                }
             }
             return b.take();
         }
@@ -1150,8 +1265,13 @@ namespace quantModeling::scripting::ir
         p.layout = path_layout(kind, n_assets, script, risk, last_step, half, milstein, curve, pillars);
         p.layout.qe = (qe && !risk && (kind == DeviceModel::Kind::Heston || kind == DeviceModel::Kind::SLV)) ||
                       kind == DeviceModel::Kind::HestonHullWhite;
-        p.init = init_block(p.layout);
         p.step = step_block(p.layout);
+        if (script.preintegration)
+        {
+            preintegrated_blocks(script, p, curve, pillars);
+            return p;
+        }
+        p.init = init_block(p.layout);
         for (const Block &b : script.blocks)
             p.events.push_back(hoist_invariants(bind_event(b, p.layout)));
         return p;
@@ -1182,10 +1302,20 @@ namespace quantModeling::scripting::ir
             CurveCarry cc(*m.curve);
             if (cc.n_shifts() != static_cast<std::size_t>(l.n_pillars))
                 throw InvalidInput("script IR: the layout's pillars are not the curve's");
-            cc.set_steps(m.t);
+            const bool rough = l.n_rough > 0; // t holds the events' own dates there
+            if (rough)
+                cc.set_uniform_steps(m.roughness.xi.size() - 1, m.roughness.dt);
+            else
+                cc.set_steps(m.t);
             const auto scols = static_cast<std::size_t>(l.step_cols);
+            std::size_t drawn = 0;
             for (std::size_t s = 0; s < m.t.size(); ++s)
-                write_pairs(d.step_rows.data() + s * scols + l.pil_step_col0, cc.step_terms(s));
+            {
+                if (rough && !m.draws[s])
+                    continue;
+                write_pairs(d.step_rows.data() + s * scols + l.pil_step_col0, cc.step_terms(rough ? drawn : s));
+                ++drawn;
+            }
             const std::size_t n_events = script.n_events();
             std::vector<SampleDef> defline(n_events);
             for (std::size_t e = 0; e < n_events; ++e)
@@ -1216,6 +1346,8 @@ namespace quantModeling::scripting::ir
     PathData path_data(const PathLayout &l, const DeviceModel &m, const Script &script,
                        const std::vector<std::vector<Time>> &discount_mats, const std::vector<Real> &baseline)
     {
+        if (script.preintegration)
+            return preintegrated_data(l, m, script, discount_mats, baseline);
         PathData d;
         const int n = l.n_assets;
         d.theta.assign(static_cast<std::size_t>(l.n_theta), 0.0);
@@ -1241,6 +1373,14 @@ namespace quantModeling::scripting::ir
         {
             const double h[5] = {m.heston.v0, m.heston.kappa, m.heston.theta, m.heston.xi, m.heston.rho};
             std::copy(h, h + 5, d.theta.begin() + l.th_heston);
+        }
+        if (l.n_rough > 0)
+        {
+            const DeviceModel::Roughness &rb = m.roughness;
+            if (rb.scheme.terms() != static_cast<std::size_t>(l.n_rough) || rb.xi.size() != rb.scheme.variance.size())
+                throw InvalidInput("script IR: rough Bergomi needs its factor scheme and a forward variance a step");
+            const double p[3] = {rb.xi0, rb.eta, rb.rho};
+            std::copy(p, p + 3, d.theta.begin() + l.th_rough);
         }
         if (l.th_grid >= 0)
             d.theta.insert(d.theta.end(), m.grid.begin(), m.grid.end());
@@ -1271,7 +1411,9 @@ namespace quantModeling::scripting::ir
         const std::size_t n_steps = m.t.size(), cols = static_cast<std::size_t>(l.step_cols);
         d.step_rows.assign(n_steps * cols, 0.0);
         std::vector<Time> event_time(script.n_events(), 0.0);
+        std::vector<std::size_t> event_grid(script.n_events(), 0); // rough Bergomi: the grid date an event is read at
         Time t_prev = 0.0;
+        std::size_t drawn = 0;
         for (std::size_t s = 0; s < n_steps; ++s)
         {
             const Time ts = m.t[s], dt = ts - t_prev;
@@ -1312,6 +1454,22 @@ namespace quantModeling::scripting::ir
                     throw InvalidInput("script IR: Heston-Hull-White needs each step's coefficients");
                 std::copy_n(m.hhw.steps.data() + s * kCols, kCols, row);
             }
+            else if (l.kind == DeviceModel::Kind::RoughBergomi)
+            {
+                const DeviceModel::Roughness &rb = m.roughness;
+                if (m.draws[s])
+                {
+                    row[0] = rb.dt, row[1] = std::sqrt(rb.dt), row[2] = 0.5 * rb.dt;
+                    row[3] = rb.xi.at(drawn), row[4] = rb.scheme.variance.at(drawn);
+                    row[5] = std::sqrt(std::max(1.0 - rb.rho * rb.rho, 0.0)), row[7] = rb.rho;
+                    row[6] = row[5] > 0.0 ? -rb.rho / row[5] : -rb.rho * std::numeric_limits<double>::max(); // as SLV's
+                    double *at = row + l.rough_scheme_col0;
+                    *at++ = rb.scheme.near0, *at++ = rb.scheme.near1;
+                    for (const std::vector<Real> *v : {&rb.scheme.decay, &rb.scheme.gain0, &rb.scheme.gain1})
+                        at = std::copy(v->begin(), v->end(), at);
+                    ++drawn;
+                }
+            }
             else
                 row[0] = dt, row[1] = std::sqrt(dt);
             if (l.half)
@@ -1330,7 +1488,7 @@ namespace quantModeling::scripting::ir
             }
             t_prev = ts;
             if (m.event[s] >= 0)
-                event_time[static_cast<std::size_t>(m.event[s])] = ts;
+                event_time[static_cast<std::size_t>(m.event[s])] = ts, event_grid[static_cast<std::size_t>(m.event[s])] = drawn;
         }
         if (l.n_surv > 0)
         {
@@ -1453,6 +1611,13 @@ namespace quantModeling::scripting::ir
             for (std::size_t e = 0; e < script.n_events(); ++e)
                 d.event_rows[e * ecols + static_cast<std::size_t>(l.vol_col)] = event_time[e];
 
+        if (l.rough_vol_col0 >= 0)
+            for (std::size_t e = 0; e < script.n_events(); ++e)
+            {
+                double *row = d.event_rows.data() + e * ecols + l.rough_vol_col0;
+                row[0] = m.roughness.xi.at(event_grid[e]), row[1] = m.roughness.scheme.variance.at(event_grid[e]);
+            }
+
         if (l.n_pillars > 0) // the pillar shifts' coefficients (WP 32), the CPU model's CurveCarry terms
             pillar_rows(l, m, script, discount_mats, event_time, d);
 
@@ -1484,7 +1649,7 @@ namespace quantModeling::scripting::ir
         std::size_t longest = std::max(p.init.code.size(), p.step.code.size());
         for (const Block &b : p.events)
             longest = std::max(longest, b.code.size());
-        state.assign(static_cast<std::size_t>(p.layout.n_state()), 0.0);
+        state.assign(static_cast<std::size_t>(p.layout.n_slots()), 0.0);
         val.assign(std::max<std::size_t>(longest, 1), 0.0);
     }
 

@@ -61,6 +61,8 @@ void register_core(py::module_ &m)
     // Issue #846: a calibration stopped by its `cancel` argument. Not a
     // RuntimeError: a stop is not a refusal of the surface.
     py::register_exception<quantModeling::calibration::CalibrationStopped>(m, "CalibrationStopped", PyExc_Exception);
+    // Issue #981: the same for a script's simulation.
+    py::register_exception<quantModeling::SimulationStopped>(m, "SimulationStopped", PyExc_Exception);
 
     // ── GPU backend (blueprint/wp/19-gpu.md §8) ──
     const auto gpu_unavailable =

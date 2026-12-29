@@ -72,6 +72,8 @@ namespace quantModeling
         /// With rebates: every payment is constant or affine in the spot of
         /// one of these events, each its own (empty: it is not so).
         std::vector<std::size_t> linear_events;
+        /// The script variable that holds the knock-outs' weight (-1: none).
+        std::ptrdiff_t weight_variable = -1;
     };
 
 } // namespace quantModeling

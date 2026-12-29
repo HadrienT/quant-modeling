@@ -148,6 +148,13 @@ namespace quantModeling::gpu
                 row[vol_col] = ts;
         }
 
+        /// The events of a request's path: the script's, and the pieces' when
+        /// its payoff is preintegrated (scripting/ir_preintegration.hpp).
+        std::size_t events_of(const ScriptGpuRequest &req)
+        {
+            return req.ir && req.ir->preintegration ? req.ir->n_events() : req.program->n_events();
+        }
+
         /// Check the request, select the device and copy the script and
         /// model: the view every kernel below runs.
         mc::ScriptPathView device_view(const ScriptGpuRequest &req, DeviceArrays &mem, int device)
@@ -159,7 +166,8 @@ namespace quantModeling::gpu
             const std::string why = script_gpu_unsupported(p, dm, req.discount_mats);
             if (!why.empty())
                 throw InvalidInput("GPU: " + why);
-            if (req.discount_mats.size() != p.n_events())
+            const std::size_t n_events = events_of(req);
+            if (req.discount_mats.size() != n_events)
                 throw InvalidInput("simulate_script: one discount list per event");
             detail::require_device(device);
             detail::check(cudaSetDevice(device), "cudaSetDevice");
@@ -219,17 +227,17 @@ namespace quantModeling::gpu
             // The per-event tables (prices; the duals differentiate r and
             // compute them on the path). On a forward curve (WP 32 F4) the
             // host's, with the CPU model's expressions, and each step's carry.
-            if (dm.curve && v.n_steps > 0 && p.n_events() > 0)
+            if (dm.curve && v.n_steps > 0 && n_events > 0)
             {
                 std::vector<Real> num, disc;
-                mc::curve_event_tables(dm, disc_begin, disc_mats, p.n_events(), num, disc);
+                mc::curve_event_tables(dm, disc_begin, disc_mats, n_events, num, disc);
                 v.event_numeraire = mem.put(num);
                 v.event_disc = disc.empty() ? nullptr : mem.put(disc);
                 v.step_carry = mem.put(dm.step_carry);
             }
-            else if (v.n_steps > 0 && p.n_events() > 0)
+            else if (v.n_steps > 0 && n_events > 0)
             {
-                double *num = mem.alloc<double>(p.n_events());
+                double *num = mem.alloc<double>(n_events);
                 double *disc = disc_mats.empty() ? nullptr : mem.alloc<double>(disc_mats.size());
                 mem.flush(); // the kernel reads t, event and the discount lists
                 const unsigned threads = 256;
@@ -726,10 +734,15 @@ namespace quantModeling::gpu
             u.grid_table = data.grid_table.empty() ? nullptr : mem.put(data.grid_table);
             u.controls = req.controls;
             // On a forward curve (WP 32 F4) the host's rows: the curve's
-            // factors, as the CPU model computes them.
-            // Under Heston-Hull-White, the bonds' exponents (#751).
-            if (risk || data.event_rows.empty() || v.n_steps == 0 || req.model->curve ||
-                req.model->kind == DeviceModel::Kind::HestonHullWhite)
+            // factors, as the CPU model computes them. Under rough Bergomi
+            // too (#949): its rows hold the forward variance vol() reads,
+            // which event_rows_kernel does not know, and no interpreter
+            // runs the model whose bits the device's exp would match.
+            // Under Heston-Hull-White, the bonds' exponents (#751). A
+            // preintegrated payoff's: the levels, and the events of a piece.
+            if (risk || req.ir->preintegration || data.event_rows.empty() || v.n_steps == 0 || req.model->curve ||
+                req.model->kind == DeviceModel::Kind::HestonHullWhite ||
+                req.model->kind == DeviceModel::Kind::RoughBergomi)
                 u.event_rows = mem.put(data.event_rows); // times and maturities: the blocks take their exp
             else
             {
@@ -861,6 +874,15 @@ namespace quantModeling::gpu
                 if (req.model->kind == DeviceModel::Kind::HestonHullWhite)
                     throw InvalidInput("GPU: Heston-Hull-White needs the kernels compiled from the IR, and they are "
                                        "not available here (" +
+                                       why + ")");
+                // The interpreter would run the path's own payoff.
+                if (req.ir && req.ir->preintegration)
+                    throw InvalidInput("GPU: the analytic preintegration needs the kernels compiled from the IR, and "
+                                       "they are not available here (" +
+                                       why + ")");
+                if (req.model->kind == DeviceModel::Kind::RoughBergomi) // so is rough Bergomi (#949)
+                    throw InvalidInput("GPU: rough Bergomi needs the kernels compiled from the IR, and they are not "
+                                       "available here (" +
                                        why + ")");
                 out.note = "interpreted bytecode (" + why + ")";
                 return out;
@@ -1222,7 +1244,7 @@ namespace quantModeling::gpu
             // per drawing step: the model's state and the survivals'
             // running products
             trail_len = drawing * (layout.n_model + layout.n_surv) +
-                        static_cast<long>(req.program->n_events()) * (layout.n_state() - layout.n_model);
+                        static_cast<long>(events_of(req)) * (layout.n_state() - layout.n_model);
         }
         trail_len = std::max<long>(trail_len, 1);
         // and its gradient trail's pairs, at most: every statement of a
@@ -1234,7 +1256,7 @@ namespace quantModeling::gpu
             for (int d : req.model->draws)
                 drawing += d ? 1 : 0;
             cap = drawing * compiled.grid_writes_step +
-                  static_cast<long>(req.program->n_events()) * compiled.grid_writes_event +
+                  static_cast<long>(events_of(req)) * compiled.grid_writes_event +
                   compiled.grid_writes_init + layout.n_risks;
         }
         if (cap > INT32_MAX / 2)

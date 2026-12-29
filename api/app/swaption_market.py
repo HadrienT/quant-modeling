@@ -168,15 +168,43 @@ def _straddle_legs(trades: Iterable[SwaptionTrade]) -> set:
     return legs
 
 
-class _Curve:
-    """The OIS curve of one day, bootstrapped from its par swap rates."""
+def projection_curve(
+    times: Sequence[float],
+    dfs: Sequence[float],
+    quotes: Sequence[Tuple[float, float]],
+) -> Tuple[List[float], List[float]]:
+    """The curve the floating leg of the swaps `quotes` (tenor, par rate) is read
+    on, when `times` and `dfs` discount them. Annual on both legs, like every swap
+    of this module: a swap of the engine at the quoted rate is worth zero."""
+    curve = qm.bootstrap_projection_curve(
+        list(times), list(dfs), [], list(quotes), 1, 1
+    )
+    return list(curve["times"]), list(curve["discount_factors"])
 
-    def __init__(self, rates: Sequence[SwapRate]):
+
+class _Curve:
+    """The swap curve of one day, bootstrapped from its par rates: it discounts
+    and projects. With `discounting`, the par rates of overnight swaps, those
+    discount and `rates` only project."""
+
+    def __init__(
+        self,
+        rates: Sequence[SwapRate],
+        discounting: Optional[Sequence[SwapRate]] = None,
+    ):
+        quotes = [(float(r.tenor_years), r.rate) for r in rates]
+        self.last = float(rates[-1].tenor_years)
+        if discounting is None:
+            curve = qm.bootstrap_ois_curve([], quotes)
+            self.times, self.dfs = curve["times"], curve["discount_factors"]
+            self.projection = self.times, self.dfs
+            return
         curve = qm.bootstrap_ois_curve(
-            [], [(float(r.tenor_years), r.rate) for r in rates]
+            [], [(float(r.tenor_years), r.rate) for r in discounting]
         )
         self.times, self.dfs = curve["times"], curve["discount_factors"]
-        self.last = float(rates[-1].tenor_years)
+        self.projection = projection_curve(self.times, self.dfs, quotes)
+        self.last = min(self.last, float(discounting[-1].tenor_years))
 
     def discount(self, t: float) -> float:
         """P(0, t), log-linear between the curve's dates and from P(0, 0) = 1."""
@@ -192,8 +220,7 @@ class _Curve:
         swap = qm.price_swap(
             self.times,
             self.dfs,
-            self.times,
-            self.dfs,
+            *self.projection,
             start,
             float(tenor),
             0.0,
@@ -207,10 +234,13 @@ class _Curve:
 
 
 def atm_normal_vols(
-    trades: Sequence[SwaptionTrade], curves: Mapping[date, Sequence[SwapRate]]
+    trades: Sequence[SwaptionTrade],
+    curves: Mapping[date, Sequence[SwapRate]],
+    discounting: Optional[Mapping[date, Sequence[SwapRate]]] = None,
 ) -> VolGrid:
     """The grid of ATM normal vols implied by `trades`, each priced on the
-    swap curve of its report date (`curves`)."""
+    swap curve of its report date (`curves`), and discounted on the overnight
+    swaps of that date with `discounting`: a date without them has no curve."""
     rejected: Dict[str, int] = defaultdict(int)
     straddle = _straddle_legs(trades)
     built: Dict[date, Optional[_Curve]] = {}
@@ -231,9 +261,16 @@ def atm_normal_vols(
 
         if trade.report_date not in built:
             rates = curves.get(trade.report_date)
-            built[trade.report_date] = (
-                _Curve(rates) if rates and len(rates) >= 5 else None
+            overnight = discounting.get(trade.report_date) if discounting else None
+            complete = (
+                rates is not None
+                and len(rates) >= 5
+                and (
+                    discounting is None
+                    or (overnight is not None and len(overnight) >= 5)
+                )
             )
+            built[trade.report_date] = _Curve(rates, overnight) if complete else None
         curve = built[trade.report_date]
         if curve is None or expiry + tenor_bucket > curve.last + 1.0:
             rejected["no swap curve that day"] += 1

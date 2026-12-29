@@ -855,13 +855,16 @@ def market_request(today: Optional[date] = None) -> Dict:
     `example_request`, with what each number rests on.
 
     No fallback: a missing or stale curve, or too few swaption trades, is an
-    explicit RatesMarketUnavailable.
+    explicit RatesMarketUnavailable. `today`: the quotes known on that date, none
+    later.
     """
     today = today or date.today()
     curves = db.dtcc_swap_curves(
         SOFR_SWAP, today - timedelta(days=MARKET_WINDOW_DAYS + MARKET_STALE_AFTER_DAYS)
     )
-    complete = {d: rates for d, rates in curves.items() if len(rates) >= 5}
+    complete = {
+        d: rates for d, rates in curves.items() if len(rates) >= 5 and d <= today
+    }
     if not complete:
         raise RatesMarketUnavailable(
             "No SOFR swap curve in the store (run data-ingest's dtcc-swap-rates source)"

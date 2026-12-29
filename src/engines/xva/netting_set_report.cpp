@@ -9,6 +9,8 @@ namespace quantModeling
 {
     std::string reduction_obstacle(const XvaInputs &in)
     {
+        if (in.collateral_choice)
+            return "the cheapest-to-deliver collateral draws the spreads of the collaterals next to every path";
         if (in.capital && in.capital->future_exposure == FutureExposure::PathByPath)
             return "the exposure at default of each path is fitted on the values of every path";
         if (in.funding_detail)
