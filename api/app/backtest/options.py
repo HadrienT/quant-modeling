@@ -2,7 +2,8 @@
 (quant-backtest B18, lots 1 and 2; ~/quant-backtest/docs/contract.md).
 
 Reads and reshapes only, as `market.py` does: the chain of one root of the
-^SPX options from one source of `options.chain_history`, the forwards and
+^SPX options from one source of `options.chain_history` (`..option_history`: the
+table, or its Parquet files under QM_OPTION_HISTORY=files), the forwards and
 discounts data-ingest computed on that same chain
 (`options.chain_history_iv_expiries`, its accepted expiries only), the final
 settlement values, the index level and the cash rate. The marks, fills,
@@ -19,7 +20,7 @@ Missing data is an error (`MissingData`), never a fallback.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date, timedelta
 from typing import Literal, Optional
 
@@ -27,7 +28,7 @@ import numpy as np
 import quantbacktest as qb
 from pydantic import BaseModel, Field, model_validator
 
-from .. import db
+from .. import db, option_history
 from ..tasks import Cancelled, Task
 from . import market as mkt
 from . import schemas as s
@@ -90,25 +91,15 @@ def option_inputs(
             f"No {root} forwards of {source} between {start} and {end} "
             "(options.chain_history_iv_expiries)."
         )
-    quotes = db.option_history_quotes(
+    quotes = option_history.quotes(
         source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness
     )
-    if not quotes:
+    if not len(quotes):
         raise mkt.MissingData(
             f"No {root} quotes of {source} between {start} and {end}."
         )
 
-    def nan(v):
-        return np.nan if v is None else float(v)
-
-    chain = dict(
-        date=np.array([q[0] for q in quotes], dtype="datetime64[D]"),
-        expiry=np.array([q[1] for q in quotes], dtype="datetime64[D]"),
-        is_call=np.array([1 if q[2] else 0 for q in quotes], dtype=np.int64),
-        strike=np.array([q[3] for q in quotes], dtype=np.float64),
-        bid=np.array([nan(q[4]) for q in quotes]),
-        ask=np.array([nan(q[5]) for q in quotes]),
-    )
+    chain = {f.name: getattr(quotes, f.name) for f in fields(quotes)}
     term_table = dict(
         date=np.array([t[0] for t in terms], dtype="datetime64[D]"),
         expiry=np.array([t[1] for t in terms], dtype="datetime64[D]"),
@@ -164,8 +155,8 @@ def run_option_script(script: str, inputs: OptionInputs, **callbacks) -> dict:
 # ── The route's request and response ────────────────────────────────────────
 
 #: The longest window a run reads. The filtered SPXW chain is about two
-#: million quotes a year, read as Python rows before they become arrays; two
-#: years keep a run under a gigabyte of memory.
+#: million quotes a year, read from Postgres as Python rows before they become
+#: arrays; two years keep a run under a gigabyte of memory.
 MAX_YEARS = 2
 
 

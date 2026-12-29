@@ -227,6 +227,10 @@ psycopg-pool==3.3.1
     # via
     #   -c api/requirements.txt
     #   -r api/requirements.in
+pyarrow==27.0.0
+    # via
+    #   -c api/requirements.txt
+    #   -r api/requirements.in
 pyasn1==0.6.2
     # via
     #   -c api/requirements.txt
