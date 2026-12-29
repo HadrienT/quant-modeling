@@ -31,6 +31,8 @@ namespace quantModeling::scripting::ir
         constexpr double kLastStep = 0.1;
         /// Two paths of a chord are further apart than this.
         constexpr double kMinChord = 1e-3;
+        /// Two walks' roots closer than this are one.
+        constexpr double kSameRoot = 1e-9;
 
         /// The event with its monitored quantities read off the date's spot
         /// (fill_hard_monitors): a knock-out 0 at or past its level, 1 before.
@@ -795,13 +797,22 @@ namespace quantModeling::scripting::ir
                         roots.push_back(slot(p_.lane_cut(j)));
                     // A set contains the ones before it, so it is hit no
                     // later: two walks that left the same root by a hair do
-                    // not open a piece where only the smaller set is hit.
+                    // not open a piece where only the smaller set is hit. The
+                    // same root is the first walk's: which of the two is lower
+                    // is a rounding's choice, and their derivatives differ by
+                    // the walks' own error.
+                    const std::int32_t hair = b_.constant(kSameRoot);
                     for (std::size_t s = 1; s < p_.plan.knock_outs.size(); ++s)
                         for (const auto *side : {&p_.set_above, &p_.set_below})
                             if (const int k = (*side)[s], j = (*side)[s - 1]; k >= 0 && j >= 0 && k != j)
-                                roots[static_cast<std::size_t>(k)] =
-                                    b_.value(side == &p_.set_above ? Op::Min : Op::Max,
-                                             roots[static_cast<std::size_t>(j)], roots[static_cast<std::size_t>(k)]);
+                            {
+                                const std::int32_t first = roots[static_cast<std::size_t>(j)];
+                                std::int32_t &y = roots[static_cast<std::size_t>(k)];
+                                const std::int32_t sooner = side == &p_.set_above
+                                                                ? b_.value(Op::Lt, y, b_.sub(first, hair))
+                                                                : b_.value(Op::Gt, y, b_.add(first, hair));
+                                y = b_.select(sooner, y, first);
+                            }
                     limits.assign(roots.begin(), roots.begin() + p_.n_limits());
                 }
                 else
