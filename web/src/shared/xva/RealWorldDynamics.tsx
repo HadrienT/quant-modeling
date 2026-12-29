@@ -64,6 +64,27 @@ function rateRow(
 	};
 }
 
+const NONE_SEEN =
+	" “None seen” does not mean there is none: over these weeks the reversion is " +
+	"smaller than its own error.";
+
+/** The two-currency history starts with the euro rate's, in 2004; the dollar
+ * rate of a single-currency netting set is read since 1990. */
+const LONGER_ALONE =
+	" A netting set in dollars alone reads a longer history, over which the same " +
+	"USD rate can show one.";
+
+function noneSeen(two: NonNullable<XvaMarket["historical_currencies"]>) {
+	if (two.domestic.mean_reversion === 0) return NONE_SEEN + LONGER_ALONE;
+	return two.foreign.mean_reversion === 0 ? NONE_SEEN : "";
+}
+
+/** The page shows the pricing model's correlations too, and they differ. */
+const otherCorrelations = (f: NonNullable<XvaMarket["foreign"]>) =>
+	`The pricing measure has its own, shown with the second currency, on other rates over another ` +
+	`period, the 5-year ones from ${f.correlation_start} to ${f.correlation_end}. A 3-month rate ` +
+	`follows its own central bank, a 5-year one usually moves more with the other market's. `;
+
 /**
  * The dynamics the real-world scenarios were drawn from, each figure with the
  * error of its estimate: volatilities are known, speeds and long-run levels
@@ -154,8 +175,10 @@ export function RealWorldDynamics({ market }: { market: XvaMarket }) {
 					`Correlations: ${signedCorrelation(two.correlation_rates)} between the rates, ` +
 						`${signedCorrelation(two.correlation_domestic_fx)} and ${signedCorrelation(two.correlation_foreign_fx)} ` +
 						`of the ${two.domestic.currency} and ${two.foreign.currency} rates with the exchange rate. `}
+				{two && market.foreign && otherCorrelations(market.foreign)}
 				Volatilities are well determined; the speed of reversion and the
 				long-run level are not, and the profiles above depend on them.
+				{two && noneSeen(two)}
 			</p>
 		</section>
 	);

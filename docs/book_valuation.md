@@ -158,7 +158,8 @@ same positions and explains the change of value by greek and by risk factor
 ([WP 40](../blueprint/wp/40-exotic-desk.md)). The vol factors of an underlying are the same kind at both dates:
 `qm.smile_node_curve` (seven vols a maturity) or `qm.smile_factor_curve` (level, skew and curvature).
 `qm.value_notes`, `qm.note_fair_coupon` and `qm.explain_notes` do the same for autocallable notes on one
-underlying, in the same terms plus an `event` line on observation days (WP 40, section 13).
+underlying, in the same terms plus an `event` line on observation days (WP 40, section 13). `qm.note_vol_shift` checks
+the vegas of the last one: they add up to its `vega`, unless the fit of the local vol jumps (section 14).
 
 ## Replay
 

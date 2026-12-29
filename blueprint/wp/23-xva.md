@@ -4475,6 +4475,21 @@ three-month rates the API reads, which the site's routes do not serve; computed 
 
 As in §14.4: the volatilities are known, the long-run levels are not, and they drive the result.
 
+**The dollar rate can revert alone and not here** (checked 2026-12-29, after the first run on the store: 0.11 ± 0.05
+for a netting set in dollars, none seen for two currencies). The first reads `DGS3MO` since 1990, the second its weeks
+common with the euro rate, since September 2004. It is mostly the window. On the investment rate of the 13-week bill
+auctions (TreasuryDirect, weekly), which stands for `DGS3MO` here, the one-currency estimator gives 0.122 ± 0.057 since
+1990 and 0.047 ± 0.088 since September 2004; the joint one gives 0.058 ± 0.088 on the shorter window (ECB deposit rate
+for the euro one; computed once, by hand). The two samples do not contradict each other: the longer one measures the
+reversion better. The guard does the rest: an estimate below its error is dropped for two currencies, where the
+one-currency view would still show 0.047. The threshold is close: with EFFR in place of the bill the joint estimate is
+0.081 ± 0.079, and is kept. The
+page says what "none seen" means.
+
+**Two correlations of the USD and EUR rates are on the page** (2026-12-29: +0.67 with the second currency, +0.11 with
+the real-world measure). The first is that of the pricing model, on 5-year rates over three years, the second that of
+the 3-month rates since September 2004: other rates and another window. The page says so under the table.
+
 **The simulation** (`ExposureSimulationSettings::historical_currencies`, `CrossCurrencyExposureEngine`). Exact joint
 Gaussian steps of $(r_d, r_f, \ln S)$ from today's, on the draws of the pricing run; the cube is undiscounted and
 the xVA integrals refuse it. A dollar trade has the cube of the one-currency engine under the same dynamics, bit
@@ -5512,5 +5527,7 @@ Tests (`api/tests/test_xva_margin_sensitivities.py`): the adjustments are the va
 ### The day of the curves (2026-12-28, #1014)
 
 A netting set was valued on the latest day with a SOFR swap curve, and the euro curve was asked for that same day. On 24 December 2026 the store has a dollar curve and no euro one: every netting set with euros failed. It is now valued on the latest day that has all its curves (SOFR, Euribor, and €STR with `euro_two_curves`), dollar side included, within the seven days already allowed for the dollar curve; the report shows that day and a warning says why. Beyond, it is an error that names the latest day of each curve. A netting set in dollars alone keeps its day. A portfolio's trades are those held on the day of the curves.
+
+Two weeks of holidays also empty the ten-day window the EUR swaptions are read in: the one ending on 28 December 2026 gives one vol point where three are needed, and every netting set with euros failed again (#1028). A day whose window gives fewer than three points is now passed over in the same way, and the warning says that this is the reason. On 28 December the set is valued on the 23rd. **What this does not cover**: the seven-day limit. The 23rd is refused from the 31st on. A year earlier, on the same public files, the windows ending from 29 December to 5 January gave one or two points and the one of 6 January three, so the error is likely to come back for the first days of January. A longer window when the usual one is too thin would close that gap; it is not done.
 
 `today` now also cuts the dollar curves and swaption trades: a run asked at a past date read the latest curve stored. No route passes `today`, so no page was affected. At a past date these are still the latest stored: the credit spreads of the ratings, the CDS curves of the issuers, and the rate histories behind the real-world measure and the stressed calibration.

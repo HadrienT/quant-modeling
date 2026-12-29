@@ -131,7 +131,7 @@ def _dated_netting_set(
     warnings: List[str],
 ) -> Tuple[_Rates, str, str, List[_Spec], Optional["EquityMarkets"]]:
     """The dollar market and the netting set on its day: the latest one with a
-    dollar curve, or with euros the latest one with the curves of both currencies.
+    dollar curve, or with euros the latest one with what both currencies need.
     The rates of both, the exchange rate, the shares and the trades are then those
     of that day; the credit curves keep their own dates."""
     rates = _rates_market(today)
@@ -140,14 +140,14 @@ def _dated_netting_set(
     if _two_currencies(found[2]):
         latest = rates.as_of
         try:
-            day = xva_fx.common_day(latest, today, req.euro_two_curves)
+            day, lacking = xva_fx.common_day(latest, today, req.euro_two_curves)
         except xva_fx.TwoCurrencyUnavailable as exc:
             raise XvaUnavailable(str(exc)) from exc
-        if day != latest:
+        if lacking is not None:
             rates = _rates_market(day)
             said = [
-                f"Valued on {day.isoformat()}, the last day with every swap curve of "
-                f"both currencies: on {latest.isoformat()} a euro one is missing."
+                f"Valued on {day.isoformat()}, the last day with the market data of "
+                f"both currencies: on {latest.isoformat()} {lacking}."
                 + (" Its trades are those held on that day." if book else "")
             ]
             found = _netting_set(req, book, rates, said)
@@ -960,7 +960,8 @@ def _real_world_warning(h: HistoricalCurrencies, as_of: date) -> str:
     if walks:
         text += (
             f" The history of the {' and '.join(walks)} rate shows no mean "
-            "reversion: unless set, it moves around today's level."
+            "reversion larger than its own error: unless set, it moves around "
+            "today's level."
         )
     if "fx_drift" not in h.overridden:
         text += (

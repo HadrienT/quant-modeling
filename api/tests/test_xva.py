@@ -256,7 +256,9 @@ def store(monkeypatch):
     monkeypatch.setattr(xva_fx, "market", two_currency_market)
     # Every curve is stored on the day of the dollar one (test_xva_dates.py has
     # the other case).
-    monkeypatch.setattr(xva_fx, "common_day", lambda as_of, today, two_curves: as_of)
+    monkeypatch.setattr(
+        xva_fx, "common_day", lambda as_of, today, two_curves: (as_of, None)
+    )
     events = []
     monkeypatch.setattr(
         xva_router,
@@ -2430,7 +2432,7 @@ def test_the_leverage_ratio_moves_no_other_figure():
     }
     plain = run(**asked)
     body = run(**asked, capital={"leverage_ratio": 0.03})
-    assert body["adjustments"] == plain["adjustments"]
+    _expect_unmoved(body["adjustments"], plain["adjustments"], body, plain)
     for name, adjustments in (
         ("capital", "adjustments"),
         ("capital_uncollateralised", "adjustments_uncollateralised"),
@@ -2438,7 +2440,7 @@ def test_the_leverage_ratio_moves_no_other_figure():
         k = body[name]
         leverage = k["leverage"]
         assert plain[name]["leverage"] is None
-        assert {**k, "leverage": None} == plain[name]
+        _expect_unmoved({**k, "leverage": None}, plain[name], body, plain)
         # LEV20.7: 3 % of the exposure, in Tier 1.
         assert leverage["tier1_today"] == pytest.approx(
             0.03 * leverage["exposure_today"]

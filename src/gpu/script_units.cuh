@@ -37,7 +37,7 @@ struct QmFrame
     /// the kernel's (issue #560).
     int pil_stride;
     void *cell;
-    void *hint; // the path's mc::GridHint: its last grid indices
+    void *hint;       // the path's mc::GridHint: its last grid indices
     const double *gS; // the strike nodes' slope coefficients (GridView::slope)
     double *lpil;     // the forward curve's pillars' adjoints, this path's (#361, #560)
     /// Local vol on several assets (#644): per asset, its grid's first
@@ -156,9 +156,10 @@ namespace quantModeling::gpu::detail
         const double *terms = nullptr;
         const std::int32_t *term_begin = nullptr; ///< per event, into `terms`
         const std::int32_t *kind = nullptr;       ///< per event: the block it runs
-        const int *step_draws = nullptr;          ///< per step: 1 when it draws
+        const int *step_draws = nullptr;          ///< per step: 0 when it does not draw; in passes, which draws, plus 1
         const int *step_event = nullptr;          ///< per step: its event, or -1
         int n_steps = 0;
+        int first_differentiated_step = 0; ///< in passes (ir::PathData): where the backward sweep ends
 
         const Real *grid_K = nullptr; ///< local vol's or the leverage's strikes and times
         const Real *grid_T = nullptr;
