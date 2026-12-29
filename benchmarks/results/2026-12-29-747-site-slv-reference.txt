@@ -1,0 +1,195 @@
+commit 324e1e02b1fcdc30ea3fc3232928a13501e39831, card 1 alone
+start 2026-12-29 10:34:02
+
+== h=0.01 only=double-no-touch
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-no-touch                  delta    |    -1.4635   0.0022 |    -1.5239    0.097   -2.2 |    -1.4276    0.015    8.1 |   40.95
+double-no-touch                  mean d.  |    -1.4635   0.0022 |    -1.5604    0.097   -5.8 |    -1.4617    0.015    0.4 |   40.95
+double-no-touch                  gamma    |   -0.91785   0.0031 |   -0.94885    0.075   -1.7 |   -0.92862   0.0079   -2.7 |   89.80
+double-no-touch                  rate     |                     |    -131.85      3.9    0.0 |    -129.48     0.52    0.0 |   58.29
+double-no-touch                  div      |                     |     99.877      3.9    0.0 |     97.282     0.52    0.0 |   57.45
+double-no-touch                  v0*      |                     |     -304.6        7    0.0 |    -301.12      5.9    0.0 |    1.41
+double-no-touch                  kappa*   |                     |    -4.7637    0.087    0.0 |    -4.6954    0.083    0.0 |    1.09
+double-no-touch                  theta*   |                     |    -546.61      7.4    0.0 |    -541.45      6.9    0.0 |    1.15
+double-no-touch                  xi*      |                     |     17.493     0.31    0.0 |     17.246     0.29    0.0 |    1.12
+double-no-touch                  rho*     |                     |    -23.295     0.47    0.0 |    -23.239     0.42    0.0 |    1.27
+double-no-touch                  ms       |                     |     178.69                 |     240.18
+exit 0
+
+== h=0.01 only=shark-fin
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+shark-fin (part)                 delta    |     2.9414   0.0024 |     2.9509     0.17    0.3 |     2.9744    0.017    7.1 |  100.37
+shark-fin (part)                 mean d.  |     2.9414   0.0024 |     2.9296     0.17   -0.5 |     2.9521    0.017    2.3 |  100.37
+shark-fin (part)                 gamma    |   -0.53044   0.0042 |   -0.51322     0.12    0.5 |   -0.53259   0.0067   -0.5 |  302.34
+shark-fin (part)                 rate     |                     |      280.9       15    0.0 |     278.34      1.6    0.0 |   87.61
+shark-fin (part)                 div      |                     |    -303.68       15    0.0 |    -301.24      1.6    0.0 |   86.81
+shark-fin (part)                 v0*      |                     |    -56.412        8    0.0 |    -56.263      7.7    0.0 |    1.08
+shark-fin (part)                 kappa*   |                     |    -3.4364     0.16    0.0 |    -3.4052     0.15    0.0 |    1.07
+shark-fin (part)                 theta*   |                     |    -272.51       14    0.0 |    -270.55       14    0.0 |    1.01
+shark-fin (part)                 xi*      |                     |      11.66     0.51    0.0 |     11.578      0.5    0.0 |    1.02
+shark-fin (part)                 rho*     |                     |    -67.992     0.69    0.0 |    -68.095     0.66    0.0 |    1.08
+shark-fin (part)                 ms       |                     |     192.35                 |     342.01
+exit 0
+
+== h=0.01 only=up-and-out
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+up-and-out-call                  delta    |     3.1139   0.0019 |     3.0429    0.081   -2.8 |     3.1362    0.013    6.9 |   38.81
+up-and-out-call                  mean d.  |     3.1139   0.0019 |     3.0212    0.081   -6.2 |     3.1209    0.013    2.1 |   38.81
+up-and-out-call                  gamma    |   -0.25095   0.0034 |   -0.29463    0.066   -3.3 |   -0.25814    0.005   -2.1 |  176.40
+up-and-out-call                  rate     |                     |     250.14      7.7    0.0 |      257.2      1.2    0.0 |   38.85
+up-and-out-call                  div      |                     |    -306.55      7.7    0.0 |    -314.17      1.2    0.0 |   37.92
+up-and-out-call                  v0*      |                     |    -13.947      5.6    0.0 |    -7.5502      5.5    0.0 |    1.05
+up-and-out-call                  kappa*   |                     |    -1.1648     0.13    0.0 |    -1.0061     0.13    0.0 |    0.97
+up-and-out-call                  theta*   |                     |    -93.518       11    0.0 |    -76.055       11    0.0 |    0.96
+up-and-out-call                  xi*      |                     |     4.3916     0.39    0.0 |     3.9122     0.39    0.0 |    0.99
+up-and-out-call                  rho*     |                     |    -56.773     0.64    0.0 |    -56.039     0.63    0.0 |    1.01
+up-and-out-call                  ms       |                     |     197.26                 |     344.27
+exit 0
+
+== h=0.01 only=double-barrier
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-barrier-call              delta    |     3.1659   0.0018 |     3.0967    0.079   -3.3 |     3.1863    0.014    6.3 |   30.48
+double-barrier-call              mean d.  |     3.1659   0.0018 |     3.0738    0.079   -7.6 |     3.1711    0.014    1.6 |   30.48
+double-barrier-call              gamma    |   -0.25288   0.0037 |   -0.30008    0.066   -3.5 |    -0.2604   0.0057   -1.9 |  133.53
+double-barrier-call              rate     |                     |     240.62      7.6    0.0 |     247.46      1.2    0.0 |   38.12
+double-barrier-call              div      |                     |    -295.01      7.7    0.0 |    -302.41      1.3    0.0 |   37.12
+double-barrier-call              v0*      |                     |    -27.621      5.8    0.0 |    -21.087      5.6    0.0 |    1.07
+double-barrier-call              kappa*   |                     |    -1.1246     0.12    0.0 |   -0.96233     0.12    0.0 |    0.98
+double-barrier-call              theta*   |                     |    -132.56       11    0.0 |    -114.72       11    0.0 |    0.95
+double-barrier-call              xi*      |                     |     4.4508     0.38    0.0 |     3.9459     0.39    0.0 |    0.96
+double-barrier-call              rho*     |                     |    -56.423     0.63    0.0 |    -55.777     0.63    0.0 |    1.01
+double-barrier-call              ms       |                     |     197.68                 |     502.63
+exit 0
+
+== h=0.005 only=double-no-touch
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.005. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-no-touch                  delta    |    -1.4387   0.0027 |    -1.5239    0.097   -3.1 |    -1.4276    0.015    2.3 |   40.95
+double-no-touch                  mean d.  |    -1.4387   0.0027 |    -1.5604    0.097   -7.3 |    -1.4617    0.015   -5.2 |   40.95
+double-no-touch                  gamma    |   -0.89452   0.0094 |   -0.94885    0.075   -2.6 |   -0.92862   0.0079   -3.5 |   89.80
+double-no-touch                  rate     |                     |    -131.85      3.9    0.0 |    -129.48     0.52    0.0 |   58.29
+double-no-touch                  div      |                     |     99.877      3.9    0.0 |     97.282     0.52    0.0 |   57.45
+double-no-touch                  v0*      |                     |     -304.6        7    0.0 |    -301.12      5.9    0.0 |    1.41
+double-no-touch                  kappa*   |                     |    -4.7637    0.087    0.0 |    -4.6954    0.083    0.0 |    1.09
+double-no-touch                  theta*   |                     |    -546.61      7.4    0.0 |    -541.45      6.9    0.0 |    1.15
+double-no-touch                  xi*      |                     |     17.493     0.31    0.0 |     17.246     0.29    0.0 |    1.12
+double-no-touch                  rho*     |                     |    -23.295     0.47    0.0 |    -23.239     0.42    0.0 |    1.27
+double-no-touch                  ms       |                     |     181.51                 |     239.13
+exit 0
+
+== h=0.005 only=shark-fin
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.005. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+shark-fin (part)                 delta    |      2.958   0.0031 |     2.9509     0.17   -0.2 |     2.9744    0.017    3.2 |  100.37
+shark-fin (part)                 mean d.  |      2.958   0.0031 |     2.9296     0.17   -1.1 |     2.9521    0.017   -1.2 |  100.37
+shark-fin (part)                 gamma    |   -0.52001   0.0084 |   -0.51322     0.12    0.2 |   -0.53259   0.0067   -1.5 |  302.34
+shark-fin (part)                 rate     |                     |      280.9       15    0.0 |     278.34      1.6    0.0 |   87.61
+shark-fin (part)                 div      |                     |    -303.68       15    0.0 |    -301.24      1.6    0.0 |   86.81
+shark-fin (part)                 v0*      |                     |    -56.412        8    0.0 |    -56.263      7.7    0.0 |    1.08
+shark-fin (part)                 kappa*   |                     |    -3.4364     0.16    0.0 |    -3.4052     0.15    0.0 |    1.07
+shark-fin (part)                 theta*   |                     |    -272.51       14    0.0 |    -270.55       14    0.0 |    1.01
+shark-fin (part)                 xi*      |                     |      11.66     0.51    0.0 |     11.578      0.5    0.0 |    1.02
+shark-fin (part)                 rho*     |                     |    -67.992     0.69    0.0 |    -68.095     0.66    0.0 |    1.08
+shark-fin (part)                 ms       |                     |     204.59                 |     359.43
+exit 0
+
+== h=0.005 only=up-and-out
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.005. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+up-and-out-call                  delta    |     3.1255   0.0024 |     3.0429    0.081   -3.3 |     3.1362    0.013    3.0 |   38.81
+up-and-out-call                  mean d.  |     3.1255   0.0024 |     3.0212    0.081   -7.0 |     3.1209    0.013   -1.2 |   38.81
+up-and-out-call                  gamma    |   -0.24434   0.0081 |   -0.29463    0.066   -3.3 |   -0.25814    0.005   -1.7 |  176.40
+up-and-out-call                  rate     |                     |     250.14      7.7    0.0 |      257.2      1.2    0.0 |   38.85
+up-and-out-call                  div      |                     |    -306.55      7.7    0.0 |    -314.17      1.2    0.0 |   37.92
+up-and-out-call                  v0*      |                     |    -13.947      5.6    0.0 |    -7.5502      5.5    0.0 |    1.05
+up-and-out-call                  kappa*   |                     |    -1.1648     0.13    0.0 |    -1.0061     0.13    0.0 |    0.97
+up-and-out-call                  theta*   |                     |    -93.518       11    0.0 |    -76.055       11    0.0 |    0.96
+up-and-out-call                  xi*      |                     |     4.3916     0.39    0.0 |     3.9122     0.39    0.0 |    0.99
+up-and-out-call                  rho*     |                     |    -56.773     0.64    0.0 |    -56.039     0.63    0.0 |    1.01
+up-and-out-call                  ms       |                     |     207.52                 |     359.40
+exit 0
+
+== h=0.005 only=double-barrier
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.005. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-barrier-call              delta    |     3.1778   0.0024 |     3.0967    0.079   -3.9 |     3.1863    0.014    2.3 |   30.48
+double-barrier-call              mean d.  |     3.1778   0.0024 |     3.0738    0.079   -8.5 |     3.1711    0.014   -1.8 |   30.48
+double-barrier-call              gamma    |    -0.2414   0.0089 |   -0.30008    0.066   -3.7 |    -0.2604   0.0057   -2.1 |  133.53
+double-barrier-call              rate     |                     |     240.62      7.6    0.0 |     247.46      1.2    0.0 |   38.12
+double-barrier-call              div      |                     |    -295.01      7.7    0.0 |    -302.41      1.3    0.0 |   37.12
+double-barrier-call              v0*      |                     |    -27.621      5.8    0.0 |    -21.087      5.6    0.0 |    1.07
+double-barrier-call              kappa*   |                     |    -1.1246     0.12    0.0 |   -0.96233     0.12    0.0 |    0.98
+double-barrier-call              theta*   |                     |    -132.56       11    0.0 |    -114.72       11    0.0 |    0.95
+double-barrier-call              xi*      |                     |     4.4508     0.38    0.0 |     3.9459     0.39    0.0 |    0.96
+double-barrier-call              rho*     |                     |    -56.423     0.63    0.0 |    -55.777     0.63    0.0 |    1.01
+double-barrier-call              ms       |                     |     219.38                 |     515.25
+exit 0
+
+== h=0.0025 only=double-no-touch
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.0025. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-no-touch                  delta    |    -1.4339    0.004 |    -1.5239    0.097   -3.2 |    -1.4276    0.015    1.1 |   40.95
+double-no-touch                  mean d.  |    -1.4339    0.004 |    -1.5604    0.097   -7.5 |    -1.4617    0.015   -5.2 |   40.95
+double-no-touch                  gamma    |   -0.88356    0.021 |   -0.94885    0.075   -2.4 |   -0.92862   0.0079   -2.2 |   89.80
+double-no-touch                  rate     |                     |    -131.85      3.9    0.0 |    -129.48     0.52    0.0 |   58.29
+double-no-touch                  div      |                     |     99.877      3.9    0.0 |     97.282     0.52    0.0 |   57.45
+double-no-touch                  v0*      |                     |     -304.6        7    0.0 |    -301.12      5.9    0.0 |    1.41
+double-no-touch                  kappa*   |                     |    -4.7637    0.087    0.0 |    -4.6954    0.083    0.0 |    1.09
+double-no-touch                  theta*   |                     |    -546.61      7.4    0.0 |    -541.45      6.9    0.0 |    1.15
+double-no-touch                  xi*      |                     |     17.493     0.31    0.0 |     17.246     0.29    0.0 |    1.12
+double-no-touch                  rho*     |                     |    -23.295     0.47    0.0 |    -23.239     0.42    0.0 |    1.27
+double-no-touch                  ms       |                     |     189.76                 |     253.41
+exit 0
+
+== h=0.0025 only=shark-fin
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.0025. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+shark-fin (part)                 delta    |     2.9625   0.0043 |     2.9509     0.17   -0.3 |     2.9744    0.017    2.0 |  100.37
+shark-fin (part)                 mean d.  |     2.9625   0.0043 |     2.9296     0.17   -1.3 |     2.9521    0.017   -1.8 |  100.37
+shark-fin (part)                 gamma    |   -0.50744    0.031 |   -0.51322     0.12   -0.1 |   -0.53259   0.0067   -0.8 |  302.34
+shark-fin (part)                 rate     |                     |      280.9       15    0.0 |     278.34      1.6    0.0 |   87.61
+shark-fin (part)                 div      |                     |    -303.68       15    0.0 |    -301.24      1.6    0.0 |   86.81
+shark-fin (part)                 v0*      |                     |    -56.412        8    0.0 |    -56.263      7.7    0.0 |    1.08
+shark-fin (part)                 kappa*   |                     |    -3.4364     0.16    0.0 |    -3.4052     0.15    0.0 |    1.07
+shark-fin (part)                 theta*   |                     |    -272.51       14    0.0 |    -270.55       14    0.0 |    1.01
+shark-fin (part)                 xi*      |                     |      11.66     0.51    0.0 |     11.578      0.5    0.0 |    1.02
+shark-fin (part)                 rho*     |                     |    -67.992     0.69    0.0 |    -68.095     0.66    0.0 |    1.08
+shark-fin (part)                 ms       |                     |     203.75                 |     356.97
+exit 0
+
+== h=0.0025 only=up-and-out
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.0025. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+up-and-out-call                  delta    |     3.1278   0.0029 |     3.0429    0.081   -3.4 |     3.1362    0.013    2.2 |   38.81
+up-and-out-call                  mean d.  |     3.1278   0.0029 |     3.0212    0.081   -7.1 |     3.1209    0.013   -1.7 |   38.81
+up-and-out-call                  gamma    |   -0.19095    0.026 |   -0.29463    0.066   -3.6 |   -0.25814    0.005   -2.6 |  176.40
+up-and-out-call                  rate     |                     |     250.14      7.7    0.0 |      257.2      1.2    0.0 |   38.85
+up-and-out-call                  div      |                     |    -306.55      7.7    0.0 |    -314.17      1.2    0.0 |   37.92
+up-and-out-call                  v0*      |                     |    -13.947      5.6    0.0 |    -7.5502      5.5    0.0 |    1.05
+up-and-out-call                  kappa*   |                     |    -1.1648     0.13    0.0 |    -1.0061     0.13    0.0 |    0.97
+up-and-out-call                  theta*   |                     |    -93.518       11    0.0 |    -76.055       11    0.0 |    0.96
+up-and-out-call                  xi*      |                     |     4.3916     0.39    0.0 |     3.9122     0.39    0.0 |    0.99
+up-and-out-call                  rho*     |                     |    -56.773     0.64    0.0 |    -56.039     0.63    0.0 |    1.01
+up-and-out-call                  ms       |                     |     210.37                 |     365.80
+exit 0
+
+== h=0.0025 only=double-barrier
+SPY 2026-12-04, slv: 50000 paths, 16 seeds; reference 1048576 paths, 32 seeds, h 0.0025. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-barrier-call              delta    |     3.1799   0.0031 |     3.0967    0.079   -3.9 |     3.1863    0.014    1.5 |   30.48
+double-barrier-call              mean d.  |     3.1799   0.0031 |     3.0738    0.079   -8.5 |     3.1711    0.014   -2.1 |   30.48
+double-barrier-call              gamma    |   -0.19427    0.026 |   -0.30008    0.066   -3.6 |    -0.2604   0.0057   -2.5 |  133.53
+double-barrier-call              rate     |                     |     240.62      7.6    0.0 |     247.46      1.2    0.0 |   38.12
+double-barrier-call              div      |                     |    -295.01      7.7    0.0 |    -302.41      1.3    0.0 |   37.12
+double-barrier-call              v0*      |                     |    -27.621      5.8    0.0 |    -21.087      5.6    0.0 |    1.07
+double-barrier-call              kappa*   |                     |    -1.1246     0.12    0.0 |   -0.96233     0.12    0.0 |    0.98
+double-barrier-call              theta*   |                     |    -132.56       11    0.0 |    -114.72       11    0.0 |    0.95
+double-barrier-call              xi*      |                     |     4.4508     0.38    0.0 |     3.9459     0.39    0.0 |    0.96
+double-barrier-call              rho*     |                     |    -56.423     0.63    0.0 |    -55.777     0.63    0.0 |    1.01
+double-barrier-call              ms       |                     |     230.93                 |     512.94
+exit 0
+end 2026-12-29 10:45:05

@@ -5360,10 +5360,19 @@ Outputs: `benchmarks/results/2026-12-29-747-slv-program.txt`, `2026-12-29-747-sl
 
 The digital put is the call's mirror. Heston's times are indicative: the card also served another project.
 
-- *The gaps to the reference are its own bias.* The preintegrated delta is 5 to 8 errors from the reference on the double no-touch, 3 to 6 on the shark fin. A central difference of width h is the average of delta over s0 ± h, not delta at s0. Averaged that way (`mean d.`, Simpson's rule on the preintegrated delta at s0 and s0 ± 1 %, CPU, 8 seeds, same market and paths), it moves by −0.018 on the no-touch and −0.014 on the shark fin under Heston, by −0.035 on the no-touch under SLV. Added to the table's figures that leaves −1.382 against −1.394, 3.088 against 3.082 and −1.462 against −1.472: 1 to 2 errors.
+- *The gaps to the reference are its own bias.* The preintegrated delta is 5 to 8 errors from the reference on the double no-touch, 3 to 6 on the shark fin. A central difference of width h is the average of delta over s0 ± h, not delta at s0. Averaged that way (`mean d.`, Simpson's rule on the preintegrated delta at s0 and s0 ± 1 %, CPU, 8 seeds, same market and paths), it moves by −0.018 on the no-touch and −0.014 on the shark fin under Heston, by −0.035 on the no-touch under SLV. Added to the table's figures that leaves −1.382 against −1.394, 3.088 against 3.082 and −1.462 against −1.472: 1 to 2 errors. A finer reference under SLV (V100, 32 seeds of 1,048,576 paths) closes the gap as h² does:
+
+| Product, SLV | h = 1 % | 0.5 % | 0.25 % | Preintegrated | Smoothed |
+|---|---|---|---|---|---|
+| double no-touch | −1.464 ± 0.002 | −1.439 ± 0.003 | −1.434 ± 0.004 | −1.428 | −1.524 |
+| shark fin (part) | 2.941 ± 0.002 | 2.958 ± 0.003 | 2.963 ± 0.004 | 2.974 | 2.951 |
+| up-and-out call | 3.114 ± 0.002 | 3.126 ± 0.002 | 3.128 ± 0.003 | 3.136 | 3.043 |
+| double barrier call | 3.166 ± 0.002 | 3.178 ± 0.002 | 3.180 ± 0.003 | 3.186 | 3.097 |
+
+  At 0.25 % the preintegrated delta is 1.1 to 2.2 errors away, always on the same side: a bias of at most 0.4 % of delta is not excluded. The smoothed one is 2.6 % (up-and-out, double barrier) and 6.3 % (no-touch) off, by the width; on the shark fin its noise hides any bias. The reference's gamma is too noisy to judge either.
 - *The risks to the variance parameters* (v0, κ, θ, ξ, ρ, bumped prices below Feller) gain under Heston, where the bumped prices are preintegrated too: variance ÷2 to 16. Under SLV they are prices of the script with no smoothing: the noise of the knock-outs' is unchanged (0.9 to 1.4), the digital's variance rises 1.3 to 2.4 times and the athena's 1.5 to 3.8.
 - *Proposed.* Heston: the ten products above, digital put included. SLV, the model `auto` picks for barriers: the four knock-outs.
 - *Stay smoothed.* Under SLV the phoenix and the athena (slower than what they gain), and the digitals (delta gains, the five variance risks lose; `auto` does not price them under SLV). Reverse convertible: one run for price and greeks, nothing to replace. Refused by the planner under both models: accumulator, barrier reverse convertible, corridor variance swap, ladder, one-touch, range accrual, twin-win; under SLV also the bonus certificate and the down-and-in put, priced there as one script with a comparison on every date.
 
-Outputs: `benchmarks/results/2026-12-29-747-site-{heston,slv}.txt`. Tests: `api/tests/test_preintegrated_greeks.py`, `PreintegrationSlv.TheRefusal*`, `GpuPreintegrationTest.SlvGamma*` (needs a card).
+Outputs: `benchmarks/results/2026-12-29-747-site-{heston,slv,slv-reference}.txt`. Tests: `api/tests/test_preintegrated_greeks.py`, `PreintegrationSlv.TheRefusal*`, `GpuPreintegrationTest.SlvGamma*`; the 7 tests of `GpuPreintegrationTest` passed on one V100 at 8c23c533.
 
