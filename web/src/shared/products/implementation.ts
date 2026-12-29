@@ -304,7 +304,7 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 		);
 	if (p.preintegrated?.length)
 		greeks.push(
-			`Under ${p.preintegrated.map((x) => (x === "slv" ? "stochastic-local volatility" : "Heston")).join(" and ")}, though, that second run smooths nothing: given everything else a path draws, each threshold is crossed at one value of the Brownian motion of the spot alone, and the payoff is integrated over that motion from crossing to crossing [@bayerSmoothing]. These greeks depend on no smoothing width and have a smaller error; the price comes from its own run, as above.`,
+			`Under ${p.preintegrated.map((x) => (x === "slv" ? "stochastic-local volatility" : "Heston")).join(" and ")}, though, that second run smooths nothing: given everything else a path draws, each threshold is crossed at one value of the Brownian motion of the spot alone, and the payoff is integrated over that motion from crossing to crossing [@bayerSmoothing]. The spot and rate greeks depend on no smoothing width and have a smaller error; the price comes from its own run, as above. It needs the levels known today: a product that starts later keeps the smoothed run.`,
 		);
 	if (m.greeks_smoothing === "unsmoothed")
 		greeks.push(

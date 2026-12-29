@@ -7,6 +7,7 @@ surface of test_script_model_choice."""
 
 import dataclasses
 import re
+from datetime import timedelta
 
 import pytest
 import quantmodeling as qm
@@ -145,6 +146,18 @@ def test_a_product_the_engine_refuses_is_smoothed_as_before(
     after = _price("one-touch", "slv")
     assert after.greeks == before.greeks and after.risks == before.risks
     assert NOTE not in after.diagnostics
+
+
+@pytest.mark.parametrize(
+    "product, model",
+    [("up-and-out-call", "heston"), ("up-and-out-call", "slv")]
+    + [(p, "heston") for p in ("digital-call", "athena-autocall")],
+)
+def test_a_product_that_starts_later_is_smoothed(store, product, model):  # noqa: F811
+    # its levels are not known today: the engine refuses to integrate them
+    r = _price(product, model, start=SNAP + timedelta(days=30))
+    assert NOTE not in r.diagnostics and "smoothed at" in r.diagnostics
+    assert r.greeks.delta is not None
 
 
 def test_a_run_that_fails_is_smoothed_and_says_so(store, monkeypatch):  # noqa: F811

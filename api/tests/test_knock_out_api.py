@@ -341,6 +341,16 @@ def test_the_phoenix_prices_its_hard_script_and_smooths_only_the_coupon(
     assert r.mc_std_error < hard.mc_std_error
 
 
+def test_the_phoenix_under_slv_takes_its_greeks_on_smoothed_thresholds(
+    store,
+):  # noqa: F811
+    # integrated, its adjoint takes ten times the time (WP 26, #747)
+    r = _library("phoenix-autocall", "slv", maturity=2, n_paths=8000)
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
+    assert INTEGRATED not in r.diagnostics
+    assert r.greeks.delta is not None and r.risks
+
+
 def test_the_phoenix_under_heston_takes_its_greeks_on_integrated_thresholds(
     store,
 ):  # noqa: F811

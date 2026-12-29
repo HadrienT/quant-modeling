@@ -192,7 +192,7 @@ touches zero: the cliquet's delta was 5.7 % too low and its sensitivity to the l
 takes 504 steps.
 
 **The put's noise was eight times as large** while its thresholds were smoothed: 3.8 % of the delta for one deviation of one run, against
-{{ table put_delta_noise }} % since they are integrated (issue #747).
+{{ table put_delta_noise }} % since they are integrated (issue #747, pull request #1033: the library's commit named at the top gives the first figure).
 
 **The delta has two answers.** With $\rho$ = {{ inputs.heston.rho | .2f }}, a fall in the spot comes with a rise of the variance. The site gives the first line and says that the smile
 moves with the spot. A trader who hedges with the spot alone needs the second:
