@@ -644,7 +644,8 @@ looked at the base fit only, not at the 35 bumped ones.
 
 The weights do most of the work: on 21 of these surfaces, the vega is off on 9 as it was, on 2 with the smoothing alone, on none with the weights alone. Two
 others are known where the weights alone are not enough (a vega of 391 for 42 on one); the C++ tests keep surfaces of each kind. The price is a looser fit where vols are low: the worst
-quote of a surface comes back within 10 to 30 bp, 38 to 48 at a vol of 11 %, where section 13 said 5 to 10; weighted by vega, the error is 3 to 4 bp.
+quote of a surface comes back within 10 to 30 bp, 38 to 48 at a vol of 11 %, where section 13 said 5 to 10; weighted by vega, the error is 3 to 4 bp. (The figures of this
+paragraph, and the 4 to 5 % above, come from single runs during the work and the review, whose outputs are not kept.)
 
 A hundred others after the fix: none off either, 4.4 at worst (`benchmarks/results/2026-12-29-929-fit-stability.txt`).
 
@@ -674,7 +675,8 @@ one refuses 4, none there. Those looked at have a small vega made of large ones 
 
 - one note that failed took the whole ladder's day out, and now only itself;
 - a note could be issued on a day the check then refused, with no ratio of an earlier day to fall back on: it started without a hedge. A note now has to pass the check to be issued, and the
-  days without a hedge are counted. Where the model refuses the close only, the hedge now takes the open's own ratios, so nothing of the next day decides a hedge.
+  days without a hedge are counted. Where the model refuses the close only, the hedge now takes the open's own ratios, so they no longer
+  depend on the next close. The expiries in use still do: a contract is read, and traded, only if its expiry is quoted at both closes, since the replay has to mark it at the second.
 
 Notes are never left out for their result. The results, with and without the checks, are in section 15.
 
@@ -700,6 +702,8 @@ protection level.
 - **The options take out risk, and their spreads put part of it back.** Before costs, the three hedges with options have a sd of 1.14, 1.12 and 1.07, against 1.85 for the forward. The costs give back about half of
   that gain for vega and term, and more than all of it for skew. The mean is lower too, by 0.8 of notional for vega and term and 1.3 for skew. That is a
   description: section 13 judges after costs, and no interval was planned before them.
+- **The worst notes are worse with options.** The mean of the worst tenth is −3.82 for spot, −5.07 for vega, −5.02 for term and −9.62 for skew: further down than the means alone
+  would put them.
 - The options are traded every month at the stored half-spread, crossed in full. A desk that nets its notes would trade less; this was not tried.
 - On the 156 notes whose two years are over, the standard deviations are 1.90, 1.57, 1.56 and 2.85 (spot, vega, term, skew): the same picture.
 
@@ -713,7 +717,8 @@ protection level.
 | skew | 185.26 | 2.88 | 2.85 | 2.84 |
 
 On these notes alone, the ratio of vega to spot is 0.74 (0.63 to 1.00) with the checks and 0.73 (0.62 to 0.99) without: that last interval leaves out 1. It does not count as a result. The
-sample was chosen after the runs, by what the first one could use, and the rule is on all the notes over.
+sample was chosen after the runs, by what the first one could use, and the rule is on all the notes over. The 50 other notes of the third run, with the checks, point the other way: 1.26 (0.84 to 1.44) for
+vega, 1.17 (0.72 to 1.35) for term, 2.04 (1.15 to 2.34) for skew.
 
 **The explain of the ladder's daily P&L** (shown, not judged): the unexplained over the actual P&L, the median of 17 years, and the years within the two thresholds of MAR32.
 
@@ -731,7 +736,8 @@ Section 12 left about 43 % on vega-hedged vanillas. The year missed with the che
 - **The explain with the checks is that of the days the model fits**, not of every day. 483 days of 4,205 are left out for a fit over 100 bp off, 181 of them in 2017, when vols were lowest, and the others mostly from 2014 to 2016.
   On 183 other days, 525 notes are left out for a fit that jumps, mostly in 2019 and 2023, and the ladder's P&L is then that of its other notes. Without the checks, the vega hedge reads 185 % in 2016, 149 % in 2017, 70 % in 2024 and
   67 % in 2019, and these years are still green: the two thresholds look at ranks and at distributions, not at the size of the gap.
-- **The final cash counts every day.** But on 2,377 of the 29,024 days of a note (8 %) the hedge ran on the ratios of an earlier day, its own being refused. None ran without a hedge.
+- **The final cash counts every day.** But on 2,377 of the 29,024 days of a note (8 %) the hedge ran on the ratios of an earlier day, its own being refused. That is an average: the refused days are
+  bunched, in 2017 first of all, so some notes probably ran on old ratios for weeks; how old was not recorded. None ran without a hedge.
 - The fit's error is 19 bp at the median day, 6,761 at the worst. It was 13 before the fix, which gives up some of the far strikes; the two are not weighted alike (section 14).
 - 66 sessions are skipped for want of quotes in common with their neighbours.
 - 104 of the 180 notes were issued on quotes shorter than their two years: their last part is priced on extrapolated vols.

@@ -290,9 +290,29 @@ def test_a_close_the_model_refuses_leaves_the_open_s_hedge(run, monkeypatch):
     assert out.refused and not out.notes[key]["marked"]
     for greek in ("delta", "gamma", "vega"):
         assert np.array_equal(out.notes[key][greek], good[greek])
+    with monkeypatch.context() as patch:
+        patch.setattr(ladder, "steady", lambda *_: set())  # nor its vega usable
+        assert not ladder._explain(i)[1].notes
     refused.append(pairs[i].open)
     out = ladder._explain(i)[1]
     assert out.refused and not out.notes
+
+
+def test_a_day_without_ratios_takes_those_of_the_day_before(run):
+    pairs, note = run["pairs"], run["notes"][0]
+    greeks, i = dict(ladder.GREEKS[0]), note.first + 1
+    missing = {k: g for k, g in greeks.items() if k != i}
+    out = ladder.run_account(note, "spot", pairs, missing)
+    old = greeks[i - 1] | {"marked": False}
+    same = ladder.run_account(note, "spot", pairs, greeks | {i: old})
+    whole = ladder.run_account(note, "spot", pairs, greeks)
+    assert out.cash == same.cash != whole.cash
+    assert out.seen["kept"] == 1 and out.seen["not hedged"] == 0
+    assert whole.seen["kept"] == whole.seen["not hedged"] == 0
+    # No earlier day: nothing to hedge on, and it is said.
+    missing = {k: g for k, g in greeks.items() if k != note.first}
+    out = ladder.run_account(note, "spot", pairs, missing)
+    assert out.seen["not hedged"] == 1 and out.seen["kept"] == 0
 
 
 def test_a_fit_that_jumps_is_not_used(run, monkeypatch):
@@ -304,9 +324,10 @@ def test_a_fit_that_jumps_is_not_used(run, monkeypatch):
     p, good = pairs[i], ladder._explain(i)[1].notes
     key, others = notes[0].key, set(good) - {notes[0].key}
     assert key in good and others  # one note's jump leaves the others alone
-    was, wrong = qm.note_vol_shift, {}
+    was, wrong, asked = qm.note_vol_shift, {}, {}
 
     def note_vol_shift(requests, m, *rest):
+        asked[id(m)] = requests
         out = was(requests, m, *rest)
         if key in out:
             out[key]["vega"] *= wrong.get(("vega", id(m)), 1.0)
@@ -330,6 +351,9 @@ def test_a_fit_that_jumps_is_not_used(run, monkeypatch):
         notes[0].coupon = coupon
         wrong.clear()
     assert ladder._coupon(0) == pytest.approx(coupon)
+    ladder._explain(i)  # each end is checked on the notes as they are there
+    assert asked[id(p.open)][0] == notes[0].request(i, pairs)
+    assert asked[id(p.close)][0] == notes[0].request(i + 1, pairs)
     notes[0].coupon = coupon
     wrong[("bend", id(p.close))] = 0.1  # hedged all the same
     out = ladder._explain(i)[1]
