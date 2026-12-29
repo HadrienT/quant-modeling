@@ -208,7 +208,7 @@ def test_three_points_are_enough_and_two_are_not(quiet):
     quiet["points"] = 2
     with pytest.raises(xva.XvaUnavailable) as error:
         compute()
-    assert f"to {DAY} give 2" in str(error.value)
+    assert "give 2" in str(error.value) and str(DAY) in str(error.value)
 
 
 def test_the_overnight_curve_counts_in_the_vols_too(quiet, curves):
@@ -272,3 +272,13 @@ def test_a_longer_window_is_said(monkeypatch):
     monkeypatch.setattr(xva_fx, "market", longer)
     (said,) = [w for w in compute().warnings if "longer window" in w]
     assert f"since {since}" in said
+
+
+def test_the_longer_window_is_the_shortest_that_is_enough(quiet, curves):
+    """And the usual one is kept when it gives three points exactly."""
+    traded = DAY - timedelta(days=15)
+    curves[EURIBOR][traded] = CURVE
+    quiet["points"], quiet["days"] = xva_fx.MIN_VOL_POINTS, [traded] * 3
+    assert xva_fx._foreign_rates(DAY).long_window_start == traded
+    quiet["days"] = [DAY] * 3
+    assert xva_fx._foreign_rates(DAY).long_window_start is None

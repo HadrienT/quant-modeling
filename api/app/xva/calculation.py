@@ -192,8 +192,9 @@ def _two_currency_market(
         if since is not None:
             warnings.append(
                 f"The euro rate model is calibrated on the swaptions traded since "
-                f"{since.isoformat()}, a longer window than usual: the last "
-                f"{rates_derivatives.MARKET_WINDOW_DAYS} days have too few."
+                f"{since.isoformat()}, a longer window than usual: the "
+                f"{rates_derivatives.MARKET_WINDOW_DAYS} days before "
+                f"{rates.as_of.isoformat()} have too few."
             )
         if market.rates.swaps_left_out:
             warnings.append(

@@ -303,8 +303,10 @@ def common_day(
         return latest, None if latest == as_of else "a euro swap curve is missing"
     raise TwoCurrencyUnavailable(
         f"No day since {oldest.isoformat()} has enough usable EUR swaptions to calibrate "
-        f"a model: {MIN_VOL_POINTS} vol points are needed, and those traded from "
-        f"{start.isoformat()} to {latest.isoformat()} give {len(grid.points)}"
+        f"a model in the {rates_derivatives.MARKET_WINDOW_DAYS} days before it: "
+        f"{MIN_VOL_POINTS} vol points are needed. Even those traded from "
+        f"{start.isoformat()} to {latest.isoformat()}, the last day with every curve, "
+        f"give {len(grid.points)}"
     )
 
 
