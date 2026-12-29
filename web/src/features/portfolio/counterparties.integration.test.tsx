@@ -73,9 +73,7 @@ describe("counterparties of a portfolio", () => {
 		const user = await openTab();
 		await user.click(screen.getByRole("button", { name: "New counterparty" }));
 		await user.type(screen.getByLabelText("Name"), "Acme Corp");
-		await user.click(
-			screen.getByLabelText("Collateralised (CSA)"),
-		);
+		await user.click(screen.getByLabelText("Collateralised (CSA)"));
 		expect(screen.queryByLabelText("Margin model")).not.toBeInTheDocument();
 		await user.click(screen.getByLabelText("Initial margin, both ways"));
 		expect(screen.getByLabelText("Margin model")).toHaveValue("auto");
