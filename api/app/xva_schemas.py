@@ -82,6 +82,19 @@ class HistoricalInput(BaseModel):
     mean_reversion: Optional[float] = Field(default=None, gt=0, le=5)
     long_run_rate: Optional[float] = Field(default=None, ge=-0.02, le=0.2)
     sigma: Optional[float] = Field(default=None, gt=0, le=0.05)
+    #: With two currencies (#154 M2): the three above are the dollar rate's,
+    #: these are the euro rate's and the exchange rate's, dS/S = μ dt + σ dW.
+    foreign_mean_reversion: Optional[float] = Field(default=None, gt=0, le=5)
+    foreign_long_run_rate: Optional[float] = Field(default=None, ge=-0.02, le=0.2)
+    foreign_sigma: Optional[float] = Field(default=None, gt=0, le=0.05)
+    fx_drift: Optional[float] = Field(
+        default=None,
+        ge=-0.2,
+        le=0.2,
+        description="Expected relative change of the exchange rate per year. Left "
+        "out it is 0, not the estimate, which a sample determines poorly",
+    )
+    fx_volatility: Optional[float] = Field(default=None, gt=0, le=1)
 
 
 Sector = Literal[
@@ -451,13 +464,6 @@ class ExposureProfileOut(BaseModel):
         "statistics around the quantile"
     )
 
-
-class PricingExposure(ExposureProfileOut):
-    """Risk-neutral scenarios: what the adjustments integrate."""
-
-    discounted_ee: List[float]
-    discounted_ene: List[float]
-    discounted_ee_error: List[float]
     quantile_levels: List[float] = Field(
         description="Levels of the quantiles of the netting set's value"
     )
@@ -465,6 +471,14 @@ class PricingExposure(ExposureProfileOut):
         description="value_quantiles[k][i]: the quantile quantile_levels[k] of "
         "the value at times[i] — the distribution the profiles summarise"
     )
+
+
+class PricingExposure(ExposureProfileOut):
+    """Risk-neutral scenarios: what the adjustments integrate."""
+
+    discounted_ee: List[float]
+    discounted_ene: List[float]
+    discounted_ee_error: List[float]
 
 
 class WrongWayAdjustments(BaseModel):
@@ -773,6 +787,50 @@ class HistoricalDynamics(BaseModel):
     overridden: List[str]
 
 
+class HistoricalRate(BaseModel):
+    """One of the two short rates of a netting set in two currencies."""
+
+    currency: str
+    series: str
+    mean_reversion: float = Field(
+        description="0 for a random walk from today's rate: the history shows no "
+        "mean reversion"
+    )
+    long_run_rate: Optional[float] = Field(description="None for a random walk")
+    sigma: float
+    #: The joint estimate, whatever the request overrode; None when the history
+    #: shows no mean reversion.
+    estimated_mean_reversion: Optional[float]
+    estimated_long_run_rate: Optional[float]
+    estimated_sigma: float
+    mean_reversion_std_error: Optional[float]
+    long_run_rate_std_error: Optional[float]
+    sigma_std_error: float
+
+
+class HistoricalCurrencies(BaseModel):
+    """The real-world dynamics of the two short rates and of the exchange rate,
+    estimated together on weekly observations."""
+
+    domestic: HistoricalRate
+    foreign: HistoricalRate
+    fx_drift: float = Field(
+        description="Expected relative change per year: 0 unless the request sets it"
+    )
+    estimated_fx_drift: float
+    fx_drift_std_error: float
+    fx_volatility: float
+    estimated_fx_volatility: float
+    fx_volatility_std_error: float
+    correlation_rates: float
+    correlation_domestic_fx: float
+    correlation_foreign_fx: float
+    since: date
+    until: date
+    observations: int
+    overridden: List[str]
+
+
 class HistoricalDefaultRate(BaseModel):
     """The default rate of a rating category on record: the average of the
     yearly rates the agency reported to ESMA (CEREP)."""
@@ -945,8 +1003,10 @@ class XvaMarket(BaseModel):
     counterparty: CreditInput
     own: CreditInput
     recovery: float
-    #: None with two currencies: the historical measure covers one rate.
+    #: None with two currencies, which have `historical_currencies`, and with a
+    #: share.
     historical: Optional[HistoricalDynamics]
+    historical_currencies: Optional[HistoricalCurrencies] = None
     foreign: Optional[ForeignMarket] = None
     #: The shares of its equity options, and the correlation of each pair of
     #: them, on the same weeks as their correlations with the interest rate.
@@ -1129,8 +1189,8 @@ class XvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: None,
         description="Also differentiate the KVA, on this capital. Not with a "
         "stressed calibration, an exposure at default path by path or a "
-        "leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. "
-        "None: no KVA",
+        "leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a "
+        "second factor: `auto` then leaves the KVA out and says so. None: no KVA",
     )
     wrong_way_risk: float = Field(
         default_factory=lambda: 0.0,

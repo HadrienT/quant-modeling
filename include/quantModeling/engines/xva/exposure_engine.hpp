@@ -152,6 +152,16 @@ namespace quantModeling
          */
         std::optional<HistoricalRateDynamics> historical;
         /**
+         * @brief The same for a netting set in two currencies (#154 M2): both
+         *        short rates and the exchange rate follow these dynamics,
+         *        from today's. Read by CrossCurrencyExposureEngine, which
+         *        refuses `historical`; refused by the one-currency engine.
+         *
+         * With domestic dynamics equal to `historical` of a one-currency run,
+         * a domestic trade has the same cube, bit for bit.
+         */
+        std::optional<HistoricalCurrencyDynamics> historical_currencies;
+        /**
          * @brief Paths of the pilot simulation the regression-based trades
          *        are fitted on (lot X4); 0 picks four times the main paths,
          *        between 20 000 and 200 000. Ignored when every trade has a

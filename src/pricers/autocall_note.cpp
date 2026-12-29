@@ -3,6 +3,7 @@
 #include "quantModeling/engines/pde/pde_pricing.hpp"
 #include "quantModeling/market/andreasen_huge.hpp"
 #include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/utils/stats.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,16 @@ namespace quantModeling::book
         // The quotes the local vol is fitted on, read off the nodes: the
         // moneynesses the nodes were themselves fitted on, less their ends.
         constexpr Real kFirstQuote = -1.2, kLastQuote = 0.5, kQuoteStep = 0.025;
+        constexpr Real kLeastVol = 0.01; // the straight line past the nodes may fall below
+
+        /// Black's vega over sqrt(T), forward 1. As a quote's weight, it leaves
+        /// to a strike the say its price has: where the nodes are extrapolated
+        /// past the last quote, a vol may be one no local vol can give, on an
+        /// option worth nothing.
+        Real quote_vega(Real log_moneyness, Real sd)
+        {
+            return norm_pdf(-log_moneyness / sd + 0.5 * sd);
+        }
 
         [[noreturn]] void fail(const std::string &what)
         {
@@ -127,6 +138,13 @@ namespace quantModeling::book
             }
             return out;
         }
+        /// The grid of the vegas to the nodes: 35 valuations a note.
+        NoteSettings halved(NoteSettings s)
+        {
+            s.space_steps = std::max(16, s.space_steps / 2);
+            s.time_steps = std::max(4, s.time_steps / 2);
+            return s;
+        }
     } // namespace
 
     Real AutocallNote::redemption(Real spot) const
@@ -156,10 +174,11 @@ namespace quantModeling::book
         {
             const SmileNodes smile = vols.at(t);
             std::vector<SVISliceQuote> slice;
+            const Real root = std::sqrt(t), money = quote_vega(0.0, smile.vol(0.0) * root);
             for (int i = 0; i <= n; ++i)
             {
-                const Real x = kFirstQuote + kQuoteStep * i;
-                slice.push_back({x * std::sqrt(t), smile.vol(x), 1.0});
+                const Real x = kFirstQuote + kQuoteStep * i, vol = std::max(smile.vol(x), kLeastVol);
+                slice.push_back({x * root, vol, quote_vega(x * root, vol * root) / money});
             }
             quotes.push_back(std::move(slice));
         }
@@ -235,6 +254,28 @@ namespace quantModeling::book
         return (value - without) / slope;
     }
 
+    std::vector<NoteVolShift> note_vol_shift(const std::vector<AutocallNote> &notes, const NoteMarket &market,
+                                             Real shift, const NoteSettings &settings)
+    {
+        if (!(shift > 0.0) || !std::isfinite(shift))
+            fail("the shift of the vols must be > 0");
+        const std::vector<std::vector<Real>> all(market.vols.vols.size(),
+                                                 std::vector<Real>(market.vols.grid.nodes.size(), shift));
+        const NoteSettings grid_settings = halved(settings);
+        const NoteModel here(market.vols, grid_settings), up(moved(market.vols, all, 1.0), grid_settings),
+            down(moved(market.vols, all, -1.0), grid_settings);
+        std::vector<NoteVolShift> out;
+        for (const AutocallNote &n : notes)
+        {
+            pde::Grid1D grid;
+            const Real value = here.value(n, market.spot, market.curve, grid);
+            const Real above = up.value(n, market.spot, market.curve, grid);
+            const Real below = down.value(n, market.spot, market.curve, grid);
+            out.push_back({(above - below) / (2.0 * shift), above - 2.0 * value + below});
+        }
+        return out;
+    }
+
     std::vector<NoteExplain> explain_notes(const std::vector<AutocallNote> &notes, const NoteMarket &open,
                                            const NoteMarket &close, Time elapsed, const NoteSettings &settings)
     {
@@ -295,9 +336,7 @@ namespace quantModeling::book
 
         // Every surface a note is valued on, fitted once for all of them.
         const NoteModel base(v0, settings), after(close.vols, settings);
-        NoteSettings coarse = settings; // the two sides of a node's difference share it
-        coarse.space_steps = std::max(16, settings.space_steps / 2);
-        coarse.time_steps = std::max(4, settings.time_steps / 2);
+        const NoteSettings coarse = halved(settings); // the two sides of a node's difference share it
         const NoteModel coarse_base(v0, coarse);
         std::vector<std::vector<NoteModel>> nodes(v0.expiries.size());
         for (std::size_t i = 0; i < nodes.size(); ++i)

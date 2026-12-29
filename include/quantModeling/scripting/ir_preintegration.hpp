@@ -50,6 +50,39 @@
  * Covered: Black-Scholes and Heston on one underlying, payments affine in
  * the spot of one date each between the roots. The payoffs that take
  * quadrature nodes (a power) stay on the CPU.
+ *
+ * **SLV, on a line** (Preintegration::on_line). The leverage reads the spot:
+ * ln S is a function of y, not affine in it, and another y is another path.
+ * The program then runs the same draws several times, a pass each, one spot
+ * at a time (the draws are regenerated, nothing is stored between passes):
+ *
+ *  1. the draws' own path, for the hard payoff there; then the path at
+ *     y = 0, with its slope d ln S / dy: a first guess of every root, by
+ *     its tangent;
+ *  2. per root, three times, the path at the guess and a Newton step from it,
+ *     kept between the paths already run on either side of the level (ln S
+ *     jumps where a path crosses a strike node, and Newton then goes back
+ *     and forth);
+ *  3. per root, the path there, the only ones differentiated. One more
+ *     Newton step gives the root, y* = y - (ln S - ln L) / c with c held:
+ *     its derivative is the implicit function theorem's
+ *     (engines/mc/line_preintegration.hpp);
+ *  4. if the payoff is not constant between the roots, the draws' own path
+ *     again, differentiated.
+ *
+ * Between two roots ln S at the dates the payoff reads is the chord from one
+ * root's path to the next's, beyond the last the tangent there: a function f
+ * whose integral is the affine case's closed form. The sample is that
+ * integral, plus the hard payoff at the draws' own y less f there.
+ *
+ * The value is unbiased whatever f is: the roots are searched from y = 0, so f
+ * does not depend on the draws' y. The derivative misses the density at a root
+ * times what the jumps of f and of the payoff differ by there: f is the root's
+ * own path at the roots, so that is the Newton steps' error, below the noise of
+ * 40,000 paths on SPY. It is not where a level stands within 1 % of the spot
+ * and is monitored every week, nor on a leverage far steeper than SPY's
+ * (WP 26 § #747). The risks' program only: the price gains nothing from the
+ * method under SLV.
  */
 
 namespace quantModeling::scripting::ir
@@ -93,6 +126,48 @@ namespace quantModeling::scripting::ir
         std::vector<int> kept, entry_set;
         int n_kept = 0;
 
+        // SLV's passes ("on a line", above). A lane is a root: the limit
+        // slots in their order, then the plan's thresholds.
+        struct LineEvent
+        {
+            enum class Type
+            {
+                Drawn,    ///< the draws' own path at a date: its spot, whether `lanes` hold
+                DrawnEnd, ///< ... and at its end: their y
+                Guess,    ///< the path at y = 0 at a date: `lanes`' first guesses
+                GuessEnd, ///< ... and at its end
+                Walk,     ///< a root's path at a date: the gap to its level
+                WalkEnd,  ///< a Newton step, and the next path
+                Root,     ///< the last one: the root and its path's spots
+                OwnWalk,  ///< the draws' own path again, at a date
+                Own,      ///< the hard payoff there
+                Piece
+            };
+            Type type = Type::Piece;
+            std::vector<std::pair<int, bool>> lanes{}; ///< Guess: each level's lane and side
+            int lane = -1;                             ///< WalkEnd, Root
+            bool above = true, level = false;          ///< Walk: a level, and its side
+            int spot = -1;                             ///< the date's, as the index among the kept
+            bool operator==(const LineEvent &) const = default;
+        };
+        /// One run of the steps: the event at each date of the script (-1:
+        /// none), the one at its end.
+        struct LinePass
+        {
+            std::vector<int> at_date;
+            int end = -1;
+            bool differentiated = false;
+        };
+        bool on_line = false;
+        /// The payoff moves between the roots: the last pass.
+        bool own_differentiated = false;
+        std::vector<LineEvent> line_kinds;
+        std::vector<LinePass> passes;
+        int n_lanes() const { return n_limits() + static_cast<int>(plan.thresholds.size()); }
+
+        /// Paths a sample may differentiate for its roots: more stays on the CPU.
+        static constexpr int kMaxLanes = 8;
+
         int n_limits() const { return static_cast<int>(limit_above.size()); }
         std::size_t n_dates() const { return script->n_events(); }
         /// Pieces a path can have: one more than its roots.
@@ -103,20 +178,37 @@ namespace quantModeling::scripting::ir
         static int limit(int k) { return 1 + k; }
         int log_spot(int i) const { return 1 + n_limits() + 2 * i; }
         int slope(int i) const { return log_spot(i) + 1; }
-        int n_slots() const { return 1 + n_limits() + 2 * n_kept; }
+        int n_slots() const { return on_line ? line_spot(n_lanes(), 0) : 1 + n_limits() + 2 * n_kept; }
+
+        // the slots on a line; kCut as above
+        static constexpr int kOwn = 1;                                       ///< the draws' own y
+        static constexpr int kShift = 2;                                     ///< the pass's y less it
+        static constexpr int kGap = 3;                                       ///< the pass's largest ln S - ln L, signed by the side
+        static constexpr int kGapSlope = 4;                                  ///< d ln S / dy there
+        static constexpr int kCutAt = 5;                                     ///< where the path of the piece's left end ran
+        int own_alive(int k) const { return 6 + k; }                         ///< the draws' own path is within limit k
+        int lane_y(int j) const { return own_alive(n_limits()) + j; }        ///< where root j's path runs
+        int lane_cut(int j) const { return lane_y(n_lanes()) + j; }          ///< root j
+        int lane_below(int j) const { return lane_cut(n_lanes()) + 2 * j; }  ///< the highest y seen below root j, then the lowest above
+        int pass_spot(int i) const { return lane_below(n_lanes()) + 2 * i; } ///< ln S of the kept date i, then its slope
+        int own_spot(int i) const { return pass_spot(n_kept) + i; }
+        int cut_spot(int i) const { return own_spot(n_kept) + 2 * i; } ///< the left end's, as pass_spot
+        int line_spot(int j, int i) const { return cut_spot(n_kept) + 2 * (j * n_kept + i); }
     };
 
     /**
      * @brief `script` with its payoff integrated by `plan` (SmoothingPlanner's
-     *        for the preintegration), or an empty script and `why`.
+     *        for the preintegration), or an empty script and `why`. `on_line`:
+     *        for SLV.
      */
-    Script preintegrated_script(const Script &script, const SmoothingPlan &plan, std::string &why);
+    Script preintegrated_script(const Script &script, const SmoothingPlan &plan, std::string &why, bool on_line = false);
 
     /// Why a model has no such program ("": it has).
-    std::string preintegration_unsupported(DeviceModel::Kind kind, int n_assets);
+    std::string preintegration_unsupported(DeviceModel::Kind kind, int n_assets, bool on_line = false);
 
     /// The model with the steps the pieces run on: after its last step, no
-    /// draw and no time passing, one event each.
+    /// draw and no time passing, one event each. On a line, the passes'
+    /// steps before them: `draws` then holds which draws a step takes, plus 1.
     DeviceModel with_piece_steps(DeviceModel model, const Script &script);
 
     /// The discount maturities per event of the integrated script: none for

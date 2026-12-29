@@ -711,6 +711,8 @@ namespace quantModeling::scripting::ir
                                    "grid's points take the adjoint)");
         if (p.layout.n_rough > 0)
             throw InvalidInput("script IR: rough Bergomi's risks are the adjoint's");
+        if (p.layout.on_line)
+            throw InvalidInput("script IR: a preintegrated payoff's risks under SLV are the adjoint's");
         PathProgram out;
         out.layout = p.layout;
         out.init = tangent(p.init, dirs);
@@ -924,13 +926,20 @@ namespace quantModeling::scripting::ir
         int d = 0;
         for (std::size_t s = 0; s < model.t.size(); ++s)
         {
+            // the first steps no parameter moves: nothing to come back to
+            const bool back = static_cast<int>(s) >= data.first_differentiated_step;
             if (model.draws[s])
             {
+                if (l.on_line)
+                    d = model.draws[s] - 1;
                 for (std::size_t k = 0; k < nf; ++k)
                     z[k] = draws.draw(d, static_cast<int>(k), sign);
-                w.draws.insert(w.draws.end(), z, z + nf);
-                checkpoint();
-                w.record.push_back(-1 - static_cast<std::int32_t>(s)); // a step
+                if (back)
+                {
+                    w.draws.insert(w.draws.end(), z, z + nf);
+                    checkpoint();
+                    w.record.push_back(-1 - static_cast<std::int32_t>(s)); // a step
+                }
                 f.data = data.step_rows.data() + s * static_cast<std::size_t>(l.step_cols);
                 run_block(primal.step, f, w.val.data());
                 ++d;
@@ -938,8 +947,11 @@ namespace quantModeling::scripting::ir
             const int e = model.event[s];
             if (e < 0)
                 continue;
-            checkpoint();
-            w.record.push_back(e);
+            if (back)
+            {
+                checkpoint();
+                w.record.push_back(e);
+            }
             f.data = data.event_rows.data() + static_cast<std::size_t>(e) * static_cast<std::size_t>(l.event_cols);
             f.terms = data.terms.data() + data.term_begin[static_cast<std::size_t>(e)];
             run_block(primal.events[static_cast<std::size_t>(script.event_block[static_cast<std::size_t>(e)])], f,
@@ -948,6 +960,7 @@ namespace quantModeling::scripting::ir
         const double payoff = w.state[static_cast<std::size_t>(l.pay())];
 
         // Backward: each block's adjoint on the state it started from.
+        std::size_t taken = w.draws.size() / nf;
         w.adjoint.assign(ns, 0.0);
         w.adjoint[static_cast<std::size_t>(l.pay())] = weight;
         f.state_adjoint = w.adjoint.data();
@@ -959,9 +972,8 @@ namespace quantModeling::scripting::ir
             const std::int32_t rec = w.record[i];
             if (rec < 0)
             {
-                --d;
                 const auto s = static_cast<std::size_t>(-1 - rec);
-                f.draws = w.draws.data() + static_cast<std::size_t>(d) * nf;
+                f.draws = w.draws.data() + --taken * nf;
                 f.data = data.step_rows.data() + s * static_cast<std::size_t>(l.step_cols);
                 run_block(adj.step, f, w.val.data());
             }
@@ -973,6 +985,8 @@ namespace quantModeling::scripting::ir
                 run_block(adj.events[static_cast<std::size_t>(script.event_block[e])], f, w.val.data());
             }
         }
+        if (data.first_differentiated_step > 0)
+            return payoff;
         f.state = w.state.data(); // the init block reads no state
         f.data = data.baseline.data();
         run_block(adj.init, f, w.val.data());

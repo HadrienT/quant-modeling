@@ -3538,11 +3538,30 @@
             "title": "Pfe Error",
             "type": "array"
           },
+          "quantile_levels": {
+            "description": "Levels of the quantiles of the netting set's value",
+            "items": {
+              "type": "number"
+            },
+            "title": "Quantile Levels",
+            "type": "array"
+          },
           "times": {
             "items": {
               "type": "number"
             },
             "title": "Times",
+            "type": "array"
+          },
+          "value_quantiles": {
+            "description": "value_quantiles[k][i]: the quantile quantile_levels[k] of the value at times[i] \u2014 the distribution the profiles summarise",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Value Quantiles",
             "type": "array"
           }
         },
@@ -3555,7 +3574,9 @@
           "eepe",
           "epe_error",
           "eepe_error",
-          "pfe_error"
+          "pfe_error",
+          "quantile_levels",
+          "value_quantiles"
         ],
         "title": "ExposureProfileOut",
         "type": "object"
@@ -6163,6 +6184,94 @@
         "title": "HistogramOut",
         "type": "object"
       },
+      "HistoricalCurrencies": {
+        "description": "The real-world dynamics of the two short rates and of the exchange rate,\nestimated together on weekly observations.",
+        "properties": {
+          "correlation_domestic_fx": {
+            "title": "Correlation Domestic Fx",
+            "type": "number"
+          },
+          "correlation_foreign_fx": {
+            "title": "Correlation Foreign Fx",
+            "type": "number"
+          },
+          "correlation_rates": {
+            "title": "Correlation Rates",
+            "type": "number"
+          },
+          "domestic": {
+            "$ref": "#/components/schemas/HistoricalRate"
+          },
+          "estimated_fx_drift": {
+            "title": "Estimated Fx Drift",
+            "type": "number"
+          },
+          "estimated_fx_volatility": {
+            "title": "Estimated Fx Volatility",
+            "type": "number"
+          },
+          "foreign": {
+            "$ref": "#/components/schemas/HistoricalRate"
+          },
+          "fx_drift": {
+            "description": "Expected relative change per year: 0 unless the request sets it",
+            "title": "Fx Drift",
+            "type": "number"
+          },
+          "fx_drift_std_error": {
+            "title": "Fx Drift Std Error",
+            "type": "number"
+          },
+          "fx_volatility": {
+            "title": "Fx Volatility",
+            "type": "number"
+          },
+          "fx_volatility_std_error": {
+            "title": "Fx Volatility Std Error",
+            "type": "number"
+          },
+          "observations": {
+            "title": "Observations",
+            "type": "integer"
+          },
+          "overridden": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overridden",
+            "type": "array"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domestic",
+          "foreign",
+          "fx_drift",
+          "estimated_fx_drift",
+          "fx_drift_std_error",
+          "fx_volatility",
+          "estimated_fx_volatility",
+          "fx_volatility_std_error",
+          "correlation_rates",
+          "correlation_domestic_fx",
+          "correlation_foreign_fx",
+          "since",
+          "until",
+          "observations",
+          "overridden"
+        ],
+        "title": "HistoricalCurrencies",
+        "type": "object"
+      },
       "HistoricalDefaultRate": {
         "description": "The default rate of a rating category on record: the average of the\nyearly rates the agency reported to ESMA (CEREP).",
         "properties": {
@@ -6312,6 +6421,72 @@
       "HistoricalInput": {
         "description": "The real-world dynamics of the short rate, dr = a (\u03b8 \u2212 r) dt + \u03c3 dW.\nAny field left out takes the value estimated on the stored history.",
         "properties": {
+          "foreign_long_run_rate": {
+            "anyOf": [
+              {
+                "maximum": 0.2,
+                "minimum": -0.02,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Long Run Rate"
+          },
+          "foreign_mean_reversion": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Mean Reversion"
+          },
+          "foreign_sigma": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.05,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Sigma"
+          },
+          "fx_drift": {
+            "anyOf": [
+              {
+                "maximum": 0.2,
+                "minimum": -0.2,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Expected relative change of the exchange rate per year. Left out it is 0, not the estimate, which a sample determines poorly",
+            "title": "Fx Drift"
+          },
+          "fx_volatility": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Volatility"
+          },
           "long_run_rate": {
             "anyOf": [
               {
@@ -6353,6 +6528,107 @@
           }
         },
         "title": "HistoricalInput",
+        "type": "object"
+      },
+      "HistoricalRate": {
+        "description": "One of the two short rates of a netting set in two currencies.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "estimated_long_run_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Long Run Rate"
+          },
+          "estimated_mean_reversion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Mean Reversion"
+          },
+          "estimated_sigma": {
+            "title": "Estimated Sigma",
+            "type": "number"
+          },
+          "long_run_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a random walk",
+            "title": "Long Run Rate"
+          },
+          "long_run_rate_std_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Run Rate Std Error"
+          },
+          "mean_reversion": {
+            "description": "0 for a random walk from today's rate: the history shows no mean reversion",
+            "title": "Mean Reversion",
+            "type": "number"
+          },
+          "mean_reversion_std_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Reversion Std Error"
+          },
+          "series": {
+            "title": "Series",
+            "type": "string"
+          },
+          "sigma": {
+            "title": "Sigma",
+            "type": "number"
+          },
+          "sigma_std_error": {
+            "title": "Sigma Std Error",
+            "type": "number"
+          }
+        },
+        "required": [
+          "currency",
+          "series",
+          "mean_reversion",
+          "long_run_rate",
+          "sigma",
+          "estimated_mean_reversion",
+          "estimated_long_run_rate",
+          "estimated_sigma",
+          "mean_reversion_std_error",
+          "long_run_rate_std_error",
+          "sigma_std_error"
+        ],
+        "title": "HistoricalRate",
         "type": "object"
       },
       "HistoryPointView": {
@@ -9479,7 +9755,7 @@
         "type": "object"
       },
       "PortfolioXvaSensitivitiesRequest": {
-        "description": "The netting set whose CVA, DVA and FVA are differentiated to every\nmarket quote: its dollar swaps and European swaptions, at the rates of\ntheir contracts.",
+        "description": "The netting set whose adjustments are differentiated to every market\nquote, its trades at the rates of their contracts.",
         "properties": {
           "borrowing_spread": {
             "default": 0.0,
@@ -9487,6 +9763,20 @@
             "minimum": 0.0,
             "title": "Borrowing Spread",
             "type": "number"
+          },
+          "cost_of_capital": {
+            "anyOf": [
+              {
+                "maximum": 0.5,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also differentiate the KVA, at this return on the capital of the valuation. None: no KVA",
+            "title": "Cost Of Capital"
           },
           "equity_buckets": {
             "additionalProperties": {
@@ -10258,11 +10548,11 @@
           "epe_error",
           "eepe_error",
           "pfe_error",
+          "quantile_levels",
+          "value_quantiles",
           "discounted_ee",
           "discounted_ene",
-          "discounted_ee_error",
-          "quantile_levels",
-          "value_quantiles"
+          "discounted_ee_error"
         ],
         "title": "PricingExposure",
         "type": "object"
@@ -19330,6 +19620,16 @@
               }
             ]
           },
+          "historical_currencies": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoricalCurrencies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hull_white": {
             "$ref": "#/components/schemas/HullWhiteInput"
           },
@@ -20026,7 +20326,7 @@
                 "type": "null"
               }
             ],
-            "description": "Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA"
+            "description": "Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor: `auto` then leaves the KVA out and says so. None: no KVA"
           },
           "counterparty_issuer": {
             "anyOf": [

@@ -223,7 +223,9 @@ def test_a_hazard_on_the_level_of_rates_reads_the_side_of_the_swap(payer):
     before = plain["adjustments"]["cva"]
     for body in (up, down):
         assert title in [s["title"] for s in body["methodology"]]
-        assert body["adjustments"]["cva_independent"] == before
+        test_xva._expect_unmoved(
+            body["adjustments"]["cva_independent"], before, body, plain
+        )
         # The only trade carries the whole CVA.
         (trade,) = body["trades"]
         assert trade["marginal_cva"] == pytest.approx(
@@ -1247,6 +1249,22 @@ def test_the_margin_of_the_sensitivities_is_chosen_on_the_whole_netting_set():
     assert r.status_code == 200, r.text
     assert r.json()["adjustments"]["mva"]["value"] < 0
     assert any("Left out of these" in w for w in r.json()["warnings"])
+
+
+def test_an_american_under_initial_margin_says_how_far_it_is_from_the_valuation():
+    put = _option(110.0, call=False, product="american_vanilla")
+    for spec, said in ((put, True), (_option(110.0, call=False), False)):
+        pf = _pf(spec, netting_set="example-dealer-im", quantity=-1000.0)
+        body = risks(pf, "example-dealer-im").json()
+        assert said == any("with an American option" in w for w in body["warnings"])
+
+
+def test_a_portfolio_has_the_sensitivities_of_the_kva_it_shows():
+    pf = _pf(_swap(0.047))
+    shown = ledger(pf, cost_of_capital=0.08)["adjustments"]["kva"]
+    body = risks(pf, cost_of_capital=0.08).json()
+    assert body["adjustments"]["kva"]["value"] == pytest.approx(shown, rel=0.02)
+    assert risks(pf).json()["adjustments"]["kva"] is None
 
 
 def test_an_american_option_has_its_sensitivities():

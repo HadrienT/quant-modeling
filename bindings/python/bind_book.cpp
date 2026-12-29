@@ -689,6 +689,23 @@ namespace
                                note_settings(space_steps, time_steps));
     }
 
+    py::dict note_vol_shift_py(const py::iterable &notes, const py::dict &market, double shift, int space_steps,
+                               int time_steps)
+    {
+        const std::vector<bk::AutocallNote> ns = read_notes(notes);
+        const std::vector<bk::NoteVolShift> res =
+            bk::note_vol_shift(ns, read_note_market(market, "market"), shift, note_settings(space_steps, time_steps));
+        py::dict out;
+        for (std::size_t i = 0; i < ns.size(); ++i)
+        {
+            py::dict one;
+            one["vega"] = res[i].vega;
+            one["bend"] = res[i].bend;
+            out[py::str(ns[i].key)] = one;
+        }
+        return out;
+    }
+
     py::dict explain_notes_py(const py::iterable &notes, const py::dict &open, const py::dict &close, double elapsed,
                               int space_steps, int time_steps)
     {
@@ -753,6 +770,11 @@ void register_book(py::module_ &m)
     m.def("note_fair_coupon", &note_fair_coupon_py, py::arg("note"), py::arg("market"), py::arg("value"),
           py::arg("space_steps") = 400, py::arg("time_steps") = 200,
           "The coupon that gives an autocallable note this value.");
+    m.def("note_vol_shift", &note_vol_shift_py, py::arg("notes"), py::arg("market"), py::arg("shift") = 0.001,
+          py::arg("space_steps") = 400, py::arg("time_steps") = 200,
+          "The check of explain_notes' vegas: per note, the vega to every node vol `shift` higher and lower together, "
+          "which theirs add up to, and the bend, the two values less twice the one in between; on the grid of those "
+          "vegas. Either is off when the fit of the local vol jumps.");
     m.def("explain_notes", &explain_notes_py, py::arg("notes"), py::arg("open"), py::arg("close"), py::arg("elapsed"),
           py::arg("space_steps") = 400, py::arg("time_steps") = 200,
           "The P&L of autocallable notes between two closes `elapsed` years apart, in the terms of explain_book plus "
