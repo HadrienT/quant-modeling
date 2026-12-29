@@ -407,13 +407,22 @@ _LARGE_RUN = threading.Lock()
 #: Trades next to a second factor, times paths, above which a valuation waits
 #: its turn.
 _LARGE_BOOK = 100_000
-#: The most paths with wrong_way_everywhere or funding_detail, which keep
-#: several more numbers per path and date: 0.8 GB at 20,000 (WP 23, §14.28).
+#: The most paths with an option that keeps several more numbers per path and
+#: date (_is_detailed): 0.8 GB at 20,000 (WP 23, §14.28).
 _MAX_PATHS_DETAILED = 20_000
 
 
+def _is_detailed(req: XvaRequest) -> bool:
+    """Whether the run keeps more per path than the plain figures need."""
+    return (
+        req.wrong_way_everywhere
+        or req.funding_detail
+        or req.capital.leverage_ratio is not None
+    )
+
+
 def _is_large(req: XvaRequest, specs: List[_Spec], second: Optional[dict]) -> bool:
-    if req.wrong_way_everywhere or req.funding_detail:
+    if _is_detailed(req):
         return True
     if req.wrong_way_rates != 0.0:  # never reduced on a card: the whole cube
         return True
@@ -451,12 +460,10 @@ _OWN_ALONE = (
 
 def _check_wrong_way_everywhere(req: XvaRequest) -> None:
     """Refuses what the adjustments under wrong-way risk are not computed with."""
-    if (
-        req.wrong_way_everywhere or req.funding_detail
-    ) and req.paths > _MAX_PATHS_DETAILED:
+    if _is_detailed(req) and req.paths > _MAX_PATHS_DETAILED:
         raise XvaInputError(
-            "wrong_way_everywhere and funding_detail keep more numbers per path than "
-            f"the other figures: ask for {_MAX_PATHS_DETAILED:,} paths at most."
+            "wrong_way_everywhere, funding_detail and leverage_ratio keep more numbers "
+            f"per path than the other figures: ask for {_MAX_PATHS_DETAILED:,} paths at most."
         )
     if req.own_wrong_way_risk != 0.0:
         if not req.wrong_way_everywhere:
@@ -1181,6 +1188,11 @@ def _capital_differentiated(
             "The sensitivities of the KVA are computed neither with a stressed "
             "calibration nor with an exposure at default path by path."
         )
+    if req.capital.leverage_ratio is not None:
+        raise XvaInputError(
+            "The leverage ratio has no sensitivities: ask for it with the valuation, "
+            "and leave leverage_ratio out here."
+        )
     if method == "internal_model" and _scenario_everywhere(req):
         raise XvaInputError(
             "The KVA of the internal models method is not differentiated with every "
@@ -1632,6 +1644,7 @@ def _run_sensitivities(
             sector=req.sector,
             investment_grade=counterparty.rating in _INVESTMENT_GRADE,
             foreign=second,
+            cva_hedges=req.cva_hedges.model_dump() if req.cva_hedges else {},
             initial_margin=margin,
             capital=capital,
             # Per unit of currency in the library; per reference notional here.

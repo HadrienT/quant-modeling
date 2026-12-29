@@ -2171,6 +2171,113 @@ def test_the_funding_of_the_collateral_of_the_day(store):
     assert f["fca"]["value"] != body["adjustments"]["fca"]
 
 
+def test_the_leverage_ratio_moves_no_other_figure():
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"threshold_counterparty": 1e5, "threshold_bank": 1e5},
+    }
+    plain = run(**asked)
+    body = run(**asked, capital={"leverage_ratio": 0.03})
+    assert body["adjustments"] == plain["adjustments"]
+    for name, adjustments in (
+        ("capital", "adjustments"),
+        ("capital_uncollateralised", "adjustments_uncollateralised"),
+    ):
+        k = body[name]
+        leverage = k["leverage"]
+        assert plain[name]["leverage"] is None
+        assert {**k, "leverage": None} == plain[name]
+        # LEV20.7: 3 % of the exposure, in Tier 1.
+        assert leverage["tier1_today"] == pytest.approx(
+            0.03 * leverage["exposure_today"]
+        )
+        assert leverage["risk_based_tier1_today"] == pytest.approx(
+            0.75 * (k["default_capital_today"] + k["cva_capital_today"])
+        )
+        assert leverage["risk_based_cost"]["value"] == pytest.approx(
+            0.75 * body[adjustments]["kva"]
+        )
+        assert leverage["cost"]["value"] < 0 < leverage["exposure_today"]
+        assert len(leverage["times"]) == len(leverage["expected_exposure"])
+        assert min(leverage["expected_exposure"]) >= 0
+    # Twice the minimum, twice the cost.
+    doubled = run(**asked, capital={"leverage_ratio": 0.06})["capital"]["leverage"]
+    assert doubled["cost"]["value"] == pytest.approx(
+        2 * body["capital"]["leverage"]["cost"]["value"]
+    )
+
+
+def test_the_leverage_ratio_is_refused_where_it_cannot_be_computed():
+    for capital, paths, reason in (
+        ({"leverage_ratio": 0.03, "method": "internal_model"}, PATHS, "SA-CCR"),
+        ({"leverage_ratio": 0.03}, 50_000, "leverage_ratio"),
+    ):
+        r = client.post(
+            "/api/xva/netting-set",
+            json={"portfolio": "single_swap", "paths": paths, "capital": capital},
+        )
+        assert r.status_code == 422, r.text
+        assert reason in r.text
+
+
+def test_the_capital_of_the_hedged_cva():
+    asked = {"portfolio": "two_currencies"}
+    plain = sensitivities(**asked)["sa_cva"]
+    assert plain["hedged"] is None
+    unhedged = sensitivities(**asked, cva_hedges={})["sa_cva"]
+    hedged = unhedged.pop("hedged")
+    del plain["hedged"]
+    assert unhedged == plain
+    # No hedge: the same capital, and nothing for the trading book.
+    assert hedged["market_risk_if_ineligible"] == 0.0
+    classes = [k for k in hedged if k.startswith("capital")]
+    assert len(classes) == 8
+    for name in classes:
+        assert hedged[name] == pytest.approx(plain[name])
+    rates = sensitivities(**asked, cva_hedges={"interest_rate_delta": 1.0})["sa_cva"]
+    hedged = rates["hedged"]
+    # What is left of a perfect hedge is the disallowance of MAR50.53: 1 % of
+    # the sum of the squares, tenor by tenor, in each currency.
+    euro = plain["currencies"][0]
+    weights = plain["interest_rate_risk_weights"]
+    left = sum(
+        0.01 * (w * s) ** 2
+        for side in (plain["interest_rate_delta"], euro["interest_rate_delta"])
+        for w, s in zip(weights, side, strict=True)
+    )
+    assert hedged["capital_interest_rate_delta"] == pytest.approx(math.sqrt(left))
+    # Only the hedged class moves.
+    for name in classes:
+        if name not in ("capital", "capital_interest_rate_delta"):
+            assert hedged[name] == pytest.approx(plain[name])
+    assert hedged["market_risk_if_ineligible"] > 0
+    # Protection on the counterparty is eligible under both approaches.
+    credit = sensitivities(**asked, cva_hedges={"credit_spread": 1.0})["sa_cva"]
+    assert credit["hedged"]["market_risk_if_ineligible"] == 0.0
+    assert (
+        credit["hedged"]["capital_credit_spread_delta"]
+        < plain["capital_credit_spread_delta"]
+    )
+
+
+def test_the_leverage_ratio_has_no_sensitivities():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "capital": {"leverage_ratio": 0.03}},
+    )
+    assert r.status_code == 422
+    assert "leverage_ratio" in r.text
+
+
+def test_a_hedge_that_does_not_exist_is_refused():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "cva_hedges": {"credit_spred": 1.0}},
+    )
+    assert r.status_code == 422
+    assert "credit_spred" in r.text
+
+
 def test_two_currencies_have_their_sensitivities_too():
     body = sensitivities(portfolio="two_currencies", borrowing_spread=0.004)
     adj = body["adjustments"]

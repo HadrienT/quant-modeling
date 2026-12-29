@@ -29,6 +29,7 @@
 #include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/instruments/fx/cross_currency_swap.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
+#include "quantModeling/risk/cva_hedges.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 #include "quantModeling/market/multi_curve_bootstrap.hpp"
@@ -236,6 +237,20 @@ namespace
             comparison["kva_expected_profile"] = estimate(c.kva_expected_profile);
             comparison["kva_dispersion"] = estimate(c.kva_dispersion);
             out["capital_comparison"] = comparison;
+        }
+        // The leverage ratio, when it was asked for (#154 B6), or None.
+        out["leverage"] = py::none();
+        if (r.leverage)
+        {
+            py::dict leverage;
+            leverage["exposure_today"] = r.leverage->exposure_today;
+            leverage["tier1_today"] = r.leverage->tier1_today;
+            leverage["times"] = r.leverage->times;
+            leverage["expected_exposure"] = r.leverage->expected_exposure;
+            leverage["expected_exposure_error"] = r.leverage->expected_exposure_error;
+            leverage["cost"] = estimate_dict(r.leverage->cost);
+            leverage["tier1_share"] = qm_::leverage::tier1_share_of_total_capital;
+            out["leverage"] = leverage;
         }
         py::list contributions;
         for (const qm_::TradeContribution &c : r.contributions)
@@ -1295,6 +1310,13 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         // the engine keeps the underlying price of each European option.
         settings.option_underlying = !internal_model;
         inputs.cost_of_capital = item_or<qm_::Real>(k, "cost_of_capital", 0.10);
+        if (k.contains("leverage_ratio") && !k["leverage_ratio"].is_none())
+        {
+            if (internal_model)
+                throw qm_::InvalidInput("xva: the leverage exposure needs the SA-CCR description of the trades, which "
+                                        "the internal models method goes without");
+            inputs.leverage = qm_::LeverageTerms{k["leverage_ratio"].cast<qm_::Real>()};
+        }
     }
 
     std::optional<qm_::XvaReport> report, uncollateralised;
@@ -1515,11 +1537,50 @@ namespace
         return out;
     }
 
+    /// The capital with hedges that offset a share of each sensitivity
+    /// (#154 B6): where they are eligible, and where they are not.
+    py::dict hedged_dict(const qm_::sa_cva::Sensitivities &sensitivities, const py::dict &hedges)
+    {
+        qm_::CvaHedgeRatios ratios;
+        const std::map<std::string, qm_::Real *> known{{"interest_rate_delta", &ratios.interest_rate_delta},
+                                                       {"interest_rate_vega", &ratios.interest_rate_vega},
+                                                       {"credit_spread", &ratios.credit_spread},
+                                                       {"fx_delta", &ratios.fx_delta},
+                                                       {"fx_vega", &ratios.fx_vega},
+                                                       {"equity_delta", &ratios.equity_delta},
+                                                       {"equity_vega", &ratios.equity_vega}};
+        for (const auto &[key, value] : hedges)
+        {
+            const auto at = known.find(key.cast<std::string>());
+            if (at == known.end())
+                throw qm_::InvalidInput("xva: unknown CVA hedge '" + key.cast<std::string>() + "'");
+            *at->second = value.cast<qm_::Real>();
+        }
+        const qm_::sa_cva::Sensitivities hedged = qm_::with_hedges(sensitivities, ratios);
+        const qm_::sa_cva::Capital k = qm_::sa_cva::capital(hedged);
+        qm_::IneligibleHedges ineligible;
+        ineligible.sensitivities = qm_::trading_book_sensitivities(hedged, "USD");
+        const qm_::HedgedCvaCapital alone =
+            qm_::basic_cva_capital({}, {}, ineligible, qm_::frtb::basel_mar21(), "USD");
+        py::dict out;
+        out["capital_interest_rate_delta"] = k.interest_rate_delta;
+        out["capital_interest_rate_vega"] = k.interest_rate_vega;
+        out["capital_credit_spread_delta"] = k.credit_spread_delta;
+        out["capital_fx_delta"] = k.fx_delta;
+        out["capital_fx_vega"] = k.fx_vega;
+        out["capital_equity_delta"] = k.equity_delta;
+        out["capital_equity_vega"] = k.equity_vega;
+        out["capital"] = k.total();
+        out["market_risk_if_ineligible"] = alone.market_risk;
+        return out;
+    }
+
     /// The SA-CVA capital of a run and what it was computed from. A second
     /// currency gives `foreign_market`, shares give `assets`.
     py::dict sa_cva_dict(const qm_::XvaRisks &risks, const qm_::XvaMarketRisks &market, qm_::ba_cva::Sector sector,
                          qm_::ba_cva::CreditQuality quality, const qm_::XvaMarketRisks *foreign_market,
-                         const std::string &foreign_currency, const std::vector<NettingSetAsset> &assets)
+                         const std::string &foreign_currency, const std::vector<NettingSetAsset> &assets,
+                         const py::dict &hedges)
     {
         qm_::sa_cva::Sensitivities sensitivities = qm_::sa_cva_sensitivities(market, sector, quality);
         if (foreign_market)
@@ -1591,6 +1652,7 @@ namespace
         sa["capital_equity_delta"] = k.equity_delta;
         sa["capital_equity_vega"] = k.equity_vega;
         sa["capital"] = k.total();
+        sa["hedged"] = hedges.empty() ? py::object(py::none()) : py::object(hedged_dict(sensitivities, hedges));
         return sa;
     }
 } // namespace
@@ -1605,6 +1667,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
                                        std::size_t paths, std::uint64_t seed, std::size_t threads,
                                        const std::string &sector, bool investment_grade,
                                        qm_::Real exercise_smoothing, const py::object &foreign,
+                                       const py::dict &cva_hedges,
                                        const py::object &initial_margin, const py::object &capital,
                                        qm_::Real wrong_way_b, bool wrong_way_everywhere, qm_::Real own_wrong_way_b)
 {
@@ -1866,7 +1929,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     out["sa_cva"] = two_factors && !foreign_market
                         ? py::object(py::none())
                         : py::object(sa_cva_dict(*risks, *market, bucket, quality,
-                                                 foreign_market ? &*foreign_market : nullptr, foreign_currency, assets));
+                                                 foreign_market ? &*foreign_market : nullptr, foreign_currency, assets,
+                                                 cva_hedges));
 
     out["paths"] = risks->paths;
     out["threads"] = workers + 1;
@@ -1997,7 +2061,8 @@ void register_xva(py::module_ &m)
           py::arg("borrowing_spread") = 0.0, py::arg("lending_spread") = 0.0, py::arg("paths") = 5000,
           py::arg("seed") = 42, py::arg("threads") = 0, py::arg("sector") = "other",
           py::arg("investment_grade") = false, py::arg("exercise_smoothing") = 0.05,
-          py::arg("foreign") = py::none(), py::arg("initial_margin") = py::none(), py::arg("capital") = py::none(),
+          py::arg("foreign") = py::none(), py::arg("cva_hedges") = py::dict(),
+          py::arg("initial_margin") = py::none(), py::arg("capital") = py::none(),
           py::arg("wrong_way_b") = 0.0, py::arg("wrong_way_everywhere") = false, py::arg("own_wrong_way_b") = 0.0,
           "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps, European and Bermudan swaptions "
           "(the last by a regression, which is differentiated) and options on shares to every "
