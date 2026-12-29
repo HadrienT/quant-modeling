@@ -71,9 +71,7 @@ def test_on_it_changes_the_greeks_and_not_the_price(
     assert NOTE not in before.diagnostics
     _turn_on(monkeypatch, product, model)
     after = _price(product, model, maturity=maturity)
-    assert (
-        NOTE in after.diagnostics and "thresholds integrated" not in before.diagnostics
-    )
+    assert NOTE in after.diagnostics
     assert (after.npv, after.mc_std_error) == (before.npv, before.mc_std_error)
     a, b = after.greeks, before.greeks
     assert a.delta_std_error < b.delta_std_error
@@ -154,10 +152,42 @@ def test_the_header_is_checked(header, slug):
 
 
 def test_the_warm_up_builds_the_kernels_of_what_is_on(monkeypatch):
-    def labels():
-        return [label for label, _ in kernel_warmup._library_seeds(qm, SNAP)]
+    def seeds():
+        return [
+            (label, price)
+            for label, price in kernel_warmup._library_seeds(qm, SNAP)
+            if "preintegrated" in label
+        ]
 
-    assert not [x for x in labels() if "preintegrated" in x]
+    assert not seeds()
+    # a product of one script, and one the page prices as parts under Heston
     _turn_on(monkeypatch, "digital-call", "slv")
-    on = [x for x in labels() if "preintegrated" in x]
-    assert on and all(x.startswith("library digital-call slv aad") for x in on)
+    _turn_on(monkeypatch, "shark-fin", "heston")
+    # what the seeds run, on the CPU and on few paths: refused, they raise
+    real = qm.price_script
+    ran = []
+
+    def small(*args, **kw):
+        kw.update(n_paths=256, device="cpu", second_order=False)
+        ran.append(real(*args, **kw)["diagnostics"])
+
+    monkeypatch.setattr(qm, "price_script", small)
+    on = seeds()
+    for _, price in on:
+        price()
+    assert {label.split(" preintegrated")[0] for label, _ in on} == {
+        "library digital-call slv aad",
+        "library shark-fin heston aad",
+    }
+    assert ran and all("preintegration" in d for d in ran)
+
+
+@pytest.mark.parametrize("product", ["shark-fin", "bonus-certificate"])
+def test_a_product_priced_as_parts(store, monkeypatch, product):  # noqa: F811
+    before = _price(product, "heston")
+    _turn_on(monkeypatch, product, "heston")
+    after = _price(product, "heston")
+    assert (after.npv, after.mc_std_error) == (before.npv, before.mc_std_error)
+    assert after.greeks.delta_std_error < before.greeks.delta_std_error
+    error = (after.greeks.delta_std_error**2 + before.greeks.delta_std_error**2) ** 0.5
+    assert abs(after.greeks.delta - before.greeks.delta) < 4 * error

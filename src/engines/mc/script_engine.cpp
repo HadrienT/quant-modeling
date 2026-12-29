@@ -946,6 +946,8 @@ namespace quantModeling
         if (!describe_for_risks(*m, dm))
             return "this model's risks run on the CPU only";
         auto mats = discount_lists(product);
+        if (std::string why = gpu::script_gpu_unsupported(product.program(), dm, mats); !why.empty())
+            return why;
         scripting::ir::Script integrated;
         return integrate_on_device(product, dm, mats, integrated);
     }

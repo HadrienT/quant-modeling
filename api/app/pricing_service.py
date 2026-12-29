@@ -1925,7 +1925,9 @@ def _preintegrated_greeks(
     (`# greeks-preintegrated:`, #747): the script as it is priced, its
     thresholds integrated instead of smoothed. None, for the smoothed run,
     under another model or where the engine refuses it (a schedule with more
-    levels than it integrates: a term sheet's own dates decide)."""
+    levels than it integrates: a term sheet's own dates decide), or where a
+    card asked for by name cannot run it: the smoothed run then says so
+    itself if it cannot either."""
     model = priced.model_choice.model if priced.model_choice else fields["model"]
     if model not in template.preintegrated_models:
         return None
@@ -1937,7 +1939,7 @@ def _preintegrated_greeks(
             greeks_only=True,
             preintegrated=True,
         )
-    except qm.PreintegrationRefused:
+    except (qm.PreintegrationRefused, qm.InvalidInput):
         return None
 
 
