@@ -36,6 +36,9 @@ fi
 
 docker network inspect dataplatform >/dev/null 2>&1 || docker network create dataplatform
 
+# The option history's mount: refuse here what Docker would refuse at the swap.
+scripts/check_option_files.sh
+
 COMMIT_SHA="$(git rev-parse --short HEAD)"
 export COMMIT_SHA
 echo "→ deploying $COMMIT_SHA"

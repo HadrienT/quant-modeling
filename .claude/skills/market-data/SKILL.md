@@ -1,6 +1,6 @@
 ---
 name: market-data
-description: Use when a quant-modeling change reads market data (prices, option chains and implied-vol surfaces, forwards and discounts, rate curves, credit spreads, fundamentals, DTCC trades) or touches api/app/market_snapshot.py, QM_OPTION_DATA, QM_VOL_SURFACE or the forward curve.
+description: Use when a quant-modeling change reads market data (prices, option chains and implied-vol surfaces, forwards and discounts, rate curves, credit spreads, fundamentals, DTCC trades) or touches api/app/market_snapshot.py, QM_OPTION_DATA, QM_VOL_SURFACE, QM_OPTION_HISTORY or the forward curve.
 ---
 
 # Market data in quant-modeling
@@ -50,6 +50,24 @@ the exercise's (data-ingest#111), not always `ttm`; NULL or no column means
 `ttm`, and 0 means no interest at all. The pricers read DF(T) alone, so their
 flat rate stays `-ln DF / T`; a rate **shown** to a user is
 `MarketCarry.zero_rate` (#853), None when there is none.
+
+## End-of-day option history: `QM_OPTION_HISTORY`
+
+`options.chain_history` and `options.chain_history_iv`, the chains since 2008,
+are read by `/api/backtest/options` and `scripts/pnl_explain_real.py` only,
+through `api/app/option_history.py`:
+
+- `postgres`, the default: the tables;
+- `files`: data-ingest's Parquet files (its `docs/option-parquet.md`), in the
+  folder `QM_OPTION_FILES`. A file that does not hold what the load registry in
+  Postgres says is an error, never a hole nor a read of the table.
+
+Both give the same arrays, so the same fingerprint and the same replay
+(`api/tests/test_option_history.py`). The registries, `chain_history_iv_expiries`
+and the settlements are always read from Postgres. A new reader of the two tables
+goes through this module: they are to be dropped from Postgres.
+`api/app/option_files.py` is data-ingest's reader copied byte for byte: change it
+there, then copy it.
 
 ## Implied-vol surface: `QM_VOL_SURFACE`
 

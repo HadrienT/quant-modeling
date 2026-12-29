@@ -14,6 +14,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 import quantmodeling as qm
+from option_history_data import (  # noqa: F401 -- a fixture
+    fill_expiries,
+    fill_postgres,
+    needs_postgres,
+    postgres,
+    registry_of,
+    write_files,
+)
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "pnl_explain_real.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -231,7 +239,12 @@ class Answers:
 
     def execute(self, query, params):
         self.asked.append((query, params))
-        return iter(self.answers.pop(0))
+        return Rows(self.answers.pop(0))
+
+
+class Rows(list):
+    def fetchall(self):
+        return list(self)
 
 
 def test_what_is_asked_of_the_database_and_how_it_is_read():
@@ -262,6 +275,108 @@ def test_what_is_asked_of_the_database_and_how_it_is_read():
     # data-ingest's recommended filter, on one root, on the listed grid.
     assert "flags & 247 = 0" in chain[0] and "mod(strike::numeric, 5) = 0" in chain[0]
     assert chain[1][:4] == ("optionsdx", "^SPX", d, "SPX")
+
+
+def vols():
+    """Rows of chain_history_iv over two months: quotes the filter drops, for their
+    flags, their grid, their maturity, their root or their source, NULLs, and a
+    session of which nothing is left."""
+    rows = []
+    for d in (date(2020, 1, 30), date(2020, 1, 31), date(2020, 2, 3), date(2020, 2, 4)):
+        for e in (date(2020, 3, 20), date(2020, 6, 19), date(2023, 6, 16)):
+            for i in range(12):
+                strike = 3000.0 + 5 * i
+                rows.append(
+                    dict(
+                        source="optionsdx",
+                        date=d,
+                        ticker="^SPX",
+                        expiry=e,
+                        root="SPX",
+                        option_type="call" if i % 3 else "put",
+                        strike=strike + (0.8 if i == 4 else 0.0),
+                        ttm=(e - d).days / 365.0,
+                        mid=100.0 + i / 7,
+                        bid=None if i == 6 else 99.0 + i / 11,
+                        ask=101.0 + i / 13,
+                        implied_vol=None if i == 8 else 0.2 + i / 1000,
+                        flags={1: 512, 2: 8, 3: 1}.get(i, 0)
+                        | (128 if d == date(2020, 2, 4) else 0),
+                    )
+                )
+    rows += [{**r, "root": "SPXW"} for r in rows]
+    return rows + [{**r, "source": "thetadata"} for r in rows]
+
+
+def check_vols(days):
+    # The last session has no usable quote; the last expiry is too far.
+    assert [d.isoformat() for d in days] == ["2020-01-30", "2020-01-31", "2020-02-03"]
+    for d in days.values():
+        assert list(d.expiries) == [date(2020, 3, 20), date(2020, 6, 19)]
+        x = d.expiries[date(2020, 3, 20)]
+        kept = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11]
+        assert x.strikes.tolist() == [3000.0 + 5 * i for i in kept]
+        assert x.calls.tolist() == [i % 3 > 0 for i in kept]
+        assert np.flatnonzero(np.isnan(x.vols)).tolist() == [kept.index(8)]
+        assert np.flatnonzero(np.isnan(x.half_spreads)).tolist() == [kept.index(6)]
+
+
+def test_the_quotes_of_the_files_need_no_table(tmp_path):
+    rows = vols()
+    write_files(tmp_path, "chain_history_iv", rows)
+    sessions = sorted({r["date"] for r in rows})
+    loads = [
+        (d, *counted)
+        for (source, _, d), counted in registry_of(rows).items()
+        if source == "optionsdx"
+    ]
+    at = datetime(2020, 3, 2, 21, tzinfo=timezone.utc)
+
+    conn = Answers(
+        [(d,) for d in sessions],
+        [(d, at, 9) for d in sessions],
+        [
+            (d, e, 0.3, 3005.0, 0.99)
+            for d in sessions
+            for e in (date(2020, 3, 20), date(2020, 6, 19))
+        ],
+        loads,
+    )
+    _, days = real.read_days(conn, "optionsdx", sessions[0], sessions[-1], tmp_path)
+    check_vols(days)
+
+
+@needs_postgres
+def test_the_table_and_the_files_give_the_same_closes(postgres, tmp_path):  # noqa: F811
+    rows = vols()
+    fill_postgres(postgres, "chain_history_iv", rows)
+    write_files(tmp_path, "chain_history_iv", rows)
+    keys = {(r["source"], r["ticker"], r["root"], r["date"], r["expiry"]) for r in rows}
+    fill_expiries(postgres, [(*k, 3005.0, 0.99, "accepted") for k in sorted(keys)])
+    sessions = sorted({r["date"] for r in rows})
+    postgres.execute(
+        "CREATE TABLE prices.sp500_daily (ticker text, date date, close float)"
+    )
+    for d in sessions:
+        postgres.execute("INSERT INTO prices.sp500_daily VALUES ('^GSPC', %s, 1)", (d,))
+    window = (postgres, "optionsdx", sessions[0], sessions[-1])
+    listed, table = real.read_days(*window)
+    postgres.execute("DROP TABLE options.chain_history_iv")
+    assert (listed, listed) == (sessions, real.read_days(*window, tmp_path)[0])
+    files = real.read_days(*window, tmp_path)[1]
+    check_vols(table)
+    assert list(files) == list(table)
+    for d, day in table.items():
+        other = files[d]
+        assert (day.as_of, day.method, day.spot) == (
+            other.as_of,
+            other.method,
+            other.spot,
+        )
+        assert list(day.expiries) == list(other.expiries)
+        for e, x in day.expiries.items():
+            for name, value in vars(x).items():
+                np.testing.assert_array_equal(value, getattr(other.expiries[e], name))
 
 
 def test_the_source_of_a_year():

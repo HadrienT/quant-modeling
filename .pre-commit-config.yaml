@@ -11,6 +11,8 @@ repos:
     hooks:
       - id: black
         language_version: python3
+        # A byte for byte copy of data-ingest's module, in that repository's style.
+        exclude: ^api/app/option_files\.py$
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

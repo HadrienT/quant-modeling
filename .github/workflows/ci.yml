@@ -147,6 +147,16 @@ jobs:
   # lot; its own acceptance criteria assume it blocks a PR.
   pytest:
     runs-on: ubuntu-latest
+    # Throwaway: the tests that compare the option history's files with the real
+    # SQL drop and make its schemas again (api/tests/option_history_data.py).
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       # CMake reads these from the environment on the first configure.
@@ -250,6 +260,7 @@ jobs:
         env:
           JWT_SECRET: ci-test-secret-not-for-deployment
           QM_STORAGE: local
+          QM_TEST_PG_DSN: postgresql://postgres:throwaway@127.0.0.1:5432/postgres
         run: pytest
 
   # blueprint/wp/25-ml.md: the training side (PyTorch, CPU build). It needs
