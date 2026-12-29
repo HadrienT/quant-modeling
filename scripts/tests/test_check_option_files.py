@@ -122,6 +122,8 @@ def test_files_the_container_could_not_read_are_refused(site, what):
     held = folder / "chain_history/optionsdx/2021-07.parquet"
     held.parent.mkdir()
     held.touch(mode=0o644)
+    # A file data-ingest is writing: the API never reads it.
+    (held.parent / "2021-08.partial").touch(mode=0o600)
     settings = f"QM_OPTION_HISTORY=files\nQM_OPTION_FILES_DIR={FOLDER}"
     assert run(site, settings, "check_option_files.sh")[0].returncode == 0
     (folder if what == "folder" else held).chmod(0o700 if what == "folder" else 0o600)

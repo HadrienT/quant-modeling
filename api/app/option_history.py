@@ -115,7 +115,13 @@ def file_months(
             yield month
             # Arrow keeps what it freed: give it back before the next month.
             pa.default_memory_pool().release_unused()
-    except (option_files.OptionFilesError, OSError, KeyError, pa.ArrowException) as exc:
+    except (
+        option_files.OptionFilesError,
+        OSError,
+        KeyError,
+        OverflowError,  # a damaged footer
+        pa.ArrowException,
+    ) as exc:
         _log.error("option history files: %s", exc)
         raise OptionHistoryError(
             f"The option history files of {source} {ticker} between {first} and "
