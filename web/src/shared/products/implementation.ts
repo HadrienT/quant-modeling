@@ -302,6 +302,10 @@ function productLines(m: Measured, p: ScriptedProduct): Line[] {
 					: "Second order: not covered by Vibrato [@vibrato], which needs the jump at the last date; the page says so in its diagnostics."
 			}`,
 		);
+	if (p.preintegrated?.length)
+		greeks.push(
+			`Under ${p.preintegrated.map((x) => (x === "slv" ? "stochastic-local volatility" : "Heston")).join(" and ")}, though, that second run smooths nothing: given everything else a path draws, each threshold is crossed at one value of the Brownian motion of the spot alone, and the payoff is integrated over that motion from crossing to crossing [@bayerSmoothing]. The spot and rate greeks depend on no smoothing width and have a smaller error; the price comes from its own run, as above. It needs the levels known today: a product that starts later keeps the smoothed run.`,
+		);
 	if (m.greeks_smoothing === "unsmoothed")
 		greeks.push(
 			"The payoff jumps where it freezes its best performer, but the jump only swaps two tied performances and averages out: the pathwise greeks of the unsmoothed run miss little of it (a bias measured at up to 4 % on the delta and 5 % on the vega against a bump of the price), while smoothing the choice over any width adds a noise of the order of the jump over the width [@glassermanGreeks], measured larger than that bias, so the greeks are unsmoothed. Second order: not available, Vibrato [@vibrato] covers one underlying.",

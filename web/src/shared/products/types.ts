@@ -34,6 +34,9 @@ export type ScriptedProduct = {
 		label: string;
 	}[];
 	script: string;
+	/** The models whose second greeks run integrates the thresholds instead of
+	 * smoothing them (`greeks-preintegrated` in the script's header). */
+	preintegrated?: ("heston" | "slv")[];
 	/** Payment currency of a quanto: one underlying listed in another
 	 * currency, priced on `underlyings` with `currency`. */
 	quanto?: string;

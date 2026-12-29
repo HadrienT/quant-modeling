@@ -1,4 +1,5 @@
 import contextvars
+import logging
 import math
 import re
 import time
@@ -27,7 +28,10 @@ from .schemas import (
     UnderlyingUsed,
 )
 from . import cancellation, path_budget, precision
+from .logging_utils import LOGGER_NAME
 from .telemetry import tracer
+
+_log = logging.getLogger(LOGGER_NAME)
 
 #: The path count at which the relative multilevel target is mlmc_rel_eps
 #: (#553): the Pricing page's default. A multilevel run has no path count of
@@ -1885,6 +1889,9 @@ def _price_library_script(
     priced = price_script(
         ScriptRequest(script=script, **plain), library=True, start_today=start_today
     )
+    risks = _preintegrated_greeks(template, script, fields, start_today, priced)
+    if risks is not None:
+        return _with_greeks_of(priced, risks, _PREINTEGRATED_NOTE)
     risks = price_script(
         ScriptRequest(script=script, **smoothed),
         library=True,
@@ -1907,6 +1914,43 @@ def _price_library_script(
             "by more than half an error, so the price is the unsmoothed run's",
         }
     )
+
+
+_PREINTEGRATED_NOTE = (
+    "greeks from a second run that integrates the thresholds along the spot's "
+    "own Brownian motion, with no smoothing (#747)"
+)
+
+
+def _preintegrated_greeks(
+    template, script: str, fields: dict, start_today: bool, priced: PricingResponse
+) -> Optional[PricingResponse]:
+    """The greeks run of a library product under a model its header lists
+    (`# greeks-preintegrated:`, #747): the script as it is priced, its
+    thresholds integrated instead of smoothed. None, for the smoothed run,
+    under another model or where the engine refuses it (a schedule with more
+    levels than it integrates: a term sheet's own dates decide), or where a
+    card asked for by name cannot run it. That last case is no refusal the
+    engine foresees: it is logged and said in `priced`'s diagnostics."""
+    model = priced.model_choice.model if priced.model_choice else fields["model"]
+    if model not in template.preintegrated_models:
+        return None
+    try:
+        return price_script(
+            ScriptRequest(script=script, **{**fields, "model": model}),
+            library=True,
+            start_today=start_today,
+            greeks_only=True,
+            preintegrated=True,
+        )
+    except qm.PreintegrationRefused:
+        return None
+    except qm.InvalidInput as exc:
+        _log.warning("preintegrated greeks failed, smoothed instead: %s", exc)
+        priced.diagnostics += (
+            f" | the thresholds could not be integrated ({exc}): greeks smoothed"
+        )
+        return None
 
 
 def _unsmoothed_measured(r: PricingResponse) -> PricingResponse:
@@ -2092,7 +2136,8 @@ def _knock_out_library(
      - Heston and SLV, whose conditioned greeks have infinite variance where
        Feller fails (#372): the price conditioned, the greeks smoothed, the
        knock-outs as their thresholds and the last step's quantities as
-       theirs (smoothed_last_step);
+       theirs (smoothed_last_step) -- or those thresholds integrated, for a
+       product whose header asks for it (_preintegrated_greeks, #747);
      - `# greeks: knock-out-separate` (the phoenix, #370 L3): a script that
        keeps comparisons besides its knock-outs (a coupon barrier). Its
        greeks always come from a second run with those smoothed at eps; the
@@ -2116,6 +2161,9 @@ def _knock_out_library(
         library=True,
         start_today=start_today,
     )
+    risks = _preintegrated_greeks(template, script, fields, start_today, priced)
+    if risks is not None:
+        return _with_greeks_of(priced, risks, _PREINTEGRATED_NOTE)
     width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = {
         **fields,
@@ -2401,7 +2449,8 @@ def _last_step_fallback(
     """A library digital on lastStepDigital under a model where its greeks
     fail (product_templates.LAST_STEP_FALLBACK_MODELS, #372): the price
     from lastStepDigital, unbiased, and the greeks from a second run on the
-    threshold smoothed at the product's measured eps, as before #365."""
+    threshold smoothed at the product's measured eps, as before #365, or
+    integrated where the header asks for it (_preintegrated_greeks, #747)."""
     from . import product_templates
 
     eps = template.eps
@@ -2409,6 +2458,9 @@ def _last_step_fallback(
     priced = price_script(
         ScriptRequest(script=script, **plain), library=True, start_today=start_today
     )
+    risks = _preintegrated_greeks(template, script, fields, start_today, priced)
+    if risks is not None:
+        return _with_greeks_of(priced, risks, _PREINTEGRATED_NOTE)
     width = _smoothing_width(req, template, script, fields, start_today)
     smoothed = product_templates.smoothed_last_step(script, width)
     if priced.model_choice:
@@ -2472,6 +2524,7 @@ def price_script(
     start_today: bool = False,
     greeks_only: bool = False,
     jumps_measured: bool = False,
+    preintegrated: bool = False,
 ) -> PricingResponse:
     """Choose the model (req.model, or the one the script needs for 'auto'),
     calibrate what it needs from the database, then price.
@@ -2494,7 +2547,11 @@ def price_script(
     `jumps_measured`: a library product whose jumps were measured to cost
     its hard adjoint less than its error (`# greeks: unsmoothed`): its
     second order bumps that adjoint rather than being refused (WP 26
-    § #744)."""
+    § #744).
+
+    `preintegrated`: the adjoint risks integrate the script's thresholds
+    along the spot's own Brownian motion (#747); qm.PreintegrationRefused
+    when the script or the model does not allow it (_preintegrated_greeks)."""
     from . import market_snapshot, stochastic_vol
 
     if req.precision is not None:
@@ -2506,6 +2563,7 @@ def price_script(
                 start_today=start_today,
                 greeks_only=greeks_only,
                 jumps_measured=jumps_measured,
+                preintegrated=preintegrated,
             ),
             _market_quotes(req),
         )
@@ -2776,6 +2834,11 @@ def price_script(
                 # rule's own noise (#790).
                 exercise_rule_error=req.greeks_method == "aad",
                 knock_outs_as_thresholds=req.knock_outs_as_thresholds,
+                **(
+                    {"preintegration": True}
+                    if preintegrated and greeks_method == "aad"
+                    else {}
+                ),
                 **carry_kwargs,
                 # The market's forward curve (WP 32 F5): every date of the
                 # script reads its own forward and discount.
@@ -2835,7 +2898,11 @@ def price_script(
         # expiries around them (#719).
         result["risks"] = market.curve.risks_on_expiries(result["risks"])
     result["warnings"] = (
-        _hard_threshold_greeks(req, valuation_date, model, script, fixings)
+        (
+            []
+            if preintegrated  # its greeks have the jumps
+            else _hard_threshold_greeks(req, valuation_date, model, script, fixings)
+        )
         + _fuzzy_self_referencing_flags(req, valuation_date, script, fixings)
         + market_warnings
         + list(result.get("warnings", []))

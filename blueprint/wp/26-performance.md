@@ -5019,7 +5019,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 
 ## § #747. The analytic preintegration in the library: digitals and daily knock-outs, CPU (2026-12-21)
 
-**Status: opt-in, read by nothing on the site. Done on the CPU: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps, rough Bergomi, knock-outs with a rebate, SLV's adjoint (one subsection each, below). On the GPU: Black-Scholes and Heston; SLV's risks (last subsection). Not done: the binding and the API (issue #747).** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. What this first lot left is listed at its end.
+**Status: on the site for ten products under Heston and four of them under SLV since 2026-12-29 (last subsection); opt-in in the library. Done on the CPU: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps, rough Bergomi, knock-outs with a rebate, SLV's adjoint (one subsection each, below). On the GPU: Black-Scholes and Heston; SLV's risks (its own subsection). The binding and the API take it product by product: what the site shows changes only when a product's header says so.** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. At that lot nothing on the website read it and the Python binding did not expose it. What this first lot left is listed at its end.
 
 **The method** is § #374 lead 1's. Given everything a path draws except y = W_⊥(T) / √T, ln S(t) = A(t) + c(t) y, with c(t) = √(1 − ρ²) Σ √v⁺ Δt / √T (σ t / √T under Black-Scholes). A level L has one root, (ln L − A) / c, and a barrier side the first of its dates' roots. The payoff is integrated over y between the roots (`engines/mc/preintegration.hpp`, conditional Monte Carlo: Glasserman 2003 §7.2.3; Bayer, Ben Hammouda & Tempone, `arxiv-2111.01874` §2.2).
 
@@ -5027,7 +5027,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 - *The others* (a power, payments on several dates' spots) take 8 Gauss-Legendre nodes with the rule's polynomial as control variate of one draw in every piece, as § #748: unbiased whatever the nodes, in the price and in the pathwise derivative.
 - *The adjoint* tapes A, c, the roots and the closed forms. The nodes are held fixed, which is exact because the rule is exact for every parameter value.
 - *Where it plugs in.* `SmoothingPlanner` (shared with § #748) says what the script allows; the model answers `prepare_affine_log_spot()`. `simulate` and `simulate_aad` use the route when both agree. No engine looks at a product type.
-- *Outside the rules* the flag changes no bit: running maxima, levels fixed later, averages, `vol()`; local vol, |ρ| = 1. Multilevel refuses a preintegrated run; so did the GPU, until its kernels (last subsection). `simulate_aad_multi` ignores the flag and prices as without it (it differentiates several payoffs at once, a script has one, and nothing in production calls it); the adjoint on several threads takes it, bit for bit the serial run (`Preintegration.TheBitsDoNotDependOnTheThreads`); the generated adjoint takes it since the last lot, the second order since the second.
+- *Outside the rules* the flag changes no bit: running maxima, levels fixed later, averages, `vol()`; local vol, |ρ| = 1. Multilevel refuses a preintegrated run; so did the GPU, until its kernels (below). `simulate_aad_multi` ignores the flag and prices as without it (it differentiates several payoffs at once, a script has one, and nothing in production calls it); the adjoint on several threads takes it, bit for bit the serial run (`Preintegration.TheBitsDoNotDependOnTheThreads`); the generated adjoint takes it since the last lot, the second order since the second.
 
 Two changes of the planner reach § #748's plans too: a condition on `vol()` is now refused (it was accepted and would have read a stale value), and `df()` counts as constant between roots.
 
@@ -5080,7 +5080,7 @@ Outputs: `benchmarks/results/2026-12-21-747-preintegration.txt`. Run again: `qm_
 - *Autocalls.* A hand-written one on flags already works (memory coupon included, tested). The library's athena works when it starts today, as the Pricing page starts it (s0 is then known); a forward start does not. The phoenix: done, below.
 - *SLV*: its adjoint is done, below; its price gains nothing.
 - *GPU.* A and c accumulated in the Heston kernel, the roots and closed forms per path, the script run twice a piece; CPU = GPU within `cpu_gpu_tolerance.hpp`.
-- *The generated adjoint* (WP 27) had no notion of the plan in this lot; done since (last subsection).
+- *The generated adjoint* (WP 27) had no notion of the plan in this lot; done since (generated kernels, below).
 
 ### Second lot: the site's scripts on 16 paired seeds, and the second order (2026-12-27)
 
@@ -5235,7 +5235,7 @@ SPY's market of 2026-12-04, daily monitoring, steps of 1/504, 65,536 Sobol point
 - *Not adopted for the price.* Variance ÷2.0 to 2.7 for 2.3 to 3.9 times the time: 0.69 to 0.90 of today's efficiency.
 - *What is unbiased.* The value, whatever the nodes, the tolerance or a missed root (tested on a leverage steep enough to miss some). The delta, but for a missed root's jump: 1 in 262,144 paths on the no-touch, none on the two others. It does not see the jumps of the leverage's slope at its strike nodes, which the step reads and no pathwise derivative of this model sees: against bumps of the preintegrated price, at most 0.3 % of delta.
 - *Against #747's criteria.* The hard script's integral to 1e-8 (1e-4 with a bent leverage, the reference's own limit), prices, the adjoint against bumps at 1e-4, delta's kurtosis below 50 on six products: met. Not met: the kurtosis on an autocall (95), as under Heston; the cost on the up-and-out (3.4 times the smoothed adjoint).
-- *Limits.* On a leverage far steeper than SPY's the up-and-out's delta has a heavy tail (3.6 ± 3.2 where a bump gives 0.43). v0, κ, θ, ξ, ρ: checked above Feller only (#311). The page runs SLV on the GPU (last subsection): these times say nothing of the page's. The adjoint over tangent does not compile for this model; the bump of the adjoint runs.
+- *Limits.* On a leverage far steeper than SPY's the up-and-out's delta has a heavy tail (3.6 ± 3.2 where a bump gives 0.43). v0, κ, θ, ξ, ρ: checked above Feller only (#311). The page runs SLV on the GPU (generated kernels, below): these times say nothing of the page's. The adjoint over tangent does not compile for this model; the bump of the adjoint runs.
 
 Outputs: `benchmarks/results/2026-12-27-747-slv-preintegration.txt`. Run again: `qm_slv_numerical_smoothing library benchmarks/data/slv_spy_2026-12-04.txt reps=6`. Tests: `PreintegrationSlv.*`.
 
@@ -5330,3 +5330,49 @@ Between two roots ln S is the chord of their paths, beyond the last one the tang
   - *On the tests' steep leverage* the correlation's risk is 1 % off on a digital and 3 to 5 % on two successive down barriers with rebates, delta 0.1 %; with volatilities tripled and quarterly steps the correlation's is wrong altogether and delta 2 % off. An uncapped call's risks are noisier than the tape's there.
 
 Outputs: `benchmarks/results/2026-12-29-747-slv-program.txt`, `2026-12-29-747-slv-card.txt`. Run again: `qm_slv_numerical_smoothing program benchmarks/data/slv_spy_2026-12-04.txt reps=20 paths=2048`; on a card, `qm_slv_numerical_smoothing gpu benchmarks/data/slv_spy_2026-12-04.txt reps=8 paths=65536`; the bumps, `bump ... paths=65536 reps=6 only=no-touch seed=1` (then 101, 201, 301). Tests: `PreintegrationSlvIr.*`; on a card, `GpuPreintegrationTest.Slv*`.
+
+### The site: ten products on, chosen by the maintainer (2026-12-29)
+
+**Status: on for ten products under Heston and four of them under SLV, the choice the maintainer made on the table below on 2026-12-29. Turning another on changes the figures the site shows for it and is another decision.**
+
+`price_script(preintegration=True)` takes an adjoint run that integrates the thresholds, or raises `PreintegrationRefused` before any simulation (`preintegrated_risks_refusal`): a refused script would otherwise have the hard payoff's greeks, which miss the jumps, or leave the card for the CPU's tape. In the library, `# greeks-preintegrated: heston, slv` in a product's header names the models under which its second, smoothed greeks run is replaced (`pricing_service._preintegrated_greeks`). The price keeps its run and does not move. A term sheet the engine refuses is smoothed as before: more levels than it takes, or levels not known today, as in every product that starts later. The kernel warm-up builds those kernels for the products that have the line, on the knock-out part of a product priced as parts.
+
+**Before and after, product by product.** `qm_smoothing_width_sv_bench pre=1 device=gpu`: one V100, SPY of 2026-12-04, the page's 50,000 paths, 504 steps a year, seeds 1 to 16; "error" is one run's, as displayed. The reference is the central difference, ±1 % of the spot, of the price with no smoothing. "Net" is delta's variance × the adjoint run's time, smoothed over preintegrated; the bumped prices behind the variance risks and gamma's two runs come on top of both. Delta is for 1 % of the initial level.
+
+| Product | Model | Reference | Smoothed (the site) | Preintegrated | ms | Net |
+|---|---|---|---|---|---|---|
+| digital call | Heston | 1.671 ± 0.003 | 1.669, error 0.019 | 1.664, error 0.006 | 13 → 13 | ×11 |
+| up-and-out call | Heston | 3.178 ± 0.004 | 3.098, error 0.087 | 3.190, error 0.012 | 20 → 21 | ×47 |
+| double barrier call | Heston | 3.229 ± 0.005 | 3.144, error 0.089 | 3.240, error 0.013 | 19 → 23 | ×41 |
+| double no-touch | Heston | −1.394 ± 0.004 | −1.465, error 0.098 | −1.364, error 0.014 | 14 → 11 | ×66 |
+| shark fin (part) | Heston | 3.082 ± 0.006 | 3.059, error 0.16 | 3.102, error 0.015 | 20 → 23 | ×94 |
+| bonus certificate (part) | Heston | −5.290 ± 0.004 | −5.304, error 0.11 | −5.294, error 0.018 | 20 → 22 | ×32 |
+| down-and-in put (part) | Heston | 0.6456 ± 0.0022 | 0.6446, error 0.037 | 0.6469, error 0.0055 | 19 → 21 | ×42 |
+| phoenix | Heston | 0.351 ± 0.007 | 0.337, error 0.061 | 0.349, error 0.023 | 27 → 37 | ×5.2 |
+| athena | Heston | 2.370 ± 0.010 | 2.368, error 0.033 | 2.374, error 0.020 | 40 → 47 | ×2.3 |
+| up-and-out call | SLV | 3.124 ± 0.007 | 3.043, error 0.081 | 3.136, error 0.013 | 201 → 351 | ×22 |
+| double barrier call | SLV | 3.177 ± 0.006 | 3.097, error 0.079 | 3.186, error 0.014 | 205 → 510 | ×12 |
+| double no-touch | SLV | −1.472 ± 0.004 | −1.524, error 0.097 | −1.428, error 0.015 | 182 → 249 | ×30 |
+| shark fin (part) | SLV | 2.936 ± 0.005 | 2.951, error 0.17 | 2.974, error 0.017 | 191 → 346 | ×55 |
+| digital call | SLV | 1.671 ± 0.004 | 1.677, error 0.018 | 1.668, error 0.006 | 199 → 246 | ×7.4 |
+| phoenix | SLV | 0.423 ± 0.008 | 0.392, error 0.062 | 0.405, error 0.024 | 212 → 2,163 | ×0.66 |
+| athena | SLV | 2.416 ± 0.013 | 2.431, error 0.036 | 2.438, error 0.022 | 262 → 1,534 | ×0.48 |
+
+The digital put is the call's mirror. Heston's times are indicative: the card also served another project.
+
+- *The gaps to the reference are its own bias.* The preintegrated delta is 5 to 8 errors from the reference on the double no-touch, 3 to 6 on the shark fin. A central difference of width h is the average of delta over s0 ± h, not delta at s0. Averaged that way (`mean d.`, Simpson's rule on the preintegrated delta at s0 and s0 ± 1 %, CPU, 8 seeds, same market and paths), it moves by −0.018 on the no-touch and −0.014 on the shark fin under Heston, by −0.035 on the no-touch under SLV. Added to the table's figures that leaves −1.382 against −1.394, 3.088 against 3.082 and −1.462 against −1.472: 1 to 2 errors (these CPU shifts: `2026-12-29-747-site-mean-delta.txt`). A finer reference under SLV (V100, 32 seeds of 1,048,576 paths) closes the gap as h² does:
+
+| Product, SLV | h = 1 % | 0.5 % | 0.25 % | Preintegrated | Smoothed |
+|---|---|---|---|---|---|
+| double no-touch | −1.464 ± 0.002 | −1.439 ± 0.003 | −1.434 ± 0.004 | −1.428 | −1.524 |
+| shark fin (part) | 2.941 ± 0.002 | 2.958 ± 0.003 | 2.963 ± 0.004 | 2.974 | 2.951 |
+| up-and-out call | 3.114 ± 0.002 | 3.126 ± 0.002 | 3.128 ± 0.003 | 3.136 | 3.043 |
+| double barrier call | 3.166 ± 0.002 | 3.178 ± 0.002 | 3.180 ± 0.003 | 3.186 | 3.097 |
+
+  At 0.25 % the preintegrated delta is 1.1 to 2.2 errors away, always on the same side: a bias of at most 0.4 % of delta is not excluded. The smoothed one is 2.6 % (up-and-out, double barrier) and 6.3 % (no-touch) off, by the width; on the shark fin its noise hides any bias. The reference's gamma is too noisy below h = 1 %. At 1 % the smoothed gamma is 17 to 19 % off on the up-and-out and the double barrier call (over 3 errors) and the preintegrated one about 3 % (2 errors), a gap that includes the bumps' own biases, not the same for the three.
+- *The risks to the variance parameters* (v0, κ, θ, ξ, ρ, bumped prices below Feller) gain under Heston, where the bumped prices are preintegrated too: variance ÷2 to 16. Under SLV they are prices of the script with no smoothing: the noise of the knock-outs' is unchanged (0.9 to 1.4), the digital's variance rises 1.3 to 2.4 times and the athena's 1.5 to 3.8.
+- *Turned on.* Heston: the ten products above, digital put included. SLV, the model `auto` picks for barriers: the four knock-outs. The price keeps its run; delta, rho and the other risks of the adjoint run change. `test_the_engine_takes_what_the_library_turns_on` prices each pair: a refusal would be silent. The Heston validation file, which holds the site's down-and-in put against exact prices by finite differences, was run again: delta −161.7 ± 0.8 a run for −161.5 exact, against −160.0 ± 6.1 smoothed (per 1,000, four seeds).
+- *Stay smoothed.* Under SLV the phoenix and the athena (slower than what they gain), and the digitals (delta gains, the five variance risks lose; `auto` does not price them under SLV). Reverse convertible: one run for price and greeks, nothing to replace. Refused by the planner under both models: accumulator, barrier reverse convertible, corridor variance swap, ladder, one-touch, range accrual, twin-win; under SLV also the bonus certificate and the down-and-in put, priced there as one script with a comparison on every date.
+
+Outputs: `benchmarks/results/2026-12-29-747-site-{heston,slv,slv-reference}.txt`. Tests: `api/tests/test_preintegrated_greeks.py`, `PreintegrationSlv.TheRefusal*`, `GpuPreintegrationTest.SlvGamma*`; the 7 tests of `GpuPreintegrationTest` passed on one V100 at 8c23c533.
+

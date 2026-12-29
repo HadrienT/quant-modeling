@@ -77,6 +77,26 @@ describe("How it is implemented", () => {
 		}
 	});
 
+	it("says which models integrate the thresholds instead of smoothing them (#747)", () => {
+		const greeksOf = (slug: string) => {
+			const impl = implementationOf(
+				SCRIPTED_PRODUCTS.find((x) => x.slug === slug)!,
+			);
+			if (!impl || "notice" in impl) throw new Error(`${slug}: no panel`);
+			return impl.sections
+				.flatMap((s) => s.lines)
+				.find((l) => l.label === "Greeks")!.text;
+		};
+		const both =
+			/Under Heston and stochastic-local volatility, though, that second run smooths nothing.*\[@bayerSmoothing\]/;
+		expect(greeksOf("up-and-out-call")).toMatch(both);
+		expect(greeksOf("shark-fin")).toMatch(both);
+		expect(greeksOf("athena-autocall")).toMatch(
+			/Under Heston, though, that second run smooths nothing/,
+		);
+		expect(greeksOf("one-touch")).not.toMatch(/smooths nothing/);
+	});
+
 	it("describes the multi-asset products' smoothed greeks on each performance (#721)", () => {
 		const greeksOf = (slug: string) => {
 			const p = SCRIPTED_PRODUCTS.find((x) => x.slug === slug)!;

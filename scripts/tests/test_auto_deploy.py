@@ -13,8 +13,17 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "auto-deploy.sh"
 
 FAKE_GH = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 url = next(a for a in sys.argv[2:] if a.startswith("repos/"))
+if "/actions/runs?" in url:
+    runs = json.load(open(os.environ["FAKE_CHECKS"])).get("runs", {})
+    if runs == "unreachable":
+        sys.exit(1)
+    found = runs.get(url.split("head_sha=")[1].split("&")[0], [])
+    asked = "event=push" in url
+    body = {"workflow_runs": [{"status": s} for e, s in found if e == "push" or not asked]}
+    jq = ["jq", "-r", sys.argv[sys.argv.index("--jq") + 1]]
+    sys.exit(subprocess.run(jq, input=json.dumps(body), text=True).returncode)
 if "/check-runs" not in url:
     sys.exit(0)
 checks = json.load(open(os.environ["FAKE_CHECKS"])).get(url.split("/commits/")[1].split("/")[0])
@@ -31,9 +40,11 @@ FAILED = ("completed", "failure")
 SKIPPED = ("completed", "skipped")
 GREEN = {"build-test": OK, "pytest": OK, "publish-image": SKIPPED}
 BUSY = {"build-test": RUNNING, "pytest": RUNNING}
+WAITING = [("push", "pending")]
 
 pytestmark = pytest.mark.skipif(
-    not (shutil.which("git") and shutil.which("flock")), reason="needs git and flock"
+    not all(shutil.which(tool) for tool in ("git", "flock", "jq")),
+    reason="needs git, flock and jq",
 )
 
 
@@ -210,6 +221,70 @@ def test_a_merge_waits_until_its_ci_exists(server):
     head = server.pull_request()
     server.merge()
     server.checks = {head: GREEN}
+    assert server.tick() == ""
+
+
+def second_merge(server, there=GREEN, runs=WAITING, before=BUSY):
+    """A merge made while the CI of the previous commit of main still runs."""
+    previous = server.commit("previous merge")
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {previous: before, head: there, "runs": {merged: runs}}
+    return merged
+
+
+def test_a_merge_whose_ci_waits_its_turn_does_not_wait(server):
+    """GitHub runs one CI at a time on main: the second of two merges has a run,
+    and no check, until the first one's CI ends."""
+    merged = second_merge(server)
+    assert server.tick() == merged
+
+
+@pytest.mark.parametrize(
+    "there",
+    [{**GREEN, "pytest": RUNNING}, {"build-test": OK}, {}, "unreachable"],
+)
+def test_a_waiting_ci_needs_every_check_of_the_pull_request_green(server, there):
+    second_merge(server, there=there)
+    assert server.tick() == ""
+
+
+@pytest.mark.parametrize("before", [{}, "unreachable"])
+def test_a_waiting_ci_needs_the_checks_of_the_previous_commit(server, before):
+    second_merge(server, before=before)
+    assert server.tick() == ""
+
+
+@pytest.mark.parametrize("run", [("push", "completed"), ("pull_request", "pending")])
+def test_only_a_waiting_run_of_main_counts(server, run):
+    second_merge(server, runs=[run])
+    assert server.tick() == ""
+
+
+def test_an_empty_ignore_list_waits_for_the_image_of_a_waiting_ci(server):
+    there = {"build-test": OK, "pytest": OK}
+    second_merge(server, there=there, before={**BUSY, "publish-image": RUNNING})
+    assert server.tick(AUTODEPLOY_IGNORE="") == ""
+
+
+def test_a_waiting_ci_proves_nothing_for_other_content(server):
+    head = server.pull_request()
+    previous = server.commit("main moved")
+    merged = server.merge()
+    server.checks = {previous: BUSY, head: GREEN, "runs": {merged: WAITING}}
+    assert server.tick() == ""
+
+
+def test_a_direct_push_whose_ci_waits_its_turn_waits(server):
+    previous = server.commit("previous merge")
+    pushed = server.commit("direct push")
+    server.checks = {previous: BUSY, "runs": {pushed: WAITING}}
+    assert server.tick() == ""
+
+
+def test_github_silent_on_the_runs_waits(server):
+    second_merge(server)
+    server.checks["runs"] = "unreachable"
     assert server.tick() == ""
 
 

@@ -73,8 +73,8 @@ FIELDS = (
     "product",
     [
         "one-touch",  # greeks: separate
-        "up-and-out-call",  # greeks: knock-out, smoothed under Heston and SLV
-        "digital-call",  # greeks: last-step, its fallback under Heston and SLV
+        "up-and-out-call",  # greeks: knock-out, integrated under Heston and SLV
+        "digital-call",  # greeks: last-step, integrated under Heston, smoothed under SLV
     ],
 )
 def test_the_greeks_run_skips_its_price_and_changes_nothing(
@@ -94,8 +94,8 @@ def test_the_greeks_run_skips_its_price_and_changes_nothing(
     # As before: the greeks run asked for everything
     original = ps.price_script
 
-    def everything(req, library=False, start_today=False, greeks_only=False):
-        return original(req, library=library, start_today=start_today)
+    def everything(req, greeks_only=False, **kw):
+        return original(req, **kw)
 
     monkeypatch.setattr(ps, "price_script", everything)
     runs.clear()

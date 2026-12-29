@@ -2,6 +2,7 @@
 
 #include "quantModeling/core/date.hpp"
 #include "quantModeling/engines/mc/line_preintegration.hpp"
+#include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
@@ -456,5 +457,28 @@ namespace quantModeling
         // QE: another law given the variance path.
         r.set_variance_scheme(mc::VarianceScheme::QE);
         EXPECT_FALSE(preintegrates_on_line(product(up_and_out), r));
+    }
+
+    /// What price_script(preintegration=True) asks before its adjoint run: a
+    /// run it accepts is one the engine preintegrates, and a refused one says
+    /// why instead of differentiating the hard payoff.
+    TEST(PreintegrationSlv, TheRefusalSaysWhetherTheRisksAreIntegrated)
+    {
+        const std::string &digital = kProducts[0].script;
+        const SLVSimModel<Real> m = slv(false);
+        const auto refusal = [&](const std::string &script, const ISimulationModel<Real> &model)
+        { return preintegrated_risks_refusal(product(script), model, true); };
+        for (const Named &n : kProducts)
+        {
+            EXPECT_EQ(refusal(n.script, m), "") << n.name;
+            SLVSimModel<Number> a = slv<Number>(false);
+            EXPECT_NE(simulate_aad(product<Number>(n.script), a, 16).diagnostics.find("preintegration"), std::string::npos)
+                << n.name;
+        }
+        EXPECT_NE(preintegrated_risks_refusal(product(digital, false), m, true), "");
+        std::vector<double> perfect = kSpy;
+        perfect[7] = -1.0;
+        EXPECT_NE(refusal(digital, slv(false, perfect)), "");
+        EXPECT_NE(refusal("2026-07-01\n    top = spot()\n2027-01-01\n    top = max(top, spot())\n    pays top\n", m), "");
     }
 } // namespace quantModeling

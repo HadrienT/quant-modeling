@@ -203,11 +203,31 @@ class OptionJournal(BaseModel):
     type: list[str]
     strike: list[float]
     quantity: list[float]
-    price: list[float]
+    price: list[Optional[float]] = Field(
+        ..., description="None on a refused order: there was no usable quote."
+    )
     mid: list[Optional[float]]
     cost: list[float]
     delta: list[Optional[float]]
     event: list[str]
+
+
+class UnusableDays(BaseModel):
+    """The days whose data the engine could not use, and what it did instead
+    (quant-backtest ADR-031): one row per day and action, columnar."""
+
+    date: list[date]
+    expiry: list[Optional[date]]
+    reason: list[str] = Field(
+        ..., description="no_forward, no_quote, parity, forward_off_parity, no_close."
+    )
+    action: list[str] = Field(
+        ...,
+        description="marked_at_mid, marked_by_model, marked_on_index, "
+        "mark_carried, "
+        "opening_postponed, closing_postponed.",
+    )
+    detail: list[str]
 
 
 class OptionStrategyData(BaseModel):
@@ -230,6 +250,14 @@ class OptionStrategyResponse(BaseModel):
     )
     marks: dict[str, Optional[float]]
     parity_checks: int
+    unusable_days: UnusableDays = Field(
+        ...,
+        description="Days whose data could not be used, and what the run did: "
+        "to show beside the equity, never to hide.",
+    )
+    crossed_quotes: int = Field(
+        ..., description="Quotes read whose ask is below the bid: not usable."
+    )
     conventions: str
     data: OptionStrategyData
     engine: s.EngineBuild
@@ -279,6 +307,7 @@ def run_option_strategy(
     except qb.Error as exc:
         raise UserError(str(exc)) from exc
     j = raw["journal"]
+    u = raw["unusable_days"]
     return OptionStrategyResponse(
         dates=_dates(raw["dates"]),
         equity=[float(v) for v in raw["equity"]],
@@ -291,7 +320,7 @@ def run_option_strategy(
             type=list(j["type"]),
             strike=[float(v) for v in j["strike"]],
             quantity=[float(v) for v in j["quantity"]],
-            price=[float(v) for v in j["price"]],
+            price=_floats(j["price"]),
             mid=_floats(j["mid"]),
             cost=[float(v) for v in j["cost"]],
             delta=_floats(j["delta"]),
@@ -300,6 +329,14 @@ def run_option_strategy(
         pnl_parts={k: float(v) for k, v in raw["pnl_parts"].items()},
         marks={k: (None if v is None else float(v)) for k, v in raw["marks"].items()},
         parity_checks=int(raw["parity_checks"]),
+        unusable_days=UnusableDays(
+            date=_dates(u["date"]),
+            expiry=[None if e is None else date.fromisoformat(e) for e in u["expiry"]],
+            reason=list(u["reason"]),
+            action=list(u["action"]),
+            detail=list(u["detail"]),
+        ),
+        crossed_quotes=int(raw["crossed_quotes"]),
         conventions=str(raw["conventions"]),
         data=OptionStrategyData(
             source=req.source,

@@ -297,7 +297,7 @@ def kappa_move(d: Data) -> str:
 
 def put_delta_noise(d: Data) -> str:
     g = d["greeks"]["put"]
-    return num(100 * abs(g["site_sd"]["delta"] / g["exact"]["delta"]), 0)
+    return num(100 * abs(g["site_sd"]["delta"] / g["exact"]["delta"]), 1)
 
 
 def cliquet_xi_gap(d: Data) -> str:

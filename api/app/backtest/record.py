@@ -81,7 +81,10 @@ def _hedging_request() -> type[BaseModel]:
 
 
 def _options_headline(r: Any) -> dict[str, float | None]:
-    out: dict[str, float | None] = {"final_equity": r.equity[-1] if r.equity else None}
+    out: dict[str, float | None] = {
+        "final_equity": r.equity[-1] if r.equity else None,
+        "unusable_days": float(len(set(r.unusable_days.date))),
+    }
     out.update({f"pnl.{k}": v for k, v in r.pnl_parts.items()})
     return out
 

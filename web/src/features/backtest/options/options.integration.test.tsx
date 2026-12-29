@@ -1,0 +1,54 @@
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { BacktestOptions } from "@/shared/api";
+import fixture from "@/shared/test/backtest-options.fixture.json";
+import { TooltipProvider } from "@/shared/ui";
+import { OptionsResults } from "./OptionsResults";
+
+/**
+ * The options view against a run of the real engine on an invented market with
+ * three unusable days and one opening that waited: each is listed with what the
+ * run did instead (issue #1018).
+ */
+
+const run = fixture as unknown as BacktestOptions;
+
+const show = (data: BacktestOptions) =>
+	render(
+		<TooltipProvider>
+			<OptionsResults data={data} />
+		</TooltipProvider>,
+	);
+
+describe("days without usable data", () => {
+	it("lists every day with its reason and what was done", () => {
+		show(run);
+		const table = screen.getByRole("table", { name: /without usable data/i });
+		const rows = within(table).getAllByRole("row").slice(1);
+		expect(rows).toHaveLength(run.unusable_days.date.length);
+		expect(rows[0]).toHaveTextContent("No forward");
+		expect(rows[0]).toHaveTextContent("Opening postponed");
+		expect(rows[0]).toHaveTextContent(run.unusable_days.detail[0]!);
+		expect(
+			within(table).getByText("Marked by the model, on the index close"),
+		).toBeInTheDocument();
+		expect(within(table).getByText("Quote off parity")).toBeInTheDocument();
+		expect(
+			screen.getByText(/The equity is an estimate on 3/),
+		).toBeInTheDocument();
+	});
+
+	it("says so when a run had none", () => {
+		show({
+			...run,
+			unusable_days: {
+				date: [],
+				expiry: [],
+				reason: [],
+				action: [],
+				detail: [],
+			},
+		});
+		expect(screen.getByText(/None listed by the engine/)).toBeInTheDocument();
+	});
+});

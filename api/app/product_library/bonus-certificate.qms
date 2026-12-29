@@ -7,6 +7,7 @@
 # param: bonus = 1.2 | percent | Bonus level, % of the initial level
 # param: barrier = 0.7 | percent | Barrier, % of the initial level
 # eps: 0.003
+# greeks-preintegrated: heston
 # greeks: separate
 # parts-models: heston
 #

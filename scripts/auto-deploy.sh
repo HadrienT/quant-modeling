@@ -68,7 +68,7 @@ repo="$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\
 # the ignored ones. Fails when GitHub does not answer.
 checks_of() {
   local all
-  all="$(gh api "repos/$repo/commits/$1/check-runs?per_page=100" \
+  all="$(gh api "repos/$repo/commits/$(git rev-parse "$1")/check-runs?per_page=100" \
     --jq '.check_runs[] | "\(.status) \(.conclusion) \(.name)"' 2>/dev/null)" || return 1
   awk -v ignore="$IGNORE" '
     BEGIN { n = split(ignore, names, " "); for (i = 1; i <= n; i++) skip[names[i]] = 1 }
@@ -84,7 +84,7 @@ checks_of() {
 #     retargeted from another branch may not have: push to it before merging;
 #   - the merge has the same git tree as the head: not one byte differs;
 #   - every check run of the head is a success, re-runs and duplicates included
-#     (skipped is not enough), and every check that $1 lists is among them.
+#     (skipped is not enough), and every check of $2 is among them.
 # Anything else, an error included, is a no: the caller then waits for $1's CI.
 tested_in_pull_request() {
   local parents main head done_there name
@@ -107,8 +107,18 @@ checks="$(checks_of "$target")" || {
   exit 0
 }
 if [[ -z "$checks" ]]; then
-  log "$(short "$target"): no CI run yet"
-  exit 0
+  # GitHub runs one CI at a time on main: that of a merge made while the previous
+  # one runs lists no check until it ends. Its pull request still counts, once the
+  # run is there, if it passed every check that the previous commit of main lists.
+  waiting="$(gh api "repos/$repo/actions/runs?head_sha=$target&event=push" \
+    --jq '[.workflow_runs[] | select(.status != "completed")] | length' 2>/dev/null)" || waiting=0
+  previous="$(checks_of "$target^1")" || previous=""
+  if [[ ! "$waiting" =~ ^[1-9][0-9]*$ || -z "$previous" ]] ||
+    ! tested_in_pull_request "$target" "$previous"; then
+    log "$(short "$target"): no CI run yet"
+    exit 0
+  fi
+  log "$(short "$target"): its CI waits its turn, but its pull request passed the same content"
 fi
 bad="$(grep '^completed ' <<<"$checks" | grep -Ev '^completed (success|skipped|neutral) ' || true)"
 if [[ -n "$bad" ]]; then
@@ -117,7 +127,7 @@ if [[ -n "$bad" ]]; then
   log "$bad"
   exit 0
 fi
-if grep -qv '^completed ' <<<"$checks"; then
+if [[ -n "$checks" ]] && grep -qv '^completed ' <<<"$checks"; then
   if ! tested_in_pull_request "$target" "$checks"; then
     log "$(short "$target"): CI still running"
     exit 0

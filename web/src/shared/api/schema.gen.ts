@@ -5479,8 +5479,11 @@ export interface components {
             expiry: string[];
             /** Mid */
             mid: (number | null)[];
-            /** Price */
-            price: number[];
+            /**
+             * Price
+             * @description None on a refused order: there was no usable quote.
+             */
+            price: (number | null)[];
             /** Quantity */
             quantity: number[];
             /** Strike */
@@ -5594,6 +5597,11 @@ export interface components {
             compute_ms: number;
             /** Conventions */
             conventions: string;
+            /**
+             * Crossed Quotes
+             * @description Quotes read whose ask is below the bid: not usable.
+             */
+            crossed_quotes: number;
             data: components["schemas"]["OptionStrategyData"];
             /** Dates */
             dates: string[];
@@ -5616,6 +5624,8 @@ export interface components {
             pnl_parts: {
                 [key: string]: number;
             };
+            /** @description Days whose data could not be used, and what the run did: to show beside the equity, never to hide. */
+            unusable_days: components["schemas"]["UnusableDays"];
         };
         /** Overfitting */
         Overfitting: {
@@ -9781,6 +9791,29 @@ export interface components {
             report_available: boolean;
             /** Stocks */
             stocks: components["schemas"]["Asset"][];
+        };
+        /**
+         * UnusableDays
+         * @description The days whose data the engine could not use, and what it did instead
+         *     (quant-backtest ADR-031): one row per day and action, columnar.
+         */
+        UnusableDays: {
+            /**
+             * Action
+             * @description marked_at_mid, marked_by_model, marked_on_index, mark_carried, opening_postponed, closing_postponed.
+             */
+            action: string[];
+            /** Date */
+            date: string[];
+            /** Detail */
+            detail: string[];
+            /** Expiry */
+            expiry: (string | null)[];
+            /**
+             * Reason
+             * @description no_forward, no_quote, parity, forward_off_parity, no_close.
+             */
+            reason: string[];
         };
         /** UserInfo */
         UserInfo: {

@@ -49,6 +49,25 @@ namespace quantModeling
                                                            SamplerKind sampler = SamplerKind::PseudoRandom,
                                                            int max_gpus = 0, bool vibrato = false);
 
+    /// price_script(preintegration=True) on a request
+    /// preintegrated_risks_refusal() refuses.
+    struct PreintegrationRefused : InvalidInput
+    {
+        using InvalidInput::InvalidInput;
+    };
+
+    /**
+     * @brief Why the adjoint risks of `product` under `model` would not be
+     *        preintegrated (ScriptSettings::preintegration, issue #747), empty
+     *        when they are: the planner's refusal, a model whose log-spot is
+     *        neither affine nor a line, or, with `on_gpu` on a server with a
+     *        card, what the generated kernels do not cover -- the run would
+     *        then fall to the CPU's tape. A run that was not asked first
+     *        differentiates the hard payoff, whose adjoint misses the jumps.
+     */
+    std::string preintegrated_risks_refusal(const ScriptedProduct<Real> &product,
+                                            const ISimulationModel<Real> &model, bool on_gpu);
+
     /**
      * @brief A script's price and model risks by multilevel QMC on the GPU
      *        (blueprint/wp/26-performance.md §10.2): simulate_script's

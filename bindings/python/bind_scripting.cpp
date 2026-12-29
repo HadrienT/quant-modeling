@@ -270,7 +270,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              bool return_exercise_rule, const std::string &exercise_variance_scheme,
                              bool exercise_rule_error, const std::string &variance_bump_scheme,
                              int variance_bump_steps_per_year, int exercise_steps_per_year,
-                             const py::object &cancel)
+                             const py::object &cancel, bool preintegration)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -302,6 +302,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
     script_settings.terms_as_parameters = terms_as_parameters;
     script_settings.past_rights_unexercised = past_rights_unexercised;
     script_settings.knock_outs_as_thresholds = knock_outs_as_thresholds;
+    if (preintegration && greeks_method != "aad")
+        throw InvalidInput("preintegration is for the adjoint risks (greeks_method='aad')");
+    script_settings.preintegration = preintegration;
     // One poll for every run of this call: once told to stop, none goes on.
     if (auto stop = stop_test(cancel))
         script_settings.stop = std::make_shared<StopPoll>(std::move(stop));
@@ -495,6 +498,19 @@ static py::dict price_script(const std::string &script, double spot, double rate
             const py::gil_scoped_release release; // issue #967, as validate_script
             return ScriptedProduct<Real>(script, ctx, script_settings, fixings).analysis();
         }();
+        // Asked before the run (#747): a refused one would differentiate the
+        // hard payoff, or leave the card for the CPU's tape.
+        if (preintegration)
+        {
+            const std::string refused = [&]
+            {
+                const py::gil_scoped_release release;
+                return preintegrated_risks_refusal(ScriptedProduct<Real>(script, ctx, script_settings, fixings),
+                                                   *scripting::make_script_model<Real>(spec), device != "cpu");
+            }();
+            if (!refused.empty())
+                throw PreintegrationRefused(refused);
+        }
         std::size_t aad_events = 0;
         std::string aad_device = "cpu", gpu_note, lsm_note;
         // Both adjoint engines take Sobol RQMC with the Brownian bridge
@@ -689,7 +705,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
             // within its errors of the bumps below Feller too (WP 34 § #749).
             const bool euler_adjoint = model != "heston_hull_white" && model != "rough_bergomi";
             std::optional<scripting::Advice> withheld;
-            if (euler_adjoint)
+            if (euler_adjoint && !preintegration) // whose greeks divide by no volatility
                 withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis, spec.heston, kind);
             if (withheld)
             {
@@ -753,7 +769,10 @@ static py::dict price_script(const std::string &script, double spot, double rate
             }
         }
         res.diagnostics += gpu_note + " | scripted, " + std::to_string(aad_events) + " events" +
-                           (fuzzy ? ", fuzzy" : ", hard") + model_note + lsm_note + bump_note;
+                           (preintegration ? ", thresholds integrated"
+                            : fuzzy        ? ", fuzzy"
+                                           : ", hard") +
+                           model_note + lsm_note + bump_note;
         res.device = aad_device;
         if (sampler == "stratified")
             res.diagnostics += " | stratified sampling is not available under AAD -- used "
@@ -790,7 +809,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
                 ScriptedProduct<Real> product(script, ctx, script_settings, fixings);
                 auto sim_model = scripting::make_script_model<Real>(spec);
                 const bool vibrato =
-                    product.analysis().spot_comparison && !fuzzy && !second_order_jumps_measured;
+                    product.analysis().spot_comparison && !fuzzy && !second_order_jumps_measured && !preintegration;
                 if (device == "cpu" && !vibrato)
                     why = "the second order of this payoff runs on the GPU and the request asked for the CPU";
                 else
@@ -1108,10 +1127,13 @@ void register_scripting(py::module_ &m)
           py::arg("exercise_variance_scheme") = "", py::arg("exercise_rule_error") = false,
           py::arg("variance_bump_scheme") = "euler", py::arg("variance_bump_steps_per_year") = 0,
           py::arg("exercise_steps_per_year") = 0, py::arg("cancel") = py::none(),
+          py::arg("preintegration") = false,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. cancel: a callable without argument, true to stop; a simulation "
           "on the CPU reads it about every 50 ms and ends with SimulationStopped (a run on the GPU does not). "
-          "It never changes the result of a run that is not stopped. return_exercise_rule: a price run returns the early-exercise "
+          "It never changes the result of a run that is not stopped. preintegration: the adjoint risks integrate "
+          "the script's thresholds along the spot's own Brownian motion instead of smoothing them (issue #747; "
+          "WP 26); PreintegrationRefused, before any simulation, when the script or the model does not allow it. return_exercise_rule: a price run returns the early-exercise "
           "rule it fitted as 'exercise_rule', which an adjoint run of the same request takes as "
           "exercise_rule instead of fitting its own; exercise_variance_scheme: the scheme an adjoint "
           "run fits its rule under when it has to ('' : its own), at exercise_steps_per_year (0: its own); "

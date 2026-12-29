@@ -38,6 +38,12 @@ header the site reads:
                                        cost its unsmoothed adjoint greeks
                                        less than any width does -- the
                                        himalaya, WP 26 § #721)
+    # greeks-preintegrated: slv        (optional, with a second greeks run:
+                                       the models, among PREINTEGRATED_MODELS,
+                                       under which that run integrates the
+                                       thresholds instead of smoothing them;
+                                       the smoothed run stays the fallback
+                                       where the engine refuses. WP 26 § #747)
     # curve: sofr                      (optional, rates only: the USD SOFR
                                        curve of the traded swaps, Hull-White
                                        calibrated to the traded swaptions)
@@ -77,7 +83,7 @@ LEAD_DAYS = 7
 UNITS = ("percent", "amount", "number", "side")
 
 _META = re.compile(
-    r"^# (title|category|underlyings|quanto|market|curve|eps|greeks|parts-models|source|summary): (.+)$"
+    r"^# (title|category|underlyings|quanto|market|curve|eps|greeks|greeks-preintegrated|parts-models|source|summary): (.+)$"
 )
 _PARAM = re.compile(r"^# param: (\w+) = (\S+) \| (\w+) \| (.+)$")
 _ISO = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -137,6 +143,9 @@ class Template:
     #: #380); empty: every model. Under the others the Price page prices
     #: `script`, the hard script, as before.
     parts_models: tuple = ()
+    #: The models whose greeks run is preintegrated, not smoothed
+    #: (`# greeks-preintegrated: slv`, #747); empty: none.
+    preintegrated_models: tuple = ()
 
     @property
     def on_performances(self) -> bool:
@@ -286,6 +295,11 @@ def parse(slug: str, text: str, check_smoothing: bool = True) -> Template:
         parts_models=tuple(
             m.strip() for m in meta.get("parts-models", "").split(",") if m.strip()
         ),
+        preintegrated_models=tuple(
+            m.strip()
+            for m in meta.get("greeks-preintegrated", "").split(",")
+            if m.strip()
+        ),
     )
     if t.greeks not in GREEKS_MODES:
         raise ValueError(f"{slug}: greeks must be one of {', '.join(GREEKS_MODES)}")
@@ -299,6 +313,17 @@ def parse(slug: str, text: str, check_smoothing: bool = True) -> Template:
         raise ValueError(f"{slug}: greeks 'unsmoothed' takes no eps")
     if t.greeks == "last-step" and (t.eps is None or "lastStepDigital" not in t.script):
         raise ValueError(f"{slug}: greeks 'last-step' needs eps and lastStepDigital")
+    if t.preintegrated_models and (
+        t.eps is None
+        or t.greeks == "joint"
+        or t.underlyings != 1
+        or not set(t.preintegrated_models) <= set(PREINTEGRATED_MODELS)
+    ):
+        raise ValueError(
+            f"{slug}: greeks-preintegrated names models among "
+            f"{', '.join(PREINTEGRATED_MODELS)}, on one underlying, for a product "
+            "whose greeks come from a second run smoothed at eps"
+        )
     if t.eps is not None and not t.eps > 0:
         raise ValueError(f"{slug}: eps must be positive")
     if t.eps is not None and t.on_performances:
@@ -717,6 +742,11 @@ def catalog() -> List[dict]:
             ),
             "methods": method_coverage.methods(t.slug),
             "defaultMethod": method_coverage.default_method(t.slug),
+            **(
+                {"preintegrated": list(t.preintegrated_models)}
+                if t.preintegrated_models
+                else {}
+            ),
             **({"quanto": t.quanto} if t.quanto else {}),
             **({"market": t.market} if t.market != "equity" else {}),
             **({"curve": t.curve} if t.curve != "government" else {}),
@@ -767,6 +797,11 @@ LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi", *HARD_LAST_STEP_M
 #: and rough Bergomi, which refuses knockOutAbove / Below. A library product
 #: with a knock-out is priced on the thresholds there.
 KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
+
+#: The models a library product's greeks run may be preintegrated under
+#: (Template.preintegrated_models, #747): the two whose greeks are smoothed for
+#: want of a finite variance, and which the site offers on one underlying.
+PREINTEGRATED_MODELS = ("heston", "slv")
 
 
 #: The library's greeks modes (Template.greeks).

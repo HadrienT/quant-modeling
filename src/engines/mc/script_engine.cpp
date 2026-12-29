@@ -927,6 +927,31 @@ namespace quantModeling
         }
     }
 
+    std::string preintegrated_risks_refusal(const ScriptedProduct<Real> &product, const ISimulationModel<Real> &model,
+                                            bool on_gpu)
+    {
+        if (!product.preintegration_refusal().empty())
+            return product.preintegration_refusal();
+        if (product.preintegration_plan() == nullptr)
+            return "the preintegration was not asked for";
+        if (product.has_exercise())
+            return "early exercise";
+        const std::unique_ptr<ISimulationModel<Real>> m = model.clone();
+        if (!preintegrates(product, *m) && !preintegrates_on_line(product, *m))
+            return "the preintegration needs one underlying, one payoff and a model whose log-spot follows one "
+                   "Brownian motion";
+        if (!on_gpu || gpu::device_count() == 0)
+            return "";
+        DeviceModel dm;
+        if (!describe_for_risks(*m, dm))
+            return "this model's risks run on the CPU only";
+        auto mats = discount_lists(product);
+        if (std::string why = gpu::script_gpu_unsupported(product.program(), dm, mats); !why.empty())
+            return why;
+        scripting::ir::Script integrated;
+        return integrate_on_device(product, dm, mats, integrated);
+    }
+
     std::optional<AADSimulResults> simulate_script_aad_gpu(const ScriptedProduct<Real> &product,
                                                            ISimulationModel<Real> &model, std::size_t n_paths,
                                                            std::uint64_t seed, std::string &why,
@@ -1446,7 +1471,9 @@ namespace quantModeling
         // A payoff that jumps has a pathwise delta of 0 on every path, and so
         // a bumped one: the second order would read 0 +- 0, a wrong number
         // shown as an exact one.
-        if (!vibrato && !jumps_measured && product.analysis().spot_comparison && !product.program().fuzzy)
+        // Preintegrated (#747), the delta has the jumps.
+        if (!vibrato && !jumps_measured && product.analysis().spot_comparison && !product.program().fuzzy &&
+            !preintegrated_risks_refusal(product, model, true).empty())
         {
             why = "the payoff jumps where the script compares the spot to a level, and a pathwise delta (so its "
                   "bump) sees none of the jump: tick fuzzy, or write the digital with lastStepDigital";
@@ -1792,7 +1819,8 @@ namespace quantModeling
                                                                          std::size_t n_paths, std::uint64_t seed,
                                                                          std::string &why, bool jumps_measured)
     {
-        if (!(product.analysis().spot_comparison && !product.program().fuzzy))
+        if (!(product.analysis().spot_comparison && !product.program().fuzzy) ||
+            (product.preintegration_plan() != nullptr && preintegrated_risks_refusal(product, model, true).empty()))
             return simulate_script_second_order_gpu(product, model, n_paths, seed, why);
         if (jumps_measured)
         {

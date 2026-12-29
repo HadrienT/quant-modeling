@@ -61,7 +61,7 @@ export function OptionsJournal({
 									{formatSigned(journal.quantity[i]!, "integer")}
 								</td>
 								<td className="px-3 py-1 text-right text-ink">
-									{formatNumber(journal.price[i]!, "price")}
+									{formatNumber(journal.price[i], "price")}
 								</td>
 								<td className="px-3 py-1 text-right text-ink-muted">
 									{formatNumber(journal.mid[i], "price")}
