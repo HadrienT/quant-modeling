@@ -71,7 +71,7 @@ waits for `publish-image`, and so for the CI of `main`, every time.
 
 GitHub runs one CI at a time on `main`. The CI of a merge made while the previous
 one's still runs lists no check until that one ends; the server then relies on the
-pull request's checks alone, once GitHub shows the run waiting.
+pull request, which must have passed every check that the previous commit lists.
 
 A pull request retargeted to `main` from another branch keeps the checks of its old
 base: push to it, so that its CI runs again, before merging it.
