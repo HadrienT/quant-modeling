@@ -245,6 +245,61 @@ describe("margin and capital", () => {
 	});
 });
 
+describe("leverage ratio", () => {
+	const leverage = {
+		ratio: 0.03,
+		exposure_today: 210_000,
+		tier1_today: 6_300,
+		risk_based_tier1_today: 25_000,
+		times: [0, 1],
+		expected_exposure: [210_000, 260_000],
+		expected_exposure_error: [0, 1_500],
+		cost: { value: -17_633, error: 120 },
+		risk_based_cost: { value: -76_971, error: 480 },
+	};
+	const control = <button type="button">Compute it</button>;
+
+	it("is asked for only when the view turns it on", () => {
+		expect(nettingSetRequest(DEFAULT_VIEW).capital).toBeUndefined();
+		expect(
+			nettingSetRequest({ ...DEFAULT_VIEW, leverage: true }).capital,
+		).toMatchObject({ leverage_ratio: 0.03 });
+	});
+
+	it("stands next to the risk-based capital, not added to it", () => {
+		wrap(
+			<MarginCapitalPanel
+				data={{ ...swap, capital: { ...swap.capital, leverage } }}
+				leverageControl={control}
+			/>,
+		);
+		expect(screen.getByText("Tier 1 at 3.0 %")).toBeInTheDocument();
+		expect(screen.getByText("−17,633")).toBeInTheDocument();
+		expect(screen.getByText("−76,971")).toBeInTheDocument();
+		expect(screen.getByText(/alternatives, not a sum/)).toBeInTheDocument();
+	});
+
+	it("is offered only where SA-CCR measured the exposure", () => {
+		const { unmount } = wrap(
+			<MarginCapitalPanel data={swap} leverageControl={control} />,
+		);
+		expect(
+			screen.getByRole("button", { name: "Compute it" }),
+		).toBeInTheDocument();
+		unmount();
+		wrap(
+			<MarginCapitalPanel
+				data={{
+					...swap,
+					capital: { ...swap.capital, method: "internal_model" },
+				}}
+				leverageControl={control}
+			/>,
+		);
+		expect(screen.queryByText("Leverage ratio")).not.toBeInTheDocument();
+	});
+});
+
 describe("exposure", () => {
 	it("shows the profile under the pricing measure, and the real-world one on demand", async () => {
 		wrap(<ExposurePanel data={swap} />);
@@ -383,6 +438,37 @@ describe("sensitivities", () => {
 		).toBeInTheDocument();
 	});
 
+	it("show the SA-CVA capital with every sensitivity hedged", async () => {
+		const sa = fixtures.sensitivities.sa_cva;
+		const hedged = {
+			...Object.fromEntries(
+				Object.entries(sa).filter(([k]) => k.startsWith("capital")),
+			),
+			capital: 1_234,
+			market_risk_if_ineligible: 5_678,
+		};
+		server.use(
+			http.post("*/api/xva/sensitivities", async ({ request: sent }) => {
+				expect(await sent.json()).toMatchObject({
+					cva_hedges: { interest_rate_delta: 1, credit_spread: 1 },
+				});
+				return HttpResponse.json({
+					...fixtures.sensitivities,
+					sa_cva: { ...sa, hedged },
+				});
+			}),
+		);
+		wrap(<XvaSensitivities request={request} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Compute the sensitivities" }),
+		);
+		expect(
+			await screen.findByRole("columnheader", { name: "Fully hedged" }),
+		).toBeInTheDocument();
+		expect(screen.getByText("1,234")).toBeInTheDocument();
+		expect(screen.getByText(/they would add 5,678/)).toBeInTheDocument();
+	});
+
 	it("are to the quotes of both currencies, each volatility with its trades", async () => {
 		const { swap_rates, swaption_vols, model_risks } = fixtures.sensitivities;
 		server.use(
@@ -465,7 +551,7 @@ describe("sensitivities", () => {
 			"+12.3",
 		);
 		// Of the other inputs, only the one the MVA depends on; per basis point.
-		const inputs = screen.getByRole("table", { name: /spreads and capital/ });
+		const inputs = screen.getByRole("table", { name: /^Other inputs/ });
 		expect(within(inputs).getAllByRole("row")).toHaveLength(2);
 		expect(
 			within(inputs).getByRole("row", { name: /^initial margin spread/ }),

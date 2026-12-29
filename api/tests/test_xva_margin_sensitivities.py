@@ -59,6 +59,17 @@ def test_the_adjustments_are_those_of_the_valuation(scenario):
     assert ("mva" in names) == (mine["mva"] is not None)
 
 
+def test_a_swaption_under_wrong_way_risk_says_how_far_it_is_from_the_valuation():
+    request = {"portfolio": "sold_swaption", **SPREADS}
+    for b, said in ((0.0, False), (10.0, True)):
+        body = sensitivities(**request, wrong_way_risk=b)
+        assert said == any("with a European swaption" in w for w in body["warnings"])
+        # The exercise is smoothed: under the valuation's, by a few percent.
+        valued = run(**request, wrong_way_risk=b)["adjustments"]["cva"]
+        valued = valued["value"] if isinstance(valued, dict) else valued
+        assert body["adjustments"]["cva"]["value"] == pytest.approx(valued, rel=0.05)
+
+
 def test_every_sensitivity_is_the_bump_of_its_quote(monkeypatch):
     # The bank's own hazard is an input of the run: the curve that reprices its
     # five-year CDS moves with the rates in the API, not in the sensitivities.

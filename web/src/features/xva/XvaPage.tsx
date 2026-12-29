@@ -1,7 +1,7 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useXvaNettingSet, useXvaPortfolios } from "@/shared/api";
 import { useNavPages } from "@/shared/session";
-import { Methodology, WarningList } from "@/shared/ui";
+import { Methodology, ToggleChip, WarningList } from "@/shared/ui";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import {
 	ForeignMarketPanel,
@@ -49,12 +49,15 @@ export default function XvaPage() {
 		wwr: search.wwr ?? DEFAULT_VIEW.wwr,
 		funding: search.funding ?? DEFAULT_VIEW.funding,
 		paths: search.paths ?? DEFAULT_VIEW.paths,
+		leverage: search.leverage ?? DEFAULT_VIEW.leverage,
 	};
 	const tab = search.tab ?? "exposure";
 	const set = (patch: Partial<XvaView>) =>
 		navigate({
 			search: (prev) => ({
 				...prev,
+				// A portfolio of scripts has no leverage exposure.
+				...("portfolio" in patch ? { leverage: undefined } : {}),
 				...("counterparty" in patch ? { cpty: patch.counterparty } : {}),
 				...Object.fromEntries(
 					Object.entries(patch).filter(
@@ -67,6 +70,14 @@ export default function XvaPage() {
 	const options = useXvaPortfolios();
 	const result = useXvaNettingSet(nettingSetRequest(view));
 	const data = result.data;
+	const leverageControl = (
+		<ToggleChip
+			pressed={view.leverage}
+			onChange={(leverage) => set({ leverage: leverage || undefined })}
+		>
+			Compute it
+		</ToggleChip>
+	);
 
 	return (
 		<div className="mx-auto flex max-w-page flex-col gap-4">
@@ -96,7 +107,15 @@ export default function XvaPage() {
 				)
 			)}
 			{result.error ? (
-				<ErrorState error={result.error} onRetry={() => result.refetch()} />
+				<>
+					{/* A link may ask for it where it cannot be computed. */}
+					{view.leverage && (
+						<div className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
+							Leverage ratio {leverageControl}
+						</div>
+					)}
+					<ErrorState error={result.error} onRetry={() => result.refetch()} />
+				</>
 			) : !data ? (
 				<ChartSkeleton />
 			) : (
@@ -115,6 +134,7 @@ export default function XvaPage() {
 						onValueChange={(v) =>
 							navigate({ search: (prev) => ({ ...prev, tab: v }) })
 						}
+						leverageControl={leverageControl}
 						sensitivities={
 							<XvaSensitivities
 								key={JSON.stringify(sensitivitiesRequest(view))}

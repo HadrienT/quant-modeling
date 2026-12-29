@@ -167,7 +167,7 @@ export function SensitivitiesPanel({
 				adjustment={adjustment}
 			/>
 			<SecondFactorTable
-				title="Losses given default, spreads and capital"
+				title="Other inputs"
 				risks={others}
 				adjustment={adjustment}
 			/>

@@ -39,7 +39,6 @@ export function CsaFields({
 					<Label>Margin model</Label>
 					<Select
 						value={csa.initial_margin_model}
-						title="The sensitivities cover the regression, not SIMM"
 						onChange={(e) =>
 							onChange({
 								...csa,
@@ -53,6 +52,12 @@ export function CsaFields({
 						<option value="regression">Regression</option>
 					</Select>
 				</label>
+			)}
+			{csa.initial_margin && (
+				<p className="col-span-full text-xs text-ink-secondary">
+					ISDA SIMM covers interest-rate trades in dollars only. The
+					sensitivities are computed with the regression.
+				</p>
 			)}
 		</div>
 	);

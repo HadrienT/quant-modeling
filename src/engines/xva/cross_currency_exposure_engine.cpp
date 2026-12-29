@@ -203,8 +203,8 @@ namespace quantModeling
 
         /**
          * The spot a payoff at `expiry` is written on: the simulated one, or
-         * the share a SmileMap makes of it, whose forward today and scale are
-         * those of the model.
+         * the share a SmileMap makes of it, whose forward today and deviation
+         * are those of the model.
          */
         class PayoffSpot
         {
@@ -217,7 +217,7 @@ namespace quantModeling
                 if (std::abs(smile_->expiry() - expiry_) > 1e-8)
                     throw InvalidInput("smile option: the smile is at another expiry than the option");
                 forward_today_ = model_.forward_fx(expiry_);
-                scale_ = smile_->scale(std::sqrt(model_.forward_variance(0.0, expiry_))).value;
+                smile_ = smile_under(smile_, std::sqrt(model_.forward_variance(0.0, expiry_)));
             }
 
             const std::shared_ptr<const SmileMap> &smile() const { return smile_; }
@@ -241,12 +241,12 @@ namespace quantModeling
                 };
                 for (const Real v : deviation)
                 {
-                    forwards_.push_back(curve(v, [map = smile_, v, today = forward_today_, scale = scale_](Real F)
-                                              { return map->expected_forward(F, v, today, scale); }));
+                    forwards_.push_back(curve(v, [map = smile_, v, today = forward_today_](Real F)
+                                              { return map->expected_forward(F, v, today); }));
                     if (strike != nullptr)
                         options_.push_back(
-                            curve(v, [map = smile_, v, today = forward_today_, scale = scale_, K = *strike, call](Real F)
-                                  { return map->option(F, v, today, scale, K, call); }));
+                            curve(v, [map = smile_, v, today = forward_today_, K = *strike, call](Real F)
+                                  { return map->option(F, v, today, K, call); }));
                 }
             }
 
@@ -254,7 +254,7 @@ namespace quantModeling
             /// forward.
             Real option(Real forward, Real strike, Real deviation, bool call) const
             {
-                return smile_ ? smile_->option(forward, deviation, forward_today_, scale_, strike, call).value
+                return smile_ ? smile_->option(forward, deviation, forward_today_, strike, call).value
                               : black(forward, strike, deviation, call);
             }
             /// The same at the i-th date bound, for the option bound.
@@ -267,7 +267,7 @@ namespace quantModeling
                 if (!smile_ || i > times_.size())
                     return spot;
                 if (i == times_.size())
-                    return smile_->expected_forward(spot, 0.0, forward_today_, scale_).value;
+                    return smile_->expected_forward(spot, 0.0, forward_today_).value;
                 const Real carry =
                     model_.foreign().zcb(times_[i], expiry_, x_foreign) / model_.domestic().zcb(times_[i], expiry_, x_domestic);
                 return forwards_[i](spot * carry) / carry;
@@ -276,14 +276,14 @@ namespace quantModeling
             /// is `strike`.
             Real simulated_strike(Real strike) const
             {
-                return smile_ ? smile_->simulated_strike(strike, forward_today_, scale_) : strike;
+                return smile_ ? smile_->simulated_strike(strike, forward_today_) : strike;
             }
 
           private:
             std::shared_ptr<const SmileMap> smile_;
             Time expiry_;
             const CrossCurrencyHullWhiteModel &model_;
-            Real forward_today_ = 0.0, scale_ = 1.0;
+            Real forward_today_ = 0.0;
             std::vector<Time> times_;
             std::vector<SmileCurve> forwards_, options_; ///< per date
         };

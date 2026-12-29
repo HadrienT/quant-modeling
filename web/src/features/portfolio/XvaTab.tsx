@@ -17,6 +17,8 @@ import {
 	XvaResultHeader,
 	XvaResultTabs,
 } from "@/shared/xva";
+/** The return required on the capital, a year: the KVA's. */
+const COST_OF_CAPITAL = 0.1;
 const FUNDING_BP = [0, 25, 50, 100];
 const PATHS = [2000, 10000, 30000];
 
@@ -57,8 +59,7 @@ export function XvaTab({ pf }: { pf: Portfolio }) {
 				own_rating: request.own_rating,
 				borrowing_spread: request.borrowing_spread,
 				lending_spread: request.lending_spread,
-				// The return on capital of the valuation, the server's default.
-				cost_of_capital: 0.1,
+				cost_of_capital: request.cost_of_capital,
 			} as PortfolioXvaSensitivitiesRequest),
 		risksOf === request && request != null,
 	);
@@ -142,6 +143,7 @@ export function XvaTab({ pf }: { pf: Portfolio }) {
 							borrowing_spread: funding / 1e4,
 							lending_spread: funding / 1e4,
 							paths,
+							cost_of_capital: COST_OF_CAPITAL,
 						} as PortfolioXvaRequest)
 					}
 				>
