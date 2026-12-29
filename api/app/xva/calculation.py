@@ -439,7 +439,7 @@ def _is_large(
     second: Optional[dict],
     real_world: bool = False,
 ) -> bool:
-    """`real_world`: a second cube beside it, for the risk measures."""
+    """`real_world`: a second cube beside it, for risk measures under initial margin."""
     if _is_detailed(req):
         return True
     if req.wrong_way_rates != 0.0:  # never reduced on a card: the whole cube
@@ -624,7 +624,15 @@ def compute(
     )
     cancellation.check()  # after the market reads and calibrations (#358)
     try:
-        with _in_turn(_is_large(req, specs, second, currencies is not None)):
+        with _in_turn(
+            _is_large(
+                req,
+                specs,
+                second,
+                # Without initial margin the second cube replaces the first.
+                currencies is not None and margin is not None,
+            )
+        ):
             result = qm.xva_netting_set(
                 rates.times,
                 rates.dfs,
@@ -719,15 +727,15 @@ def compute(
             "The long-run rate and the mean reversion of the historical measure are "
             "estimates that change with the window; the risk measures depend on them."
         )
-    if currencies is not None:
+    if currencies is not None and result["risk"] is not None:
         warnings.append(_real_world_warning(currencies, rates.as_of))
-    else:
+    if foreign is None:
         unread = [
             name
             for name, value in req.historical.model_dump().items()
             if value is not None and name.startswith(("foreign_", "fx_"))
         ]
-        if unread and foreign is None:
+        if unread:
             warnings.append(
                 f"{', '.join(unread)}: read for a netting set in two currencies only, "
                 "which this one is not."
@@ -921,7 +929,7 @@ def compute(
             and (foreign is not None or equity is not None),
             issuers=bool(counterparty.issuer or own.issuer),
             rates_hazard=req.wrong_way_rates != 0.0,
-            real_world_currencies=currencies is not None,
+            real_world_currencies=currencies is not None and result["risk"] is not None,
         ),
     )
 

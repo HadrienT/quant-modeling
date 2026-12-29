@@ -2147,6 +2147,13 @@ def test_each_estimate_goes_to_its_own_factor():
         0.022,
     )
     assert (given["spot_drift"], given["spot_volatility"]) == (0.01, h.fx_volatility)
+    # Nothing after the date asked for, which falls inside the history here.
+    early = market._historical_currencies(req, date(2022, 6, 1))
+    assert early.until == date(2022, 5, 27)
+    # A history that stops long before the curves is said to.
+    stale = calculation._real_world_warning
+    assert "36 days before" in stale(h, h.until + timedelta(days=36))
+    assert "days before" not in stale(h, h.until + timedelta(days=35))
     # What the library estimates, in its order.
     levels = xva_fx.weekly_levels(
         "DGS3MO", "EUR.AAA_SPOT_3M", date(1990, 1, 1), date(2024, 1, 1)
@@ -2174,6 +2181,8 @@ def test_the_risk_measures_never_take_the_prices_away(monkeypatch):
     assert failing.json()["adjustments"] == full["adjustments"]
     assert failing.json()["risk"] is None
     assert "positive definite" in failing.json()["risk_unavailable"]
+    assert any("real-world measure" in w for w in full["warnings"])
+    assert not any("real-world measure" in w for w in failing.json()["warnings"])
     # What a netting set in dollars does not read, it says.
     body = run(portfolio="single_swap", historical={"foreign_sigma": 0.01})
     assert any(w.startswith("foreign_sigma: read") for w in body["warnings"])

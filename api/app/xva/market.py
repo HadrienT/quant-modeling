@@ -289,7 +289,7 @@ def _historical_currencies(req: XvaRequest, as_of: date) -> HistoricalCurrencies
         raise xva_fx.TwoCurrencyUnavailable(
             f"{HISTORY_SERIES}, {FOREIGN_HISTORY_SERIES} and EUR/USD have only "
             f"{len(levels)} common weeks in a row in the store up to "
-            f"{as_of.isoformat()}, since their last gap, and it takes "
+            f"{as_of.isoformat()}, since their last gap if any, and it takes "
             f"{_MIN_HISTORY_WEEKS}"
         )
     try:
