@@ -2082,6 +2082,103 @@ def test_two_currencies_without_a_usable_history_keep_their_prices(monkeypatch):
     assert not any("real-world" in s["title"] for s in body["methodology"])
 
 
+def _weekdays(first: date, days: int) -> list:
+    found = [first + timedelta(days=k) for k in range(days)]
+    return [d for d in found if d.weekday() < 5]
+
+
+def test_the_weekly_levels_are_whole_weeks_in_a_row_up_to_the_date(monkeypatch):
+    days = _weekdays(date(2024, 1, 1), 400)
+    monkeypatch.setattr(
+        db,
+        "fred_series",
+        lambda s, since=None: pd.Series(
+            [100.0 * k for k in range(len(days))], index=pd.to_datetime(days)
+        ),
+    )
+    missing = (date(2024, 6, 3), date(2024, 6, 14))  # two weeks without a euro rate
+    monkeypatch.setattr(
+        db,
+        "rates_history",
+        lambda *a: [
+            (d, 200.0 + k)
+            for k, d in enumerate(days)
+            if not missing[0] <= d <= missing[1]
+        ],
+    )
+    monkeypatch.setattr(
+        xva_fx.fx,
+        "pair_history",
+        lambda base, quote, since: pd.Series(
+            {d: 1.0 + k / 1000 for k, d in enumerate(days)}
+        ),
+    )
+    as_of = date(2024, 12, 18)  # a Wednesday
+    levels = xva_fx.weekly_levels("USD3M", "EUR3M", date(1990, 1, 1), as_of)
+    # From the week after the gap to the last whole week before the date.
+    assert levels.index[0].date() == date(2024, 6, 21)
+    assert levels.index[-1].date() == date(2024, 12, 13)
+    assert set(levels.index.to_series().diff().dropna().dt.days) == {7}
+    # Friday's own values: rates as decimals, dollars per euro.
+    k = days.index(date(2024, 12, 13))
+    assert levels.iloc[-1].to_list() == pytest.approx(
+        [float(k), (200.0 + k) / 100.0, 1.0 + k / 1000]
+    )
+
+
+def test_each_estimate_goes_to_its_own_factor():
+    from api.app.xva import market
+    from api.app.xva_schemas import XvaRequest
+
+    req = XvaRequest(
+        portfolio="two_currencies",
+        historical={"sigma": 0.011, "foreign_sigma": 0.022, "fx_drift": 0.01},
+    )
+    h = market._historical_currencies(req, date(2024, 1, 1))
+    given = market._currencies_argument(h)
+    assert given["domestic"] == (
+        h.domestic.estimated_mean_reversion,
+        h.domestic.estimated_long_run_rate,
+        0.011,
+    )
+    assert given["foreign"] == (
+        h.foreign.estimated_mean_reversion,
+        h.foreign.estimated_long_run_rate,
+        0.022,
+    )
+    assert (given["spot_drift"], given["spot_volatility"]) == (0.01, h.fx_volatility)
+    # What the library estimates, in its order.
+    levels = xva_fx.weekly_levels(
+        "DGS3MO", "EUR.AAA_SPOT_3M", date(1990, 1, 1), date(2024, 1, 1)
+    )
+    e = qm.estimate_historical_currency_dynamics(
+        *(levels[c].to_list() for c in ("domestic", "foreign", "spot")), 7 / 365.25
+    )
+    assert given["correlations"] == e["correlations"]
+    assert h.domestic.estimated_sigma == e["domestic"]["sigma"]
+    assert h.foreign.estimated_sigma == e["foreign"]["sigma"]
+
+
+def test_the_risk_measures_never_take_the_prices_away(monkeypatch):
+    full = run(portfolio="two_currencies")
+    given = calculation._currencies_argument
+
+    def broken(h):
+        return {**given(h), "correlations": (0.9, 0.9, -0.9)}
+
+    monkeypatch.setattr(calculation, "_currencies_argument", broken)
+    failing = client.post(
+        "/api/xva/netting-set", json={"paths": PATHS, "portfolio": "two_currencies"}
+    )
+    assert failing.status_code == 200
+    assert failing.json()["adjustments"] == full["adjustments"]
+    assert failing.json()["risk"] is None
+    assert "positive definite" in failing.json()["risk_unavailable"]
+    # What a netting set in dollars does not read, it says.
+    body = run(portfolio="single_swap", historical={"foreign_sigma": 0.01})
+    assert any(w.startswith("foreign_sigma: read") for w in body["warnings"])
+
+
 def test_a_euro_rate_without_mean_reversion_moves_around_todays(monkeypatch):
     history = [
         (d.date(), 0.5 + 0.001 * k + 0.03 * _noise(k, 1.7))
@@ -2099,15 +2196,9 @@ def test_a_euro_rate_without_mean_reversion_moves_around_todays(monkeypatch):
     both = run(portfolio="two_currencies", historical=asked)
     foreign = both["market"]["historical_currencies"]["foreign"]
     assert (foreign["mean_reversion"], foreign["long_run_rate"]) == (0.2, 0.03)
-    r = client.post(
-        "/api/xva/netting-set",
-        json={
-            "portfolio": "two_currencies",
-            "paths": PATHS,
-            "historical": {"foreign_long_run_rate": 0.03},
-        },
-    )
-    assert r.status_code == 422 and "foreign_mean_reversion" in r.text
+    half = run(portfolio="two_currencies", historical={"foreign_long_run_rate": 0.03})
+    assert half["risk"] is None and "foreign_mean_reversion" in half["risk_unavailable"]
+    assert half["adjustments"] == body["adjustments"]
 
 
 @pytest.mark.parametrize("portfolio", ["single_swap", "two_currencies"])

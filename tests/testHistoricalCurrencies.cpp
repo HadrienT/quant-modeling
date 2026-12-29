@@ -54,12 +54,12 @@ namespace quantModeling
             std::vector<Real> domestic, foreign, spot;
         };
 
-        /// An exactly simulated history, weekly.
-        History history(const HistoricalCurrencyDynamics &d, std::size_t n, std::uint64_t seed)
+        /// An exactly simulated history, weekly by default.
+        History history(const HistoricalCurrencyDynamics &d, std::size_t n, std::uint64_t seed, Time dt = kWeek)
         {
             PhiloxGaussianSource gaussian(seed);
-            const auto l = d.cholesky(kWeek);
-            const auto step_d = d.domestic.step(kWeek), step_f = d.foreign.step(kWeek);
+            const auto l = d.cholesky(dt);
+            const auto step_d = d.domestic.step(dt), step_f = d.foreign.step(dt);
             History h{{0.03}, {0.02}, {1.2}};
             for (std::size_t k = 1; k < n; ++k)
             {
@@ -67,7 +67,7 @@ namespace quantModeling
                 h.domestic.push_back(step_d.decay * h.domestic.back() + step_d.level + l[0][0] * z0);
                 h.foreign.push_back(step_f.decay * h.foreign.back() + step_f.level + l[1][0] * z0 + l[1][1] * z1);
                 h.spot.push_back(h.spot.back() *
-                                 std::exp((d.spot_drift - 0.5 * d.spot_volatility * d.spot_volatility) * kWeek +
+                                 std::exp((d.spot_drift - 0.5 * d.spot_volatility * d.spot_volatility) * dt +
                                           l[2][0] * z0 + l[2][1] * z1 + l[2][2] * z2));
             }
             return h;
@@ -165,6 +165,51 @@ namespace quantModeling
         EXPECT_NEAR(spread(theta) / theta_error, 1.0, 0.2);
         EXPECT_NEAR(spread(sigma) / sigma_error, 1.0, 0.2);
         EXPECT_NEAR(spread(mu) / mu_error, 1.0, 0.2);
+    }
+
+    TEST(HistoricalCurrencies, LongStepsAndALargeVolatilityAreMappedBackExactly)
+    {
+        // Quarterly steps, fast reversions, 60 % of volatility: the drift's
+        // half variance and the decay inside the covariances are then large.
+        HistoricalCurrencyDynamics truth = dynamics();
+        truth.domestic.mean_reversion = 3.0;
+        truth.foreign.mean_reversion = 2.0;
+        truth.spot_volatility = 0.6;
+        const Time quarter = 0.25;
+        const std::size_t n = 10000;
+        const History h = history(truth, n, 12, quarter);
+        const auto e = estimate_historical_currency_dynamics(h.domestic, h.foreign, h.spot, quarter);
+        const Real error = 1.0 / std::sqrt(static_cast<Real>(n));
+        EXPECT_NEAR(e.dynamics.spot_drift, 0.0, 4.0 * e.spot_drift_error);
+        EXPECT_LT(e.spot_drift_error, 0.1 * 0.5 * 0.6 * 0.6);
+        // Mean reversions this fast are estimated too: twice the error.
+        EXPECT_NEAR(e.dynamics.domestic_foreign, truth.domestic_foreign, 8.0 * error);
+        EXPECT_NEAR(e.dynamics.domestic_spot, truth.domestic_spot, 8.0 * error);
+        EXPECT_NEAR(e.dynamics.foreign_spot, truth.foreign_spot, 8.0 * error);
+        EXPECT_NEAR(e.dynamics.domestic.sigma, truth.domestic.sigma, 8.0 * error * truth.domestic.sigma);
+    }
+
+    TEST(HistoricalCurrencies, ALevelFarFromTheSampleIsKnownByTheSpeedOfTheReturn)
+    {
+        // The rate is seen on its way back, far above its level: the error of
+        // the level is then that of the speed, which the slope term carries.
+        HistoricalCurrencyDynamics truth = dynamics();
+        truth.foreign = {0.5, -0.20, 0.004};
+        std::vector<Real> theta;
+        Real reported = 0.0, mean = 0.0, sum = 0.0;
+        const int histories = 200;
+        for (int i = 0; i < histories; ++i)
+        {
+            const History h = history(truth, 60, 5000 + static_cast<std::uint64_t>(i));
+            const auto e = estimate_historical_currency_dynamics(h.domestic, h.foreign, h.spot, kWeek);
+            ASSERT_TRUE(e.foreign_reverts);
+            theta.push_back(e.dynamics.foreign.long_run_rate);
+            reported += e.foreign_long_run_rate_error / histories;
+            mean += theta.back() / histories;
+        }
+        for (const Real t : theta)
+            sum += (t - mean) * (t - mean);
+        EXPECT_NEAR(std::sqrt(sum / (histories - 1)) / reported, 1.0, 0.25);
     }
 
     TEST(HistoricalCurrencies, EstimatedTogetherARateIsKnownBetterThanAlone)
@@ -328,6 +373,8 @@ namespace quantModeling
 
     TEST(HistoricalCurrencies, ARandomWalkIsTheLimitOfASlowReversion)
     {
+        for (const Real a : {1e-5, 1e-9, 1e-14, 1e-17})
+            EXPECT_NEAR(HistoricalRateDynamics({a, 0.02, 0.006}).step(0.1).sd, 0.006 * std::sqrt(0.1), 1e-8) << a;
         const CrossCurrencyHullWhiteModel m = model();
         CrossCurrencyExposureEngine engine(m);
         engine.add(CrossCurrencySwap(5.0, 100.0, 110.0, 0.02, 0.03));

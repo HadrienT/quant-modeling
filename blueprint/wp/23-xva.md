@@ -4481,16 +4481,17 @@ the xVA integrals refuse it. A dollar trade has the cube of the one-currency eng
 for bit. The tests are `tests/testHistoricalCurrencies.cpp`.
 
 **In the API** the dollar rate is the 3-month Treasury yield and the euro rate the ECB's 3-month AAA zero rate
-(`EUR.AAA_SPOT_3M`), on their common complete weeks up to the date of the curve, 260 at least. `risk` is then given
+(`EUR.AAA_SPOT_3M`), on their common complete weeks up to the date of the curve, without a gap (the weeks before the last gap are left out), 260 at least. `risk` is then given
 for two currencies, `market.historical_currencies` holds the estimate, and `historical` takes `foreign_*`,
-`fx_drift` and `fx_volatility`. Without a usable history the prices are given as before and `risk_unavailable` says
-why. **P2**: `risk` carries the fifteen quantiles of the value, for one currency too; they came out of the same
+`fx_drift` and `fx_volatility`. Without a usable history, or when the second simulation fails, the prices are given as before and
+`risk_unavailable` says why. **P2**: `risk` carries the fifteen quantiles of the value, for one currency too; they came out of the same
 sort. The page draws the fan and the surface of the measure chosen, and a table of what the scenarios are drawn from.
 
 **No figure shown before moves**: prices, adjustments, capital and the pricing profiles are the same numbers. New are
 the real-world view of two currencies, the fan and the surface under that measure, and the table. The time of
 `two_currencies` with 20 000 paths goes from 0.85 to 1.17 s, and from 4.5 to 5.3 s with initial margin (four cores,
-smallest of three runs).
+smallest of three runs). The second cube is drawn once the first is freed. With initial margin both are needed: above
+1 GiB together the risk measures are left out with the reason, for the production container has 2 GB.
 
 **Limits**:
 

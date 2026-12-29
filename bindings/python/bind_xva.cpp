@@ -1317,7 +1317,6 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         if (!two_currencies || asset_model)
             throw qm_::InvalidInput("xva: historical_currencies is for a netting set in two currencies without a share");
         real_world_currencies = currency_dynamics(historical_currencies.cast<py::dict>());
-        real_world_currencies->validate();
     }
     const bool risk_measures = historical || real_world_currencies;
 
@@ -1417,6 +1416,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     std::optional<qm_::XvaReport> report, uncollateralised;
     std::optional<qm_::ExposureStatistics> risk;
+    std::string risk_note; // why it is missing though it was asked for
     std::vector<qm_::Real> values_today, values_today_error;
     std::size_t pilot_paths = 0;
     std::optional<qm_::simm::TwoSidedMargin> simm_today;
@@ -1550,20 +1550,60 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr, under_stress);
             if (open)
             {
-                if (open->capital) // the historical exposure below still reads the inputs
-                    open->capital->option_underlying = risk_measures ? inputs.capital->option_underlying
-                                                                     : std::move(inputs.capital->option_underlying);
+                if (open->capital)
+                    open->capital->option_underlying = std::move(inputs.capital->option_underlying);
                 uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr, under_stress);
             }
             stressed.reset(); // before the next cube
-            if (risk_measures)
+            if (!risk_measures)
+                return;
+            // Two cubes would not fit the production container: what the
+            // historical exposure does not read of the first goes before the
+            // second is drawn. It reads the values when there is an initial
+            // margin, whose model is fitted on them, and else the grid alone.
+            const auto free_matrix = [](std::vector<qm_::Real> &matrix)
+            { std::vector<qm_::Real>().swap(matrix); };
+            cube.jump.reset();
+            cube.option_underlying.clear();
+            cube.option_exercised_at.clear();
+            open.reset();
+            if (inputs.capital)
+                inputs.capital->option_underlying = {};
+            std::size_t kept = 0;
+            for (std::vector<std::vector<qm_::Real>> *per_trade : {&cube.trade_values, &cube.trade_cashflows})
+                for (std::vector<qm_::Real> &matrix : *per_trade)
+                    if (inputs.initial_margin)
+                        kept += matrix.size() * sizeof(qm_::Real);
+                    else
+                        free_matrix(matrix);
+            const auto real_world_exposure = [&](const auto &simulate)
             {
-                const qm_::ExposurePaths real_world =
-                    two_currency_engine
-                        ? two_currency_engine->simulate(real_world_settings(), workers > 0 ? &pool : nullptr)
-                        : engine.simulate(real_world_settings(), workers > 0 ? &pool : nullptr);
+                const qm_::ExposurePaths real_world = simulate(real_world_settings());
                 // Under the same CSA and initial margin as the report (#154 B3).
                 risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
+            };
+            if (!two_currency_engine)
+            {
+                real_world_exposure([&](const qm_::ExposureSimulationSettings &s)
+                                    { return engine.simulate(s, workers > 0 ? &pool : nullptr); });
+                return;
+            }
+            if (2 * kept > settings.memory_limit_bytes)
+            {
+                risk_note = "with initial margin its scenarios and those of the prices are held together, more than "
+                            "the memory of one computation: ask for fewer paths";
+                return;
+            }
+            // The prices are there: a risk measure that fails does not take
+            // them away.
+            try
+            {
+                real_world_exposure([&](const qm_::ExposureSimulationSettings &s)
+                                    { return two_currency_engine->simulate(s, workers > 0 ? &pool : nullptr); });
+            }
+            catch (const qm_::InvalidInput &e)
+            {
+                risk_note = e.what();
             }
         };
         if (!on_the_card())
@@ -1604,6 +1644,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         out["simm_today"] = py::none();
     out["uncollateralised"] = uncollateralised ? py::object(report_dict(*uncollateralised)) : py::object(py::none());
     out["risk"] = risk ? py::object(exposure_dict(*risk)) : py::object(py::none());
+    out["risk_note"] = risk_note;
     return out;
 }
 
@@ -2163,7 +2204,7 @@ void register_xva(py::module_ &m)
           "the curve the foreign index is read on, when it is not the discount curve; everything is "
           "in domestic currency, on the CPU, without SIMM; historical_currencies (a dict: domestic and foreign "
           "(a, theta, sigma), a = 0 for a random walk, spot_drift, spot_volatility, correlations as above) adds the "
-          "risk-measure profiles, without a share. "
+          "risk-measure profiles, without a share; risk_note says why they are missing if they could not be computed. "
           "foreign with assets (a list of dicts: name, spot, dividend_yield, volatility, rate_correlation, "
           "index) holds shares instead, each with a known yield and lognormal under the Hull-White rate; "
           "correlations is then the matrix between them (left out with one share). The trades on them are "

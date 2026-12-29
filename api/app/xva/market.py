@@ -26,7 +26,6 @@ from .base import (
     FOREIGN_HISTORY_SERIES,
     HISTORY_SERIES,
     HISTORY_SINCE,
-    XvaInputError,
     XvaUnavailable,
     _BUSINESS_DAYS,
 )
@@ -249,10 +248,10 @@ def _historical_rate(
         given[prefix + "sigma"],
     )
     if not reverts and (a is None) != (theta is None):
-        raise XvaInputError(
-            f"The history of {series} shows no mean reversion, so neither its speed "
+        raise xva_fx.TwoCurrencyUnavailable(
+            f"the history of {series} shows no mean reversion, so neither its speed "
             f"nor its level can be estimated: set both `{prefix}mean_reversion` and "
-            f"`{prefix}long_run_rate`, or neither."
+            f"`{prefix}long_run_rate`, or neither"
         )
     if reverts:
         a = estimate["mean_reversion"] if a is None else a
@@ -288,8 +287,9 @@ def _historical_currencies(req: XvaRequest, as_of: date) -> HistoricalCurrencies
     )
     if len(levels) < _MIN_HISTORY_WEEKS:
         raise xva_fx.TwoCurrencyUnavailable(
-            f"only {len(levels)} common weeks of {HISTORY_SERIES}, "
-            f"{FOREIGN_HISTORY_SERIES} and EUR/USD are in the store, and it takes "
+            f"{HISTORY_SERIES}, {FOREIGN_HISTORY_SERIES} and EUR/USD have only "
+            f"{len(levels)} common weeks in a row in the store up to "
+            f"{as_of.isoformat()}, since their last gap, and it takes "
             f"{_MIN_HISTORY_WEEKS}"
         )
     try:

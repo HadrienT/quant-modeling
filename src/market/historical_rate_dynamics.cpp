@@ -39,8 +39,12 @@ namespace quantModeling
     HistoricalRateDynamics::Step HistoricalRateDynamics::step(Time dt) const
     {
         const Real b = std::exp(-mean_reversion * dt);
-        const Real sd = mean_reversion > 0.0 ? sigma * std::sqrt((1.0 - b * b) / (2.0 * mean_reversion))
-                                             : sigma * std::sqrt(dt);
+        // 1 - b² loses its digits when the rate hardly reverts over the step.
+        const Real sd = mean_reversion * dt > 1e-7
+                            ? sigma * std::sqrt((1.0 - b * b) / (2.0 * mean_reversion))
+                            : sigma * std::sqrt(mean_reversion > 0.0
+                                                    ? -std::expm1(-2.0 * mean_reversion * dt) / (2.0 * mean_reversion)
+                                                    : dt);
         return {b, mean_reversion > 0.0 ? long_run_rate * (1.0 - b) : 0.0, sd};
     }
 

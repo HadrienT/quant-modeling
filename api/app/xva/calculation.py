@@ -720,7 +720,18 @@ def compute(
             "estimates that change with the window; the risk measures depend on them."
         )
     if currencies is not None:
-        warnings.append(_real_world_warning(currencies))
+        warnings.append(_real_world_warning(currencies, rates.as_of))
+    else:
+        unread = [
+            name
+            for name, value in req.historical.model_dump().items()
+            if value is not None and name.startswith(("foreign_", "fx_"))
+        ]
+        if unread and foreign is None:
+            warnings.append(
+                f"{', '.join(unread)}: read for a netting set in two currencies only, "
+                "which this one is not."
+            )
     rows = []
     for spec, trade, value, value_error, c in zip(
         specs,
@@ -789,7 +800,13 @@ def compute(
         risk=(
             ExposureProfileOut(**_profile(result["risk"])) if result["risk"] else None
         ),
-        risk_unavailable=risk_unavailable,
+        risk_unavailable=risk_unavailable
+        or (
+            "The real-world measure could not be computed: "
+            f"{result['risk_note']}. The profiles are those of the pricing measure."
+            if result["risk_note"]
+            else None
+        ),
         adjustments=_adjustments(result),
         adjustments_uncollateralised=_adjustments(open_set) if open_set else None,
         jump_at_default=(
@@ -909,7 +926,11 @@ def compute(
     )
 
 
-def _real_world_warning(h: HistoricalCurrencies) -> str:
+#: Older than this, the history no longer ends where the prices are read.
+_HISTORY_STALE_DAYS = 35
+
+
+def _real_world_warning(h: HistoricalCurrencies, as_of: date) -> str:
     """What the risk measures of two currencies rest on that the data do not say."""
     walks = [
         r.currency
@@ -923,6 +944,11 @@ def _real_world_warning(h: HistoricalCurrencies) -> str:
         "long-run rates and mean reversions are not, and the risk measures depend "
         "on them."
     )
+    if (as_of - h.until).days > _HISTORY_STALE_DAYS:
+        text += (
+            f" That history stops {(as_of - h.until).days} days before the curves: a "
+            "series is no longer fed."
+        )
     if walks:
         text += (
             f" The history of the {' and '.join(walks)} rate shows no mean "

@@ -399,7 +399,8 @@ def weekly_levels(
 ) -> pd.DataFrame:
     """The two rates (decimals) and the exchange rate (dollars per euro) at the
     end of each complete week up to `as_of`, one column each, without a gap: the
-    weeks after the last one that misses an observation."""
+    weeks after the last one that misses an observation, because the estimate
+    assumes steps of one length."""
     eur_rows = db.rates_history("intl", foreign_series, since)
     usd = db.fred_series(domestic_series, since)
     try:
