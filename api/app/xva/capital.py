@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple, Union
 
 
 from .. import db
@@ -17,6 +17,7 @@ from ..xva_schemas import (
     StressedCapitalOut,
     StressWindow,
     XvaRequest,
+    XvaSensitivitiesRequest,
 )
 from .base import XvaInputError, XvaUnavailable
 from .demos import _Spec
@@ -24,7 +25,9 @@ from .market import _Rates, _stress_window
 from .trades import _has_asset, _two_currencies
 
 
-def _margin_model(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
+def _margin_model(
+    req: Union[XvaRequest, XvaSensitivitiesRequest], specs: List[_Spec]
+) -> Tuple[str, str]:
     """The model of the initial margin, and why. SIMM needs the sensitivities
     of every trade in every scenario: closed forms for swaps and European
     swaptions, tables for a Bermudan, a regression for a script, which takes
@@ -119,7 +122,9 @@ def _default_rate(rating: str) -> HistoricalDefaultRate:
     )
 
 
-def _capital_method(req: XvaRequest, specs: List[_Spec]) -> Tuple[str, str]:
+def _capital_method(
+    req: Union[XvaRequest, XvaSensitivitiesRequest], specs: List[_Spec]
+) -> Tuple[str, str]:
     """How the exposure at default is measured, and why. The standardised
     approach works from a supervisory description of each trade (asset class,
     notional, dates, side), which a script does not carry; the internal models
@@ -270,7 +275,7 @@ def _stressed_warnings(stressed: StressedCapitalOut) -> List[str]:
 
 
 def _capital_inputs(
-    req: XvaRequest,
+    req: Union[XvaRequest, XvaSensitivitiesRequest],
     counterparty: CreditInput,
     default_rate: Optional[HistoricalDefaultRate],
     method: str,

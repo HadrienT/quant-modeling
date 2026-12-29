@@ -4,6 +4,7 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
+#include "quantModeling/risk/regulatory/sa_ccr_path.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/rng.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // blueprint/wp/23-xva.md § « #154 X8-A6 »: the sensitivities under initial
@@ -631,18 +633,20 @@ namespace quantModeling
                 t.maturity = t.end = 5.0;
                 in.capital->trades.push_back(t);
                 t.hedging_set = "EUR";
-                t.notional = 4.4e6;
+                t.notional = 4e6 * x[8]; // converted at the exchange rate
                 t.maturity = t.end = 4.0;
                 t.long_primary_risk_factor = false;
                 in.capital->trades.push_back(t);
                 t = {};
                 t.subclass = sa_ccr::SubClass::ForeignExchange;
                 t.hedging_set = "EURUSD";
-                t.notional = 2.2e6;
+                t.notional = 2e6 * x[8];
                 t.maturity = 3.0;
                 in.capital->trades.push_back(t);
                 in.capital->margin = sa_ccr::MarginAgreement{};
                 in.capital->margin->threshold = 3e4;
+                if constexpr (std::is_same_v<Inputs, XvaRiskInputs>)
+                    in.capital_follows_spot = {false, true, true};
                 return in;
             }
         };
@@ -748,4 +752,84 @@ namespace quantModeling
     }
 
     INSTANTIATE_TEST_SUITE_P(Cases, TwoFactorMarginCapitalRisks, ::testing::Bool());
+
+    // Without collateral the capital is mostly its add-on, half of which is
+    // converted at the exchange rate; so are the weights of the effective
+    // maturity.
+    TEST(TwoFactorCapitalRisks, TheAddOnsConvertedAtTheSpotMoveWithIt)
+    {
+        TwoCurrencies base;
+        base.b = 0.0;
+        const auto inputs = [](const TwoCurrencies &m)
+        {
+            XvaRiskInputs in = m.inputs<XvaRiskInputs>(ExposureMethod::SaCcr);
+            in.csa.reset();
+            in.initial_margin.reset();
+            in.capital->margin.reset();
+            return in;
+        };
+        const auto kva = [&](Real spot)
+        {
+            TwoCurrencies m = base;
+            m.x[8] = spot;
+            return m.on(false, [&](CrossCurrencyExposureEngine &e)
+                        { return e.xva_values(settings(512), inputs(m)); })
+                .values[static_cast<std::size_t>(XvaOutput::Kva)]
+                .value;
+        };
+        const XvaRiskInputs in = inputs(base);
+        const auto run = [&](const XvaRiskInputs &with)
+        { return base.on(false, [&](CrossCurrencyExposureEngine &e)
+                         { return e.xva_risks(settings(512), with); }); };
+        const XvaRisks risks = run(in);
+        const std::size_t spot = static_cast<std::size_t>(
+            std::find(risks.factors.begin(), risks.factors.end(), XvaRiskFactor::Spot) - risks.factors.begin());
+        const Real h = 1e-6, bump = (kva(base.x[8] + h) - kva(base.x[8] - h)) / (2.0 * h);
+        EXPECT_NEAR(risks.risk(XvaOutput::Kva, spot).value, bump, 1e-5 * std::abs(bump));
+
+        // Left out, or not one per trade, it is refused.
+        XvaRiskInputs wrong = in;
+        wrong.capital_follows_spot.clear();
+        EXPECT_THROW(run(wrong), InvalidInput);
+        wrong.capital_follows_spot = {false, true};
+        EXPECT_THROW(run(wrong), InvalidInput);
+    }
+
+    namespace
+    {
+        /// A number and its derivative.
+        struct WithSlope
+        {
+            Real v = 0.0, d = 0.0;
+            WithSlope(Real value = 0.0, Real slope = 0.0)
+                : v(value), d(slope) {}
+            friend WithSlope operator+(WithSlope a, WithSlope b) { return {a.v + b.v, a.d + b.d}; }
+            friend WithSlope operator*(WithSlope a, WithSlope b) { return {a.v * b.v, a.d * b.v + a.v * b.d}; }
+            friend WithSlope operator/(WithSlope a, WithSlope b)
+            {
+                const Real q = a.v / b.v;
+                return {q, (a.d - q * b.d) / b.v};
+            }
+            friend bool operator<(WithSlope a, WithSlope b) { return a.v < b.v; }
+            friend WithSlope exp(WithSlope a) { return {std::exp(a.v), std::exp(a.v) * a.d}; }
+        };
+    } // namespace
+
+    // An option about to expire far out of the money: its add-on underflows,
+    // under a value well below the collateral. Slope 0 x inf before.
+    TEST(SaCcrMultiplier, HasASlopeOnAVanishingAddOnAndTheSameValue)
+    {
+        for (const Real add_on : {1e4, 1.0, 1e-50, 1e-140, 1e-153, 1e-200, 1e-300})
+        {
+            const WithSlope m = sa_ccr::multiplier_of(WithSlope(-1e5, 1.0), WithSlope(add_on, 1.0));
+            EXPECT_TRUE(std::isfinite(m.d)) << add_on;
+            EXPECT_EQ(m.v, 0.05 + 0.95 * std::exp(-1e5 / (1.9 * add_on))) << add_on;
+        }
+        // Around the switch to the floor, no bit moves.
+        for (Real x = 48.0; x < 52.0; x += 0.01)
+            EXPECT_EQ(sa_ccr::multiplier_of(-1.9 * x, 1.0),
+                      sa_ccr::multiplier_floor +
+                          (1.0 - sa_ccr::multiplier_floor) *
+                              std::exp(-1.9 * x / (2.0 * (1.0 - sa_ccr::multiplier_floor))));
+    }
 } // namespace quantModeling
