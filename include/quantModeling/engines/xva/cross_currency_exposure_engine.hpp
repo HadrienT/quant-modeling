@@ -408,8 +408,13 @@ namespace quantModeling
      * the exchange rate is asset 0, so the trades of the two-currency engine
      * keep their paths to the bit, and the shares follow it.
      *
-     * On the CPU, under the pricing measure: no historical scenarios, no
-     * SIMM, no device. Closed forms, and two kinds of trades fitted on a
+     * **Under the historical measure**
+     * (ExposureSimulationSettings::historical_currencies, #154 M2) both short
+     * rates and the exchange rate move as they have, on the same draws, and
+     * each trade is still priced on each path by this model; two currencies
+     * without a share, and trades in closed form.
+     *
+     * On the CPU: no SIMM, no device. Closed forms, and two kinds of trades fitted on a
      * pilot drawn before the run (ExposureSimulationSettings::pilot_paths):
      * options with an early exercise, and payoff scripts on one asset
      * (engines/xva/spot_script_future_value.hpp); no rate trade valued by
@@ -453,8 +458,10 @@ namespace quantModeling
          * @param scenarios when given, receives the factors of every path.
          * @throws InvalidInput without any trade, with zero paths, when the
          *         cube would exceed the memory limit, or when the settings
-         *         ask for what this engine does not do (historical measure,
-         *         SIMM, the GPU).
+         *         ask for what this engine does not do (SIMM, the GPU; the
+         *         historical measure of one rate, or that of two currencies
+         *         with a share, a jump at default or a trade valued by
+         *         regression).
          */
         ExposurePaths simulate(const ExposureSimulationSettings &settings = {},
                                ThreadPool *pool = nullptr,

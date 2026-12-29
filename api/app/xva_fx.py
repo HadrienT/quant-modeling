@@ -394,6 +394,42 @@ def weekly_changes(as_of: date) -> Tuple[pd.Series, pd.Series, pd.Series]:
     return d_usd, d_eur, d_fx
 
 
+def weekly_levels(
+    domestic_series: str, foreign_series: str, since: date, as_of: date
+) -> pd.DataFrame:
+    """The two rates (decimals) and the exchange rate (dollars per euro) at the
+    end of each complete week up to `as_of`, one column each, without a gap: the
+    weeks after the last one that misses an observation."""
+    eur_rows = db.rates_history("intl", foreign_series, since)
+    usd = db.fred_series(domestic_series, since)
+    try:
+        spot = fx.pair_history(FOREIGN, DOMESTIC, since)
+    except fx.FxUnavailable as exc:
+        raise TwoCurrencyUnavailable(str(exc)) from exc
+    if usd.empty or not eur_rows:
+        raise TwoCurrencyUnavailable(
+            f"no history of {domestic_series} or {foreign_series} in the store "
+            "(data-ingest's fred-macro and intl-rates)"
+        )
+    eur = pd.Series([v for _, v in eur_rows], index=[d for d, _ in eur_rows])
+    weekly = [
+        # _weekly labels the week in progress `as_of`: only whole weeks here,
+        # because the estimate assumes steps of one length.
+        w[w.index.dayofweek == 4]
+        for w in (
+            _weekly(usd, as_of) / 100.0,
+            _weekly(eur, as_of) / 100.0,
+            _weekly(spot, as_of),
+        )
+    ]
+    levels = pd.concat(weekly, axis=1, join="inner").dropna().sort_index()
+    levels.columns = ["domestic", "foreign", "spot"]
+    gaps = levels.index.to_series().diff() > pd.Timedelta(days=7)
+    if gaps.any():
+        levels = levels[levels.index >= gaps[gaps].index[-1]]
+    return levels
+
+
 def _correlations(as_of: date) -> Correlations:
     """The exchange rate is in dollars per euro: a positive correlation with
     the dollar rate means the euro rises when dollar rates do."""

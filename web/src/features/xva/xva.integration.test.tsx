@@ -320,12 +320,14 @@ describe("exposure", () => {
 		await userEvent.click(
 			screen.getByRole("button", { name: "Real-world measure" }),
 		);
-		// Other scenarios, another exposure; the fan is the pricing measure's.
+		// Other scenarios, another exposure, with its own fan (#154 P2).
 		expect(swap.risk!.epe).not.toBe(swap.exposure.epe);
 		expect(screen.getByText(amount(swap.risk!.epe))).toBeInTheDocument();
-		expect(screen.getByText("± 1,908")).toBeInTheDocument();
-		expect(screen.queryByText(fan)).not.toBeInTheDocument();
-		expect(screen.queryByText(surface)).not.toBeInTheDocument();
+		expect(
+			screen.getByText(`± ${amount(swap.risk!.epe_error)}`),
+		).toBeInTheDocument();
+		expect(screen.getByText(fan)).toBeInTheDocument();
+		expect(screen.getAllByText(surface).length).toBeGreaterThan(0);
 	});
 });
 
@@ -387,14 +389,69 @@ describe("two currencies", () => {
 		).toBeInTheDocument();
 	});
 
-	it("has the pricing measure only, and says why", () => {
+	it("has the real-world measure too, with what it was drawn from", async () => {
 		wrap(<ExposurePanel data={ccs} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Real-world measure" }),
+		);
+		expect(screen.getByText(amount(ccs.risk!.epe))).toBeInTheDocument();
+		// The fan and the surface are those of this measure.
+		expect(
+			screen.getByText("1–99 %, 5–95 % and 20–80 % of the value"),
+		).toBeInTheDocument();
+		expect(
+			screen.getAllByText(/Value of the netting set: scenario × time/).length,
+		).toBeGreaterThan(0);
+		const table = screen.getByRole("table", {
+			name: "What the real-world scenarios are drawn from",
+		});
+		const h = ccs.market.historical_currencies!;
+		expect(
+			within(table).getByRole("row", { name: /^EUR 3-month rate/ }),
+		).toHaveTextContent(
+			`${h.foreign.mean_reversion.toFixed(2)} ± ${h.foreign.mean_reversion_std_error!.toFixed(2)}`,
+		);
+		expect(
+			within(table).getByRole("row", { name: /^EUR\/USD/ }),
+		).toHaveTextContent("today's");
+	});
+
+	it("says which parameters were set, and which the history does not show", async () => {
+		const h = ccs.market.historical_currencies!;
+		wrap(
+			<ExposurePanel
+				data={{
+					...ccs,
+					market: {
+						...ccs.market,
+						historical_currencies: {
+							...h,
+							foreign: { ...h.foreign, mean_reversion: 0, long_run_rate: null },
+							fx_drift: 0.02,
+							overridden: ["fx_drift", "sigma"],
+						},
+					},
+				}}
+			/>,
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Real-world measure" }),
+		);
+		const row = (name: RegExp) => screen.getByRole("row", { name });
+		expect(row(/^EUR 3-month rate/)).toHaveTextContent("none seen");
+		expect(row(/^USD 3-month rate/)).toHaveTextContent(/bp set/);
+		expect(row(/^EUR\/USD/)).toHaveTextContent("2.0 % a year");
+	});
+
+	it("has the pricing measure only without a usable history, and says why", () => {
+		const reason = "The real-world measure could not be estimated.";
+		wrap(
+			<ExposurePanel data={{ ...ccs, risk: null, risk_unavailable: reason }} />,
+		);
 		expect(
 			screen.queryByRole("button", { name: "Real-world measure" }),
 		).not.toBeInTheDocument();
-		expect(
-			screen.getByText(/real-world measure is estimated here for one interest/),
-		).toBeInTheDocument();
+		expect(screen.getByText(reason)).toBeInTheDocument();
 		// The exposure rises to the final exchange: its peak is at the end.
 		const { ee, times } = ccs.exposure;
 		const peak = times[ee.indexOf(Math.max(...ee))]!;

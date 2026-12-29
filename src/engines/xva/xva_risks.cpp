@@ -819,7 +819,7 @@ namespace quantModeling
             throw InvalidInput("exposure engine: no trade");
         if (settings.jump_at_default)
             throw InvalidInput("xVA risks: the sensitivities do not cover a jump at default");
-        if (settings.historical)
+        if (settings.historical || settings.historical_currencies)
             throw InvalidInput("xVA risks: adjustments are prices and need the pricing measure");
         if (!(inputs.lgd_counterparty >= 0.0 && inputs.lgd_counterparty <= 1.0) ||
             !(inputs.lgd_own >= 0.0 && inputs.lgd_own <= 1.0))

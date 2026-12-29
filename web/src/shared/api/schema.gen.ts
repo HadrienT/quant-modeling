@@ -3177,8 +3177,18 @@ export interface components {
              * @description Standard error of the PFE at each date, from the order statistics around the quantile
              */
             pfe_error: number[];
+            /**
+             * Quantile Levels
+             * @description Levels of the quantiles of the netting set's value
+             */
+            quantile_levels: number[];
             /** Times */
             times: number[];
+            /**
+             * Value Quantiles
+             * @description value_quantiles[k][i]: the quantile quantile_levels[k] of the value at times[i] — the distribution the profiles summarise
+             */
+            value_quantiles: number[][];
         };
         /** FactorRegression */
         FactorRegression: {
@@ -4275,6 +4285,50 @@ export interface components {
             market_density?: ((number | null)[] | null)[] | null;
         };
         /**
+         * HistoricalCurrencies
+         * @description The real-world dynamics of the two short rates and of the exchange rate,
+         *     estimated together on weekly observations.
+         */
+        HistoricalCurrencies: {
+            /** Correlation Domestic Fx */
+            correlation_domestic_fx: number;
+            /** Correlation Foreign Fx */
+            correlation_foreign_fx: number;
+            /** Correlation Rates */
+            correlation_rates: number;
+            domestic: components["schemas"]["HistoricalRate"];
+            /** Estimated Fx Drift */
+            estimated_fx_drift: number;
+            /** Estimated Fx Volatility */
+            estimated_fx_volatility: number;
+            foreign: components["schemas"]["HistoricalRate"];
+            /**
+             * Fx Drift
+             * @description Expected relative change per year: 0 unless the request sets it
+             */
+            fx_drift: number;
+            /** Fx Drift Std Error */
+            fx_drift_std_error: number;
+            /** Fx Volatility */
+            fx_volatility: number;
+            /** Fx Volatility Std Error */
+            fx_volatility_std_error: number;
+            /** Observations */
+            observations: number;
+            /** Overridden */
+            overridden: string[];
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
+        /**
          * HistoricalDefaultRate
          * @description The default rate of a rating category on record: the average of the
          *     yearly rates the agency reported to ESMA (CEREP).
@@ -4337,12 +4391,59 @@ export interface components {
          *     Any field left out takes the value estimated on the stored history.
          */
         HistoricalInput: {
+            /** Foreign Long Run Rate */
+            foreign_long_run_rate?: number | null;
+            /** Foreign Mean Reversion */
+            foreign_mean_reversion?: number | null;
+            /** Foreign Sigma */
+            foreign_sigma?: number | null;
+            /**
+             * Fx Drift
+             * @description Expected relative change of the exchange rate per year. Left out it is 0, not the estimate, which a sample determines poorly
+             */
+            fx_drift?: number | null;
+            /** Fx Volatility */
+            fx_volatility?: number | null;
             /** Long Run Rate */
             long_run_rate?: number | null;
             /** Mean Reversion */
             mean_reversion?: number | null;
             /** Sigma */
             sigma?: number | null;
+        };
+        /**
+         * HistoricalRate
+         * @description One of the two short rates of a netting set in two currencies.
+         */
+        HistoricalRate: {
+            /** Currency */
+            currency: string;
+            /** Estimated Long Run Rate */
+            estimated_long_run_rate: number | null;
+            /** Estimated Mean Reversion */
+            estimated_mean_reversion: number | null;
+            /** Estimated Sigma */
+            estimated_sigma: number;
+            /**
+             * Long Run Rate
+             * @description None for a random walk
+             */
+            long_run_rate: number | null;
+            /** Long Run Rate Std Error */
+            long_run_rate_std_error: number | null;
+            /**
+             * Mean Reversion
+             * @description 0 for a random walk from today's rate: the history shows no mean reversion
+             */
+            mean_reversion: number;
+            /** Mean Reversion Std Error */
+            mean_reversion_std_error: number | null;
+            /** Series */
+            series: string;
+            /** Sigma */
+            sigma: number;
+            /** Sigma Std Error */
+            sigma_std_error: number;
         };
         /** HistoryPointView */
         HistoryPointView: {
@@ -9944,6 +10045,7 @@ export interface components {
             equity_correlations: components["schemas"]["EquityCorrelation"][];
             foreign?: components["schemas"]["ForeignMarket"] | null;
             historical: components["schemas"]["HistoricalDynamics"] | null;
+            historical_currencies?: components["schemas"]["HistoricalCurrencies"] | null;
             hull_white: components["schemas"]["HullWhiteInput"];
             own: components["schemas"]["CreditInput"];
             /** Recovery */

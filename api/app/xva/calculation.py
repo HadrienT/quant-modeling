@@ -25,6 +25,7 @@ from ..xva_schemas import (
     ExposureProfileOut,
     ForeignMarket,
     FxVolatilityPoint,
+    HistoricalCurrencies,
     HistoricalDynamics,
     HullWhiteInput,
     InitialMarginOut,
@@ -54,8 +55,10 @@ from .demos import PORTFOLIOS, _Spec
 from .market import (
     _Rates,
     _credit_warning,
+    _currencies_argument,
     _hazard_curve,
     _historical,
+    _historical_currencies,
     _party,
     _rates_market,
     _spreads,
@@ -430,14 +433,20 @@ def _is_detailed(req: XvaRequest) -> bool:
     )
 
 
-def _is_large(req: XvaRequest, specs: List[_Spec], second: Optional[dict]) -> bool:
+def _is_large(
+    req: XvaRequest,
+    specs: List[_Spec],
+    second: Optional[dict],
+    real_world: bool = False,
+) -> bool:
+    """`real_world`: a second cube beside it, for the risk measures."""
     if _is_detailed(req):
         return True
     if req.wrong_way_rates != 0.0:  # never reduced on a card: the whole cube
         return True
     return second is not None and (
         any(s.kind in _READS_PAST for s in specs)
-        or len(specs) * req.paths > _LARGE_BOOK
+        or len(specs) * req.paths * (2 if real_world else 1) > _LARGE_BOOK
     )
 
 
@@ -536,6 +545,8 @@ def compute(
         )
     counterparty, own = credit_curves or _parties(req, rates, warnings, today)
     historical: Optional[HistoricalDynamics] = None
+    currencies: Optional[HistoricalCurrencies] = None
+    risk_unavailable: Optional[str] = None
     if req.device == "gpu" and (_has_asset(specs) or _two_currencies(specs)):
         raise XvaInputError(
             "The simulation of a share with the interest rate runs on the CPU: "
@@ -556,8 +567,23 @@ def compute(
     second: Optional[dict] = None  # what is simulated beside the dollar rate
     if equity is not None:
         trades, second = _asset_trades(specs, rates, equity, volatilities, foreign)
+        risk_unavailable = (
+            "The real-world measure is estimated here for interest rates and the "
+            "exchange rate. With a share it would take its expected return as well, "
+            "which no data pins down: the profiles are those of the pricing measure."
+        )
     elif foreign is not None:
         trades, second = _two_currency_trades(specs, rates, foreign), foreign.argument()
+        try:
+            currencies = _historical_currencies(req, rates.as_of)
+        except xva_fx.TwoCurrencyUnavailable as exc:
+            # The prices do not need the history: they are given without the
+            # risk measures, and the response says why.
+            risk_unavailable = (
+                "The real-world measure of two rates and their exchange rate could "
+                f"not be estimated: {exc}. The profiles are those of the pricing "
+                "measure."
+            )
     else:
         historical = _historical(req)
         trades = _trades(specs, rates)
@@ -598,7 +624,7 @@ def compute(
     )
     cancellation.check()  # after the market reads and calibrations (#358)
     try:
-        with _in_turn(_is_large(req, specs, second)):
+        with _in_turn(_is_large(req, specs, second, currencies is not None)):
             result = qm.xva_netting_set(
                 rates.times,
                 rates.dfs,
@@ -637,6 +663,9 @@ def compute(
                 wrong_way_everywhere=req.wrong_way_everywhere,
                 own_wrong_way_b=req.own_wrong_way_risk / NOTIONAL,
                 funding_detail=req.funding_detail,
+                historical_currencies=(
+                    _currencies_argument(currencies) if currencies is not None else None
+                ),
             )
     except RuntimeError as exc:
         unfitted = _UNFITTED.match(str(exc))
@@ -690,6 +719,8 @@ def compute(
             "The long-run rate and the mean reversion of the historical measure are "
             "estimates that change with the window; the risk measures depend on them."
         )
+    if currencies is not None:
+        warnings.append(_real_world_warning(currencies))
     rows = []
     for spec, trade, value, value_error, c in zip(
         specs,
@@ -758,19 +789,7 @@ def compute(
         risk=(
             ExposureProfileOut(**_profile(result["risk"])) if result["risk"] else None
         ),
-        risk_unavailable=(
-            "The real-world measure is estimated here for one interest rate. With a "
-            "share it would take its expected return as well, which no data pins "
-            "down: the profiles are those of the pricing measure."
-            if equity is not None
-            else (
-                None
-                if foreign is None
-                else "The real-world measure is estimated here for one interest rate. "
-                "With two currencies it would take the joint history of two rates and "
-                "of the exchange rate: the profiles are those of the pricing measure."
-            )
-        ),
+        risk_unavailable=risk_unavailable,
         adjustments=_adjustments(result),
         adjustments_uncollateralised=_adjustments(open_set) if open_set else None,
         jump_at_default=(
@@ -844,6 +863,7 @@ def compute(
             own=own,
             recovery=req.recovery,
             historical=historical,
+            historical_currencies=currencies,
             default_rate=default_rate,
             foreign=_foreign_market(foreign) if foreign is not None else None,
             equities=(
@@ -884,8 +904,37 @@ def compute(
             and (foreign is not None or equity is not None),
             issuers=bool(counterparty.issuer or own.issuer),
             rates_hazard=req.wrong_way_rates != 0.0,
+            real_world_currencies=currencies is not None,
         ),
     )
+
+
+def _real_world_warning(h: HistoricalCurrencies) -> str:
+    """What the risk measures of two currencies rest on that the data do not say."""
+    walks = [
+        r.currency
+        for r in (h.domestic, h.foreign)
+        if r.estimated_mean_reversion is None
+    ]
+    text = (
+        "The real-world measure of the two rates and the exchange rate is estimated "
+        f"on {h.observations} weeks from {h.since.isoformat()} to "
+        f"{h.until.isoformat()}. Volatilities and correlations are well determined; "
+        "long-run rates and mean reversions are not, and the risk measures depend "
+        "on them."
+    )
+    if walks:
+        text += (
+            f" The history of the {' and '.join(walks)} rate shows no mean "
+            "reversion: unless set, it moves around today's level."
+        )
+    if "fx_drift" not in h.overridden:
+        text += (
+            " The exchange rate is expected to stay where it is: its past drift, "
+            f"{100.0 * h.estimated_fx_drift:.1f} % a year, is known to "
+            f"± {100.0 * h.fx_drift_std_error:.1f} % only and is not used."
+        )
+    return text
 
 
 def _without_smile(share: "AssetMarket", specs: List[_Spec]) -> List[_Spec]:
@@ -1817,6 +1866,7 @@ def market_inputs(response: XvaResponse) -> List[Tuple[str, str, str, object]]:
             if m.historical is not None
             else []
         )
+        + _historical_currencies_input(m.historical_currencies)
         + _foreign_inputs(m.foreign)
         + [i for e in m.equities for i in _equity_inputs(e)]
         + [
@@ -1897,6 +1947,34 @@ def _equity_inputs(e: EquityMarket) -> List[Tuple[str, str, str, object]]:
             for _ in e.option_smiles[:1]
         ]
     )
+
+
+def _historical_currencies_input(
+    h: Optional[HistoricalCurrencies],
+) -> List[Tuple[str, str, str, object]]:
+    if h is None:
+        return []
+    return [
+        (
+            f"rate_history:{h.domestic.series}:{h.foreign.series}:EURUSD",
+            "db:macro.fred_series,macro.intl_rates,fx.ecb_reference_rates",
+            h.until.isoformat(),
+            [
+                [
+                    r.estimated_mean_reversion,
+                    r.estimated_long_run_rate,
+                    r.estimated_sigma,
+                ]
+                for r in (h.domestic, h.foreign)
+            ]
+            + [
+                h.estimated_fx_volatility,
+                h.correlation_rates,
+                h.correlation_domestic_fx,
+                h.correlation_foreign_fx,
+            ],
+        )
+    ]
 
 
 def _foreign_inputs(f: Optional[ForeignMarket]) -> List[Tuple[str, str, str, object]]:
