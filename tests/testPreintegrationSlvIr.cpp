@@ -134,6 +134,32 @@ namespace quantModeling
         EXPECT_LT(error[2], 4.0 * error[3]);
     }
 
+    /// The step takes sqrt(max(v, 1e-10)): far below Feller a rounding error on
+    /// v is multiplied each time a path comes back near 0 (issue #894), so two
+    /// machines' risks part by more than the rounding. One ulp on v0 shows it
+    /// on one; at Feller's limit it does not.
+    TEST(PreintegrationSlvIr, OneUlpMovesTheRisksBelowFellerOnly)
+    {
+        const std::string script = products()[1].script;
+        const auto moved = [&](double xi)
+        {
+            SLVSimModel<Real> m = slv<Real>(false, xi), up = slv<Real>(false, xi, std::nextafter(kV0, 1.0));
+            std::string why;
+            const auto a = simulate_script_aad_ir(product<Real>(script), m, 4096, 23, why);
+            const auto b = simulate_script_aad_ir(product<Real>(script), up, 4096, 23, why);
+            double largest = 0.0, gap = 0.0;
+            for (std::size_t i = 0; i < a->risks.size(); ++i)
+            {
+                largest = std::max(largest, std::fabs(a->risks[i]));
+                gap = std::max(gap, std::fabs(a->risks[i] - b->risks[i]));
+                EXPECT_LE(std::fabs(a->risks[i] - b->risks[i]), 1e-3 * a->risk_std_errors[i] + 1e-10 * largest);
+            }
+            return gap / largest;
+        };
+        EXPECT_GT(moved(kXi), 1e-10);
+        EXPECT_LT(moved(kXiAtFeller), 1e-12);
+    }
+
     /// The pillars among the risks: moving every forward by 1 % is moving the spot.
     TEST(PreintegrationSlvIr, OnAForwardCurveThePillarsAreRisksToo)
     {

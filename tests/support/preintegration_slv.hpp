@@ -48,9 +48,12 @@ namespace quantModeling::test_support::preintegration_slv
 
     /// SPY's fit of 2026-11-18 (Feller 0.13) under a bent leverage, weekly
     /// steps. `steep`: a far more bent one, where levels have no root within
-    /// the walks' reach and ln S jumps along the line.
+    /// the walks' reach and ln S jumps along the line. `xi`: kXiAtFeller where
+    /// two machines must agree to the rounding.
+    constexpr double kV0 = 0.0485, kXi = 1.377;
+    constexpr double kXiAtFeller = 0.49; ///< 2 kappa theta / xi^2 = 1.03
     template <class T = Real>
-    SLVSimModel<T> slv(bool steep = false)
+    SLVSimModel<T> slv(bool steep = false, double xi = kXi, double v0 = kV0)
     {
         const std::vector<Real> K{10.0, 70.0, 85.0, 100.0, 115.0, 135.0, 300.0}, times{0.25, 0.5, 1.0};
         std::vector<T> L;
@@ -59,7 +62,7 @@ namespace quantModeling::test_support::preintegration_slv
         for (const double bent : by_strike)
             for (const double later : {1.0, 1.05, 1.1})
                 L.push_back(T(bent * later));
-        return SLVSimModel<T>(T(100.0), T(0.05), T(0.02), T(0.0485), T(3.314), T(0.0374), T(1.377), T(-0.70), K, times, L,
+        return SLVSimModel<T>(T(100.0), T(0.05), T(0.02), T(v0), T(3.314), T(0.0374), T(xi), T(-0.70), K, times, L,
                               1.0 / 52.0);
     }
 } // namespace quantModeling::test_support::preintegration_slv

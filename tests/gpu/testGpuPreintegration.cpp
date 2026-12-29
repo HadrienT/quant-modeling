@@ -151,7 +151,11 @@ namespace quantModeling
     }
 
     /// SLV, on a line: the CPU's run of the same program, whose roots are not
-    /// the tape's to the last digit (testPreintegrationSlvIr.cpp).
+    /// the tape's to the last digit (testPreintegrationSlvIr.cpp). At
+    /// Feller's limit to the rounding. Far below it the two machines' paths
+    /// part near v = 0 (issue #894; PreintegrationSlvIr.
+    /// OneUlpMovesTheRisksBelowFellerOnly shows it on one machine): there the
+    /// risks agree to a thousandth of their errors.
     TEST_F(GpuPreintegrationTest, SlvRisksAreTheProgramsOnTheCpu)
     {
         namespace on_line = test_support::preintegration_slv;
@@ -161,17 +165,33 @@ namespace quantModeling
                 if (on_curve && std::string(c.name) != "up-and-out")
                     continue;
                 const std::string what = std::string(c.name) + (on_curve ? ", curve" : "");
-                SLVSimModel<Real> m = on_line::slv<Real>(), h = on_line::slv<Real>();
-                if (on_curve)
+                for (const double xi : {on_line::kXiAtFeller, on_line::kXi})
                 {
-                    ASSERT_TRUE(m.set_forward_curve(kCurve) && h.set_forward_curve(kCurve));
+                    SLVSimModel<Real> m = on_line::slv<Real>(false, xi), h = on_line::slv<Real>(false, xi);
+                    if (on_curve)
+                    {
+                        ASSERT_TRUE(m.set_forward_curve(kCurve) && h.set_forward_curve(kCurve));
+                    }
+                    std::string why;
+                    const auto gpu = simulate_script_aad_gpu(on_line::product<Real>(c.script), m, 4096, 23, why);
+                    ASSERT_TRUE(gpu.has_value()) << what << ": " << why;
+                    const auto cpu = simulate_script_aad_ir(on_line::product<Real>(c.script), h, 4096, 23, why);
+                    ASSERT_TRUE(cpu.has_value()) << what << ": " << why;
+                    if (xi == on_line::kXiAtFeller)
+                    {
+                        expect_same_risks(*gpu, *cpu, what + ", at Feller's limit");
+                        continue;
+                    }
+                    EXPECT_NEAR(gpu->price, cpu->price, 1e-3 * cpu->price_std_error) << what;
+                    ASSERT_EQ(gpu->risk_labels, cpu->risk_labels) << what;
+                    double largest = 0.0;
+                    for (const Real r : cpu->risks)
+                        largest = std::max(largest, std::fabs(r));
+                    for (std::size_t i = 0; i < cpu->risks.size(); ++i)
+                        EXPECT_NEAR(gpu->risks[i], cpu->risks[i],
+                                    1e-3 * cpu->risk_std_errors[i] + test_support::risk_tolerance(largest))
+                            << what << " " << cpu->risk_labels[i];
                 }
-                std::string why;
-                const auto gpu = simulate_script_aad_gpu(on_line::product<Real>(c.script), m, 4096, 23, why);
-                ASSERT_TRUE(gpu.has_value()) << what << ": " << why;
-                const auto cpu = simulate_script_aad_ir(on_line::product<Real>(c.script), h, 4096, 23, why);
-                ASSERT_TRUE(cpu.has_value()) << what << ": " << why;
-                expect_same_risks(*gpu, *cpu, what);
             }
     }
 
