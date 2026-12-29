@@ -93,8 +93,15 @@ class WhalleyWilmott:
             raise ValueError("cost must be non-negative and aversion positive")
 
     def half_width(self, time: torch.Tensor, spot: torch.Tensor) -> torch.Tensor:
-        gamma = self.call.gamma(time, spot)
-        return (1.5 * self.cost * spot * gamma * gamma / self.aversion) ** (1.0 / 3.0)
+        # Gamma^(2/3) from its logarithm: far from the strike near expiry
+        # Gamma^2 underflows, and the cube root of 0 has no finite derivative.
+        call = self.call
+        d1 = call._d1(time, spot)
+        scale = math.sqrt(2.0 * math.pi) * spot * call.vol
+        scale = scale * torch.sqrt(call.expiry - time)
+        gamma_power = torch.exp(-d1 * d1 / 3.0) / scale ** (2.0 / 3.0)
+        level = (1.5 * self.cost) ** (1.0 / 3.0) * self.aversion ** (-1.0 / 3.0)
+        return level * spot ** (1.0 / 3.0) * gamma_power
 
     def __call__(
         self, times: torch.Tensor, spots: torch.Tensor, held: torch.Tensor

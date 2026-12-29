@@ -100,6 +100,13 @@ def test_paths_are_a_martingale_with_the_right_variance(market):
     assert logs.std().item() == pytest.approx(total, rel=4 / math.sqrt(2 * 20_000))
 
 
+def test_every_keeps_each_spot_on_its_date(market):
+    sparse = market.every(4)
+    columns = torch.arange(0, STEPS + 1, 4)
+    assert torch.equal(sparse.times, market.times[columns])
+    assert torch.equal(sparse.spots, market.spots[:, columns])
+
+
 def test_bad_paths_are_refused():
     t = torch.tensor([0.0, 1.0], dtype=torch.float64)
     with pytest.raises(ValueError):
@@ -248,6 +255,17 @@ def test_whalley_wilmott_band_against_the_paper():
         paths.black_scholes(50, 8, 1, SPOT, VOL, EXPIRY), WhalleyWilmott(CALL, 0.0, 1.0)
     )
     assert torch.allclose(free.positions, none.positions, atol=1e-14)
+
+
+def test_whalley_wilmott_gradient_far_from_the_strike():
+    """Gamma^2 underflows on such a path: the gradient must stay finite."""
+    a = torch.tensor(1.0, dtype=torch.float64, requires_grad=True)
+    time = torch.tensor(EXPIRY * 255 / 256, dtype=torch.float64)
+    spots = torch.tensor([60.0, 100.0], dtype=torch.float64)
+    assert CALL.gamma(time, spots)[0].item() ** 2 == 0.0
+    width = WhalleyWilmott(CALL, 0.002, a).half_width(time, spots)
+    (slope,) = torch.autograd.grad(width.sum(), a)
+    assert slope.item() == pytest.approx(-width.sum().item() / 3)
 
 
 def test_whalley_wilmott_wins_on_its_own_criterion(market):
