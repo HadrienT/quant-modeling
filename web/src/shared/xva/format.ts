@@ -21,9 +21,10 @@ export function signed(v: number | null | undefined): string {
 	return v > 0 ? `+${body}` : `−${body}`;
 }
 
-/** An unsigned amount: an exposure, a margin, a capital. */
+/** An amount without a plus sign: an exposure, a margin, a capital. */
 export function amount(v: number | null | undefined): string {
-	return v == null || Number.isNaN(v) ? dash : INT.format(v);
+	if (v == null || Number.isNaN(v)) return dash;
+	return Math.round(v) === 0 ? "0" : INT.format(v); // never "-0"
 }
 
 /** A Monte-Carlo standard error, next to the figure it qualifies; nothing
