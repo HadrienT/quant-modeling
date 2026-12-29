@@ -1,0 +1,40 @@
+CPU, commit 324e1e02, qm_smoothing_width_sv_bench pre=1 paths=50000 seeds=8 ref_seeds=2 ref_paths=256 threads=1: the reference is a placeholder here, read delta and mean d. only
+SPY 2026-12-04, heston: 50000 paths, 8 seeds; reference 256 paths, 2 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-no-touch                  delta    |    -0.8965     0.18 |    -1.4591      0.1   -3.0 |    -1.3669    0.013   -2.6 |   61.07
+double-no-touch                  mean d.  |    -0.8965     0.18 |    -1.4729      0.1   -3.1 |    -1.3848    0.013   -2.6 |   61.07
+double-no-touch                  gamma    |    -0.8131    0.054 |   -0.80349    0.062    0.2 |   -0.80867   0.0055    0.1 |  126.84
+double-no-touch                  rate     |                     |       -124      4.4    0.0 |    -121.44     0.49    0.0 |   81.68
+double-no-touch                  div      |                     |     91.075      4.4    0.0 |     88.298     0.49    0.0 |   80.35
+double-no-touch                  v0*      |                     |    -312.61        7    0.0 |    -305.22      2.7    0.0 |    6.64
+double-no-touch                  kappa*   |                     |    -4.2929    0.086    0.0 |    -4.2309    0.029    0.0 |    8.66
+double-no-touch                  theta*   |                     |    -505.78      7.8    0.0 |    -501.45      2.3    0.0 |   11.03
+double-no-touch                  xi*      |                     |     16.224     0.32    0.0 |      15.95     0.16    0.0 |    4.09
+double-no-touch                  rho*     |                     |    -23.573     0.48    0.0 |    -23.559     0.17    0.0 |    8.13
+double-no-touch                  ms       |                     |    6734.77                 |   10982.23
+SPY 2026-12-04, heston: 50000 paths, 8 seeds; reference 256 paths, 2 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+shark-fin (part)                 delta    |      2.784     0.11 |     3.0868     0.16    2.5 |     3.1017    0.015    2.9 |  117.23
+shark-fin (part)                 mean d.  |      2.784     0.11 |     3.0525     0.16    2.3 |     3.0877    0.015    2.7 |  117.23
+shark-fin (part)                 gamma    |   -0.31995      2.1 |   -0.56147     0.11   -0.1 |   -0.52828   0.0044   -0.1 |  636.77
+shark-fin (part)                 rate     |                     |     301.35       15    0.0 |     301.33      1.5    0.0 |  104.12
+shark-fin (part)                 div      |                     |    -324.13       15    0.0 |    -324.24      1.5    0.0 |  103.07
+shark-fin (part)                 v0*      |                     |    -55.441      7.6    0.0 |    -53.916      2.1    0.0 |   13.13
+shark-fin (part)                 kappa*   |                     |     -3.052     0.16    0.0 |    -3.1099    0.053    0.0 |    8.89
+shark-fin (part)                 theta*   |                     |    -235.87       13    0.0 |    -241.87      4.4    0.0 |    8.80
+shark-fin (part)                 xi*      |                     |      10.44     0.51    0.0 |     10.568      0.2    0.0 |    6.40
+shark-fin (part)                 rho*     |                     |    -68.872     0.73    0.0 |    -69.153     0.21    0.0 |   11.66
+shark-fin (part)                 ms       |                     |   13571.44                 |   14496.31
+SPY 2026-12-04, slv: 50000 paths, 8 seeds; reference 256 paths, 2 seeds, h 0.01. error: one run's; *: bumped prices
+product                          greek    |  reference    error |       page    error      z |        pre    error      z |     var
+double-no-touch                  delta    |    -1.2644    0.072 |    -1.4907      0.1   -2.8 |    -1.4257    0.015   -2.2 |   50.03
+double-no-touch                  mean d.  |    -1.2644    0.072 |    -1.5415      0.1   -3.7 |    -1.4604    0.015   -2.7 |   50.03
+double-no-touch                  gamma    |    -1.9723     0.58 |   -0.95495    0.076    1.7 |   -0.93041   0.0077    1.8 |   97.13
+double-no-touch                  rate     |                     |     -131.2      4.2    0.0 |    -129.48     0.52    0.0 |   63.61
+double-no-touch                  div      |                     |      99.23      4.2    0.0 |     97.275     0.53    0.0 |   62.39
+double-no-touch                  v0*      |                     |    -306.76      6.8    0.0 |    -302.47      5.9    0.0 |    1.33
+double-no-touch                  kappa*   |                     |      -4.74    0.091    0.0 |    -4.6933    0.084    0.0 |    1.16
+double-no-touch                  theta*   |                     |    -544.64      7.5    0.0 |    -541.65      7.2    0.0 |    1.09
+double-no-touch                  xi*      |                     |     17.412      0.3    0.0 |     17.177     0.29    0.0 |    1.07
+double-no-touch                  rho*     |                     |    -23.193     0.48    0.0 |    -23.137      0.4    0.0 |    1.41
+double-no-touch                  ms       |                     |   12323.53                 |   17503.22

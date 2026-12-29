@@ -1,4 +1,5 @@
 import contextvars
+import logging
 import math
 import re
 import time
@@ -27,7 +28,10 @@ from .schemas import (
     UnderlyingUsed,
 )
 from . import cancellation, path_budget, precision
+from .logging_utils import LOGGER_NAME
 from .telemetry import tracer
+
+_log = logging.getLogger(LOGGER_NAME)
 
 #: The path count at which the relative multilevel target is mlmc_rel_eps
 #: (#553): the Pricing page's default. A multilevel run has no path count of
@@ -1926,8 +1930,8 @@ def _preintegrated_greeks(
     thresholds integrated instead of smoothed. None, for the smoothed run,
     under another model or where the engine refuses it (a schedule with more
     levels than it integrates: a term sheet's own dates decide), or where a
-    card asked for by name cannot run it: the smoothed run then says so
-    itself if it cannot either."""
+    card asked for by name cannot run it. That last case is no refusal the
+    engine foresees: it is logged and said in `priced`'s diagnostics."""
     model = priced.model_choice.model if priced.model_choice else fields["model"]
     if model not in template.preintegrated_models:
         return None
@@ -1939,7 +1943,13 @@ def _preintegrated_greeks(
             greeks_only=True,
             preintegrated=True,
         )
-    except (qm.PreintegrationRefused, qm.InvalidInput):
+    except qm.PreintegrationRefused:
+        return None
+    except qm.InvalidInput as exc:
+        _log.warning("preintegrated greeks failed, smoothed instead: %s", exc)
+        priced.diagnostics += (
+            f" | the thresholds could not be integrated ({exc}): greeks smoothed"
+        )
         return None
 
 

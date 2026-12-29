@@ -101,6 +101,22 @@ def test_a_product_the_engine_refuses_is_smoothed_as_before(
     assert NOTE not in after.diagnostics
 
 
+def test_a_run_that_fails_is_smoothed_and_says_so(store, monkeypatch):  # noqa: F811
+    before = _price("digital-call", "heston")
+    _turn_on(monkeypatch, "digital-call", "heston")
+    real = qm.price_script
+
+    def failing(*args, **kw):
+        if kw.get("preintegration"):
+            raise qm.InvalidInput("GPU: no kernel")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(qm, "price_script", failing)
+    after = _price("digital-call", "heston")
+    assert after.greeks == before.greeks
+    assert "could not be integrated (GPU: no kernel)" in after.diagnostics
+
+
 DIGITAL = "2027-01-01\n    if spot() > 100 then pays 1 endIf\n"
 
 
