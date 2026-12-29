@@ -212,7 +212,9 @@ class OptionJournal(BaseModel):
     type: list[str]
     strike: list[float]
     quantity: list[float]
-    price: list[float]
+    price: list[Optional[float]] = Field(
+        ..., description="None on a refused order: there was no usable quote."
+    )
     mid: list[Optional[float]]
     cost: list[float]
     delta: list[Optional[float]]
@@ -327,7 +329,7 @@ def run_option_strategy(
             type=list(j["type"]),
             strike=[float(v) for v in j["strike"]],
             quantity=[float(v) for v in j["quantity"]],
-            price=[float(v) for v in j["price"]],
+            price=_floats(j["price"]),
             mid=_floats(j["mid"]),
             cost=[float(v) for v in j["cost"]],
             delta=_floats(j["delta"]),

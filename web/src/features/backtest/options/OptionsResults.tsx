@@ -57,6 +57,7 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 					series={[{ label: "Equity", values: data.equity }]}
 					marks={unusableDates(data)}
 					marksLabel="Day without usable data"
+					tableAtMarks={false}
 					yLabel="USD"
 					height={300}
 				/>

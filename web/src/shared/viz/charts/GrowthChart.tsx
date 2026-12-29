@@ -17,13 +17,15 @@ export type GrowthSeries = {
  * Values through calendar time on common dates: the subject and its
  * comparison points, on a linear scale. `marks` are dates drawn as a rug
  * under the curves (the days a decision was taken). The table lists the
- * values at the marks when there are any, otherwise at every date.
+ * values at the marks when there are any, otherwise at every date;
+ * `tableAtMarks={false}` lists every date whatever the marks.
  */
 export function GrowthChart({
 	dates,
 	series,
 	marks,
 	marksLabel,
+	tableAtMarks = true,
 	title,
 	subtitle,
 	yLabel,
@@ -33,6 +35,7 @@ export function GrowthChart({
 	series: GrowthSeries[];
 	marks?: string[];
 	marksLabel?: string;
+	tableAtMarks?: boolean;
 	title?: string;
 	subtitle?: string;
 	yLabel?: string;
@@ -45,9 +48,10 @@ export function GrowthChart({
 		s.values.filter((v): v is number => v != null),
 	);
 	const rowOf = new Map(dates.map((d, i) => [d, i]));
-	const listed = marks?.length
-		? marks.map((d) => rowOf.get(d)).filter((i): i is number => i != null)
-		: dates.map((_, i) => i);
+	const listed =
+		tableAtMarks && marks?.length
+			? marks.map((d) => rowOf.get(d)).filter((i): i is number => i != null)
+			: dates.map((_, i) => i);
 
 	return (
 		<ChartFrame
