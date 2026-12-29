@@ -8702,6 +8702,11 @@
             "title": "Conventions",
             "type": "string"
           },
+          "crossed_quotes": {
+            "description": "Quotes read whose ask is below the bid: not usable.",
+            "title": "Crossed Quotes",
+            "type": "integer"
+          },
           "data": {
             "$ref": "#/components/schemas/OptionStrategyData"
           },
@@ -8758,6 +8763,10 @@
             "description": "equity - initial equity = premiums + settlements + interest + open_value - costs.",
             "title": "Pnl Parts",
             "type": "object"
+          },
+          "unusable_days": {
+            "$ref": "#/components/schemas/UnusableDays",
+            "description": "Days whose data could not be used, and what the run did: to show beside the equity, never to hide."
           }
         },
         "required": [
@@ -8770,6 +8779,8 @@
           "pnl_parts",
           "marks",
           "parity_checks",
+          "unusable_days",
+          "crossed_quotes",
           "conventions",
           "data",
           "engine",
@@ -18333,6 +18344,66 @@
           "engine"
         ],
         "title": "UniverseResponse",
+        "type": "object"
+      },
+      "UnusableDays": {
+        "description": "The days whose data the engine could not use, and what it did instead\n(quant-backtest ADR-031): one row per day and action, columnar.",
+        "properties": {
+          "action": {
+            "description": "marked_at_mid, marked_by_model, mark_carried, opening_postponed, closing_postponed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Action",
+            "type": "array"
+          },
+          "date": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Date",
+            "type": "array"
+          },
+          "detail": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Detail",
+            "type": "array"
+          },
+          "expiry": {
+            "items": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Expiry",
+            "type": "array"
+          },
+          "reason": {
+            "description": "no_forward, no_quote, parity, forward_off_parity, no_close.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reason",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "expiry",
+          "reason",
+          "action",
+          "detail"
+        ],
+        "title": "UnusableDays",
         "type": "object"
       },
       "UserInfo": {

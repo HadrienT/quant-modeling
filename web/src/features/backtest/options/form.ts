@@ -1,4 +1,4 @@
-import type { BacktestOptionsRequest } from "@/shared/api";
+import type { BacktestOptions, BacktestOptionsRequest } from "@/shared/api";
 
 /** A put-write in the language of quant-backtest B18: sell the first put
  * below the money of the next expiry, collateralised in full, and hold it to
@@ -80,3 +80,8 @@ export const PNL_PARTS = [
 	["open_value", "Open positions", "Their mark on the last day"],
 	["costs", "Costs", "The share of the half-spread paid on each fill"],
 ] as const;
+
+/** The distinct dates of the days whose data the engine could not use. */
+export function unusableDates(data: BacktestOptions): string[] {
+	return [...new Set(data.unusable_days.date)];
+}
