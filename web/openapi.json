@@ -9141,7 +9141,7 @@
           },
           "max_abs_log_moneyness": {
             "default": 0.25,
-            "description": "Strikes read, |ln(K / F)| at most this.",
+            "description": "Strikes read, |ln(K / F)| at most this; the index close stands for F when no forward was accepted for the expiry.",
             "exclusiveMinimum": 0.0,
             "maximum": 1.0,
             "title": "Max Abs Log Moneyness",

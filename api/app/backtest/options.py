@@ -12,7 +12,7 @@ collateral and settlement are the engine's.
 
 The chain is filtered here, as B18 §5.3 asks (SPX alone is 30 M rows): an
 expiry window in calendar days and a band of log-moneyness around each
-expiry's forward. Both are handed to the engine as facts, which prints them
+expiry's forward, or the index's close without one. Both are handed to the engine as facts, which prints them
 in the conventions and fails a run whose selection lands on their edge.
 
 Missing data is an error (`MissingData`), never a fallback.
@@ -186,7 +186,8 @@ class OptionStrategyRequest(BaseModel):
         MAX_ABS_LOG_MONEYNESS,
         gt=0.0,
         le=1.0,
-        description="Strikes read, |ln(K / F)| at most this.",
+        description="Strikes read, |ln(K / F)| at most this; the index close stands "
+        "for F when no forward was accepted for the expiry.",
     )
 
     @model_validator(mode="after")

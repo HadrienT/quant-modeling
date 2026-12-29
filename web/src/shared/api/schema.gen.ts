@@ -5552,7 +5552,7 @@ export interface components {
             initial_equity: number;
             /**
              * Max Abs Log Moneyness
-             * @description Strikes read, |ln(K / F)| at most this.
+             * @description Strikes read, |ln(K / F)| at most this; the index close stands for F when no forward was accepted for the expiry.
              * @default 0.25
              */
             max_abs_log_moneyness: number;

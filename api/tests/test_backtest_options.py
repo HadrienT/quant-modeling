@@ -172,6 +172,38 @@ def test_an_expiry_without_a_forward_is_waited_for_not_passed_over(store, monkey
     assert (result.journal.date[0], result.journal.expiry[0]) == (store.days[1], first)
 
 
+def test_a_held_contract_is_marked_at_its_mid_without_a_forward(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    clean = options.run_option_strategy(request)
+    held, lost = clean.journal.expiry[0], store.days[5:15]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[1] != held or t[0] not in lost],
+    )
+    result = options.run_option_strategy(request)
+    assert result.unusable_days.date == lost
+    assert set(result.unusable_days.action) == {"marked_at_mid"}
+    assert result.equity == pytest.approx(clean.equity)
+
+
+def test_an_expiry_never_given_a_forward_stops_the_run_and_says_so(store, monkeypatch):
+    """Rather than trading another expiry: quant-backtest's ADR-031."""
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal.expiry[0]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[1] != first],
+    )
+    with pytest.raises(options.UserError, match="could be opened for 6 trading days"):
+        options.run_option_strategy(request)
+
+
 def test_a_refused_renewal_is_a_readable_result(store, monkeypatch):
     """Its journal line has no price: null, since NaN is not JSON."""
     script = SCRIPT.replace("roll at_expiry", "roll every(5d)")
