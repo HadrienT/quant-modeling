@@ -19,6 +19,12 @@
 //           reps <= 16, that many seeds of the adjoint, the smoothed
 //           thresholds against ScriptSettings::preintegration
 //   tune    nodes and root tolerance
+//   program the generated kernels' program (scripting/ir_preintegration.hpp),
+//           run on the CPU, less the tape's risks on the same paths: `reps`
+//           seeds of `paths` paths
+//   gpu     that program on one card: the greeks run's delta, its error over
+//           `reps` seeds of `paths` paths and its time, against the
+//           thresholds smoothed over the site's width
 // keys: paths [4096] (points a replicate) reps [64] seed [1] tol [1e-6]
 // nodes [4] audit [1] particles [50000] cache [file of the leverage] only [one
 // product: digital, up-and-out, no-touch]
@@ -41,6 +47,7 @@
 // moves by -(dx/dx0) / (dx/dy) at the date that knocks out, times the density
 // and the payoff's jump, plus the integral of the pathwise derivative.
 
+#include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine.hpp"
 #include "quantModeling/engines/mc/simulation_engine_aad.hpp"
 #include "quantModeling/instruments/scripted_product.hpp"
@@ -882,6 +889,97 @@ namespace
                         0.01 * s0 * r.risks[0], 0.01 * s0 * r.risk_std_errors[0], seconds(t0) * 1e6 / 65536, r.risks.size());
         }
     }
+
+    /// The products above, and an autocall: roots two knock-out sets share, a
+    /// redemption that moves with the spot.
+    std::vector<Product> program_products(double s0)
+    {
+        std::vector<Product> out = products(s0);
+        const std::string call = number(1.03 * s0), barrier = number(0.85 * s0), unit = number(0.01 * s0);
+        Product autocall;
+        autocall.name = "autocall", autocall.eps = {0.01};
+        autocall.today = "2027-06-04\n    miss = 0\n    knockOutAbove(" + call + ", 104)\n    if spot() > " + barrier +
+                         " then pays 4 else miss = 1 endIf\n2027-12-06\n    if spot() > " + barrier +
+                         " then pays 104 + 4 * miss else pays spot() / " + unit + " endIf\n";
+        out.push_back(std::move(autocall));
+        return out;
+    }
+
+    void program(const Product &p, const SLVSimModel<Real> &m, const SLVSimModel<Number> &mn, double s0)
+    {
+        const ScriptedProduct<Real> r = script<Real>(p, 0.0);
+        const ScriptedProduct<Number> t = script<Number>(p, 0.0);
+        const std::vector<std::string> names{"price", "delta", "rho", "leverage"};
+        std::vector<std::vector<double>> tape(4), gap(4);
+        for (int k = 0; k < integer("reps"); ++k)
+        {
+            const auto seed = static_cast<std::uint64_t>(integer("seed") + k);
+            const auto n = static_cast<std::size_t>(integer("paths"));
+            SLVSimModel<Real> model = m;
+            SLVSimModel<Number> taped = mn;
+            std::string why;
+            const auto a = simulate_script_aad_ir(r, model, n, seed, why);
+            if (!a)
+                throw std::runtime_error(why);
+            const AADSimulResults b = simulate_aad(t, taped, n, seed, first_aad_payoff, RngKind::Philox);
+            const auto figures = [&](const AADSimulResults &x)
+            {
+                std::vector<double> f{x.price, 0.01 * s0 * x.risks[0], 0.0, 0.0};
+                for (std::size_t j = 0; j < x.risks.size(); ++j)
+                    if (x.risk_labels[j] == "rho")
+                        f[2] = x.risks[j];
+                    else if (x.risk_labels[j].starts_with("leverage"))
+                        f[3] += x.risks[j];
+                return f;
+            };
+            const std::vector<double> x = figures(*a), y = figures(b);
+            for (std::size_t i = 0; i < 4; ++i)
+                tape[i].push_back(y[i]), gap[i].push_back(x[i] - y[i]);
+        }
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            const Stat v = stat(tape[i].size(), [&](std::size_t k)
+                                { return tape[i][k]; }),
+                       g = stat(gap[i].size(), [&](std::size_t k)
+                                { return gap[i][k]; });
+            std::printf("%-11s %-8s tape %10.5f +- %8.5f   program less tape %9.5f +- %8.5f\n", p.name.c_str(),
+                        names[i].c_str(), v.mean, v.se, g.mean, g.se);
+        }
+    }
+
+    void on_gpu(const Product &p, const SLVSimModel<Real> &m, double s0)
+    {
+        std::vector<double> widths{p.eps.back(), 0.0};
+        std::vector<std::vector<double>> value(2);
+        std::vector<double> var(2, 0.0), best(2, 1e9);
+        for (int k = -1; k < integer("reps"); ++k) // the first compiles, or reads the cache
+            for (std::size_t j = 0; j < 2; ++j)
+            {
+                const ScriptedProduct<Real> s = script<Real>(p, widths[j] * s0);
+                SLVSimModel<Real> model = m;
+                std::string why;
+                const auto t0 = std::chrono::steady_clock::now();
+                const auto r = simulate_script_aad_gpu(s, model, static_cast<std::size_t>(integer("paths")),
+                                                       static_cast<std::uint64_t>(integer("seed") + k), why, SamplerKind::Sobol, 1);
+                const double ms = 1e3 * seconds(t0);
+                if (!r)
+                    throw std::runtime_error(why);
+                if (k < 0)
+                    continue;
+                best[j] = std::min(best[j], ms);
+                value[j].push_back(0.01 * s0 * r->risks[0]);
+                const double e = 0.01 * s0 * r->risk_std_errors[0];
+                var[j] += e * e / integer("reps");
+            }
+        for (std::size_t j = 0; j < 2; ++j)
+        {
+            const Stat v = stat(value[j].size(), [&](std::size_t k)
+                                { return value[j][k]; });
+            std::printf("%-11s %-14s delta %10.5f +- %8.5f   a run's error %8.5f   %8.2f ms   var*time %6.1f\n", p.name.c_str(),
+                        j == 0 ? ("width " + number(widths[0]).substr(0, 5)).c_str() : "preintegrated", v.mean, v.se,
+                        std::sqrt(var[j]), best[j], var[0] * best[0] / (var[j] * best[j]));
+        }
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -941,17 +1039,26 @@ int main(int argc, char **argv)
                 kv["seed"].c_str(), kv["tol"].c_str(), kv["nodes"].c_str());
     SLVSimModel<Real> slv{m.spot, 0.0, 0.0, h.v0, h.kappa, h.theta, h.xi, h.rho, g.K_grid, g.T_grid, g.leverage, 1.0 / 504};
     slv.set_forward_curve(*m.curve);
-    const auto list = products(m.spot);
+    const bool generated = mode == "program" || mode == "gpu";
+    const auto list = generated ? program_products(m.spot) : products(m.spot);
     for (const Product &p : list)
     {
         if (!kv["only"].empty() && kv["only"] != p.name)
             continue;
-        if (mode == "library")
+        if (mode == "gpu")
+        {
+            on_gpu(p, slv, m.spot);
+            continue;
+        }
+        if (mode == "library" || mode == "program")
         {
             SLVSimModel<Number> mn{Number(m.spot), Number(0.0), Number(0.0), Number(h.v0), Number(h.kappa), Number(h.theta), Number(h.xi),
                                    Number(h.rho), g.K_grid, g.T_grid, std::vector<Number>(g.leverage.begin(), g.leverage.end()), 1.0 / 504};
             mn.set_forward_curve(*m.curve);
-            library(p, slv, mn, m.spot);
+            if (mode == "program")
+                program(p, slv, mn, m.spot);
+            else
+                library(p, slv, mn, m.spot);
             continue;
         }
         Rig rig(p, slv);
