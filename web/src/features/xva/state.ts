@@ -31,6 +31,8 @@ export type XvaView = {
 	paths: number;
 	/** Also the capital under the leverage ratio. */
 	leverage: boolean;
+	/** Euros discounted on €STR and projected on Euribor, not on Euribor alone. */
+	two_curves: boolean;
 };
 
 export const DEFAULT_VIEW: XvaView = {
@@ -48,6 +50,7 @@ export const DEFAULT_VIEW: XvaView = {
 	funding: 50,
 	paths: 5000,
 	leverage: false,
+	two_curves: false,
 };
 
 /** Recovery of both parties: the market convention for senior debt. */
@@ -134,9 +137,11 @@ export function nettingSetRequest(v: XvaView): XvaRequest {
 					},
 				}
 			: {}),
+		...(v.two_curves ? { euro_two_curves: true } : {}),
 	};
 }
 
+/** Always under one euro curve, `two_curves` or not: the server refuses both. */
 export function sensitivitiesRequest(v: XvaView): XvaSensitivitiesRequest {
 	return {
 		portfolio: v.portfolio,

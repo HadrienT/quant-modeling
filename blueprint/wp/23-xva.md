@@ -4810,7 +4810,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | M3 | Sensibilités par AAD à deux devises ; SIMM avec le delta de change et une seconde courbe | refusées aujourd'hui, avec la raison |
 | M4 | Swap de devises flottant contre flottant, avec base et remise à niveau du notionnel | c'est le standard de marché ; le fixe contre fixe est l'exemple de manuel. **Done (2026-12-28)**: § « #154 M4 and M6 » below, two netting sets of the page. Left: such a swap booked in a portfolio |
 | M5 | Saut du change au défaut de la contrepartie (wrong-way risk, C1) | le multi-devise existe maintenant. **Done (2026-12-27)** with C1 |
-| M6 | Deux courbes en EUR (€STR pour actualiser, Euribor pour projeter) | la courbe €STR est en base depuis `data-ingest` #12. **Done (2026-12-28)**, as an option, `euro_two_curves`, off by default (it moves the figures): § « #154 M4 and M6 » below. Left: its sensitivities (X8-A6) |
+| M6 | Deux courbes en EUR (€STR pour actualiser, Euribor pour projeter) | la courbe €STR est en base depuis `data-ingest` #12. **Done (2026-12-28)**, as an option, `euro_two_curves`, off by default (it moves the figures), a switch on the page since 2026-12-29: § « #154 M4 and M6 » below. Left: its sensitivities (X8-A6) |
 | M7 | Corrélations implicites | aucune source libre connue (options quanto, swaptions en devise croisée non publiées) |
 | M8 | Scripts actions et quanto dans le moteur d'exposition (issue #86) | le modèle joint taux-change existe ; il reste le facteur actions. **One share done (2026-12-28)**: §14.27. Open: a script on several shares, quanto |
 | M11 | A second currency and shares in one netting set (#173) | their options were left out of the netting set. **Done (2026-12-28)**: §14.25. Left: a third currency, a share in euros, the options on EUR/USD in the binding and the API |
@@ -5346,7 +5346,19 @@ What it moves, on the **synthetic** market of the tests (flat Euribor 3.5 %, €
 | `cross_currency_resets`, 10 years | −6,717 | −6,776 | +0.9 % |
 | `two_currencies` | −18,308 | −17,792 | −2.8 % |
 
-A lower discount curve raises the forward exchange rate, 2 % at ten years for 20 bp: a swap that receives euros at maturity is expected to gain more. The same script gives the real figures on the stored curves; they are not measured yet, and the option stays off until they are and the maintainer has seen them. The portfolio's daily marks stay on one curve: with the option, a trade's value in the xVA differs from its mark.
+A lower discount curve raises the forward exchange rate, 2 % at ten years for 20 bp: a swap that receives euros at maturity is expected to gain more. On the stored curves of 23 December 2026 (same script, 50 bp of funding spread), with €STR about 30 bp below Euribor (the forward's exposure gives 31):
+
+| Netting set | CVA | FVA |
+|---|---|---|
+| 5-year forward | +1.5 % | +1.5 % |
+| 10-year swap, fixed for fixed | +7.8 % | +19.8 % |
+| the same, floating | +8.9 % | +19.4 % |
+| the same, notional reset | −1.4 % | from 6 to 224 dollars |
+| book in two currencies | −4.9 % | +21.9 % |
+
+The FVA of a swap at par is about proportional to the gap between dollar and euro discount rates, hence its larger move: a calculation from the curves alone gives +20.1 % and +19.4 % for the two constant swaps. On the curves of 30 September the constant swaps move as much (CVA +8.4 % and +9.7 %, FVA +23 %); on 30 June nothing could be computed, for want of EUR/USD options in the store. The FVA of the forward is within its Monte-Carlo error. The peak exposure of the resetting swap moves by +17.8 % on 23 December and +1.3 % on 30 September; the likely cause is the noise of the €STR curve: in DTCC's public file of 23 December, read with `data-ingest`'s parser, its 1-, 7- and 8-year points rest on three trades each, which makes its forwards uneven.
+
+**On the page** (chosen by the maintainer on 29 December): a switch, off by default, in the panel of the second currency. The sensitivities stay under one curve, and the page says so. A portfolio's xVA tab has no such switch. The portfolio's daily marks stay on one curve: with the option, a trade's value in the xVA differs from its mark.
 
 **Tests** (`api/tests/test_xva_two_curves.py`): the Euribor swaps reprice to zero discounted on €STR; the basis against the sum written out on the two curves; a swaption read on two curves against the ratio of the annuities; the record and its replay with and without the option; the refusals.
 
