@@ -138,6 +138,13 @@ namespace quantModeling::book
             }
             return out;
         }
+        /// The grid of the vegas to the nodes: 35 valuations a note.
+        NoteSettings halved(NoteSettings s)
+        {
+            s.space_steps = std::max(16, s.space_steps / 2);
+            s.time_steps = std::max(4, s.time_steps / 2);
+            return s;
+        }
     } // namespace
 
     Real AutocallNote::redemption(Real spot) const
@@ -247,6 +254,28 @@ namespace quantModeling::book
         return (value - without) / slope;
     }
 
+    std::vector<NoteVolShift> note_vol_shift(const std::vector<AutocallNote> &notes, const NoteMarket &market,
+                                             Real shift, const NoteSettings &settings)
+    {
+        if (!(shift > 0.0) || !std::isfinite(shift))
+            fail("the shift of the vols must be > 0");
+        const std::vector<std::vector<Real>> all(market.vols.vols.size(),
+                                                 std::vector<Real>(market.vols.grid.nodes.size(), shift));
+        const NoteSettings grid_settings = halved(settings);
+        const NoteModel here(market.vols, grid_settings), up(moved(market.vols, all, 1.0), grid_settings),
+            down(moved(market.vols, all, -1.0), grid_settings);
+        std::vector<NoteVolShift> out;
+        for (const AutocallNote &n : notes)
+        {
+            pde::Grid1D grid;
+            const Real value = here.value(n, market.spot, market.curve, grid);
+            const Real above = up.value(n, market.spot, market.curve, grid);
+            const Real below = down.value(n, market.spot, market.curve, grid);
+            out.push_back({(above - below) / (2.0 * shift), above - 2.0 * value + below});
+        }
+        return out;
+    }
+
     std::vector<NoteExplain> explain_notes(const std::vector<AutocallNote> &notes, const NoteMarket &open,
                                            const NoteMarket &close, Time elapsed, const NoteSettings &settings)
     {
@@ -307,9 +336,7 @@ namespace quantModeling::book
 
         // Every surface a note is valued on, fitted once for all of them.
         const NoteModel base(v0, settings), after(close.vols, settings);
-        NoteSettings coarse = settings; // the two sides of a node's difference share it
-        coarse.space_steps = std::max(16, settings.space_steps / 2);
-        coarse.time_steps = std::max(4, settings.time_steps / 2);
+        const NoteSettings coarse = halved(settings); // the two sides of a node's difference share it
         const NoteModel coarse_base(v0, coarse);
         std::vector<std::vector<NoteModel>> nodes(v0.expiries.size());
         for (std::size_t i = 0; i < nodes.size(); ++i)

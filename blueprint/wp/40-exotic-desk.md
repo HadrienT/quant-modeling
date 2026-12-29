@@ -497,7 +497,7 @@ At most 24 notes live at once. Left out: the issuer's funding and credit, and an
 - **Value**: the 1D PDE (`engines/pde`), whose knock-out takes one rebate per date: the recall.
 - **Curve**: the forwards and discounts stored for the listed expiries.
 
-First measures, on made-up smiles: vanillas priced on the fitted local vol come back within 5 bp of the surface's vols, 10 bp at
+First measures, on made-up smiles, with the fit as it was then (section 14 changed it; see there): vanillas priced on the fitted local vol come back within 5 bp of the surface's vols, 10 bp at
 one month when the vol is as low as 11 %; a fit takes 0.1 s and a note 6 ms on 400 x 200 cells, whose price is,
 under a flat vol, within 0.01 of 100 of the closed form, and within 0.17 the day before an observation, at 1 % of the recall level. The vegas to a level
 or to a tilt of one pillar move by 1 to 2 % when the local vol has twice the levels; those to a single node do not settle (-0.68
@@ -632,7 +632,7 @@ looked at the base fit only, not at the 35 bumped ones.
 
 - a strike weighs by its vega, so that a worthless option has no say;
 - the smoothing is the library's (0.2, #917), where the note had its own (0.02). The value of a note moves by less than 0.01 of 100, its vega to a level or a
-  tilt by 1 % or so;
+  tilt by 1 % or so, to a tilt of the two-year pillar by 4 to 5 %;
 - a vol extrapolated below 1 % is read as 1 %, where the note was refused.
 
 | On the same 100 made-up surfaces, calls quoted to 0.05 to 0.35 in ln(K/F)/√T (`scripts/autocall_fit_stability.py`) | before | after |
@@ -642,11 +642,15 @@ looked at the base fit only, not at the 35 bumped ones.
 | the same, where the fit is within 100 bp | 18 % | 0 |
 | worst gap of vega (the right one is about 40) | 7,163 | 2.7 |
 
+The weights do most of the work: on 21 of these surfaces, the vega is off on 9 as it was, on 2 with the smoothing alone, on none with the weights alone. Two
+others are known where the weights alone are not enough (a vega of 391 for 42 on one); the C++ tests keep surfaces of each kind. The price is a looser fit where vols are low: the worst
+quote of a surface comes back within 10 to 30 bp, 38 to 48 at a vol of 11 %, where section 13 said 5 to 10; weighted by vega, the error is 3 to 4 bp.
+
 A hundred others after the fix: none off either, 4.4 at worst (`benchmarks/results/2026-12-29-929-fit-stability.txt`).
 
-**Two checks added to the replay**, written before the second run but after the first was read, so not blind: at the open, the vegas to the nodes must
+**Two checks added to the replay**, written before the second run but after the first was read, so not blind: at the open, a note's vegas to the nodes must
 add up to the vega to a move of every vol together, within 20 % (or 2); at either end, the values with every vol 10 bp lower, as it is and 10 bp higher must
-be on a line within 0.05 % of the notional. A day that fails is treated as one whose fit misses its surface. `--unchecked` turns these checks
+be on a line within 0.05 % of the notional. A note that fails is treated that day as if the fit missed its surface. `--unchecked` turns these checks
 and the limit of 100 bp off, and the results are to be shown both ways. The error of the fit now weighs each strike by its vega too, so the
 limit does not compare with the first run's.
 
@@ -658,12 +662,19 @@ options were traded, and the vega that sized the hedge compared with the vega to
 | the 14 notes furthest from the median (vega and skew hedges) | 99 of 142 | 1 of 142 |
 | 19 typical notes | 7 of 165 | 8 of 165 |
 
-The ten furthest notes carried 92 % of the squared distances under the vega hedge, 84 % under the skew one. The largest vega was 1,408 times the note's usual one, 2.3 after.
+The ten furthest notes carried 92 % of the squared distances under the vega hedge, 84 % under the skew one. The largest vega of these was 1,408 times the note's usual one, 2.3 after.
 
-**The nine days left are most likely the check's own error, not the vega's** (seen on made-up notes, not on these). The two valuations it compares are each on a grid of their own, laid
-from the local vol: now and then a point moves to the next cell and a value jumps by 0.015 to 0.08 of 100, hence a vega off by 7 to 40. The nodes' vegas are taken on
-one frozen grid. On 576 made-up notes partway through their life, that check finds 34 gaps; with both valuations on the frozen grid, 4 are left, all on
-surfaces whose fit is over 100 bp off, refused anyway. So the check refuses a few good days, on which the hedge keeps the day before's ratios.
+**The nine days left are most likely the check's own error, not the vega's** (seen on made-up notes, not on these). The two valuations it compared were each on a grid of their own, laid
+from the local vol: now and then a point moves to the next cell and a value jumps by 0.01 to 0.1 of 100, hence a vega off by 5 to 50, more often near the recall level. The nodes' vegas are taken on
+one frozen grid.
+
+**The check was rewritten for that** (`qm.note_vol_shift`), after an independent reading of the pull request (#1024) and after the results of the second run were known: every value it compares is on the one grid of
+the nodes' vegas. On 1,152 made-up notes partway through their life, on surfaces fitted within 100 bp (`scripts/autocall_fit_stability.py --check`), the first version refused 26, 7 of them within 3 % of the recall level; this
+one refuses 4, none there. Those looked at have a small vega made of large ones that cancel out, where one-sided differences of 10 bp add up to a gap of 3 to 5. The same reading found two more faults in the replay, corrected with it:
+
+- one note that failed took the whole ladder's day out, and now only itself;
+- a note could be issued on a day the check then refused, with no ratio of an earlier day to fall back on: it started without a hedge. A note now has to pass the check to be issued, and the
+  days without a hedge are counted. Where the model refuses the close only, the hedge now takes the open's own ratios, so nothing of the next day decides a hedge.
 
 Notes are never left out for their result. The second run, with and without the checks, is in section 15.
 

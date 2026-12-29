@@ -103,6 +103,19 @@ namespace quantModeling::book
     /// @throws InvalidInput when no recall can pay one.
     Real fair_coupon(AutocallNote note, const NoteMarket &market, Real value, const NoteSettings &settings = {});
 
+    /// What a move of every node vol together does to a note.
+    struct NoteVolShift
+    {
+        Real vega = 0.0; ///< per unit of vol, from the values `shift` higher and lower
+        Real bend = 0.0; ///< the higher value plus the lower less twice the value
+    };
+
+    /// The check of explain_notes' vegas, on the grid they are taken on: the vegas to the
+    /// nodes add up to this one, and the bend is next to nothing, unless
+    /// the fit of the local vol goes from one solution to another in between.
+    std::vector<NoteVolShift> note_vol_shift(const std::vector<AutocallNote> &notes, const NoteMarket &market,
+                                             Real shift = 0.001, const NoteSettings &settings = {});
+
     struct NoteExplain
     {
         std::string key;

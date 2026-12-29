@@ -251,12 +251,12 @@ def test_a_local_vol_that_misses_its_surface_is_not_used(run, monkeypatch):
     i = 1
     bad = {}
     monkeypatch.setattr(ladder, "misfit", lambda m: bad.get(id(m), 0.0))
-    good = ladder._explain(i)[1]
-    assert all(g["marked"] for g in good.values())
+    good = ladder._explain(i)[1].notes
+    assert good and all(g["marked"] for g in good.values())
     # At the close: hedged all the same, out of the attribution.
     bad[id(pairs[i].close)] = 0.02
-    out = ladder._explain(i)[1]
-    assert not any(g["marked"] for g in out.values())
+    out = ladder._explain(i)[1].notes
+    assert out.keys() == good.keys() and not any(g["marked"] for g in out.values())
     key = notes[0].key
     assert out[key]["delta"] == good[key]["delta"]
     greeks = dict(ladder.GREEKS[0])
@@ -266,49 +266,81 @@ def test_a_local_vol_that_misses_its_surface_is_not_used(run, monkeypatch):
     assert set(whole.daily) - set(less.daily) == {i}
     # At the open: nothing is read of it, and no note is issued on it.
     bad[id(pairs[i].open)] = bad[id(pairs[0].open)] = 0.02
-    assert ladder._explain(i)[1] is None
+    assert not ladder._explain(i)[1].notes
     coupon = notes[0].coupon
     assert math.isnan(ladder._coupon(0))
     notes[0].coupon = coupon
+
+
+def test_a_close_the_model_refuses_leaves_the_open_s_hedge(run, monkeypatch):
+    pairs, notes = run["pairs"], run["notes"]
+    monkeypatch.setattr(ladder, "PAIRS", pairs)
+    monkeypatch.setattr(ladder, "NOTES", notes)
+    i, key = 1, notes[0].key
+    good = ladder._explain(i)[1].notes[key]
+    refused, was = [pairs[i].close], ladder.misfit
+
+    def misfit(m):
+        if any(m is r for r in refused):
+            raise qm.InvalidInput("refused")
+        return was(m)
+
+    monkeypatch.setattr(ladder, "misfit", misfit)
+    out = ladder._explain(i)[1]
+    assert out.refused and not out.notes[key]["marked"]
+    for greek in ("delta", "gamma", "vega"):
+        assert np.array_equal(out.notes[key][greek], good[greek])
+    refused.append(pairs[i].open)
+    out = ladder._explain(i)[1]
+    assert out.refused and not out.notes
 
 
 def test_a_fit_that_jumps_is_not_used(run, monkeypatch):
     pairs, notes = run["pairs"], run["notes"]
     monkeypatch.setattr(ladder, "PAIRS", pairs)
     monkeypatch.setattr(ladder, "NOTES", notes)
-    assert not run["jumps"]
-    i, p = 1, pairs[1]
-    good = ladder._explain(i)[1]
-    vega = float(np.sum(good[notes[0].key]["vega"]))
-    was, wrong = ladder.shifted, {}
+    assert not run["jumps"] and not run["not hedged"]
+    i = notes[1].first + 1
+    p, good = pairs[i], ladder._explain(i)[1].notes
+    key, others = notes[0].key, set(good) - {notes[0].key}
+    assert key in good and others  # one note's jump leaves the others alone
+    was, wrong = qm.note_vol_shift, {}
 
-    def shifted(m, requests):
-        return {
-            k: (
-                v * wrong.get(("vega", id(m)), 1.0),
-                b + wrong.get(("bend", id(m)), 0.0),
-            )
-            for k, (v, b) in was(m, requests).items()
-        }
+    def note_vol_shift(requests, m, *rest):
+        out = was(requests, m, *rest)
+        if key in out:
+            out[key]["vega"] *= wrong.get(("vega", id(m)), 1.0)
+            out[key]["bend"] += wrong.get(("bend", id(m)), 0.0)
+        return out
 
-    monkeypatch.setattr(ladder, "shifted", shifted)
-    together, bend = was(p.open, [notes[0].request(i, pairs)])[notes[0].key]
-    assert together == pytest.approx(vega, rel=0.05) and bend < 0.01
-    wrong[("vega", id(p.open))] = 3.0
-    assert ladder._explain(i)[1] is None and ladder._explain(i)[3]
-    wrong.clear()
-    wrong[("bend", id(p.open))] = 0.1
-    assert ladder._explain(i)[1] is None
-    wrong.clear()
+    monkeypatch.setattr(qm, "note_vol_shift", note_vol_shift)
+    one = was([notes[0].request(i, pairs)], p.open)[key]
+    assert one["vega"] == pytest.approx(float(np.sum(good[key]["vega"])), rel=0.05)
+    assert abs(one["bend"]) < 0.01
+    for what, by in (("vega", 3.0), ("bend", 0.1), ("bend", -0.1)):
+        wrong[(what, id(p.open))] = by
+        out = ladder._explain(i)[1]
+        assert out.jumped == 1 and set(out.notes) == others
+        assert all(out.notes[k]["marked"] for k in others)
+        wrong.clear()
+        # Nor is a note issued that would have no ratio to start with.
+        wrong[(what, id(pairs[0].open))] = by
+        coupon = notes[0].coupon
+        assert math.isnan(ladder._coupon(0))
+        notes[0].coupon = coupon
+        wrong.clear()
+    assert ladder._coupon(0) == pytest.approx(coupon)
+    notes[0].coupon = coupon
     wrong[("bend", id(p.close))] = 0.1  # hedged all the same
-    _, out, _, jumped = ladder._explain(i)
-    assert jumped and not any(g["marked"] for g in out.values())
+    out = ladder._explain(i)[1]
+    assert out.jumped == 1 and set(out.notes) == set(good)
+    assert {k for k, g in out.notes.items() if not g["marked"]} == {key}
     wrong[("vega", id(p.open))] = 3.0
     for name in ("FIT_LIMIT", "VEGA_FLOOR", "BEND_LIMIT"):
         monkeypatch.setattr(ladder, name, getattr(ladder, name))
     ladder.unchecked()
-    _, out, _, jumped = ladder._explain(i)
-    assert not jumped and all(g["marked"] for g in out.values())
+    out = ladder._explain(i)[1]
+    assert not out.jumped and all(g["marked"] for g in out.notes.values())
 
 
 def test_an_account_is_kept_without_the_quotes(run):

@@ -20,17 +20,20 @@ Choices the design left open, made before the first run too:
   nodes' surface when its whole expiry is missing, and is then left out of the
   attribution on both sides. Its half-spread is the last one seen. Shares printed.
 - **A local vol that misses the surface's vols by more than 100 bp somewhere** is not used. At the
-  open: the hedge ratios of the day before are kept, as when the model refuses a pair of
-  closes, and no note is issued. At either end: the day is out of the attribution. Counted, with dates.
-- **A surface whose fit jumps** is not used either. Before the first full run was read again, two
-  checks were added on the notes' values with every vol 10 bp higher and lower: at the open, the vegas to
-  the nodes must add up to the vega to that move, within 20 % (or 2 of notional per unit of vol); at
-  either end, the three values must be on a line within 0.05 % of the notional. Same treatment, counted apart.
+  open: the hedge ratios of the day before are kept, as when the model refuses the
+  open, and no note is issued. At either end: the day is out of the attribution. Counted, with dates.
 - **The zone of MAR32** is read off its two thresholds, green or not, whatever the number of days.
 - **A second reading**, on the notes whose two years are over by the last close: those issued later
   are over only if recalled early, so counting them picks notes by their outcome.
 - **Hedge options** have 60 days to run at least when bought, the forward 45, so that none
   expires before the next month's trade.
+
+Added after the first full run was read, so not blind (section 14):
+
+- **A note whose fit jumps** is not used that day either. Its values with every vol 10 bp lower, as it is and
+  higher, on one grid (`qm.note_vol_shift`), must be on a line within 0.05 % of the notional, at either end;
+  and at the open, its vegas to the nodes must add up to the vega to that move, within 20 % (or 2 of notional per
+  unit of vol). Same treatment as a poor fit, for that note alone, counted apart. `--unchecked` turns both off.
 
 It prints aggregates only: no quote, price or vol of a contract. Read only, four connections at
 most. From the repository root, with the API's environment and the database's PG* variables:
@@ -506,7 +509,7 @@ def explained_hedge(p: Pair, account: Account) -> tuple[float, float, int]:
 
 def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Account:
     """The note's life under one hedge. `greeks`: pair -> what explain_notes says of
-    the note there, or None when the model refused the pair."""
+    the note there; no key when it cannot be used."""
     account, known, month = Account(), None, None
     end = note.last if note.last is not None else len(pairs) - 1
     for i in range(note.first, end + 1):
@@ -514,7 +517,7 @@ def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Acco
         if g is not None:
             known = g
         else:
-            account.seen["model refused"] += 1
+            account.seen["not hedged" if known is None else "kept"] += 1
         account.seen["days"] += 1
         if hedge != "none" and known is not None:
             if (p.a.date.year, p.a.date.month) != month or i - 1 in note.observed:
@@ -573,72 +576,89 @@ def misfit(m: dict) -> float:
     return qm.value_notes([], m)["fit_error"]
 
 
-def shifted(m: dict, requests: list[dict]) -> dict[str, tuple[float, float]]:
-    """Of each note: its vega to a move of every vol together, and how far its values with
-    the vols lower, as they are and higher are from a line."""
+def steady(m: dict, requests: list[dict], explained: dict | None) -> set[str]:
+    """The notes whose value does not jump between two fits of the local vol; with
+    `explained`, whose vegas to the nodes add up to the one of a move together too."""
+    out = set()
+    for k, s in qm.note_vol_shift(requests, m, SHIFT).items():
+        gap = np.sum(explained[k]["vega"]) - s["vega"] if explained else 0.0
+        if abs(s["bend"]) <= BEND_LIMIT and abs(gap) <= max(
+            VEGA_LIMIT * abs(s["vega"]), VEGA_FLOOR
+        ):
+            out.add(k)
+    return out
 
-    def values(by: float) -> dict:
-        rows = [[v + by for v in row] for row in m["vols"]["vols"]]
-        return qm.value_notes(requests, m | {"vols": m["vols"] | {"vols": rows}})[
-            "values"
-        ]
 
-    low, here, high = values(-SHIFT), values(0.0), values(SHIFT)
-    return {
-        k: ((high[k] - low[k]) / (2 * SHIFT), abs(high[k] - 2 * here[k] + low[k]))
-        for k in here
-    }
+def at_the_open(p: Pair, requests: list[dict]) -> dict:
+    """The notes' greeks with nothing read of the next close: as if only time went by."""
+    curve = p.open["curve"]
+    later = curve | {"times": [t - p.elapsed for t in curve["times"]]}
+    return qm.explain_notes(requests, p.open, p.open | {"curve": later}, p.elapsed)
 
 
 def _coupon(k: int) -> float:
-    n = NOTES[k]
+    """NaN: the note is not issued, its model being refused or its fit poor that day."""
+    n, p = NOTES[k], PAIRS[NOTES[k].first]
     n.coupon = 0.0
     request = {**n.request(n.first, PAIRS), "notional": NOTIONAL}
     try:
-        if misfit(PAIRS[n.first].open) > FIT_LIMIT:
+        if misfit(p.open) > FIT_LIMIT:
             return math.nan
-        coupon = qm.note_fair_coupon(request, PAIRS[n.first].open, NOTIONAL)
-        one = shifted(PAIRS[n.first].open, [request | {"coupon": coupon}])
-        return math.nan if one[n.key][1] > BEND_LIMIT else coupon
+        coupon = qm.note_fair_coupon(request, p.open, NOTIONAL)
+        one = [request | {"coupon": coupon}]
+        return coupon if steady(p.open, one, at_the_open(p, one)) else math.nan
     except qm.InvalidInput:
-        return math.nan  # not issued
+        return math.nan
 
 
-def _explain(i: int) -> tuple[int, dict | None, tuple[float, float], bool]:
-    """What explain_notes says of the notes alive over pair i, None when it cannot be
-    used at all; how far the local vols of the two closes are off; and whether one jumps.
-    """
+@dataclass
+class Explained:
+    """What explain_notes says of the notes alive over a pair. A note whose vega cannot
+    be used is not in it; `marked` is false on one kept out of the attribution."""
+
+    notes: dict = field(default_factory=dict)
+    fits: tuple[float, float] = (0.0, 0.0)  # how far the two closes' local vols are off
+    jumped: int = 0  # notes whose value or vega jumps
+    refused: bool = False  # by the model, at either close
+
+
+def _explain(i: int) -> tuple[int, Explained]:
     p = PAIRS[i]
     live = [n for n in NOTES if n.first <= i and (n.last is None or i <= n.last)]
     if not live:
-        return i, {}, (0.0, 0.0), False
+        return i, Explained()
+    requests = [n.request(i, PAIRS) for n in live]
+    keys = {n.key for n in live}
     try:
-        fits = misfit(p.open), misfit(p.close)
-        if fits[0] > FIT_LIMIT:
-            return i, None, fits, False
-        requests = [n.request(i, PAIRS) for n in live]
-        out = qm.explain_notes(requests, p.open, p.close, p.elapsed)
-        at_open = shifted(p.open, requests)
-        after = [
-            n.request(i + 1, PAIRS) for n in live if n.last != i and i + 1 < len(PAIRS)
-        ]
-        at_close = shifted(p.close, after)
+        here = misfit(p.open)
+        if here > FIT_LIMIT:
+            return i, Explained(fits=(here, 0.0))
+        alone = None
+        try:
+            fits = here, misfit(p.close)
+            out = qm.explain_notes(requests, p.open, p.close, p.elapsed)
+            on = [n for n in live if n.last != i and i + 1 < len(PAIRS)]
+            after = steady(p.close, [n.request(i + 1, PAIRS) for n in on], None)
+        except qm.InvalidInput:  # the close's doing, or the next lines raise too
+            alone = at_the_open(p, requests)
+        good = steady(p.open, requests, alone or out)
     except qm.InvalidInput:
-        return i, None, (math.nan, math.nan), False
+        return i, Explained(fits=(math.nan, math.nan), refused=True)
+    if alone is not None:
+        notes = {k: g | {"marked": False} for k, g in alone.items() if k in good}
+        return i, Explained(notes, (here, math.nan), refused=True)
     for n in live:
         if out[n.key]["ended"] != (n.last == i):
             raise RuntimeError("the library and the replay do not end a note together")
         if n.last == i and abs(out[n.key]["cash"] + n.paid) > 1e-9 * NOTIONAL:
             raise RuntimeError("the library and the replay do not pay the same")
-    steady = all(
-        abs(np.sum(out[k]["vega"]) - vega) <= max(VEGA_LIMIT * abs(vega), VEGA_FLOOR)
-        and bend <= BEND_LIMIT
-        for k, (vega, bend) in at_open.items()
-    )
-    marked = fits[1] <= FIT_LIMIT and all(b <= BEND_LIMIT for _, b in at_close.values())
-    for g in out.values():
-        g["marked"] = marked
-    return i, out if steady else None, fits, not (steady and marked)
+    after |= keys - {n.key for n in on}
+    notes = {
+        k: g | {"marked": fits[1] <= FIT_LIMIT and k in after}
+        for k, g in out.items()
+        if k in good
+    }
+    return i, Explained(notes, fits, len(keys - (good & after)))
 
 
 def _accounts(k: int) -> dict[str, Account]:
@@ -674,30 +694,31 @@ def replay(sessions: list[date], days: dict, workers: int) -> dict:
     )
     if not over:
         raise RuntimeError("no note is over: nothing to judge")
-    started, fits, refused, misfits, jumps = time.monotonic(), [], 0, [], []
+    started, fits, refused, misfits, jumps = time.monotonic(), [], 0, [], Counter()
     GREEKS = {k: {} for k in range(len(NOTES))}
     of = {n.key: k for k, n in enumerate(NOTES)}
-    for i, out, fit, jumped in each(_explain, list(range(len(PAIRS))), 4):
-        if math.isnan(fit[0]):
+    for i, x in each(_explain, list(range(len(PAIRS))), 4):
+        for key, g in x.notes.items():
+            GREEKS[of[key]][i] = g
+        if x.refused:
             refused += 1
             continue
-        fits.append(max(fit))
+        fits.append(max(x.fits))
         if fits[-1] > FIT_LIMIT:
             misfits.append(PAIRS[i].b.date.isoformat())
-        elif jumped:
-            jumps.append(PAIRS[i].b.date.isoformat())
-        if out is None:
-            continue
-        for key, g in out.items():
-            GREEKS[of[key]][i] = g
+        elif x.jumped:
+            jumps[PAIRS[i].b.date.isoformat()] = x.jumped
     print(f"notes explained in {time.monotonic() - started:.0f} s", file=sys.stderr)
     accounts = each(_accounts, list(range(len(NOTES))))
     return {
         "skipped": skipped,
         "refused": refused,
         "misfits": misfits,
-        "jumps": jumps,
+        "jumps": dict(jumps),
         "unissued": unissued,
+        "note days": sum(a["spot"].seen["days"] for a in accounts),
+        "ratios of the day before": sum(a["spot"].seen["kept"] for a in accounts),
+        "not hedged": sum(a["spot"].seen["not hedged"] for a in accounts),
         "fit_error": [float(np.median(fits)), float(np.max(fits))],
         "accounts": accounts,
         "pairs": PAIRS,
@@ -756,7 +777,10 @@ def summary(run: dict) -> dict:
         "short surface": sum(pairs[n.first].reach < 2.0 for n in notes),
         **{
             k: run[k]
-            for k in ("skipped", "refused", "misfits", "jumps", "unissued", "fit_error")
+            for k in (
+                *("skipped", "refused", "misfits", "jumps", "unissued", "fit_error"),
+                *("note days", "ratios of the day before", "not hedged"),
+            )
         },
         "pairs": len(pairs),
         "hedges": {},
@@ -830,8 +854,10 @@ def report(s: dict) -> str:
         f"(median), {1e4 * s['fit_error'][1]:.1f} (worst); "
         f"over {1e4 * FIT_LIMIT:.0f} bp, not used: {len(s['misfits'])} days"
         f"{': ' if s['misfits'] else ''}{', '.join(s['misfits'][:20])}; "
-        f"a fit that jumps, not used: {len(s['jumps'])} days"
-        f"{': ' if s['jumps'] else ''}{', '.join(s['jumps'][:20])}.",
+        f"a fit that jumps, not used: {sum(s['jumps'].values())} notes over "
+        f"{len(s['jumps'])} days{': ' if s['jumps'] else ''}{', '.join([*s['jumps']][:20])}.",
+        f"Of {s['note days']} days of a note, hedged on the ratios of an earlier day: "
+        f"{s['ratios of the day before']}; with no ratio yet, so not hedged: {s['not hedged']}.",
         "",
         "Final cash of a note, % of its notional, after costs; typical: median distance to the median; "
         f"whole: the {s['whole']} notes whose two years are over",

@@ -21,3 +21,9 @@ vega off by more than 20 %: 0 %
 the same, fit within 100 bp: 0 %
 gap of vega: 0.31 (median), 4.4 (worst)
 vega on the clean surface: 44 (median)
+
+The check of the vega, on notes partway through their life (`--check`, twelve a surface)
+100 surfaces, 0 refused
+1152 notes of 1200 on a fit within 100 bp
+a grid each: 26 refused (26 by the vega, 1 by the bend); within 3 % of the recall level, 7 of 185
+one grid: 4 refused (4 by the vega, 0 by the bend); within 3 % of the recall level, 0 of 185
