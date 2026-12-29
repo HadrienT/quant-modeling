@@ -1,5 +1,5 @@
-"""The day a netting set is valued on (issue #1014): the latest one with every swap
-curve it needs, and nothing later than the date asked. The curves come from a fake
+"""The day a netting set is valued on (issues #1014, #1028): the latest one with every
+swap curve and enough swaptions, and nothing later than the date asked. The curves come from a fake
 store by product and by day, the rest from test_xva.
 """
 
@@ -160,3 +160,58 @@ def test_the_route_values_it_too(curves, monkeypatch):
     )
     assert r.status_code == 200, r.text
     assert r.json()["market"]["curve_as_of"] == BEFORE.isoformat()
+
+
+# ── Too few euro swaptions (issue #1028) ─────────────────────────────────────
+
+
+@pytest.fixture
+def quiet(curves, monkeypatch):
+    """Every curve on every day, and EUR swaptions on one day only: the first of
+    the window of BEFORE, which that of DAY no longer reaches."""
+    traded = BEFORE - timedelta(days=rates_derivatives.MARKET_WINDOW_DAYS)
+    for product in (SOFR, EURIBOR, ESTR):
+        curves[product] = {d: CURVE for d in (DAY, BEFORE, traded)}
+    state = {"points": len(POINTS)}
+    dollars = db.dtcc_swaption_trades
+
+    def trades(product, since):
+        if product == SOFR:
+            return dollars(product, since)
+        return [
+            trade(e, t, vol=0.0125 - 0.0002 * t, day=traded)
+            for e, t in POINTS[: state["points"]]
+            for _ in range(3)
+            if traded >= since
+        ]
+
+    monkeypatch.setattr(db, "dtcc_swaption_trades", trades)
+    return state
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_a_day_with_too_few_euro_swaptions_is_passed_over(quiet, two):
+    r = compute(euro_two_curves=two)
+    assert r.market.curve_as_of == BEFORE
+    (said,) = dated(r)
+    assert f"on {DAY} too few euro swaptions were traded" in said
+    asked_before = compute(today=BEFORE, euro_two_curves=two)
+    assert r.adjustments == asked_before.adjustments and not dated(asked_before)
+    assert compute("single_swap").market.curve_as_of == DAY
+
+
+def test_three_points_are_enough_and_two_are_not(quiet):
+    quiet["points"] = 3
+    assert compute().market.curve_as_of == BEFORE
+    quiet["points"] = 2
+    with pytest.raises(xva.XvaUnavailable) as error:
+        compute()
+    assert f"give 0 on {DAY}, 2 on {BEFORE}" in str(error.value)
+
+
+def test_the_overnight_curve_counts_in_the_vols_too(quiet, curves):
+    """Without the €STR curve of their day, the swaptions give no point."""
+    curves[ESTR] = {d: CURVE for d in (DAY, BEFORE)}
+    assert compute().market.curve_as_of == BEFORE
+    with pytest.raises(xva.XvaUnavailable, match="enough EUR swaption trades"):
+        compute(euro_two_curves=True)
