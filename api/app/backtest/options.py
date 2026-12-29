@@ -6,14 +6,16 @@ Reads and reshapes only, as `market.py` does: the chain of one root of the
 table, or its Parquet files under QM_OPTION_HISTORY=files), the forwards and
 discounts data-ingest computed on that same chain
 (`options.chain_history_iv_expiries`: the accepted expiries, and those rejected
-on the dispersion of their quotes alone, whose use is reported. The quotes of the
-others are handed over too, and the engine lists the days they mattered), the final settlement values, the index level and the cash rate. The marks, fills,
+for the dispersion of their quotes, whose use is reported), the final settlement
+values, the index level and the cash rate. The quotes of the other expiries are
+handed over too, and the engine lists the days they mattered. The marks, fills,
 collateral and settlement are the engine's.
 
 The chain is filtered here, as B18 §5.3 asks (SPX alone is 30 M rows): an
 expiry window in calendar days and a band of log-moneyness around each
 expiry's forward, or the index's close without one. Both are handed to the
-engine as facts, which prints them in the conventions and fails a run whose selection lands on their edge.
+engine as facts, which prints them in the conventions and fails a run whose
+selection lands on their edge.
 
 Missing data is an error (`MissingData`), never a fallback.
 """
@@ -237,8 +239,9 @@ class UnusableDays(BaseModel):
 
 
 class DispersedForwards(BaseModel):
-    """The days a contract was held or opened on a forward that data-ingest
-    rejected because the expiry's quotes disagree by more than their spread."""
+    """The days a contract was held, opened or postponed on a forward that
+    data-ingest rejected because the expiry's quotes disagree by more than
+    their spread."""
 
     date: list[date]
     expiry: list[date]
@@ -271,8 +274,8 @@ class OptionStrategyResponse(BaseModel):
     )
     dispersed_forwards: DispersedForwards = Field(
         ...,
-        description="Days whose forward comes from noisy quotes: used, and to "
-        "show beside the unusable days.",
+        description="Days whose forward comes from noisy quotes, given to the "
+        "engine all the same: to show beside the unusable days.",
     )
     crossed_quotes: int = Field(
         ..., description="Quotes read whose ask is below the bid: not usable."
@@ -295,7 +298,8 @@ def _dates(values) -> list[date]:
 
 
 def _dispersed_used(inputs: OptionInputs, raw: dict) -> DispersedForwards:
-    """Of the forwards `inputs.dispersed`, those of a contract in the book."""
+    """Of the forwards `inputs.dispersed`, those of a contract in the book, and
+    those of the unusable days (an opening that waited has no contract)."""
     j = raw["journal"]
     opened: Optional[tuple[date, date]] = None  # (opening day, expiry)
     spans: list[tuple[date, date, date]] = []  # (first day, last day, expiry)
@@ -307,10 +311,17 @@ def _dispersed_used(inputs: OptionInputs, raw: dict) -> DispersedForwards:
             opened = None
     if opened is not None:
         spans.append((opened[0], _dates(raw["dates"])[-1], opened[1]))
+    u = raw["unusable_days"]
+    listed = {
+        (d, date.fromisoformat(e))
+        for d, e in zip(_dates(u["date"]), u["expiry"])
+        if e is not None
+    }
     used = sorted(
         (day, expiry)
         for day, expiry in inputs.dispersed
-        if any(a <= day <= b and expiry == e for a, b, e in spans)
+        if (day, expiry) in listed
+        or any(a <= day <= b and expiry == e for a, b, e in spans)
     )
     return DispersedForwards(date=[d for d, _ in used], expiry=[e for _, e in used])
 

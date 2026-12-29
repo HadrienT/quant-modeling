@@ -1256,10 +1256,12 @@ def sp500_delistings(
 #                    chooses between chain_history and its files.
 
 
-# The expiries whose forward a run may use: the accepted ones, and those
-# data-ingest rejected on the dispersion of their quotes alone. It measured the
-# forwards of these as good as the others' (its docs/sources.md, #120); their
-# quotes are noisier, and the engine checks parity on each strike it trades.
+# The expiries whose forward a run may use (#1018): the accepted ones, and those
+# whose recorded rejection is the dispersion of their quotes. data-ingest measured
+# the forwards of these as good as the others' on ^SPX expiries of 14 days to a
+# year, June 2020 to January 2021 (its docs/sources.md, #120). Their quotes are
+# noisier: the engine checks parity on the strike it trades or marks, when both
+# its call and its put are quoted.
 _USABLE_FORWARD = (
     "(e.status = 'accepted' OR (e.rejection_reason = 'parity_dispersion' "
     "AND e.forward > 0 AND e.discount > 0))"

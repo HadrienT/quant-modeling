@@ -2831,8 +2831,9 @@ export interface components {
         };
         /**
          * DispersedForwards
-         * @description The days a contract was held or opened on a forward that data-ingest
-         *     rejected because the expiry's quotes disagree by more than their spread.
+         * @description The days a contract was held, opened or postponed on a forward that
+         *     data-ingest rejected because the expiry's quotes disagree by more than
+         *     their spread.
          */
         DispersedForwards: {
             /** Date */
@@ -5616,7 +5617,7 @@ export interface components {
             data: components["schemas"]["OptionStrategyData"];
             /** Dates */
             dates: string[];
-            /** @description Days whose forward comes from noisy quotes: used, and to show beside the unusable days. */
+            /** @description Days whose forward comes from noisy quotes, given to the engine all the same: to show beside the unusable days. */
             dispersed_forwards: components["schemas"]["DispersedForwards"];
             engine: components["schemas"]["EngineBuild"];
             /** Equity */

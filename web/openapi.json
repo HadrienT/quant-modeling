@@ -2682,7 +2682,7 @@
         "type": "object"
       },
       "DispersedForwards": {
-        "description": "The days a contract was held or opened on a forward that data-ingest\nrejected because the expiry's quotes disagree by more than their spread.",
+        "description": "The days a contract was held, opened or postponed on a forward that\ndata-ingest rejected because the expiry's quotes disagree by more than\ntheir spread.",
         "properties": {
           "date": {
             "items": {
@@ -9264,7 +9264,7 @@
           },
           "dispersed_forwards": {
             "$ref": "#/components/schemas/DispersedForwards",
-            "description": "Days whose forward comes from noisy quotes: used, and to show beside the unusable days."
+            "description": "Days whose forward comes from noisy quotes, given to the engine all the same: to show beside the unusable days."
           },
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"

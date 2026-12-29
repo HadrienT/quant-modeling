@@ -213,6 +213,53 @@ def test_a_forward_rejected_on_dispersion_is_used_and_listed(store, monkeypatch)
     ]
 
 
+def _noisy(store, monkeypatch, days):
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [(*t[:4], t[0] in days) for t in store.terms(*a)],
+    )
+
+
+def test_the_book_of_a_periodic_roll_lists_both_expiries(store, monkeypatch):
+    """Closed and opened on the same close: the two contracts leaned on it."""
+    script = SCRIPT.replace("at_expiry", "every(21d)").replace(
+        "expiry=first_after, days=0", "expiry=nearest, days=30"
+    )
+    request = options.OptionStrategyRequest(
+        script=script, start=START, end=store.days[-1]
+    )
+    j = options.run_option_strategy(request).journal
+    at = j.event.index("closed")
+    assert (j.event[at + 1], j.date[at + 1]) == ("opened", j.date[at])
+    _noisy(store, monkeypatch, {j.date[at]})
+    used = options.run_option_strategy(request).dispersed_forwards
+    assert used.date == [j.date[at]] * 2
+    assert used.expiry == [j.expiry[at], j.expiry[at + 1]]
+
+
+def test_an_opening_postponed_on_such_a_forward_says_so(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal
+    day, expiry, strike = first.date[0], first.expiry[0], first.strike[0]
+
+    def off_parity(*a):
+        return [
+            (*q[:4], q[4] + 5, q[5] + 5) if q[:4] == (day, expiry, True, strike) else q
+            for q in store.quotes(*a)
+        ]
+
+    monkeypatch.setattr(db, "option_history_quotes", off_parity)
+    _noisy(store, monkeypatch, {day})
+    result = options.run_option_strategy(request)
+    assert result.unusable_days.action == ["opening_postponed"]
+    assert result.unusable_days.reason == ["parity"]
+    used = result.dispersed_forwards
+    assert (used.date, used.expiry) == ([day], [expiry])
+
+
 def test_an_expiry_never_given_a_forward_stops_the_run_and_says_so(store, monkeypatch):
     """Rather than trading another expiry: quant-backtest's ADR-031."""
     request = options.OptionStrategyRequest(
