@@ -143,7 +143,7 @@ def quotes(
     """The quotes of one root that an option strategy may look at: up to
     `max_expiry_days` calendar days ahead, within `max_abs_log_moneyness` of
     the expiry's forward, or of the index's close of the day (`closes`) when
-    no forward was accepted for the expiry."""
+    the expiry has no usable forward."""
     folder = files_root()
     window = (source, ticker, root, start, end, max_expiry_days)
     if folder is None:
@@ -205,7 +205,7 @@ def _from_files(
     for _, rows in months:
         day, expiry = rows["date"].to_numpy(), rows["expiry"].to_numpy()
         strike = rows["strike"].to_numpy()
-        # The two joins: the forward if one was accepted, else the close.
+        # The two joins: the forward if one is usable, else the close.
         centre = _looked_up(day, closing_days, closing)
         forward = _looked_up(_keys(day, expiry), term_keys, forwards)
         centre = np.where(np.isnan(forward), centre, forward)

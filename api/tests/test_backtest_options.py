@@ -69,7 +69,7 @@ class Store:
 
     def terms(self, source, ticker, root, start, end, horizon):
         self.asked["terms"] = (source, ticker, root)
-        return [t[:4] for t in self._terms(start, end, horizon)]
+        return [(*t[:4], False) for t in self._terms(start, end, horizon)]
 
     def quotes(self, source, ticker, root, start, end, horizon, band, closes):
         assert closes == self.closes("^GSPC", start, end)
@@ -187,6 +187,30 @@ def test_a_held_contract_is_marked_at_its_mid_without_a_forward(store, monkeypat
     assert result.unusable_days.date == lost
     assert set(result.unusable_days.action) == {"marked_at_mid"}
     assert result.equity == pytest.approx(clean.equity)
+
+
+def test_a_forward_rejected_on_dispersion_is_used_and_listed(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    clean = options.run_option_strategy(request)
+    assert clean.dispersed_forwards.date == []
+    noisy = {store.days[0], store.days[7], store.days[30]}
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [(*t[:4], t[0] in noisy) for t in store.terms(*a)],
+    )
+    result = options.run_option_strategy(request)
+    assert result.equity == clean.equity
+    # The held or opened contract's only: other expiries were noisy too.
+    used = result.dispersed_forwards
+    first, second = clean.journal.expiry[0], clean.journal.expiry[2]
+    assert list(zip(used.date, used.expiry)) == [
+        (store.days[0], first),
+        (store.days[7], first),
+        (store.days[30], second),
+    ]
 
 
 def test_an_expiry_never_given_a_forward_stops_the_run_and_says_so(store, monkeypatch):

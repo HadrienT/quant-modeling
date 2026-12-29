@@ -132,18 +132,23 @@ def fill_postgres(conn, table, rows, loaded=LOADED):
 
 
 def fill_expiries(conn, terms):
+    """A rejected expiry's status is "rejected:<reason>"."""
     conn.execute(
         "CREATE TABLE options.chain_history_iv_expiries (source text, ticker text, "
         "root text, date date, expiry date, ttm double precision, "
-        "forward double precision, discount double precision, status text, "
+        "forward double precision, discount double precision, status text, rejection_reason text, "
         "PRIMARY KEY (source, date, ticker, expiry, root))"
     )
     with conn.cursor() as cur:
         cur.executemany(
             "INSERT INTO options.chain_history_iv_expiries (source, ticker, root, "
-            "date, expiry, forward, discount, status, ttm) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            [(*t, (t[4] - t[3]).days / 365.0) for t in terms],
+            "date, expiry, forward, discount, status, rejection_reason, ttm) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [
+                (*t[:7], status, reason or None, (t[4] - t[3]).days / 365.0)
+                for t in terms
+                for status, _, reason in [t[7].partition(":")]
+            ],
         )
 
 

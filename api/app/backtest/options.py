@@ -5,15 +5,15 @@ Reads and reshapes only, as `market.py` does: the chain of one root of the
 ^SPX options from one source of `options.chain_history` (`..option_history`: the
 table, or its Parquet files under QM_OPTION_HISTORY=files), the forwards and
 discounts data-ingest computed on that same chain
-(`options.chain_history_iv_expiries`, its accepted expiries only: the quotes of
-the others are handed over too, and the engine lists the days they mattered), the final
-settlement values, the index level and the cash rate. The marks, fills,
+(`options.chain_history_iv_expiries`: the accepted expiries, and those rejected
+on the dispersion of their quotes alone, whose use is reported. The quotes of the
+others are handed over too, and the engine lists the days they mattered), the final settlement values, the index level and the cash rate. The marks, fills,
 collateral and settlement are the engine's.
 
 The chain is filtered here, as B18 §5.3 asks (SPX alone is 30 M rows): an
 expiry window in calendar days and a band of log-moneyness around each
-expiry's forward, or the index's close without one. Both are handed to the engine as facts, which prints them
-in the conventions and fails a run whose selection lands on their edge.
+expiry's forward, or the index's close without one. Both are handed to the
+engine as facts, which prints them in the conventions and fails a run whose selection lands on their edge.
 
 Missing data is an error (`MissingData`), never a fallback.
 """
@@ -60,6 +60,9 @@ class OptionInputs:
     settlements: Optional[dict]
     facts: dict
     fingerprint: str
+    #: (date, expiry) whose forward data-ingest rejected on the dispersion of
+    #: its quotes, and which the engine was given all the same.
+    dispersed: frozenset[tuple[date, date]]
 
 
 def option_inputs(
@@ -137,6 +140,7 @@ def option_inputs(
         settlements=settlements,
         facts=facts,
         fingerprint=qb.fingerprint(*arrays),
+        dispersed=frozenset((t[0], t[1]) for t in terms if t[4]),
     )
 
 
@@ -187,7 +191,7 @@ class OptionStrategyRequest(BaseModel):
         gt=0.0,
         le=1.0,
         description="Strikes read, |ln(K / F)| at most this; the index close stands "
-        "for F when no forward was accepted for the expiry.",
+        "for F when the expiry has no usable forward.",
     )
 
     @model_validator(mode="after")
@@ -232,6 +236,14 @@ class UnusableDays(BaseModel):
     detail: list[str]
 
 
+class DispersedForwards(BaseModel):
+    """The days a contract was held or opened on a forward that data-ingest
+    rejected because the expiry's quotes disagree by more than their spread."""
+
+    date: list[date]
+    expiry: list[date]
+
+
 class OptionStrategyData(BaseModel):
     source: str
     root: str
@@ -257,6 +269,11 @@ class OptionStrategyResponse(BaseModel):
         description="Days whose data could not be used, and what the run did: "
         "to show beside the equity, never to hide.",
     )
+    dispersed_forwards: DispersedForwards = Field(
+        ...,
+        description="Days whose forward comes from noisy quotes: used, and to "
+        "show beside the unusable days.",
+    )
     crossed_quotes: int = Field(
         ..., description="Quotes read whose ask is below the bid: not usable."
     )
@@ -275,6 +292,27 @@ def _floats(values) -> list[Optional[float]]:
 
 def _dates(values) -> list[date]:
     return [d.astype(object) for d in np.asarray(values, dtype="datetime64[D]")]
+
+
+def _dispersed_used(inputs: OptionInputs, raw: dict) -> DispersedForwards:
+    """Of the forwards `inputs.dispersed`, those of a contract in the book."""
+    j = raw["journal"]
+    opened: Optional[tuple[date, date]] = None  # (opening day, expiry)
+    spans: list[tuple[date, date, date]] = []  # (first day, last day, expiry)
+    for day, expiry, event in zip(_dates(j["date"]), _dates(j["expiry"]), j["event"]):
+        if event == "opened":
+            opened = (day, expiry)
+        elif event in ("closed", "settled") and opened is not None:
+            spans.append((opened[0], day, opened[1]))
+            opened = None
+    if opened is not None:
+        spans.append((opened[0], _dates(raw["dates"])[-1], opened[1]))
+    used = sorted(
+        (day, expiry)
+        for day, expiry in inputs.dispersed
+        if any(a <= day <= b and expiry == e for a, b, e in spans)
+    )
+    return DispersedForwards(date=[d for d, _ in used], expiry=[e for _, e in used])
 
 
 def run_option_strategy(
@@ -338,6 +376,7 @@ def run_option_strategy(
             action=list(u["action"]),
             detail=list(u["detail"]),
         ),
+        dispersed_forwards=_dispersed_used(inputs, raw),
         crossed_quotes=int(raw["crossed_quotes"]),
         conventions=str(raw["conventions"]),
         data=OptionStrategyData(
