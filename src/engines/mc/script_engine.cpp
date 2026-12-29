@@ -281,9 +281,10 @@ namespace quantModeling
                                      std::vector<std::vector<Time>> &mats, scripting::ir::Script &integrated)
         {
             namespace ir = scripting::ir;
-            std::string why = ir::preintegration_unsupported(dm.kind, dm.n_assets);
+            const bool on_line = dm.kind == DeviceModel::Kind::SLV;
+            std::string why = ir::preintegration_unsupported(dm.kind, dm.n_assets, on_line);
             if (why.empty())
-                integrated = ir::preintegrated_script(product.ir(), *product.preintegration_plan(), why);
+                integrated = ir::preintegrated_script(product.ir(), *product.preintegration_plan(), why, on_line);
             if (!why.empty())
                 return "analytic preintegration (#747): " + why;
             dm = ir::with_piece_steps(std::move(dm), integrated);
@@ -936,12 +937,8 @@ namespace quantModeling
             why = "this server has no usable CUDA device";
             return std::nullopt;
         }
-        const bool pre = preintegrates(product, model);
-        if (!pre && preintegrates_on_line(product, model))
-        {
-            why = "under SLV the analytic preintegration runs on the CPU only (#747)";
-            return std::nullopt;
-        }
+        // Under SLV on a line, for the risks alone (ir_preintegration.hpp).
+        const bool pre = preintegrates(product, model) || preintegrates_on_line(product, model);
         if (pre && vibrato)
         {
             why = "a preintegrated payoff needs no Vibrato (#747)";
@@ -1244,12 +1241,7 @@ namespace quantModeling
         namespace ir = scripting::ir;
         if (n_paths == 0)
             throw InvalidInput("simulate_script_aad_ir: need at least one path");
-        const bool pre = preintegrates(product, model);
-        if (!pre && preintegrates_on_line(product, model))
-        {
-            why = "under SLV the analytic preintegration runs on the CPU's tape only (#747)";
-            return std::nullopt;
-        }
+        const bool pre = preintegrates(product, model) || preintegrates_on_line(product, model);
         if (!pre)
             model.init(product.timeline(), product.defline());
         DeviceModel dm;

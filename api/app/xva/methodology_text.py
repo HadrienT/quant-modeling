@@ -705,6 +705,32 @@ _ISSUER_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
+_REAL_WORLD_CURRENCIES_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "The real-world measure in two currencies",
+        [
+            "The risk measures are computed on scenarios in which both short rates "
+            "and the exchange rate move as they have, dr = a(θ − r)dt + σ dW for each "
+            "rate and dS/S = μ dt + σ dW for the exchange rate, with their three "
+            "correlations. The three are estimated together, by maximum likelihood "
+            "on weekly observations of the 3-month Treasury yield, the ECB's 3-month "
+            "AAA government rate and the ECB reference rate: weekly, because the "
+            "three are fixed at different hours of the day. Each trade is still "
+            "valued on each path by the market-calibrated model.",
+            "The exchange rate does not follow the difference of the two rates here, "
+            "as it does in the pricing scenarios: covered interest parity prices a "
+            "forward, it does not forecast. By default no change is expected (μ = 0): "
+            "models have done no better at forecasting an exchange rate, and even "
+            "decades of history leave its drift poorly known. A rate whose "
+            "history shows no mean reversion moves around today's level.",
+            "Source: Zellner, An efficient method of estimating seemingly unrelated "
+            "regressions, Journal of the American Statistical Association, 1962; "
+            "Meese & Rogoff, Empirical exchange rate models of the seventies, "
+            "Journal of International Economics, 1983.",
+        ],
+    ),
+]
+
 _TWO_CURRENCY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
         "Two currencies",
@@ -1037,12 +1063,14 @@ def methodology(
     two_curves: bool = False,
     floating_swap: bool = False,
     rates_hazard: bool = False,
+    real_world_currencies: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`, `simm_rates`: the version of ISDA SIMM the margins were
     computed under, and the rates its sensitivities are to."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
+        + (_REAL_WORLD_CURRENCIES_SECTIONS if real_world_currencies else [])
         + (_TWO_CURVE_SECTIONS if two_curves else [])
         + (_FLOATING_SWAP_SECTIONS if floating_swap else [])
         + (_EQUITY_SECTIONS if equity else [])

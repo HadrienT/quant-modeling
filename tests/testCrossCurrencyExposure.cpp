@@ -518,6 +518,7 @@ namespace quantModeling
         s.simm = true;
         EXPECT_THROW(engine.simulate(s), InvalidInput);
         s = settings(100);
+        // The historical measure of one rate does not cover two currencies.
         s.historical = HistoricalRateDynamics{0.1, 0.03, 0.01};
         EXPECT_THROW(engine.simulate(s), InvalidInput);
         s = settings(0);
