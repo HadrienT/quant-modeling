@@ -17,6 +17,8 @@
 //               step as the page's do since #888, 504 times a year under Heston
 //               too, and the reference steps with them
 //     device [cpu]   gpu, with pre=1: every run on one V100, as the page's
+//               `mean d.`: the delta averaged over s0 +- 1 %, which the
+//               reference is at h = 0.01 (its bias against the delta at s0)
 //     cache []  a file that keeps the SLV leverage from one run to the next
 //
 //   greek      per 1 % of the initial level: delta s0 / 100, gamma (s0 / 100)^2
@@ -366,10 +368,17 @@ namespace
             out.note = r.diagnostics;
             (void)run(s0 + h, &up), (void)run(s0 - h, &down);
             Moments second;
+            double ends = 0.0; // the deltas at s0 +- h, summed
             for (std::size_t b = 0; b < up.size(); ++b)
+            {
                 second.add((up[b][0] - down[b][0]) / (2.0 * h));
+                ends += (up[b][0] + down[b][0]) / static_cast<double>(up.size());
+            }
             std::size_t at = 0;
             add(out, at, "delta", r.risks[0] * unit, r.risk_std_errors[0] * unit);
+            // The delta averaged over s0 +- h by Simpson's rule: what the
+            // reference's central difference is, its own bias included.
+            add(out, at, "mean d.", (ends + 4.0 * r.risks[0]) / 6.0 * unit, r.risk_std_errors[0] * unit);
             add(out, at, "gamma", second.mean() * unit * unit, second.error() * unit * unit);
             for (std::size_t j = 1; j < r.risks.size(); ++j)
                 if (r.risk_labels[j] == "rate" || r.risk_labels[j] == "div") // the pillars sum to these
@@ -418,7 +427,7 @@ namespace
             {
                 const Moments &x = a.greeks[j], &y = b.greeks[j];
                 std::printf("%-32s %-8s | ", s.name.c_str(), a.labels[j].c_str());
-                const Moments *r = j == 0 ? &ref.delta : j == 1 ? &ref.gamma
+                const Moments *r = j <= 1 ? &ref.delta : j == 2 ? &ref.gamma
                                                                 : nullptr;
                 const auto z = [&](const Moments &m)
                 { return r ? (m.mean() - r->mean()) / std::hypot(m.error(), r->error()) : 0.0; };

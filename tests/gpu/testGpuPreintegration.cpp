@@ -221,6 +221,30 @@ namespace quantModeling
         EXPECT_NEAR(one.risks[0], tape.risks[0], 4.0 * tape.risk_std_errors[0]);
     }
 
+    /// The page's second order: the bump on the preintegrated adjoint, where a
+    /// hard payoff has none and Vibrato no finite variance.
+    TEST_F(GpuPreintegrationTest, SlvGammaIsTheBumpOfThePreintegratedDelta)
+    {
+        namespace on_line = test_support::preintegration_slv;
+        const std::string script = on_line::products()[0].script;
+        const ScriptedProduct<Real> p = on_line::product<Real>(script);
+        const SLVSimModel<Real> m = on_line::slv<Real>();
+        std::string why;
+        const auto so = simulate_script_second_order(p, m, 1 << 16, 23, why);
+        ASSERT_TRUE(so.has_value()) << why;
+        const auto delta = [&](Real spot)
+        {
+            SLVSimModel<Real> bumped = on_line::slv<Real>();
+            *bumped.parameters()[0] = spot;
+            const auto r = simulate_script_aad_gpu(p, bumped, 1 << 16, 23, why, SamplerKind::Sobol);
+            if (!r)
+                throw InvalidInput(why);
+            return r->risks[0];
+        };
+        EXPECT_NEAR(so->gamma, (delta(101.0) - delta(99.0)) / 2.0, 1e-9 + 1e-3 * so->gamma_std_error);
+        EXPECT_GT(so->gamma_std_error, 0.0);
+    }
+
     TEST_F(GpuPreintegrationTest, WhatTheKernelsDoNotCoverStaysOnTheCpu)
     {
         const std::string power = "2027-07-06\n    if spot() > 105 then pays (spot() - 90) * (spot() - 90) / 50 endIf\n";
@@ -233,6 +257,8 @@ namespace quantModeling
         std::string why;
         EXPECT_FALSE(simulate_script_aad_gpu(p, *m, 64, 1, why).has_value());
         EXPECT_NE(why.find("affine"), std::string::npos) << why;
+        EXPECT_EQ(preintegrated_risks_refusal(p, *m, false), "");
+        EXPECT_NE(preintegrated_risks_refusal(p, *m, true).find("affine"), std::string::npos);
         // Rough Bergomi by its six factors runs there, not preintegrated.
         const ScriptedProduct<Real> digital = product<Real>(library("digital-call"));
         RoughBergomiSimModel<Real> rough(100.0, 0.03, 0.01, ForwardVarianceCurve{{0.25, 1.0}, {0.04, 0.05}}, 1.7, -0.75,

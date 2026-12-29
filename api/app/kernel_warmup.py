@@ -241,6 +241,11 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                         # kernels (the IR's Milstein region)
                         **(ps._step_scheme(req, model) if n == 1 else {}),
                     )
+                    integrated = fuzzy and model in t.preintegrated_models
+                    if integrated:
+                        # that model's greeks run integrates the thresholds
+                        # instead (pricing_service._preintegrated_greeks)
+                        kw.update(fuzzy=False, preintegration=True)
                     if n > 1:
                         kw.update(
                             spots=[spot] * n,
@@ -293,7 +298,11 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                     variant = (
                         greeks
                         + (" second order" if second else "")
-                        + (f" smoothed at {t.eps:g}" if fuzzy else "")
+                        + (
+                            " preintegrated"
+                            if integrated
+                            else f" smoothed at {t.eps:g}" if fuzzy else ""
+                        )
                     )
                     default = (greeks, second, fuzzy) in page
                     rank = (0 if model in AUTO_MODELS else 1) if default else 2

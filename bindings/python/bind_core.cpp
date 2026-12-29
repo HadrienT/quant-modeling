@@ -17,6 +17,7 @@
 #include "quantModeling/gpu/vanilla_bs.hpp"
 #include "quantModeling/market/curve_bootstrap.hpp"
 #include "quantModeling/engines/analytic/swap.hpp"
+#include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/market/historical_rate_dynamics.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
 #include "quantModeling/instruments/fx/cross_currency_swap.hpp"
@@ -63,6 +64,10 @@ void register_core(py::module_ &m)
     py::register_exception<quantModeling::calibration::CalibrationStopped>(m, "CalibrationStopped", PyExc_Exception);
     // Issue #981: the same for a script's simulation.
     py::register_exception<quantModeling::SimulationStopped>(m, "SimulationStopped", PyExc_Exception);
+
+    // Issue #747: price_script(preintegration=True) on what it does not cover;
+    // the caller then smooths the thresholds.
+    py::register_exception<quantModeling::PreintegrationRefused>(m, "PreintegrationRefused", PyExc_RuntimeError);
 
     // ── GPU backend (blueprint/wp/19-gpu.md §8) ──
     const auto gpu_unavailable =
