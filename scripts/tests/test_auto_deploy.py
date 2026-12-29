@@ -15,6 +15,12 @@ SCRIPT = Path(__file__).resolve().parents[1] / "auto-deploy.sh"
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
 url = next(a for a in sys.argv[2:] if a.startswith("repos/"))
+if "/actions/runs?" in url:
+    runs = json.load(open(os.environ["FAKE_CHECKS"])).get("runs", {})
+    if runs == "unreachable":
+        sys.exit(1)
+    print(runs.get(url.split("head_sha=")[1].split("&")[0], 0))
+    sys.exit(0)
 if "/check-runs" not in url:
     sys.exit(0)
 checks = json.load(open(os.environ["FAKE_CHECKS"])).get(url.split("/commits/")[1].split("/")[0])
@@ -210,6 +216,44 @@ def test_a_merge_waits_until_its_ci_exists(server):
     head = server.pull_request()
     server.merge()
     server.checks = {head: GREEN}
+    assert server.tick() == ""
+
+
+def test_a_merge_whose_ci_waits_its_turn_does_not_wait(server):
+    """GitHub runs one CI at a time on main: the second of two merges has a run,
+    and no check, until the first one's CI ends."""
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: GREEN, "runs": {merged: 1}}
+    assert server.tick() == merged
+
+
+@pytest.mark.parametrize("there", [{**GREEN, "pytest": RUNNING}, {}, "unreachable"])
+def test_a_waiting_ci_proves_nothing_without_a_green_pull_request(server, there):
+    head = server.pull_request()
+    merged = server.merge()
+    server.checks = {head: there, "runs": {merged: 1}}
+    assert server.tick() == ""
+
+
+def test_a_waiting_ci_proves_nothing_for_other_content(server):
+    head = server.pull_request()
+    server.commit("main moved")
+    merged = server.merge()
+    server.checks = {head: GREEN, "runs": {merged: 1}}
+    assert server.tick() == ""
+
+
+def test_a_direct_push_whose_ci_waits_its_turn_waits(server):
+    pushed = server.commit("direct push")
+    server.checks = {"runs": {pushed: 1}}
+    assert server.tick() == ""
+
+
+def test_github_silent_on_the_runs_waits(server):
+    head = server.pull_request()
+    server.merge()
+    server.checks = {head: GREEN, "runs": "unreachable"}
     assert server.tick() == ""
 
 

@@ -84,7 +84,8 @@ checks_of() {
 #     retargeted from another branch may not have: push to it before merging;
 #   - the merge has the same git tree as the head: not one byte differs;
 #   - every check run of the head is a success, re-runs and duplicates included
-#     (skipped is not enough), and every check that $1 lists is among them.
+#     (skipped is not enough), and every check that $1 lists is among them. $2 is
+#     empty while the CI of $1 waits for its turn.
 # Anything else, an error included, is a no: the caller then waits for $1's CI.
 tested_in_pull_request() {
   local parents main head done_there name
@@ -98,6 +99,7 @@ tested_in_pull_request() {
   [[ -n "$done_there" ]] || return 1
   if grep -qv '^completed success ' <<<"$done_there"; then return 1; fi
   while read -r _ _ name; do
+    [[ -n "$name" ]] || continue
     grep -qxF "completed success $name" <<<"$done_there" || return 1
   done <<<"$2"
 }
@@ -107,8 +109,15 @@ checks="$(checks_of "$target")" || {
   exit 0
 }
 if [[ -z "$checks" ]]; then
-  log "$(short "$target"): no CI run yet"
-  exit 0
+  # GitHub runs one CI at a time on main: that of a merge made while the previous
+  # one runs has no check until it ends. Its pull request's still count, once the
+  # run is there to list the checks.
+  waiting="$(gh api "repos/$repo/actions/runs?head_sha=$target&event=push" \
+    --jq '[.workflow_runs[] | select(.status != "completed")] | length' 2>/dev/null)" || waiting=0
+  if [[ ! "$waiting" =~ ^[1-9][0-9]*$ ]] || ! tested_in_pull_request "$target" ""; then
+    log "$(short "$target"): no CI run yet"
+    exit 0
+  fi
 fi
 bad="$(grep '^completed ' <<<"$checks" | grep -Ev '^completed (success|skipped|neutral) ' || true)"
 if [[ -n "$bad" ]]; then
