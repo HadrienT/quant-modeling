@@ -16,10 +16,10 @@ namespace quantModeling::scripting::ir
         constexpr double kFar = 1e6;
         /// On a line, the |y| no path is run beyond: 2e-9 of the draws.
         constexpr double kReach = 6.0;
-        /// The largest d ln S / dy between two roots, and beyond the last one:
-        /// that root may be 6 from the draws, and an uncapped payoff runs on the
-        /// line all the way (exp(6 c) times the level).
-        constexpr double kMaxChord = 8.0, kMaxTangent = 0.25;
+        /// The largest d ln S / dy between two roots, and beyond the last one.
+        /// That one may be 6 from the draws, and a payoff that moves there runs
+        /// on the line all the way (exp(6 c) times the level).
+        constexpr double kMaxChord = 8.0, kMaxTangent = 1.0, kMaxMovingTangent = 0.25;
         /// How far from the last root its piece's nodes are taken.
         constexpr double kNodesWithin = 1.5;
         /// Plain walks per root before the differentiated one. SPY, a daily
@@ -920,7 +920,7 @@ namespace quantModeling::scripting::ir
                     { return b_.value(Op::Max, b_.constant(-most), b_.value(Op::Min, b_.constant(most), c)); };
                     const std::int32_t tangent = b_.select(has_left, c0, b_.select(has_right, c1, zero_));
                     const std::int32_t c = b_.select(chord, within(b_.div(b_.sub(x1, x0), over), kMaxChord),
-                                                     within(tangent, kMaxTangent));
+                                                     within(tangent, p_.plan.constant_between_roots ? kMaxTangent : kMaxMovingTangent));
                     const std::int32_t x =
                         b_.select(has_left, x0, b_.select(has_right, x1, b_.input(Op::State, s0 + p_.own_spot(i))));
                     slope_.push_back(c);
