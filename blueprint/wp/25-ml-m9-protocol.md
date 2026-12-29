@@ -94,3 +94,24 @@ the best classical rule of the M8 table. Without costs, 0.91 to 1.31 against
 one below the delta, which is why the batch size is in the grid.
 The dynamic programme's price was checked by simulation on seed 77: 4.4919
 against 4.4901 ± 0.0022 at a cost of 0.2 %.
+
+## Amendments
+
+**2026-12-29, after the tuning, before any final training.** The grid chose
+`band-2048-0.02` (validation CVaR 95 %, premium not deducted, training seed 0):
+
+| Configuration | Cost 0 | Cost 1 % | Sum |
+|---|---|---|---|
+| band, 512, 0.005 | 4.8913 | 6.9187 | 11.8100 |
+| band, 512, 0.02 | 4.8749 | 6.9159 | 11.7908 |
+| band, 2048, 0.005 | 4.8865 | 6.9126 | 11.7991 |
+| **band, 2048, 0.02** | 4.8727 | 6.9091 | **11.7818** |
+| direct, 512, 0.005 | 4.9103 | 7.2724 | 12.1827 |
+| direct, 512, 0.02 | 4.8663 | 7.1597 | 12.0260 |
+| direct, 2048, 0.005 | 4.8858 | 7.2615 | 12.1473 |
+| direct, 2048, 0.02 | 4.8636 | 7.1278 | 11.9914 |
+
+One training seed each: the four band configurations are too close to rank with
+confidence, the gap between band and direct at 1 % is not. No criterion changes.
+The trainings may run on a GPU; paths and initial weights come from the CPU's
+generator on every device.

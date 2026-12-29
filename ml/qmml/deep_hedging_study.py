@@ -86,7 +86,7 @@ def new_policy(config: str) -> NetworkPolicy:
     return POLICIES[config.split("-")[0]](STRIKE, EXPIRY, VOL * EXPIRY**0.5, HIDDEN)
 
 
-def run(job: Job, out: Path) -> dict[str, object]:
+def run(job: Job, out: Path, device: str = "cpu") -> dict[str, object]:
     torch.set_num_threads(1)
     _, batch, lr = job.config.split("-")
     settings = TrainingSettings(job.iterations, int(batch), float(lr), seed=job.seed)
@@ -99,7 +99,10 @@ def run(job: Job, out: Path) -> dict[str, object]:
         job.cost,
         measure,
         settings,
+        device,
     )
+    policy.to("cpu")
+    # `train` ends by reading the losses back, so a GPU has finished here.
     seconds = time.perf_counter() - start
     market = draw(job.steps, *VALIDATION)
     with torch.no_grad():
@@ -107,6 +110,7 @@ def run(job: Job, out: Path) -> dict[str, object]:
         value = measure(pnl).item()
     record = {
         **asdict(job),
+        "device": device,
         "validation": value,
         "seconds": round(seconds, 1),
         "losses": [round(sum(b) / len(b), 4) for b in itertools.batched(losses, 100)],
@@ -116,15 +120,16 @@ def run(job: Job, out: Path) -> dict[str, object]:
     return record
 
 
-def _run(args: tuple[Job, Path]) -> dict[str, object]:
+def _run(args: tuple[Job, Path, str]) -> dict[str, object]:
     return run(*args)
 
 
-def run_all(jobs: list[Job], out: Path, processes: int) -> None:
+def run_all(jobs: list[Job], out: Path, processes: int, devices: list[str]) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    todo = [(j, out) for j in jobs if not (out / f"{j.name}.json").exists()]
+    todo = [j for j in jobs if not (out / f"{j.name}.json").exists()]
+    work = [(j, out, devices[i % len(devices)]) for i, j in enumerate(todo)]
     with multiprocessing.get_context("spawn").Pool(processes) as pool:
-        for r in pool.imap_unordered(_run, todo):
+        for r in pool.imap_unordered(_run, work):
             print(
                 f"{r['config']} {r['measure']} c={r['cost']:g} n={r['steps']} "
                 f"seed {r['seed']}: {r['validation']:.4f} in {r['seconds']} s",
@@ -138,11 +143,15 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--config")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--devices", nargs="+", default=["cpu"])
+    parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5])
     args = parser.parse_args()
     if args.stage == "train" and not args.config:
         parser.error("train needs --config, the one the tuning chose")
     jobs = tuning_jobs() if args.stage == "tune" else final_jobs(args.config)
-    run_all(jobs, args.out, args.jobs)
+    if args.stage == "train":
+        jobs = [j for j in jobs if j.seed in args.seeds]
+    run_all(jobs, args.out, args.jobs, args.devices)
 
 
 if __name__ == "__main__":

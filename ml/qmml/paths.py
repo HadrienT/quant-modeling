@@ -35,6 +35,9 @@ class Paths:
         if not bool((torch.isfinite(self.spots) & (self.spots > 0)).all()):
             raise ValueError("spots must be positive and finite")
 
+    def to(self, device: str) -> Paths:
+        return Paths(self.times.to(device), self.spots.to(device))
+
     def every(self, stride: int) -> Paths:
         """The same paths seen on one date out of `stride`: compares hedging
         frequencies without changing the draws."""

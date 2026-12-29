@@ -141,26 +141,30 @@ def train(
     cost: float,
     measure: Measure,
     settings: TrainingSettings = TrainingSettings(),
+    device: str = "cpu",
 ) -> list[float]:
     """Minimise the risk of the P&L; returns the loss at every iteration.
 
     `draw(paths, seed)` gives new paths at each iteration: there is no
     training set to overfit. Adam, with the learning rate falling along a
-    cosine from `lr` to `final_lr`.
+    cosine from `lr` to `final_lr`. The draws and the initial weights come
+    from the CPU's generator on every device: a GPU sees the same paths.
     """
     policy.start(settings.seed)
+    policy.to(device)
     optimiser = torch.optim.Adam(policy.parameters(), lr=settings.lr)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimiser, settings.iterations, settings.final_lr
     )
     losses = []
     for i in range(settings.iterations):
-        market = draw(settings.batch_paths, 1_000_003 * (settings.seed + 1) + i)
+        seed = 1_000_003 * (settings.seed + 1) + i
+        market = draw(settings.batch_paths, seed).to(device)
         pnl = replay(market, payoff(market.spots), policy.plan(market), cost).pnl
         loss = measure(pnl)
         optimiser.zero_grad()
         loss.backward()
         optimiser.step()
         schedule.step()
-        losses.append(loss.item())
-    return losses
+        losses.append(loss.detach())
+    return torch.stack(losses).tolist()
