@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import type { Counterparty, CsaTerms, NettingSet } from "@/shared/api";
+import type { Counterparty, NettingSet } from "@/shared/api";
 import {
 	DEFAULT_CSA,
 	RATINGS,
@@ -8,14 +8,8 @@ import {
 	newNettingSet,
 } from "@/shared/portfolio";
 import { Button, Input, Label, Select } from "@/shared/ui";
-
-/** The amounts and the period of a collateral agreement. */
-const CSA_FIELDS: [keyof CsaTerms & string, string][] = [
-	["threshold_counterparty", "Threshold, counterparty"],
-	["threshold_bank", "Threshold, bank"],
-	["minimum_transfer_amount", "Minimum transfer amount"],
-	["margin_period_of_risk_days", "Margin period of risk (business days)"],
-];
+import { CsaFields } from "./CsaFields";
+import { CSA_FIELDS } from "./csaTerms";
 
 /**
  * Create or edit a counterparty: its name, the rating its credit curve is
@@ -157,36 +151,10 @@ export function CounterpartyForm({
 						</Button>
 					</div>
 					{n.csa && (
-						<div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-							{CSA_FIELDS.map(([k, label]) => (
-								<label key={k} className="flex flex-col gap-1">
-									<Label>{label}</Label>
-									<Input
-										type="number"
-										min={0}
-										step="any"
-										value={Number(n.csa![k])}
-										onChange={(e) =>
-											setNettingSet(n.id, {
-												csa: { ...n.csa!, [k]: Number(e.target.value) },
-											})
-										}
-									/>
-								</label>
-							))}
-							<label className="flex items-center gap-2 text-sm text-ink">
-								<input
-									type="checkbox"
-									checked={n.csa.initial_margin}
-									onChange={(e) =>
-										setNettingSet(n.id, {
-											csa: { ...n.csa!, initial_margin: e.target.checked },
-										})
-									}
-								/>
-								Initial margin, both ways
-							</label>
-						</div>
+						<CsaFields
+							csa={n.csa}
+							onChange={(csa) => setNettingSet(n.id, { csa })}
+						/>
 					)}
 				</fieldset>
 			))}

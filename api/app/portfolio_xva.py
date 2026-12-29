@@ -675,9 +675,8 @@ def compute(
 
 
 class PortfolioXvaSensitivitiesRequest(BaseModel):
-    """The netting set whose CVA, DVA and FVA are differentiated to every
-    market quote: its dollar swaps and European swaptions, at the rates of
-    their contracts."""
+    """The netting set whose adjustments are differentiated to every market
+    quote, its trades at the rates of their contracts."""
 
     portfolio: Portfolio
     netting_set_id: str
@@ -687,6 +686,13 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
     )
     borrowing_spread: float = Field(default=0.0, ge=0, le=0.1)
     lending_spread: float = Field(default=0.0, ge=0, le=0.1)
+    cost_of_capital: Optional[float] = Field(
+        default_factory=lambda: None,
+        ge=0,
+        le=0.5,
+        description="Also differentiate the KVA, at this return on the capital of the "
+        "valuation. None: no KVA",
+    )
     equity_buckets: EquityBuckets = Field(
         default_factory=dict, description=EQUITY_BUCKETS_DESCRIPTION
     )
@@ -729,6 +735,11 @@ def compute_sensitivities(
         borrowing_spread=req.borrowing_spread,
         lending_spread=req.lending_spread,
         sector=party.sector,
+        capital=(
+            None
+            if req.cost_of_capital is None
+            else CapitalInput(cost_of_capital=req.cost_of_capital, sector=party.sector)
+        ),
         equity_buckets=req.equity_buckets,
         volatility_term_structure=req.volatility_term_structure,
         euro_two_curves=req.euro_two_curves,

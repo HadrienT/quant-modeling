@@ -177,7 +177,8 @@ def _trades(specs: List[_Spec], rates: _Rates) -> List[dict]:
 
 def _profile(e: dict) -> dict:
     keys = ("times", "ee", "ene", "pfe", "epe", "eepe")
-    return {k: e[k] for k in keys + ("epe_error", "eepe_error", "pfe_error")}
+    errors = ("epe_error", "eepe_error", "pfe_error")
+    return {k: e[k] for k in keys + errors + ("quantile_levels", "value_quantiles")}
 
 
 def _pricing_exposure(e: dict) -> PricingExposure:
@@ -186,8 +187,6 @@ def _pricing_exposure(e: dict) -> PricingExposure:
         discounted_ee=e["discounted_ee"],
         discounted_ene=e["discounted_ene"],
         discounted_ee_error=e["discounted_ee_error"],
-        quantile_levels=e["quantile_levels"],
-        value_quantiles=e["value_quantiles"],
     )
 
 

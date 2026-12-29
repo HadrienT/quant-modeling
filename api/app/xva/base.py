@@ -32,6 +32,10 @@ _NOT_DIFFERENTIATED = {
 #: The series the historical dynamics are estimated on, and from when.
 HISTORY_SERIES = "DGS3MO"
 HISTORY_SINCE = date(1990, 1, 1)
+#: The euro short rate of the historical measure of two currencies: the ECB's
+#: three-month zero rate of AAA government bonds, the counterpart of the
+#: three-month Treasury yield. The ECB publishes it since September 2004.
+FOREIGN_HISTORY_SERIES = "EUR.AAA_SPOT_3M"
 #: Moody's Baa corporate yield and the ten-year Treasury: their difference is
 #: the credit spread with the longest history in the store, which says when
 #: credit was stressed (CRE53.51). The ICE BofA spreads start later.

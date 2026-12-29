@@ -5,6 +5,7 @@ import { ProfileChart, type ProfileLine } from "@/shared/viz";
 import { Explained, Figure } from "./Explained";
 import { ExposureSurface } from "./ExposureSurface";
 import { amount, plusMinus } from "./format";
+import { RealWorldDynamics } from "./RealWorldDynamics";
 import { EPE_TEX, EXPOSURE_TEX, GREGORY } from "./texts";
 
 /** The fan's ranges of the value, from the widest to the narrowest. */
@@ -19,13 +20,14 @@ const FAN: [number, number][] = [
  * the potential future exposure over a fan of the quantiles of its value,
  * with the same set without its collateral dashed behind when there is a
  * CSA. The measure is a choice, shown as one: prices integrate the
- * risk-neutral profile, limits and capital read the real-world one.
+ * risk-neutral profile, limits read the real-world one, which comes with the
+ * dynamics it was drawn from.
  */
 export function ExposurePanel({ data }: { data: XvaResponse }) {
 	const [measure, setMeasure] = useState<"pricing" | "risk">("pricing");
 	const e = data.exposure;
-	// The real-world measure covers one interest rate: a netting set in two
-	// currencies has the pricing measure only, and the page says why.
+	// The real-world measure covers interest rates and the exchange rate: a
+	// netting set with a share has the pricing measure only, and the page says why.
 	const profile = measure === "pricing" || !data.risk ? e : data.risk;
 	const open = data.exposure_uncollateralised;
 	const peak = profile.pfe.indexOf(Math.max(...profile.pfe));
@@ -39,19 +41,16 @@ export function ExposurePanel({ data }: { data: XvaResponse }) {
 		lines.push({ label: "EE without the CSA", values: open.ee, dashed: true });
 
 	// The fan: nested ranges of the value, from the widest to the narrowest.
-	const bands =
-		measure === "pricing"
-			? FAN.flatMap(([lo, hi]) => {
-					const low = e.quantile_levels.indexOf(lo);
-					const high = e.quantile_levels.indexOf(hi);
-					if (low < 0 || high < 0) return [];
-					return {
-						label: `${lo * 100} % to ${hi * 100} % of the value`,
-						lower: e.value_quantiles[low]!,
-						upper: e.value_quantiles[high]!,
-					};
-				})
-			: undefined;
+	const bands = FAN.flatMap(([lo, hi]) => {
+		const low = profile.quantile_levels.indexOf(lo);
+		const high = profile.quantile_levels.indexOf(hi);
+		if (low < 0 || high < 0) return [];
+		return {
+			label: `${lo * 100} % to ${hi * 100} % of the value`,
+			lower: profile.value_quantiles[low]!,
+			upper: profile.value_quantiles[high]!,
+		};
+	});
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -91,7 +90,7 @@ export function ExposurePanel({ data }: { data: XvaResponse }) {
 								value: "risk",
 								label: "Real-world measure",
 								title:
-									"Scenarios drawn from how rates have moved: what limits and capital read",
+									"Scenarios drawn from how rates and the exchange rate have moved: what limits read",
 							},
 						]}
 						value={measure}
@@ -109,7 +108,8 @@ export function ExposurePanel({ data }: { data: XvaResponse }) {
 				bands={bands}
 				bandsLabel="1–99 %, 5–95 % and 20–80 % of the value"
 			/>
-			{measure === "pricing" && <ExposureSurface exposure={e} />}
+			<ExposureSurface exposure={profile} />
+			{measure === "risk" && <RealWorldDynamics market={data.market} />}
 			<Explained title="Exposure" tex={EXPOSURE_TEX} source={GREGORY}>
 				V(t) is what the netting set is worth to the bank at a future date. Only
 				its positive part is lost if the counterparty defaults: its average is

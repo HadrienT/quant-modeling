@@ -158,6 +158,12 @@ export function assignNettingSet(
 	});
 }
 
+const MARGIN_MODEL = {
+	auto: "",
+	simm: " (ISDA SIMM)",
+	regression: " (regression)",
+} as const;
+
 /** The collateral terms of a netting set in one line. */
 export function describeCsa(csa: CsaTerms | null | undefined): string {
 	if (!csa) return "Uncollateralised";
@@ -167,7 +173,7 @@ export function describeCsa(csa: CsaTerms | null | undefined): string {
 		`minimum transfer ${n(csa.minimum_transfer_amount)}`,
 		`margin period of risk ${csa.margin_period_of_risk_days} business days`,
 		csa.initial_margin
-			? "initial margin posted both ways"
+			? `initial margin posted both ways${MARGIN_MODEL[csa.initial_margin_model ?? "auto"]}`
 			: "no initial margin",
 	].join(", ");
 }
