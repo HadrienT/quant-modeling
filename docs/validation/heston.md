@@ -31,7 +31,7 @@
 2. Read the fit before the price. Refuse the price when the vols are missed by more than 0.5 point (root mean square) or when the
    expiries the product depends on are missed by more than 1 point.
 3. Refuse a cliquet when the vol of vol $\xi$ is over 2 (§9). The site itself refuses a price whose formula has not converged (§6.2).
-4. Average several runs, with different seeds, before using the put's delta: one run is 4 % off (one deviation).
+4. One run is enough for the put's delta: one deviation is 0.5 % of it (§8).
 5. Run this file again on another underlying or another day. One market and three products on their first day were tested.
 
 13 of 17 criteria pass (§6). Each failure of the model or of the site is behind a refusal or a condition
@@ -74,7 +74,8 @@ A Feller ratio below 1 means that the variance reaches zero. Here it is far belo
 until the last one is negligible, up to 8,192. The exotics are simulated: 64 steps a year, Andersen's
 quadratic-exponential scheme for the variance, Sobol numbers, 50,000 paths asked. The put is the European's formula less a simulated put
 that dies at the barrier. The sensitivities come from a second run whose variance is
-stepped by Euler's scheme, 504 times a year; below a Feller ratio of 1, those to the five parameters are differences of bumped prices at 128 steps.
+stepped by Euler's scheme, 504 times a year; the put's integrates the payoff exactly over the spot's own Brownian motion, from one crossing of a
+level to the next, instead of smoothing its thresholds (issue #747); below a Feller ratio of 1, those to the five parameters are differences of bumped prices at 128 steps.
 
 ## 4. Inputs
 
@@ -121,7 +122,7 @@ A second set of pricers was written from published formulas, with no code in com
 | Exotics: one run of the site, distance to the exact price in its own errors | 3 | 0.8 | pass |
 | Exotics: one deviation of one run | 0.5 | 0.15 | pass |
 | **Exotics in stressed markets**: simulation, many paths, against the exact price | 0.5 | 1.0 | **fail** |
-| Delta of the site: put and forward start | 1 % | 0.9 % | pass |
+| Delta of the site: put and forward start | 1 % | 0.1 % | pass |
 | Delta of the site: cliquet | 1 % | 0.1 % | pass |
 | **Planted mistakes no test sees** | 0 | 1 | **fail** |
 
@@ -250,19 +251,22 @@ prices. A level already struck, the first quarter's or the barrier, stays where 
 
 | Move of the price | Down-and-in put, exact | site | Forward-start call, exact | site | Capped cliquet, exact | site |
 |---|---:|---:|---:|---:|---:|---:|
-| Spot + 1 % | −1.61 | −1.60 (0.06) | +0.77 | +0.77 (0.00) | +1.61 | +1.61 (0.01) |
-| Today's variance + 0.01 | +1.71 | +1.66 (0.08) | +0.36 | +0.37 (0.01) | −0.03 | −0.03 (0.02) |
-| Long-run variance + 0.01 | +5.92 | +5.94 (0.08) | +6.32 | +6.31 (0.04) | −0.26 | −0.28 (0.02) |
-| Mean reversion + 1 | +1.65 | +1.66 (0.07) | +3.43 | +3.43 (0.04) | −0.55 | −0.58 (0.04) |
-| Vol of vol + 0.1 | −0.40 | −0.36 (0.04) | −1.05 | −1.05 (0.01) | +0.41 | +0.42 (0.01) |
-| Correlation + 0.1 | −1.48 | −1.47 (0.04) | +0.74 | +0.76 (0.02) | −3.14 | −3.17 (0.01) |
+| Spot + 1 % | −1.61 | −1.62 (0.01) | +0.77 | +0.77 (0.00) | +1.61 | +1.61 (0.01) |
+| Today's variance + 0.01 | +1.71 | +1.70 (0.01) | +0.36 | +0.37 (0.01) | −0.03 | −0.03 (0.02) |
+| Long-run variance + 0.01 | +5.92 | +5.91 (0.04) | +6.32 | +6.31 (0.04) | −0.26 | −0.28 (0.02) |
+| Mean reversion + 1 | +1.65 | +1.65 (0.04) | +3.43 | +3.43 (0.04) | −0.55 | −0.58 (0.04) |
+| Vol of vol + 0.1 | −0.40 | −0.38 (0.01) | −1.05 | −1.05 (0.01) | +0.41 | +0.42 (0.01) |
+| Correlation + 0.1 | −1.48 | −1.48 (0.02) | +0.74 | +0.76 (0.02) | −3.14 | −3.17 (0.01) |
 
-**The site's figures are right within their noise**, with two remarks. The noise of one run is large on the put: 4 % of its delta. And the cliquet's
+**The site's figures are right within their noise**, with one remark: the cliquet's
 sensitivity to the vol of vol keeps a bias of 4 %, more than noise explains.
 
 **The first campaign failed here.** On commit `8e491e512c` the second run took 64 steps a year, too few for Euler's scheme when the variance often
 touches zero: the cliquet's delta was 5.7 % too low and its sensitivity to the long-run variance had the wrong sign (issue #888). That run now
 takes 504 steps.
+
+**The put's noise was eight times as large** while its thresholds were smoothed: 3.8 % of the delta for one deviation of one run, against
+0.5 % since they are integrated (issue #747, pull request #1033: the library's commit named at the top gives the first figure).
 
 **The delta has two answers.** With $\rho$ = −0.75, a fall in the spot comes with a rise of the variance. The site gives the first line and says that the smile
 moves with the spot. A trader who hedges with the spot alone needs the second:

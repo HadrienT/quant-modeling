@@ -8,6 +8,7 @@
 # param: low = 0.8 | percent | Lower knock-out barrier, % of the initial level
 # param: high = 1.3 | percent | Upper knock-out barrier, % of the initial level
 # eps: 0.01
+# greeks-preintegrated: heston, slv
 # greeks: knock-out
 #
 # Both barriers checked at every close (a daily grid approximates continuous
@@ -19,7 +20,8 @@
 # "alive" flag, a smaller error, and greeks with no smoothing. Where the
 # model cannot condition, or its conditioned greeks fail (Heston and SLV
 # below Feller), the thresholds the knock-outs stand for, smoothed at eps
-# for the greeks (greeks: knock-out).
+# for the greeks (greeks: knock-out); under Heston and SLV integrated
+# instead of smoothed (#747).
 
 2027-01-04
     strike = 1.0

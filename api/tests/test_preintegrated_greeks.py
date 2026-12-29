@@ -1,11 +1,13 @@
 """The library's greeks by analytic preintegration (issue #747, WP 26 § #747):
 `# greeks-preintegrated:` in a product's header takes them, model by model,
-from a run that integrates its thresholds instead of smoothing them. No product
-has it: turning one on changes the figures the site shows for it, which is
-decided product by product. The native module prices for real, on the synthetic
+from a run that integrates its thresholds instead of smoothing them. Ten
+products have it: each changes the figures the site shows for it, which the
+maintainer decided on the table of WP 26. The native module prices for real, on the synthetic
 surface of test_script_model_choice."""
 
 import dataclasses
+import re
+from datetime import timedelta
 
 import pytest
 import quantmodeling as qm
@@ -42,12 +44,56 @@ def _turn_on(monkeypatch, slug: str, *models: str):
     monkeypatch.setattr(product_templates, "templates", lambda: known)
 
 
-def test_no_product_of_the_library_has_it_on():
-    assert not [
-        slug
+def _turn_off(monkeypatch):
+    known = {
+        slug: dataclasses.replace(t, preintegrated_models=())
+        for slug, t in product_templates.templates().items()
+    }
+    monkeypatch.setattr(product_templates, "templates", lambda: known)
+
+
+def test_the_products_that_have_it_on():
+    # the maintainer's choice of 2026-12-29: another one is another decision
+    knock_outs = (
+        "up-and-out-call",
+        "double-barrier-call",
+        "double-no-touch",
+        "shark-fin",
+    )
+    heston = (
+        "digital-call",
+        "digital-put",
+        "bonus-certificate",
+        "down-and-in-put",
+        "phoenix-autocall",
+        "athena-autocall",
+    )
+    assert {
+        slug: t.preintegrated_models
         for slug, t in product_templates.templates().items()
         if t.preintegrated_models
-    ]
+    } == {
+        **{slug: ("heston", "slv") for slug in knock_outs},
+        **{slug: ("heston",) for slug in heston},
+    }
+
+
+@pytest.mark.parametrize(
+    "product, model",
+    [
+        (slug, model)
+        for slug, t in product_templates.templates().items()
+        for model in t.preintegrated_models
+    ],
+)
+def test_the_engine_takes_what_the_library_turns_on(
+    store, product, model  # noqa: F811
+):
+    # a refusal is silent (the term sheet is smoothed): not on the page's own
+    r = _price(product, model, maturity=None, n_paths=1024)
+    assert NOTE in r.diagnostics
+    assert "smoothed" not in r.diagnostics
+    assert r.greeks.delta is not None and r.risks
 
 
 # One product per route of the greeks run: last-step, knock-out,
@@ -67,6 +113,7 @@ def test_no_product_of_the_library_has_it_on():
 def test_on_it_changes_the_greeks_and_not_the_price(
     store, monkeypatch, product, model, maturity  # noqa: F811
 ):
+    _turn_off(monkeypatch)
     before = _price(product, model, maturity=maturity)
     assert NOTE not in before.diagnostics
     _turn_on(monkeypatch, product, model)
@@ -101,7 +148,20 @@ def test_a_product_the_engine_refuses_is_smoothed_as_before(
     assert NOTE not in after.diagnostics
 
 
+@pytest.mark.parametrize(
+    "product, model",
+    [("up-and-out-call", "heston"), ("up-and-out-call", "slv")]
+    + [(p, "heston") for p in ("digital-call", "athena-autocall")],
+)
+def test_a_product_that_starts_later_is_smoothed(store, product, model):  # noqa: F811
+    # its levels are not known today: the engine refuses to integrate them
+    r = _price(product, model, start=SNAP + timedelta(days=30))
+    assert NOTE not in r.diagnostics and "smoothed at" in r.diagnostics
+    assert r.greeks.delta is not None
+
+
 def test_a_run_that_fails_is_smoothed_and_says_so(store, monkeypatch):  # noqa: F811
+    _turn_off(monkeypatch)
     before = _price("digital-call", "heston")
     _turn_on(monkeypatch, "digital-call", "heston")
     real = qm.price_script
@@ -159,6 +219,7 @@ def test_the_binding_refuses_what_it_does_not_integrate():
 )
 def test_the_header_is_checked(header, slug):
     text = (product_templates.LIBRARY / f"{slug}.qms").read_text(encoding="utf-8")
+    text = re.sub(r"# greeks-preintegrated: .*\n", "", text)
     tagged = text.replace(
         "\n# greeks: ", f"\n# greeks-preintegrated: {header}\n# greeks: ", 1
     )
@@ -175,6 +236,12 @@ def test_the_warm_up_builds_the_kernels_of_what_is_on(monkeypatch):
             if "preintegrated" in label
         ]
 
+    assert {label.split(" preintegrated")[0] for label, _ in seeds()} == {
+        f"library {slug} {model} aad"
+        for slug, t in product_templates.templates().items()
+        for model in t.preintegrated_models
+    }
+    _turn_off(monkeypatch)
     assert not seeds()
     # a product of one script, and one the page prices as parts under Heston
     _turn_on(monkeypatch, "digital-call", "slv")
@@ -200,6 +267,7 @@ def test_the_warm_up_builds_the_kernels_of_what_is_on(monkeypatch):
 
 @pytest.mark.parametrize("product", ["shark-fin", "bonus-certificate"])
 def test_a_product_priced_as_parts(store, monkeypatch, product):  # noqa: F811
+    _turn_off(monkeypatch)
     before = _price(product, "heston")
     _turn_on(monkeypatch, product, "heston")
     after = _price(product, "heston")

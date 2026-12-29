@@ -98,7 +98,8 @@ AUTO_MODELS = ("local_vol", "slv")
 def _page_variants(t) -> List[Tuple[str, bool, bool]]:
     """(greeks_method, second_order, fuzzy) of the runs the Price page makes
     for a product by default (pricing_service._price_library_script): the
-    adjoint run, smoothed at the product's width when it has one, and for
+    adjoint run, smoothed at the product's width when it has one (or
+    integrated, under the models of its `preintegrated_models`), and for
     a `separate` product the unsmoothed price run too."""
     if t.eps is None:
         return [("aad", False, False)]

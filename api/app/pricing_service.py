@@ -2136,7 +2136,8 @@ def _knock_out_library(
      - Heston and SLV, whose conditioned greeks have infinite variance where
        Feller fails (#372): the price conditioned, the greeks smoothed, the
        knock-outs as their thresholds and the last step's quantities as
-       theirs (smoothed_last_step);
+       theirs (smoothed_last_step) -- or those thresholds integrated, for a
+       product whose header asks for it (_preintegrated_greeks, #747);
      - `# greeks: knock-out-separate` (the phoenix, #370 L3): a script that
        keeps comparisons besides its knock-outs (a coupon barrier). Its
        greeks always come from a second run with those smoothed at eps; the
@@ -2448,7 +2449,8 @@ def _last_step_fallback(
     """A library digital on lastStepDigital under a model where its greeks
     fail (product_templates.LAST_STEP_FALLBACK_MODELS, #372): the price
     from lastStepDigital, unbiased, and the greeks from a second run on the
-    threshold smoothed at the product's measured eps, as before #365."""
+    threshold smoothed at the product's measured eps, as before #365, or
+    integrated where the header asks for it (_preintegrated_greeks, #747)."""
     from . import product_templates
 
     eps = template.eps

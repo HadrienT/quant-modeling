@@ -150,19 +150,26 @@ def test_a_library_knock_out_under_local_vol_conditions_with_its_own_greeks(
     assert abs(r.npv - hard.npv) < 4 * (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
 
 
-def test_a_library_knock_out_under_heston_takes_smoothed_greeks(store):  # noqa: F811
+INTEGRATED = "a second run that integrates the thresholds"
+
+
+def test_a_library_knock_out_under_heston_takes_integrated_greeks(
+    store,
+):  # noqa: F811
     r = _library("up-and-out-call", "heston")
-    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
+    assert INTEGRATED in r.diagnostics and "smoothed" not in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     # the price is the conditioned run's, the hard script's within error
     hard = _hard(r, "heston")
     assert abs(r.npv - hard.npv) < 4 * (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5
 
 
-def test_auto_gives_a_library_knock_out_slv_and_smoothed_greeks(store):  # noqa: F811
+def test_auto_gives_a_library_knock_out_slv_and_integrated_greeks(
+    store,
+):  # noqa: F811
     r = _library("up-and-out-call", "auto")
     assert r.model_choice.model == "slv"
-    assert "thresholds smoothed" in r.diagnostics
+    assert INTEGRATED in r.diagnostics
     assert r.greeks.delta is not None
 
 
@@ -334,11 +341,21 @@ def test_the_phoenix_prices_its_hard_script_and_smooths_only_the_coupon(
     assert r.mc_std_error < hard.mc_std_error
 
 
-def test_the_phoenix_under_heston_takes_its_greeks_on_smoothed_thresholds(
+def test_the_phoenix_under_slv_takes_its_greeks_on_smoothed_thresholds(
+    store,
+):  # noqa: F811
+    # integrated, its adjoint takes ten times the time (WP 26, #747)
+    r = _library("phoenix-autocall", "slv", maturity=2, n_paths=8000)
+    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
+    assert INTEGRATED not in r.diagnostics
+    assert r.greeks.delta is not None and r.risks
+
+
+def test_the_phoenix_under_heston_takes_its_greeks_on_integrated_thresholds(
     store,
 ):  # noqa: F811
     r = _library("phoenix-autocall", "heston", maturity=2, n_paths=8000)
-    assert "thresholds smoothed at +- 1 % of the initial level" in r.diagnostics
+    assert INTEGRATED in r.diagnostics and "smoothed" not in r.diagnostics
     assert r.greeks.delta is not None and r.risks
     hard = _phoenix_hard(r, "heston")
     err = (r.mc_std_error**2 + hard.mc_std_error**2) ** 0.5

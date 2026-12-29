@@ -8,6 +8,7 @@
 # param: high = 1.15 | percent | Upper barrier, % of the initial level
 # param: payout = 100 | amount | Cash paid if never touched
 # eps: 0.005
+# greeks-preintegrated: heston, slv
 # greeks: knock-out
 #
 # Daily closes, six months.
@@ -18,7 +19,8 @@
 # "alive" flag, a smaller error, and greeks with no smoothing. Where the
 # model cannot condition, or its conditioned greeks fail (Heston and SLV
 # below Feller), the thresholds the knock-outs stand for, smoothed at eps
-# for the greeks (greeks: knock-out).
+# for the greeks (greeks: knock-out); under Heston and SLV integrated
+# instead of smoothed (#747).
 
 2027-01-04
     low = 0.85

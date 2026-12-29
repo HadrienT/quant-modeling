@@ -72,7 +72,7 @@ def _digital(model: str, **kw):
     )
 
 
-@pytest.mark.parametrize("model", ["heston", "rough_bergomi"])
+@pytest.mark.parametrize("model", ["slv", "rough_bergomi"])
 def test_a_library_digital_takes_smoothed_greeks(store, model):  # noqa: F811
     r = _digital(model)
     assert "threshold smoothed at +- 3 % of the initial level" in r.diagnostics

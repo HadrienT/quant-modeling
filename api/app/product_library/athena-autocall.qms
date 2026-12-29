@@ -8,6 +8,7 @@
 # param: autocall = 1.0 | percent | Autocall level, % of the initial level
 # param: protection = 0.6 | percent | Protection barrier at maturity, % of the initial level
 # eps: 0.05
+# greeks-preintegrated: heston
 # greeks: separate
 #
 # Snowball coupon: the coupon times the number of years at redemption.
@@ -18,7 +19,8 @@
 # condition, a fuzzy flag removes min(alive, d) * alive instead of
 # d * alive at a redemption, which kept part of a redeemed path alive: +2.8
 # on the smoothed price at a 1 % width, +0.02 rewritten. Its width,
-# re-measured once rewritten, is 5 % (WP 26, section #743).
+# re-measured once rewritten, is 5 % (WP 26, section #743). Under Heston the
+# greeks integrate the thresholds instead of smoothing them (#747).
 
 2027-01-04
     notional = 1000

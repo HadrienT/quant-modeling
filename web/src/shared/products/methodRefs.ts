@@ -65,6 +65,12 @@ export const METHOD_REFS = {
 		label: "Giles & Szpruch (2012)",
 		cite: "Multilevel Monte Carlo methods for applications in finance. Preprint, arXiv:1212.1377, 2012; section 3.5, digital options.",
 	},
+	bayerSmoothing: {
+		kind: "paper",
+		label: "Bayer, Ben Hammouda & Tempone (2023)",
+		cite: "Numerical smoothing with hierarchical adaptive sparse grids and quasi-Monte Carlo methods for efficient option pricing. Quantitative Finance 23(2), 209–227; arXiv:2111.01874.",
+		url: "https://doi.org/10.1080/14697688.2022.2135455",
+	},
 	burgosGiles: {
 		kind: "paper",
 		label: "Burgos & Giles (2012)",

@@ -10,6 +10,7 @@
 # param: coupon_barrier = 0.7 | percent | Coupon barrier, % of the initial level
 # param: protection = 0.6 | percent | Protection barrier at maturity, % of the initial level
 # eps: 0.01
+# greeks-preintegrated: heston
 # greeks: knock-out-separate
 #
 # Each early redemption is a knock-out whose rebate is the redemption
@@ -26,7 +27,8 @@
 # The greeks come from a second run in which the coupon's comparison is
 # smoothed at eps; under Heston and SLV, where the conditioned greeks fail
 # (Feller broken), the knock-outs and the last step are the smoothed
-# thresholds they stand for.
+# thresholds they stand for. Under Heston that run integrates every
+# threshold, the coupon's included, instead of smoothing it (#747).
 
 2027-01-04
     notional = 1000
