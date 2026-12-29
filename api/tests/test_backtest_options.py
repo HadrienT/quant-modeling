@@ -69,9 +69,10 @@ class Store:
 
     def terms(self, source, ticker, root, start, end, horizon):
         self.asked["terms"] = (source, ticker, root)
-        return [t[:4] for t in self._terms(start, end, horizon)]
+        return [(*t[:4], False) for t in self._terms(start, end, horizon)]
 
-    def quotes(self, source, ticker, root, start, end, horizon, band):
+    def quotes(self, source, ticker, root, start, end, horizon, band, closes):
+        assert closes == self.closes("^GSPC", start, end)
         self.asked["band"] = (horizon, band)
         rows = []
         for d, e, forward, discount, ttm in self._terms(start, end, horizon):
@@ -151,6 +152,127 @@ def test_a_day_without_a_forward_is_shown_and_does_not_stop_the_run(store, monke
     assert days.expiry == [clean.journal.expiry[0]]
     assert (days.reason, days.action) == (["no_forward"], ["marked_at_mid"])
     assert result.equity == pytest.approx(clean.equity)
+
+
+def test_an_expiry_without_a_forward_is_waited_for_not_passed_over(store, monkeypatch):
+    """Its quotes are read, so the run knows it was listed (#1018)."""
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal.expiry[0]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[:2] != (START, first)],
+    )
+    result = options.run_option_strategy(request)
+    days = result.unusable_days
+    assert (days.date, days.expiry) == ([START], [first])
+    assert (days.reason, days.action) == (["no_forward"], ["opening_postponed"])
+    assert (result.journal.date[0], result.journal.expiry[0]) == (store.days[1], first)
+
+
+def test_a_held_contract_is_marked_at_its_mid_without_a_forward(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    clean = options.run_option_strategy(request)
+    held, lost = clean.journal.expiry[0], store.days[5:15]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[1] != held or t[0] not in lost],
+    )
+    result = options.run_option_strategy(request)
+    assert result.unusable_days.date == lost
+    assert set(result.unusable_days.action) == {"marked_at_mid"}
+    assert result.equity == pytest.approx(clean.equity)
+
+
+def test_a_forward_rejected_on_dispersion_is_used_and_listed(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    clean = options.run_option_strategy(request)
+    assert clean.dispersed_forwards.date == []
+    noisy = {store.days[0], store.days[7], store.days[30]}
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [(*t[:4], t[0] in noisy) for t in store.terms(*a)],
+    )
+    result = options.run_option_strategy(request)
+    assert result.equity == clean.equity
+    # The held or opened contract's only: other expiries were noisy too.
+    used = result.dispersed_forwards
+    first, second = clean.journal.expiry[0], clean.journal.expiry[2]
+    assert list(zip(used.date, used.expiry)) == [
+        (store.days[0], first),
+        (store.days[7], first),
+        (store.days[30], second),
+    ]
+
+
+def _noisy(store, monkeypatch, days):
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [(*t[:4], t[0] in days) for t in store.terms(*a)],
+    )
+
+
+def test_the_book_of_a_periodic_roll_lists_both_expiries(store, monkeypatch):
+    """Closed and opened on the same close: the two contracts leaned on it."""
+    script = SCRIPT.replace("at_expiry", "every(21d)").replace(
+        "expiry=first_after, days=0", "expiry=nearest, days=30"
+    )
+    request = options.OptionStrategyRequest(
+        script=script, start=START, end=store.days[-1]
+    )
+    j = options.run_option_strategy(request).journal
+    at = j.event.index("closed")
+    assert (j.event[at + 1], j.date[at + 1]) == ("opened", j.date[at])
+    _noisy(store, monkeypatch, {j.date[at]})
+    used = options.run_option_strategy(request).dispersed_forwards
+    assert used.date == [j.date[at]] * 2
+    assert used.expiry == [j.expiry[at], j.expiry[at + 1]]
+
+
+def test_an_opening_postponed_on_such_a_forward_says_so(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal
+    day, expiry, strike = first.date[0], first.expiry[0], first.strike[0]
+
+    def off_parity(*a):
+        return [
+            (*q[:4], q[4] + 5, q[5] + 5) if q[:4] == (day, expiry, True, strike) else q
+            for q in store.quotes(*a)
+        ]
+
+    monkeypatch.setattr(db, "option_history_quotes", off_parity)
+    _noisy(store, monkeypatch, {day})
+    result = options.run_option_strategy(request)
+    assert result.unusable_days.action == ["opening_postponed"]
+    assert result.unusable_days.reason == ["parity"]
+    used = result.dispersed_forwards
+    assert (used.date, used.expiry) == ([day], [expiry])
+
+
+def test_an_expiry_never_given_a_forward_stops_the_run_and_says_so(store, monkeypatch):
+    """Rather than trading another expiry: quant-backtest's ADR-031."""
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal.expiry[0]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[1] != first],
+    )
+    with pytest.raises(options.UserError, match="could be opened for 6 trading days"):
+        options.run_option_strategy(request)
 
 
 def test_a_refused_renewal_is_a_readable_result(store, monkeypatch):

@@ -2829,6 +2829,18 @@ export interface components {
             /** Underlying */
             underlying?: string | null;
         };
+        /**
+         * DispersedForwards
+         * @description The days a contract was held, opened or postponed on a forward that
+         *     data-ingest rejected because the expiry's quotes disagree by more than
+         *     their spread.
+         */
+        DispersedForwards: {
+            /** Date */
+            date: string[];
+            /** Expiry */
+            expiry: string[];
+        };
         /** DistributionMarket */
         DistributionMarket: {
             /**
@@ -5552,7 +5564,7 @@ export interface components {
             initial_equity: number;
             /**
              * Max Abs Log Moneyness
-             * @description Strikes read, |ln(K / F)| at most this.
+             * @description Strikes read, |ln(K / F)| at most this; the index close stands for F when the expiry has no usable forward.
              * @default 0.25
              */
             max_abs_log_moneyness: number;
@@ -5605,6 +5617,8 @@ export interface components {
             data: components["schemas"]["OptionStrategyData"];
             /** Dates */
             dates: string[];
+            /** @description Days whose forward comes from noisy quotes, given to the engine all the same: to show beside the unusable days. */
+            dispersed_forwards: components["schemas"]["DispersedForwards"];
             engine: components["schemas"]["EngineBuild"];
             /** Equity */
             equity: number[];
