@@ -1,0 +1,41 @@
+# One card, Tesla V100, commit 7f015334 (the calculation's code is unchanged since)
+commit 7f015334bb69ed75ca2617f17ef9c8a64efabed9
+$ build-cuda/qm_slv_numerical_smoothing gpu benchmarks/data/slv_spy_2026-12-04.txt reps=8 paths=65536
+start 2026-12-29 07:33:01
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (24 s); gpu, 65536 points x 8 replicates, seed 1, tol 1e-6, 4 nodes
+digital     width 0.029    delta    1.66850 +-  0.00435   a run's error  0.01965     153.17 ms   var*time    1.0
+digital     preintegrated  delta    1.66045 +-  0.00329   a run's error  0.00618     192.42 ms   var*time    8.1
+up-and-out  width 0.01     delta    3.01807 +-  0.02953   a run's error  0.09166     163.13 ms   var*time    1.0
+up-and-out  preintegrated  delta    3.08850 +-  0.00308   a run's error  0.01304     323.31 ms   var*time   24.9
+no-touch    width 0.005    delta   -1.49585 +-  0.01664   a run's error  0.10001     152.46 ms   var*time    1.0
+no-touch    preintegrated  delta   -1.41579 +-  0.00220   a run's error  0.01543     218.10 ms   var*time   29.4
+autocall    width 0.01     delta    0.23821 +-  0.00329   a run's error  0.00669     157.19 ms   var*time    1.0
+autocall    preintegrated  delta    0.23111 +-  0.00088   a run's error  0.00168     311.39 ms   var*time    8.0
+exit 0
+end 2026-12-29 07:34:21
+
+# The hard price's central differences, CPU, no card: four runs per product, seeds 1, 101, 201, 301
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 6 replicates, seed 1, tol 1e-6, 4 nodes
+no-touch    hard price +-1.0 %  delta   -1.40585 +-  0.01267
+no-touch    hard price +-0.5 %  delta   -1.35369 +-  0.01746
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 6 replicates, seed 101, tol 1e-6, 4 nodes
+no-touch    hard price +-1.0 %  delta   -1.45692 +-  0.00642
+no-touch    hard price +-0.5 %  delta   -1.43874 +-  0.01521
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 6 replicates, seed 201, tol 1e-6, 4 nodes
+no-touch    hard price +-1.0 %  delta   -1.43551 +-  0.00977
+no-touch    hard price +-0.5 %  delta   -1.40573 +-  0.01417
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 6 replicates, seed 301, tol 1e-6, 4 nodes
+no-touch    hard price +-1.0 %  delta   -1.44912 +-  0.01423
+no-touch    hard price +-0.5 %  delta   -1.40171 +-  0.02009
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 4 replicates, seed 1, tol 1e-6, 4 nodes
+up-and-out  hard price +-1.0 %  delta    3.08707 +-  0.02078
+up-and-out  hard price +-0.5 %  delta    3.11309 +-  0.02845
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 4 replicates, seed 101, tol 1e-6, 4 nodes
+up-and-out  hard price +-1.0 %  delta    3.08460 +-  0.03452
+up-and-out  hard price +-0.5 %  delta    3.10656 +-  0.04859
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 4 replicates, seed 201, tol 1e-6, 4 nodes
+up-and-out  hard price +-1.0 %  delta    3.05421 +-  0.01560
+up-and-out  hard price +-0.5 %  delta    3.09768 +-  0.02762
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); bump, 65536 points x 4 replicates, seed 301, tol 1e-6, 4 nodes
+up-and-out  hard price +-1.0 %  delta    3.07453 +-  0.01112
+up-and-out  hard price +-0.5 %  delta    3.07985 +-  0.01537

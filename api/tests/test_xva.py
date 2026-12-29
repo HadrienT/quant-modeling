@@ -2432,7 +2432,7 @@ def test_the_leverage_ratio_moves_no_other_figure():
     }
     plain = run(**asked)
     body = run(**asked, capital={"leverage_ratio": 0.03})
-    assert body["adjustments"] == plain["adjustments"]
+    _expect_unmoved(body["adjustments"], plain["adjustments"], body, plain)
     for name, adjustments in (
         ("capital", "adjustments"),
         ("capital_uncollateralised", "adjustments_uncollateralised"),
@@ -2440,7 +2440,7 @@ def test_the_leverage_ratio_moves_no_other_figure():
         k = body[name]
         leverage = k["leverage"]
         assert plain[name]["leverage"] is None
-        assert {**k, "leverage": None} == plain[name]
+        _expect_unmoved({**k, "leverage": None}, plain[name], body, plain)
         # LEV20.7: 3 % of the exposure, in Tier 1.
         assert leverage["tier1_today"] == pytest.approx(
             0.03 * leverage["exposure_today"]

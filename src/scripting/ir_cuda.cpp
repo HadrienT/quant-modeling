@@ -566,6 +566,24 @@ static __device__ __forceinline__ double qm_up(double x, double eps, double two_
         // row's column of the fine sub-step's share, -1 without -- the
         // driver then draws one gaussian a step, as always.
         constant(src, "qm_half_col", l.half ? l.half_col : -1);
+        // A preintegrated payoff on a line (SLV, #747): the steps run several
+        // times on the same draws, and a pass's end overwrites the model's
+        // state too.
+        constant(src, "qm_passes", l.on_line ? 1 : 0);
+        // ... and a date saves only the slots its block writes.
+        src << "extern \"C\" __device__ int qm_event_saves(int kind, int slot)\n{\n    switch (kind)\n    {\n";
+        if (l.on_line)
+        {
+            const std::vector<std::vector<int>> writes = ir::event_writes(primal);
+            for (std::size_t k = 0; k < writes.size(); ++k)
+            {
+                src << "    case " << k << ":\n        return ";
+                for (std::size_t i = 0; i < writes[k].size(); ++i)
+                    src << (i ? " || " : "") << "slot == " << writes[k][i];
+                src << (writes[k].empty() ? "0" : "") << ";\n";
+            }
+        }
+        src << "    default:\n        return 1;\n    }\n}\n";
         const int ns = l.n_slots();
         src << "\n";
         Emit e;

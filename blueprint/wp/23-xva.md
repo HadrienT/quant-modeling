@@ -4475,6 +4475,17 @@ three-month rates the API reads, which the site's routes do not serve; computed 
 
 As in §14.4: the volatilities are known, the long-run levels are not, and they drive the result.
 
+**The dollar rate can revert alone and not here** (checked 2026-12-29, after the first run on the store: 0.11 ± 0.05
+for a netting set in dollars, none seen for two currencies). The first reads `DGS3MO` since 1990, the second its weeks
+common with the euro rate, since September 2004. It is mostly the window. On the investment rate of the 13-week bill
+auctions (TreasuryDirect, weekly), which stands for `DGS3MO` here, the one-currency estimator gives 0.122 ± 0.057 since
+1990 and 0.047 ± 0.088 since September 2004; the joint one gives 0.058 ± 0.088 on the shorter window (ECB deposit rate
+for the euro one; computed once, by hand). The two samples do not contradict each other: the longer one measures the
+reversion better. The guard does the rest: an estimate below its error is dropped for two currencies, where the
+one-currency view would still show 0.047. The threshold is close: with EFFR in place of the bill the joint estimate is
+0.081 ± 0.079, and is kept. The
+page says what "none seen" means.
+
 **The simulation** (`ExposureSimulationSettings::historical_currencies`, `CrossCurrencyExposureEngine`). Exact joint
 Gaussian steps of $(r_d, r_f, \ln S)$ from today's, on the draws of the pricing run; the cube is undiscounted and
 the xVA integrals refuse it. A dollar trade has the cube of the one-currency engine under the same dynamics, bit
