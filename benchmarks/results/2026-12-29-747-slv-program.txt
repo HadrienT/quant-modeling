@@ -1,0 +1,20 @@
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); program, 2048 points x 20 replicates, seed 1, tol 1e-6, 4 nodes
+digital     price    tape   64.59153 +-  0.13218   program less tape   0.00001 +-  0.00001
+digital     delta    tape    1.67480 +-  0.01135   program less tape  -0.00006 +-  0.00005
+digital     rho      tape  -14.67313 +-  0.30186   program less tape   0.00226 +-  0.00154
+digital     leverage tape   -9.74185 +-  0.05542   program less tape  -0.00052 +-  0.00036
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); program, 2048 points x 20 replicates, seed 1, tol 1e-6, 4 nodes
+up-and-out  price    tape   57.06043 +-  0.18323   program less tape   0.00772 +-  0.03888
+up-and-out  delta    tape    3.13595 +-  0.02027   program less tape  -0.00966 +-  0.00571
+up-and-out  rho      tape  -56.34375 +-  0.43928   program less tape   0.01052 +-  0.18920
+up-and-out  leverage tape   -3.02533 +-  0.33031   program less tape  -0.01882 +-  0.06069
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); program, 2048 points x 20 replicates, seed 1, tol 1e-6, 4 nodes
+no-touch    price    tape   64.14820 +-  0.14174   program less tape   0.00296 +-  0.00431
+no-touch    delta    tape   -1.41261 +-  0.02248   program less tape   0.00023 +-  0.00027
+no-touch    rho      tape  -21.82221 +-  0.28894   program less tape  -0.00725 +-  0.00743
+no-touch    leverage tape  -55.11704 +-  0.30604   program less tape   0.00150 +-  0.00118
+SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); program, 2048 points x 20 replicates, seed 1, tol 1e-6, 4 nodes
+autocall    price    tape   97.35297 +-  0.04732   program less tape  -0.00000 +-  0.00328
+autocall    delta    tape    0.23515 +-  0.00312   program less tape   0.00034 +-  0.00027
+autocall    rho      tape   -0.50302 +-  0.05812   program less tape  -0.00307 +-  0.02289
+autocall    leverage tape   -5.91276 +-  0.05046   program less tape  -0.00057 +-  0.01156

@@ -1716,6 +1716,8 @@ namespace quantModeling::scripting::ir
                     mc::PathDraws &draws, double sign, PathScratch &scratch)
     {
         const PathLayout &l = p.layout;
+        if (l.on_line)
+            throw InvalidInput("script IR: a payoff preintegrated on a line has the adjoint's run only");
         double z[mc::ScriptLimits::kAssets] = {};
         Frame f;
         f.state = scratch.state.data();

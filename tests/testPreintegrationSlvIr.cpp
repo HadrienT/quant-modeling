@@ -15,7 +15,7 @@
 // The risks preintegrated on a line (SLV, issue #747) as a path program
 // (scripting/ir_preintegration.hpp), the one the kernels run: against the
 // tape's (engines/mc/line_preintegration.hpp) on the same draws. The two do not
-// find the roots alike -- two Newton steps here, a search to 1e-5 there -- so
+// find the roots alike -- three Newton steps here, a search to 1e-5 there -- so
 // they agree within the noise of their difference, a small part of either's.
 
 namespace quantModeling
@@ -77,6 +77,36 @@ namespace quantModeling
                     EXPECT_LT(std::fabs(mean), 0.35 * error[i] / kSeeds) << c.name << ", " << names[i];
                 }
             }
+        }
+    }
+
+    /// Levels no path within reach crosses, and a tangent that would run past
+    /// them: the integrand's own jumps must not enter the risks, nor its
+    /// tails the value.
+    TEST(PreintegrationSlvIr, ASteepLeverageLeavesPriceAndDeltaUnbiased)
+    {
+        const std::string far = "2027-01-01\n    knockOutAbove(150)\n    pays max(spot() - 100, 0)\n";
+        const std::string two = "2026-07-01\n    knockOutBelow(80)\n    knockOutAbove(130)\n"
+                                "2027-01-01\n    knockOutBelow(80)\n    knockOutAbove(130)\n    pays 100\n";
+        for (const std::string &script : {far, two, products()[2].script})
+        {
+            double gap[2] = {}, error[2] = {};
+            constexpr std::uint64_t kSeeds = 6;
+            for (std::uint64_t seed = 1; seed <= kSeeds; ++seed)
+            {
+                SLVSimModel<Real> m = slv<Real>(true);
+                SLVSimModel<Number> t = slv<Number>(true);
+                std::string why;
+                const auto ir = simulate_script_aad_ir(product<Real>(script), m, 1024, seed, why);
+                ASSERT_TRUE(ir.has_value()) << why;
+                const AADSimulResults tape =
+                    simulate_aad(product<Number>(script), t, 1024, seed, first_aad_payoff, RngKind::Philox);
+                gap[0] += ir->price - tape.price, gap[1] += ir->risks[0] - tape.risks[0];
+                error[0] += tape.price_std_error, error[1] += tape.risk_std_errors[0];
+            }
+            // On average less than one seed's standard error.
+            EXPECT_LT(std::fabs(gap[0]), error[0]) << script;
+            EXPECT_LT(std::fabs(gap[1]), error[1]) << script;
         }
     }
 

@@ -5019,7 +5019,7 @@ The launch does fill the card, but the work is the same (+3 % instructions) and 
 
 ## § #747. The analytic preintegration in the library: digitals and daily knock-outs, CPU (2026-12-21)
 
-**Status: opt-in, read by nothing on the site. Done on the CPU: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps, rough Bergomi, knock-outs with a rebate, SLV's adjoint (one subsection each, below). On the GPU: Black-Scholes and Heston (last subsection). Not done: SLV on the GPU, the binding and the API (issue #747).** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. What this first lot left is listed at its end.
+**Status: opt-in, read by nothing on the site. Done on the CPU: Heston and Black-Scholes, the site's scripts on 16 paired seeds and the second order, Bates' jumps, rough Bergomi, knock-outs with a rebate, SLV's adjoint (one subsection each, below). On the GPU: Black-Scholes and Heston; SLV's risks (last subsection), not yet run on a card. Not done: the binding and the API (issue #747).** First lot, opt-in (`ScriptSettings::preintegration`, off by default). Heston (log-Euler and QE as the library steps them) and Black-Scholes, prices and adjoint greeks, on the CPU, for scripts whose indicators compare the spot with levels known today. Nothing on the website reads it and the Python binding does not expose it. What this first lot left is listed at its end.
 
 **The method** is § #374 lead 1's. Given everything a path draws except y = W_⊥(T) / √T, ln S(t) = A(t) + c(t) y, with c(t) = √(1 − ρ²) Σ √v⁺ Δt / √T (σ t / √T under Black-Scholes). A level L has one root, (ln L − A) / c, and a barrier side the first of its dates' roots. The payoff is integrated over y between the roots (`engines/mc/preintegration.hpp`, conditional Monte Carlo: Glasserman 2003 §7.2.3; Bayer, Ben Hammouda & Tempone, `arxiv-2111.01874` §2.2).
 
@@ -5235,7 +5235,7 @@ SPY's market of 2026-12-04, daily monitoring, steps of 1/504, 65,536 Sobol point
 - *Not adopted for the price.* Variance ÷2.0 to 2.7 for 2.3 to 3.9 times the time: 0.69 to 0.90 of today's efficiency.
 - *What is unbiased.* The value, whatever the nodes, the tolerance or a missed root (tested on a leverage steep enough to miss some). The delta, but for a missed root's jump: 1 in 262,144 paths on the no-touch, none on the two others. It does not see the jumps of the leverage's slope at its strike nodes, which the step reads and no pathwise derivative of this model sees: against bumps of the preintegrated price, at most 0.3 % of delta.
 - *Against #747's criteria.* The hard script's integral to 1e-8 (1e-4 with a bent leverage, the reference's own limit), prices, the adjoint against bumps at 1e-4, delta's kurtosis below 50 on six products: met. Not met: the kurtosis on an autocall (95), as under Heston; the cost on the up-and-out (3.4 times the smoothed adjoint).
-- *Limits.* On a leverage far steeper than SPY's the up-and-out's delta has a heavy tail (3.6 ± 3.2 where a bump gives 0.43). v0, κ, θ, ξ, ρ: checked above Feller only (#311). The page runs SLV on the GPU, where this does not exist: these times say nothing of the page's. The adjoint over tangent does not compile for this model; the bump of the adjoint runs.
+- *Limits.* On a leverage far steeper than SPY's the up-and-out's delta has a heavy tail (3.6 ± 3.2 where a bump gives 0.43). v0, κ, θ, ξ, ρ: checked above Feller only (#311). The page runs SLV on the GPU (last subsection): these times say nothing of the page's. The adjoint over tangent does not compile for this model; the bump of the adjoint runs.
 
 Outputs: `benchmarks/results/2026-12-27-747-slv-preintegration.txt`. Run again: `qm_slv_numerical_smoothing library benchmarks/data/slv_spy_2026-12-04.txt reps=6`. Tests: `PreintegrationSlv.*`.
 
@@ -5249,7 +5249,7 @@ The page prices Heston on the GPU, where the kernels come from the script's IR (
 - *The state* is c, w, one running limit for each side of a knock-out set, and (X, c) of the dates whose spot a payment reads: 8 numbers for a digital, 17 for the phoenix, whatever the number of monitoring dates.
 - *The integral* runs on steps added after the last date, with no draw and no time passing: one per piece between two roots, each finding the next root, running the script on the piece's two nodes and adding the closed form.
 - *The nodes and w(T) are held fixed* in the derivatives, as the CPU's tape holds them: one new operation of the IR, `Hold`, a copy with derivative 0.
-- *What stays on the CPU, with the reason in the diagnostics:* payoffs that need quadrature nodes (a power, `variance-swap`, `volatility-swap`), SLV, jumps, rough Bergomi (it has a GPU kernel since #983, for the path's own payoff only: with the flag on, the CPU runs). With `QM_SCRIPT_JIT=0` too: the interpreter would price the path's own payoff. SLV's price is the exception: the flag does nothing there, and it runs on the GPU as without it.
+- *What stays on the CPU, with the reason in the diagnostics:* payoffs that need quadrature nodes (a power, `variance-swap`, `volatility-swap`), jumps, rough Bergomi (it has a GPU kernel since #983, for the path's own payoff only: with the flag on, the CPU runs). With `QM_SCRIPT_JIT=0` too: the interpreter would price the path's own payoff. SLV's price is the exception: the flag does nothing there, and it runs on the GPU as without it.
 - *Checked on the CPU.* Twelve scripts (seven of the library), 300 paths: the value is the Preintegrator's to 1e-11 under Black-Scholes, Heston Euler and QE; every risk's adjoint and tangent the tape's to 1e-8 of the largest path's. On a forward curve the engine's run gives the tape's risks to 1e-10, pillars included. `simulate_script_aad_ir` takes the route too: before, it ignored the flag.
 - *Compiled without a card* (`QM_KERNEL_COMPILE_ONLY=sm_70`, CUDA 12.4): price, tangent and adjoint of the twelve scripts, 1.5 to 10 s each, three at a time on 4 cores. The phoenix took 7.3 s (price), 3.6 s (tangent), 8.3 s (adjoint), against 4.8, 2.0 and 4.3 s for its plain payoff compiled alone.
 
@@ -5286,3 +5286,33 @@ The page prices Heston on the GPU, where the kernels come from the script's IR (
 - *v0, κ, θ, ξ (up to 1e14)* are the raw pathwise risks below Feller (0.13 here), whose variance is infinite (#311): the model's kink at v = 0, on both routes. ρ's too on the site's route, whose variance draw mixes ρ in; the preintegrated one draws the variance alone. The Pricing page never shows them: below Feller the binding replaces the five by bumps on common draws, or withholds them.
 
 Outputs: `benchmarks/results/2026-12-28-747-preintegration-gpu.txt`. Run again: `qm_preintegration_bench gpu api/app/product_library 65536 16` and `gpu-time api/app/product_library 262144 5`. Tests: `GpuPreintegrationTest.*`; on the CPU, `PreintegrationIr.*`.
+
+### The generated kernels: SLV's risks (2026-12-29)
+
+**Status: written, checked on the CPU, compiled without a card; no figure from a card yet. Opt-in, read by nothing on the site.**
+
+The page runs SLV on the GPU. There ln S is not affine in the draws' own y, so another y is another path. The path program (`scripting/ir_preintegration.hpp`, "on a line") runs the same draws several times, one spot at a time, and stores nothing between two passes but the roots and the spots read there:
+
+1. the draws' own path, for the hard payoff there; the path at y = 0, whose tangent gives a first guess of every root;
+2. per root, three plain walks, each followed by a Newton step kept between the paths already run on either side of the level;
+3. per root, the path there, differentiated: one more Newton step gives the root and its derivative;
+4. where the payoff moves between the roots, the draws' own path again, differentiated.
+
+Between two roots ln S is the chord of their paths, beyond the last one the tangent. The integral of that function is the affine case's closed form, and the sample adds the hard payoff at the draws' own y less the function there: no path is run between the roots, where the CPU runs two nodes and one draw a piece.
+
+- *The adjoint only.* The tangent would need a run per grid point, and the price gains nothing (above).
+- *Memory.* The backward sweep stops at the first differentiated pass, and a date saves only the slots its block writes (`qm_event_saves`). The other scripts save what they did.
+- *Checked on the CPU*, `qm_slv_numerical_smoothing program`, SPY of 2026-12-04, daily monitoring, steps of 1/504, 20 seeds of 2,048 paths, the program less the tape on the same draws:
+
+| Product | Price | the gap | Delta for 1 % | the gap | rho: the gap | the whole leverage: the gap |
+|---|---|---|---|---|---|---|
+| digital | 64.59 ± 0.13 | 0.0000 ± 0.0000 | 1.6748 ± 0.0114 | −0.0001 ± 0.0001 | 0.002 ± 0.002 | −0.001 ± 0.000 |
+| up-and-out | 57.06 ± 0.18 | 0.008 ± 0.039 | 3.1360 ± 0.0203 | −0.0097 ± 0.0057 | 0.01 ± 0.19 | −0.02 ± 0.06 |
+| double no-touch | 64.15 ± 0.14 | 0.003 ± 0.004 | −1.4126 ± 0.0225 | 0.0002 ± 0.0003 | −0.007 ± 0.007 | 0.002 ± 0.001 |
+| autocall | 97.353 ± 0.047 | 0.000 ± 0.003 | 0.2352 ± 0.0031 | 0.0003 ± 0.0003 | −0.00 ± 0.02 | −0.00 ± 0.01 |
+
+- *The kernel's own loop* (`qm_drive` and the generated blocks), compiled for the CPU by a throwaway harness on the test's four products, 300 paths each: the host adjoint's value to the bit and its risks to 1e-13, the checkpoints and the trail filled exactly to the sizes the host computes.
+- *What an independent review found, corrected here.* On leverages far steeper than SPY's the price was off by up to 5 %: the sample subtracted the script on the chord at the draws' y, not the function integrated. The tangent beyond the last root could give exploding samples: its slope is bounded at 1. The roots were searched from the draws' own y, which made the function depend on it. A level that no path reaches could be passed by the tangent, a jump the payoff does not have: delta was 9 to 30 % off on a barrier at 150 there; the nodes beyond the last root now stay near it.
+- *Limits.* At most 8 levels (a double barrier with a strike takes 3). A barrier a hair from the spot and monitored the next day (100.01, then 100.5 and 101): price and delta agree with the tape's, the rate's risk is 2 % off and the whole leverage's 9 %. On the steepest leverage an uncapped call's risks are noisier than the tape's (4 to 10 times the error); on SPY's the errors are the same.
+
+Outputs: `benchmarks/results/2026-12-29-747-slv-program.txt`. Run again: `qm_slv_numerical_smoothing program benchmarks/data/slv_spy_2026-12-04.txt reps=20 paths=2048`; on a card, `qm_slv_numerical_smoothing gpu benchmarks/data/slv_spy_2026-12-04.txt reps=8 paths=65536`. Tests: `PreintegrationSlvIr.*`; on a card, `GpuPreintegrationTest.Slv*`.

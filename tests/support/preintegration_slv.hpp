@@ -46,13 +46,17 @@ namespace quantModeling::test_support::preintegration_slv
         return ScriptedProduct<T>(script, ValuationContext{Date::from_iso("2026-01-01")}, s);
     }
 
-    /// SPY's fit of 2026-11-18 (Feller 0.13) under a bent leverage, weekly steps.
+    /// SPY's fit of 2026-11-18 (Feller 0.13) under a bent leverage, weekly
+    /// steps. `steep`: a far more bent one, where levels have no root within
+    /// the walks' reach and ln S jumps along the line.
     template <class T = Real>
-    SLVSimModel<T> slv()
+    SLVSimModel<T> slv(bool steep = false)
     {
         const std::vector<Real> K{10.0, 70.0, 85.0, 100.0, 115.0, 135.0, 300.0}, times{0.25, 0.5, 1.0};
         std::vector<T> L;
-        for (const double bent : {1.5, 1.35, 1.15, 1.0, 0.82, 0.85, 0.7})
+        const std::vector<double> by_strike = steep ? std::vector<double>{3.0, 2.2, 1.6, 1.0, 0.5, 0.3, 0.2}
+                                                    : std::vector<double>{1.5, 1.35, 1.15, 1.0, 0.82, 0.85, 0.7};
+        for (const double bent : by_strike)
             for (const double later : {1.0, 1.05, 1.1})
                 L.push_back(T(bent * later));
         return SLVSimModel<T>(T(100.0), T(0.05), T(0.02), T(0.0485), T(3.314), T(0.0374), T(1.377), T(-0.70), K, times, L,

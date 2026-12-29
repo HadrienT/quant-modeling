@@ -16,9 +16,14 @@ namespace quantModeling::scripting::ir
         constexpr double kFar = 1e6;
         /// On a line, the |y| no path is run beyond: 2e-9 of the draws.
         constexpr double kReach = 6.0;
+        /// The largest d ln S / dy between two roots and beyond the last one.
+        constexpr double kMaxChord = 8.0, kMaxTangent = 1.0;
+        /// How far from the last root its piece's nodes are taken.
+        constexpr double kNodesWithin = 1.5;
         /// Plain walks per root before the differentiated one. SPY, a daily
-        /// double no-touch: with one, the derivative to rho is 5 % off.
-        constexpr int kWalks = 2;
+        /// double no-touch, the derivative to rho: 5 % off with one, 0.15 %
+        /// with two, nothing seen with three.
+        constexpr int kWalks = 3;
         /// The longest last step. Where the walks have not reached the root
         /// the slope is any point's, 0 included, and dy* = -dx / slope with it.
         constexpr double kLastStep = 0.1;
@@ -154,18 +159,27 @@ namespace quantModeling::scripting::ir
                 return static_cast<int>(block.size()) - 1;
             };
 
-            Preintegration::LinePass guess;
-            for (std::size_t d = 0; d < n_dates; ++d) // every date, so that the model's own steps can be read back
+            const auto levels_of = [&](Event e, std::size_t d, int lanes)
             {
-                Event e{.type = Type::Guess, .spot = kept[d]};
                 std::vector<double> levels;
-                for (int j = 0; j < n_lanes; ++j)
+                for (int j = 0; j < lanes; ++j)
                     if (const double at = level[static_cast<std::size_t>(j)][d]; at > 0.0)
                         e.lanes.push_back({j, above(j)}), levels.push_back(at);
-                guess.at_date.push_back(event(std::move(e), std::move(levels)));
+                return event(std::move(e), std::move(levels));
+            };
+            Preintegration::LinePass drawn, guess;
+            for (std::size_t d = 0; d < n_dates; ++d) // every date, so that the model's own steps can be read back
+                drawn.at_date.push_back(levels_of({.type = Type::Drawn, .spot = kept[d]}, d, n_limits));
+            drawn.end = event({.type = Type::DrawnEnd}, {});
+            for (std::size_t d = 0; d < n_dates; ++d)
+            {
+                bool any = false;
+                for (int j = 0; j < n_lanes; ++j)
+                    any = any || level[static_cast<std::size_t>(j)][d] > 0.0;
+                guess.at_date.push_back(any ? levels_of({.type = Type::Guess}, d, n_lanes) : -1);
             }
             guess.end = event({.type = Type::GuessEnd}, {});
-            p.passes = {guess};
+            p.passes = {drawn, guess};
             for (int pass = 0; pass <= kWalks; ++pass)
                 for (int j = 0; j < n_lanes; ++j)
                 {
@@ -513,6 +527,12 @@ namespace quantModeling::scripting::ir
                         out(s0 + k, b.constant(end % 2 == 0 ? -kReach : kReach));
                         continue;
                     }
+                    const int limit = k - p.own_alive(0);
+                    if (limit >= 0 && limit < p.n_limits())
+                    {
+                        out(s0 + k, b.constant(1.0));
+                        continue;
+                    }
                     out(s0 + k, k == Preintegration::kCut ? b.constant(-kMaxY)
                                 : guess                   ? b.constant(above ? kFar : -kFar)
                                                           : zero);
@@ -564,6 +584,27 @@ namespace quantModeling::scripting::ir
             { return b.value(Op::Max, ends.first, b.value(Op::Min, ends.second, v)); };
             switch (e.type)
             {
+                case Type::Drawn:
+                {
+                    const std::int32_t x = b.value(Op::Log, b.input(Op::State, 0));
+                    for (std::size_t i = 0; i < e.lanes.size(); ++i)
+                    {
+                        const auto [k, above] = e.lanes[i];
+                        out(p.own_alive(k), b.value(Op::And, slot(p.own_alive(k)),
+                                                    b.value(above ? Op::Lt : Op::Gt, x,
+                                                            b.input(Op::Data, static_cast<std::int32_t>(i)))));
+                    }
+                    if (e.spot >= 0)
+                        out(p.own_spot(e.spot), x);
+                    break;
+                }
+                case Type::DrawnEnd:
+                {
+                    const std::int32_t w = b.input(Op::State, l.own_y());
+                    out(Preintegration::kOwn, w);
+                    start_path(b, l, b.neg(w));
+                    break;
+                }
                 case Type::Guess:
                 {
                     const std::int32_t x = b.value(Op::Log, b.input(Op::State, 0)), c = b.input(Op::State, 2);
@@ -573,25 +614,18 @@ namespace quantModeling::scripting::ir
                         out(p.lane_y(lane), b.value(above ? Op::Min : Op::Max, slot(p.lane_y(lane)),
                                                     root(b, b.input(Op::Data, static_cast<std::int32_t>(i)), x, c)));
                     }
-                    if (e.spot >= 0)
-                        out(p.own_spot(e.spot), x);
                     break;
                 }
                 case Type::GuessEnd:
                 {
-                    const std::int32_t w = b.input(Op::State, l.own_y()), zero = b.constant(0.0);
-                    out(Preintegration::kOwn, w);
-                    for (int k = 0; k < p.n_limits(); ++k)
-                        out(p.own_alive(k), b.value(p.limit_above[static_cast<std::size_t>(k)] ? Op::Gt : Op::Lt,
-                                                    slot(p.lane_y(k)), zero));
+                    const std::int32_t w = held(Preintegration::kOwn), zero = b.constant(0.0);
                     for (int j = 0; j < p.n_lanes(); ++j)
                     {
-                        const std::int32_t y = clamped(b.add(w, slot(p.lane_y(j))));
+                        const std::int32_t y = clamped(slot(p.lane_y(j)));
                         out(p.lane_y(j), y);
-                        // Whether the draws' own path is over the level: its first guess says so.
+                        // Whether the path at 0 is over the level: its guess says so.
                         const bool above = j >= p.n_limits() || p.limit_above[static_cast<std::size_t>(j)];
-                        const auto ends = bracket(j, over(w, {b.constant(-kReach), b.constant(kReach)}),
-                                                  b.value(above ? Op::Le : Op::Lt, slot(p.lane_y(j)), zero));
+                        const auto ends = bracket(j, zero, b.value(above ? Op::Le : Op::Lt, slot(p.lane_y(j)), zero));
                         out(p.lane_below(j), ends.first);
                         out(p.lane_below(j) + 1, ends.second);
                         if (j == 0)
@@ -827,8 +861,7 @@ namespace quantModeling::scripting::ir
                 const std::int32_t before = b_.input(Op::State, l_.pay());
                 const std::int32_t head = b_.raw(Op::If, run);
                 b_.open_scope();
-                const std::int32_t whole = integral();
-                const std::int32_t paid = b_.add(before, p_.on_line ? less_own(whole, w) : whole);
+                const std::int32_t paid = b_.add(before, integral(w));
                 b_.close_scope();
                 const std::int32_t mid = b_.raw(Op::Else, head);
                 const std::int32_t end = b_.raw(Op::EndIf, head);
@@ -877,21 +910,18 @@ namespace quantModeling::scripting::ir
                     const std::int32_t c0 = hold(b_.input(Op::State, s0 + p_.cut_spot(i) + 1));
                     const std::int32_t x1 = at_right[static_cast<std::size_t>(1 + 2 * i)];
                     const std::int32_t c1 = hold(at_right[static_cast<std::size_t>(2 + 2 * i)]);
-                    const std::int32_t c = b_.select(chord, b_.div(b_.sub(x1, x0), over),
-                                                     b_.select(has_left, c0, b_.select(has_right, c1, zero_)));
+                    // The slope is bounded: the integral's exp(c^2 / 2) is not
+                    // to be made by a tangent, or by two paths a jump apart.
+                    const auto within = [&](std::int32_t c, double most)
+                    { return b_.value(Op::Max, b_.constant(-most), b_.value(Op::Min, b_.constant(most), c)); };
+                    const std::int32_t tangent = b_.select(has_left, c0, b_.select(has_right, c1, zero_));
+                    const std::int32_t c = b_.select(chord, within(b_.div(b_.sub(x1, x0), over), kMaxChord),
+                                                     within(tangent, kMaxTangent));
                     const std::int32_t x =
                         b_.select(has_left, x0, b_.select(has_right, x1, b_.input(Op::State, s0 + p_.own_spot(i))));
                     slope_.push_back(c);
                     log_spot_.push_back(b_.sub(x, b_.mul(c, at)));
                 }
-            }
-
-            /// The piece's integral less its payoff at the draws' own y,
-            /// where that is in it.
-            std::int32_t less_own(std::int32_t whole, std::int32_t w)
-            {
-                const std::int32_t here = b_.value(Op::And, b_.value(Op::Ge, w, lo_), b_.value(Op::Lt, w, hi_));
-                return b_.sub(whole, b_.select(here, payoff(spots_at(w)), zero_));
             }
 
             /// N(hi - shift) - N(lo - shift), from the tail where it is precise.
@@ -971,26 +1001,53 @@ namespace quantModeling::scripting::ir
             }
 
             /// The payoff's integral over the piece (Preintegrator's
-            /// add_affine_piece and add_linear_piece).
-            std::int32_t integral()
+            /// add_affine_piece and add_linear_piece). On a line, less the
+            /// integrand at the draws' own y `w` where the piece holds it:
+            /// the function integrated, not the script on the chord at w,
+            /// which may be past a level the nodes are not.
+            std::int32_t integral(std::int32_t w)
             {
+                std::int32_t at_own = zero_;
+                const auto less_own = [&](std::int32_t whole)
+                {
+                    if (!p_.on_line)
+                        return whole;
+                    const std::int32_t here = b_.value(Op::And, b_.value(Op::Ge, w, lo_), b_.value(Op::Lt, w, hi_));
+                    return b_.sub(whole, b_.select(here, at_own, zero_));
+                };
                 const auto max = [&](std::int32_t x, std::int32_t y)
                 { return b_.value(Op::Max, x, y); };
                 const auto min = [&](std::int32_t x, std::int32_t y)
                 { return b_.value(Op::Min, x, y); };
                 const std::int32_t six = b_.constant(6.0);
-                const std::int32_t from = max(lo_, min(b_.neg(six), b_.sub(hi_, one_)));
-                const std::int32_t to = min(hi_, max(six, b_.add(lo_, one_)));
+                std::int32_t from = max(lo_, min(b_.neg(six), b_.sub(hi_, one_)));
+                std::int32_t to = min(hi_, max(six, b_.add(lo_, one_)));
+                if (p_.on_line)
+                {
+                    // Beyond the last root, near it: far from it the tangent
+                    // may be past a level that no path reaches, and the
+                    // integrand would then jump at the root where the payoff
+                    // does not. Any two nodes give the same line.
+                    const std::int32_t near = b_.constant(kNodesWithin);
+                    const std::int32_t has_left = b_.value(Op::Gt, lo_, b_.constant(-kMaxY));
+                    const std::int32_t has_right = b_.value(Op::Lt, hi_, b_.constant(kMaxY));
+                    from = b_.select(has_left, lo_, b_.select(has_right, b_.sub(hi_, near), from));
+                    to = b_.select(has_right, hi_, b_.select(has_left, b_.add(lo_, near), to));
+                }
                 const auto node = [&](double at)
                 { return b_.value(Op::Hold, b_.add(from, b_.mul(b_.constant(at), b_.sub(to, from)))); };
                 const std::int32_t m = mass(zero_);
                 if (p_.plan.affine_payments && p_.plan.constant_between_roots)
-                    return b_.mul(payoff(spots_at(node(0.5))), m);
+                {
+                    at_own = payoff(spots_at(node(0.5)));
+                    return less_own(b_.mul(at_own, m));
+                }
 
                 std::vector<std::int32_t> spots = spots_at(node(0.25));
                 const std::vector<std::int32_t> second = spots_at(node(0.75));
                 std::int32_t value = payoff(spots);
                 std::int32_t sum = b_.mul(value, m);
+                at_own = value;
                 // the integral of (S(e) - s1) / (s2 - s1), times what the
                 // payoff gains from s1 to s2
                 const auto add = [&](std::size_t event, std::int32_t next, std::int32_t s1)
@@ -1002,19 +1059,28 @@ namespace quantModeling::scripting::ir
                         b_.value(Op::Exp, b_.add(log_spot_[static_cast<std::size_t>(i)],
                                                  b_.mul(b_.mul(b_.constant(0.5), c), c)));
                     // On a line two walks may leave one root apart by a
-                    // rounding: the quotient below would be that rounding's.
+                    // rounding, which the quotient below would then be; and
+                    // the slope may be negative.
+                    const auto beyond = [&](std::int32_t a, std::int32_t s)
+                    { return b_.value(Op::Gt, a, p_.on_line ? b_.mul(b_.constant(1.0 + 1e-8), s) : s); };
                     const std::int32_t moves =
-                        b_.value(Op::Gt, s2, p_.on_line ? b_.mul(b_.constant(1.0 + 1e-8), s1) : s1);
+                        p_.on_line ? b_.value(Op::Or, beyond(s2, s1), beyond(s1, s2)) : beyond(s2, s1);
                     const std::int32_t share = b_.div(b_.sub(b_.mul(forward, mass(c)), b_.mul(s1, m)),
                                                       b_.select(moves, b_.sub(s2, s1), one_));
-                    sum = b_.add(sum, b_.select(moves, b_.mul(b_.sub(next, value), share), zero_));
+                    const std::int32_t gain = b_.sub(next, value);
+                    sum = b_.add(sum, b_.select(moves, b_.mul(gain, share), zero_));
+                    if (p_.on_line)
+                        at_own = b_.add(at_own, b_.select(moves,
+                                                          b_.mul(gain, b_.div(b_.sub(spot_at(i, w), s1),
+                                                                              b_.select(moves, b_.sub(s2, s1), one_))),
+                                                          zero_));
                     value = next;
                 };
                 if (p_.plan.affine_payments)
                 {
                     const std::int32_t s1 = spots[static_cast<std::size_t>(kept_of(p_.plan.linear_event))];
                     add(p_.plan.linear_event, payoff(second), s1);
-                    return sum;
+                    return less_own(sum);
                 }
                 for (const std::size_t e : p_.plan.linear_events)
                 {
@@ -1022,7 +1088,7 @@ namespace quantModeling::scripting::ir
                     const std::int32_t s1 = std::exchange(spots[i], second[i]); // and it stays
                     add(e, payoff(spots), s1);
                 }
-                return sum;
+                return less_own(sum);
             }
 
             const Preintegration &p_;

@@ -56,9 +56,10 @@
  * The program then runs the same draws several times, a pass each, one spot
  * at a time (the draws are regenerated, nothing is stored between passes):
  *
- *  1. the draws' own path, with its slope d ln S / dy: a first guess of
- *     every root, by its tangent;
- *  2. per root, twice, the path at the guess and a Newton step from it,
+ *  1. the draws' own path, for the hard payoff there; then the path at
+ *     y = 0, with its slope d ln S / dy: a first guess of every root, by
+ *     its tangent;
+ *  2. per root, three times, the path at the guess and a Newton step from it,
  *     kept between the paths already run on either side of the level (ln S
  *     jumps where a path crosses a strike node, and Newton then goes back
  *     and forth);
@@ -74,11 +75,13 @@
  * whose integral is the affine case's closed form. The sample is that
  * integral, plus the hard payoff at the draws' own y less f there.
  *
- * The value is unbiased whatever f is. The derivative misses the density at a
- * root times what f and the payoff differ by there: f is the root's own path
- * at the roots, so that is the Newton steps' error alone, below the noise of
- * 50,000 paths on SPY (WP 26 § #747). The risks' program only: the price gains
- * nothing from the method under SLV.
+ * The value is unbiased whatever f is: the roots are searched from y = 0, so f
+ * does not depend on the draws' y. The derivative misses the density at a root
+ * times what the jumps of f and of the payoff differ by there: f is the root's
+ * own path at the roots, so that is the Newton steps' error, below the noise of
+ * 40,000 paths on SPY. It is not where a level stands within a day's move of
+ * the spot and is monitored the next day (WP 26 § #747). The risks' program
+ * only: the price gains nothing from the method under SLV.
  */
 
 namespace quantModeling::scripting::ir
@@ -128,7 +131,9 @@ namespace quantModeling::scripting::ir
         {
             enum class Type
             {
-                Guess,    ///< the draws' own path at a date: `lanes`' first guesses
+                Drawn,    ///< the draws' own path at a date: its spot, whether `lanes` hold
+                DrawnEnd, ///< ... and at its end: their y
+                Guess,    ///< the path at y = 0 at a date: `lanes`' first guesses
                 GuessEnd, ///< ... and at its end
                 Walk,     ///< a root's path at a date: the gap to its level
                 WalkEnd,  ///< a Newton step, and the next path
@@ -138,10 +143,10 @@ namespace quantModeling::scripting::ir
                 Piece
             };
             Type type = Type::Piece;
-            std::vector<std::pair<int, bool>> lanes; ///< Guess: each level's lane and side
-            int lane = -1;                           ///< WalkEnd, Root
-            bool above = true, level = false;        ///< Walk: a level, and its side
-            int spot = -1;                           ///< the date's, as the index among the kept
+            std::vector<std::pair<int, bool>> lanes{}; ///< Guess: each level's lane and side
+            int lane = -1;                             ///< WalkEnd, Root
+            bool above = true, level = false;          ///< Walk: a level, and its side
+            int spot = -1;                             ///< the date's, as the index among the kept
             bool operator==(const LineEvent &) const = default;
         };
         /// One run of the steps: the event at each date of the script (-1:
