@@ -272,6 +272,45 @@ def test_a_local_vol_that_misses_its_surface_is_not_used(run, monkeypatch):
     notes[0].coupon = coupon
 
 
+def test_a_fit_that_jumps_is_not_used(run, monkeypatch):
+    pairs, notes = run["pairs"], run["notes"]
+    monkeypatch.setattr(ladder, "PAIRS", pairs)
+    monkeypatch.setattr(ladder, "NOTES", notes)
+    assert not run["jumps"]
+    i, p = 1, pairs[1]
+    good = ladder._explain(i)[1]
+    vega = float(np.sum(good[notes[0].key]["vega"]))
+    was, wrong = ladder.shifted, {}
+
+    def shifted(m, requests):
+        return {
+            k: (
+                v * wrong.get(("vega", id(m)), 1.0),
+                b + wrong.get(("bend", id(m)), 0.0),
+            )
+            for k, (v, b) in was(m, requests).items()
+        }
+
+    monkeypatch.setattr(ladder, "shifted", shifted)
+    together, bend = was(p.open, [notes[0].request(i, pairs)])[notes[0].key]
+    assert together == pytest.approx(vega, rel=0.05) and bend < 0.01
+    wrong[("vega", id(p.open))] = 3.0
+    assert ladder._explain(i)[1] is None and ladder._explain(i)[3]
+    wrong.clear()
+    wrong[("bend", id(p.open))] = 0.1
+    assert ladder._explain(i)[1] is None
+    wrong.clear()
+    wrong[("bend", id(p.close))] = 0.1  # hedged all the same
+    _, out, _, jumped = ladder._explain(i)
+    assert jumped and not any(g["marked"] for g in out.values())
+    wrong[("vega", id(p.open))] = 3.0
+    for name in ("FIT_LIMIT", "VEGA_FLOOR", "BEND_LIMIT"):
+        monkeypatch.setattr(ladder, name, getattr(ladder, name))
+    ladder.unchecked()
+    _, out, _, jumped = ladder._explain(i)
+    assert not jumped and all(g["marked"] for g in out.values())
+
+
 def test_an_account_is_kept_without_the_quotes(run):
     kept = run | {"pairs": [ladder.bare(p) for p in run["pairs"]]}
     assert ladder.summary(kept) == ladder.summary(run)

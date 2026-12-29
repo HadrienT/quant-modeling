@@ -67,9 +67,9 @@ namespace quantModeling::book
         /// The local vol's levels per expiry and their smoothing. Doubling the levels
         /// moves the value by 0.01 % of the notional, the vega to a level or a
         /// tilt of one pillar by 1 to 2 %; the vega to a single node is not
-        /// settled (-0.30 and -0.48), so it is not a hedge ratio.
+        /// settled (-0.68 and -0.40), so it is not a hedge ratio.
         std::size_t levels = 12;
-        Real smoothing = 0.02;
+        Real smoothing = 0.2;
         int space_steps = 400;
         int time_steps = 200;
     };
@@ -89,7 +89,9 @@ namespace quantModeling::book
         /// that a difference between two surfaces holds no error of the
         /// grid. An empty grid is laid, and kept in `grid` for the next.
         Real value(const AutocallNote &note, Real spot, const NoteCurve &curve, pde::Grid1D &grid) const;
-        /// The root mean square error of the fit, in vol, its worst expiry.
+        /// The root mean square error of the fit, in vol, its worst expiry. A strike
+        /// counts by its vega, in the fit as here: past the last quote the nodes are
+        /// extrapolated, and a vol there may be one no local vol gives.
         Real fit_error() const;
 
       private:

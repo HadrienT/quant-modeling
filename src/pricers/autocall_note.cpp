@@ -3,6 +3,7 @@
 #include "quantModeling/engines/pde/pde_pricing.hpp"
 #include "quantModeling/market/andreasen_huge.hpp"
 #include "quantModeling/market/forward_curve.hpp"
+#include "quantModeling/utils/stats.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,16 @@ namespace quantModeling::book
         // The quotes the local vol is fitted on, read off the nodes: the
         // moneynesses the nodes were themselves fitted on, less their ends.
         constexpr Real kFirstQuote = -1.2, kLastQuote = 0.5, kQuoteStep = 0.025;
+        constexpr Real kLeastVol = 0.01; // the straight line past the nodes may fall below
+
+        /// Black's vega over sqrt(T), forward 1. As a quote's weight, it leaves
+        /// to a strike the say its price has: where the nodes are extrapolated
+        /// past the last quote, a vol may be one no local vol can give, on an
+        /// option worth nothing.
+        Real quote_vega(Real log_moneyness, Real sd)
+        {
+            return norm_pdf(-log_moneyness / sd + 0.5 * sd);
+        }
 
         [[noreturn]] void fail(const std::string &what)
         {
@@ -156,10 +167,11 @@ namespace quantModeling::book
         {
             const SmileNodes smile = vols.at(t);
             std::vector<SVISliceQuote> slice;
+            const Real root = std::sqrt(t), money = quote_vega(0.0, smile.vol(0.0) * root);
             for (int i = 0; i <= n; ++i)
             {
-                const Real x = kFirstQuote + kQuoteStep * i;
-                slice.push_back({x * std::sqrt(t), smile.vol(x), 1.0});
+                const Real x = kFirstQuote + kQuoteStep * i, vol = std::max(smile.vol(x), kLeastVol);
+                slice.push_back({x * root, vol, quote_vega(x * root, vol * root) / money});
             }
             quotes.push_back(std::move(slice));
         }

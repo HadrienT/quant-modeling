@@ -170,6 +170,43 @@ namespace quantModeling::book
         }
     }
 
+    /// Calls quoted near the money only: past them the nodes are a straight line down,
+    /// to vols no local vol gives. The fit then went from one solution to another between two
+    /// bumps of a node, and the vega was fifty times what it is (#929).
+    TEST(AutocallNote, AVegaIsTheOneOfAParallelMoveWhereTheCallsAreNotQuoted)
+    {
+        // Node vols of made-up smiles, their last nodes extrapolated.
+        const std::vector<std::vector<Real>> wings = {{0.076, 0.070, 0.060}, {0.074, 0.055, 0.042}, {0.070, 0.045, 0.020}};
+        for (const std::vector<Real> &last : wings)
+        {
+            Two d = day(1.0);
+            for (NoteMarket *m : {&d.open, &d.close})
+                for (std::size_t i = 0; i < m->vols.vols.size(); ++i)
+                {
+                    const bool quoted = m->vols.expiries[i] < 0.4;
+                    m->vols.vols[i] = {0.395, 0.27, 0.205, 0.155, 0.12, quoted ? 0.089 : last[0], quoted ? 0.085 : last[2]};
+                }
+            const AutocallNote n = note({0.5, 1.0, 1.5, 2.0});
+            const NoteExplain e = explain_notes({n}, d.open, d.close, kDay, coarse()).front();
+            Real sum = 0.0;
+            for (const auto &row : e.vega)
+                for (const Real v : row)
+                    sum += v;
+            const auto moved = [&](Real by)
+            {
+                SmileNodeCurve vols = d.open.vols;
+                for (auto &row : vols.vols)
+                    for (Real &v : row)
+                        v += by;
+                return NoteModel(vols, coarse()).value(n, d.open.spot, d.open.curve);
+            };
+            const Real vega = (moved(0.001) - moved(-0.001)) / 0.002;
+            EXPECT_NEAR(sum, vega, 0.05 * std::abs(vega));
+            EXPECT_LT(std::abs(vega), 100.0);
+            EXPECT_LT(std::abs(e.pnl.unexplained), 0.05);
+        }
+    }
+
     TEST(AutocallNote, OneFactorMovesOneTerm)
     {
         const std::vector<AutocallNote> notes = {note({0.3, 0.8, 1.3, 1.8})};
