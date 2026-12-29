@@ -119,6 +119,37 @@ def _netting_set(
     return label, lesson, specs, None
 
 
+def _dated_netting_set(
+    req: Union[XvaRequest, XvaSensitivitiesRequest],
+    book: Optional[Book],
+    today: Optional[date],
+    warnings: List[str],
+) -> Tuple[_Rates, str, str, List[_Spec], Optional["EquityMarkets"]]:
+    """The dollar market and the netting set on its day: the latest one with a
+    dollar curve, or with euros the latest one with the curves of both currencies.
+    The rates of both, the exchange rate, the shares and the trades are then those
+    of that day; the credit curves keep their own dates."""
+    rates = _rates_market(today)
+    said: List[str] = []
+    found = _netting_set(req, book, rates, said)
+    if _two_currencies(found[2]):
+        latest = rates.as_of
+        try:
+            day = xva_fx.common_day(latest, today, req.euro_two_curves)
+        except xva_fx.TwoCurrencyUnavailable as exc:
+            raise XvaUnavailable(str(exc)) from exc
+        if day != latest:
+            rates = _rates_market(day)
+            said = [
+                f"Valued on {day.isoformat()}, the last day with every swap curve of "
+                f"both currencies: on {latest.isoformat()} a euro one is missing."
+                + (" Its trades are those held on that day." if book else "")
+            ]
+            found = _netting_set(req, book, rates, said)
+    warnings.extend(said)
+    return (rates, *found)
+
+
 def _two_currency_market(
     rates: _Rates,
     term_structure: bool,
@@ -468,8 +499,7 @@ def compute(
     started = time.perf_counter()
     warnings: List[str] = []
     _check_wrong_way_everywhere(req)
-    rates = _rates_market(today)
-    label, lesson, specs, equity = _netting_set(req, book, rates, warnings)
+    rates, label, lesson, specs, equity = _dated_netting_set(req, book, today, warnings)
     if req.scripts and _two_currencies(specs):
         raise XvaInputError(
             "A scripted trade is valued by regression, which the two-currency "
@@ -1156,8 +1186,7 @@ def compute_sensitivities(
     the rates of their contracts (portfolio_xva.py)."""
     started = time.perf_counter()
     warnings: List[str] = []
-    rates = _rates_market(today)
-    label, _, whole, equity = _netting_set(req, book, rates, warnings)
+    rates, label, _, whole, equity = _dated_netting_set(req, book, today, warnings)
     specs = _differentiated(whole, book, warnings)
     if req.csa is not None and req.csa.initial_margin:
         raise XvaInputError(

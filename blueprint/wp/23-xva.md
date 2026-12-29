@@ -5380,3 +5380,9 @@ So under initial margin the error of the CVA's and the DVA's vega is **overstate
 - the internal model path by path, or together with wrong-way risk in every adjustment;
 - SA-CCR of Bermudans, and of options in the two-factor engine;
 - the API, the page and the audit event. `xva_sensitivities()` returns the same five adjustments, and the API still refuses initial margin in this request.
+
+### The day of the curves (2026-12-28, #1014)
+
+A netting set was valued on the latest day with a SOFR swap curve, and the euro curve was asked for that same day. On 24 December 2026 the store has a dollar curve and no euro one: every netting set with euros failed. It is now valued on the latest day that has all its curves (SOFR, Euribor, and €STR with `euro_two_curves`), dollar side included, within the seven days already allowed for the dollar curve; the report shows that day and a warning says why. Beyond, it is an error that names the latest day of each curve. A netting set in dollars alone keeps its day. A portfolio's trades are those held on the day of the curves.
+
+`today` now also cuts the dollar curves and swaption trades: a run asked at a past date read the latest curve stored. No route passes `today`, so no page was affected. At a past date these are still the latest stored: the credit spreads of the ratings, the CDS curves of the issuers, and the rate histories behind the real-world measure and the stressed calibration.
