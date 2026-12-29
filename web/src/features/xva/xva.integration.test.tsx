@@ -416,6 +416,14 @@ describe("two currencies", () => {
 			within(table).getByRole("row", { name: /^EUR\/USD/ }),
 		).toHaveTextContent("today's");
 		expect(screen.queryByText(/None seen/)).not.toBeInTheDocument();
+		// Why its correlations are not those shown with the second currency.
+		expect(
+			screen.getByText(
+				new RegExp(
+					`the 5-year ones from ${ccs.market.foreign!.correlation_start} to`,
+				),
+			),
+		).toBeInTheDocument();
 	});
 
 	it("says which parameters were set, and which the history does not show", async () => {

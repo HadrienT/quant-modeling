@@ -79,6 +79,12 @@ function noneSeen(two: NonNullable<XvaMarket["historical_currencies"]>) {
 	return two.foreign.mean_reversion === 0 ? NONE_SEEN : "";
 }
 
+/** The page shows the pricing model's correlations too, and they differ. */
+const otherCorrelations = (f: NonNullable<XvaMarket["foreign"]>) =>
+	`The pricing measure has its own, shown with the second currency, on other rates over another ` +
+	`period, the 5-year ones from ${f.correlation_start} to ${f.correlation_end}. A 3-month rate ` +
+	`follows its own central bank, a 5-year one usually moves more with the other market's. `;
+
 /**
  * The dynamics the real-world scenarios were drawn from, each figure with the
  * error of its estimate: volatilities are known, speeds and long-run levels
@@ -169,6 +175,7 @@ export function RealWorldDynamics({ market }: { market: XvaMarket }) {
 					`Correlations: ${signedCorrelation(two.correlation_rates)} between the rates, ` +
 						`${signedCorrelation(two.correlation_domestic_fx)} and ${signedCorrelation(two.correlation_foreign_fx)} ` +
 						`of the ${two.domestic.currency} and ${two.foreign.currency} rates with the exchange rate. `}
+				{two && market.foreign && otherCorrelations(market.foreign)}
 				Volatilities are well determined; the speed of reversion and the
 				long-run level are not, and the profiles above depend on them.
 				{two && noneSeen(two)}
