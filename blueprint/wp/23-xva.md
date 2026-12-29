@@ -5392,3 +5392,9 @@ So under initial margin the error of the CVA's and the DVA's vega is **overstate
 - The portfolio's route takes the margin of its netting sets' agreements, but neither the capital nor wrong-way risk.
 
 Tests (`api/tests/test_xva_margin_sensitivities.py`): the adjustments are the valuation's, swaptions alone under SA-CCR included; every adjustment's sensitivity to the 5, 7 and 10-year swap rates is that of a bumped quote, the curve, the model and all that the scenarios solve computed again (1e-4, 1e-3 at 5 years), the bank's own hazard held (§20, A9).
+
+### The day of the curves (2026-12-28, #1014)
+
+A netting set was valued on the latest day with a SOFR swap curve, and the euro curve was asked for that same day. On 24 December 2026 the store has a dollar curve and no euro one: every netting set with euros failed. It is now valued on the latest day that has all its curves (SOFR, Euribor, and €STR with `euro_two_curves`), dollar side included, within the seven days already allowed for the dollar curve; the report shows that day and a warning says why. Beyond, it is an error that names the latest day of each curve. A netting set in dollars alone keeps its day. A portfolio's trades are those held on the day of the curves.
+
+`today` now also cuts the dollar curves and swaption trades: a run asked at a past date read the latest curve stored. No route passes `today`, so no page was affected. At a past date these are still the latest stored: the credit spreads of the ratings, the CDS curves of the issuers, and the rate histories behind the real-world measure and the stressed calibration.
