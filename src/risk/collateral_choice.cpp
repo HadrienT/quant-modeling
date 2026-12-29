@@ -154,19 +154,6 @@ namespace quantModeling
         return forward_spreads[std::min(i, forward_spreads.size() - 1)];
     }
 
-    Real CollateralAsset::average_forward(Time from, Time to) const
-    {
-        Real sum = 0.0;
-        Time start = from;
-        for (const Time knot : until)
-            if (knot > start && knot < to)
-            {
-                sum += (knot - start) * forward_spread(knot);
-                start = knot;
-            }
-        return (sum + (to - start) * forward_spread(to)) / (to - from);
-    }
-
     CollateralAsset collateral_from_curves(const DiscountCurve &collateral, const DiscountCurve &reference,
                                            const std::vector<Time> &dates, Real mean_reversion, Real volatility)
     {
@@ -358,28 +345,43 @@ namespace quantModeling
         const std::size_t K = choice.assets.size(), n = times.size(), N = paths.paths;
         const std::vector<std::size_t> held = all_or(choice.from_counterparty, K);
         const std::vector<std::size_t> posted = all_or(choice.from_bank, K);
-        // One period between two dates: the spreads at both ends on the forward
-        // of the period, so that a jump of a forward stays where it is.
+        // The dates of the cube, and between them those where a forward jumps:
+        // both ends of a period read the forwards of that period.
         struct Period
         {
             Time length;
-            Real survival; // both parties', at its end
             Step step;
             std::vector<Real> forward, start, end;
+            std::size_t date; // the date of the cube it ends at, or comes before
+            Real position;    // of its end, from the date before (0) to `date` (1)
         };
         std::vector<Period> periods;
+        std::vector<Real> survival(n); // of both parties
         for (std::size_t i = 0; i < n; ++i)
         {
-            const Time from = i == 0 ? 0.0 : times[i - 1], to = times[i];
-            Period p{to - from, counterparty.survival(to) * own.survival(to), transition(choice, to - from),
-                     std::vector<Real>(K), std::vector<Real>(K), std::vector<Real>(K)};
-            for (std::size_t k = 0; k < K; ++k)
+            const Time before = i == 0 ? 0.0 : times[i - 1];
+            survival[i] = counterparty.survival(times[i]) * own.survival(times[i]);
+            std::vector<Time> ends{times[i]};
+            for (const CollateralAsset &a : choice.assets)
+                for (const Time t : a.until)
+                    if (t > before && t < times[i])
+                        ends.push_back(t);
+            std::sort(ends.begin(), ends.end());
+            ends.erase(std::unique(ends.begin(), ends.end()), ends.end());
+            Time from = before;
+            for (const Time to : ends)
             {
-                p.forward[k] = choice.assets[k].average_forward(from, to);
-                p.start[k] = expected_spread(choice.assets[k], p.forward[k], from);
-                p.end[k] = expected_spread(choice.assets[k], p.forward[k], to);
+                Period p{to - from, transition(choice, to - from), std::vector<Real>(K), std::vector<Real>(K),
+                         std::vector<Real>(K), i, to == times[i] ? 1.0 : (to - before) / (times[i] - before)};
+                for (std::size_t k = 0; k < K; ++k)
+                {
+                    p.forward[k] = choice.assets[k].forward_spread(to);
+                    p.start[k] = expected_spread(choice.assets[k], p.forward[k], from);
+                    p.end[k] = expected_spread(choice.assets[k], p.forward[k], to);
+                }
+                periods.push_back(std::move(p));
+                from = to;
             }
-            periods.push_back(std::move(p));
         }
 
         // What the spreads cost a path, period after period, each discounted
@@ -410,12 +412,18 @@ namespace quantModeling
         {
             std::fill(x.begin(), x.end(), 0.0);
             Charge cost, known;
-            for (std::size_t i = 0; i < n; ++i)
+            Real c_end = 0.0;
+            for (std::size_t j = 0; j < periods.size(); ++j)
             {
-                const Period &period = periods[i];
-                // The first period counts for its end alone (risk/xva.hpp).
-                const Real c_end = period.survival * collateral[p * n + i];
-                const Real c_start = i == 0 ? c_end : periods[i - 1].survival * collateral[p * n + i - 1];
+                const Period &period = periods[j];
+                const std::size_t i = period.date;
+                const Real at_date = survival[i] * collateral[p * n + i];
+                // The first period counts for its end alone (risk/xva.hpp);
+                // between two dates the collateral is on the line that joins
+                // them, as the trapezoid has it.
+                const Real at_before = i == 0 ? at_date : survival[i - 1] * collateral[p * n + i - 1];
+                const Real c_start = j == 0 ? at_date : c_end;
+                c_end = period.position == 1.0 ? at_date : at_before + period.position * (at_date - at_before);
                 const Real s_start = rate(c_start, period.start, x);
                 for (Real &value : z)
                     value = normal.next();

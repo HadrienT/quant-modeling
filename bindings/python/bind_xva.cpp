@@ -37,8 +37,10 @@
 #include "quantModeling/models/equity/local_vol_sim_model.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 
+#include <pybind11/functional.h>
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <tuple>
 #include <memory>
@@ -456,7 +458,25 @@ namespace
         /// Its bucket of Table 11 (MAR50.70), for SA-CVA. Left out, the other
         /// sector: that of an issuer the bank cannot assign (MAR50.70(4)).
         int sa_cva_bucket = 11;
+        /// The smile of its options, one per expiry that has one.
+        std::vector<std::pair<qm_::Time, std::vector<qm_::SmileQuote>>> smiles = {};
     };
+
+    /// The smiles of an asset, `smiles` [(expiry, [(strike, volatility,
+    /// skew)])], as xva_share_smile gives their quotes.
+    std::vector<std::pair<qm_::Time, std::vector<qm_::SmileQuote>>> asset_smiles(const py::dict &asset)
+    {
+        using Rows = std::vector<std::tuple<qm_::Real, qm_::Real, qm_::Real>>;
+        std::vector<std::pair<qm_::Time, std::vector<qm_::SmileQuote>>> out;
+        for (const auto &[expiry, rows] : item_or<std::vector<std::pair<qm_::Time, Rows>>>(asset, "smiles", {}))
+        {
+            std::vector<qm_::SmileQuote> quotes;
+            for (const auto &[strike, volatility, skew] : rows)
+                quotes.push_back({strike, volatility, skew});
+            out.emplace_back(expiry, std::move(quotes));
+        }
+        return out;
+    }
 
     /// A spot's volatility in the model: a number, or the list of its periods
     /// [(end, volatility)], the last one holding beyond its end.
@@ -536,7 +556,7 @@ namespace
             const int bucket = item_or<int>(a, "sa_cva_bucket", 11);
             if (bucket < 1 || bucket > qm_::sa_cva::equity_bucket_count)
                 throw qm_::InvalidInput("xva: sa_cva_bucket is between 1 and 13");
-            names.push_back({name, item_or<bool>(a, "index", false), asset.spot, bucket});
+            names.push_back({name, item_or<bool>(a, "index", false), asset.spot, bucket, asset_smiles(a)});
             assets.push_back(asset);
             if (currencies != nullptr)
             {
@@ -644,6 +664,35 @@ namespace
         return r;
     }
 
+    /// The smile of the options of one expiry on a share, read as the engine
+    /// needs it (sample_smile), and what the engine makes of it: raises when it
+    /// refuses it, under the very model the netting set simulates.
+    py::dict xva_share_smile_impl(const std::function<qm_::Real(qm_::Real)> &volatility,
+                                  const std::vector<qm_::Time> &discount_times,
+                                  const std::vector<qm_::Real> &discount_factors,
+                                  const std::pair<qm_::Real, qm_::Real> &hull_white, const py::dict &asset,
+                                  qm_::Time expiry)
+    {
+        const auto model = qm_::make_asset_model(
+            qm_::HullWhiteCurveModel(hull_white.first, hull_white.second, rate_curve(discount_times, discount_factors)),
+            asset["spot"].cast<qm_::Real>(), asset["dividend_yield"].cast<qm_::Real>(),
+            spot_volatility(asset["volatility"]), item_or<qm_::Real>(asset, "rate_correlation", 0.0));
+        const qm_::Real forward = model.forward_fx(expiry);
+        const std::vector<qm_::SmileQuote> quotes = qm_::sample_smile(volatility, forward, expiry);
+        const qm_::SmileMap::Range range = qm_::make_smile_map(quotes, expiry, model)->range();
+        py::list rows;
+        for (const qm_::SmileQuote &q : quotes)
+            rows.append(py::make_tuple(q.strike, q.volatility, q.skew));
+        py::dict out;
+        out["quotes"] = rows;
+        out["forward"] = forward;
+        out["low"] = range.low * forward;
+        out["high"] = range.high * forward;
+        out["cut_low"] = range.cut_low;
+        out["cut_high"] = range.cut_high;
+        return out;
+    }
+
     std::map<qm_::Date, std::vector<double>> fixings_of(const std::map<std::string, std::vector<double>> &by_iso)
     {
         std::map<qm_::Date, std::vector<double>> out;
@@ -732,6 +781,25 @@ namespace
             if (engine_index != nullptr)
                 engine_index->push_back(k);
         };
+        // An option whose expiry has a smile is worth its own volatility on it;
+        // the options of one expiry share the map.
+        std::map<std::pair<std::size_t, qm_::Time>, std::shared_ptr<const qm_::SmileMap>> maps;
+        const auto add_option = [&](std::size_t k, const qm_::Instrument &option, qm_::Time expiry, qm_::Real quantity)
+        {
+            const std::size_t on = first_asset + k;
+            const auto smile = std::find_if(assets[k].smiles.begin(), assets[k].smiles.end(),
+                                            [&](const auto &s)
+                                            { return std::abs(s.first - expiry) < 1e-9; });
+            if (smile == assets[k].smiles.end())
+            {
+                keep_index(engine.add_on_asset(on, option, quantity));
+                return;
+            }
+            std::shared_ptr<const qm_::SmileMap> &map = maps[{k, smile->first}];
+            if (!map)
+                map = qm_::make_smile_map(smile->second, expiry, engine.asset_model(on));
+            keep_index(engine.add_on_asset(on, qm_::make_smile_option(option, engine.asset_model(on), map), quantity));
+        };
         const auto fx_trade = [&](qm_::Real foreign_notional, bool long_foreign, qm_::Time maturity)
         {
             qm_::sa_ccr::Trade t;
@@ -754,12 +822,11 @@ namespace
                 const qm_::Real strike = t["strike"].cast<qm_::Real>();
                 const qm_::Real units = item_or<qm_::Real>(t, "notional", 1.0);
                 const bool call = item_or<bool>(t, "is_call", true);
-                keep_index(engine.add_on_asset(
-                    first_asset + k,
-                    qm_::VanillaOption(std::make_shared<qm_::PlainVanillaPayoff>(
-                                           call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
-                                       option_exercise(t, expiry), units),
-                    quantity));
+                add_option(k,
+                           qm_::VanillaOption(std::make_shared<qm_::PlainVanillaPayoff>(
+                                                  call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
+                                              option_exercise(t, expiry), units),
+                           expiry, quantity);
                 regulatory_trades.push_back(
                     equity_option_regulatory(assets[k], call, strike, expiry, units, quantity, assets[k].spot));
                 continue;
@@ -776,13 +843,12 @@ namespace
                 if (!(cash > 0.0))
                     throw qm_::InvalidInput("xva: the cash of an asset_digital must be > 0; a sold one has a "
                                             "negative quantity");
-                keep_index(engine.add_on_asset(
-                    first_asset + k,
-                    qm_::DigitalOption(std::make_shared<qm_::PlainVanillaPayoff>(
-                                           call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
-                                       std::make_shared<qm_::EuropeanExercise>(expiry),
-                                       qm_::DigitalPayoffType::CashOrNothing, cash),
-                    quantity));
+                add_option(k,
+                           qm_::DigitalOption(std::make_shared<qm_::PlainVanillaPayoff>(
+                                                  call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
+                                              std::make_shared<qm_::EuropeanExercise>(expiry),
+                                              qm_::DigitalPayoffType::CashOrNothing, cash),
+                           expiry, quantity);
                 qm_::sa_ccr::Trade r =
                     equity_option_regulatory(assets[k], call, strike, expiry, qm_::sa_ccr::digital_units(cash, strike),
                                              quantity, assets[k].spot);
@@ -2055,6 +2121,14 @@ void register_xva(py::module_ &m)
           "reason when it cannot (several underlyings, exercise(), vol(), a past event without a fixing, nothing "
           "left to pay). Returns maturity, payments (the dates it can pay on, simulated and kept) and events "
           "(all its dates to come, those the paths are read on), in years ACT/365F.");
+    m.def("xva_share_smile", &xva_share_smile_impl, py::arg("volatility"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("hull_white"), py::arg("asset"), py::arg("expiry"),
+          "The smile of a share's options of one expiry, as xva_netting_set and xva_sensitivities take it: "
+          "`asset` as one of their foreign['assets'], with its volatility in the model, and `volatility` the "
+          "market's Black volatility at a strike. Returns quotes [(strike, volatility, skew)], which go to the "
+          "asset's `smiles` [(expiry, quotes)], the model's forward, and the strikes low and high between which "
+          "they are followed; cut_low and cut_high say that an arbitrage in the quotes stopped them there. Raises "
+          "when the quotes are not a smile without arbitrage within two standard deviations.");
     m.def("xva_sensitivities", &xva_sensitivities_impl, py::arg("swap_rates"), py::arg("swaption_vols"),
           py::arg("trades"), py::arg("counterparty_spreads"), py::arg("own_hazard"), py::arg("recovery") = 0.4,
           py::arg("lgd_counterparty") = 0.6, py::arg("lgd_own") = 0.6, py::arg("csa") = py::none(),

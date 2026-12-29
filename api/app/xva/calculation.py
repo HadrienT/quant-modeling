@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Tupl
 
 import quantmodeling as qm
 
-from .. import cancellation, compute_slots, spot_volatility, xva_fx
+from .. import cancellation, compute_slots, option_smiles, spot_volatility, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
-    from ..xva_equity import EquityMarkets
+    from ..xva_equity import AssetMarket, EquityMarkets
 from ..xva_schemas import (
     AdjustmentRisks,
     CorrelationEstimate,
@@ -29,6 +29,7 @@ from ..xva_schemas import (
     HullWhiteInput,
     InitialMarginOut,
     JumpAtDefaultOut,
+    OptionSmileOut,
     SaCvaOut,
     SensitivityAdjustments,
     SpotVolatilityPoint,
@@ -65,6 +66,7 @@ from .trades import (
     _asset_trades,
     _calibrated_shares,
     _has_asset,
+    _on_their_smiles,
     _pricing_exposure,
     _profile,
     _script_specs,
@@ -119,6 +121,37 @@ def _netting_set(
     return label, lesson, specs, None
 
 
+def _dated_netting_set(
+    req: Union[XvaRequest, XvaSensitivitiesRequest],
+    book: Optional[Book],
+    today: Optional[date],
+    warnings: List[str],
+) -> Tuple[_Rates, str, str, List[_Spec], Optional["EquityMarkets"]]:
+    """The dollar market and the netting set on its day: the latest one with a
+    dollar curve, or with euros the latest one with the curves of both currencies.
+    The rates of both, the exchange rate, the shares and the trades are then those
+    of that day; the credit curves keep their own dates."""
+    rates = _rates_market(today)
+    said: List[str] = []
+    found = _netting_set(req, book, rates, said)
+    if _two_currencies(found[2]):
+        latest = rates.as_of
+        try:
+            day = xva_fx.common_day(latest, today, req.euro_two_curves)
+        except xva_fx.TwoCurrencyUnavailable as exc:
+            raise XvaUnavailable(str(exc)) from exc
+        if day != latest:
+            rates = _rates_market(day)
+            said = [
+                f"Valued on {day.isoformat()}, the last day with every swap curve of "
+                f"both currencies: on {latest.isoformat()} a euro one is missing."
+                + (" Its trades are those held on that day." if book else "")
+            ]
+            found = _netting_set(req, book, rates, said)
+    warnings.extend(said)
+    return (rates, *found)
+
+
 def _two_currency_market(
     rates: _Rates,
     term_structure: bool,
@@ -167,6 +200,7 @@ def _second_factors(
     term_structure: bool = False,
     whole: Optional[List[_Spec]] = None,
     two_curves: bool = False,
+    jump: bool = False,
 ) -> Tuple[
     List[_Spec],
     Optional["EquityMarkets"],
@@ -177,7 +211,9 @@ def _second_factors(
     shares with their volatilities in the model, and the second currency. Next
     to a second currency, every correlation is that of one sample. `whole`: the
     netting set `specs` was taken from, whose expiries set the periods of a
-    share's volatility: the same volatility, whatever was left out since."""
+    share's volatility: the same volatility, whatever was left out since. The
+    options on the shares are valued on their smile, but not under a `jump` at
+    default, which the library does not compute with one."""
     from .. import xva_equity  # which imports the portfolio modules
 
     longest = max(
@@ -218,6 +254,8 @@ def _second_factors(
         specs, equity, volatilities = _calibrated_shares(
             specs, rates, equity.only(traded), warnings, expiries
         )
+        if not jump:
+            equity = _on_their_smiles(specs, rates, equity, volatilities, warnings)
         return specs, equity, None, volatilities
     try:
         shares, correlations = xva_equity.beside_currency(equity, rates.as_of)
@@ -238,6 +276,8 @@ def _second_factors(
             euros(),
             [],
         )
+    if not jump:
+        shares = _on_their_smiles(kept, rates, shares, volatilities, warnings)
     return kept, shares, euros(correlations), volatilities
 
 
@@ -478,8 +518,7 @@ def compute(
     started = time.perf_counter()
     warnings: List[str] = []
     _check_wrong_way_everywhere(req)
-    rates = _rates_market(today)
-    label, lesson, specs, equity = _netting_set(req, book, rates, warnings)
+    rates, label, lesson, specs, equity = _dated_netting_set(req, book, today, warnings)
     if req.scripts and _two_currencies(specs):
         raise XvaInputError(
             "A scripted trade is valued by regression, which the two-currency "
@@ -512,6 +551,7 @@ def compute(
         req.volatility_term_structure,
         whole,
         req.euro_two_curves,
+        jump=bool(req.jump_at_default),
     )
     second: Optional[dict] = None  # what is simulated beside the dollar rate
     if equity is not None:
@@ -610,7 +650,7 @@ def compute(
             ) from exc
         raise XvaInputError(f"{name}: {unfitted[2]}.") from exc
     if equity is not None:
-        warnings.extend(_equity_warnings(equity, specs))
+        warnings.extend(_equity_warnings(equity, specs, bool(req.jump_at_default)))
         if any(s.kind == "american_option" and s.exercise_times is None for s in specs):
             warnings.append(_GRID_EXERCISE)
 
@@ -848,7 +888,21 @@ def compute(
     )
 
 
-def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
+def _without_smile(share: "AssetMarket", specs: List[_Spec]) -> List[_Spec]:
+    """The options on this share valued at the volatility it is simulated with,
+    whatever their strike."""
+    return [
+        s
+        for s in specs
+        if s.underlying == share.ticker
+        and s.kind in option_smiles.KINDS
+        and option_smiles.at(share.option_smiles, s.tenor) is None
+    ]
+
+
+def _equity_warnings(
+    equity: "EquityMarkets", specs: List[_Spec], jump: bool = False
+) -> List[str]:
     """What the simulation of the shares rests on that no price gives."""
     alone = len(equity.shares) == 1
     said = [
@@ -886,24 +940,62 @@ def _equity_warnings(equity: "EquityMarkets", specs: List[_Spec]) -> List[str]:
                 f"{'The share' if alone else share.ticker} has one volatility per "
                 "period in the model, fitted to its smile at "
                 f"{len(share.term_structure.fitted)} expiries, each as far from the "
-                f"forward as the option struck at {share.calibration_strike:g}: the "
-                "options at other strikes are valued without the smile."
+                f"forward as the option struck at {share.calibration_strike:g}."
             )
-        elif sum(1 for s in specs if s.underlying == share.ticker) > 1:
+        elif len(_without_smile(share, specs)) > 1:
+            # Named when options of another expiry are on their smile.
+            which = (
+                ", ".join(s.description for s in _without_smile(share, specs))
+                + ": valued"
+                if share.option_smiles
+                else "the other options are valued"
+            )
             said.append(
                 f"{'The share' if alone else share.ticker} has one volatility in the "
                 "model, calibrated on the option "
                 f"struck at {share.calibration_strike:g} expiring in "
-                f"{share.calibration_expiry:.2f} years: the other options are valued "
+                f"{share.calibration_expiry:.2f} years. {which[0].upper()}{which[1:]} "
                 "at it, without the smile."
             )
-    beyond = [s.description for s in specs if s.kind in _ON_THE_SMILE]
+        if jump and share.smile is not None and _without_smile(share, specs):
+            said.append(
+                "A jump at default is computed with the volatility of the simulation "
+                f"for every option on {share.ticker}, not with its smile: the values "
+                "and the exposures, those without the jump included, can differ from "
+                "those of the same netting set asked for without a jump, and from its "
+                "sensitivities."
+            )
+    flat = [s for share in equity.shares for s in _without_smile(share, specs)]
+    beyond = [
+        s.description
+        for s in specs
+        if s.kind == "equity_script" or (s.kind == "equity_digital" and s in flat)
+    ]
     if beyond:
         said.append(
             f"{', '.join(beyond)}: valued with one volatility for the whole life of the "
             "share, where a digital, a barrier or a forward start also depends on the "
             "smile and on how it moves. The value here is not the position's mark on the "
             "Portfolio page."
+        )
+    scripted = {s.underlying for s in specs if s.kind == "equity_script"}
+    both = [
+        share.ticker
+        for share in equity.shares
+        if share.option_smiles and share.ticker in scripted
+    ]
+    if both:
+        said.append(
+            f"The options on {', '.join(both)} are valued on the smile and the scripts "
+            "are not: an option that hedges a script leaves a residual here that the "
+            "market does not."
+        )
+    if any(share.option_smiles for share in equity.shares):
+        said.append(
+            "The options valued on a smile take the forward of the xVA's own rate "
+            "curve and of one dividend yield. The Portfolio page "
+            "takes the forward of the option chain when there is one: its marks can "
+            "differ from the values here."
         )
     return said
 
@@ -935,6 +1027,18 @@ def _equity_markets(
                 else volatility
             ),
             volatility_term_structure=_term_structure(share.term_structure),
+            option_smiles=[
+                OptionSmileOut(
+                    expiry=m.expiry,
+                    strikes=[k for k, _, _ in m.quotes],
+                    volatilities=[v for _, v, _ in m.quotes],
+                    low=m.low,
+                    high=m.high,
+                    cut_low=m.cut_low,
+                    cut_high=m.cut_high,
+                )
+                for m in share.option_smiles
+            ],
             correlation=_correlation_estimate(share.correlation),
             correlation_series=[xva_fx.USD_RATE_SERIES, f"{share.ticker} closes"],
             correlation_start=share.correlation_start,
@@ -995,10 +1099,6 @@ def _foreign_market(m: xva_fx.TwoCurrencyMarket) -> ForeignMarket:
             "ECB EUR/USD reference rate",
         ],
     )
-
-
-#: The trades whose price depends on more of the smile than one volatility.
-_ON_THE_SMILE = ("equity_digital", "equity_script")
 
 
 def _device_reason(requested: str, result: dict) -> str:
@@ -1274,8 +1374,7 @@ def compute_sensitivities(
     the rates of their contracts (portfolio_xva.py)."""
     started = time.perf_counter()
     warnings: List[str] = []
-    rates = _rates_market(today)
-    label, _, whole, equity = _netting_set(req, book, rates, warnings)
+    rates, label, _, whole, equity = _dated_netting_set(req, book, today, warnings)
     specs = _differentiated(whole, book, warnings)
     if req.euro_two_curves and _two_currencies(specs):
         raise XvaInputError(
@@ -1788,6 +1887,15 @@ def _equity_inputs(e: EquityMarket) -> List[Tuple[str, str, str, object]]:
         + _term_structure_input(
             e.ticker, "db:options", as_of, e.volatility_term_structure
         )
+        + [
+            (
+                f"option_smiles:{e.ticker}",
+                "db:options",
+                as_of,
+                [[m.expiry, m.strikes, m.volatilities] for m in e.option_smiles],
+            )
+            for _ in e.option_smiles[:1]
+        ]
     )
 
 

@@ -862,6 +862,21 @@ class ForeignMarket(BaseModel):
     correlation_series: List[str]
 
 
+class OptionSmileOut(BaseModel):
+    """The smile the options of one expiry on a share are valued on, each at
+    its own implied volatility."""
+
+    expiry: float
+    strikes: List[float]
+    volatilities: List[float] = Field(description="Black, one per strike")
+    low: float = Field(description="The lowest strike the volatilities are followed to")
+    high: float = Field(description="The highest one")
+    cut_low: bool = Field(
+        description="True when an arbitrage in the volatilities stops them at `low`"
+    )
+    cut_high: bool = Field(description="The same at `high`")
+
+
 class EquityMarket(BaseModel):
     """A share of a netting set that holds equity options (lot X14): a
     lognormal price under the Hull-White rate, with a known dividend yield."""
@@ -890,6 +905,12 @@ class EquityMarket(BaseModel):
     volatility_term_structure: List[SpotVolatilityPoint] = Field(
         default_factory=list,
         description="Empty unless the request asks for it, or for a proxied volatility",
+    )
+    option_smiles: List[OptionSmileOut] = Field(
+        default_factory=list,
+        description="What its European, American and digital options are valued on, "
+        "one per expiry. Empty for a proxied volatility and with a jump at default: "
+        "they are then valued at `spot_volatility`",
     )
     correlation: CorrelationEstimate = Field(
         description="Of the interest rate and the share, on weekly changes"

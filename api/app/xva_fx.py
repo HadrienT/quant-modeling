@@ -216,6 +216,40 @@ class TwoCurrencyMarket:
         return out
 
 
+def common_day(as_of: date, today: Optional[date], two_curves: bool = False) -> date:
+    """The latest day, up to `as_of`, with every swap curve a netting set in both
+    currencies is valued on: SOFR, Euribor and, with `two_curves`, €STR. A day may
+    have dollar trades and no euro one (2026-12-24, #1014). No older than a dollar
+    curve may be."""
+    oldest = (today or date.today()) - timedelta(
+        days=rates_derivatives.MARKET_STALE_AFTER_DAYS
+    )
+    needed = [
+        ("SOFR", rates_derivatives.SOFR_SWAP),
+        ("Euribor", EURIBOR_SWAP),
+    ] + ([("€STR", ESTR_SWAP)] if two_curves else [])
+    days = [
+        {
+            d
+            for d, rates in db.dtcc_swap_curves(product, oldest).items()
+            if len(rates) >= 5 and oldest <= d <= as_of
+        }
+        for _, product in needed
+    ]
+    common = set.intersection(*days)
+    if not common:
+        names = " and ".join(
+            f"{name} ({max(found).isoformat() if found else 'none'})"
+            for (name, _), found in zip(needed, days, strict=True)
+        )
+        raise TwoCurrencyUnavailable(
+            f"No day since {oldest.isoformat()} has every swap curve this netting set "
+            f"needs; the latest of each: {names} (run data-ingest's dtcc-swap-rates "
+            "source)"
+        )
+    return max(common)
+
+
 def _estr_curves(as_of: date, since: date) -> Dict[date, List[db.SwapRate]]:
     """The days of the window with a €STR swap curve; `as_of` must be one."""
     curves = {

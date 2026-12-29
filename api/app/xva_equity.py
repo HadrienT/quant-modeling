@@ -13,6 +13,8 @@ it. Everything is read from the store, with no fallback:
   and expiry of the option the model is calibrated on, or, when no option
   chain is stored for it, its realised volatility over 63 business days — a
   proxy, shown as such (the Portfolio page's own rule, portfolio_models.py);
+- the smile of each expiry of its options, which are valued on it, each at its
+  own implied volatility (option_smiles.py);
 - its correlation with the interest rate: a historical estimate on weekly
   changes of the five-year Treasury yield and weekly log returns of the
   share, with its confidence interval. No traded price implies it;
@@ -37,6 +39,7 @@ import pandas as pd
 
 from . import (
     db,
+    option_smiles,
     portfolio_models,
     portfolio_valuation,
     spot_volatility,
@@ -83,6 +86,8 @@ class AssetMarket:
     smile: Optional[vol_smile.Smile] = field(default=None, repr=False, compare=False)
     #: One volatility per period, when the request asks for it.
     term_structure: Optional[spot_volatility.TermStructure] = None
+    #: What its options are valued on, one per expiry that has a smile.
+    option_smiles: Tuple[option_smiles.OptionSmile, ...] = ()
 
     def volatility_quotes(
         self, option_expiries: Sequence[float]

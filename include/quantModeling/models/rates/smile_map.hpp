@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace quantModeling
@@ -52,8 +53,10 @@ namespace quantModeling
      *
      * G is kept as a function of S / F(0, T) in units of F(0, T): when the
      * forward moves, the smile moves with it, at fixed moneyness. When the
-     * model's own volatility moves, every implied volatility moves in about the
-     * same proportion; scale() keeps the mean of G at the forward.
+     * model's own volatility moves, every implied volatility moves in the same
+     * proportion, and G with them: at() is the map then, Value::level the
+     * derivative. (Holding G instead moves the implied volatilities by 1.05 to
+     * 1.15 times as much on an index-like smile, up to 1.7 on a steep one.)
      */
     class SmileMap
     {
@@ -67,8 +70,7 @@ namespace quantModeling
          *         decrease with the strike: a butterfly arbitrage. Beyond two
          *         standard deviations the wing is cut there instead, and what
          *         lies further is extrapolated: range() says where. Also when
-         *         the points do not give the forward back (scale() further
-         *         than 1 % from 1).
+         *         the points do not give the forward back, to 1 %.
          */
         SmileMap(const std::vector<SmileQuote> &quotes, Real forward, Time expiry, Real deviation);
 
@@ -84,14 +86,13 @@ namespace quantModeling
         };
         const Range &range() const { return range_; }
 
-        /// What G is multiplied by for its mean to be the forward, when the
-        /// logarithm of the simulated share has this deviation at T (1 at
-        /// the deviation of the constructor, to about 1e-5), and its slope.
-        struct Scale
-        {
-            Real value, slope;
-        };
-        Scale scale(Real deviation) const;
+        /// The standard deviation of ln S(T) in the model G was made for.
+        Real deviation() const { return deviation_; }
+        /// The map when that deviation is another: the quotes' volatilities
+        /// have moved in proportion.
+        /// @throws InvalidInput as the constructor: a rough smile accepted at
+        /// one level can be refused at another.
+        SmileMap at(Real deviation) const;
 
         /// A value and its derivatives to what it is read from.
         struct Value
@@ -100,22 +101,22 @@ namespace quantModeling
             Real forward;       ///< to F(t, T)
             Real deviation;     ///< to the deviation left
             Real forward_today; ///< to F(0, T), at a fixed F(t, T)
-            Real scale;
+            Real level;         ///< to ln deviation(), all the rest fixed
         };
 
         /// Undiscounted, seen from t: E[(±(G - K))^+] given the simulated
         /// forward F(t, T) and the deviation it still has to accumulate, which
         /// may be 0 (the payoff at T).
-        Value option(Real forward, Real deviation, Real forward_today, Real scale, Real strike, bool call) const;
+        Value option(Real forward, Real deviation, Real forward_today, Real strike, bool call) const;
         /// E[G], the forward of the share these options are written on.
-        Value expected_forward(Real forward, Real deviation, Real forward_today, Real scale) const;
+        Value expected_forward(Real forward, Real deviation, Real forward_today) const;
 
         /// G^{-1}(K): the simulated share at which a payoff struck at K
         /// changes side, what a digital is struck at. Can be <= 0 for a
         /// strike the share is never under.
-        Real simulated_strike(Real strike, Real forward_today, Real scale) const;
+        Real simulated_strike(Real strike, Real forward_today) const;
 
-        std::size_t pieces() const { return slope_.size(); }
+        std::size_t pieces() const { return g_.slope.size(); }
 
       private:
         /// The piece whose range holds y, and the x sent to y.
@@ -126,13 +127,37 @@ namespace quantModeling
         };
         Kink kink(Real y) const;
 
+        /// A quote, its strike over the forward and its deviation at T.
+        struct Point
+        {
+            Real strike, deviation, skew;
+            /// Where the market's law puts the strike, for volatilities `level`
+            /// times the quoted ones; not a number when it gives no probability.
+            Real quantile(Real level) const;
+        };
+        /// G(x[i]) = y[i], both over F(0, T); slope[i] is that of the piece
+        /// below x[i], intercept[i] its value at 0; the last one is above
+        /// all the points. The mean of G is the forward.
+        struct Pieces
+        {
+            std::vector<Real> x, log_x, y, slope, intercept;
+        };
+        /// For volatilities and a deviation `level` times those given.
+        Pieces fit(Real level) const;
+        /// The pieces of the points kept, and how they move with the level.
+        void set_pieces();
+
         Time expiry_;
+        Real deviation_;
         Range range_{};
-        /// G(x_[i]) = y_[i], both over F(0, T); slope_[i] is that of the piece
-        /// below x_[i], intercept_[i] its value at 0; the last one is above
-        /// all the points.
-        std::vector<Real> x_, log_x_, y_, slope_, intercept_;
+        std::vector<Point> points_;
+        Pieces g_;
+        /// The derivatives of slope and intercept to the level.
+        std::vector<Real> slope_moves_, intercept_moves_;
     };
+
+    /// `map` for a model of this deviation: itself, or SmileMap::at().
+    std::shared_ptr<const SmileMap> smile_under(const std::shared_ptr<const SmileMap> &map, Real deviation);
 
     /**
      * @brief A function of a forward read off a SmileMap at one date, kept as a
