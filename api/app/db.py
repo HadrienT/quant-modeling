@@ -1280,21 +1280,35 @@ def option_history_quotes(
     end: date,
     max_expiry_days: int,
     max_abs_log_moneyness: float,
+    closes: Sequence[Tuple[date, float]],
 ) -> List[Tuple[date, date, bool, float, Optional[float], Optional[float]]]:
     """(date, expiry, is_call, strike, bid, ask) of one root, sorted by date,
     within `max_abs_log_moneyness` of the expiry's forward: the chain an
-    option strategy may trade, filtered as its conventions declare."""
+    option strategy may trade, filtered as its conventions declare. An expiry
+    without an accepted forward is read too, around the index's close of the
+    day (`closes`): the engine has to know that it was listed (#1018)."""
     with _cursor() as cur:
         cur.execute(
             "SELECT h.date, h.expiry, h.option_type = 'call', h.strike, h.bid, h.ask "
-            "FROM options.chain_history h JOIN options.chain_history_iv_expiries e "
+            "FROM options.chain_history h LEFT JOIN options.chain_history_iv_expiries e "
             "ON e.source = h.source AND e.ticker = h.ticker AND e.root = h.root "
             "AND e.date = h.date AND e.expiry = h.expiry AND e.status = 'accepted' "
+            "LEFT JOIN unnest(%s::date[], %s::float8[]) c(date, close) ON c.date = h.date "
             "WHERE h.source = %s AND h.ticker = %s AND h.root = %s "
             "AND h.date BETWEEN %s AND %s AND h.expiry <= h.date + %s "
-            "AND abs(ln(h.strike / e.forward)) <= %s "
+            "AND abs(ln(h.strike / coalesce(e.forward, c.close))) <= %s "
             "ORDER BY h.date, h.expiry, h.option_type, h.strike",
-            (source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness),
+            (
+                [d for d, _ in closes],
+                [float(c) for _, c in closes],
+                source,
+                ticker,
+                root,
+                start,
+                end,
+                max_expiry_days,
+                max_abs_log_moneyness,
+            ),
         )
         return cur.fetchall()
 

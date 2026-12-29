@@ -138,15 +138,19 @@ def quotes(
     end: date,
     max_expiry_days: int,
     max_abs_log_moneyness: float,
+    closes: Sequence[Tuple[date, float]],
 ) -> Quotes:
-    """The quotes of one root that an option strategy may trade: those of
-    accepted expiries up to `max_expiry_days` calendar days ahead, within
-    `max_abs_log_moneyness` of the expiry's forward."""
+    """The quotes of one root that an option strategy may look at: up to
+    `max_expiry_days` calendar days ahead, within `max_abs_log_moneyness` of
+    the expiry's forward, or of the index's close of the day (`closes`) when
+    no forward was accepted for the expiry."""
     folder = files_root()
     window = (source, ticker, root, start, end, max_expiry_days)
     if folder is None:
-        return _from_rows(db.option_history_quotes(*window, max_abs_log_moneyness))
-    return _from_files(folder, *window, max_abs_log_moneyness)
+        return _from_rows(
+            db.option_history_quotes(*window, max_abs_log_moneyness, closes)
+        )
+    return _from_files(folder, *window, max_abs_log_moneyness, closes)
 
 
 def _from_rows(rows: Sequence[tuple]) -> Quotes:
@@ -172,6 +176,7 @@ def _from_files(
     end: date,
     max_expiry_days: int,
     band: float,
+    closes: Sequence[Tuple[date, float]],
 ) -> Quotes:
     """What `db.option_history_quotes` selects, a month at a time. The files
     are in the order of its ORDER BY, for one root."""
@@ -183,47 +188,55 @@ def _from_files(
         np.array([t[1] for t in terms], dtype="datetime64[D]"),
     )
     forwards = np.array([t[2] for t in terms], dtype=np.float64)
+    closing = np.array([c for _, c in closes], dtype=np.float64)
+    closing_days = np.array([d for d, _ in closes], dtype="datetime64[D]")
     parts = [_from_rows([])]
-    if terms:
-        months = file_months(
-            folder,
-            "chain_history",
-            source,
-            ticker,
-            start,
-            end,
-            lambda: db.option_history_registry(
-                "chain_history", source, ticker, start, end
-            ),
-            ["date", "expiry", "option_type", "strike", "bid", "ask"],
-            pc.field("root") == root,
-        )
-        for _, rows in months:
-            day, expiry = rows["date"].to_numpy(), rows["expiry"].to_numpy()
-            strike = rows["strike"].to_numpy()
-            # The join: the accepted expiries, whose keys are sorted.
-            keys = _keys(day, expiry)
-            at = np.minimum(np.searchsorted(term_keys, keys), len(term_keys) - 1)
-            keep = np.flatnonzero(term_keys[at] == keys)
-            keep = keep[_within(strike[keep] / forwards[at[keep]], band)]
-            parts.append(
-                Quotes(
-                    date=day[keep],
-                    expiry=expiry[keep],
-                    is_call=pc.equal(rows["option_type"], "call")
-                    .to_numpy()[keep]
-                    .astype(np.int64),
-                    strike=strike[keep],
-                    bid=_floats(rows["bid"])[keep],
-                    ask=_floats(rows["ask"])[keep],
-                )
+    months = file_months(
+        folder,
+        "chain_history",
+        source,
+        ticker,
+        start,
+        end,
+        lambda: db.option_history_registry("chain_history", source, ticker, start, end),
+        ["date", "expiry", "option_type", "strike", "bid", "ask"],
+        pc.field("root") == root,
+    )
+    for _, rows in months:
+        day, expiry = rows["date"].to_numpy(), rows["expiry"].to_numpy()
+        strike = rows["strike"].to_numpy()
+        # The two joins: the forward if one was accepted, else the close.
+        centre = _looked_up(day, closing_days, closing)
+        forward = _looked_up(_keys(day, expiry), term_keys, forwards)
+        centre = np.where(np.isnan(forward), centre, forward)
+        near = np.flatnonzero((expiry - day).astype(np.int64) <= max_expiry_days)
+        keep = near[_within(strike[near] / centre[near], band)]
+        parts.append(
+            Quotes(
+                date=day[keep],
+                expiry=expiry[keep],
+                is_call=pc.equal(rows["option_type"], "call")
+                .to_numpy()[keep]
+                .astype(np.int64),
+                strike=strike[keep],
+                bid=_floats(rows["bid"])[keep],
+                ask=_floats(rows["ask"])[keep],
             )
+        )
     return Quotes(
         **{
             f.name: np.concatenate([getattr(p, f.name) for p in parts])
             for f in fields(Quotes)
         }
     )
+
+
+def _looked_up(wanted: np.ndarray, keys: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """The value of each wanted key, NaN without one. `keys` are sorted."""
+    if not len(keys):
+        return np.full(len(wanted), np.nan)
+    at = np.minimum(np.searchsorted(keys, wanted), len(keys) - 1)
+    return np.where(keys[at] == wanted, values[at], np.nan)
 
 
 def _keys(day: np.ndarray, expiry: np.ndarray) -> np.ndarray:

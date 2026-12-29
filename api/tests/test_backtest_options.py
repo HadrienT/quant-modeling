@@ -71,7 +71,8 @@ class Store:
         self.asked["terms"] = (source, ticker, root)
         return [t[:4] for t in self._terms(start, end, horizon)]
 
-    def quotes(self, source, ticker, root, start, end, horizon, band):
+    def quotes(self, source, ticker, root, start, end, horizon, band, closes):
+        assert closes == self.closes("^GSPC", start, end)
         self.asked["band"] = (horizon, band)
         rows = []
         for d, e, forward, discount, ttm in self._terms(start, end, horizon):
@@ -151,6 +152,24 @@ def test_a_day_without_a_forward_is_shown_and_does_not_stop_the_run(store, monke
     assert days.expiry == [clean.journal.expiry[0]]
     assert (days.reason, days.action) == (["no_forward"], ["marked_at_mid"])
     assert result.equity == pytest.approx(clean.equity)
+
+
+def test_an_expiry_without_a_forward_is_waited_for_not_passed_over(store, monkeypatch):
+    """Its quotes are read, so the run knows it was listed (#1018)."""
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    first = options.run_option_strategy(request).journal.expiry[0]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[:2] != (START, first)],
+    )
+    result = options.run_option_strategy(request)
+    days = result.unusable_days
+    assert (days.date, days.expiry) == ([START], [first])
+    assert (days.reason, days.action) == (["no_forward"], ["opening_postponed"])
+    assert (result.journal.date[0], result.journal.expiry[0]) == (store.days[1], first)
 
 
 def test_a_refused_renewal_is_a_readable_result(store, monkeypatch):

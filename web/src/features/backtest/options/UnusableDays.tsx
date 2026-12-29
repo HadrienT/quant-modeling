@@ -51,9 +51,7 @@ export function UnusableDays({ data }: { data: BacktestOptions }) {
 			<p className="px-4 py-3 text-sm text-ink-secondary">
 				{count === 0
 					? "None listed by the engine."
-					: `The equity is an estimate on ${estimated} of these days, and a trade waited for the next close on ${postponed}. Such days are more frequent in a crisis: read the drawdown and the volatility of this run with them in mind.`}{" "}
-				An expiry whose forward was rejected that day is not read, so the rules
-				may have passed over it without a line here.
+					: `The equity is an estimate on ${estimated} of these days, and a trade waited for the next close on ${postponed}. Such days are more frequent in a crisis: read the drawdown and the volatility of this run with them in mind.`}
 			</p>
 			{count > 0 && (
 				<div className="max-h-96 overflow-auto">

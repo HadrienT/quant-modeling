@@ -5,7 +5,8 @@ Reads and reshapes only, as `market.py` does: the chain of one root of the
 ^SPX options from one source of `options.chain_history` (`..option_history`: the
 table, or its Parquet files under QM_OPTION_HISTORY=files), the forwards and
 discounts data-ingest computed on that same chain
-(`options.chain_history_iv_expiries`, its accepted expiries only), the final
+(`options.chain_history_iv_expiries`, its accepted expiries only: the quotes of
+the others are handed over too, and the engine lists the days they mattered), the final
 settlement values, the index level and the cash rate. The marks, fills,
 collateral and settlement are the engine's.
 
@@ -92,7 +93,7 @@ def option_inputs(
             "(options.chain_history_iv_expiries)."
         )
     quotes = option_history.quotes(
-        source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness
+        source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness, closes
     )
     if not len(quotes):
         raise mkt.MissingData(
