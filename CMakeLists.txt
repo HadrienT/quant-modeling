@@ -744,6 +744,7 @@ if(QM_BUILD_TESTS)
     tests/testSaCvaFxEquity.cpp
     tests/testXvaReport.cpp
     tests/testHistoricalMeasure.cpp
+    tests/testHistoricalCurrencies.cpp
     tests/testFrtbSbm.cpp
     tests/testFrtbDefaultRisk.cpp
     tests/testFrtbLookThrough.cpp

@@ -59,6 +59,17 @@ def test_the_adjustments_are_those_of_the_valuation(scenario):
     assert ("mva" in names) == (mine["mva"] is not None)
 
 
+def test_a_swaption_under_wrong_way_risk_says_how_far_it_is_from_the_valuation():
+    request = {"portfolio": "sold_swaption", **SPREADS}
+    for b, said in ((0.0, False), (10.0, True)):
+        body = sensitivities(**request, wrong_way_risk=b)
+        assert said == any("with a European swaption" in w for w in body["warnings"])
+        # The exercise is smoothed: under the valuation's, by a few percent.
+        valued = run(**request, wrong_way_risk=b)["adjustments"]["cva"]
+        valued = valued["value"] if isinstance(valued, dict) else valued
+        assert body["adjustments"]["cva"]["value"] == pytest.approx(valued, rel=0.05)
+
+
 def test_every_sensitivity_is_the_bump_of_its_quote(monkeypatch):
     # The bank's own hazard is an input of the run: the curve that reprices its
     # five-year CDS moves with the rates in the API, not in the sensitivities.
@@ -226,6 +237,24 @@ def test_the_exchange_rate_moves_the_capital_of_the_trades_in_euros(monkeypatch,
         assert getattr(row, name).value == pytest.approx(bump, rel=1e-3), name
 
 
+def test_a_kva_that_is_not_covered_is_left_out_and_the_rest_does_not_move():
+    # `auto` is SA-CCR for a Bermudan, whose add-on moves with its underlying.
+    without = sensitivities(portfolio="bermudan", **SPREADS)
+    body = sensitivities(portfolio="bermudan", capital={}, **SPREADS)
+    assert any("KVA is left out" in w for w in body["warnings"])
+    assert body["adjustments"] == without["adjustments"]
+    # Asked for on a swap, it comes on top: no other figure moves, but for the
+    # last digit of a sum.
+    without = sensitivities(**SPREADS)
+    body = sensitivities(capital={}, **SPREADS)
+    assert body["adjustments"]["kva"]["value"] < 0.0
+    for name in ("cva", "dva", "fca", "fba", "cva_unilateral"):
+        rows = [(body["adjustments"], without["adjustments"])]
+        rows += list(zip(body["swap_rates"], without["swap_rates"], strict=True))
+        for mine, before in rows:
+            assert mine[name] == pytest.approx(before[name], rel=1e-9), name
+
+
 def test_what_is_not_differentiated_is_refused_and_says_what_to_ask():
     # auto: SIMM on every path.
     for portfolio in ("single_swap", "bermudan"):
@@ -237,7 +266,9 @@ def test_what_is_not_differentiated_is_refused_and_says_what_to_ask():
     assert "or use sa_ccr" in refused(
         capital=internal, wrong_way_risk=10, wrong_way_everywhere=True
     )
-    assert "`internal_model`" in refused(portfolio="bermudan", capital={})
+    assert "`internal_model`" in refused(
+        portfolio="bermudan", capital={"method": "sa_ccr"}
+    )
     assert "wrong_way_everywhere" in refused(own_wrong_way_risk=5)
 
 

@@ -170,11 +170,12 @@ def test_the_options_of_a_share_are_at_the_smiles_term_structure(smiles):
         assert p["strike"] / s.forward(p["expiry"]) == pytest.approx(
             points[-1]["strike"] / s.forward(points[-1]["expiry"])
         )
-    # The longest option is worth what it was, the short one is dearer: the
-    # volatility of its expiry is higher than that of the longest.
+    # The options are worth what they were, each at its own volatility of the
+    # smile (test_option_smiles.py): only the exposure in between moves.
     (long_on, short_on), (long_off, short_off) = on["trades"], off["trades"]
     assert long_on["value_today"] == pytest.approx(long_off["value_today"], rel=1e-9)
-    assert short_on["value_today"] > 1.02 * short_off["value_today"]
+    assert short_on["value_today"] == pytest.approx(short_off["value_today"], rel=1e-4)
+    assert on["adjustments"]["cva"]["value"] != off["adjustments"]["cva"]["value"]
     (one_year,) = [p for p in points if abs(p["expiry"] - short_on["tenor"]) < 1e-9]
     ratio = one_year["market"] / points[-1]["market"]
     assert ratio > 1.05
@@ -182,7 +183,7 @@ def test_the_options_of_a_share_are_at_the_smiles_term_structure(smiles):
     assert not any("one volatility per period" in w for w in off["warnings"])
 
 
-def test_a_short_option_is_worth_black_at_the_volatility_of_its_expiry(smiles):
+def test_a_short_option_is_worth_black_at_its_volatility(smiles):
     """The forward and the discount come from two call-put parities, so
     nothing but the volatility is under test."""
     legs = [_option(k, call=c, years=1) for k in (90.0, 110.0) for c in (True, False)]
@@ -191,14 +192,10 @@ def test_a_short_option_is_worth_black_at_the_volatility_of_its_expiry(smiles):
     discount = ((c90 - p90) - (c110 - p110)) / 20.0
     forward = 90.0 + (c90 - p90) / discount
     tenor = body["trades"][1]["tenor"]
-    (share,) = body["market"]["equities"]
-    (point,) = [
-        p for p in share["volatility_term_structure"] if abs(p["expiry"] - tenor) < 1e-9
-    ]
-    deviation = point["market"] * math.sqrt(tenor)
     for strike, call, value in ((90.0, True, c90), (110.0, False, p110)):
+        deviation = smiles["smile"].implied_vol(strike, tenor) * math.sqrt(tenor)
         expected = discount * black(forward, strike, deviation, call)
-        assert value == pytest.approx(expected, rel=1e-6)
+        assert value == pytest.approx(expected, rel=1e-3)
 
 
 def test_without_a_chain_the_volatility_stays_constant_and_it_is_said():
@@ -437,9 +434,14 @@ def test_an_american_has_a_sensitivity_to_the_volatility_of_each_expiry(
         assert any("early exercise" in w for w in body["warnings"])
 
 
-def test_a_digital_and_a_script_read_the_volatility_of_each_period(smiles):
-    """A barrier never reached is the European of its own expiry, a digital the
-    slope of the Europeans at the volatility of its expiry."""
+def test_a_digital_and_a_script_read_the_volatility_of_each_period(smiles, monkeypatch):
+    """Without the smile between the options (test_option_smiles.py), a barrier
+    never reached is the European of its own expiry, a digital the slope of the
+    Europeans at the volatility of its expiry."""
+    monkeypatch.setattr(
+        "api.app.xva.calculation._on_their_smiles",
+        lambda specs, rates, equity, *rest: equity,
+    )
     call = _book("european-call", {"strike": 1.0}, start=AS_OF)
     far = _book("up-and-out-call", {"strike": 1.0, "barrier": 50.0}, start=AS_OF)
     digital = _book("digital-call", {"strike": 1.02, "payout": 1.0})

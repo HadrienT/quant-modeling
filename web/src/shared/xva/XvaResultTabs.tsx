@@ -18,11 +18,13 @@ export type XvaResultTab =
 export function XvaResultTabs({
 	data,
 	sensitivities,
+	leverageControl,
 	value,
 	onValueChange,
 }: {
 	data: XvaResponse;
 	sensitivities: ReactNode;
+	leverageControl?: ReactNode;
 	value?: XvaResultTab;
 	onValueChange?: (tab: XvaResultTab) => void;
 }) {
@@ -51,7 +53,7 @@ export function XvaResultTabs({
 				</div>
 			</TabsContent>
 			<TabsContent value="capital">
-				<MarginCapitalPanel data={data} />
+				<MarginCapitalPanel data={data} leverageControl={leverageControl} />
 			</TabsContent>
 			<TabsContent value="sensitivities">{sensitivities}</TabsContent>
 		</Tabs>

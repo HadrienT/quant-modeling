@@ -29,6 +29,7 @@
 #include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/instruments/fx/cross_currency_swap.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
+#include "quantModeling/risk/cva_hedges.hpp"
 #include "quantModeling/risk/xva_report.hpp"
 #include "quantModeling/utils/thread_pool.hpp"
 #include "quantModeling/market/multi_curve_bootstrap.hpp"
@@ -36,8 +37,10 @@
 #include "quantModeling/models/equity/local_vol_sim_model.hpp"
 #include "quantModeling/scripting/script_model_factory.hpp"
 
+#include <pybind11/functional.h>
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <tuple>
 #include <memory>
@@ -236,6 +239,20 @@ namespace
             comparison["kva_expected_profile"] = estimate(c.kva_expected_profile);
             comparison["kva_dispersion"] = estimate(c.kva_dispersion);
             out["capital_comparison"] = comparison;
+        }
+        // The leverage ratio, when it was asked for (#154 B6), or None.
+        out["leverage"] = py::none();
+        if (r.leverage)
+        {
+            py::dict leverage;
+            leverage["exposure_today"] = r.leverage->exposure_today;
+            leverage["tier1_today"] = r.leverage->tier1_today;
+            leverage["times"] = r.leverage->times;
+            leverage["expected_exposure"] = r.leverage->expected_exposure;
+            leverage["expected_exposure_error"] = r.leverage->expected_exposure_error;
+            leverage["cost"] = estimate_dict(r.leverage->cost);
+            leverage["tier1_share"] = qm_::leverage::tier1_share_of_total_capital;
+            out["leverage"] = leverage;
         }
         py::list contributions;
         for (const qm_::TradeContribution &c : r.contributions)
@@ -441,7 +458,25 @@ namespace
         /// Its bucket of Table 11 (MAR50.70), for SA-CVA. Left out, the other
         /// sector: that of an issuer the bank cannot assign (MAR50.70(4)).
         int sa_cva_bucket = 11;
+        /// The smile of its options, one per expiry that has one.
+        std::vector<std::pair<qm_::Time, std::vector<qm_::SmileQuote>>> smiles = {};
     };
+
+    /// The smiles of an asset, `smiles` [(expiry, [(strike, volatility,
+    /// skew)])], as xva_share_smile gives their quotes.
+    std::vector<std::pair<qm_::Time, std::vector<qm_::SmileQuote>>> asset_smiles(const py::dict &asset)
+    {
+        using Rows = std::vector<std::tuple<qm_::Real, qm_::Real, qm_::Real>>;
+        std::vector<std::pair<qm_::Time, std::vector<qm_::SmileQuote>>> out;
+        for (const auto &[expiry, rows] : item_or<std::vector<std::pair<qm_::Time, Rows>>>(asset, "smiles", {}))
+        {
+            std::vector<qm_::SmileQuote> quotes;
+            for (const auto &[strike, volatility, skew] : rows)
+                quotes.push_back({strike, volatility, skew});
+            out.emplace_back(expiry, std::move(quotes));
+        }
+        return out;
+    }
 
     /// A spot's volatility in the model: a number, or the list of its periods
     /// [(end, volatility)], the last one holding beyond its end.
@@ -521,7 +556,7 @@ namespace
             const int bucket = item_or<int>(a, "sa_cva_bucket", 11);
             if (bucket < 1 || bucket > qm_::sa_cva::equity_bucket_count)
                 throw qm_::InvalidInput("xva: sa_cva_bucket is between 1 and 13");
-            names.push_back({name, item_or<bool>(a, "index", false), asset.spot, bucket});
+            names.push_back({name, item_or<bool>(a, "index", false), asset.spot, bucket, asset_smiles(a)});
             assets.push_back(asset);
             if (currencies != nullptr)
             {
@@ -629,6 +664,35 @@ namespace
         return r;
     }
 
+    /// The smile of the options of one expiry on a share, read as the engine
+    /// needs it (sample_smile), and what the engine makes of it: raises when it
+    /// refuses it, under the very model the netting set simulates.
+    py::dict xva_share_smile_impl(const std::function<qm_::Real(qm_::Real)> &volatility,
+                                  const std::vector<qm_::Time> &discount_times,
+                                  const std::vector<qm_::Real> &discount_factors,
+                                  const std::pair<qm_::Real, qm_::Real> &hull_white, const py::dict &asset,
+                                  qm_::Time expiry)
+    {
+        const auto model = qm_::make_asset_model(
+            qm_::HullWhiteCurveModel(hull_white.first, hull_white.second, rate_curve(discount_times, discount_factors)),
+            asset["spot"].cast<qm_::Real>(), asset["dividend_yield"].cast<qm_::Real>(),
+            spot_volatility(asset["volatility"]), item_or<qm_::Real>(asset, "rate_correlation", 0.0));
+        const qm_::Real forward = model.forward_fx(expiry);
+        const std::vector<qm_::SmileQuote> quotes = qm_::sample_smile(volatility, forward, expiry);
+        const qm_::SmileMap::Range range = qm_::make_smile_map(quotes, expiry, model)->range();
+        py::list rows;
+        for (const qm_::SmileQuote &q : quotes)
+            rows.append(py::make_tuple(q.strike, q.volatility, q.skew));
+        py::dict out;
+        out["quotes"] = rows;
+        out["forward"] = forward;
+        out["low"] = range.low * forward;
+        out["high"] = range.high * forward;
+        out["cut_low"] = range.cut_low;
+        out["cut_high"] = range.cut_high;
+        return out;
+    }
+
     std::map<qm_::Date, std::vector<double>> fixings_of(const std::map<std::string, std::vector<double>> &by_iso)
     {
         std::map<qm_::Date, std::vector<double>> out;
@@ -717,6 +781,25 @@ namespace
             if (engine_index != nullptr)
                 engine_index->push_back(k);
         };
+        // An option whose expiry has a smile is worth its own volatility on it;
+        // the options of one expiry share the map.
+        std::map<std::pair<std::size_t, qm_::Time>, std::shared_ptr<const qm_::SmileMap>> maps;
+        const auto add_option = [&](std::size_t k, const qm_::Instrument &option, qm_::Time expiry, qm_::Real quantity)
+        {
+            const std::size_t on = first_asset + k;
+            const auto smile = std::find_if(assets[k].smiles.begin(), assets[k].smiles.end(),
+                                            [&](const auto &s)
+                                            { return std::abs(s.first - expiry) < 1e-9; });
+            if (smile == assets[k].smiles.end())
+            {
+                keep_index(engine.add_on_asset(on, option, quantity));
+                return;
+            }
+            std::shared_ptr<const qm_::SmileMap> &map = maps[{k, smile->first}];
+            if (!map)
+                map = qm_::make_smile_map(smile->second, expiry, engine.asset_model(on));
+            keep_index(engine.add_on_asset(on, qm_::make_smile_option(option, engine.asset_model(on), map), quantity));
+        };
         const auto fx_trade = [&](qm_::Real foreign_notional, bool long_foreign, qm_::Time maturity)
         {
             qm_::sa_ccr::Trade t;
@@ -739,12 +822,11 @@ namespace
                 const qm_::Real strike = t["strike"].cast<qm_::Real>();
                 const qm_::Real units = item_or<qm_::Real>(t, "notional", 1.0);
                 const bool call = item_or<bool>(t, "is_call", true);
-                keep_index(engine.add_on_asset(
-                    first_asset + k,
-                    qm_::VanillaOption(std::make_shared<qm_::PlainVanillaPayoff>(
-                                           call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
-                                       option_exercise(t, expiry), units),
-                    quantity));
+                add_option(k,
+                           qm_::VanillaOption(std::make_shared<qm_::PlainVanillaPayoff>(
+                                                  call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
+                                              option_exercise(t, expiry), units),
+                           expiry, quantity);
                 regulatory_trades.push_back(
                     equity_option_regulatory(assets[k], call, strike, expiry, units, quantity, assets[k].spot));
                 continue;
@@ -761,13 +843,12 @@ namespace
                 if (!(cash > 0.0))
                     throw qm_::InvalidInput("xva: the cash of an asset_digital must be > 0; a sold one has a "
                                             "negative quantity");
-                keep_index(engine.add_on_asset(
-                    first_asset + k,
-                    qm_::DigitalOption(std::make_shared<qm_::PlainVanillaPayoff>(
-                                           call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
-                                       std::make_shared<qm_::EuropeanExercise>(expiry),
-                                       qm_::DigitalPayoffType::CashOrNothing, cash),
-                    quantity));
+                add_option(k,
+                           qm_::DigitalOption(std::make_shared<qm_::PlainVanillaPayoff>(
+                                                  call ? qm_::OptionType::Call : qm_::OptionType::Put, strike),
+                                              std::make_shared<qm_::EuropeanExercise>(expiry),
+                                              qm_::DigitalPayoffType::CashOrNothing, cash),
+                           expiry, quantity);
                 qm_::sa_ccr::Trade r =
                     equity_option_regulatory(assets[k], call, strike, expiry, qm_::sa_ccr::digital_units(cash, strike),
                                              quantity, assets[k].spot);
@@ -1114,6 +1195,22 @@ static qm_::Real cross_currency_par_basis_impl(std::vector<qm_::Time> dt, std::v
     return qm_::par_cross_currency_basis(cross_currency_basis_swap(trade), second_currency_model(foreign, model));
 }
 
+/// {domestic: (a, theta, sigma), foreign: the same, spot_drift,
+/// spot_volatility, correlations: (domestic-foreign, domestic-spot,
+/// foreign-spot)}.
+static qm_::HistoricalCurrencyDynamics currency_dynamics(const py::dict &d)
+{
+    using Three = std::tuple<qm_::Real, qm_::Real, qm_::Real>;
+    const auto rate = [&d](const char *name)
+    {
+        const auto [a, theta, sigma] = d[name].cast<Three>();
+        return qm_::HistoricalRateDynamics{a, theta, sigma};
+    };
+    const auto [rates, domestic, foreign] = d["correlations"].cast<Three>();
+    return {rate("domestic"), rate("foreign"), d["spot_drift"].cast<qm_::Real>(), d["spot_volatility"].cast<qm_::Real>(),
+            rates, domestic, foreign};
+}
+
 static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
                                      std::pair<qm_::Real, qm_::Real> hull_white, const py::list &trades,
                                      const std::pair<std::vector<qm_::Time>, std::vector<qm_::Real>> &counterparty_hazard,
@@ -1127,7 +1224,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                      qm_::Real wrong_way_b, const std::string &device,
                                      const py::object &foreign, const py::dict &jump_at_default,
                                      bool compensate_jump, bool wrong_way_everywhere, qm_::Real own_wrong_way_b,
-                                     bool funding_detail, qm_::Real wrong_way_rates, qm_::Time rate_level_tenor)
+                                     bool funding_detail, qm_::Real wrong_way_rates, qm_::Time rate_level_tenor,
+                                     const py::object &historical_currencies)
 {
     const qm_::DiscountCurve curve = rate_curve(std::move(dt), std::move(dd));
     const qm_::HullWhiteCurveModel model(hull_white.first, hull_white.second, curve);
@@ -1156,7 +1254,8 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
     else
     {
         if (historical)
-            throw qm_::InvalidInput("xva: the historical measure is not available with two currencies");
+            throw qm_::InvalidInput("xva: the historical measure of one rate does not cover a second currency or a "
+                                    "share: give historical_currencies");
         const py::dict f = foreign.cast<py::dict>();
         // Assets with a known yield, in place of the second currency (lot
         // X14) or next to it: each one's price is an "exchange rate".
@@ -1209,6 +1308,17 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             stressed_engine.emplace(*stressed_model);
             add_xva_trades(*stressed_engine, trades, *stressed_model, curve, true, unused);
         }
+
+    // The real-world dynamics of the risk measures, of one rate or of two and
+    // the exchange rate (#154 M2).
+    std::optional<qm_::HistoricalCurrencyDynamics> real_world_currencies;
+    if (!historical_currencies.is_none())
+    {
+        if (!two_currencies || asset_model)
+            throw qm_::InvalidInput("xva: historical_currencies is for a netting set in two currencies without a share");
+        real_world_currencies = currency_dynamics(historical_currencies.cast<py::dict>());
+    }
+    const bool risk_measures = historical || real_world_currencies;
 
     qm_::XvaInputs inputs;
     inputs.counterparty = credit_curve(counterparty_hazard);
@@ -1295,10 +1405,18 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         // the engine keeps the underlying price of each European option.
         settings.option_underlying = !internal_model;
         inputs.cost_of_capital = item_or<qm_::Real>(k, "cost_of_capital", 0.10);
+        if (k.contains("leverage_ratio") && !k["leverage_ratio"].is_none())
+        {
+            if (internal_model)
+                throw qm_::InvalidInput("xva: the leverage exposure needs the SA-CCR description of the trades, which "
+                                        "the internal models method goes without");
+            inputs.leverage = qm_::LeverageTerms{k["leverage_ratio"].cast<qm_::Real>()};
+        }
     }
 
     std::optional<qm_::XvaReport> report, uncollateralised;
     std::optional<qm_::ExposureStatistics> risk;
+    std::string risk_note; // why it is missing though it was asked for
     std::vector<qm_::Real> values_today, values_today_error;
     std::size_t pilot_paths = 0;
     std::optional<qm_::simm::TwoSidedMargin> simm_today;
@@ -1332,8 +1450,13 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             qm_::ExposureSimulationSettings s = settings;
             s.simm = false;
             s.option_underlying = false;
-            s.historical =
-                qm_::HistoricalRateDynamics{std::get<0>(*historical), std::get<1>(*historical), std::get<2>(*historical)};
+            // The scenario of a jump is one of the adjustments.
+            s.jump_at_default.reset();
+            if (real_world_currencies)
+                s.historical_currencies = real_world_currencies;
+            else
+                s.historical = qm_::HistoricalRateDynamics{std::get<0>(*historical), std::get<1>(*historical),
+                                                           std::get<2>(*historical)};
             return s;
         };
         // On the card when everything asked for is reduced there (#281 step
@@ -1427,18 +1550,60 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
             report = qm_::xva_report(cube, inputs, workers > 0 ? &pool : nullptr, under_stress);
             if (open)
             {
-                if (open->capital) // the historical exposure below still reads the inputs
-                    open->capital->option_underlying = historical ? inputs.capital->option_underlying
-                                                                  : std::move(inputs.capital->option_underlying);
+                if (open->capital)
+                    open->capital->option_underlying = std::move(inputs.capital->option_underlying);
                 uncollateralised = qm_::xva_report(cube, *open, workers > 0 ? &pool : nullptr, under_stress);
             }
             stressed.reset(); // before the next cube
-            if (historical)
+            if (!risk_measures)
+                return;
+            // Two cubes would not fit the production container: what the
+            // historical exposure does not read of the first goes before the
+            // second is drawn. It reads the values when there is an initial
+            // margin, whose model is fitted on them, and else the grid alone.
+            const auto free_matrix = [](std::vector<qm_::Real> &matrix)
+            { std::vector<qm_::Real>().swap(matrix); };
+            cube.jump.reset();
+            cube.option_underlying.clear();
+            cube.option_exercised_at.clear();
+            open.reset();
+            if (inputs.capital)
+                inputs.capital->option_underlying = {};
+            std::size_t kept = 0;
+            for (std::vector<std::vector<qm_::Real>> *per_trade : {&cube.trade_values, &cube.trade_cashflows})
+                for (std::vector<qm_::Real> &matrix : *per_trade)
+                    if (inputs.initial_margin)
+                        kept += matrix.size() * sizeof(qm_::Real);
+                    else
+                        free_matrix(matrix);
+            const auto real_world_exposure = [&](const auto &simulate)
             {
-                const qm_::ExposurePaths real_world =
-                    engine.simulate(real_world_settings(), workers > 0 ? &pool : nullptr);
+                const qm_::ExposurePaths real_world = simulate(real_world_settings());
                 // Under the same CSA and initial margin as the report (#154 B3).
                 risk = qm_::historical_exposure(cube, real_world, inputs, workers > 0 ? &pool : nullptr);
+            };
+            if (!two_currency_engine)
+            {
+                real_world_exposure([&](const qm_::ExposureSimulationSettings &s)
+                                    { return engine.simulate(s, workers > 0 ? &pool : nullptr); });
+                return;
+            }
+            if (2 * kept > settings.memory_limit_bytes)
+            {
+                risk_note = "with initial margin its scenarios and those of the prices are held together, more than "
+                            "the memory of one computation: ask for fewer paths";
+                return;
+            }
+            // The prices are there: a risk measure that fails does not take
+            // them away.
+            try
+            {
+                real_world_exposure([&](const qm_::ExposureSimulationSettings &s)
+                                    { return two_currency_engine->simulate(s, workers > 0 ? &pool : nullptr); });
+            }
+            catch (const qm_::InvalidInput &e)
+            {
+                risk_note = e.what();
             }
         };
         if (!on_the_card())
@@ -1479,6 +1644,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         out["simm_today"] = py::none();
     out["uncollateralised"] = uncollateralised ? py::object(report_dict(*uncollateralised)) : py::object(py::none());
     out["risk"] = risk ? py::object(exposure_dict(*risk)) : py::object(py::none());
+    out["risk_note"] = risk_note;
     return out;
 }
 
@@ -1515,11 +1681,50 @@ namespace
         return out;
     }
 
+    /// The capital with hedges that offset a share of each sensitivity
+    /// (#154 B6): where they are eligible, and where they are not.
+    py::dict hedged_dict(const qm_::sa_cva::Sensitivities &sensitivities, const py::dict &hedges)
+    {
+        qm_::CvaHedgeRatios ratios;
+        const std::map<std::string, qm_::Real *> known{{"interest_rate_delta", &ratios.interest_rate_delta},
+                                                       {"interest_rate_vega", &ratios.interest_rate_vega},
+                                                       {"credit_spread", &ratios.credit_spread},
+                                                       {"fx_delta", &ratios.fx_delta},
+                                                       {"fx_vega", &ratios.fx_vega},
+                                                       {"equity_delta", &ratios.equity_delta},
+                                                       {"equity_vega", &ratios.equity_vega}};
+        for (const auto &[key, value] : hedges)
+        {
+            const auto at = known.find(key.cast<std::string>());
+            if (at == known.end())
+                throw qm_::InvalidInput("xva: unknown CVA hedge '" + key.cast<std::string>() + "'");
+            *at->second = value.cast<qm_::Real>();
+        }
+        const qm_::sa_cva::Sensitivities hedged = qm_::with_hedges(sensitivities, ratios);
+        const qm_::sa_cva::Capital k = qm_::sa_cva::capital(hedged);
+        qm_::IneligibleHedges ineligible;
+        ineligible.sensitivities = qm_::trading_book_sensitivities(hedged, "USD");
+        const qm_::HedgedCvaCapital alone =
+            qm_::basic_cva_capital({}, {}, ineligible, qm_::frtb::basel_mar21(), "USD");
+        py::dict out;
+        out["capital_interest_rate_delta"] = k.interest_rate_delta;
+        out["capital_interest_rate_vega"] = k.interest_rate_vega;
+        out["capital_credit_spread_delta"] = k.credit_spread_delta;
+        out["capital_fx_delta"] = k.fx_delta;
+        out["capital_fx_vega"] = k.fx_vega;
+        out["capital_equity_delta"] = k.equity_delta;
+        out["capital_equity_vega"] = k.equity_vega;
+        out["capital"] = k.total();
+        out["market_risk_if_ineligible"] = alone.market_risk;
+        return out;
+    }
+
     /// The SA-CVA capital of a run and what it was computed from. A second
     /// currency gives `foreign_market`, shares give `assets`.
     py::dict sa_cva_dict(const qm_::XvaRisks &risks, const qm_::XvaMarketRisks &market, qm_::ba_cva::Sector sector,
                          qm_::ba_cva::CreditQuality quality, const qm_::XvaMarketRisks *foreign_market,
-                         const std::string &foreign_currency, const std::vector<NettingSetAsset> &assets)
+                         const std::string &foreign_currency, const std::vector<NettingSetAsset> &assets,
+                         const py::dict &hedges)
     {
         qm_::sa_cva::Sensitivities sensitivities = qm_::sa_cva_sensitivities(market, sector, quality);
         if (foreign_market)
@@ -1591,6 +1796,7 @@ namespace
         sa["capital_equity_delta"] = k.equity_delta;
         sa["capital_equity_vega"] = k.equity_vega;
         sa["capital"] = k.total();
+        sa["hedged"] = hedges.empty() ? py::object(py::none()) : py::object(hedged_dict(sensitivities, hedges));
         return sa;
     }
 } // namespace
@@ -1605,6 +1811,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
                                        std::size_t paths, std::uint64_t seed, std::size_t threads,
                                        const std::string &sector, bool investment_grade,
                                        qm_::Real exercise_smoothing, const py::object &foreign,
+                                       const py::dict &cva_hedges,
                                        const py::object &initial_margin, const py::object &capital,
                                        qm_::Real wrong_way_b, bool wrong_way_everywhere, qm_::Real own_wrong_way_b)
 {
@@ -1866,7 +2073,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     out["sa_cva"] = two_factors && !foreign_market
                         ? py::object(py::none())
                         : py::object(sa_cva_dict(*risks, *market, bucket, quality,
-                                                 foreign_market ? &*foreign_market : nullptr, foreign_currency, assets));
+                                                 foreign_market ? &*foreign_market : nullptr, foreign_currency, assets,
+                                                 cva_hedges));
 
     out["paths"] = risks->paths;
     out["threads"] = workers + 1;
@@ -1875,6 +2083,39 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
     // The fit once: the second run may find it in the engine.
     out["seconds_valuation"] = values->seconds + risks->fit_seconds;
     out["smoothing_widths"] = risks->smoothing_widths;
+    return out;
+}
+
+static py::dict estimate_historical_currency_dynamics_impl(const std::vector<qm_::Real> &domestic,
+                                                           const std::vector<qm_::Real> &foreign,
+                                                           const std::vector<qm_::Real> &spot, qm_::Time dt)
+{
+    const qm_::HistoricalCurrencyEstimate e = qm_::estimate_historical_currency_dynamics(domestic, foreign, spot, dt);
+    const auto rate = [](const qm_::HistoricalRateDynamics &d, bool reverts, qm_::Real a, qm_::Real theta,
+                         qm_::Real sigma)
+    {
+        py::dict out;
+        out["mean_reverting"] = reverts;
+        out["mean_reversion"] = d.mean_reversion;
+        out["long_run_rate"] = d.long_run_rate;
+        out["sigma"] = d.sigma;
+        out["mean_reversion_std_error"] = a;
+        out["long_run_rate_std_error"] = theta;
+        out["sigma_std_error"] = sigma;
+        return out;
+    };
+    py::dict out;
+    out["domestic"] = rate(e.dynamics.domestic, e.domestic_reverts, e.domestic_mean_reversion_error,
+                           e.domestic_long_run_rate_error, e.domestic_sigma_error);
+    out["foreign"] = rate(e.dynamics.foreign, e.foreign_reverts, e.foreign_mean_reversion_error,
+                          e.foreign_long_run_rate_error, e.foreign_sigma_error);
+    out["spot_drift"] = e.dynamics.spot_drift;
+    out["spot_drift_std_error"] = e.spot_drift_error;
+    out["spot_volatility"] = e.dynamics.spot_volatility;
+    out["spot_volatility_std_error"] = e.spot_volatility_error;
+    out["correlations"] =
+        py::make_tuple(e.dynamics.domestic_foreign, e.dynamics.domestic_spot, e.dynamics.foreign_spot);
+    out["observations"] = e.observations;
     return out;
 }
 
@@ -1925,6 +2166,7 @@ void register_xva(py::module_ &m)
           py::arg("foreign") = py::none(), py::arg("jump_at_default") = py::dict(), py::arg("compensate_jump") = true,
           py::arg("wrong_way_everywhere") = false, py::arg("own_wrong_way_b") = 0.0,
           py::arg("funding_detail") = false, py::arg("wrong_way_rates") = 0.0, py::arg("rate_level_tenor") = 5.0,
+          py::arg("historical_currencies") = py::none(),
           "Exposure and CVA / DVA of a netting set of swaps, European and Bermudan swaptions under "
           "Hull-White (a, sigma): trades are dicts (kind 'swap' | 'swaption' | 'bermudan', tenor, "
           "fixed_rate, notional, payer, "
@@ -1960,7 +2202,9 @@ void register_xva(py::module_ &m)
           "foreign_spread, frequency, receive_foreign, resets: the domestic notional back at the spot at "
           "each period, foreign_index 'projection' | 'discount'); projection_times and projection_factors: "
           "the curve the foreign index is read on, when it is not the discount curve; everything is "
-          "in domestic currency, on the CPU, without the historical measure or SIMM. "
+          "in domestic currency, on the CPU, without SIMM; historical_currencies (a dict: domestic and foreign "
+          "(a, theta, sigma), a = 0 for a random walk, spot_drift, spot_volatility, correlations as above) adds the "
+          "risk-measure profiles, without a share; risk_note says why they are missing if they could not be computed. "
           "foreign with assets (a list of dicts: name, spot, dividend_yield, volatility, rate_correlation, "
           "index) holds shares instead, each with a known yield and lognormal under the Hull-White rate; "
           "correlations is then the matrix between them (left out with one share). The trades on them are "
@@ -1991,13 +2235,22 @@ void register_xva(py::module_ &m)
           "reason when it cannot (several underlyings, exercise(), vol(), a past event without a fixing, nothing "
           "left to pay). Returns maturity, payments (the dates it can pay on, simulated and kept) and events "
           "(all its dates to come, those the paths are read on), in years ACT/365F.");
+    m.def("xva_share_smile", &xva_share_smile_impl, py::arg("volatility"), py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("hull_white"), py::arg("asset"), py::arg("expiry"),
+          "The smile of a share's options of one expiry, as xva_netting_set and xva_sensitivities take it: "
+          "`asset` as one of their foreign['assets'], with its volatility in the model, and `volatility` the "
+          "market's Black volatility at a strike. Returns quotes [(strike, volatility, skew)], which go to the "
+          "asset's `smiles` [(expiry, quotes)], the model's forward, and the strikes low and high between which "
+          "they are followed; cut_low and cut_high say that an arbitrage in the quotes stopped them there. Raises "
+          "when the quotes are not a smile without arbitrage within two standard deviations.");
     m.def("xva_sensitivities", &xva_sensitivities_impl, py::arg("swap_rates"), py::arg("swaption_vols"),
           py::arg("trades"), py::arg("counterparty_spreads"), py::arg("own_hazard"), py::arg("recovery") = 0.4,
           py::arg("lgd_counterparty") = 0.6, py::arg("lgd_own") = 0.6, py::arg("csa") = py::none(),
           py::arg("borrowing_spread") = 0.0, py::arg("lending_spread") = 0.0, py::arg("paths") = 5000,
           py::arg("seed") = 42, py::arg("threads") = 0, py::arg("sector") = "other",
           py::arg("investment_grade") = false, py::arg("exercise_smoothing") = 0.05,
-          py::arg("foreign") = py::none(), py::arg("initial_margin") = py::none(), py::arg("capital") = py::none(),
+          py::arg("foreign") = py::none(), py::arg("cva_hedges") = py::dict(),
+          py::arg("initial_margin") = py::none(), py::arg("capital") = py::none(),
           py::arg("wrong_way_b") = 0.0, py::arg("wrong_way_everywhere") = false, py::arg("own_wrong_way_b") = 0.0,
           "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps, European and Bermudan swaptions "
           "(the last by a regression, which is differentiated) and options on shares to every "
@@ -2027,6 +2280,12 @@ void register_xva(py::module_ &m)
           "wrong-way parameters. The margin is the regression's alone, the capital has no stressed calibration "
           "and no exposure at default path by path, and SA-CCR takes no Bermudan and no option beside a second "
           "factor.");
+    m.def("estimate_historical_currency_dynamics", &estimate_historical_currency_dynamics_impl, py::arg("domestic"),
+          py::arg("foreign"), py::arg("spot"), py::arg("dt"),
+          "The historical dynamics of two short rates and of the exchange rate (domestic units per foreign unit), "
+          "estimated together by maximum likelihood on observations of the same dates every dt years: for each rate "
+          "a, theta, sigma with their standard errors, or mean_reverting False (a random walk, a = 0) when the sample "
+          "does not measure a reversion; the drift and volatility of the spot; the three correlations.");
     m.def("estimate_historical_rate_dynamics", &estimate_historical_rate_dynamics_impl, py::arg("rates"),
           py::arg("dt"),
           "Maximum-likelihood (a, theta, sigma) of a mean-reverting Gaussian short rate from a series "

@@ -1,5 +1,7 @@
 #include "quantModeling/engines/xva/exposure_engine.hpp"
 
+#include "forward_rate_today.hpp"
+
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
 #include "quantModeling/gpu/exposure.hpp"
 #include "quantModeling/risk/exposure_metrics.hpp"
@@ -544,26 +546,14 @@ namespace quantModeling
         // discount weight P(0, T*) / P(t, T* | x) = P(0, t) exp(G x + G² y / 2),
         // G = G(t, T*).
         const Time horizon = out.times.back();
-        // f(0, t), today's instantaneous forward rate: the slope of -ln P(0, ·).
         const auto forward = [this](Time t)
-        {
-            constexpr Time h = 1e-4;
-            const Time lo = std::max(t - h, 0.0), hi = t + h;
-            const Real f =
-                std::log(model_.discount().discount(lo) / model_.discount().discount(hi)) / (hi - lo);
-            // A curve whose discount factor jumps (held flat before its first
-            // pillar, for instance) has no forward rate there: the short rate
-            // would start from thousands of percent.
-            if (!std::isfinite(f) || std::abs(f) > 1.0)
-                throw InvalidInput(
-                    "exposure engine: the discount curve has no finite forward rate at t=" +
-                    std::to_string(t) +
-                    " (a jump in the discount factor); build it with a flat-forward extrapolation");
-            return f;
-        };
+        { return forward_rate_today(model_.discount(), t); };
         if (settings.jump_at_default)
             throw InvalidInput("exposure engine: a jump at default moves an exchange rate or a share, and a "
                                "netting set in one currency holds neither");
+        if (settings.historical_currencies)
+            throw InvalidInput("exposure engine: a historical measure of two rates and an exchange rate is for a "
+                               "netting set in two currencies");
         if (settings.historical)
         {
             settings.historical->validate();
@@ -606,11 +596,10 @@ namespace quantModeling
                 // The model's state is x = r - f(0, ·), so
                 //   x(t) = b x(s) + [b f(0, s) + θ (1 - b) - f(0, t)] + ...
                 // and x(0) = 0: the rate starts from today's short rate.
-                const HistoricalRateDynamics &h = *settings.historical;
-                const Real b = std::exp(-h.mean_reversion * (t - previous));
-                decay[i] = b;
-                drift[i] = b * forward(previous) + h.long_run_rate * (1.0 - b) - forward(t);
-                sd[i] = h.sigma * std::sqrt((1.0 - b * b) / (2.0 * h.mean_reversion));
+                const HistoricalRateDynamics::Step step = settings.historical->step(t - previous);
+                decay[i] = step.decay;
+                drift[i] = step.decay * forward(previous) + step.level - forward(t);
+                sd[i] = step.sd;
                 // Equally likely paths, nothing discounted.
                 out.discount.push_back(1.0);
                 weight_G[i] = 0.0;

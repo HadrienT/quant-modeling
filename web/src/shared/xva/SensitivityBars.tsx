@@ -1,7 +1,5 @@
 import type { XvaQuoteRisk } from "@/shared/api";
-import { perBp } from "./format";
-
-export type RiskKey = "cva" | "dva" | "fca" | "fba";
+import { type RiskKey, perBp, riskOf } from "./format";
 
 /**
  * Sensitivities to a family of quotes, one bar each, per basis point of the
@@ -22,7 +20,7 @@ export function SensitivityBars({
 	label: (r: XvaQuoteRisk) => string;
 }) {
 	const largest = Math.max(
-		...risks.map((r) => Math.abs(r[adjustment].value)),
+		...risks.map((r) => Math.abs(riskOf(r, adjustment).value)),
 		1e-12,
 	);
 	return (
@@ -36,7 +34,7 @@ export function SensitivityBars({
 				</caption>
 				<tbody>
 					{risks.map((r) => {
-						const v = r[adjustment];
+						const v = riskOf(r, adjustment);
 						const share = (Math.abs(v.value) / largest) * 50;
 						return (
 							<tr key={r.label} className="border-t border-hairline">

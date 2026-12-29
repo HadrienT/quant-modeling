@@ -4,12 +4,19 @@ import { amount, pct, tenorLabel } from "./format";
 /**
  * SA-CVA: the capital for CVA risk computed from sensitivities (Basel
  * framework, MAR50) — each sensitivity, its supervisory risk weight, and the
- * capital of each risk class, FX and equity ones when the netting set has them.
+ * capital of each risk class, FX and equity ones when the netting set has them,
+ * with and without hedges when the request asks for them.
  */
 export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
+	const hedged = sa.hedged;
 	const abroad = sa.currencies.map((c) => c.currency).join(", ");
 	const alsoAbroad = abroad ? ` · USD and ${abroad}` : "";
-	const rows: { name: string; detail: string; capital: number }[] = [
+	const rows: {
+		name: string;
+		detail: string;
+		capital: number;
+		after: number | undefined;
+	}[] = [
 		{
 			name: "Interest-rate delta",
 			detail:
@@ -20,11 +27,13 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 					)
 					.join(" · ") + alsoAbroad,
 			capital: sa.capital_interest_rate_delta,
+			after: hedged?.capital_interest_rate_delta,
 		},
 		{
 			name: "Interest-rate vega",
 			detail: `All volatilities moved by the same percentage · 100 %${alsoAbroad}`,
 			capital: sa.capital_interest_rate_vega,
+			after: hedged?.capital_interest_rate_vega,
 		},
 		{
 			name: "Counterparty credit spread delta",
@@ -35,6 +44,7 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 				sa.investment_grade ? "investment grade" : "high yield"
 			})`,
 			capital: sa.capital_credit_spread_delta,
+			after: hedged?.capital_credit_spread_delta,
 		},
 	];
 	if (sa.currencies.length > 0)
@@ -45,6 +55,7 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 					.map((c) => `${c.currency}/USD ${pct(c.fx_delta_risk_weight, 0)}`)
 					.join(" · "),
 				capital: sa.capital_fx_delta,
+				after: hedged?.capital_fx_delta,
 			},
 			{
 				name: "FX vega",
@@ -52,6 +63,7 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 					.map((c) => `${c.currency}/USD ${pct(c.fx_vega_risk_weight, 0)}`)
 					.join(" · "),
 				capital: sa.capital_fx_vega,
+				after: hedged?.capital_fx_vega,
 			},
 		);
 	if (sa.equities.length > 0)
@@ -67,6 +79,7 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 					)
 					.join(" · "),
 				capital: sa.capital_equity_delta,
+				after: hedged?.capital_equity_delta,
 			},
 			{
 				name: "Equity vega",
@@ -74,6 +87,7 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 					.map((e) => `${e.name} ${pct(e.vega_risk_weight, 0)}`)
 					.join(" · "),
 				capital: sa.capital_equity_vega,
+				after: hedged?.capital_equity_vega,
 			},
 		);
 	return (
@@ -90,6 +104,11 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 								Risk factors and risk weights
 							</th>
 							<th className="px-3 py-2 text-right font-medium">Capital</th>
+							{hedged && (
+								<th className="px-3 py-2 text-right font-medium">
+									Fully hedged
+								</th>
+							)}
 						</tr>
 					</thead>
 					<tbody>
@@ -102,6 +121,11 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 								<td className="px-3 py-2 text-right tabular-nums">
 									{amount(r.capital)}
 								</td>
+								{hedged && (
+									<td className="px-3 py-2 text-right tabular-nums">
+										{amount(r.after)}
+									</td>
+								)}
 							</tr>
 						))}
 						<tr className="border-t border-hairline bg-surface-raised font-medium">
@@ -111,6 +135,11 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 							<td className="px-3 py-2 text-right tabular-nums">
 								{amount(sa.capital)}
 							</td>
+							{hedged && (
+								<td className="px-3 py-2 text-right tabular-nums">
+									{amount(hedged.capital)}
+								</td>
+							)}
 						</tr>
 					</tbody>
 				</table>
@@ -120,6 +149,16 @@ export function SaCvaTable({ sa }: { sa: XvaSensitivities["sa_cva"] }) {
 				default is left out. The classes add up; within a class the weighted
 				sensitivities are aggregated with supervisory correlations.
 			</p>
+			{hedged && (
+				<p className="text-xs text-ink-muted">
+					Fully hedged: every sensitivity offset, tenor by tenor, with
+					protection bought on the counterparty itself. What is left is what the
+					rule never lets a hedge remove (MAR50.53). A bank under the basic
+					approach (BA-CVA) gets no credit for the hedges of rates, currency and
+					shares: in a trading book that holds nothing else, they would add{" "}
+					{amount(hedged.market_risk_if_ineligible)} of market-risk capital.
+				</p>
+			)}
 		</section>
 	);
 }

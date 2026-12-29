@@ -19,6 +19,7 @@ import {
 	TradesTable,
 	amount,
 } from "@/shared/xva";
+import { CsaTerms } from "./CsaTerms";
 import { DEFAULT_VIEW, nettingSetRequest, sensitivitiesRequest } from "./state";
 import { XvaControls } from "./XvaControls";
 import { XvaSensitivities } from "./XvaSensitivities";
@@ -244,6 +245,61 @@ describe("margin and capital", () => {
 	});
 });
 
+describe("leverage ratio", () => {
+	const leverage = {
+		ratio: 0.03,
+		exposure_today: 210_000,
+		tier1_today: 6_300,
+		risk_based_tier1_today: 25_000,
+		times: [0, 1],
+		expected_exposure: [210_000, 260_000],
+		expected_exposure_error: [0, 1_500],
+		cost: { value: -17_633, error: 120 },
+		risk_based_cost: { value: -76_971, error: 480 },
+	};
+	const control = <button type="button">Compute it</button>;
+
+	it("is asked for only when the view turns it on", () => {
+		expect(nettingSetRequest(DEFAULT_VIEW).capital).toBeUndefined();
+		expect(
+			nettingSetRequest({ ...DEFAULT_VIEW, leverage: true }).capital,
+		).toMatchObject({ leverage_ratio: 0.03 });
+	});
+
+	it("stands next to the risk-based capital, not added to it", () => {
+		wrap(
+			<MarginCapitalPanel
+				data={{ ...swap, capital: { ...swap.capital, leverage } }}
+				leverageControl={control}
+			/>,
+		);
+		expect(screen.getByText("Tier 1 at 3.0 %")).toBeInTheDocument();
+		expect(screen.getByText("−17,633")).toBeInTheDocument();
+		expect(screen.getByText("−76,971")).toBeInTheDocument();
+		expect(screen.getByText(/alternatives, not a sum/)).toBeInTheDocument();
+	});
+
+	it("is offered only where SA-CCR measured the exposure", () => {
+		const { unmount } = wrap(
+			<MarginCapitalPanel data={swap} leverageControl={control} />,
+		);
+		expect(
+			screen.getByRole("button", { name: "Compute it" }),
+		).toBeInTheDocument();
+		unmount();
+		wrap(
+			<MarginCapitalPanel
+				data={{
+					...swap,
+					capital: { ...swap.capital, method: "internal_model" },
+				}}
+				leverageControl={control}
+			/>,
+		);
+		expect(screen.queryByText("Leverage ratio")).not.toBeInTheDocument();
+	});
+});
+
 describe("exposure", () => {
 	it("shows the profile under the pricing measure, and the real-world one on demand", async () => {
 		wrap(<ExposurePanel data={swap} />);
@@ -265,12 +321,14 @@ describe("exposure", () => {
 		await userEvent.click(
 			screen.getByRole("button", { name: "Real-world measure" }),
 		);
-		// Other scenarios, another exposure; the fan is the pricing measure's.
+		// Other scenarios, another exposure, with its own fan (#154 P2).
 		expect(swap.risk!.epe).not.toBe(swap.exposure.epe);
 		expect(screen.getByText(amount(swap.risk!.epe))).toBeInTheDocument();
-		expect(screen.getByText("± 1,908")).toBeInTheDocument();
-		expect(screen.queryByText(fan)).not.toBeInTheDocument();
-		expect(screen.queryByText(surface)).not.toBeInTheDocument();
+		expect(
+			screen.getByText(`± ${amount(swap.risk!.epe_error)}`),
+		).toBeInTheDocument();
+		expect(screen.getByText(fan)).toBeInTheDocument();
+		expect(screen.getAllByText(surface).length).toBeGreaterThan(0);
 	});
 });
 
@@ -332,14 +390,69 @@ describe("two currencies", () => {
 		).toBeInTheDocument();
 	});
 
-	it("has the pricing measure only, and says why", () => {
+	it("has the real-world measure too, with what it was drawn from", async () => {
 		wrap(<ExposurePanel data={ccs} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Real-world measure" }),
+		);
+		expect(screen.getByText(amount(ccs.risk!.epe))).toBeInTheDocument();
+		// The fan and the surface are those of this measure.
+		expect(
+			screen.getByText("1–99 %, 5–95 % and 20–80 % of the value"),
+		).toBeInTheDocument();
+		expect(
+			screen.getAllByText(/Value of the netting set: scenario × time/).length,
+		).toBeGreaterThan(0);
+		const table = screen.getByRole("table", {
+			name: "What the real-world scenarios are drawn from",
+		});
+		const h = ccs.market.historical_currencies!;
+		expect(
+			within(table).getByRole("row", { name: /^EUR 3-month rate/ }),
+		).toHaveTextContent(
+			`${h.foreign.mean_reversion.toFixed(2)} ± ${h.foreign.mean_reversion_std_error!.toFixed(2)}`,
+		);
+		expect(
+			within(table).getByRole("row", { name: /^EUR\/USD/ }),
+		).toHaveTextContent("today's");
+	});
+
+	it("says which parameters were set, and which the history does not show", async () => {
+		const h = ccs.market.historical_currencies!;
+		wrap(
+			<ExposurePanel
+				data={{
+					...ccs,
+					market: {
+						...ccs.market,
+						historical_currencies: {
+							...h,
+							foreign: { ...h.foreign, mean_reversion: 0, long_run_rate: null },
+							fx_drift: 0.02,
+							overridden: ["fx_drift", "sigma"],
+						},
+					},
+				}}
+			/>,
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Real-world measure" }),
+		);
+		const row = (name: RegExp) => screen.getByRole("row", { name });
+		expect(row(/^EUR 3-month rate/)).toHaveTextContent("none seen");
+		expect(row(/^USD 3-month rate/)).toHaveTextContent(/bp set/);
+		expect(row(/^EUR\/USD/)).toHaveTextContent("2.0 % a year");
+	});
+
+	it("has the pricing measure only without a usable history, and says why", () => {
+		const reason = "The real-world measure could not be estimated.";
+		wrap(
+			<ExposurePanel data={{ ...ccs, risk: null, risk_unavailable: reason }} />,
+		);
 		expect(
 			screen.queryByRole("button", { name: "Real-world measure" }),
 		).not.toBeInTheDocument();
-		expect(
-			screen.getByText(/real-world measure is estimated here for one interest/),
-		).toBeInTheDocument();
+		expect(screen.getByText(reason)).toBeInTheDocument();
 		// The exposure rises to the final exchange: its peak is at the end.
 		const { ee, times } = ccs.exposure;
 		const peak = times[ee.indexOf(Math.max(...ee))]!;
@@ -382,6 +495,37 @@ describe("sensitivities", () => {
 		).toBeInTheDocument();
 	});
 
+	it("show the SA-CVA capital with every sensitivity hedged", async () => {
+		const sa = fixtures.sensitivities.sa_cva;
+		const hedged = {
+			...Object.fromEntries(
+				Object.entries(sa).filter(([k]) => k.startsWith("capital")),
+			),
+			capital: 1_234,
+			market_risk_if_ineligible: 5_678,
+		};
+		server.use(
+			http.post("*/api/xva/sensitivities", async ({ request: sent }) => {
+				expect(await sent.json()).toMatchObject({
+					cva_hedges: { interest_rate_delta: 1, credit_spread: 1 },
+				});
+				return HttpResponse.json({
+					...fixtures.sensitivities,
+					sa_cva: { ...sa, hedged },
+				});
+			}),
+		);
+		wrap(<XvaSensitivities request={request} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Compute the sensitivities" }),
+		);
+		expect(
+			await screen.findByRole("columnheader", { name: "Fully hedged" }),
+		).toBeInTheDocument();
+		expect(screen.getByText("1,234")).toBeInTheDocument();
+		expect(screen.getByText(/they would add 5,678/)).toBeInTheDocument();
+	});
+
 	it("are to the quotes of both currencies, each volatility with its trades", async () => {
 		const { swap_rates, swaption_vols, model_risks } = fixtures.sensitivities;
 		server.use(
@@ -419,6 +563,76 @@ describe("sensitivities", () => {
 		).toBeInTheDocument();
 		const model = screen.getByRole("table", { name: /Model inputs, USD/ });
 		expect(within(model).getAllByRole("row")).toHaveLength(2);
+	});
+
+	it("cover the MVA and the KVA when the answer has them", async () => {
+		const { adjustments, swap_rates, others } = fixtures.sensitivities;
+		const mva = { value: -4321, error: 12 };
+		const zero = { value: 0, error: 0 };
+		server.use(
+			http.post("*/api/xva/sensitivities", () =>
+				HttpResponse.json({
+					...fixtures.sensitivities,
+					adjustments: { ...adjustments, mva, kva: null },
+					swap_rates: swap_rates.map((r) => ({
+						...r,
+						mva: { value: 123_000, error: 1000 },
+					})),
+					others: [
+						...others.map((r) => ({ ...r, mva: zero })),
+						{
+							...others[0]!,
+							label: "initial margin spread",
+							level: 0.005,
+							mva: { value: -864_200, error: 2400 },
+						},
+					],
+				}),
+			),
+		);
+		wrap(<XvaSensitivities request={request} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Compute the sensitivities" }),
+		);
+		const group = await screen.findByRole("group", { name: "Adjustment" });
+		// The KVA is not in this answer: it is not offered.
+		expect(
+			within(group)
+				.getAllByRole("button")
+				.map((b) => b.textContent),
+		).toEqual(["CVA", "DVA", "FCA", "FBA", "MVA"]);
+		await userEvent.click(within(group).getByRole("button", { name: "MVA" }));
+		expect(screen.getByText("−4,321")).toBeInTheDocument();
+		const rates = screen.getByRole("table", { name: /Par swap rates/ });
+		expect(within(rates).getByRole("row", { name: /^10Y/ })).toHaveTextContent(
+			"+12.3",
+		);
+		// Of the other inputs, only the one the MVA depends on; per basis point.
+		const inputs = screen.getByRole("table", { name: /^Other inputs/ });
+		expect(within(inputs).getAllByRole("row")).toHaveLength(2);
+		expect(
+			within(inputs).getByRole("row", { name: /^initial margin spread/ }),
+		).toHaveTextContent("−86");
+	});
+
+	it("are asked for with the margin model of the page and its capital", async () => {
+		const view = { ...DEFAULT_VIEW, csa: "im", margin: "regression" } as const;
+		for (const asked of [nettingSetRequest(view), sensitivitiesRequest(view)])
+			expect(asked.csa).toMatchObject({ initial_margin_model: "regression" });
+		expect(sensitivitiesRequest(DEFAULT_VIEW).capital).toEqual({});
+		// And under the wrong-way scenario of the valuation beside them.
+		expect(sensitivitiesRequest({ ...view, wwr: 10 }).wrong_way_risk).toBe(10);
+		// The choice shows with an initial margin only.
+		const onChange = vi.fn();
+		const { rerender } = wrap(
+			<CsaTerms view={{ ...DEFAULT_VIEW, csa: "vm" }} onChange={onChange} />,
+		);
+		expect(screen.queryByText("Margin model")).not.toBeInTheDocument();
+		rerender(
+			<CsaTerms view={{ ...view, margin: "auto" }} onChange={onChange} />,
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Regression" }));
+		expect(onChange).toHaveBeenCalledWith({ margin: "regression" });
 	});
 
 	it("say why when the portfolio is not covered", async () => {
