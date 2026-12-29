@@ -19,6 +19,7 @@ import {
 	TradesTable,
 	amount,
 } from "@/shared/xva";
+import { CsaTerms } from "./CsaTerms";
 import { DEFAULT_VIEW, nettingSetRequest, sensitivitiesRequest } from "./state";
 import { XvaControls } from "./XvaControls";
 import { XvaSensitivities } from "./XvaSensitivities";
@@ -562,6 +563,76 @@ describe("sensitivities", () => {
 		).toBeInTheDocument();
 		const model = screen.getByRole("table", { name: /Model inputs, USD/ });
 		expect(within(model).getAllByRole("row")).toHaveLength(2);
+	});
+
+	it("cover the MVA and the KVA when the answer has them", async () => {
+		const { adjustments, swap_rates, others } = fixtures.sensitivities;
+		const mva = { value: -4321, error: 12 };
+		const zero = { value: 0, error: 0 };
+		server.use(
+			http.post("*/api/xva/sensitivities", () =>
+				HttpResponse.json({
+					...fixtures.sensitivities,
+					adjustments: { ...adjustments, mva, kva: null },
+					swap_rates: swap_rates.map((r) => ({
+						...r,
+						mva: { value: 123_000, error: 1000 },
+					})),
+					others: [
+						...others.map((r) => ({ ...r, mva: zero })),
+						{
+							...others[0]!,
+							label: "initial margin spread",
+							level: 0.005,
+							mva: { value: -864_200, error: 2400 },
+						},
+					],
+				}),
+			),
+		);
+		wrap(<XvaSensitivities request={request} />);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Compute the sensitivities" }),
+		);
+		const group = await screen.findByRole("group", { name: "Adjustment" });
+		// The KVA is not in this answer: it is not offered.
+		expect(
+			within(group)
+				.getAllByRole("button")
+				.map((b) => b.textContent),
+		).toEqual(["CVA", "DVA", "FCA", "FBA", "MVA"]);
+		await userEvent.click(within(group).getByRole("button", { name: "MVA" }));
+		expect(screen.getByText("−4,321")).toBeInTheDocument();
+		const rates = screen.getByRole("table", { name: /Par swap rates/ });
+		expect(within(rates).getByRole("row", { name: /^10Y/ })).toHaveTextContent(
+			"+12.3",
+		);
+		// Of the other inputs, only the one the MVA depends on; per basis point.
+		const inputs = screen.getByRole("table", { name: /^Other inputs/ });
+		expect(within(inputs).getAllByRole("row")).toHaveLength(2);
+		expect(
+			within(inputs).getByRole("row", { name: /^initial margin spread/ }),
+		).toHaveTextContent("−86");
+	});
+
+	it("are asked for with the margin model of the page and its capital", async () => {
+		const view = { ...DEFAULT_VIEW, csa: "im", margin: "regression" } as const;
+		for (const asked of [nettingSetRequest(view), sensitivitiesRequest(view)])
+			expect(asked.csa).toMatchObject({ initial_margin_model: "regression" });
+		expect(sensitivitiesRequest(DEFAULT_VIEW).capital).toEqual({});
+		// And under the wrong-way scenario of the valuation beside them.
+		expect(sensitivitiesRequest({ ...view, wwr: 10 }).wrong_way_risk).toBe(10);
+		// The choice shows with an initial margin only.
+		const onChange = vi.fn();
+		const { rerender } = wrap(
+			<CsaTerms view={{ ...DEFAULT_VIEW, csa: "vm" }} onChange={onChange} />,
+		);
+		expect(screen.queryByText("Margin model")).not.toBeInTheDocument();
+		rerender(
+			<CsaTerms view={{ ...view, margin: "auto" }} onChange={onChange} />,
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Regression" }));
+		expect(onChange).toHaveBeenCalledWith({ margin: "regression" });
 	});
 
 	it("say why when the portfolio is not covered", async () => {

@@ -1,6 +1,5 @@
 import type { XvaQuoteRisk } from "@/shared/api";
-import type { RiskKey } from "./SensitivityBars";
-import { signed } from "./format";
+import { type RiskKey, riskOf, signed } from "./format";
 
 /**
  * The sensitivities to the second factor of a netting set — an exchange rate
@@ -10,9 +9,11 @@ import { signed } from "./format";
  * price, a volatility point, 0.01 of a correlation, a basis point.
  */
 export function SecondFactorTable({
+	title = "Exchange rate or shares",
 	risks,
 	adjustment,
 }: {
+	title?: string;
 	risks: XvaQuoteRisk[];
 	adjustment: RiskKey;
 }) {
@@ -20,13 +21,12 @@ export function SecondFactorTable({
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="text-xs font-semibold tracking-wide text-ink-secondary uppercase">
-				Exchange rate or shares
+				{title}
 			</h4>
 			<div className="overflow-x-auto">
 				<table className="w-full text-sm">
 					<caption className="sr-only">
-						Change of the adjustment for a move of each quantity of the second
-						factor
+						{title}: change of the adjustment for a move of each quantity
 					</caption>
 					<thead className="text-left text-xs text-ink-muted">
 						<tr>
@@ -41,7 +41,7 @@ export function SecondFactorTable({
 					<tbody>
 						{risks.map((r) => {
 							const move = r.move ?? 1e-4;
-							const v = r[adjustment];
+							const v = riskOf(r, adjustment);
 							return (
 								<tr key={r.label} className="border-t border-hairline">
 									<th

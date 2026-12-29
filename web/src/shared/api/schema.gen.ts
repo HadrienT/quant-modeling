@@ -5859,9 +5859,8 @@ export interface components {
         };
         /**
          * PortfolioXvaSensitivitiesRequest
-         * @description The netting set whose CVA, DVA and FVA are differentiated to every
-         *     market quote: its dollar swaps and European swaptions, at the rates of
-         *     their contracts.
+         * @description The netting set whose adjustments are differentiated to every market
+         *     quote, its trades at the rates of their contracts.
          */
         PortfolioXvaSensitivitiesRequest: {
             /**
@@ -5869,6 +5868,11 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
+            /**
+             * Cost Of Capital
+             * @description Also differentiate the KVA, at this return on the capital of the valuation. None: no KVA
+             */
+            cost_of_capital?: number | null;
             /**
              * Equity Buckets
              * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
@@ -10329,7 +10333,7 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
-            /** @description Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA */
+            /** @description Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor: `auto` then leaves the KVA out and says so. None: no KVA */
             capital?: components["schemas"]["CapitalInput"] | null;
             /**
              * Counterparty Issuer

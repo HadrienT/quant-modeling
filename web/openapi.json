@@ -9755,7 +9755,7 @@
         "type": "object"
       },
       "PortfolioXvaSensitivitiesRequest": {
-        "description": "The netting set whose CVA, DVA and FVA are differentiated to every\nmarket quote: its dollar swaps and European swaptions, at the rates of\ntheir contracts.",
+        "description": "The netting set whose adjustments are differentiated to every market\nquote, its trades at the rates of their contracts.",
         "properties": {
           "borrowing_spread": {
             "default": 0.0,
@@ -9763,6 +9763,20 @@
             "minimum": 0.0,
             "title": "Borrowing Spread",
             "type": "number"
+          },
+          "cost_of_capital": {
+            "anyOf": [
+              {
+                "maximum": 0.5,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also differentiate the KVA, at this return on the capital of the valuation. None: no KVA",
+            "title": "Cost Of Capital"
           },
           "equity_buckets": {
             "additionalProperties": {
@@ -20312,7 +20326,7 @@
                 "type": "null"
               }
             ],
-            "description": "Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor. None: no KVA"
+            "description": "Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor: `auto` then leaves the KVA out and says so. None: no KVA"
           },
           "counterparty_issuer": {
             "anyOf": [

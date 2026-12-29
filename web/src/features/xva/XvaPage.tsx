@@ -41,6 +41,7 @@ export default function XvaPage() {
 		counterparty: search.cpty ?? DEFAULT_VIEW.counterparty,
 		own: search.own ?? DEFAULT_VIEW.own,
 		csa: search.csa ?? DEFAULT_VIEW.csa,
+		margin: search.margin ?? DEFAULT_VIEW.margin,
 		threshold: search.threshold ?? DEFAULT_VIEW.threshold,
 		mta: search.mta ?? DEFAULT_VIEW.mta,
 		mpor: search.mpor ?? DEFAULT_VIEW.mpor,
