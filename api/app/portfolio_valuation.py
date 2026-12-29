@@ -302,6 +302,8 @@ def mark_view(
         desk = portfolio_models.price(
             spec, d, md, params, inputs, today or date.today()
         )
+    except cancellation.Cancelled:  # no mark: it would be stored as failed
+        raise
     except Exception as exc:  # noqa: BLE001 — one position must not sink the book
         return Mark(None, ccy, inputs, note=f"pricing failed: {exc}")
     if desk is not None:

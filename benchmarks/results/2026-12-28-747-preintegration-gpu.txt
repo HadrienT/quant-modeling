@@ -1,0 +1,208 @@
+Issue #747: the analytic preintegration in the generated kernels, Heston. Reading: WP 26, § #747, "The generated kernels".
+At this commit the engine's preintegrated greeks ("pre") ran the tangent's kernel; they run the adjoint's since.
+
+$ build-cuda/qm_preintegration_bench gpu-time api/app/product_library 262144 5
+commit 9937828e2cbd557b5b86e1ed22c0a389973c5bca, start 2026-12-28 21:16:50
+0, Tesla V100-PCIE-16GB, 2068 MiB, 1 %
+1, Tesla V100-PCIE-16GB, 844 MiB, 0 %
+ms a run of 262144 paths, Tesla V100-PCIE-16GB, one card, kernels compiled, the fastest of 5 interleaved runs
+product                     greeks       pre  ratio   adjoint |     price       pre  ratio
+athena-autocall              20.94     23.74   1.13     19.77 |     18.82     20.22   1.07
+bonus-certificate (part)     29.90     33.85   1.13     27.67 |     41.90     25.60   0.61
+digital-call                  6.24      6.72   1.08      5.58 |      6.38      6.23   0.98
+digital-put                   6.77      7.33   1.08      5.78 |      7.04      6.81   0.97
+double-barrier-call          49.66     90.66   1.83     48.28 |     48.88     38.86   0.79
+double-no-touch              28.23     23.49   0.83     22.67 |     34.34     19.26   0.56
+down-and-in-put (part)       30.43     33.37   1.10     27.56 |     41.55     24.84   0.60
+phoenix-autocall             13.78     46.95   3.41     21.39 |     13.65     15.66   1.15
+reverse-convertible           6.47      7.67   1.19      6.22 |      6.21      6.40   1.03
+shark-fin (part)             30.41     33.87   1.11     28.06 |     41.38     25.02   0.60
+up-and-out-call              30.43     33.83   1.11     27.89 |     41.57     25.07   0.60
+exit 0, 181 s, end 2026-12-28 21:19:51
+
+$ build-cuda/qm_preintegration_bench gpu api/app/product_library 65536 16
+commit 9937828e2cbd557b5b86e1ed22c0a389973c5bca, start 2026-12-28 21:19:51
+0, Tesla V100-PCIE-16GB, 2068 MiB, 96 %
+1, Tesla V100-PCIE-16GB, 844 MiB, 0 %
+refused: accumulator                      numerical smoothing cannot take this script: 52 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: barrier-reverse-convertible      numerical smoothing cannot take this script: 250 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: corridor-variance-swap           numerical smoothing cannot take this script: 496 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: ladder-call                      numerical smoothing cannot take this script: max() on a quantity that is not one date's spot against a level known today
+refused: one-touch                        numerical smoothing cannot take this script: 249 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: range-accrual                    numerical smoothing cannot take this script: 498 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+refused: twin-win                         numerical smoothing cannot take this script: 250 roots a path, over the 16 it pays for (a barrier on many dates is one root written knockOutAbove() / knockOutBelow())
+
+Tesla V100-PCIE-16GB, heston-spy-euler, 65536 paths, seeds 1 to 16. error: one run's, root mean square; gap: site - pre, paired
+product                  greek           site     error |         pre     error |        gap     error      z | variance (spread)
+athena-autocall          price         976.61       0.4 |       976.6      0.27 |     0.0092      0.07    0.1 |      2.1      2.4
+athena-autocall          (Euler)       975.76      0.38 |      975.49      0.32 |       0.28      0.16    1.8 |      1.4      4.0
+athena-autocall          spot          2.4846     0.036 |      2.5078     0.024 |     -0.023     0.016   -1.5 |      2.3      4.7
+athena-autocall          rate         -870.29       6.3 |      -854.3         3 |        -16       2.5   -6.3 |      4.4      6.6
+athena-autocall          div          -561.65       6.7 |      -569.5       3.2 |        7.9       2.4    3.2 |      4.6      9.6
+athena-autocall          v0        -3.292e+10   9.9e+10 |  1.3298e+10   4.9e+10 |   -4.6e+10   2.8e+10   -1.6 |      4.1      4.3
+athena-autocall          kappa     2.2971e+08   6.7e+08 | -2.9249e+07   2.9e+08 |    2.6e+08   1.9e+08    1.4 |      5.2      4.7
+athena-autocall          theta    -1.1252e+10   6.6e+10 |  6.3593e+09   3.2e+10 |   -1.8e+10     2e+10   -0.9 |      4.1      4.3
+athena-autocall          xi        2.9302e+09   8.3e+09 | -1.2822e+09     5e+09 |    4.2e+09   2.6e+09    1.6 |      2.7      2.8
+athena-autocall          rho       3.9233e+09   1.2e+10 |     -12.886      0.66 |    3.9e+09   2.9e+09    1.3 | 334281632753083023360.0 773920381980499902464.0
+athena-autocall          gamma       -0.18901     0.012 |    -0.19984     0.008 |      0.011    0.0032    3.4 |      2.1      1.1
+bonus-certificate (part) price         111.53      0.28 |      111.61      0.21 |      -0.08      0.05   -1.6 |      1.7      1.1
+bonus-certificate (part) (Euler)       111.12      0.29 |      111.24      0.22 |      -0.12      0.12   -1.0 |      1.8      5.9
+bonus-certificate (part) spot         -6.4025       0.1 |     -6.3798     0.017 |     -0.023      0.02   -1.1 |     36.0     14.6
+bonus-certificate (part) rate         -809.89       7.3 |      -809.6       1.3 |      -0.29       1.7   -0.2 |     32.2     21.0
+bonus-certificate (part) div           698.77       7.2 |      698.36       1.2 |       0.41       1.6    0.3 |     35.5     20.1
+bonus-certificate (part) v0       -2.2768e+14   9.2e+14 |  1.8496e+10   1.3e+11 |   -2.3e+14   2.3e+14   -1.0 | 49669296.8 57843937.3
+bonus-certificate (part) kappa       2.89e+11   1.5e+12 | -7.4405e+08   2.3e+09 |    2.9e+11   3.8e+11    0.8 | 440905.6 428137.2
+bonus-certificate (part) theta    -1.9755e+14   7.6e+14 | -5.8466e+10     2e+11 |     -2e+14   1.9e+14   -1.0 | 15282510.8 13800587.3
+bonus-certificate (part) xi         2.677e+13   1.1e+14 |  1.8738e+09   1.2e+10 |    2.7e+13   2.6e+13    1.0 | 81572135.8 71886289.7
+bonus-certificate (part) rho      -4.4587e+12   1.8e+13 |      54.552      0.43 |   -4.5e+12   4.5e+12   -1.0 | 1785857011574761156167860224.0 1131616826231496400445636608.0
+bonus-certificate (part) gamma       0.093849     0.076 |    0.064939    0.0028 |      0.029     0.019    1.6 |    705.3    757.5
+digital-call             price          65.32     0.099 |      65.293     0.066 |      0.027     0.013    2.1 |      2.3      2.2
+digital-call             (Euler)       64.777      0.12 |      64.982     0.087 |      -0.21     0.037   -5.6 |      1.8      1.4
+digital-call             spot          2.0224      0.02 |      2.0032    0.0078 |      0.019    0.0061    3.2 |      6.8      9.4
+digital-call             rate          137.46         2 |      135.33       0.8 |        2.1       0.6    3.5 |      6.4      9.0
+digital-call             div          -202.24         2 |     -200.32      0.78 |       -1.9      0.61   -3.2 |      6.8      9.4
+digital-call             v0            -71790   3.1e+05 |      -15781   6.7e+04 |   -5.6e+04   7.3e+04   -0.8 |     21.7     27.3
+digital-call             kappa         589.88   3.8e+03 |       137.8   7.2e+02 |    4.5e+02   9.3e+02    0.5 |     27.4     30.1
+digital-call             theta          32194   3.9e+05 |        8435   7.3e+04 |    2.4e+04   9.2e+04    0.3 |     28.3     31.4
+digital-call             xi            3302.2   3.5e+04 |      646.77   6.8e+03 |    2.7e+03   8.6e+03    0.3 |     26.6     32.5
+digital-call             rho           -13710     4e+04 |     -16.959      0.18 |   -1.4e+04     1e+04   -1.4 | 50361769204.1 35556045798.5
+digital-call             gamma       -0.19905    0.0086 |    -0.19923     0.002 |    0.00019    0.0021    0.1 |     19.2     34.5
+digital-put              price         29.803     0.099 |       29.83     0.066 |     -0.027     0.013   -2.1 |      2.3      2.2
+digital-put              (Euler)       30.346      0.12 |      30.141     0.087 |       0.21     0.037    5.6 |      1.8      1.4
+digital-put              spot         -2.0224      0.02 |     -2.0032    0.0078 |     -0.019    0.0061   -3.2 |      6.8      9.4
+digital-put              rate         -232.58         2 |     -230.46       0.8 |       -2.1       0.6   -3.5 |      6.4      9.0
+digital-put              div           202.24         2 |      200.32      0.78 |        1.9      0.61    3.2 |      6.8      9.4
+digital-put              v0             71790   3.1e+05 |       15781   6.7e+04 |    5.6e+04   7.3e+04    0.8 |     21.7     27.3
+digital-put              kappa        -589.88   3.8e+03 |      -137.8   7.2e+02 |   -4.5e+02   9.3e+02   -0.5 |     27.4     30.1
+digital-put              theta         -32194   3.9e+05 |       -8435   7.3e+04 |   -2.4e+04   9.2e+04   -0.3 |     28.3     31.4
+digital-put              xi           -3302.2   3.5e+04 |     -646.77   6.8e+03 |   -2.7e+03   8.6e+03   -0.3 |     26.6     32.5
+digital-put              rho            13710     4e+04 |      16.959      0.18 |    1.4e+04     1e+04    1.4 | 50361769204.1 35556045798.5
+digital-put              gamma        0.19905    0.0086 |     0.19923     0.002 |   -0.00019    0.0021   -0.1 |     19.2     34.5
+double-barrier-call      price         6.7252     0.017 |      6.7239     0.012 |     0.0014    0.0025    0.5 |      1.8      1.8
+double-barrier-call      (Euler)       6.6801      0.02 |      6.7264     0.013 |     -0.046    0.0041  -11.3 |      2.3      3.8
+double-barrier-call      spot         0.56148     0.011 |      0.5676    0.0013 |    -0.0061    0.0019   -3.1 |     61.8     38.0
+double-barrier-call      rate          48.724      0.98 |      49.226      0.12 |       -0.5      0.18   -2.8 |     61.7     34.9
+double-barrier-call      div          -55.405      0.98 |     -55.952      0.13 |       0.55      0.18    3.0 |     59.1     34.2
+double-barrier-call      v0        2.2774e+13   9.2e+13 | -1.8449e+09   1.3e+10 |    2.3e+13   2.3e+13    1.0 | 49293480.2 57079237.9
+double-barrier-call      kappa    -2.8913e+10   1.5e+11 |  6.9054e+07   2.3e+08 |   -2.9e+10   3.8e+10   -0.8 | 442081.5 463128.4
+double-barrier-call      theta     1.9755e+13   7.6e+13 |  5.3815e+09     2e+10 |      2e+13   1.9e+13    1.0 | 15315267.6 14802523.8
+double-barrier-call      xi       -2.6774e+12   1.1e+13 | -1.6246e+08   1.2e+09 |   -2.7e+12   2.6e+12   -1.0 | 81157854.6 72511928.9
+double-barrier-call      rho       4.4581e+11   1.8e+12 |     -4.9039     0.025 |    4.5e+11   4.5e+11    1.0 | 5052134426382800486603423744.0 8050211039178335538915573760.0
+double-barrier-call      gamma     -0.0086302    0.0071 |  -0.0088502   0.00034 |    0.00022    0.0017    0.1 |    428.3    424.3
+double-no-touch          price         70.367     0.098 |       70.39     0.066 |     -0.023     0.018   -1.3 |      2.2      1.4
+double-no-touch          (Euler)        69.52      0.11 |      69.889     0.072 |      -0.37     0.029  -12.9 |      2.1      2.4
+double-no-touch          spot        -0.78634     0.088 |    -0.69173     0.012 |     -0.095     0.025   -3.7 |     52.9     43.3
+double-no-touch          rate         -92.446       3.9 |     -90.418      0.45 |         -2       1.1   -1.8 |     76.1     96.3
+double-no-touch          div           57.591       3.9 |      55.378      0.44 |        2.2       1.1    2.0 |     76.2     94.0
+double-no-touch          v0       -1.4157e+06   5.7e+06 |  2.1332e+06     1e+07 |   -3.5e+06     3e+06   -1.2 |      0.3      0.3
+double-no-touch          kappa           5629     5e+04 |      2395.5   2.2e+04 |    3.2e+03   1.2e+04    0.3 |      5.2      6.3
+double-no-touch          theta     1.8211e+05   4.5e+06 |  8.1644e+05   4.4e+06 |   -6.3e+05   1.2e+06   -0.5 |      1.0      2.0
+double-no-touch          xi             89787   4.5e+05 | -1.9466e+05   9.5e+05 |    2.8e+05   2.5e+05    1.2 |      0.2      0.3
+double-no-touch          rho            76324   2.9e+05 |     -17.297      0.15 |    7.6e+04   7.2e+04    1.1 | 3949034100766.7 1839124989421.4
+double-no-touch          gamma       -0.64723     0.066 |    -0.62053    0.0052 |     -0.027     0.013   -2.1 |    156.7     72.1
+down-and-in-put (part)   price         1.5366     0.012 |      1.5398     0.008 |    -0.0033    0.0024   -1.4 |      2.3      1.2
+down-and-in-put (part)   (Euler)       1.5357     0.015 |      1.5404    0.0087 |    -0.0047     0.004   -1.2 |      2.8      3.5
+down-and-in-put (part)   spot        -0.11313     0.005 |    -0.11353   0.00089 |     0.0004    0.0012    0.3 |     32.3     86.8
+down-and-in-put (part)   rate         -15.101      0.39 |     -15.187     0.085 |      0.086      0.11    0.8 |     21.6     70.6
+down-and-in-put (part)   div           13.565      0.39 |      13.647      0.08 |     -0.081      0.11   -0.8 |     24.2     77.5
+down-and-in-put (part)   v0        1.0409e+09   3.1e+09 | -2.0908e+08   7.5e+08 |    1.3e+09   7.4e+08    1.7 |     17.4     33.9
+down-and-in-put (part)   kappa    -5.8977e+06   2.1e+07 | -4.5914e+06   1.2e+07 |   -1.3e+06   6.1e+06   -0.2 |      3.1      2.9
+down-and-in-put (part)   theta    -9.2607e+07   1.4e+09 | -4.6749e+08   1.1e+09 |    3.7e+08     5e+08    0.7 |      1.7      1.8
+down-and-in-put (part)   xi       -6.8285e+07   1.9e+08 |  4.0121e+07     8e+07 |   -1.1e+08   4.8e+07   -2.2 |      5.7      6.6
+down-and-in-put (part)   rho      -1.2635e+08   3.5e+08 |      2.1337      0.02 |   -1.3e+08   8.5e+07   -1.5 | 311171819084795412480.0 183650096293982175232.0
+down-and-in-put (part)   gamma       0.013125    0.0038 |    0.012121   0.00015 |      0.001   0.00089    1.1 |    607.3    780.2
+phoenix-autocall         price         1015.3       0.3 |      1015.3      0.22 |     -0.037     0.057   -0.7 |      1.9      1.6
+phoenix-autocall         (Euler)       1014.8      0.32 |      1014.7      0.24 |      0.058     0.089    0.7 |      1.7      1.3
+phoenix-autocall         spot        -0.11259     0.057 |    -0.14434     0.025 |      0.032     0.011    2.8 |      5.1      8.4
+phoenix-autocall         rate         -765.43       6.4 |     -769.04       2.1 |        3.6       1.4    2.7 |      9.4      9.5
+phoenix-autocall         div          -74.451       6.3 |      -70.58       1.8 |       -3.9       1.4   -2.7 |     12.6     33.3
+phoenix-autocall         v0        9.3986e+05   3.4e+06 | -3.3755e+07   1.1e+08 |    3.5e+07   2.7e+07    1.3 |      0.0      0.0
+phoenix-autocall         kappa         -21861   7.4e+04 |      -27226   8.9e+04 |    5.4e+03   2.8e+04    0.2 |      0.7      0.8
+phoenix-autocall         theta     4.1397e+05   1.4e+06 | -1.6336e+07   5.4e+07 |    1.7e+07   1.3e+07    1.3 |      0.0      0.0
+phoenix-autocall         xi            -88725   2.9e+05 |  3.2655e+06   1.1e+07 |   -3.4e+06   2.6e+06   -1.3 |      0.0      0.0
+phoenix-autocall         rho      -2.6413e+05     7e+05 |      14.857      0.58 |   -2.6e+05   1.8e+05   -1.5 | 1469309298376.7 1738299250132.5
+phoenix-autocall         gamma        0.08096     0.045 |     0.08824     0.012 |    -0.0073     0.012   -0.6 |     14.8     41.7
+reverse-convertible      price         996.42      0.17 |      996.46      0.14 |     -0.045     0.027   -1.6 |      1.6      1.6
+reverse-convertible      (Euler)        995.3      0.25 |      995.35      0.19 |     -0.046     0.089   -0.5 |      1.7      1.6
+reverse-convertible      spot           2.499     0.012 |      2.5041    0.0075 |    -0.0051    0.0033   -1.5 |      2.5      2.0
+reverse-convertible      rate         -745.41       1.3 |     -744.94      0.87 |      -0.46       0.4   -1.2 |      2.2      1.9
+reverse-convertible      div           -249.9       1.2 |     -250.41      0.75 |       0.51      0.33    1.5 |      2.5      2.0
+reverse-convertible      v0             45280   1.7e+05 |      -18295   1.1e+05 |    6.4e+04   4.7e+04    1.4 |      2.2      0.9
+reverse-convertible      kappa        -138.25     3e+03 |     -84.617   9.7e+02 |        -54   4.5e+02   -0.1 |      9.3      3.8
+reverse-convertible      theta         265.78   2.9e+05 |      -12663   1.2e+05 |    1.3e+04     4e+04    0.3 |      6.3      1.9
+reverse-convertible      xi           -3245.3   2.4e+04 |        1935   1.4e+04 |   -5.2e+03   5.1e+03   -1.0 |      3.1      1.0
+reverse-convertible      rho          -5899.6   2.9e+04 |     -7.1752      0.25 |   -5.9e+03   4.7e+03   -1.3 | 13784568057.5 7170470796.2
+reverse-convertible      gamma        -0.2001    0.0036 |    -0.20077   0.00077 |    0.00067    0.0011    0.6 |     21.4     30.0
+shark-fin (part)         price         17.878      0.14 |      17.883       0.1 |    -0.0041     0.025   -0.2 |      1.9      2.4
+shark-fin (part)         (Euler)       17.855      0.19 |      17.927      0.11 |     -0.072     0.045   -1.6 |      2.7      5.6
+shark-fin (part)         spot          4.8314      0.14 |      4.8786     0.014 |     -0.047     0.029   -1.6 |     98.4     66.1
+shark-fin (part)         rate          477.02        13 |      479.99       1.3 |         -3       2.7   -1.1 |     90.6     61.4
+shark-fin (part)         div          -494.87        13 |     -497.92       1.4 |          3       2.7    1.1 |     89.4     60.0
+shark-fin (part)         v0        2.2774e+14   9.2e+14 | -1.9826e+10   1.3e+11 |    2.3e+14   2.3e+14    1.0 | 49798908.8 57230262.1
+shark-fin (part)         kappa    -2.8913e+11   1.5e+12 |  6.8585e+08   2.3e+09 |   -2.9e+11   3.8e+11   -0.8 | 442360.1 462199.4
+shark-fin (part)         theta     1.9755e+14   7.6e+14 |  5.2934e+10     2e+11 |      2e+14   1.9e+14    1.0 | 15309632.4 14938603.0
+shark-fin (part)         xi       -2.6774e+13   1.1e+14 | -1.4797e+09   1.2e+10 |   -2.7e+13   2.6e+13   -1.0 | 81538535.3 75272211.8
+shark-fin (part)         rho       4.4581e+12   1.8e+13 |     -50.202      0.19 |    4.5e+12   4.5e+12    1.0 | 8652736073271556041470902272.0 12508966251107836589135364096.0
+shark-fin (part)         gamma       -0.25698     0.098 |    -0.23184    0.0034 |     -0.025     0.017   -1.4 |    815.2    636.8
+up-and-out-call          price         6.9213     0.016 |        6.92     0.012 |     0.0013    0.0027    0.5 |      1.9      2.0
+up-and-out-call          (Euler)        6.886      0.02 |      6.9293     0.013 |     -0.043    0.0045   -9.6 |      2.4      4.3
+up-and-out-call          spot         0.55602     0.011 |     0.56291    0.0013 |    -0.0069    0.0017   -4.0 |     69.0     32.1
+up-and-out-call          rate          49.799         1 |      50.313      0.12 |      -0.51      0.17   -3.0 |     65.2     32.4
+up-and-out-call          div          -56.685         1 |     -57.242      0.13 |       0.56      0.17    3.3 |     62.5     31.9
+up-and-out-call          v0        2.2774e+13   9.2e+13 | -1.8519e+09   1.3e+10 |    2.3e+13   2.3e+13    1.0 | 49298654.9 56996386.9
+up-and-out-call          kappa    -2.8913e+10   1.5e+11 |  6.9205e+07   2.3e+08 |   -2.9e+10   3.8e+10   -0.8 | 442242.7 460608.4
+up-and-out-call          theta     1.9755e+13   7.6e+13 |  5.3761e+09     2e+10 |      2e+13   1.9e+13    1.0 | 15312574.7 14837674.3
+up-and-out-call          xi       -2.6774e+12   1.1e+13 | -1.6167e+08   1.2e+09 |   -2.7e+12   2.6e+12   -1.0 | 81132949.8 72806328.7
+up-and-out-call          rho       4.4581e+11   1.8e+12 |     -4.9692     0.023 |    4.5e+11   4.5e+11    1.0 | 6291560647483001789369810944.0 8714459700252451519783239680.0
+up-and-out-call          gamma     -0.0097216    0.0071 |  -0.0088884   0.00025 |   -0.00083    0.0019   -0.4 |    838.7    854.0
+exit 0, 12 s, end 2026-12-28 21:20:03
+
+== CPU container, 4 cores: site's smoothed greeks less the preintegrated ones as the width shrinks, seeds 1 to 16, 65,536 points
+   (a throwaway driver around qm_preintegration_bench's site_adjoint; the double knock-out call's last row was not reached)
+athena-autocall      width x 1      | price    0.2768 +-  0.1576 (  1.8) | spot   -0.0232 +-  0.0156 ( -1.5) | rate  -15.9936 +-  2.5439 ( -6.3) | div    7.8573 +-  2.4321 (  3.2)
+athena-autocall      width x 0.5    | price    0.0315 +-  0.1622 (  0.2) | spot    0.0070 +-  0.0182 (  0.4) | rate   -1.6069 +-  2.8218 ( -0.6) | div   -0.6176 +-  2.7585 ( -0.2)
+athena-autocall      width x 0.25   | price   -0.0098 +-  0.1647 ( -0.1) | spot    0.0103 +-  0.0204 (  0.5) | rate    2.0771 +-  3.5132 (  0.6) | div   -2.7538 +-  3.3891 ( -0.8)
+athena-autocall      width x 0.0001 | price    0.0032 +-  0.1643 (  0.0)
+digital-call         width x 1      | price   -0.2052 +-  0.0369 ( -5.6) | spot    0.0192 +-  0.0061 (  3.2) | rate    2.1255 +-  0.6013 (  3.5) | div   -1.9203 +-  0.6073 ( -3.2)
+digital-call         width x 0.5    | price   -0.0192 +-  0.0385 ( -0.5) | spot   -0.0037 +-  0.0084 ( -0.4) | rate   -0.3488 +-  0.8275 ( -0.4) | div    0.3680 +-  0.8383 (  0.4)
+digital-call         width x 0.25   | price    0.0273 +-  0.0399 (  0.7) | spot   -0.0014 +-  0.0106 ( -0.1) | rate   -0.1685 +-  1.0591 ( -0.2) | div    0.1412 +-  1.0645 (  0.1)
+digital-call         width x 0.0001 | price    0.0467 +-  0.0401 (  1.2)
+double-barrier-call  width x 1      | price   -0.0462 +-  0.0041 (-11.3) | spot   -0.0061 +-  0.0019 ( -3.1) | rate   -0.5012 +-  0.1802 ( -2.8) | div    0.5474 +-  0.1799 (  3.0)
+double-barrier-call  width x 0.5    | price   -0.0140 +-  0.0041 ( -3.4) | spot   -0.0050 +-  0.0028 ( -1.7) | rate   -0.4071 +-  0.2533 ( -1.6) | div    0.4210 +-  0.2524 (  1.7)
+double-barrier-call  width x 0.25   | price   -0.0008 +-  0.0042 ( -0.2) | spot   -0.0084 +-  0.0044 ( -1.9) | rate   -0.8138 +-  0.4025 ( -2.0) | div    0.8145 +-  0.4010 (  2.0)
+double-no-touch      width x 1      | price   -0.3683 +-  0.0286 (-12.9) | spot   -0.0946 +-  0.0252 ( -3.7) | rate   -2.0277 +-  1.1227 ( -1.8) | div    2.2124 +-  1.1171 (  2.0)
+double-no-touch      width x 0.5    | price   -0.1182 +-  0.0304 ( -3.9) | spot   -0.0234 +-  0.0329 ( -0.7) | rate    0.7237 +-  1.6651 (  0.4) | div   -0.6644 +-  1.6562 ( -0.4)
+double-no-touch      width x 0.25   | price   -0.0312 +-  0.0320 ( -1.0) | spot   -0.0390 +-  0.0427 ( -0.9) | rate   -0.7870 +-  2.0747 ( -0.4) | div    0.8026 +-  2.0660 (  0.4)
+double-no-touch      width x 0.0001 | price    0.0062 +-  0.0337 (  0.2)
+up-and-out-call      width x 1      | price   -0.0433 +-  0.0045 ( -9.6) | spot   -0.0069 +-  0.0017 ( -4.0) | rate   -0.5140 +-  0.1714 ( -3.0) | div    0.5573 +-  0.1703 (  3.3)
+up-and-out-call      width x 0.5    | price   -0.0125 +-  0.0046 ( -2.7) | spot   -0.0052 +-  0.0029 ( -1.8) | rate   -0.3686 +-  0.2635 ( -1.4) | div    0.3812 +-  0.2621 (  1.5)
+up-and-out-call      width x 0.25   | price    0.0003 +-  0.0046 (  0.1) | spot   -0.0086 +-  0.0045 ( -1.9) | rate   -0.7404 +-  0.4281 ( -1.7) | div    0.7401 +-  0.4271 (  1.7)
+up-and-out-call      width x 0.0001 | price    0.0081 +-  0.0048 (  1.7)
+
+== the same, up-and-out call, seeds 101 to 164 by blocks of 16 (delta; error)
+width x 0.5   -0.0065 0.0027 | -0.0043 0.0028 | -0.0078 0.0045 | -0.0017 0.0026
+width x 0.25  -0.0039 0.0045 | -0.0054 0.0033 | -0.0045 0.0045 |  0.0011 0.0042
+
+== up-and-out call, seeds 101 to 180 by blocks of 20: the unsmoothed script's delta by a bump of +-1 %, less the preintegrated price's
+-0.00096 0.00103 | -0.00041 0.00110 | 0.00051 0.00091 | -0.00009 0.00142
+
+== the head, after the merge of main: "pre" runs the adjoint's kernel, the tangent's is timed beside it
+$ build-cuda/qm_preintegration_bench gpu-time api/app/product_library 262144 5
+commit 4da48da31ef90daf193e750e02b89ea8c7c11b3e, 2026-12-28 23:23:26
+0, Tesla V100-PCIE-16GB, 2076 MiB, 14 %
+1, Tesla V100-PCIE-16GB, 844 MiB, 6 %
+ms a run of 262144 paths, Tesla V100-PCIE-16GB, one card, kernels compiled, the fastest of 5 interleaved runs
+product                     greeks       pre  ratio   tangent |     price       pre  ratio
+athena-autocall              20.80     19.83   0.95     23.42 |     19.41     20.29   1.05
+bonus-certificate (part)     29.80     27.57   0.93     33.59 |     41.60     24.83   0.60
+digital-call                  6.26      5.48   0.88      6.78 |      6.38      6.04   0.95
+digital-put                   6.25      5.62   0.90      6.69 |      6.37      6.20   0.97
+double-barrier-call          35.26     32.68   0.93     60.39 |     41.65     25.43   0.61
+double-no-touch              17.75     14.80   0.83     15.59 |     20.84     12.01   0.58
+down-and-in-put (part)       30.41     27.65   0.91     33.68 |     41.66     24.83   0.60
+phoenix-autocall             13.67     20.73   1.52     47.21 |     13.83     16.12   1.17
+reverse-convertible           6.28      6.01   0.96      7.64 |      6.20      7.15   1.15
+shark-fin (part)             30.18     27.94   0.93     33.85 |     39.69     24.84   0.63
+up-and-out-call              30.37     27.67   0.91     33.45 |     41.44     24.60   0.59
+exit 0
+whole GPU suite at the same commit: 194 tests passed, 1 disabled (SecondOrderBumpSizeOnMargrabe), 1,011 s

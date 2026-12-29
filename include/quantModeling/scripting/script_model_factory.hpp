@@ -139,7 +139,8 @@ namespace quantModeling::scripting
      *                   Bates simulation model with no jumps, full-truncation
      *                   Euler.
      *  "rough_bergomi": rough Bergomi (H, eta, rho) on the market's forward
-     *                   variance curve, hybrid scheme on a daily grid
+     *                   variance curve, daily grid, the kernel as six
+     *                   exponentials (issue #949)
      *                   (market/rough_bergomi_calibration.hpp).
      *  "hull_white":    the equity at a flat vol under stochastic Hull-White
      *                   rates fitted to a discount curve, correlated
@@ -272,9 +273,12 @@ namespace quantModeling::scripting
                 throw InvalidInput("price_script: rough_bergomi needs a forward variance curve (xi_times, xi_values)");
             // The hybrid scheme's uniform grid: at least daily, whatever max_dt.
             const int spy = std::max(365, static_cast<int>(std::lround(1.0 / s.max_dt)));
-            return on_curve(std::make_unique<RoughBergomiSimModel<T>>(T(s.spot), T(rate), T(dividend),
-                                                                      ForwardVarianceCurve{s.xi_times, s.xi_values},
-                                                                      T(s.rb_eta), T(s.rb_rho), s.rb_H, spy));
+            auto m = std::make_unique<RoughBergomiSimModel<T>>(T(s.spot), T(rate), T(dividend),
+                                                               ForwardVarianceCurve{s.xi_times, s.xi_values},
+                                                               T(s.rb_eta), T(s.rb_rho), s.rb_H, spy);
+            // The kernel as exponentials, on the CPU as on the card (issue #949).
+            m->set_kernel_terms(DeviceModel::Roughness::kFactors);
+            return on_curve(std::move(m));
         }
         // The hybrids' carry term structure (issue 635), when given.
         const auto carry_curve = [&]() -> std::optional<DiscountCurve>

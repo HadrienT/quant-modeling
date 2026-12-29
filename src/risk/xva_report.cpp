@@ -1191,6 +1191,8 @@ namespace quantModeling
 
         if (in.initial_margin && !in.csa)
             throw InvalidInput("xVA report: initial margin needs a collateral agreement");
+        if (in.collateral_choice && !in.csa)
+            throw InvalidInput("xVA report: the choice of the collateral needs a collateral agreement");
         if (in.capital && in.capital->method == ExposureMethod::SaCcr &&
             in.capital->trades.size() != trades.size())
             throw InvalidInput("xVA report: the capital inputs must describe each netted trade");
@@ -1362,6 +1364,9 @@ namespace quantModeling
                                                          in.counterparty, in.own,
                                                          {in.borrowing_spread, in.lending_spread})};
         }
+        if (in.collateral_choice)
+            report.collateral_choice = cheapest_to_deliver_colva(paths, *in.csa, trades, in.counterparty, in.own,
+                                                                 *in.collateral_choice);
         std::optional<PathCredit> credit;
         // The netting set under variation margin while the counterparty is
         // alive, its spot drifting to the jump.

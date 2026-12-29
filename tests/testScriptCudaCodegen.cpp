@@ -250,7 +250,7 @@ namespace quantModeling
             }
             if (product->n_underlyings() != 1)
                 continue;
-            for (Kind kind : {Kind::BlackScholes, Kind::LocalVol, Kind::Heston, Kind::SLV})
+            for (Kind kind : {Kind::BlackScholes, Kind::LocalVol, Kind::Heston, Kind::SLV, Kind::RoughBergomi})
             {
                 const auto adjoint = [&](int pillars)
                 {

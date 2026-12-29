@@ -59,7 +59,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
-from . import portfolio_rates, product_templates
+from . import cancellation, portfolio_rates, product_templates
 from .portfolio_marks import Input, Mark, ModelInfo, ModelParam
 from .portfolio_schemas import DerivativeSpec, ScriptSpec
 
@@ -369,6 +369,8 @@ def mark(spec: ScriptSpec, d: date, md: Any, today: Optional[date] = None) -> Ma
         return _mark_equity(spec, d, md, today or date.today())
     except portfolio_rates.NoMark as exc:
         return Mark(None, spec.currency, note=str(exc))
+    except cancellation.Cancelled:  # no mark: it would be stored as failed
+        raise
     except Exception as exc:  # noqa: BLE001 — one position must not sink the book
         return Mark(None, spec.currency, note=f"pricing failed: {exc}")
 
@@ -470,7 +472,8 @@ def _hw_price(
     script: str, d: date, curve, sigma: float, paths: int, fixings=None
 ) -> dict:
     _, times, dfs, a, _, _ = curve
-    return qm.price_script(
+    return cancellation.stoppable(
+        qm.price_script,
         script,
         1.0,
         0.0,

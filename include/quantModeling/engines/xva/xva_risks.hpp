@@ -168,6 +168,11 @@ namespace quantModeling
         /// Not covered: FutureExposure::PathByPath; SA-CCR of an option with
         /// several exercise dates, or of an option of the two-factor engine.
         std::optional<CapitalInputs> capital;
+        /// Under SA-CCR, one entry per trade of `capital`: whether its
+        /// notional is an amount of the second currency converted at today's
+        /// exchange rate (CRE52.35), and so moves with it. Needed with an
+        /// exchange-rate trade; empty: no notional moves.
+        std::vector<bool> capital_follows_spot;
         Real cost_of_capital = 0.10;
         /// The hazards that follow the value of the netting set: the CVA and
         /// the DVA alone, or `wrong_way_everywhere` every adjustment.

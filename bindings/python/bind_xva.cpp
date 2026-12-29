@@ -26,6 +26,7 @@
 #include "quantModeling/engines/xva/spot_script_future_value.hpp"
 #include "quantModeling/instruments/equity/digital.hpp"
 #include "quantModeling/instruments/equity/vanilla.hpp"
+#include "quantModeling/instruments/fx/cross_currency_basis_swap.hpp"
 #include "quantModeling/instruments/fx/cross_currency_swap.hpp"
 #include "quantModeling/instruments/fx/forward.hpp"
 #include "quantModeling/risk/xva_report.hpp"
@@ -673,6 +674,24 @@ namespace
         return out;
     }
 
+    /// A cross-currency basis swap, floating for floating (#154 M4), read from
+    /// its dict. The spread and the choice of index are the foreign leg's.
+    qm_::CrossCurrencyBasisSwap cross_currency_basis_swap(const py::dict &t)
+    {
+        qm_::CrossCurrencyBasisSwap swap(t["maturity"].cast<qm_::Time>(), t["foreign_notional"].cast<qm_::Real>(),
+                                         t["domestic_notional"].cast<qm_::Real>());
+        swap.foreign_spread = item_or<qm_::Real>(t, "foreign_spread", 0.0);
+        swap.frequency = item_or<int>(t, "frequency", 4);
+        swap.receive_foreign = item_or<bool>(t, "receive_foreign", true);
+        swap.resets = item_or<bool>(t, "resets", false);
+        const auto index = item_or<std::string>(t, "foreign_index", "projection");
+        if (index != "projection" && index != "discount")
+            throw qm_::InvalidInput("xva: a foreign_index is 'projection' or 'discount', not '" + index + "'");
+        if (index == "discount")
+            swap.foreign_index = qm_::FloatingIndex::Discount;
+        return swap;
+    }
+
     /// The trades of a two-currency netting set (lot X10): rate trades of
     /// either currency, FX forwards and cross-currency swaps, each with its
     /// SA-CCR description. An FX trade's adjusted notional is that of its
@@ -816,6 +835,7 @@ namespace
                 continue;
             }
             if (!with_currency && (kind == "fx_forward" || kind == "cross_currency_swap" ||
+                                   kind == "cross_currency_basis_swap" ||
                                    item_or<std::string>(t, "currency", "domestic") == "foreign"))
                 throw qm_::InvalidInput("xva: with an asset in the netting set and no second currency the other "
                                         "trades are rate trades in the domestic currency");
@@ -842,9 +862,19 @@ namespace
                                                      receive_foreign == (quantity > 0.0), maturity));
                 continue;
             }
+            if (kind == "cross_currency_basis_swap")
+            {
+                const qm_::CrossCurrencyBasisSwap swap = cross_currency_basis_swap(t);
+                keep_index(engine.add(swap, quantity));
+                // An FX trade up to its final exchange. A reset does not shorten
+                // it: that would lower its add-on under a year.
+                regulatory_trades.push_back(fx_trade(swap.foreign_notional * std::abs(quantity),
+                                                     swap.receive_foreign == (quantity > 0.0), swap.maturity));
+                continue;
+            }
             if (kind != "swap" && kind != "swaption")
                 throw qm_::InvalidInput("xva: with two currencies a trade is a swap, a swaption, an "
-                                        "fx_forward or a cross_currency_swap, not '" +
+                                        "fx_forward, a cross_currency_swap or a cross_currency_basis_swap, not '" +
                                         kind + "'");
             const auto currency = item_or<std::string>(t, "currency", "domestic");
             if (currency != "domestic" && currency != "foreign")
@@ -988,6 +1018,102 @@ static std::vector<qm_::Real> jump_sizes(const py::dict &jumps, const std::vecto
     return sizes;
 }
 
+namespace
+{
+    /// The regression margin a request describes: its confidence and the
+    /// amount computed today, if given.
+    qm_::DimSettings margin_settings(const py::dict &m)
+    {
+        qm_::DimSettings dim;
+        dim.confidence = item_or<qm_::Real>(m, "confidence", 0.99);
+        if (m.contains("im_today") && !m["im_today"].is_none())
+            dim.im_today = m["im_today"].cast<qm_::Real>();
+        return dim;
+    }
+
+    /// Whether the exposure at default is the internal model's; SA-CCR's when
+    /// `capital` does not say.
+    bool is_internal_model(const py::object &capital)
+    {
+        if (capital.is_none())
+            return false;
+        const auto method = item_or<std::string>(capital.cast<py::dict>(), "method", "sa_ccr");
+        if (method != "sa_ccr" && method != "internal_model")
+            throw qm_::InvalidInput("xva: unknown capital method '" + method + "' (sa_ccr, internal_model)");
+        return method == "internal_model";
+    }
+
+    /// The `capital` of a request as the library's inputs, but for the
+    /// stressed calibration, which is another simulation.
+    qm_::CapitalInputs capital_inputs(const py::dict &k, bool internal_model,
+                                      const std::vector<qm_::sa_ccr::Trade> &regulatory_trades,
+                                      const std::optional<qm_::Csa> &csa)
+    {
+        qm_::CapitalInputs c;
+        c.method = internal_model ? qm_::ExposureMethod::InternalModel : qm_::ExposureMethod::SaCcr;
+        const auto future_ead = item_or<std::string>(k, "future_ead", "expected_profile");
+        if (future_ead == "path_by_path")
+            c.future_exposure = qm_::FutureExposure::PathByPath;
+        else if (future_ead != "expected_profile")
+            throw qm_::InvalidInput("xva: unknown future_ead '" + future_ead +
+                                    "' (expected_profile, path_by_path)");
+        if (future_ead == "path_by_path" && !internal_model)
+            throw qm_::InvalidInput("xva: the exposure at default of SA-CCR is path by path already; "
+                                    "future_ead is a choice of the internal models method");
+        c.trades = regulatory_trades;
+        c.pd = k["pd"].cast<qm_::Real>();
+        c.lgd = item_or<qm_::Real>(k, "lgd", 0.40);
+        c.large_financial = item_or<bool>(k, "large_financial", false);
+        c.sector = ba_cva_sector(item_or<std::string>(k, "sector", "other"));
+        c.quality = item_or<bool>(k, "investment_grade", false)
+                        ? qm_::ba_cva::CreditQuality::InvestmentGrade
+                        : qm_::ba_cva::CreditQuality::HighYieldOrNotRated;
+        // SA-CCR is margined when the counterparty posts variation margin
+        // (CRE52.2): a finite threshold on its side.
+        if (csa && std::isfinite(csa->threshold_counterparty))
+        {
+            qm_::sa_ccr::MarginAgreement agreement;
+            agreement.threshold = csa->threshold_counterparty;
+            agreement.minimum_transfer_amount = csa->minimum_transfer_amount;
+            agreement.nica = csa->independent_amount;
+            agreement.margin_period_of_risk = csa->margin_period_of_risk;
+            c.margin = agreement;
+        }
+        return c;
+    }
+} // namespace
+
+/// The two-currency model of a `foreign` argument, on the domestic one.
+static qm_::CrossCurrencyHullWhiteModel second_currency_model(const py::dict &f, const qm_::HullWhiteCurveModel &model)
+{
+    const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
+    const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
+    const qm_::DiscountCurve discount = rate_curve(f["discount_times"].cast<std::vector<qm_::Time>>(),
+                                                   f["discount_factors"].cast<std::vector<qm_::Real>>());
+    if (f.contains("projection_times") != f.contains("projection_factors"))
+        throw qm_::InvalidInput("xva: the foreign projection curve needs its times and its factors");
+    // The index's own curve, when it is not the discount curve (#154 M6).
+    const qm_::DiscountCurve projection = f.contains("projection_times")
+                                              ? rate_curve(f["projection_times"].cast<std::vector<qm_::Time>>(),
+                                                           f["projection_factors"].cast<std::vector<qm_::Real>>())
+                                              : discount;
+    return qm_::CrossCurrencyHullWhiteModel(
+        model, qm_::HullWhiteCurveModel(hw.first, hw.second, discount, projection), f["spot"].cast<qm_::Real>(),
+        spot_volatility(f["fx_volatility"]),
+        qm_::CrossCurrencyHullWhiteModel::Correlations{std::get<0>(rho), std::get<1>(rho), std::get<2>(rho)});
+}
+
+/// The spread on the foreign leg at which a cross-currency basis swap is worth
+/// nothing today.
+static qm_::Real cross_currency_par_basis_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
+                                               std::pair<qm_::Real, qm_::Real> hull_white, const py::dict &foreign,
+                                               const py::dict &trade)
+{
+    const qm_::HullWhiteCurveModel model(hull_white.first, hull_white.second,
+                                         rate_curve(std::move(dt), std::move(dd)));
+    return qm_::par_cross_currency_basis(cross_currency_basis_swap(trade), second_currency_model(foreign, model));
+}
+
 static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_::Real> dd,
                                      std::pair<qm_::Real, qm_::Real> hull_white, const py::list &trades,
                                      const std::pair<std::vector<qm_::Time>, std::vector<qm_::Real>> &counterparty_hazard,
@@ -1008,15 +1134,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
     // How the exposure at default is measured (risk/capital.hpp): from a
     // supervisory description of each trade, or off the simulation itself.
-    bool internal_model = false;
-    if (!capital.is_none())
-    {
-        const auto method = item_or<std::string>(capital.cast<py::dict>(), "method", "sa_ccr");
-        if (method != "sa_ccr" && method != "internal_model")
-            throw qm_::InvalidInput("xva: unknown capital method '" + method +
-                                    "' (sa_ccr, internal_model)");
-        internal_model = method == "internal_model";
-    }
+    const bool internal_model = is_internal_model(capital);
 
     // Instruments are parsed while the GIL is held; the engine copies them.
     qm_::HullWhiteExposureEngine engine(model);
@@ -1046,16 +1164,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         const bool with_currency = has_second_currency(f);
         if (with_currency)
         {
-            const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
-            const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
-            two_currencies.emplace(
-                model,
-                qm_::HullWhiteCurveModel(hw.first, hw.second,
-                                         rate_curve(f["discount_times"].cast<std::vector<qm_::Time>>(),
-                                                    f["discount_factors"].cast<std::vector<qm_::Real>>())),
-                f["spot"].cast<qm_::Real>(), spot_volatility(f["fx_volatility"]),
-                qm_::CrossCurrencyHullWhiteModel::Correlations{std::get<0>(rho), std::get<1>(rho),
-                                                               std::get<2>(rho)});
+            two_currencies.emplace(second_currency_model(f, model));
         }
         if (f.contains("assets"))
         {
@@ -1156,11 +1265,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         // Initial margin both ways, projected by regression; the clean move
         // of the value needs the trades' cash flows.
         const py::dict m = initial_margin.cast<py::dict>();
-        qm_::DimSettings dim;
-        dim.confidence = item_or<qm_::Real>(m, "confidence", 0.99);
-        if (m.contains("im_today") && !m["im_today"].is_none())
-            dim.im_today = m["im_today"].cast<qm_::Real>();
-        inputs.initial_margin = dim;
+        inputs.initial_margin = margin_settings(m);
         inputs.initial_margin_spread = item_or<qm_::Real>(m, "spread", borrowing_spread);
         settings.keep_cashflows = true;
         // Where the margin comes from: the regression's own figure, the
@@ -1175,41 +1280,17 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
                                     "' (regression, regression_on_simm, simm)");
         settings.simm = inputs.margin_model != qm_::XvaInputs::MarginModel::Regression;
         settings.simm_version = item_or<std::string>(m, "simm_version", qm_::simm::default_version);
+        // What its delta is a sensitivity to (blueprint/wp/23-xva.md § #154 S2).
+        const auto simm_rates = item_or<std::string>(m, "simm_rates", "zero");
+        if (simm_rates == "market")
+            settings.simm_rates = qm_::SimmRates::Market;
+        else if (simm_rates != "zero")
+            throw qm_::InvalidInput("xva: unknown simm_rates '" + simm_rates + "' (zero, market)");
     }
     if (!capital.is_none())
     {
         const py::dict k = capital.cast<py::dict>();
-        qm_::CapitalInputs c;
-        c.method = internal_model ? qm_::ExposureMethod::InternalModel : qm_::ExposureMethod::SaCcr;
-        const auto future_ead = item_or<std::string>(k, "future_ead", "expected_profile");
-        if (future_ead == "path_by_path")
-            c.future_exposure = qm_::FutureExposure::PathByPath;
-        else if (future_ead != "expected_profile")
-            throw qm_::InvalidInput("xva: unknown future_ead '" + future_ead +
-                                    "' (expected_profile, path_by_path)");
-        if (future_ead == "path_by_path" && !internal_model)
-            throw qm_::InvalidInput("xva: the exposure at default of SA-CCR is path by path already; "
-                                    "future_ead is a choice of the internal models method");
-        c.trades = regulatory_trades;
-        c.pd = k["pd"].cast<qm_::Real>();
-        c.lgd = item_or<qm_::Real>(k, "lgd", 0.40);
-        c.large_financial = item_or<bool>(k, "large_financial", false);
-        c.sector = ba_cva_sector(item_or<std::string>(k, "sector", "other"));
-        c.quality = item_or<bool>(k, "investment_grade", false)
-                        ? qm_::ba_cva::CreditQuality::InvestmentGrade
-                        : qm_::ba_cva::CreditQuality::HighYieldOrNotRated;
-        // SA-CCR is margined when the counterparty posts variation margin
-        // (CRE52.2): a finite threshold on its side.
-        if (inputs.csa && std::isfinite(inputs.csa->threshold_counterparty))
-        {
-            qm_::sa_ccr::MarginAgreement agreement;
-            agreement.threshold = inputs.csa->threshold_counterparty;
-            agreement.minimum_transfer_amount = inputs.csa->minimum_transfer_amount;
-            agreement.nica = inputs.csa->independent_amount;
-            agreement.margin_period_of_risk = inputs.csa->margin_period_of_risk;
-            c.margin = agreement;
-        }
-        inputs.capital = c;
+        inputs.capital = capital_inputs(k, internal_model, regulatory_trades, inputs.csa);
         // SA-CCR's supervisory delta at each path's moneyness (#154 B5):
         // the engine keeps the underlying price of each European option.
         settings.option_underlying = !internal_model;
@@ -1391,6 +1472,7 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
         margin["curvature_posted"] = simm_today->posted.curvature;
         margin["total_posted"] = simm_today->posted.total();
         margin["version"] = simm_version;
+        margin["rates"] = settings.simm_rates == qm_::SimmRates::Market ? "market" : "zero";
         out["simm_today"] = margin;
     }
     else
@@ -1402,12 +1484,21 @@ static py::dict xva_netting_set_impl(std::vector<qm_::Time> dt, std::vector<qm_:
 
 namespace
 {
-    /// The first of qm::XvaOutput. The MVA and the KVA come after them, and
-    /// xva_sensitivities() asks for neither.
-    constexpr std::size_t kXvaOutputsGiven = 5;
-    const char *const kXvaOutputNames[kXvaOutputsGiven] = {"cva", "dva", "fca", "fba", "cva_unilateral"};
+    const char *const kXvaOutputNames[qm_::kXvaOutputs] = {"cva", "dva", "fca", "fba", "cva_unilateral", "mva", "kva"};
 
-    py::list quote_risks(const std::vector<qm_::XvaQuoteRisk> &risks)
+    /// The adjustments a run computed: the MVA with an initial margin, the KVA
+    /// with a capital.
+    std::vector<std::size_t> outputs_given(const qm_::XvaRiskInputs &inputs)
+    {
+        std::vector<std::size_t> given;
+        for (std::size_t o = 0; o < qm_::kXvaOutputs; ++o)
+            if ((inputs.initial_margin || o != static_cast<std::size_t>(qm_::XvaOutput::Mva)) &&
+                (inputs.capital || o != static_cast<std::size_t>(qm_::XvaOutput::Kva)))
+                given.push_back(o);
+        return given;
+    }
+
+    py::list quote_risks(const std::vector<qm_::XvaQuoteRisk> &risks, const std::vector<std::size_t> &given)
     {
         py::list out;
         for (const qm_::XvaQuoteRisk &q : risks)
@@ -1417,7 +1508,7 @@ namespace
             d["expiry"] = q.expiry;
             d["tenor"] = q.tenor;
             d["level"] = q.level;
-            for (std::size_t o = 0; o < kXvaOutputsGiven; ++o)
+            for (const std::size_t o : given)
                 d[kXvaOutputNames[o]] = estimate_dict(q.risk[o]);
             out.append(d);
         }
@@ -1513,7 +1604,9 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
                                        const py::object &csa, qm_::Real borrowing_spread, qm_::Real lending_spread,
                                        std::size_t paths, std::uint64_t seed, std::size_t threads,
                                        const std::string &sector, bool investment_grade,
-                                       qm_::Real exercise_smoothing, const py::object &foreign)
+                                       qm_::Real exercise_smoothing, const py::object &foreign,
+                                       const py::object &initial_margin, const py::object &capital,
+                                       qm_::Real wrong_way_b, bool wrong_way_everywhere, qm_::Real own_wrong_way_b)
 {
     // The market, rebuilt here from its quotes: the curve is their bootstrap,
     // a and σ the fit to the swaption vols, the counterparty's hazard rates
@@ -1564,6 +1657,8 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         if (with_currency)
         {
             vol_quotes.push_back(volatility_quotes(f));
+            if (f.contains("projection_times"))
+                throw qm_::InvalidInput("xva: the sensitivities are computed under one curve per currency");
             const qm_::Real spot = f["spot"].cast<qm_::Real>();
             const auto hw = f["hull_white"].cast<std::pair<qm_::Real, qm_::Real>>();
             const auto rho = f["correlations"].cast<std::tuple<qm_::Real, qm_::Real, qm_::Real>>();
@@ -1624,6 +1719,32 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         inputs.csa = csa_terms(c);
         inputs.cashflows = margin_period_cashflows(c);
     }
+    if (!initial_margin.is_none())
+    {
+        const py::dict m = initial_margin.cast<py::dict>();
+        if (const auto name = item_or<std::string>(m, "model", "regression"); name != "regression")
+            throw qm_::InvalidInput("xva: the sensitivities cover the initial margin by regression, not '" + name + "'");
+        inputs.initial_margin = margin_settings(m);
+        inputs.initial_margin_spread = item_or<qm_::Real>(m, "spread", borrowing_spread);
+    }
+    if (!capital.is_none())
+    {
+        const py::dict k = capital.cast<py::dict>();
+        if (k.contains("stressed_hull_white") && !k["stressed_hull_white"].is_none())
+            throw qm_::InvalidInput("xva: the sensitivities are those of the capital under the current calibration, "
+                                    "not of the larger of two");
+        inputs.capital = capital_inputs(k, is_internal_model(capital), regulatory_trades, inputs.csa);
+        // Those add_two_currency_trades() converts at the exchange rate.
+        for (const qm_::sa_ccr::Trade &t : regulatory_trades)
+            inputs.capital_follows_spot.push_back(
+                t.subclass == qm_::sa_ccr::SubClass::ForeignExchange ||
+                (t.subclass == qm_::sa_ccr::SubClass::InterestRate && two_factors && t.hedging_set == foreign_currency));
+        inputs.cost_of_capital = item_or<qm_::Real>(k, "cost_of_capital", 0.10);
+    }
+    inputs.wrong_way_b = wrong_way_b;
+    inputs.wrong_way_everywhere = wrong_way_everywhere;
+    inputs.own_wrong_way_b = own_wrong_way_b;
+    const std::vector<std::size_t> given = outputs_given(inputs);
     qm_::ExposureSimulationSettings settings;
     settings.paths = paths;
     settings.seed = seed;
@@ -1669,7 +1790,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
 
     py::dict out;
     py::dict adjustments;
-    for (std::size_t o = 0; o < kXvaOutputsGiven; ++o)
+    for (const std::size_t o : given)
         adjustments[kXvaOutputNames[o]] = estimate_dict(risks->values[o]);
     out["adjustments"] = adjustments;
     py::dict hw;
@@ -1684,18 +1805,18 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
         d["label"] = risks->labels[j];
         d["tenor"] = risks->tenors[j];
         d["level"] = risks->levels[j];
-        for (std::size_t o = 0; o < kXvaOutputsGiven; ++o)
+        for (const std::size_t o : given)
             d[kXvaOutputNames[o]] = estimate_dict(risks->risk(static_cast<qm_::XvaOutput>(o), j));
         model_risks.append(d);
     }
     out["model_risks"] = model_risks;
-    out["swap_rates"] = quote_risks(market->swap_rates);
-    out["swaption_vols"] = quote_risks(market->swaption_vols);
-    out["counterparty_spreads"] = quote_risks(market->counterparty_spreads);
-    out["own_credit"] = quote_risks(market->own_spreads);
-    out["others"] = quote_risks(market->others);
-    out["foreign_swap_rates"] = foreign_market ? quote_risks(foreign_market->swap_rates) : py::list();
-    out["foreign_swaption_vols"] = foreign_market ? quote_risks(foreign_market->swaption_vols) : py::list();
+    out["swap_rates"] = quote_risks(market->swap_rates, given);
+    out["swaption_vols"] = quote_risks(market->swaption_vols, given);
+    out["counterparty_spreads"] = quote_risks(market->counterparty_spreads, given);
+    out["own_credit"] = quote_risks(market->own_spreads, given);
+    out["others"] = quote_risks(market->others, given);
+    out["foreign_swap_rates"] = foreign_market ? quote_risks(foreign_market->swap_rates, given) : py::list();
+    out["foreign_swaption_vols"] = foreign_market ? quote_risks(foreign_market->swaption_vols, given) : py::list();
 
     // What the second factor is read on, or estimated: its spot, its market
     // volatility, its curve (a dividend yield, or the foreign zero rates),
@@ -1735,7 +1856,7 @@ static py::dict xva_sensitivities_impl(const std::vector<std::pair<qm_::Time, qm
                     if (about.back().empty() || about.back().back() != asset_names[k])
                         about.back().push_back(asset_names[k]);
         }
-        py::list rows = quote_risks(second);
+        py::list rows = quote_risks(second, given);
         for (std::size_t j = 0; j < about.size(); ++j)
             rows[j]["assets"] = about[j];
         second_factor = rows;
@@ -1789,6 +1910,10 @@ void register_xva(py::module_ &m)
           "lowest)], the quotes that would need a negative variance after the expiry before them, with the "
           "lowest volatility each could have had; and the model's Black volatilities at `expiries`. Raises "
           "when no quote can be fitted.");
+    m.def("cross_currency_par_basis", &cross_currency_par_basis_impl, py::arg("discount_times"),
+          py::arg("discount_factors"), py::arg("hull_white"), py::arg("foreign"), py::arg("trade"),
+          "The spread on the foreign leg at which a 'cross_currency_basis_swap' is worth nothing today: "
+          "`foreign` and `trade` as xva_netting_set takes them, the trade's foreign_spread being ignored.");
     m.def("xva_netting_set", &xva_netting_set_impl, py::arg("discount_times"), py::arg("discount_factors"),
           py::arg("hull_white"), py::arg("trades"), py::arg("counterparty_hazard"), py::arg("own_hazard"),
           py::arg("lgd_counterparty") = 0.6, py::arg("lgd_own") = 0.6, py::arg("csa") = py::none(),
@@ -1807,9 +1932,10 @@ void register_xva(py::module_ &m)
           "quantity: a rates-only payoff script); hazard curves are (times, hazards); csa a dict of its "
           "terms or None; historical (a, theta, sigma) adds the risk-measure profiles. initial_margin "
           "(a dict: confidence, im_today, spread, model 'regression' | 'regression_on_simm' | 'simm', "
-          "simm_version, one of simm_versions()) "
+          "simm_version, one of simm_versions(); simm_rates 'zero' | 'market', what SIMM's delta is a "
+          "sensitivity to) "
           "projects the margin both parties post and gives the MVA — by regression, or as ISDA SIMM "
-          "from the sensitivities of each path (swaps and European swaptions only); "
+          "from the sensitivities of each path (swaps, European and Bermudan swaptions, scripts; Bermudans, scripts and simm_rates 'market' on the CPU); "
           "collateral_spread (what the CSA pays over the discount rate) the ColVA; capital (a dict: pd, lgd, "
           "sector, investment_grade, large_financial, cost_of_capital, method 'sa_ccr' | "
           "'internal_model') the IRB and BA-CVA capital and the KVA, on an exposure at default "
@@ -1829,7 +1955,11 @@ void register_xva(py::module_ &m)
           "by period, as a share's volatility below) adds a second currency: trades are then swaps "
           "and swaptions with currency 'domestic' | 'foreign', kind 'fx_forward' (strike, maturity, "
           "notional in foreign currency) and kind 'cross_currency_swap' (maturity, foreign_notional, "
-          "domestic_notional, foreign_rate, domestic_rate, frequency, receive_foreign); everything is "
+          "domestic_notional, foreign_rate, domestic_rate, frequency, receive_foreign) and kind "
+          "'cross_currency_basis_swap', floating for floating (maturity, foreign_notional, domestic_notional, "
+          "foreign_spread, frequency, receive_foreign, resets: the domestic notional back at the spot at "
+          "each period, foreign_index 'projection' | 'discount'); projection_times and projection_factors: "
+          "the curve the foreign index is read on, when it is not the discount curve; everything is "
           "in domestic currency, on the CPU, without the historical measure or SIMM. "
           "foreign with assets (a list of dicts: name, spot, dividend_yield, volatility, rate_correlation, "
           "index) holds shares instead, each with a known yield and lognormal under the Hull-White rate; "
@@ -1867,7 +1997,8 @@ void register_xva(py::module_ &m)
           py::arg("borrowing_spread") = 0.0, py::arg("lending_spread") = 0.0, py::arg("paths") = 5000,
           py::arg("seed") = 42, py::arg("threads") = 0, py::arg("sector") = "other",
           py::arg("investment_grade") = false, py::arg("exercise_smoothing") = 0.05,
-          py::arg("foreign") = py::none(),
+          py::arg("foreign") = py::none(), py::arg("initial_margin") = py::none(), py::arg("capital") = py::none(),
+          py::arg("wrong_way_b") = 0.0, py::arg("wrong_way_everywhere") = false, py::arg("own_wrong_way_b") = 0.0,
           "Sensitivities of CVA, DVA, FCA and FBA of a netting set of swaps, European and Bermudan swaptions "
           "(the last by a regression, which is differentiated) and options on shares to every "
           "market quote, by adjoint differentiation (blueprint/wp/23-xva.md, lot X8). The market is rebuilt "
@@ -1890,7 +2021,12 @@ void register_xva(py::module_ &m)
           "swap_rates [(tenor, rate)] and swaption_vols [(expiry, tenor, normal vol)] in foreign, the "
           "quotes its curve and its Hull-White model were built from, foreign_swap_rates and "
           "foreign_swaption_vols replace the foreign zero rates and the foreign rate model's "
-          "parameters in second_factor.");
+          "parameters in second_factor. initial_margin, capital, wrong_way_b, wrong_way_everywhere and "
+          "own_wrong_way_b, as in xva_netting_set, add the MVA and the KVA to every row and change the other "
+          "adjustments as they do there; others then holds the margin spread, the cost of capital and the "
+          "wrong-way parameters. The margin is the regression's alone, the capital has no stressed calibration "
+          "and no exposure at default path by path, and SA-CCR takes no Bermudan and no option beside a second "
+          "factor.");
     m.def("estimate_historical_rate_dynamics", &estimate_historical_rate_dynamics_impl, py::arg("rates"),
           py::arg("dt"),
           "Maximum-likelihood (a, theta, sigma) of a mean-reverting Gaussian short rate from a series "

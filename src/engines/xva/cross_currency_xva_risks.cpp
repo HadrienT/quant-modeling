@@ -886,8 +886,12 @@ namespace quantModeling
                     balance_after_call(T(0.0), variation_margin_required(value, f.plan.terms), f.plan.terms);
             }
             if (f.adjustments.any())
+            {
                 build_adjustments(f.adjustments, f, p, [&m](Time t)
                                   { return m.domestic.log_discount(t); }, value, s.adjustments);
+                if (!f.adjustments.spot_unmargined.empty())
+                    s.adjustments.spot_ratio = T(p.assets.front().spot / f.adjustments.spot);
+            }
         }
 
         template <class T>
@@ -1630,6 +1634,7 @@ namespace quantModeling
         owner = {0, 0};
         add_credit_and_funding(add, inputs, f, p);
         f.adjustments = plan_adjustments(inputs, f.times, f.plan, std::vector<int>(trades_.size(), -1), {});
+        f.adjustments.spot = asset(0).spot();
         add_extra_inputs(add, inputs, f.adjustments, p.extra);
 
         // How the fitted premiums move with the inputs of the paths: the pilot

@@ -83,7 +83,26 @@ namespace quantModeling::scripting::ir
         int last0() const { return n_model + n_vars + 1; } ///< F of asset a at last0() + 2a, v at + 1
         int surv0() const { return last0() + (last_step ? 2 * n_assets : 0); }
         int ko() const { return surv0() + n_surv; }
-        int n_state() const { return ko() + (knock_out ? 1 : 0); }
+        /// The payoff integrated along the spot's own Brownian motion W (#747,
+        /// ir_preintegration.hpp). The model's slots are then ln S, the
+        /// variance (Heston), c and w at n_model - 2 and - 1 -- ln S moves by
+        /// c per unit of y = W(T) / sqrt(T), and w is the draws' own y so far
+        /// -- and `n_integral` slots follow the payoff. The step row's
+        /// column `dir_col` is sqrt(dt / T).
+        bool preintegrated = false;
+        int n_integral = 0;
+        int dir_col = -1;
+        int integral0() const { return ko() + (knock_out ? 1 : 0); }
+        int n_state() const { return integral0() + n_integral; }
+        /// Rough Bergomi's factors (DeviceModel::Roughness), after every
+        /// other slot: the path's array holds n_slots() of them, but no
+        /// checkpoint does -- they and slot 1, the Volterra Gaussian the
+        /// variance is read from, are functions of the draws alone. No
+        /// adjoint enters them, and only slot 1 is read by one.
+        int n_rough = 0;
+        int rough0() const { return n_state(); }
+        int n_slots() const { return n_state() + n_rough; }
+        bool driven_by_draws_alone(int slot) const { return n_rough > 0 && (slot == 1 || slot >= rough0()); }
 
         // theta: the differentiable parameters first, in the CPU model's
         // label order (mc::dual_directions), then what is not differentiated
@@ -91,11 +110,17 @@ namespace quantModeling::scripting::ir
         int th_spot = 0, th_rate = 0, th_div = 0, th_vol = 0;
         int th_chol = -1;   ///< n_assets^2, row-major (several assets, Black-Scholes)
         int th_heston = -1; ///< v0, kappa, theta, xi, rho
-        int th_grid = -1;   ///< the local-vol grid, K-major
-        int th_rates = -1;  ///< Heston-Hull-White: rho_{v,r}, then the spot's loading on the rate's noise
-        int th_table = -1;  ///< Heston-Hull-White: its coupling tables (DeviceModel::hhw), after the scalars
-        int n_theta = 0;    ///< without the grid
-        int n_risks = 0;    ///< leading thetas that are risks (then the grid's points)
+        int th_rough = -1;  ///< rough Bergomi's xi0, eta, rho; xi0 is not read (the curve is data)
+        /// The step row's first of the scheme's coefficients, the same at
+        /// every step: near0, near1, then decay, gain0 and gain1 of every
+        /// factor. Not theta, where they would follow the pillars, whose
+        /// count the compiled source must not hold (#560).
+        int rough_scheme_col0 = -1;
+        int th_grid = -1;  ///< the local-vol grid, K-major
+        int th_rates = -1; ///< Heston-Hull-White: rho_{v,r}, then the spot's loading on the rate's noise
+        int th_table = -1; ///< Heston-Hull-White: its coupling tables (DeviceModel::hhw), after the scalars
+        int n_theta = 0;   ///< without the grid
+        int n_risks = 0;   ///< leading thetas that are risks (then the grid's points)
 
         // data rows
         int step_cols = 0; ///< per step
@@ -173,6 +198,10 @@ namespace quantModeling::scripting::ir
         /// 0 is the numeraire). -1: no vol(), or a model whose vol is a
         /// parameter or the state's variance alone.
         int vol_col = -1;
+        /// Rough Bergomi, a script with vol(): the date row's first of two
+        /// columns, the forward variance and the Wick exponential's
+        /// compensator at the grid date the event is read at.
+        int rough_vol_col0 = -1;
     };
 
     /// The layout of a script on a model kind; `max_df` from the script's
@@ -183,6 +212,10 @@ namespace quantModeling::scripting::ir
     PathLayout path_layout(DeviceModel::Kind kind, int n_assets, const Script &script, bool risk,
                            bool last_step = false, bool half = false, bool milstein = false, bool curve = false,
                            int pillars = 0);
+
+    /// A monitored quantity of a model without a closed form over its last
+    /// step: the payoff of the simulated spot S. Not a survival or a knock-out.
+    std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S);
 
     /// The whole program.
     struct PathProgram

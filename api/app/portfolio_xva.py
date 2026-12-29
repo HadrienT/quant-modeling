@@ -52,6 +52,7 @@ from .xva_schemas import (
     EQUITY_BUCKETS_DESCRIPTION,
     EquityBuckets,
     ISSUER_DESCRIPTION,
+    EURO_TWO_CURVES_DESCRIPTION,
     VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     WRONG_WAY_RATES_DESCRIPTION,
     XvaSensitivitiesRequest,
@@ -94,6 +95,11 @@ class PortfolioXvaRequest(BaseModel):
         # A factory, so that the generated client may leave the field out.
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
+    )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description=EURO_TWO_CURVES_DESCRIPTION,
     )
     wrong_way_everywhere: bool = Field(
         # A factory, so that the generated client may leave the field out.
@@ -599,6 +605,7 @@ def request(req: PortfolioXvaRequest) -> XvaRequest:
         wrong_way_rates=req.wrong_way_rates,
         jump_at_default=req.jump_at_default,
         volatility_term_structure=req.volatility_term_structure,
+        euro_two_curves=req.euro_two_curves,
         wrong_way_everywhere=req.wrong_way_everywhere,
         own_wrong_way_risk=req.own_wrong_way_risk,
         funding_detail=req.funding_detail,
@@ -688,6 +695,12 @@ class PortfolioXvaSensitivitiesRequest(BaseModel):
         default_factory=lambda: False,
         description=VOLATILITY_TERM_STRUCTURE_DESCRIPTION,
     )
+    euro_two_curves: bool = Field(
+        # A factory, so that the generated client may leave the field out.
+        default_factory=lambda: False,
+        description="As in the valuation; refused here for a netting set with euros: "
+        "the sensitivities are computed under one euro curve",
+    )
     paths: int = Field(default=5000, ge=1000, le=20000)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
@@ -718,6 +731,7 @@ def compute_sensitivities(
         sector=party.sector,
         equity_buckets=req.equity_buckets,
         volatility_term_structure=req.volatility_term_structure,
+        euro_two_curves=req.euro_two_curves,
         paths=req.paths,
         seed=req.seed,
     )

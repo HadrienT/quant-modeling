@@ -313,8 +313,8 @@ namespace quantModeling::scripting::ir
         class Reverse
         {
           public:
-            Reverse(const Block &src, std::int32_t n_risks)
-                : src_(src), r_(src), b_(r_.b), n_(static_cast<std::int32_t>(src.code.size())), n_risks_(n_risks)
+            Reverse(const Block &src, std::int32_t n_risks, const std::vector<std::int32_t> &passive)
+                : src_(src), r_(src), b_(r_.b), n_(static_cast<std::int32_t>(src.code.size())), n_risks_(n_risks), passive_(passive)
             {
             }
 
@@ -328,7 +328,7 @@ namespace quantModeling::scripting::ir
                     {
                         if (in.c != kPrimal)
                             throw InvalidInput("script IR: the adjoint is taken of a primal block");
-                        if (!slot_.count(in.a))
+                        if (!is_passive(in.a) && !slot_.count(in.a))
                             slot_[in.a] = next_++, read.push_back(in.a);
                     }
                     else if (in.op == Op::Theta && in.a < n_risks_ && !theta_.count(in.a))
@@ -341,6 +341,8 @@ namespace quantModeling::scripting::ir
                 {
                     if (o.cls != Op::State || o.tag != kPrimal)
                         throw InvalidInput("script IR: the adjoint is taken of a primal block");
+                    if (is_passive(o.index))
+                        continue;
                     written.push_back(o.index);
                     if (!slot_.count(o.index))
                         slot_[o.index] = next_++;
@@ -353,7 +355,8 @@ namespace quantModeling::scripting::ir
                 // Seeds: the adjoint of what the block wrote; a slot it only
                 // read keeps its adjoint and adds to it.
                 for (const Out &o : src_.outs)
-                    accumulate(o.value, b_.input(Op::State, o.index, kAdjoint));
+                    if (!is_passive(o.index))
+                        accumulate(o.value, b_.input(Op::State, o.index, kAdjoint));
                 for (std::int32_t slot : read)
                     if (std::find(written.begin(), written.end(), slot) == written.end())
                         at(n_ + slot_[slot]) = b_.input(Op::State, slot, kAdjoint);
@@ -389,7 +392,12 @@ namespace quantModeling::scripting::ir
                 if (i >= n_)
                     return true;
                 const Inst &in = code(i);
-                return differentiable(in) && !(in.op == Op::Theta && in.a >= n_risks_);
+                return differentiable(in) && !(in.op == Op::Theta && in.a >= n_risks_) &&
+                       !(in.op == Op::State && is_passive(in.a));
+            }
+            bool is_passive(std::int32_t slot) const
+            {
+                return std::find(passive_.begin(), passive_.end(), slot) != passive_.end();
             }
             void accumulate(std::int32_t i, std::int32_t v)
             {
@@ -682,6 +690,7 @@ namespace quantModeling::scripting::ir
             Builder &b_;
             std::int32_t n_;
             std::int32_t n_risks_;
+            const std::vector<std::int32_t> &passive_; ///< state slots without an adjoint
             std::int32_t next_ = 0;
             std::map<std::int32_t, std::int32_t> slot_, theta_;         ///< state slot / parameter -> its entry after the values
             std::vector<std::int32_t> adj_;                             ///< per value, then per slot and parameter: its adjoint so far
@@ -689,9 +698,9 @@ namespace quantModeling::scripting::ir
         };
     } // namespace
 
-    Block adjoint(const Block &b, std::int32_t n_risks)
+    Block adjoint(const Block &b, std::int32_t n_risks, const std::vector<std::int32_t> &passive)
     {
-        return Reverse(b, n_risks).run();
+        return Reverse(b, n_risks, passive).run();
     }
 
     PathProgram tangent(const PathProgram &p, const std::vector<std::int32_t> &dirs)
@@ -700,6 +709,8 @@ namespace quantModeling::scripting::ir
             if (d < 0 || d >= p.layout.n_risks)
                 throw InvalidInput("script IR: a tangent direction is one of the model's scalar parameters (the "
                                    "grid's points take the adjoint)");
+        if (p.layout.n_rough > 0)
+            throw InvalidInput("script IR: rough Bergomi's risks are the adjoint's");
         PathProgram out;
         out.layout = p.layout;
         out.init = tangent(p.init, dirs);
@@ -713,10 +724,14 @@ namespace quantModeling::scripting::ir
     {
         PathProgram out;
         out.layout = p.layout;
-        out.init = adjoint(p.init, p.layout.n_risks);
-        out.step = adjoint(p.step, p.layout.n_risks);
+        std::vector<std::int32_t> passive;
+        for (int slot = 0; slot < p.layout.n_slots(); ++slot)
+            if (p.layout.driven_by_draws_alone(slot))
+                passive.push_back(slot);
+        out.init = adjoint(p.init, p.layout.n_risks, passive);
+        out.step = adjoint(p.step, p.layout.n_risks, passive);
         for (const Block &e : p.events)
-            out.events.push_back(adjoint(e, p.layout.n_risks));
+            out.events.push_back(adjoint(e, p.layout.n_risks, passive));
         return out;
     }
 
@@ -889,7 +904,7 @@ namespace quantModeling::scripting::ir
                             double weight, DerivativeScratch &w, double *gradient, long stride)
     {
         const PathLayout &l = primal.layout;
-        const auto ns = static_cast<std::size_t>(l.n_state());
+        const auto ns = static_cast<std::size_t>(l.n_slots());
         const auto nf = static_cast<std::size_t>(l.factors);
         w.state.assign(ns, 0.0);
         w.val.resize(std::max(longest_block(primal), longest_block(adj)));
