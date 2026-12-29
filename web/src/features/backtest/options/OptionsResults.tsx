@@ -2,13 +2,14 @@ import type { BacktestOptions } from "@/shared/api";
 import { formatDuration, formatNumber, formatSigned } from "@/shared/format";
 import { PanelHeader } from "@/shared/ui";
 import { GrowthChart } from "@/shared/viz";
-import { PNL_PARTS } from "./form";
+import { PNL_PARTS, unusableDates } from "./form";
 import { OptionsJournal } from "./OptionsJournal";
+import { UnusableDays } from "./UnusableDays";
 
 /**
  * An option strategy's result: the final equity and its change, the P&L
- * split that adds up to it, the equity curve, the journal and the
- * conventions the engine ran under.
+ * split that adds up to it, the equity curve, the days whose data could not
+ * be used, the journal and the conventions the engine ran under.
  */
 export function OptionsResults({ data }: { data: BacktestOptions }) {
 	const last = data.equity[data.equity.length - 1] ?? 0;
@@ -54,16 +55,26 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 					subtitle="Cash plus the options at their mark: the mid, else Black-76 at the last implied vol."
 					dates={data.dates}
 					series={[{ label: "Equity", values: data.equity }]}
+					marks={unusableDates(data)}
+					marksLabel="Day without usable data"
 					yLabel="USD"
 					height={300}
 				/>
 			</div>
+			<UnusableDays data={data} />
 			<OptionsJournal journal={data.journal} />
 			<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-md border border-hairline bg-surface p-4 text-sm">
 				<dt className="text-ink-muted">Marks</dt>
 				<dd className="font-mono text-ink">
 					{formatNumber(data.marks.mid ?? 0, "integer")} at the mid,{" "}
-					{formatNumber(data.marks.model ?? 0, "integer")} by the model
+					{formatNumber(data.marks.model ?? 0, "integer")} by the model,{" "}
+					{formatNumber(data.marks.index ?? 0, "integer")} on the index close,{" "}
+					{formatNumber(data.marks.carried ?? 0, "integer")} kept from the day
+					before
+				</dd>
+				<dt className="text-ink-muted">Crossed quotes</dt>
+				<dd className="font-mono text-ink">
+					{formatNumber(data.crossed_quotes, "integer")} read, not used
 				</dd>
 				<dt className="text-ink-muted">Parity checks</dt>
 				<dd className="font-mono text-ink">

@@ -131,6 +131,27 @@ def test_a_put_write_runs_on_the_history_and_adds_up(store):
     assert "50% of the quoted half-spread" in result["conventions"]
 
 
+def test_a_day_without_a_forward_is_shown_and_does_not_stop_the_run(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    clean = options.run_option_strategy(request)
+    assert clean.unusable_days.date == [] and clean.crossed_quotes == 0
+
+    lost = store.days[5]
+    monkeypatch.setattr(
+        db,
+        "option_history_terms",
+        lambda *a: [t for t in store.terms(*a) if t[0] != lost],
+    )
+    result = options.run_option_strategy(request)
+    days = result.unusable_days
+    assert days.date == [lost]
+    assert days.expiry == [clean.journal.expiry[0]]
+    assert (days.reason, days.action) == (["no_forward"], ["marked_at_mid"])
+    assert result.equity == pytest.approx(clean.equity)
+
+
 def test_the_weeklies_settle_on_the_close_and_read_no_settlement(store):
     inputs = options.option_inputs("SPXW", "optionsdx", START, store.days[-1], 1e6)
     assert inputs.settlements is None and inputs.facts["settlement"] == "cash_pm"
