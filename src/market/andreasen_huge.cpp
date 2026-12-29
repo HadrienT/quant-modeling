@@ -564,12 +564,48 @@ namespace quantModeling
         return AndreasenHugeSurface(std::move(slices));
     }
 
-    std::vector<Real> andreasen_huge_maturities(const AndreasenHugeSurface &surface, std::size_t n_maturities)
+    std::vector<Real> andreasen_huge_maturities(const AndreasenHugeSurface &surface, const ForwardCurve &forwards,
+                                                std::size_t n_maturities)
     {
         std::vector<Real> ends;
         for (const AndreasenHugeSlice &s : surface.slices())
             ends.push_back(s.ttm);
-        return local_vol_maturities(ends, std::max(n_maturities, 3 * ends.size()));
+
+        // Closer than this (the PDE's kJumpSegment), two columns are the two sides of one
+        // jump: an expiry's 1e-9 T, a dividend's two pillars.
+        constexpr Real kOneJump = 1e-5;
+        std::vector<std::pair<Real, Real>> jumps;
+        const std::vector<Time> &t = forwards.pillar_times();
+        const std::vector<Real> &y = forwards.pillar_log_forwards();
+        for (std::size_t i = 0; i + 1 < t.size(); ++i)
+            if (t[i] > 0.0 && t[i + 1] <= ends.back() && t[i + 1] - t[i] < kOneJump && y[i + 1] != y[i])
+                jumps.emplace_back(t[i], t[i + 1]);
+
+        const auto columns = [&](std::size_t n)
+        {
+            std::vector<Real> out = local_vol_maturities(ends, n);
+            for (auto [before, after] : jumps)
+            {
+                // The columns already around the dividend make one jump with
+                // it: a dividend on an expiry has two columns, not four.
+                const auto first = std::upper_bound(out.begin(), out.end(), before - kOneJump);
+                const auto last = std::lower_bound(first, out.end(), after + kOneJump);
+                if (first != last)
+                    before = std::min(before, *first), after = std::max(after, *(last - 1));
+                out.insert(out.erase(first, last), {before, after});
+            }
+            return out;
+        };
+        // The smallest grid with n_maturities columns, the dividends' included:
+        // given the size of a grid it built, this function returns that grid,
+        // which is what the superbucket asks of it.
+        // A dividend adds two columns at most, hence where the search starts.
+        const std::size_t least = 3 * ends.size(), added = 2 * jumps.size();
+        std::size_t n = std::max(least, n_maturities - std::min(n_maturities, added));
+        std::vector<Real> out = columns(n);
+        while (out.size() < n_maturities && n < least + n_maturities)
+            out = columns(++n);
+        return out;
     }
 
     namespace
@@ -747,7 +783,7 @@ namespace quantModeling
     {
         const ForwardCurve fwd = forwards ? *forwards : ForwardCurve::flat(spot, rate, dividend);
         const GridLocalVol grid = build_local_vol_grid(surface, fwd, k_min, k_max, n_strikes,
-                                                       andreasen_huge_maturities(surface, n_maturities));
+                                                       andreasen_huge_maturities(surface, fwd, n_maturities));
         const std::vector<std::vector<Real>> vegas = andreasen_huge_quote_vegas(
             quotes, surface, andreasen_huge_levels_adjoint(surface, fwd, grid, dV_dsigma_loc), settings);
         SuperbucketResult out;

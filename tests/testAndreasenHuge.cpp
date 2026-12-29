@@ -71,7 +71,7 @@ namespace quantModeling
 
         GridLocalVol grid_of(const AndreasenHugeSurface &surface, const ForwardCurve &curve)
         {
-            const std::vector<Real> T = andreasen_huge_maturities(surface, 30);
+            const std::vector<Real> T = andreasen_huge_maturities(surface, curve, 30);
             const AndreasenHugeRange r = andreasen_huge_grid_range(surface, curve, T);
             return build_local_vol_grid(surface, curve, r.k_min, r.k_max, 201, T);
         }
@@ -151,6 +151,37 @@ namespace quantModeling
         EXPECT_NEAR(gamma(0.25) / gamma(4.0), 1.0, 0.1);
     }
 
+    TEST(AndreasenHuge, TheGridJumpsWithTheForwardOnADividend)
+    {
+        // Between two expiries the local vol is constant in T at a fixed
+        // ln(K / F), so at a fixed strike it jumps with the forward on an
+        // ex-date. #917: on SPY the grid blended the two sides over months.
+        const std::vector<Real> ttms = {0.1, 0.5, 1.0};
+        const AndreasenHugeSurface s = calibrate_andreasen_huge(market(ttms, skewed_iv), ttms);
+        // inside an interval, twice, and on an expiry
+        const ForwardCurve curve = cash_dividend_forward_curve(100.0, 0.03, 0.0, {0.31, 0.5, 0.83}, {2.0, 2.0, 2.0}, 1.0);
+        const std::vector<Real> T = andreasen_huge_maturities(s, curve, 5);
+        EXPECT_EQ(T.size(), 9u + 2u + 2u); // the dividend on the expiry shares its two columns
+        EXPECT_TRUE(std::is_sorted(T.begin(), T.end()));
+        EXPECT_EQ(andreasen_huge_maturities(s, curve, T.size()), T);
+        for (const std::size_t n : {20u, 41u, 60u})
+        {
+            const std::vector<Real> more = andreasen_huge_maturities(s, curve, n);
+            EXPECT_GE(more.size(), n);
+            EXPECT_EQ(andreasen_huge_maturities(s, curve, more.size()), more);
+        }
+        // columns less than a jump apart: still as many as asked for
+        const std::vector<Real> dense = andreasen_huge_maturities(s, curve, 120000);
+        EXPECT_GE(dense.size(), 120000u);
+        EXPECT_TRUE(std::is_sorted(dense.begin(), dense.end()));
+        const AndreasenHugeRange r = andreasen_huge_grid_range(s, curve, T);
+        const GridLocalVol grid = build_local_vol_grid(s, curve, r.k_min, r.k_max, 401, T);
+        for (const Real t : {0.05, 0.2, 0.309, 0.311, 0.4, 0.499, 0.501, 0.7, 0.829, 0.831, 0.95})
+            for (const Real K : {80.0, 90.0, 100.0, 110.0})
+                EXPECT_NEAR(grid.value(K, t), s.local_vol(std::log(K / curve.forward(t)), t), 5e-4)
+                    << "T=" << t << " K=" << K;
+    }
+
     TEST(AndreasenHuge, TheExpiriesFittedAreSpacedAndKeepTheLongest)
     {
         const std::vector<Real> ttms = {0.005, 0.02, 0.022, 0.1, 0.11, 0.5, 1.0, 1.1};
@@ -174,54 +205,60 @@ namespace quantModeling
 
     TEST(AndreasenHugeSuperbucket, EachVegaIsTheQuoteMovedAndTheSurfaceRecalibrated)
     {
-        // Quotes with noise, so that the fits have residuals, and a function
-        // of every cell of the grid, so that every level counts.
-        const std::vector<Real> ttms = {0.1, 0.3, 0.8};
-        Quotes quotes = market(ttms, skewed_iv, 18);
-        for (std::size_t e = 0; e < quotes.size(); ++e)
-            for (std::size_t i = 0; i < quotes[e].size(); ++i)
-                quotes[e][i].market_iv += 0.004 * std::sin(7.0 * static_cast<Real>(i) + static_cast<Real>(e));
-        const AndreasenHugeSettings st = coarse();
-        const ForwardCurve curve = ForwardCurve::flat(100.0, 0.03, 0.0);
-        const std::size_t nK = 60, nT = 12;
-        const Real k_min = -0.7, k_max = 0.6;
-        std::vector<Real> c(nK * nT);
-        for (std::size_t i = 0; i < c.size(); ++i)
-            c[i] = std::sin(0.37 * static_cast<Real>(i)) + 0.5;
-        const auto value = [&](const Quotes &q)
+        // a flat curve, then dividends inside two intervals and on an expiry
+        for (const ForwardCurve &curve :
+             {ForwardCurve::flat(100.0, 0.03, 0.0),
+              cash_dividend_forward_curve(100.0, 0.03, 0.0, {0.2, 0.3, 0.6}, {2.0, 2.0, 2.0}, 0.8)})
         {
-            const AndreasenHugeSurface s = calibrate_andreasen_huge(q, ttms, st);
-            const GridLocalVol g = build_local_vol_grid(s, curve, k_min, k_max, nK, andreasen_huge_maturities(s, nT));
-            Real v = 0.0;
+            SCOPED_TRACE(curve.pillar_times().size());
+            // Quotes with noise, so that the fits have residuals, and a function
+            // of every cell of the grid, so that every level counts.
+            const std::vector<Real> ttms = {0.1, 0.3, 0.8};
+            Quotes quotes = market(ttms, skewed_iv, 18);
+            for (std::size_t e = 0; e < quotes.size(); ++e)
+                for (std::size_t i = 0; i < quotes[e].size(); ++i)
+                    quotes[e][i].market_iv += 0.004 * std::sin(7.0 * static_cast<Real>(i) + static_cast<Real>(e));
+            const AndreasenHugeSettings st = coarse();
+            const std::size_t nK = 60, nT = andreasen_huge_maturities(calibrate_andreasen_huge(quotes, ttms, st), curve, 12).size();
+            const Real k_min = -0.7, k_max = 0.6;
+            std::vector<Real> c(nK * nT);
             for (std::size_t i = 0; i < c.size(); ++i)
-                v += c[i] * g.sigma_loc()[i];
-            return v;
-        };
-        const SuperbucketResult r = andreasen_huge_superbucket(quotes, calibrate_andreasen_huge(quotes, ttms, st), st,
-                                                               100.0, 0.03, 0.0, k_min, k_max, nK, nT, c, &curve);
-        ASSERT_EQ(r.quotes.size(), 3u * 18u);
-        Real scale = 0.0, total = 0.0;
-        for (const QuoteVega &v : r.quotes)
-            scale = std::max(scale, std::fabs(v.vega)), total += v.vega;
-        constexpr Real h = 1e-4;
-        // a wing, the money and the other wing, on every expiry: the first
-        // one's quotes reach the later levels through the state only
-        for (const std::size_t e : {0u, 1u, 2u})
-            for (const std::size_t i : {1u, 9u, 16u})
+                c[i] = std::sin(0.37 * static_cast<Real>(i)) + 0.5;
+            const auto value = [&](const Quotes &q)
             {
-                Quotes up = quotes, dn = quotes;
-                up[e][i].market_iv += h, dn[e][i].market_iv -= h;
-                const Real bumped = (value(up) - value(dn)) / (2.0 * h);
-                const QuoteVega &v = r.quotes[e * 18 + i];
-                EXPECT_EQ(v.slice, e);
-                EXPECT_NEAR(v.strike, curve.forward(ttms[e]) * std::exp(quotes[e][i].log_moneyness), 1e-9);
-                EXPECT_NEAR(v.vega, bumped, 2e-3 * scale) << "expiry " << e << " quote " << i;
-            }
-        Quotes up = quotes, dn = quotes;
-        for (std::size_t e = 0; e < quotes.size(); ++e)
-            for (std::size_t i = 0; i < quotes[e].size(); ++i)
-                up[e][i].market_iv += h, dn[e][i].market_iv -= h;
-        EXPECT_NEAR(total, (value(up) - value(dn)) / (2.0 * h), 2e-3 * std::fabs(total));
+                const AndreasenHugeSurface s = calibrate_andreasen_huge(q, ttms, st);
+                const GridLocalVol g = build_local_vol_grid(s, curve, k_min, k_max, nK, andreasen_huge_maturities(s, curve, nT));
+                Real v = 0.0;
+                for (std::size_t i = 0; i < c.size(); ++i)
+                    v += c[i] * g.sigma_loc()[i];
+                return v;
+            };
+            const SuperbucketResult r = andreasen_huge_superbucket(quotes, calibrate_andreasen_huge(quotes, ttms, st), st,
+                                                                   100.0, 0.03, 0.0, k_min, k_max, nK, nT, c, &curve);
+            ASSERT_EQ(r.quotes.size(), 3u * 18u);
+            Real scale = 0.0, total = 0.0;
+            for (const QuoteVega &v : r.quotes)
+                scale = std::max(scale, std::fabs(v.vega)), total += v.vega;
+            constexpr Real h = 1e-4;
+            // a wing, the money and the other wing, on every expiry: the first
+            // one's quotes reach the later levels through the state only
+            for (const std::size_t e : {0u, 1u, 2u})
+                for (const std::size_t i : {1u, 9u, 16u})
+                {
+                    Quotes up = quotes, dn = quotes;
+                    up[e][i].market_iv += h, dn[e][i].market_iv -= h;
+                    const Real bumped = (value(up) - value(dn)) / (2.0 * h);
+                    const QuoteVega &v = r.quotes[e * 18 + i];
+                    EXPECT_EQ(v.slice, e);
+                    EXPECT_NEAR(v.strike, curve.forward(ttms[e]) * std::exp(quotes[e][i].log_moneyness), 1e-9);
+                    EXPECT_NEAR(v.vega, bumped, 2e-3 * scale) << "expiry " << e << " quote " << i;
+                }
+            Quotes up = quotes, dn = quotes;
+            for (std::size_t e = 0; e < quotes.size(); ++e)
+                for (std::size_t i = 0; i < quotes[e].size(); ++i)
+                    up[e][i].market_iv += h, dn[e][i].market_iv -= h;
+            EXPECT_NEAR(total, (value(up) - value(dn)) / (2.0 * h), 2e-3 * std::fabs(total));
+        }
     }
 
     TEST(AndreasenHugePipeline, TheGridAndTheReportsAreTheSurfaces)

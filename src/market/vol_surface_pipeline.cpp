@@ -261,7 +261,7 @@ namespace quantModeling
                 quoted_k_min = std::min(quoted_k_min, r.band.lo);
             }
             const ForwardCurve fwd = forwards ? *forwards : ForwardCurve::flat(spot, rate, dividend);
-            const std::vector<Real> T_grid = andreasen_huge_maturities(surface, n_maturities);
+            const std::vector<Real> T_grid = andreasen_huge_maturities(surface, fwd, n_maturities);
             const AndreasenHugeRange range = andreasen_huge_grid_range(surface, fwd, T_grid);
             const auto cells = static_cast<std::size_t>(std::ceil((range.k_max - range.k_min) / kAndreasenHugeGridStep));
             GridLocalVol grid = build_local_vol_grid(surface, fwd, range.k_min, range.k_max,

@@ -82,10 +82,10 @@ def page_requests() -> Tuple[str, List[dict]]:
 
 
 #: The models the pricing page offers a library product with that the GPU
-#: runs, by its number of underlyings (rough Bergomi and Hull-White run on
-#: the CPU: no kernel to build). Local vol on several underlyings runs on
+#: runs, by its number of underlyings (Hull-White runs on the CPU: no
+#: kernel to build). Local vol on several underlyings runs on
 #: the GPU since #644, one Dupire grid per asset.
-LIBRARY_MODELS = {1: ("black_scholes", "local_vol", "heston", "slv")}
+LIBRARY_MODELS = {1: ("black_scholes", "local_vol", "heston", "slv", "rough_bergomi")}
 LIBRARY_MODELS_MULTI = ("black_scholes", "local_vol")
 #: The page's requests: greeks by default, without, and with second order.
 LIBRARY_VARIANTS = (("aad", False), ("none", False), ("aad", True))
@@ -280,6 +280,14 @@ def _library_seeds(q, today=None, curve: bool = True) -> List[Tuple[str, Callabl
                             kw.update(
                                 ps._risk_run_steps(req, model, kw["steps_per_year"])
                             )
+                    if model == "rough_bergomi":
+                        kw.update(
+                            rough_bergomi={"H": 0.1, "eta": 1.9, "rho": -0.7},
+                            xi_times=[0.25, 1.0],
+                            xi_values=[0.04, 0.045],
+                            # as the page's: it does not condition its step
+                            knock_outs_as_thresholds=True,
+                        )
                     if curve and n == 1 and model in ps.CURVE_MODELS:
                         kw.update(_synthetic_curve(spot, rate, div))
                     variant = (

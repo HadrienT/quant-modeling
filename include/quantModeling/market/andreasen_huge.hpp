@@ -118,11 +118,14 @@ namespace quantModeling
                                                   const AndreasenHugeSettings &settings = {});
 
     /// The columns of the surface's local-vol grid: at least three per
-    /// interval, on local_vol_maturities (a column at each expiry and one just
+    /// interval on average, on local_vol_maturities (a column at each expiry and one just
     /// past it, where the local vol jumps), whatever `n_maturities` asks for.
     /// The local vol is constant in T at a fixed x, but the grid's strikes are
-    /// not at a fixed x when the forward moves.
-    std::vector<Real> andreasen_huge_maturities(const AndreasenHugeSurface &surface, std::size_t n_maturities);
+    /// not at a fixed x when the forward moves: a discrete dividend, two
+    /// pillars of the curve a moment apart, gets a column on each side too.
+    /// Without them SPY's local vol was 8 bp off at six months (#917).
+    std::vector<Real> andreasen_huge_maturities(const AndreasenHugeSurface &surface, const ForwardCurve &forwards,
+                                                std::size_t n_maturities);
 
     /// The log-moneyness range, against the forward at the middle maturity as
     /// build_local_vol_grid, that holds every node of every column: past it
