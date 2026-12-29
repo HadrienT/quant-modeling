@@ -742,6 +742,11 @@ def catalog() -> List[dict]:
             ),
             "methods": method_coverage.methods(t.slug),
             "defaultMethod": method_coverage.default_method(t.slug),
+            **(
+                {"preintegrated": list(t.preintegrated_models)}
+                if t.preintegrated_models
+                else {}
+            ),
             **({"quanto": t.quanto} if t.quanto else {}),
             **({"market": t.market} if t.market != "equity" else {}),
             **({"curve": t.curve} if t.curve != "government" else {}),
