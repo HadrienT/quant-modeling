@@ -110,6 +110,30 @@ namespace quantModeling
         }
     }
 
+    /// An uncapped payoff on that leverage: its last root is often six standard
+    /// deviations from the draws, and the line beyond it must stay bounded.
+    TEST(PreintegrationSlvIr, AnUncappedCallOnASteepLeverageKeepsItsErrorBounded)
+    {
+        const std::string script = "2027-01-01\n    pays max(spot() - 100, 0)\n";
+        double error[4] = {};
+        for (std::uint64_t seed = 1; seed <= 6; ++seed)
+        {
+            SLVSimModel<Real> m = slv<Real>(true);
+            SLVSimModel<Number> t = slv<Number>(true);
+            std::string why;
+            const auto ir = simulate_script_aad_ir(product<Real>(script), m, 1024, seed, why);
+            ASSERT_TRUE(ir.has_value()) << why;
+            const AADSimulResults tape =
+                simulate_aad(product<Number>(script), t, 1024, seed, first_aad_payoff, RngKind::Philox);
+            EXPECT_NEAR(ir->price, tape.price, 4.0 * ir->price_std_error) << seed;
+            EXPECT_NEAR(ir->risks[0], tape.risks[0], 4.0 * ir->risk_std_errors[0]) << seed;
+            error[0] += ir->price_std_error, error[1] += tape.price_std_error;
+            error[2] += ir->risk_std_errors[0], error[3] += tape.risk_std_errors[0];
+        }
+        EXPECT_LT(error[0], 2.5 * error[1]);
+        EXPECT_LT(error[2], 4.0 * error[3]);
+    }
+
     /// The pillars among the risks: moving every forward by 1 % is moving the spot.
     TEST(PreintegrationSlvIr, OnAForwardCurveThePillarsAreRisksToo)
     {

@@ -79,9 +79,10 @@
  * does not depend on the draws' y. The derivative misses the density at a root
  * times what the jumps of f and of the payoff differ by there: f is the root's
  * own path at the roots, so that is the Newton steps' error, below the noise of
- * 40,000 paths on SPY. It is not where a level stands within a day's move of
- * the spot and is monitored the next day (WP 26 § #747). The risks' program
- * only: the price gains nothing from the method under SLV.
+ * 40,000 paths on SPY. It is not where a level stands within 1 % of the spot
+ * and is monitored every week, nor on a leverage far steeper than SPY's
+ * (WP 26 § #747). The risks' program only: the price gains nothing from the
+ * method under SLV.
  */
 
 namespace quantModeling::scripting::ir

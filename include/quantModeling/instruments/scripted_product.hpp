@@ -165,10 +165,11 @@ namespace quantModeling
         /// and lastStep*() stand for their thresholds. A script outside the
         /// planner's rules (preintegration_refusal() says why), a model whose
         /// log-spot is not affine (local vol) and multilevel price as without
-        /// it. Under SLV simulate_aad() alone reads it, the roots by Newton
+        /// it. Under SLV the risks alone read it, the roots by Newton
         /// (engines/mc/line_preintegration.hpp): a price run gains nothing
         /// there. Second order: see simulate_aad_second_order. The GPU: under
-        /// Black-Scholes and Heston, scripting/ir_preintegration.hpp.
+        /// Black-Scholes and Heston, and SLV's risks
+        /// (scripting/ir_preintegration.hpp).
         bool preintegration = false;
         /// A historical event holding exercise() or call() is a right that
         /// was not used: the holder (or the issuer) would have booked the

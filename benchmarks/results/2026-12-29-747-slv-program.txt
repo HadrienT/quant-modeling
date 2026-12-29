@@ -14,7 +14,7 @@ no-touch    delta    tape   -1.41261 +-  0.02248   program less tape   0.00023 +
 no-touch    rho      tape  -21.82221 +-  0.28894   program less tape  -0.00725 +-  0.00743
 no-touch    leverage tape  -55.11704 +-  0.30604   program less tape   0.00150 +-  0.00118
 SPY 2026-12-04, spot 728.08, leverage 100 x 2068 (0 s); program, 2048 points x 20 replicates, seed 1, tol 1e-6, 4 nodes
-autocall    price    tape   97.35297 +-  0.04732   program less tape  -0.00000 +-  0.00328
+autocall    price    tape   97.35297 +-  0.04732   program less tape  -0.00038 +-  0.00283
 autocall    delta    tape    0.23515 +-  0.00312   program less tape   0.00034 +-  0.00027
-autocall    rho      tape   -0.50302 +-  0.05812   program less tape  -0.00307 +-  0.02289
-autocall    leverage tape   -5.91276 +-  0.05046   program less tape  -0.00057 +-  0.01156
+autocall    rho      tape   -0.50302 +-  0.05812   program less tape  -0.00119 +-  0.02502
+autocall    leverage tape   -5.91276 +-  0.05046   program less tape  -0.00035 +-  0.01121

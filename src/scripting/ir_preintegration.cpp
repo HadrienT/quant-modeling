@@ -16,8 +16,10 @@ namespace quantModeling::scripting::ir
         constexpr double kFar = 1e6;
         /// On a line, the |y| no path is run beyond: 2e-9 of the draws.
         constexpr double kReach = 6.0;
-        /// The largest d ln S / dy between two roots and beyond the last one.
-        constexpr double kMaxChord = 8.0, kMaxTangent = 1.0;
+        /// The largest d ln S / dy between two roots, and beyond the last one:
+        /// that root may be 6 from the draws, and an uncapped payoff runs on the
+        /// line all the way (exp(6 c) times the level).
+        constexpr double kMaxChord = 8.0, kMaxTangent = 0.25;
         /// How far from the last root its piece's nodes are taken.
         constexpr double kNodesWithin = 1.5;
         /// Plain walks per root before the differentiated one. SPY, a daily
@@ -558,12 +560,14 @@ namespace quantModeling::scripting::ir
             {
                 const std::int32_t gap = slot(Preintegration::kGap);
                 std::int32_t c = held(Preintegration::kGapSlope);
+                // A slope that is not positive says nothing of the root: no
+                // step, and no derivative.
+                const std::int32_t moves = b.value(Op::Gt, c, b.constant(0.0));
                 if (last)
                 {
                     const std::int32_t far = b.value(Op::Hold, gap);
                     c = b.value(Op::Max, c, b.mul(b.constant(1.0 / kLastStep), b.value(Op::Max, far, b.neg(far))));
                 }
-                const std::int32_t moves = b.value(Op::Gt, c, b.constant(0.0));
                 const std::int32_t step =
                     b.select(moves, b.div(gap, b.select(moves, c, b.constant(1.0))), b.constant(0.0));
                 const std::int32_t y = held(p.lane_y(lane));
