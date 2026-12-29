@@ -2,6 +2,7 @@
 
 #include "../support/cpu_gpu_tolerance.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -10,7 +11,9 @@
 #include <fstream>
 #include <locale.h>
 #include <string>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "quantModeling/engines/mc/script_engine.hpp"
 #include "quantModeling/gpu/device.hpp"
@@ -376,6 +379,67 @@ namespace quantModeling
         EXPECT_EQ(r.rebuilt, 0);
         EXPECT_EQ(r.dropped, 1);
         EXPECT_TRUE(fs::is_empty(dir));
+
+        unsetenv("QM_KERNEL_CACHE_DIR");
+        gpu::forget_compiled_scripts();
+        fs::remove_all(dir);
+    }
+
+    // The outage of 2026-12-29: while stale kernels compile again in the
+    // background, a script whose kernel is ready prices at once.
+    TEST_F(GpuScriptJitTest, AReadyKernelDoesNotWaitForTheRebuild)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("qm-kernel-busy-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        setenv("QM_KERNEL_CACHE_DIR", dir.c_str(), 1);
+        gpu::forget_compiled_scripts();
+        const auto price = [&](const std::string &strike)
+        {
+            const ScriptedProduct<Real> product("2027-06-01\n    pays max(spot() - " + strike + ", 0)\n", kCtx);
+            auto m = model(Dyn::BlackScholes, 1);
+            return simulate_script(product, *m, settings(SamplerKind::PseudoRandom));
+        };
+        constexpr int kStale = 3;
+        for (const char *strike : {"104.1111", "104.2222", "104.3333"})
+            price(strike);
+        std::vector<fs::path> built;
+        for (const auto &entry : fs::directory_iterator(dir))
+            built.push_back(entry.path());
+        ASSERT_EQ(built.size(), static_cast<std::size_t>(kStale));
+        for (std::size_t i = 0; i < built.size(); ++i)
+        {
+            const fs::path stale = dir / ("000000000000000" + std::to_string(i) + "-sm70.qmk");
+            fs::rename(built[i], stale);
+            std::fstream f(stale, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(8); // the embedded kernel's hash
+            const char other[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+            f.write(other, sizeof other);
+        }
+        gpu::forget_compiled_scripts();
+        const std::string ready = "104.9999";
+        const SimulationMCResult alone = price(ready);
+
+        gpu::ScriptKernelsRebuilt r;
+        std::atomic<bool> done{false};
+        std::thread rebuild(
+            [&]
+            {
+                r = gpu::rebuild_script_kernels(0);
+                done = true;
+            });
+        // A run takes the cache's mutex twice at least: held through the
+        // compilations, it let through one run or two a kernel.
+        int priced = 0;
+        while (!done)
+        {
+            EXPECT_TRUE(same_bits(price(ready).npv(), alone.npv()));
+            priced += !done;
+        }
+        rebuild.join();
+        EXPECT_EQ(r.rebuilt, kStale);
+        EXPECT_EQ(r.failed, 0);
+        EXPECT_GE(priced, 5 * kStale);
 
         unsetenv("QM_KERNEL_CACHE_DIR");
         gpu::forget_compiled_scripts();
