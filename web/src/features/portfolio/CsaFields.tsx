@@ -56,7 +56,7 @@ export function CsaFields({
 			{csa.initial_margin && (
 				<p className="col-span-full text-xs text-ink-secondary">
 					ISDA SIMM covers interest-rate trades in dollars only. The
-					sensitivities are computed with the regression.
+					sensitivities need the regression: with SIMM they are refused.
 				</p>
 			)}
 		</div>

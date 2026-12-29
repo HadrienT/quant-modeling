@@ -1328,8 +1328,8 @@ def _margin_capital_warnings(
     ):
         said.append(
             "Wrong-way risk with a European swaption: its exercise is smoothed here, "
-            "and the CVA of a sold swaption was up to 3.3 % smaller than the "
-            "valuation's in our tests."
+            "and the CVA of a sold swaption differed from the valuation's by up to "
+            "3.3 % in our tests."
         )
     if _scenario_everywhere(req):
         said.append(
