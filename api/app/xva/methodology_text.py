@@ -561,6 +561,11 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "The sensitivities shown hold the market volatility fixed, so a move of "
             "a swaption volatility also counts what it does to the share's or the "
             "exchange rate's volatility in the model.",
+            "The other options on the share are valued on the day's smile. That smile "
+            "follows the share, each volatility staying with its distance from the "
+            "forward in proportion, and the share's market volatility moves "
+            "all of them by about the same relative amount: the vega is that of the "
+            "whole smile, not of one strike.",
             "Beside the swap rates, swaption volatilities and credit spreads, the "
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
@@ -624,7 +629,8 @@ _TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
             "the last expiry the last period's volatility goes on.",
             "What it changes is when the price moves, not how much by the last "
             "expiry: the exposure in between, and the options that expire there. "
-            "It is not a smile: at one date every strike has the same volatility.",
+            "It is not a smile: the exchange rate or the share is still lognormal. The "
+            "smile of a share enters by its options, each valued on it.",
             "The sensitivities are to each expiry's market volatility: raising one "
             "raises the volatility before it and lowers the one after. SA-CVA's vega "
             "moves them all by the same relative amount (MAR50.62 and 50.73).",
@@ -814,9 +820,29 @@ _EQUITY_SECTIONS = [
             "model is calibrated on has its market Black volatility: the implied "
             "volatility of the day's smile at its strike and expiry, or the "
             "share's realised volatility over 63 business days when no option "
-            "chain is stored (a proxy, said in the warnings). There is one "
-            "volatility: several options are valued without the smile between them, and "
-            "a digital or a barrier without the smile its price depends on.",
+            "chain is stored (a proxy, said in the warnings).",
+            "The other options are not valued at that volatility but on the day's "
+            "smile. For each of their expiries it gives the market's law of the share, "
+            "and the simulated share is mapped to it, quantile by quantile: an option "
+            "is written on the mapped share, and is worth its own implied volatility "
+            "whatever its strike, today and on average at every later date. This is "
+            "the functional of a Markov-functional model (Hunt, Kennedy & Pelsser, "
+            "Markov-functional interest rate models, Finance and Stochastics, 2000), "
+            "whose driver is the simulated share; the market's law comes from the "
+            "slope of the smile (Breeden & Litzenberger, Prices of State-Contingent "
+            "Claims Implicit in Option Prices, Journal of Business, 1978). On every "
+            "scenario a call spread stays between nothing and its width, and a call "
+            "less a put of the same strike is the forward. A digital option has the "
+            "probability the slope of the smile gives.",
+            "Four limits. Options of two expiries see two shares, equal today and "
+            "close afterwards, so the netting between expiries is approximate; between "
+            "options of one expiry it is exact. An American option is that of the "
+            "mapped share, not the one its own implied volatility would give. A "
+            "product written as a script reads the simulated share, with its one "
+            "volatility: a barrier has no smile, though its price depends on it. And with "
+            "a jump at default, a proxied volatility, or quotes that hold an arbitrage, "
+            "the options are valued at the volatility of the simulation, and the warnings "
+            "say so.",
             "The correlation of the share with the interest rate is a historical "
             "estimate — weekly changes of the five-year Treasury yield against "
             "weekly log returns of the share over three years — given with its 95 % "
@@ -865,7 +891,7 @@ _JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
             "currencies' measures are in the ratio 1 + J. No free source is stored. "
             "Two approximations: the volatility stays the one calibrated without a "
             "jump, although the jump would explain part of it, and options are "
-            "valued at that volatility, before the default as after. The exposure "
+            "valued at that volatility, without the smile, before the default as after. The exposure "
             "profile, the unilateral CVA, funding, margin and capital are without "
             "the jump; on request (wrong_way_everywhere) they are also given with "
             "it, beside them.",

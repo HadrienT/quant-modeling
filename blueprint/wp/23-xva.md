@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, the sensitivities of Bermudans and American options through their regressions, a second currency next to shares, scripts on one share, wrong-way risk in every adjustment, the recursive FVA, the cheapest-to-deliver collateral (library only), the volatility of a spot by period, as an option, and the Bermudans' continuation on nodes instead of a regression (#946), and a certificate of the regressions' bias on a CVA (#947), control variates on a script's regression (#956, #978), the floating cross-currency swap with its notional resets and two euro curves, as an option (#154 M4 and M6), and the capital of the CVA hedges and the leverage ratio (#154 B6) (§14.16–§14.17, §14.19–§14.35). The library differentiates the initial margin by regression, the MVA, the KVA and every adjustment under wrong-way risk (#154 X8-A6, its own section), and so does the API; the page does not show them yet. On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). A hazard that follows the level of rates is in the library (#154 C2, its own section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, the sensitivities of Bermudans and American options through their regressions, a second currency next to shares, scripts on one share, wrong-way risk in every adjustment, the recursive FVA, the cheapest-to-deliver collateral (library only), the volatility of a spot by period, as an option, and the Bermudans' continuation on nodes instead of a regression (#946), and a certificate of the regressions' bias on a CVA (#947), control variates on a script's regression (#956, #978), the floating cross-currency swap with its notional resets and two euro curves, as an option (#154 M4 and M6), and the capital of the CVA hedges and the leverage ratio (#154 B6) (§14.16–§14.17, §14.19–§14.35). The library differentiates the initial margin by regression, the MVA, the KVA and every adjustment under wrong-way risk (#154 X8-A6, its own section), and so does the API; the page does not show them yet. On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). A hazard that follows the level of rates is in the library (#154 C2, its own section). The options on a share are each valued on the smile of its expiry (#173, its own section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -5268,8 +5268,8 @@ A lower discount curve raises the forward exchange rate, 2 % at ten years for 20
 
 ### The smile between the options on a share (#173, 2026-12-28)
 
-**Status: in the library, not on the site.** No request uses it yet: the API and the site's
-figures before and after are the next lot, after #966 and #968.
+**Status: done.** In the library (#972), then in the API: every netting set of the Portfolio page with options
+on a share that has an option chain is valued with it (« On the site » below).
 
 A share has one volatility in the simulation (§14.16), the one that reprices one of its
 options. Every other option on it is worth something else than its market price from day one.
@@ -5309,9 +5309,12 @@ of a Markov-functional model (Hunt, Kennedy & Pelsser 2000) whose driver is the 
   law is reached: `volatility_term_structure` (§14.30) keeps its use.
 
 **Sensitivities.** $G$ is kept over the forward, so the smile moves with it at fixed moneyness. The quote the
-share is calibrated on moves every volatility in about the same proportion, and $G$ is rescaled so that a
-forward has no vega. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
-Americans, with and without a CSA, and next to a foreign rate that moves. They take about twice the time of one volatility
+share is calibrated on is taken to move every volatility in the same proportion, and $G$ with them (`SmileMap::at()`): a convention, a
+relative shift of the whole smile. Holding $G$ and letting the simulated share alone move, as #972 did, moved each implied volatility
+more than that: 1.05 to 1.15 times on an index-like smile (a skew of 10 points per unit of $\ln(K/F)/\sqrt T$), 1.11 to 1.72 times on the
+steep one of the tests, from one month to two years, simulated at 18 to 40 %, within 1.5 standard deviations. The vega of a CVA was too
+large by as much. No figure of the site was computed so. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
+Americans, with and without a CSA, and next to a foreign rate that moves. They take two to three times the time of one volatility
 (two Europeans and two Americans, 4 000 paths).
 
 **Measured** (`benchmarks/xva_smile_options.cpp`, 20 000 paths, results in
@@ -5345,9 +5348,39 @@ from 15 to 37, at the settlement of a put whose 97.5 % payoff is now that. Time:
   (`benchmarks/xva_smile_local_vol.py`): at 0.2 year the 2.5 % quantile of the index is 82 % of the forward instead of 77 %, at 0.8 year
   58 % instead of 55 %; for the stock, 71 % instead of 63 % at 0.2 year; the 2.5 % and 97.5 % quantiles of a move over 0.04 year are within 1.0 % of the spot at every date, index and stock, the 1 % quantile within 2.2 %.
 - A smile with a butterfly arbitrage is refused, or cut where it starts when that is beyond two standard deviations.
-  Quotes past the cut are then ignored and an option there can be far from its own: `SmileMap::range()` says so, for the API to report.
+  Quotes past the cut are then ignored and an option there can be far from its own: `SmileMap::range()` says so, and the API names these options.
 - Below the last strike read (a probability of 1e-4 when the smile goes that far) the share is linear and can fall under zero.
+- The smile follows the simulated deviation to $T$, rates included: the volatility of rates moves the smile of an expiry other than the
+  calibration one a little, though its quotes are given (an elasticity of 0.04 at most, 3 months to 5 years).
 - Not with a jump at default (§14.23), refused; scripts on a share (§14.27) keep one volatility.
+
+**On the site** (`api/app/option_smiles.py`). For each expiry of the European, American and digital options on a share, the smile of the day
+is read at the strikes the map needs (`qm.xva_share_smile`, which also says whether the library accepts it, under the model of the run), and goes to
+the run as data: the asset's `smiles`. The valuation and the sensitivities read the same. The volatility of the simulation does not
+change, nor do the scenarios. An option alone on its share keeps its value; its exposure moves by the shape of the smile.
+One volatility is kept, and said in the warnings, for a share without an option chain, with a jump at default, for an expiry whose
+smile the library refuses, and for a script. The response lists the smiles (`market.equities[].option_smiles`) and the audit event holds
+their hash and says in its scheme that they were used. There is no switch back.
+
+**Limits on the site.** The forward stays the xVA's own (SOFR curve, one dividend yield), when the Portfolio page takes that of the option
+chain: the marks differ (0.7 to 2.6 % for 50 bp a year of carry). An option that hedges a script leaves a residual, one on the smile
+and the other not. The sensitivities take about twice as long: on 4 shared cores, 40 Americans on 2 shares and 10 expiries at 20,000
+paths go from 98 s to over the route's limit of 120 s (408); 24 options at the default 5,000 paths go from 5 s to 12 s.
+
+Before and after, on the netting sets of the site's demonstration portfolio « equity OTC » and on two made of the same options. The
+smiles are those the site showed for the 24 December 2026 snapshot; the rates, credit spreads and correlations are those of the tests, not the day's, so
+the differences are to be read, not the levels (dollars, 10,000 paths):
+
+| Netting set | value today | CVA | DVA | exposure at default |
+|---|---|---|---|---|
+| SPY: 2,000 puts 615, −2,000 calls 750 (June 2027), a swap; margined | 14,830 → 46,482 | −1,639 ± 10 → −1,680 ± 10 | 246 ± 5 → 179 ± 6 | 493,757 → 538,070 |
+| AAPL: 3,000 calls 275 (September 2027); margined with a threshold | 257,714 → 257,713 | −2,655 ± 11 → −3,009 ± 11 | 42 ± 1 → 14 ± 1 | 666,298 → 666,297 |
+| SPY puts and calls alone, no margin | −89,278 → −57,626 | −37 ± 1 → −38 ± 1 | 329 ± 3 → 222 ± 2 | 364,370 → 383,864 |
+| SPY: 2,000 puts 700, −2,000 puts 615, no margin | 31,443 → 23,811 | −151 ± 1 → −115 ± 1 | 0 | 68,388 → 57,703 |
+
+The calls 750 were valued at the volatility of the puts 615, 24.7 %, far above their own: they were 45 % too dear.
+On AAPL the call is deep in the money, on the steep part of the smile: at its volatility the share was too dispersed, and the
+part of the value under the threshold, which stays exposed, too small.
 
 ### § #154 X8-A6 — Sensitivities of the initial margin, of the KVA and under wrong-way risk (2026-12-28)
 
