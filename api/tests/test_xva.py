@@ -1415,22 +1415,33 @@ _ROUTE_FIELDS = {
 }
 
 
-def _expect_same_figures(got, want, path="response"):
+def _expect_same_figures(got, want, path="response", rel=1e-9, abs=1e-6):
     """Every figure of two responses, to 1e-9 of its value (a millionth of a
     currency unit for one that is zero to rounding), everything else equal."""
     if isinstance(want, dict):
         assert set(got) == set(want), path
         for key in want:
             if path != "response" or key not in _ROUTE_FIELDS:
-                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+                _expect_same_figures(got[key], want[key], f"{path}.{key}", rel, abs)
     elif isinstance(want, list):
         assert len(got) == len(want), path
         for k, (a, b) in enumerate(zip(got, want)):
-            _expect_same_figures(a, b, f"{path}[{k}]")
+            _expect_same_figures(a, b, f"{path}[{k}]", rel, abs)
     elif isinstance(want, float) and got is not None:
-        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+        assert got == pytest.approx(want, rel=rel, abs=abs), path
     else:
         assert got == want, path
+
+
+def _expect_unmoved(got, want, body, plain):
+    """Figures of `body` that its options leave as in `plain`: to the bit when
+    both responses come from the same device by the same route. An option that
+    the card does not reduce sends its request to the cube, whose sums are the
+    reduction's to the last bits only (#1012)."""
+    if all(body[route] == plain[route] for route in ("device", "evaluation")):
+        assert got == want
+    else:
+        _expect_same_figures(got, want, "figures", rel=1e-12, abs=1e-9)
 
 
 @pytest.mark.parametrize(
@@ -1630,14 +1641,22 @@ def test_the_stressed_calibration_is_the_most_volatile_period_of_credit_stress(
     assert s["sigma"] > s["current_sigma"] and s["retained_today"] == "stressed"
     assert s["ead_today_stressed"] == k["ead_today"] > s["ead_today_current"]
     alone = run(capital={"method": "internal_model"}, historical=historical)
-    assert s["ead_today_current"] == alone["capital"]["ead_today"]
-    assert s["kva_current"]["value"] == alone["adjustments"]["kva"]
+    _expect_unmoved(
+        [s["ead_today_current"], s["kva_current"]["value"]],
+        [alone["capital"]["ead_today"], alone["adjustments"]["kva"]],
+        body,
+        alone,
+    )
     assert body["adjustments"]["kva"] <= s["kva_stressed"]["value"] + 1e-9
     assert body["adjustments"]["kva"] < s["kva_current"]["value"]
     # Off by default, and nothing but the capital moves.
     assert alone["capital"]["stressed"] is None
-    assert body["adjustments"]["cva"] == alone["adjustments"]["cva"]
-    assert body["exposure"] == alone["exposure"]
+    _expect_unmoved(
+        [body["adjustments"]["cva"], body["exposure"]],
+        [alone["adjustments"]["cva"], alone["exposure"]],
+        body,
+        alone,
+    )
     # The window is a market input of the audit record.
     names = [n for n, *_ in xva.market_inputs(xva_schemas.XvaResponse(**body))]
     assert "stressed_volatility:DGS3MO" in names
@@ -1688,9 +1707,13 @@ def test_the_ead_path_by_path_keeps_today_and_says_what_it_adds_to_the_kva():
     a, b = profile["capital"], by_path["capital"]
     assert (a["future_ead"], b["future_ead"]) == ("expected_profile", "path_by_path")
     assert a["kva_dispersion"] is None and b["stressed"] is None
-    assert b["ead_today"] == a["ead_today"]
     kva = by_path["adjustments"]["kva"]
-    assert b["kva_expected_profile"]["value"] == profile["adjustments"]["kva"]
+    _expect_unmoved(
+        [b["ead_today"], b["kva_expected_profile"]["value"]],
+        [a["ead_today"], profile["adjustments"]["kva"]],
+        by_path,
+        profile,
+    )
     assert b["kva_dispersion"]["value"] == pytest.approx(
         kva - profile["adjustments"]["kva"]
     )
@@ -2076,7 +2099,7 @@ def test_wrong_way_risk_in_every_adjustment_is_given_beside_the_others(store):
     for name in ("adjustments", "adjustments_uncollateralised"):
         a, w = body[name], body[name]["wrong_way"]
         # Nothing that was there moves.
-        assert {**a, "wrong_way": None} == plain[name]
+        _expect_unmoved({**a, "wrong_way": None}, plain[name], body, plain)
         assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
         assert w["fva"]["value"] == pytest.approx(
             w["fca"]["value"] + w["fba"]["value"], rel=1e-12
@@ -2157,7 +2180,7 @@ def test_the_funding_of_the_collateral_of_the_day(store):
     plain, body = run(**asked), run(**asked, funding_detail=True)
     for name in ("adjustments", "adjustments_uncollateralised"):
         assert plain[name]["funding"] is None
-        assert {**body[name], "funding": None} == plain[name]
+        _expect_unmoved({**body[name], "funding": None}, plain[name], body, plain)
     a = body["adjustments_uncollateralised"]
     f = a["funding"]
     # Without collateral there is no lag to leave out.
