@@ -50,5 +50,19 @@ describe("days without usable data", () => {
 			},
 		});
 		expect(screen.getByText(/None listed by the engine/)).toBeInTheDocument();
+		expect(screen.queryByText(/disagree by more than/)).toBeNull();
+	});
+
+	it("says how many days leaned on a forward from noisy quotes", () => {
+		show({
+			...run,
+			dispersed_forwards: {
+				date: ["2024-01-05", "2024-01-08"],
+				expiry: ["2024-02-01", "2024-02-01"],
+			},
+		});
+		expect(
+			screen.getByText(/On 2 days the forward comes from quotes that disagree/),
+		).toBeInTheDocument();
 	});
 });

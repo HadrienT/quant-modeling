@@ -637,14 +637,25 @@ image builds** (issue #560):
    last use (issue #786: on 2026-12-19 the cache held 3,645 kernels against
    the image's 371, and compiling them all again held one of the container's
    two cores for hours). A request never waits for this rebuild unless its own
-   kernel must be compiled, and then for
-   one of the rebuild's compilations at most per kernel, after the other
-   requests' (until
-   2026-12-29 every script on the GPU waited, and timed out: 1,596 stale kernels
-   after a change of the embedded kernel). The rebuild still keeps one core
-   busy. Nothing is priced and no GPU memory is taken. Logs
+   kernel must be compiled, and then for one of the rebuild's compilations at
+   most per kernel, after the other requests' (until 2026-12-29 every script on
+   the GPU waited, and timed out: 1,596 stale kernels after a deployment). The
+   rebuild still keeps one core busy. Nothing is priced and no GPU memory is
+   taken. Logs
    `kernel warm-up: N stale kernels rebuilt (...), the image's kernels in
    /app/kernels, S s`.
+
+   **A deployment that does not touch the embedded kernel must leave no stale
+   kernel** (issue #1039): the three fingerprints, bytes 8 to 15 of the `.qmk`
+   files, stay those of the image before. This prints an image's:
+
+   ```bash
+   docker run --rm --entrypoint python IMAGE -c 'import pathlib; print(sorted({p.read_bytes()[8:16].hex() for p in pathlib.Path("/app/kernels").glob("*.qmk")}))'
+   ```
+
+   Until 2026-12-29 they changed at each build, with the name of the wheel's
+   temporary build directory. The source path counts too; it is always `/app`
+   in the image.
 
 4. **Before the swap**: `scripts/deploy.sh` runs
    `python -m api.app.kernel_warmup --compile --page` in the new image

@@ -41,6 +41,7 @@ export function UnusableDays({ data }: { data: BacktestOptions }) {
 			(_, i) => data.journal.event[i] === "rejected_no_quote",
 		),
 	]).size;
+	const dispersed = new Set(data.dispersed_forwards.date).size;
 	return (
 		<div className="rounded-md border border-hairline bg-surface">
 			<PanelHeader label="Days without usable data">
@@ -51,9 +52,9 @@ export function UnusableDays({ data }: { data: BacktestOptions }) {
 			<p className="px-4 py-3 text-sm text-ink-secondary">
 				{count === 0
 					? "None listed by the engine."
-					: `The equity is an estimate on ${estimated} of these days, and a trade waited for the next close on ${postponed}. Such days are more frequent in a crisis: read the drawdown and the volatility of this run with them in mind.`}{" "}
-				An expiry whose forward was rejected that day is not read, so the rules
-				may have passed over it without a line here.
+					: `The equity is an estimate on ${estimated} of these days, and a trade waited for the next close on ${postponed}. Such days are more frequent in a crisis: read the drawdown and the volatility of this run with them in mind.`}
+				{dispersed > 0 &&
+					` On ${dispersed} ${dispersed === 1 ? "day" : "days"} the forward comes from quotes that disagree by more than their spread. Put-call parity is checked on the strike held or traded when both its call and its put are quoted.`}
 			</p>
 			{count > 0 && (
 				<div className="max-h-96 overflow-auto">

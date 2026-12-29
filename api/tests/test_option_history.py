@@ -33,10 +33,14 @@ BAND = math.log(EDGE / FORWARD)
 WINDOW = (SOURCE, TICKER, ROOT, START, END, MAX_DAYS)
 
 
+#: An expiry data-ingest rejected, whose forward is used all the same.
+DISPERSED = "rejected:parity_dispersion"
+
+
 def history():
     """(rows of chain_history, rows of chain_history_iv_expiries): no session in
     March, sessions before and after the window in the files of its months, an
-    expiry rejected, one without terms, one on the last day and one past it,
+    expiry rejected, one rejected on its dispersion, one without terms, one on the last day and one past it,
     another root, another ticker and another source, a NULL and a NaN."""
     rng = np.random.default_rng(1)
     days = [
@@ -51,7 +55,8 @@ def history():
         for n, status in (
             (0, "accepted"),
             (17, "accepted"),
-            (30, "rejected"),
+            (30, "rejected:parity_bounds"),
+            (31, DISPERSED),
             (45, None),
             (MAX_DAYS, "accepted"),
             (MAX_DAYS + 1, "accepted"),
@@ -89,16 +94,26 @@ def history():
 
 
 ROWS, TERMS = history()
+USABLE = ("accepted", DISPERSED)
+
+
+#: The index closes, but for one session: without a close nor a forward an
+#: expiry has no band.
+NO_CLOSE = date(2024, 2, 6)
+CLOSES = [
+    (d, 4750.0 + d.day) for d in sorted({r["date"] for r in ROWS}) if d != NO_CLOSE
+]
 
 
 def selected(start=START, end=END, max_days=MAX_DAYS, band=BAND, root=ROOT):
     """What the SQL selects, written out."""
-    forward = {t[:5]: t[5] for t in TERMS if t[7] == "accepted"}
+    forward = {t[:5]: t[5] for t in TERMS if t[7] in USABLE}
     kept = []
     for r in ROWS:
         f = forward.get((r["source"], r["ticker"], r["root"], r["date"], r["expiry"]))
         if (r["source"], r["ticker"], r["root"]) != (SOURCE, TICKER, root):
             continue
+        f = f or dict(CLOSES).get(r["date"])
         if f is None or not start <= r["date"] <= end:
             continue
         if (r["expiry"] - r["date"]).days > max_days:
@@ -134,10 +149,10 @@ def store(monkeypatch):
 
     def terms(source, ticker, root, start, end, max_days):
         return sorted(
-            (t[3], t[4], t[5], t[6])
+            (t[3], t[4], t[5], t[6], t[7] == DISPERSED)
             for t in TERMS
             if t[:3] == (source, ticker, root)
-            and t[7] == "accepted"
+            and t[7] in USABLE
             and start <= t[3] <= end
             and t[4] <= t[3] + timedelta(days=max_days)
         )
@@ -172,7 +187,9 @@ CASES = [
 
 
 def ask(start=START, end=END, max_days=MAX_DAYS, band=BAND, root=ROOT):
-    return option_history.quotes(SOURCE, TICKER, root, start, end, max_days, band)
+    return option_history.quotes(
+        SOURCE, TICKER, root, start, end, max_days, band, CLOSES
+    )
 
 
 @pytest.mark.parametrize("case", CASES)
@@ -183,7 +200,10 @@ def test_the_files_give_what_the_query_selects(files, store, case):
 def test_the_cases_hold_what_they_are_there_for():
     rows = selected()
     assert len(rows) > 200 and {r[0].month for r in rows} == {1, 2, 4}
-    assert {(r[1] - r[0]).days for r in rows} == {0, 17, MAX_DAYS}
+    assert {(r[1] - r[0]).days for r in rows} == {0, 17, 30, 31, 45, MAX_DAYS}
+    # Rejected, or without terms: around the close, so not without one.
+    alone = {(r[1] - r[0]).days for r in rows if r[0] == NO_CLOSE}
+    assert alone == {0, 17, 31, MAX_DAYS}
     assert any(r[4] is None for r in rows) and any(r[5] is None for r in rows)
     assert any(r[4] is not None and math.isnan(r[4]) for r in rows)
     on_edge = sum(r[3] == EDGE and (r[1] - r[0]).days == 17 for r in rows)
@@ -330,7 +350,7 @@ def test_postgres_is_read_by_default_and_no_file_is(monkeypatch):
     )
     monkeypatch.setattr(option_history, "file_months", None)
     same(ask(), option_history._from_rows(selected()))
-    assert asked == [(*WINDOW, BAND)]
+    assert asked == [(*WINDOW, BAND, CLOSES)]
 
 
 def test_a_strike_that_has_no_logarithm_is_an_error_as_in_sql():

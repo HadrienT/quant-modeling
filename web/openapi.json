@@ -2681,6 +2681,33 @@
         "title": "DerivativeSpec",
         "type": "object"
       },
+      "DispersedForwards": {
+        "description": "The days a contract was held, opened or postponed on a forward that\ndata-ingest rejected because the expiry's quotes disagree by more than\ntheir spread.",
+        "properties": {
+          "date": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Date",
+            "type": "array"
+          },
+          "expiry": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Expiry",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "expiry"
+        ],
+        "title": "DispersedForwards",
+        "type": "object"
+      },
       "DistributionMarket": {
         "properties": {
           "arbitrage_dates": {
@@ -9141,7 +9168,7 @@
           },
           "max_abs_log_moneyness": {
             "default": 0.25,
-            "description": "Strikes read, |ln(K / F)| at most this.",
+            "description": "Strikes read, |ln(K / F)| at most this; the index close stands for F when the expiry has no usable forward.",
             "exclusiveMinimum": 0.0,
             "maximum": 1.0,
             "title": "Max Abs Log Moneyness",
@@ -9235,6 +9262,10 @@
             "title": "Dates",
             "type": "array"
           },
+          "dispersed_forwards": {
+            "$ref": "#/components/schemas/DispersedForwards",
+            "description": "Days whose forward comes from noisy quotes, given to the engine all the same: to show beside the unusable days."
+          },
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"
           },
@@ -9297,6 +9328,7 @@
           "marks",
           "parity_checks",
           "unusable_days",
+          "dispersed_forwards",
           "crossed_quotes",
           "conventions",
           "data",

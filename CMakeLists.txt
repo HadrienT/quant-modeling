@@ -304,6 +304,10 @@ if(QM_ENABLE_CUDA)
   endif()
   # One fatbin per kernel (WP 27, lots L2-L4): 0 prices, 1 tangent, 2 adjoint.
   # A script links against the one it asks for, so its cubin holds no other.
+  # nvcc writes something of its working directory in the fatbin, whose bytes
+  # are the disk cache's key: run from the sources, not from the wheel's build
+  # directory, which has a new name at each image build and made every cached
+  # kernel stale at each deployment (#1039).
   set(_qm_jit_embeds)
   foreach(_kernel 0 1 2)
     set(_qm_jit_fatbin ${CMAKE_CURRENT_BINARY_DIR}/qm_script_jit_kernel_${_kernel}.fatbin)
@@ -317,6 +321,7 @@ if(QM_ENABLE_CUDA)
               -o ${_qm_jit_fatbin} ${PROJECT_SOURCE_DIR}/src/gpu/script_jit_kernel.cu
       DEPENDS ${PROJECT_SOURCE_DIR}/src/gpu/script_jit_kernel.cu
       DEPFILE ${_qm_jit_fatbin}.d
+      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
       COMMENT "LTO-IR of the compiled-script kernel ${_kernel}"
       VERBATIM)
     add_custom_command(

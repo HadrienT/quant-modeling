@@ -1256,17 +1256,31 @@ def sp500_delistings(
 #                    chooses between chain_history and its files.
 
 
+# The expiries whose forward a run may use (#1018): the accepted ones, and those
+# whose recorded rejection is the dispersion of their quotes. data-ingest measured
+# the forwards of these as good as the others' on ^SPX expiries of 14 days to a
+# year, June 2020 to January 2021 (its docs/sources.md, #120). Their quotes are
+# noisier: the engine checks parity on the strike it trades or marks, when both
+# its call and its put are quoted.
+_USABLE_FORWARD = (
+    "(e.status = 'accepted' OR (e.rejection_reason = 'parity_dispersion' "
+    "AND e.forward > 0 AND e.discount > 0))"
+)
+
+
 def option_history_terms(
     source: str, ticker: str, root: str, start: date, end: date, max_expiry_days: int
-) -> List[Tuple[date, date, float, float]]:
-    """(date, expiry, forward, discount) of the accepted expiries of one root,
-    up to `max_expiry_days` calendar days ahead."""
+) -> List[Tuple[date, date, float, float, bool]]:
+    """(date, expiry, forward, discount, dispersed) of the expiries of one root
+    whose forward can be used, up to `max_expiry_days` calendar days ahead.
+    `dispersed`: rejected by data-ingest on the dispersion of its quotes."""
     with _cursor() as cur:
         cur.execute(
-            "SELECT date, expiry, forward, discount FROM options.chain_history_iv_expiries "
-            "WHERE source = %s AND ticker = %s AND root = %s AND status = 'accepted' "
-            "AND date BETWEEN %s AND %s AND expiry <= date + %s "
-            "ORDER BY date, expiry",
+            "SELECT e.date, e.expiry, e.forward, e.discount, e.status <> 'accepted' "
+            "FROM options.chain_history_iv_expiries e "
+            f"WHERE e.source = %s AND e.ticker = %s AND e.root = %s AND {_USABLE_FORWARD} "
+            "AND e.date BETWEEN %s AND %s AND e.expiry <= e.date + %s "
+            "ORDER BY e.date, e.expiry",
             (source, ticker, root, start, end, max_expiry_days),
         )
         return cur.fetchall()
@@ -1280,21 +1294,35 @@ def option_history_quotes(
     end: date,
     max_expiry_days: int,
     max_abs_log_moneyness: float,
+    closes: Sequence[Tuple[date, float]],
 ) -> List[Tuple[date, date, bool, float, Optional[float], Optional[float]]]:
     """(date, expiry, is_call, strike, bid, ask) of one root, sorted by date,
     within `max_abs_log_moneyness` of the expiry's forward: the chain an
-    option strategy may trade, filtered as its conventions declare."""
+    option strategy may trade, filtered as its conventions declare. An expiry
+    without a usable forward is read too, around the index's close of the
+    day (`closes`): the engine has to know that it was listed (#1018)."""
     with _cursor() as cur:
         cur.execute(
             "SELECT h.date, h.expiry, h.option_type = 'call', h.strike, h.bid, h.ask "
-            "FROM options.chain_history h JOIN options.chain_history_iv_expiries e "
+            "FROM options.chain_history h LEFT JOIN options.chain_history_iv_expiries e "
             "ON e.source = h.source AND e.ticker = h.ticker AND e.root = h.root "
-            "AND e.date = h.date AND e.expiry = h.expiry AND e.status = 'accepted' "
+            f"AND e.date = h.date AND e.expiry = h.expiry AND {_USABLE_FORWARD} "
+            "LEFT JOIN unnest(%s::date[], %s::float8[]) c(date, close) ON c.date = h.date "
             "WHERE h.source = %s AND h.ticker = %s AND h.root = %s "
             "AND h.date BETWEEN %s AND %s AND h.expiry <= h.date + %s "
-            "AND abs(ln(h.strike / e.forward)) <= %s "
+            "AND abs(ln(h.strike / coalesce(e.forward, c.close))) <= %s "
             "ORDER BY h.date, h.expiry, h.option_type, h.strike",
-            (source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness),
+            (
+                [d for d, _ in closes],
+                [float(c) for _, c in closes],
+                source,
+                ticker,
+                root,
+                start,
+                end,
+                max_expiry_days,
+                max_abs_log_moneyness,
+            ),
         )
         return cur.fetchall()
 

@@ -50,14 +50,18 @@ export default function XvaPage() {
 		funding: search.funding ?? DEFAULT_VIEW.funding,
 		paths: search.paths ?? DEFAULT_VIEW.paths,
 		leverage: search.leverage ?? DEFAULT_VIEW.leverage,
+		two_curves: search.two_curves ?? DEFAULT_VIEW.two_curves,
 	};
 	const tab = search.tab ?? "exposure";
 	const set = (patch: Partial<XvaView>) =>
 		navigate({
 			search: (prev) => ({
 				...prev,
-				// A portfolio of scripts has no leverage exposure.
-				...("portfolio" in patch ? { leverage: undefined } : {}),
+				// A portfolio of scripts has no leverage exposure, one in dollars
+				// no euro curve.
+				...("portfolio" in patch
+					? { leverage: undefined, two_curves: undefined }
+					: {}),
 				...("counterparty" in patch ? { cpty: patch.counterparty } : {}),
 				...Object.fromEntries(
 					Object.entries(patch).filter(
@@ -76,6 +80,14 @@ export default function XvaPage() {
 			onChange={(leverage) => set({ leverage: leverage || undefined })}
 		>
 			Compute it
+		</ToggleChip>
+	);
+	const curvesControl = (
+		<ToggleChip
+			pressed={view.two_curves}
+			onChange={(on) => set({ two_curves: on || undefined })}
+		>
+			Two euro curves
 		</ToggleChip>
 	);
 
@@ -114,6 +126,7 @@ export default function XvaPage() {
 							Leverage ratio {leverageControl}
 						</div>
 					)}
+					{view.two_curves && <div>{curvesControl}</div>}
 					<ErrorState error={result.error} onRetry={() => result.refetch()} />
 				</>
 			) : !data ? (
@@ -122,10 +135,16 @@ export default function XvaPage() {
 				<>
 					<XvaResultHeader data={data} />
 					<WarningList warnings={data.warnings} />
+					{/* A link may ask for it on trades in dollars: the server says
+					    that it changes nothing. */}
+					{view.two_curves && !data.market.foreign && (
+						<div>{curvesControl}</div>
+					)}
 					{data.market.foreign && (
 						<ForeignMarketPanel
 							market={data.market.foreign}
 							domestic={data.market.currency}
+							curvesControl={curvesControl}
 						/>
 					)}
 					<XvaResultTabs
@@ -139,6 +158,7 @@ export default function XvaPage() {
 							<XvaSensitivities
 								key={JSON.stringify(sensitivitiesRequest(view))}
 								request={sensitivitiesRequest(view)}
+								oneCurve={data.market.foreign?.discount_curve_label != null}
 							/>
 						}
 					/>
