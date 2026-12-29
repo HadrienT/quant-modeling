@@ -14,12 +14,15 @@
 #include "quantModeling/engines/mc/logical_blocks.hpp"
 #include "quantModeling/engines/mc/mlmc.hpp"
 #include "quantModeling/engines/mc/mlqmc.hpp"
+#include "quantModeling/engines/mc/line_preintegration.hpp"
+#include "quantModeling/engines/mc/preintegration.hpp"
 #include "quantModeling/engines/mc/script_adjoint.hpp"
 #include "quantModeling/engines/mc/sobol_bridge_host.hpp"
 #include "quantModeling/engines/mc/spot_controls.hpp"
 #include "quantModeling/gpu/device.hpp"
 #include "quantModeling/gpu/script.hpp"
 #include "quantModeling/models/device_model.hpp"
+#include "quantModeling/scripting/ir_preintegration.hpp"
 
 namespace quantModeling
 {
@@ -44,18 +47,22 @@ namespace quantModeling
          * One GPU run of a script: the generic engine's units, draws and
          * estimators (engines/mc/simulation_engine.hpp) -- Philox, stratified
          * or Sobol RQMC, with spot controls and an importance-sampling drift
-         * when given -- so that it gives the CPU's numbers.
+         * when given -- so that it gives the CPU's numbers. `integrated`: the
+         * script with its payoff preintegrated (integrate_on_device()), run in
+         * place of the product's own; empty: the product's.
          */
         SimulationMCResult run_on_gpu(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model,
                                       const DeviceModel &dm, const std::vector<std::vector<Time>> &mats,
-                                      const PricingSettings &settings, const std::vector<double> *theta)
+                                      const scripting::ir::Script &integrated, const PricingSettings &settings,
+                                      const std::vector<double> *theta)
         {
+            const bool pre = !integrated.empty();
             const int requested = settings.mc_paths > 0 ? settings.mc_paths : 100000;
             const bool sobol = settings.mc_sampler == SamplerKind::Sobol;
             const bool stratified = settings.mc_sampler == SamplerKind::Stratified;
             gpu::ScriptGpuRequest req;
             req.program = &product.program();
-            req.ir = &product.ir();
+            req.ir = pre ? &integrated : &product.ir();
             req.model = &dm;
             req.baseline = product.baseline();
             req.discount_mats = mats;
@@ -70,17 +77,20 @@ namespace quantModeling
 
             mc::SpotControlSet controls;
             std::string cv_off;
-            if (settings.mc_spot_control)
+            // A preintegrated payoff takes no control, as on the CPU.
+            if (settings.mc_spot_control && !pre)
             {
                 controls = mc::choose_spot_controls(product.timeline(), product.defline(), model);
                 req.controls = controls.sel;
                 if (controls.sel.n == 0)
                     cv_off = " (no spot control: " + controls.why_none + ")";
             }
+            else if (settings.mc_spot_control)
+                cv_off = " (no spot control: the payoff is preintegrated)";
             // The script's analytic control (WP 26 P2), as on the CPU.
             {
                 Real mean = 0.0;
-                if (settings.mc_control_variate && product.analytic_control(mean) &&
+                if (!pre && settings.mc_control_variate && product.analytic_control(mean) &&
                     controls.sel.n < mc::SpotControls::kMax)
                 {
                     const int c = controls.sel.n++;
@@ -175,6 +185,7 @@ namespace quantModeling
                             (tables->owen ? " + Owen scrambling" : "");
             }
             res.diagnostics = note + (req.antithetic ? " + antithetic" : "") + cv_note + cv_off +
+                              (pre ? " + analytic preintegration" : "") +
                               (st.events_note.empty() ? "" : " + " + st.events_note);
             res.device = "gpu";
             res.gpus = gpu::gpus_used(req);
@@ -257,6 +268,39 @@ namespace quantModeling
                 return false;
             dm.variance_scheme = mc::VarianceScheme::Euler;
             return true;
+        }
+
+        /**
+         * The analytic preintegration (#747) in the generated code: the
+         * product's IR with its payoff integrated
+         * (scripting/ir_preintegration.hpp), and the described model and
+         * discount lists with the pieces' steps and events. What this route
+         * does not cover comes back as the reason.
+         */
+        std::string integrate_payoff(const ScriptedProduct<Real> &product, DeviceModel &dm,
+                                     std::vector<std::vector<Time>> &mats, scripting::ir::Script &integrated)
+        {
+            namespace ir = scripting::ir;
+            const bool on_line = dm.kind == DeviceModel::Kind::SLV;
+            std::string why = ir::preintegration_unsupported(dm.kind, dm.n_assets, on_line);
+            if (why.empty())
+                integrated = ir::preintegrated_script(product.ir(), *product.preintegration_plan(), why, on_line);
+            if (!why.empty())
+                return "analytic preintegration (#747): " + why;
+            dm = ir::with_piece_steps(std::move(dm), integrated);
+            mats = ir::with_piece_events(std::move(mats), integrated);
+            return "";
+        }
+
+        /// integrate_payoff() for the kernels: the interpreter has no
+        /// preintegrated payoff, it would price the path's own.
+        std::string integrate_on_device(const ScriptedProduct<Real> &product, DeviceModel &dm,
+                                        std::vector<std::vector<Time>> &mats, scripting::ir::Script &integrated)
+        {
+            if (!gpu::script_jit_enabled())
+                return "the analytic preintegration runs in the GPU kernels compiled from the IR, and compilation is "
+                       "off (QM_SCRIPT_JIT=0)";
+            return integrate_payoff(product, dm, mats, integrated);
         }
 
         /// Why multilevel Monte Carlo cannot take this script (WP 26 P4c),
@@ -593,13 +637,13 @@ namespace quantModeling
         }
 
         /// Why the GPU cannot take this plain run, if it cannot (empty: it
-        /// can); `dm` and `mats` filled for run_on_gpu when it can.
+        /// can); `dm`, `mats` and `integrated` filled for run_on_gpu when it can.
         std::string gpu_refusal(const ScriptedProduct<Real> &product, ISimulationModel<Real> &model, DeviceModel &dm,
-                                std::vector<std::vector<Time>> &mats)
+                                std::vector<std::vector<Time>> &mats, scripting::ir::Script &integrated)
         {
-            if (preintegrates(product, model))
-                return "the analytic preintegration runs on the CPU only (#747)";
-            model.init(product.timeline(), product.defline());
+            const bool pre = preintegrates(product, model);
+            if (!pre)
+                model.init(product.timeline(), product.defline());
             if (product.has_exercise() && product.ir().empty())
                 return product.ir_refusal().empty() ? "early exercise without a fitted rule" : product.ir_refusal();
             if (!model.describe_device(dm))
@@ -609,7 +653,8 @@ namespace quantModeling
             // dimensions the Sobol points are padded with Philox, on the
             // device as on the CPU (issue #707).
             mats = discount_lists(product);
-            return gpu::script_gpu_unsupported(product.program(), dm, mats);
+            const std::string why = gpu::script_gpu_unsupported(product.program(), dm, mats);
+            return why.empty() && pre ? integrate_on_device(product, dm, mats, integrated) : why;
         }
 
         /// The logical blocks of run_on_gpu's request (its units and
@@ -654,8 +699,9 @@ namespace quantModeling
                 return false;
             DeviceModel dm;
             std::vector<std::vector<Time>> mats;
-            return gpu_refusal(product, fine, dm, mats).empty() &&
-                   gpu_refusal(product, coarse, dm, mats).empty();
+            scripting::ir::Script integrated;
+            return gpu_refusal(product, fine, dm, mats, integrated).empty() &&
+                   gpu_refusal(product, coarse, dm, mats, integrated).empty();
         }
 
         /// A plain run with its discretisation bias (WP 26 §9.4): a model
@@ -805,7 +851,8 @@ namespace quantModeling
 
         DeviceModel dm;
         std::vector<std::vector<Time>> mats;
-        const std::string why = gpu_refusal(product, model, dm, mats);
+        scripting::ir::Script integrated;
+        const std::string why = gpu_refusal(product, model, dm, mats, integrated);
         if (!why.empty())
         {
             if (explicit_gpu)
@@ -818,7 +865,13 @@ namespace quantModeling
         auto on_gpu = [&]() -> SimulationMCResult
         {
             if (!settings.mc_importance_drift)
-                return run_on_gpu(product, model, dm, mats, settings, nullptr);
+                return run_on_gpu(product, model, dm, mats, integrated, settings, nullptr);
+            if (!integrated.empty())
+            {
+                SimulationMCResult res = run_on_gpu(product, model, dm, mats, integrated, settings, nullptr);
+                res.diagnostics += " (no importance sampling: the payoff is preintegrated)";
+                return res;
+            }
 
             // Importance sampling as simulate() decides it: the drift
             // searched on the host, the pilot -- same seed and draws as the
@@ -826,20 +879,20 @@ namespace quantModeling
             const mc::ImportanceDrift drift = mc::find_importance_drift(product, model);
             if (drift.theta.empty())
             {
-                SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, nullptr);
+                SimulationMCResult res = run_on_gpu(product, model, dm, mats, integrated, settings, nullptr);
                 res.diagnostics += " (no importance sampling: " + drift.why_none + ")";
                 return res;
             }
             const PricingSettings pilot = detail::importance_pilot(settings);
-            const Real plain_se = run_on_gpu(product, model, dm, mats, pilot, nullptr).std_error();
-            const Real is_se = run_on_gpu(product, model, dm, mats, pilot, &drift.theta).std_error();
+            const Real plain_se = run_on_gpu(product, model, dm, mats, integrated, pilot, nullptr).std_error();
+            const Real is_se = run_on_gpu(product, model, dm, mats, integrated, pilot, &drift.theta).std_error();
             if (!mc::importance_sampling_pays(plain_se, is_se))
             {
-                SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, nullptr);
+                SimulationMCResult res = run_on_gpu(product, model, dm, mats, integrated, settings, nullptr);
                 res.diagnostics += " (no importance sampling: the drift did not lower the pilot's variance)";
                 return res;
             }
-            SimulationMCResult res = run_on_gpu(product, model, dm, mats, settings, &drift.theta);
+            SimulationMCResult res = run_on_gpu(product, model, dm, mats, integrated, settings, &drift.theta);
             res.diagnostics += mc::importance_note(drift, plain_se, is_se);
             return res;
         };
@@ -884,12 +937,15 @@ namespace quantModeling
             why = "this server has no usable CUDA device";
             return std::nullopt;
         }
-        if (preintegrates(product, model) || preintegrates_on_line(product, model))
+        // Under SLV on a line, for the risks alone (ir_preintegration.hpp).
+        const bool pre = preintegrates(product, model) || preintegrates_on_line(product, model);
+        if (pre && vibrato)
         {
-            why = "the analytic preintegration runs on the CPU only (#747)";
+            why = "a preintegrated payoff needs no Vibrato (#747)";
             return std::nullopt;
         }
-        model.init(product.timeline(), product.defline());
+        if (!pre)
+            model.init(product.timeline(), product.defline());
         DeviceModel dm;
         if (!describe_for_risks(model, dm))
         {
@@ -902,8 +958,11 @@ namespace quantModeling
             why = "Heston-Hull-White's adjoint runs on the CPU's tape only";
             return std::nullopt;
         }
-        const auto mats = discount_lists(product);
+        auto mats = discount_lists(product);
         why = gpu::script_gpu_unsupported(product.program(), dm, mats);
+        scripting::ir::Script integrated;
+        if (why.empty() && pre)
+            why = integrate_on_device(product, dm, mats, integrated);
         if (!why.empty())
             return std::nullopt;
         // A model with a grid (every sigma_loc point, every leverage point)
@@ -914,9 +973,14 @@ namespace quantModeling
         // On a forward curve every model takes the adjoint, which gives the
         // risks per pillar (WP 32); the tangent would need a pass per pillar.
         const bool on_curve = dm.curve.has_value();
+        // A preintegrated payoff under Heston takes the adjoint: its pieces
+        // cost the tangent more than its steps save (phoenix 21.4 ms against
+        // 47.0, double knock-out call 48.3 against 90.7, no library product
+        // slower; 262,144 paths, one V100, 2026-12-28, WP 26 § #747).
         const bool adjoint = !vibrato && (dm.kind == DeviceModel::Kind::LocalVol ||
                                           dm.kind == DeviceModel::Kind::SLV ||
-                                          dm.kind == DeviceModel::Kind::RoughBergomi || (on_curve && dm.n_assets == 1));
+                                          dm.kind == DeviceModel::Kind::RoughBergomi || (on_curve && dm.n_assets == 1) ||
+                                          (pre && dm.kind == DeviceModel::Kind::Heston));
         if (adjoint && on_curve)
             dm.curve_pillars = pillar_count(dm);
         const int dirs = !vibrato                                     ? mc::dual_directions(dm.kind, dm.n_assets)
@@ -943,7 +1007,7 @@ namespace quantModeling
 
         gpu::ScriptGpuRequest req;
         req.program = &product.program();
-        req.ir = &product.ir();
+        req.ir = pre ? &integrated : &product.ir();
         req.model = &dm;
         req.baseline = product.baseline();
         req.discount_mats = mats;
@@ -990,6 +1054,14 @@ namespace quantModeling
                 {
                     const auto to = labels_of_device(r.risks.size(), n_labels, device_scalars(product, dm),
                                                      static_cast<std::size_t>(dm.curve_pillars));
+                    r.risks = rows_to_labels(r.risks, to, n_labels);
+                    r.risk_std_errors = rows_to_labels(r.risk_std_errors, to, n_labels);
+                    r.replicate_risks = rows_to_labels(r.replicate_risks, to, n_labels);
+                }
+                else if (r.risks.size() < n_labels) // 0 for what the kernel does not differentiate, as the tangent's
+                {
+                    std::vector<std::size_t> to(r.risks.size());
+                    std::iota(to.begin(), to.end(), std::size_t{0});
                     r.risks = rows_to_labels(r.risks, to, n_labels);
                     r.risk_std_errors = rows_to_labels(r.risk_std_errors, to, n_labels);
                     r.replicate_risks = rows_to_labels(r.replicate_risks, to, n_labels);
@@ -1043,6 +1115,8 @@ namespace quantModeling
                 res.diagnostics = std::string(vibrato ? "Vibrato" : "forward-mode") + " risks on GPU (" + card + ", " +
                                   std::to_string(dirs) + " directions)" + draws + " + " + how;
             }
+            if (pre)
+                res.diagnostics += " + analytic preintegration";
             res.diagnostics += curve_risks_note(dm.curve.has_value() && dm.curve_pillars == 0);
             return res;
         };
@@ -1167,8 +1241,12 @@ namespace quantModeling
         namespace ir = scripting::ir;
         if (n_paths == 0)
             throw InvalidInput("simulate_script_aad_ir: need at least one path");
-        model.init(product.timeline(), product.defline());
+        const bool pre = preintegrates(product, model) || preintegrates_on_line(product, model);
+        if (!pre)
+            model.init(product.timeline(), product.defline());
         DeviceModel dm;
+        auto mats = discount_lists(product);
+        ir::Script integrated;
         if (product.has_exercise() || product.ir().empty())
             why = "early exercise: the IR's CPU adjoint does not cover it (the tape and the GPU do)";
         else if (!describe_for_risks(model, dm))
@@ -1177,20 +1255,22 @@ namespace quantModeling
             why = "jump parameters are set: the IR's Heston step has no jumps";
         else if (dm.kind == DeviceModel::Kind::HestonHullWhite)
             why = "Heston-Hull-White's adjoint runs on the CPU's tape only";
+        else if (pre)
+            why = integrate_payoff(product, dm, mats, integrated);
         else
             why = ir::path_program_unsupported(product.ir(), dm.kind, dm.n_assets);
         if (!why.empty())
             return std::nullopt;
+        const ir::Script &script = pre ? integrated : product.ir();
 
         // On a forward curve, its pillar shifts too (WP 32), as the tape's.
         const int P = dm.n_assets == 1 ? pillar_count(dm) : 0;
         // Milstein before the dates (#371) steps as the model does (#725):
         // without it the program stepped log-Euler on a Milstein model.
-        const ir::PathProgram primal = ir::path_program(product.ir(), dm.kind, dm.n_assets, true, false, false, false,
+        const ir::PathProgram primal = ir::path_program(script, dm.kind, dm.n_assets, true, false, false, false,
                                                         dm.milstein_before_dates, dm.curve.has_value(), P);
         const ir::PathProgram adjoint = ir::adjoint(primal);
-        const ir::PathData data =
-            ir::path_data(primal.layout, dm, product.ir(), discount_lists(product), product.baseline());
+        const ir::PathData data = ir::path_data(primal.layout, dm, script, mats, product.baseline());
         const std::size_t n_gradient = data.theta.size();
         const auto n_risks = static_cast<std::size_t>(primal.layout.n_risks - P);
 
@@ -1226,7 +1306,7 @@ namespace quantModeling
             for (std::size_t p = 0; p < batch; ++p)
             {
                 draws.begin(static_cast<std::uint64_t>(done + p));
-                batch_price.add(ir::run_path_adjoint(primal, adjoint, data, dm, product.ir(), draws, 1.0, 1.0, scratch,
+                batch_price.add(ir::run_path_adjoint(primal, adjoint, data, dm, script, draws, 1.0, 1.0, scratch,
                                                      gradient.data()));
             }
             for (std::size_t j = 0; j < n_labels; ++j)
@@ -1247,6 +1327,8 @@ namespace quantModeling
         }
         res.n_paths = static_cast<long long>(n_paths);
         res.diagnostics = "adjoint from the script's IR on the CPU (batches of 64) + Philox";
+        if (pre)
+            res.diagnostics += " + analytic preintegration";
         return res;
     }
 
@@ -1657,6 +1739,7 @@ namespace quantModeling
         };
         for (std::size_t p = 0; p < n_paths; ++p)
         {
+            product.check_stop();
             run(spot_up, p, up);
             run(spot_down, p, down);
             for (std::size_t k = 0; k < nk; ++k)

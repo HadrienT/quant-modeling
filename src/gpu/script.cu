@@ -148,6 +148,13 @@ namespace quantModeling::gpu
                 row[vol_col] = ts;
         }
 
+        /// The events of a request's path: the script's, and the pieces' when
+        /// its payoff is preintegrated (scripting/ir_preintegration.hpp).
+        std::size_t events_of(const ScriptGpuRequest &req)
+        {
+            return req.ir && req.ir->preintegration ? req.ir->n_events() : req.program->n_events();
+        }
+
         /// Check the request, select the device and copy the script and
         /// model: the view every kernel below runs.
         mc::ScriptPathView device_view(const ScriptGpuRequest &req, DeviceArrays &mem, int device)
@@ -159,7 +166,8 @@ namespace quantModeling::gpu
             const std::string why = script_gpu_unsupported(p, dm, req.discount_mats);
             if (!why.empty())
                 throw InvalidInput("GPU: " + why);
-            if (req.discount_mats.size() != p.n_events())
+            const std::size_t n_events = events_of(req);
+            if (req.discount_mats.size() != n_events)
                 throw InvalidInput("simulate_script: one discount list per event");
             detail::require_device(device);
             detail::check(cudaSetDevice(device), "cudaSetDevice");
@@ -219,17 +227,17 @@ namespace quantModeling::gpu
             // The per-event tables (prices; the duals differentiate r and
             // compute them on the path). On a forward curve (WP 32 F4) the
             // host's, with the CPU model's expressions, and each step's carry.
-            if (dm.curve && v.n_steps > 0 && p.n_events() > 0)
+            if (dm.curve && v.n_steps > 0 && n_events > 0)
             {
                 std::vector<Real> num, disc;
-                mc::curve_event_tables(dm, disc_begin, disc_mats, p.n_events(), num, disc);
+                mc::curve_event_tables(dm, disc_begin, disc_mats, n_events, num, disc);
                 v.event_numeraire = mem.put(num);
                 v.event_disc = disc.empty() ? nullptr : mem.put(disc);
                 v.step_carry = mem.put(dm.step_carry);
             }
-            else if (v.n_steps > 0 && p.n_events() > 0)
+            else if (v.n_steps > 0 && n_events > 0)
             {
-                double *num = mem.alloc<double>(p.n_events());
+                double *num = mem.alloc<double>(n_events);
                 double *disc = disc_mats.empty() ? nullptr : mem.alloc<double>(disc_mats.size());
                 mem.flush(); // the kernel reads t, event and the discount lists
                 const unsigned threads = 256;
@@ -717,6 +725,7 @@ namespace quantModeling::gpu
             u.step_draws = v.draws;
             u.step_event = v.event;
             u.n_steps = v.n_steps;
+            u.first_differentiated_step = data.first_differentiated_step;
             u.grid_K = v.grid.K;
             u.grid_T = v.grid.T_grid;
             u.grid_nK = v.grid.nK;
@@ -730,8 +739,9 @@ namespace quantModeling::gpu
             // too (#949): its rows hold the forward variance vol() reads,
             // which event_rows_kernel does not know, and no interpreter
             // runs the model whose bits the device's exp would match.
-            // Under Heston-Hull-White, the bonds' exponents (#751).
-            if (risk || data.event_rows.empty() || v.n_steps == 0 || req.model->curve ||
+            // Under Heston-Hull-White, the bonds' exponents (#751). A
+            // preintegrated payoff's: the levels, and the events of a piece.
+            if (risk || req.ir->preintegration || data.event_rows.empty() || v.n_steps == 0 || req.model->curve ||
                 req.model->kind == DeviceModel::Kind::HestonHullWhite ||
                 req.model->kind == DeviceModel::Kind::RoughBergomi)
                 u.event_rows = mem.put(data.event_rows); // times and maturities: the blocks take their exp
@@ -865,6 +875,11 @@ namespace quantModeling::gpu
                 if (req.model->kind == DeviceModel::Kind::HestonHullWhite)
                     throw InvalidInput("GPU: Heston-Hull-White needs the kernels compiled from the IR, and they are "
                                        "not available here (" +
+                                       why + ")");
+                // The interpreter would run the path's own payoff.
+                if (req.ir && req.ir->preintegration)
+                    throw InvalidInput("GPU: the analytic preintegration needs the kernels compiled from the IR, and "
+                                       "they are not available here (" +
                                        why + ")");
                 if (req.model->kind == DeviceModel::Kind::RoughBergomi) // so is rough Bergomi (#949)
                     throw InvalidInput("GPU: rough Bergomi needs the kernels compiled from the IR, and they are not "
@@ -1219,32 +1234,42 @@ namespace quantModeling::gpu
         // Per thread: the compiled adjoint's checkpoints (the model's
         // state per drawing step, the script's variables and the payoff
         // per date).
-        long trail_len = 0;
+        long trail_len = 0, drawing = 0, dates = static_cast<long>(events_of(req));
+        for (int d : req.model->draws)
+            drawing += d ? 1 : 0;
+        // per date, what qm_drive saves: every slot past the model's (the
+        // variables, the payoff, and the last step's forward and variance
+        // when the script reads them)
+        long saved = dates * (layout.n_state() - layout.n_model);
+        if (layout.on_line)
         {
-            long drawing = 0;
-            for (int d : req.model->draws)
-                drawing += d ? 1 : 0;
-            // per date, what qm_drive saves: every slot past the
-            // model's (the variables, the payoff, and the last step's
-            // forward and variance when the script reads them)
-            // per drawing step: the model's state and the survivals'
-            // running products
-            trail_len = drawing * (layout.n_model + layout.n_surv) +
-                        static_cast<long>(req.program->n_events()) * (layout.n_state() - layout.n_model);
+            // In passes (a preintegrated payoff under SLV, #747) the steps no
+            // parameter moves save nothing, and a date the slots it writes.
+            namespace ir = scripting::ir;
+            const auto writes = ir::event_writes(ir::path_program(*req.ir, req.model->kind, req.model->n_assets, true));
+            const int first = ir::path_data(layout, *req.model, *req.ir, req.discount_mats, req.baseline)
+                                  .first_differentiated_step;
+            drawing = dates = saved = 0;
+            for (std::size_t s = static_cast<std::size_t>(first); s < req.model->t.size(); ++s)
+            {
+                drawing += req.model->draws[s] ? 1 : 0;
+                if (const int e = req.model->event[s]; e >= 0)
+                {
+                    ++dates;
+                    const int block = req.ir->event_block[static_cast<std::size_t>(e)];
+                    saved += static_cast<long>(writes[static_cast<std::size_t>(block)].size());
+                }
+            }
         }
+        // per drawing step: the model's state and the survivals' running products
+        trail_len = drawing * (layout.n_model + layout.n_surv) + saved;
         trail_len = std::max<long>(trail_len, 1);
         // and its gradient trail's pairs, at most: every statement of a
         // block runs at most once a run (the IR has no loops), so the
         // bound holds by construction (issue #342)
         long cap = 0;
-        {
-            long drawing = 0;
-            for (int d : req.model->draws)
-                drawing += d ? 1 : 0;
-            cap = drawing * compiled.grid_writes_step +
-                  static_cast<long>(req.program->n_events()) * compiled.grid_writes_event +
-                  compiled.grid_writes_init + layout.n_risks;
-        }
+        cap = drawing * compiled.grid_writes_step + dates * compiled.grid_writes_event +
+              compiled.grid_writes_init + layout.n_risks;
         if (cap > INT32_MAX / 2)
             throw InvalidInput("GPU: the per-path adjoint's gradient trail would be too long");
         cap = std::max<long>(cap, 1);

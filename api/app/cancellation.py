@@ -8,15 +8,17 @@ while the user retried beside it -- what OOM-killed production on
 408, and the pricing checks it at the points where it can stop cleanly:
 between the runs a pricing chains (a precision target's pilot, cost and
 final runs; a price run and a risks run; a convergence ladder; the bumps of
-the greeks and of a risk profile). A run already inside the C++ finishes;
-no further one starts. So a pricing that plans its own runs also learns when
+the greeks and of a risk profile). A run already inside the C++ finishes,
+and no further one starts, unless it takes `cancel` (below).
+So a pricing that plans its own runs also learns when
 the route gives up (time_left), and sizes them to end before it; a multilevel
 run, which plans its own levels inside the C++, gets that time as its
 time_limit and stops there (engine_time_limit, issue #383).
 
 A calibration to the market does stop inside the C++ (issue #846): run through
-stoppable(), its optimiser reads the flag at every iteration. calibrating()
-names it, so that the 408 says what took the time. Rough Bergomi's is named
+stoppable(), its optimiser reads the flag at every iteration. So does a
+script's simulation on the CPU (issue #981), about every 50 ms; on the GPU it
+still runs to its end. calibrating() names a calibration, so that the 408 says what took the time. Rough Bergomi's is named
 but not stopped (rough_vol.py says why).
 """
 
@@ -107,10 +109,10 @@ def calibrating(what: str, stops: bool = True) -> Iterator[None]:
 
 
 def stoppable(fit: Callable[..., _T], *args, **kwargs) -> _T:
-    """`fit(*args, **kwargs)`, a calibration of the quantmodeling module that
-    takes `cancel`: the C++ reads the pricing's flag at every iteration of
-    its optimiser, and an abandoned one ends in Cancelled. Outside a route
-    there is no flag and the call is unchanged."""
+    """`fit(*args, **kwargs)`, a calibration of the quantmodeling module, or
+    its price_script, that takes `cancel`: the C++ reads the pricing's flag as
+    it goes, and an abandoned one ends in Cancelled. Outside a route there is
+    no flag and the call is unchanged."""
     flag = _CURRENT.get()
     if flag is None:
         return fit(*args, **kwargs)
@@ -120,6 +122,8 @@ def stoppable(fit: Callable[..., _T], *args, **kwargs) -> _T:
         return fit(*args, cancel=flag.is_set, **kwargs)
     except qm.CalibrationStopped as exc:
         raise Cancelled("the calibration was abandoned after its timeout") from exc
+    except qm.SimulationStopped as exc:
+        raise Cancelled("the simulation was abandoned after its timeout") from exc
 
 
 def time_left() -> Optional[float]:

@@ -1,8 +1,10 @@
+import type { ReactNode } from "react";
 import type { XvaResponse } from "@/shared/api";
 import { Badge } from "@/shared/ui";
 import { ProfileChart } from "@/shared/viz";
 import { Explained, Figure } from "./Explained";
 import { amount, pct, plusMinus, signed } from "./format";
+import { LeveragePanel } from "./LeveragePanel";
 import { GREGORY } from "./texts";
 
 const METHOD: Record<string, string> = {
@@ -17,9 +19,16 @@ const MARGIN: Record<string, string> = {
 /**
  * Initial margin and regulatory capital: what is posted and what is tied up,
  * projected over the life of the trades, with the method the server chose
- * for each and why it chose it.
+ * for each and why it chose it. `leverageControl` is the page's switch for the
+ * leverage ratio; it needs the exposure of SA-CCR, so no other method shows it.
  */
-export function MarginCapitalPanel({ data }: { data: XvaResponse }) {
+export function MarginCapitalPanel({
+	data,
+	leverageControl,
+}: {
+	data: XvaResponse;
+	leverageControl?: ReactNode;
+}) {
 	const im = data.initial_margin;
 	// SIMM on options gives each side its own amount; one line otherwise.
 	const twoSided = im != null && im.posted_today !== im.today;
@@ -156,6 +165,9 @@ export function MarginCapitalPanel({ data }: { data: XvaResponse }) {
 					height={240}
 				/>
 			</section>
+			{k.method === "sa_ccr" && (
+				<LeveragePanel leverage={k.leverage} control={leverageControl} />
+			)}
 			<Explained title="Why capital has a cost" source={GREGORY}>
 				A bank must hold capital against the default of its counterparty and
 				against losses on the CVA itself. That capital is tied up for the life

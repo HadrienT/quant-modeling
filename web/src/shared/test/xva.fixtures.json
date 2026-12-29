@@ -49,7 +49,7 @@
 			{
 				"id": "cross_currency",
 				"label": "One 10-year cross-currency swap",
-				"lesson": "The notionals are exchanged back at maturity at the rate agreed today: the swap is, above all, a ten-year FX forward on its whole notional. Its exposure keeps rising until the end and is several times that of an interest rate swap of the same size \u2014 compare with the first portfolio."
+				"lesson": "The notionals are exchanged back at maturity at the rate agreed today: the swap is, above all, a ten-year FX forward on its whole notional. Its exposure keeps rising until the end and is several times that of an interest rate swap of the same size — compare with the first portfolio."
 			},
 			{
 				"id": "two_currencies",
@@ -86,7 +86,7 @@
 				"id": "right_way",
 				"label": "Right-way",
 				"wrong_way_risk": -10.0,
-				"explanation": "The counterparty defaults less often when it owes more \u2014 it is hedging its own business with the trade: its hazard rate falls by 39 % where the netting set is worth 5 % of the reference notional more. The survival curve of the market is kept: default probability moves between scenarios, none is created. A scenario, not an estimate (Hull & White, 2012)."
+				"explanation": "The counterparty defaults less often when it owes more — it is hedging its own business with the trade: its hazard rate falls by 39 % where the netting set is worth 5 % of the reference notional more. The survival curve of the market is kept: default probability moves between scenarios, none is created. A scenario, not an estimate (Hull & White, 2012)."
 			}
 		]
 	},
@@ -400,65 +400,293 @@
 			"times": [
 				0.0192308, 0.0384615, 0.0576923, 0.0769231, 0.0833333, 0.166667, 0.25,
 				0.333333, 0.416667, 0.5, 0.583333, 0.666667, 0.75, 0.833333, 0.916667,
-				1.0, 1.08333, 1.16667, 1.25, 1.33333, 1.41667, 1.5, 1.58333, 1.66667,
-				1.75, 1.83333, 1.91667, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0,
-				4.25, 4.5, 4.75, 5.0, 5.25, 5.5, 5.75, 6.0, 6.25, 6.5, 6.75, 7.0, 7.25,
-				7.5, 7.75, 8.0, 8.25, 8.5, 8.75, 9.0, 9.25, 9.5, 9.75, 10.0
+				0.99726, 1.0, 1.08333, 1.16667, 1.25, 1.33333, 1.41667, 1.5, 1.58333,
+				1.66667, 1.75, 1.83333, 1.91667, 1.99726, 2.0, 2.25, 2.5, 2.75, 2.99726,
+				3.0, 3.25, 3.5, 3.75, 3.99726, 4.0, 4.25, 4.5, 4.75, 4.99726, 5.0, 5.25,
+				5.5, 5.75, 5.99726, 6.0, 6.25, 6.5, 6.75, 6.99726, 7.0, 7.25, 7.5, 7.75,
+				7.99726, 8.0, 8.25, 8.5, 8.75, 8.99726, 9.0, 9.25, 9.5, 9.75, 9.99726,
+				10.0
 			],
 			"ee": [
-				22407.1, 30958.9, 36432.1, 42823.7, 44653.2, 59534.0, 66148.8, 74470.6,
-				80160.7, 83856.7, 90765.2, 96348.7, 100510.0, 105076.0, 107015.0,
-				87004.8, 65254.8, 64719.3, 66102.0, 66740.6, 69795.2, 70049.0, 71203.8,
-				71743.5, 71951.0, 72343.7, 71606.2, 63257.2, 63220.9, 66112.9, 69756.8,
-				68209.9, 67361.1, 66485.6, 64237.9, 59064.8, 57939.1, 57100.5, 57062.9,
-				51593.9, 52552.4, 51618.0, 50804.7, 33960.7, 25928.1, 25397.5, 22796.6,
-				18350.8, 20310.2, 19430.2, 17785.1, 11588.4, 10451.7, 9989.1, 9332.54,
-				4382.87, 4449.02, 4516.48, 4582.22, 0.0
+				13166.2, 17260.6, 19342.0, 22017.7, 22801.2, 27267.8, 26901.3, 27863.5,
+				27269.5, 27013.9, 27586.3, 27891.7, 27793.5, 27408.3, 25134.7, 23822.5,
+				12870.5, 5530.39, 5866.63, 5698.0, 5685.13, 5022.88, 4426.88, 4104.11,
+				4240.64, 3932.45, 3780.2, 3575.57, 2887.59, 3161.86, 3587.76, 2835.98,
+				2961.9, 1972.09, 2464.74, 2284.03, 1611.59, 1538.06, 946.074, 1192.99,
+				1021.63, 832.69, 678.55, 470.535, 571.15, 276.23, 302.356, 324.18,
+				184.28, 352.692, 239.575, 163.321, 197.811, 118.984, 103.105, 87.0987,
+				17.0655, 7.27549, 0.0, 21.0404, 16.5227, 13.9478, 16.5268, 3.3474,
+				22.4257, 22.726, 23.002, 23.2894, 23.5681, 0.0
 			],
 			"ene": [
-				-24199.9, -35314.9, -43890.4, -49661.9, -52025.2, -77894.9, -104300.0,
-				-124766.0, -143245.0, -161101.0, -179112.0, -195949.0, -212865.0,
-				-227981.0, -244785.0, -311497.0, -392093.0, -410550.0, -423730.0,
-				-441315.0, -455174.0, -469318.0, -481122.0, -498128.0, -514377.0,
-				-528144.0, -540814.0, -508583.0, -552428.0, -587699.0, -618851.0,
-				-559368.0, -573934.0, -606201.0, -637077.0, -556348.0, -579763.0,
-				-614364.0, -644757.0, -535440.0, -554534.0, -573890.0, -598814.0,
-				-530559.0, -601562.0, -621568.0, -642786.0, -482521.0, -473439.0,
-				-487550.0, -501207.0, -345005.0, -363086.0, -371276.0, -378811.0,
-				-203627.0, -204482.0, -205476.0, -206447.0, 0.0
+				-17682.5, -26789.2, -34231.4, -39807.7, -42042.5, -67914.1, -94498.3,
+				-117101.0, -138359.0, -160615.0, -181400.0, -201834.0, -222643.0,
+				-241484.0, -261126.0, -282446.0, -360837.0, -480439.0, -498832.0,
+				-519887.0, -536820.0, -555023.0, -571071.0, -590967.0, -610755.0,
+				-628293.0, -645851.0, -665269.0, -683643.0, -608841.0, -629885.0,
+				-677139.0, -718465.0, -760074.0, -633839.0, -655376.0, -686830.0,
+				-725393.0, -758581.0, -625342.0, -651679.0, -675300.0, -702882.0,
+				-726347.0, -599012.0, -636558.0, -659857.0, -678086.0, -698955.0,
+				-542503.0, -559304.0, -575568.0, -595017.0, -612488.0, -456806.0,
+				-479204.0, -490904.0, -503760.0, -516727.0, -342833.0, -349013.0,
+				-355103.0, -362270.0, -368997.0, -183211.0, -184501.0, -185773.0,
+				-187028.0, -188270.0, 0.0
 			],
 			"pfe": [
-				99796.1, 128644.0, 151521.0, 179276.0, 190633.0, 274100.0, 302442.0,
-				350920.0, 372592.0, 426420.0, 456251.0, 480229.0, 514352.0, 537499.0,
-				559620.0, 489678.0, 420484.0, 436650.0, 441873.0, 467165.0, 479273.0,
-				478684.0, 486118.0, 475601.0, 484800.0, 478126.0, 470007.0, 420686.0,
-				442892.0, 450257.0, 470789.0, 467554.0, 471477.0, 464600.0, 452402.0,
-				419195.0, 428324.0, 433132.0, 423623.0, 383069.0, 387162.0, 384383.0,
-				378150.0, 278470.0, 211019.0, 202717.0, 184289.0, 152727.0, 160868.0,
-				158629.0, 142181.0, 80465.3, 67045.9, 67282.3, 56234.8, 24376.2,
-				24691.4, 25031.6, 25317.3, 0.0
+				62323.3, 77998.8, 89576.1, 104303.0, 110202.0, 150009.0, 152720.0,
+				168979.0, 166610.0, 187096.0, 190001.0, 190031.0, 199221.0, 197274.0,
+				188610.0, 171110.0, 89006.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0
 			],
-			"epe": 43740.1,
-			"eepe": 83745.0,
-			"epe_error": 1908.07,
-			"eepe_error": 2908.57,
+			"epe": 3724.09,
+			"eepe": 26980.7,
+			"epe_error": 241.756,
+			"eepe_error": 1130.32,
 			"pfe_error": [
-				3584.05, 2573.59, 2882.59, 4026.3, 5389.87, 10789.4, 8968.57, 12402.5,
-				14946.6, 13826.6, 16876.6, 13184.9, 16314.7, 24129.6, 22080.2, 24554.8,
-				25791.9, 18903.5, 23516.2, 24256.9, 21005.1, 24932.9, 20218.3, 21133.7,
-				18910.9, 28632.6, 46352.5, 19607.8, 29975.5, 29806.9, 23498.9, 28540.3,
-				28605.5, 30851.5, 25703.2, 23870.7, 19309.9, 27948.2, 33381.1, 23729.7,
-				31368.3, 20674.5, 15051.6, 19441.1, 14731.4, 20150.9, 13466.9, 13869.2,
-				14703.3, 17703.6, 20649.6, 11366.0, 15386.3, 13856.6, 5331.12, 4452.67,
-				4501.16, 4575.29, 4635.44, 0.0
+				2366.46, 1710.18, 2007.31, 3141.8, 3407.52, 7341.48, 6224.78, 9946.75,
+				8230.54, 9806.97, 9544.32, 8308.53, 12045.2, 14317.6, 9595.99, 9966.87,
+				14162.9, 2528.79, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+			],
+			"quantile_levels": [
+				0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95,
+				0.975, 0.99
+			],
+			"value_quantiles": [
+				[
+					-95244.5, -140097.0, -174282.0, -191316.0, -202818.0, -331398.0,
+					-411476.0, -453370.0, -516261.0, -585038.0, -637792.0, -680976.0,
+					-748115.0, -792262.0, -855429.0, -888794.0, -988086.0, -1132390.0,
+					-1207720.0, -1216540.0, -1240030.0, -1271720.0, -1287870.0,
+					-1331580.0, -1372120.0, -1411610.0, -1450310.0, -1453230.0,
+					-1490520.0, -1366130.0, -1453500.0, -1495430.0, -1558390.0,
+					-1619810.0, -1409190.0, -1447880.0, -1483190.0, -1548100.0,
+					-1570410.0, -1351910.0, -1373800.0, -1423980.0, -1452330.0,
+					-1460830.0, -1226510.0, -1280620.0, -1271250.0, -1289700.0,
+					-1337590.0, -1065300.0, -1096250.0, -1102530.0, -1100530.0,
+					-1142220.0, -880366.0, -903740.0, -887952.0, -889350.0, -902580.0,
+					-605755.0, -613007.0, -608026.0, -615824.0, -629511.0, -328265.0,
+					-328793.0, -331110.0, -332117.0, -333263.0, 0.0
+				],
+				[
+					-81498.8, -120300.0, -148930.0, -169025.0, -178821.0, -265017.0,
+					-347449.0, -406684.0, -465160.0, -507978.0, -565125.0, -627033.0,
+					-654927.0, -695251.0, -733577.0, -791668.0, -889848.0, -1029630.0,
+					-1048250.0, -1090310.0, -1138730.0, -1171540.0, -1191230.0,
+					-1201520.0, -1255730.0, -1285760.0, -1305390.0, -1350900.0,
+					-1392680.0, -1264350.0, -1302830.0, -1366780.0, -1420320.0,
+					-1449830.0, -1265990.0, -1320340.0, -1346620.0, -1391650.0,
+					-1419370.0, -1200260.0, -1238400.0, -1265390.0, -1307190.0,
+					-1318350.0, -1108150.0, -1172380.0, -1192270.0, -1211050.0,
+					-1244560.0, -990401.0, -1005250.0, -1018250.0, -1049580.0, -1055960.0,
+					-810296.0, -825169.0, -823579.0, -841452.0, -839446.0, -568842.0,
+					-572804.0, -573424.0, -582892.0, -595393.0, -302541.0, -303941.0,
+					-305042.0, -306805.0, -307917.0, 0.0
+				],
+				[
+					-71045.7, -99712.2, -125021.0, -146976.0, -152624.0, -222716.0,
+					-292190.0, -359073.0, -403645.0, -452568.0, -502539.0, -547745.0,
+					-571328.0, -615483.0, -657942.0, -690891.0, -785612.0, -946357.0,
+					-957573.0, -1014460.0, -1038590.0, -1067860.0, -1079890.0, -1110440.0,
+					-1150480.0, -1181900.0, -1206030.0, -1228330.0, -1271980.0,
+					-1158890.0, -1177650.0, -1248700.0, -1299220.0, -1349970.0,
+					-1172330.0, -1203400.0, -1245730.0, -1308190.0, -1326260.0,
+					-1121750.0, -1140320.0, -1178470.0, -1206020.0, -1239510.0,
+					-1036940.0, -1071230.0, -1103360.0, -1132100.0, -1150210.0, -913897.0,
+					-929233.0, -954548.0, -981901.0, -999888.0, -751741.0, -771002.0,
+					-775023.0, -786012.0, -795939.0, -534872.0, -540450.0, -543557.0,
+					-551740.0, -556202.0, -282309.0, -284020.0, -285088.0, -286425.0,
+					-287882.0, 0.0
+				],
+				[
+					-55234.8, -80891.9, -99082.7, -114312.0, -118281.0, -178666.0,
+					-240599.0, -296003.0, -337855.0, -378649.0, -423340.0, -456608.0,
+					-487303.0, -531040.0, -559913.0, -600814.0, -693293.0, -828985.0,
+					-869553.0, -898954.0, -928417.0, -953158.0, -982173.0, -1004810.0,
+					-1051200.0, -1044470.0, -1075350.0, -1112480.0, -1121410.0,
+					-1014320.0, -1054430.0, -1114730.0, -1153630.0, -1211300.0,
+					-1044020.0, -1069790.0, -1108130.0, -1144220.0, -1183610.0,
+					-1002850.0, -1043900.0, -1069750.0, -1106490.0, -1133680.0, -942712.0,
+					-982237.0, -998687.0, -1026900.0, -1049800.0, -833712.0, -848091.0,
+					-856467.0, -887612.0, -900498.0, -675571.0, -695508.0, -709042.0,
+					-722566.0, -737018.0, -495635.0, -499618.0, -506341.0, -512619.0,
+					-517118.0, -260211.0, -262226.0, -263501.0, -264754.0, -265924.0, 0.0
+				],
+				[
+					-35731.9, -53636.7, -70363.6, -81214.9, -84956.1, -129515.0,
+					-178447.0, -218092.0, -254410.0, -289319.0, -327837.0, -356373.0,
+					-392101.0, -420505.0, -454400.0, -483963.0, -573512.0, -708409.0,
+					-731779.0, -768639.0, -781107.0, -809864.0, -842133.0, -869699.0,
+					-892248.0, -910599.0, -925933.0, -944458.0, -970325.0, -870728.0,
+					-903146.0, -958049.0, -996486.0, -1043600.0, -886712.0, -921603.0,
+					-957989.0, -997553.0, -1041080.0, -875174.0, -909272.0, -938506.0,
+					-964789.0, -989492.0, -828785.0, -866004.0, -888037.0, -905495.0,
+					-930178.0, -729711.0, -734084.0, -757252.0, -779065.0, -796544.0,
+					-601834.0, -626391.0, -637519.0, -646639.0, -661144.0, -443115.0,
+					-448574.0, -451777.0, -461254.0, -464079.0, -234059.0, -235464.0,
+					-236663.0, -238196.0, -239804.0, 0.0
+				],
+				[
+					-24420.0, -38108.9, -49116.7, -57729.2, -61138.0, -98049.4, -137318.0,
+					-170965.0, -200534.0, -230424.0, -257011.0, -286344.0, -314246.0,
+					-338708.0, -372553.0, -399658.0, -490465.0, -623592.0, -641998.0,
+					-661695.0, -691071.0, -715011.0, -736263.0, -749870.0, -773926.0,
+					-799255.0, -822845.0, -840348.0, -860647.0, -768734.0, -796982.0,
+					-840342.0, -895366.0, -931391.0, -793017.0, -806368.0, -842270.0,
+					-896458.0, -937419.0, -775628.0, -804096.0, -828318.0, -863207.0,
+					-890282.0, -736970.0, -777328.0, -804927.0, -817774.0, -840644.0,
+					-653497.0, -674143.0, -688460.0, -706275.0, -716306.0, -540846.0,
+					-569671.0, -584125.0, -593929.0, -606385.0, -403121.0, -410623.0,
+					-413771.0, -422210.0, -428703.0, -216319.0, -217531.0, -218906.0,
+					-220448.0, -222015.0, 0.0
+				],
+				[
+					-13552.5, -22544.6, -29454.2, -37553.1, -39469.5, -70587.8, -100550.0,
+					-127853.0, -154301.0, -175436.0, -199007.0, -229436.0, -253824.0,
+					-272934.0, -300004.0, -334639.0, -421830.0, -547504.0, -562617.0,
+					-586434.0, -605868.0, -629110.0, -649235.0, -670809.0, -686748.0,
+					-704707.0, -723915.0, -738179.0, -765683.0, -683274.0, -698375.0,
+					-759692.0, -795410.0, -836247.0, -707592.0, -723190.0, -750641.0,
+					-800764.0, -830558.0, -689854.0, -724562.0, -746769.0, -773600.0,
+					-799373.0, -659086.0, -699421.0, -721170.0, -741622.0, -763621.0,
+					-595256.0, -618074.0, -629501.0, -643188.0, -661678.0, -495658.0,
+					-521604.0, -535031.0, -544314.0, -555924.0, -373722.0, -379444.0,
+					-384683.0, -391099.0, -398230.0, -200516.0, -201811.0, -203305.0,
+					-204688.0, -206110.0, 0.0
+				],
+				[
+					-4826.11, -9178.16, -12927.0, -16399.1, -19529.2, -44537.2, -66689.1,
+					-85333.1, -109298.0, -133379.0, -151761.0, -172204.0, -200530.0,
+					-212237.0, -236933.0, -254179.0, -347038.0, -476804.0, -493806.0,
+					-512608.0, -530426.0, -542971.0, -561680.0, -583198.0, -604522.0,
+					-622526.0, -640294.0, -659802.0, -677154.0, -597262.0, -617327.0,
+					-670382.0, -707436.0, -749556.0, -624741.0, -645764.0, -661978.0,
+					-710864.0, -744640.0, -613891.0, -640040.0, -667234.0, -695852.0,
+					-714628.0, -585860.0, -629557.0, -650211.0, -670531.0, -695900.0,
+					-540196.0, -560910.0, -576632.0, -594649.0, -608819.0, -456393.0,
+					-476585.0, -486779.0, -501221.0, -514763.0, -342205.0, -345711.0,
+					-353720.0, -362715.0, -370643.0, -183416.0, -184945.0, -186188.0,
+					-187573.0, -188851.0, 0.0
+				],
+				[
+					4332.49, 3493.86, 2736.06, 3653.28, 2298.85, -14106.2, -34529.0,
+					-48739.6, -62806.0, -89575.2, -103922.0, -122196.0, -141260.0,
+					-154981.0, -169755.0, -191425.0, -278211.0, -399806.0, -421035.0,
+					-435578.0, -452846.0, -465700.0, -483828.0, -501748.0, -516361.0,
+					-541321.0, -555823.0, -570470.0, -584087.0, -517042.0, -541084.0,
+					-579910.0, -619299.0, -665771.0, -550730.0, -569099.0, -595980.0,
+					-629445.0, -668992.0, -542138.0, -570554.0, -592973.0, -615418.0,
+					-640076.0, -524411.0, -555791.0, -581539.0, -603549.0, -624063.0,
+					-482199.0, -498964.0, -521476.0, -537621.0, -559711.0, -414224.0,
+					-434939.0, -445672.0, -462464.0, -474359.0, -311765.0, -318696.0,
+					-326676.0, -332978.0, -341277.0, -167197.0, -168633.0, -169897.0,
+					-171150.0, -172423.0, 0.0
+				],
+				[
+					14677.6, 19147.3, 19656.4, 22415.1, 24050.5, 14515.0, 4960.96,
+					-10799.6, -21967.8, -40750.7, -47370.8, -64293.9, -79066.2, -89318.8,
+					-100376.0, -119376.0, -206573.0, -330663.0, -341651.0, -366673.0,
+					-370764.0, -386059.0, -394922.0, -414886.0, -431741.0, -439435.0,
+					-451597.0, -476428.0, -490805.0, -432295.0, -443782.0, -495930.0,
+					-529541.0, -574817.0, -465739.0, -485056.0, -519586.0, -544179.0,
+					-582335.0, -466010.0, -486850.0, -506788.0, -533443.0, -552618.0,
+					-450367.0, -490541.0, -512312.0, -527479.0, -552608.0, -423834.0,
+					-435196.0, -457705.0, -478046.0, -494611.0, -366119.0, -387201.0,
+					-402780.0, -420170.0, -429480.0, -281366.0, -288951.0, -296091.0,
+					-303983.0, -311006.0, -151332.0, -152589.0, -153746.0, -155042.0,
+					-156307.0, 0.0
+				],
+				[
+					27440.6, 36060.4, 40008.0, 44581.6, 46833.0, 52776.6, 47283.9,
+					43505.9, 31208.7, 22770.2, 13995.2, 11370.9, -5751.83, -11694.8,
+					-19505.5, -35094.4, -120097.0, -239928.0, -255191.0, -270323.0,
+					-285665.0, -287569.0, -302923.0, -313406.0, -328773.0, -338413.0,
+					-354706.0, -373519.0, -389608.0, -330931.0, -344034.0, -391897.0,
+					-431528.0, -464292.0, -368473.0, -387926.0, -417626.0, -448820.0,
+					-473503.0, -373232.0, -396901.0, -422465.0, -442955.0, -464080.0,
+					-380017.0, -407019.0, -431276.0, -449914.0, -471249.0, -354798.0,
+					-370590.0, -383212.0, -405410.0, -424835.0, -309738.0, -332460.0,
+					-348821.0, -360198.0, -375144.0, -243586.0, -248718.0, -258273.0,
+					-266086.0, -273243.0, -130696.0, -131893.0, -133069.0, -134033.0,
+					-135268.0, 0.0
+				],
+				[
+					46742.1, 60676.1, 69372.9, 75318.2, 77533.9, 103759.0, 100150.0,
+					112085.0, 115749.0, 103743.0, 115726.0, 108702.0, 110188.0, 104121.0,
+					96026.8, 81144.0, 3223.33, -118145.0, -131991.0, -141477.0, -141827.0,
+					-156305.0, -158661.0, -178552.0, -188117.0, -206700.0, -224603.0,
+					-237398.0, -240234.0, -202248.0, -222522.0, -249352.0, -299850.0,
+					-319911.0, -233745.0, -251456.0, -279944.0, -314579.0, -334929.0,
+					-250840.0, -269124.0, -288123.0, -314486.0, -335706.0, -256724.0,
+					-297189.0, -322743.0, -335380.0, -350759.0, -260228.0, -281971.0,
+					-292998.0, -313022.0, -329582.0, -238013.0, -257905.0, -265355.0,
+					-280343.0, -298781.0, -189125.0, -196957.0, -202370.0, -211428.0,
+					-223103.0, -104571.0, -105467.0, -106571.0, -107589.0, -108508.0, 0.0
+				],
+				[
+					62323.3, 77998.8, 89576.1, 104303.0, 110202.0, 150009.0, 152720.0,
+					168979.0, 166610.0, 187096.0, 190001.0, 190031.0, 199221.0, 197274.0,
+					188610.0, 171110.0, 89006.1, -8838.6, -19523.0, -24702.5, -22819.9,
+					-42091.2, -53059.2, -65244.0, -88774.7, -84936.8, -91405.0, -135685.0,
+					-125388.0, -103916.0, -106787.0, -132912.0, -182426.0, -208747.0,
+					-132400.0, -142998.0, -178540.0, -193823.0, -202693.0, -142691.0,
+					-169209.0, -179556.0, -200674.0, -233421.0, -175043.0, -208159.0,
+					-237494.0, -249272.0, -267195.0, -185144.0, -205526.0, -219156.0,
+					-239366.0, -251480.0, -178364.0, -203585.0, -211570.0, -227451.0,
+					-238780.0, -149589.0, -160943.0, -164210.0, -171886.0, -179820.0,
+					-82178.3, -82866.4, -83685.5, -84614.3, -85460.7, 0.0
+				],
+				[
+					71233.7, 92870.1, 107606.0, 132025.0, 132335.0, 185971.0, 203295.0,
+					220877.0, 224505.0, 244215.0, 258466.0, 274442.0, 285485.0, 292323.0,
+					279835.0, 273176.0, 186886.0, 77212.9, 73360.8, 92537.8, 69056.6,
+					72138.2, 51621.7, 22091.1, 33706.1, 8417.42, 11807.6, -2665.83,
+					-17023.9, 9855.36, -3041.59, -35423.6, -61665.8, -72659.4, -17471.2,
+					-51908.0, -64517.8, -81618.6, -123742.0, -75055.4, -90644.9, -90110.0,
+					-125432.0, -152460.0, -113775.0, -141510.0, -178703.0, -189707.0,
+					-185922.0, -121198.0, -147088.0, -158511.0, -170602.0, -195219.0,
+					-127574.0, -159088.0, -167879.0, -182389.0, -196226.0, -120441.0,
+					-132631.0, -134995.0, -136861.0, -142659.0, -61547.1, -62217.4,
+					-62865.2, -63463.8, -64136.1, 0.0
+				],
+				[
+					86100.9, 118989.0, 137152.0, 158362.0, 155930.0, 226105.0, 265064.0,
+					271379.0, 301420.0, 322498.0, 335577.0, 346096.0, 357343.0, 387541.0,
+					363085.0, 367179.0, 288380.0, 213391.0, 217519.0, 198637.0, 197573.0,
+					171473.0, 141000.0, 150135.0, 138636.0, 171781.0, 140835.0, 128648.0,
+					107158.0, 119526.0, 181318.0, 98900.2, 131124.0, 26851.3, 76792.8,
+					54376.3, 25972.8, 33996.9, -4236.79, 32587.2, 13135.5, 460.996,
+					-34541.8, -64695.0, -32959.3, -59413.2, -86547.0, -100625.0,
+					-112115.0, -53315.5, -86878.3, -94512.8, -97543.3, -108488.0,
+					-60153.5, -92523.3, -102681.0, -108893.0, -127869.0, -76450.5,
+					-85993.9, -93274.5, -87188.4, -95116.1, -40795.4, -41320.5, -41829.7,
+					-42216.4, -42600.0, 0.0
+				]
 			]
 		},
 		"risk_unavailable": null,
 		"adjustments": {
-			"cva": { "value": -24632.0, "error": 680.257 },
-			"dva": { "value": 16838.4, "error": 415.289 },
-			"cva_independent": { "value": -24632.0, "error": 680.257 },
-			"dva_independent": { "value": 16838.4, "error": 415.289 },
+			"cva": {
+				"value": -24632.0,
+				"error": 680.257
+			},
+			"dva": {
+				"value": 16838.4,
+				"error": 415.289
+			},
+			"cva_independent": {
+				"value": -24632.0,
+				"error": 680.257
+			},
+			"dva_independent": {
+				"value": 16838.4,
+				"error": 415.289
+			},
 			"cva_unilateral": -25859.9,
 			"fca": -11620.0,
 			"fba": 11527.8,
@@ -601,15 +829,15 @@
 			{
 				"title": "Interest-rate scenarios",
 				"paragraphs": [
-					"Rates follow the one-factor Hull-White model, dr = (\u03b8(t) \u2212 a r)dt + \u03c3 dW, fitted exactly to today's swap curve. In this model the price of every zero-coupon bond at a future date is a closed formula of one state variable, so swaps and European swaptions are repriced exactly on each path, without approximation.",
-					"The two parameters are calibrated to the swaptions actually traded: the mean reversion a and the volatility \u03c3 that best reproduce the normal vols implied by traded premiums (see the Rates page). The swap curve is the median rate of the swaps traded on the latest day. These are medians of trades published by DTCC, not dealer quotes."
+					"Rates follow the one-factor Hull-White model, dr = (θ(t) − a r)dt + σ dW, fitted exactly to today's swap curve. In this model the price of every zero-coupon bond at a future date is a closed formula of one state variable, so swaps and European swaptions are repriced exactly on each path, without approximation.",
+					"The two parameters are calibrated to the swaptions actually traded: the mean reversion a and the volatility σ that best reproduce the normal vols implied by traded premiums (see the Rates page). The swap curve is the median rate of the swaps traded on the latest day. These are medians of trades published by DTCC, not dealer quotes."
 				]
 			},
 			{
 				"title": "CVA and DVA",
 				"paragraphs": [
-					"CVA = \u2212LGD \u00d7 \u03a3 EE*(t_i) \u00d7 S_bank(t_{i\u22121}) \u00d7 PD_counterparty(t_{i\u22121}, t_i), where EE* is the discounted expected exposure, LGD = 1 \u2212 recovery, PD the probability that the counterparty defaults in the interval and S_bank the probability that the bank has not defaulted before: only the first default matters. DVA is the mirror image, on the negative exposure and the bank's own default. The unilateral CVA ignores the bank's default.",
-					"Each figure carries its Monte-Carlo standard error, computed from the dispersion of the loss path by path. Rule of thumb shown next to it: CVA \u2248 \u2212credit spread \u00d7 EPE \u00d7 maturity.",
+					"CVA = −LGD × Σ EE*(t_i) × S_bank(t_{i−1}) × PD_counterparty(t_{i−1}, t_i), where EE* is the discounted expected exposure, LGD = 1 − recovery, PD the probability that the counterparty defaults in the interval and S_bank the probability that the bank has not defaulted before: only the first default matters. DVA is the mirror image, on the negative exposure and the bank's own default. The unilateral CVA ignores the bank's default.",
+					"Each figure carries its Monte-Carlo standard error, computed from the dispersion of the loss path by path. Rule of thumb shown next to it: CVA ≈ −credit spread × EPE × maturity.",
 					"The model assumes that default is independent of the level of rates (no wrong-way risk) and that the two defaults are independent of each other."
 				]
 			},
@@ -624,14 +852,14 @@
 				"title": "Trades written as scripts",
 				"paragraphs": [
 					"A trade can be given as a script in the payoff language of the Scripting page, on interest rates: dated events that read the curve of their date with df(DATE), keep what they need in variables and pay with `pays`. The engine does not know what the trade is. It replays the script on every scenario, which gives its cash flows, and estimates its value at each date by regressing the cash flows still to come on the level of rates and on the script's own variables, as for a Bermudan. A swap written this way has the exposure and the CVA of the native swap, within the accuracy of the regression.",
-					"This is the idea of Andreasen and Savine: the cash flows are the one description of a trade, and every calculation \u2014 value, exposure, capital \u2014 is run on them. So the capital of a scripted trade is the internal models method's, which reads the simulated exposure; the standardised approach would need a supervisory description the script does not carry. Its value today is a Monte-Carlo price, and ISDA SIMM, which needs sensitivities scenario by scenario, gives way to the regression model of the margin."
+					"This is the idea of Andreasen and Savine: the cash flows are the one description of a trade, and every calculation — value, exposure, capital — is run on them. So the capital of a scripted trade is the internal models method's, which reads the simulated exposure; the standardised approach would need a supervisory description the script does not carry. Its value today is a Monte-Carlo price, and ISDA SIMM, which needs sensitivities scenario by scenario, gives way to the regression model of the margin."
 				]
 			},
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
-					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, λ(t) = exp(a(t) + b × V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
+					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 ≈ 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
 			{
@@ -639,35 +867,35 @@
 				"paragraphs": [
 					"Under the margin rules for non-cleared derivatives each party also posts initial margin, held apart, sized to cover 99 % of the move of the netting set's value over the margin period of risk. Pricing it needs that margin in every scenario at every date. It is projected by regression (Anfuso, Aziz, Giltinan & Loukopoulos, 2017): on the simulated paths, the squared move of the value over the next ten days is regressed on the value, which gives its conditional standard deviation; the margin is 2.33 times it, the 99 % quantile of a normal move. This is a model of the margin, not the industry's rule (ISDA SIMM works from sensitivities): if you give today's actual margin, the whole profile is scaled to start from it.",
 					"When every trade is a swap or a European swaption, the margin is instead ISDA SIMM itself (methodology version 2.8+2512, interest rate risk class), computed in every scenario at every date from the sensitivities of that scenario: the PV01 at each of the twelve vertices of the curve, weighted by ISDA's risk weights and aggregated with its correlations, plus the vega and curvature of the options. The sensitivities come from the closed forms, not from a bump: each cash flow's sensitivity to its own zero rate, shared between the two vertices around it; for an option, its vega at the normal volatility its price implies. (SIMM asks for sensitivities to market rates; zero rates are used here.) SIMM is calibrated on a period of stress and comes out about one and a half times the regression model's margin.",
-					"With that margin the exposure is what is left beyond it, on about one path in a hundred: the CVA almost disappears. What replaces it is the cost of funding the margin posted, MVA = \u2212\u03a3 E[D \u00d7 IM](t) \u00d7 survival of both parties \u00d7 funding spread \u00d7 \u0394t. Segregated margin funds nothing, so the funding adjustments stay those of the variation margin."
+					"With that margin the exposure is what is left beyond it, on about one path in a hundred: the CVA almost disappears. What replaces it is the cost of funding the margin posted, MVA = −Σ E[D × IM](t) × survival of both parties × funding spread × Δt. Segregated margin funds nothing, so the funding adjustments stay those of the variation margin."
 				]
 			},
 			{
 				"title": "ColVA",
 				"paragraphs": [
-					"A collateral agreement pays a rate on the cash it holds. When that rate is the overnight rate the trades are discounted at, nothing is gained or lost: this is why collateralised trades are discounted on the OIS curve (Piterbarg, 2010). When it differs, ColVA = \u2212\u03a3 E[D \u00d7 collateral held](t) \u00d7 survival of both parties \u00d7 (rate paid \u2212 discount rate) \u00d7 \u0394t: a cost when the bank holds collateral on which it pays more."
+					"A collateral agreement pays a rate on the cash it holds. When that rate is the overnight rate the trades are discounted at, nothing is gained or lost: this is why collateralised trades are discounted on the OIS curve (Piterbarg, 2010). When it differs, ColVA = −Σ E[D × collateral held](t) × survival of both parties × (rate paid − discount rate) × Δt: a cost when the bank holds collateral on which it pays more."
 				]
 			},
 			{
 				"title": "Capital and KVA",
 				"paragraphs": [
-					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 \u00d7 (replacement cost + multiplier \u00d7 add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
+					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 × (replacement cost + multiplier × add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
 					"The probability of default of that formula is a historical frequency: the share of the issuers of the counterparty's rating category that defaulted within a year, averaged over the years on record (S&P's corporate ratings, as the agency reports them to ESMA). It is not the probability the credit spread implies, which the CVA uses: a spread also pays for bearing the risk, and implies several times more defaults than have been observed. A probability of default can be entered instead.",
-					"The other way to the exposure at default is the internal models method (CRE53): 1.4 \u00d7 the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
-					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price \u2014 the forward swap rate under a swaption, the spot under an equity option \u2014 with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
+					"The other way to the exposure at default is the internal models method (CRE53): 1.4 × the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
+					"KVA = −Σ E[D × capital](t) × survival of both parties × cost of capital × Δt (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price — the forward swap rate under a swaption, the spot under an equity option — with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
 				]
 			},
 			{
 				"title": "Credit curves",
 				"paragraphs": [
-					"No free source publishes CDS spreads by name. The counterparty and the bank are given a rating, and the rating a spread: the option-adjusted spread of the ICE BofA US corporate index of that rating (FRED). The hazard rate is the constant default intensity that reprices a five-year CDS at that spread, about spread / (1 \u2212 recovery).",
+					"No free source publishes CDS spreads by name. The counterparty and the bank are given a rating, and the rating a spread: the option-adjusted spread of the ICE BofA US corporate index of that rating (FRED). The hazard rate is the constant default intensity that reprices a five-year CDS at that spread, about spread / (1 − recovery).",
 					"These are bond spreads, which differ from CDS spreads by a basis and include a liquidity premium: a proxy, as banks use for counterparties without a traded CDS."
 				]
 			},
 			{
 				"title": "Collateral",
 				"paragraphs": [
-					"Under a collateral agreement (CSA) the party that is owed money receives variation margin: the value above a threshold, called when the change exceeds a minimum transfer amount. What remains is the margin period of risk: if the counterparty defaults at t, the collateral in hand is the one called on the value some days earlier (ten business days by regulatory convention), and the exposure is V(t) \u2212 C(t \u2212 MPoR).",
+					"Under a collateral agreement (CSA) the party that is owed money receives variation margin: the value above a threshold, called when the change exceeds a minimum transfer amount. What remains is the margin period of risk: if the counterparty defaults at t, the collateral in hand is the one called on the value some days earlier (ten business days by regulatory convention), and the exposure is V(t) − C(t − MPoR).",
 					"Coupons paid during that period matter: where the bank pays a coupon the value jumps while the collateral still reflects the value before it, which shows as spikes in the exposure. The treatment can be changed (both parties keep paying, both stop, or only the bank keeps paying).",
 					"The comparison with the uncollateralised netting set is made on the same paths."
 				]
@@ -675,14 +903,14 @@
 			{
 				"title": "Two measures: prices and risks",
 				"paragraphs": [
-					"CVA is a price: its exposure is computed on risk-neutral scenarios, calibrated to option prices. PFE and credit limits are risk measures \u2014 how large the exposure can really get \u2014 and are computed on scenarios that follow the historical behaviour of rates, dr = a(\u03b8 \u2212 r)dt + \u03c3 dW, estimated on the 3-month Treasury yield since 1990. In both cases each trade is valued on each path by the market-calibrated model: only the probability of the scenarios differs.",
-					"The historical volatility \u03c3 is well determined by the data. The mean reversion a and the long-run rate \u03b8 are not: they change entirely with the estimation window, and \u03b8 drives the result (a long-run rate below today's makes payer swaps lose value on average). They are shown with their standard errors and can be set by hand."
+					"CVA is a price: its exposure is computed on risk-neutral scenarios, calibrated to option prices. PFE and credit limits are risk measures — how large the exposure can really get — and are computed on scenarios that follow the historical behaviour of rates, dr = a(θ − r)dt + σ dW, estimated on the 3-month Treasury yield since 1990. In both cases each trade is valued on each path by the market-calibrated model: only the probability of the scenarios differs.",
+					"The historical volatility σ is well determined by the data. The mean reversion a and the long-run rate θ are not: they change entirely with the estimation window, and θ drives the result (a long-run rate below today's makes payer swaps lose value on average). They are shown with their standard errors and can be set by hand."
 				]
 			},
 			{
 				"title": "The share of each trade",
 				"paragraphs": [
-					"Stand-alone CVA: the trade as if it were alone. Incremental CVA: the CVA of the netting set minus its CVA without the trade \u2014 the price to charge for adding it, positive when the trade reduces the risk. Marginal CVA: the Euler allocation, the trade's value on the paths where the netting set is positive; the shares add up to the total. There is no exact allocation under a CSA with a threshold or a minimum transfer amount."
+					"Stand-alone CVA: the trade as if it were alone. Incremental CVA: the CVA of the netting set minus its CVA without the trade — the price to charge for adding it, positive when the trade reduces the risk. Marginal CVA: the Euler allocation, the trade's value on the paths where the netting set is positive; the shares add up to the total. There is no exact allocation under a CSA with a threshold or a minimum transfer amount."
 				]
 			},
 			{
@@ -1521,68 +1749,236 @@
 			"times": [
 				0.0176923, 0.0192308, 0.0369231, 0.0384615, 0.0576923, 0.0769231,
 				0.0833333, 0.166667, 0.25, 0.333333, 0.416667, 0.5, 0.583333, 0.666667,
-				0.75, 0.833333, 0.916667, 1.0, 1.08333, 1.16667, 1.25, 1.33333, 1.41667,
-				1.5, 1.58333, 1.66667, 1.75, 1.83333, 1.91667, 2.0, 2.25, 2.5, 2.75,
-				3.0, 3.25, 3.5, 3.75, 4.0, 4.25, 4.5, 4.75, 5.0, 5.25, 5.5, 5.75, 6.0,
-				6.25, 6.5, 6.75, 7.0, 7.25, 7.5, 7.75, 8.0, 8.25, 8.5, 8.75, 9.0, 9.25,
-				9.5, 9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25, 11.5, 11.75, 12.0
+				0.75, 0.833333, 0.916667, 0.99726, 1.0, 1.03726, 1.04137, 1.08333,
+				1.16667, 1.25, 1.33333, 1.41667, 1.5, 1.58333, 1.66667, 1.75, 1.83333,
+				1.91667, 1.99726, 2.0, 2.03726, 2.04137, 2.25, 2.5, 2.75, 2.99726, 3.0,
+				3.03726, 3.04137, 3.25, 3.5, 3.75, 3.99726, 4.0, 4.03726, 4.04137, 4.25,
+				4.5, 4.75, 4.99726, 5.0, 5.03726, 5.04137, 5.25, 5.5, 5.75, 5.99726,
+				6.0, 6.03726, 6.04137, 6.25, 6.5, 6.75, 6.99726, 7.0, 7.03726, 7.04137,
+				7.25, 7.5, 7.75, 7.99726, 8.0, 8.03726, 8.04137, 8.25, 8.5, 8.75,
+				8.99726, 9.0, 9.03726, 9.04137, 9.25, 9.5, 9.75, 9.99726, 10.0, 10.0373,
+				10.0414, 10.25, 10.5, 10.75, 10.9973, 11.0, 11.0373, 11.0414, 11.25,
+				11.5, 11.75, 11.9973, 12.0
 			],
 			"ee": [
-				2991.99, 3105.03, 3945.62, 4100.83, 4130.59, 3950.01, 3952.41, 3846.62,
-				4142.42, 4066.52, 3903.49, 3653.61, 3739.31, 3765.78, 3768.28, 3628.77,
-				3416.21, 670.786, 5941.59, 6314.3, 5723.67, 5438.78, 5617.07, 5980.97,
-				5487.74, 5297.08, 5579.98, 4651.05, 4464.2, 4026.15, 3405.13, 3089.98,
-				3472.49, 4633.9, 3048.62, 2653.18, 2955.94, 3225.25, 3819.55, 3984.06,
-				3620.27, 4320.86, 2865.5, 3018.33, 3227.38, 268.601, 4677.66, 5004.0,
-				4834.73, 13447.0, 3453.86, 3737.56, 3453.01, 1268.14, 2430.56, 2549.3,
-				2406.87, 4497.24, 903.073, 997.969, 812.425, 257.801, 481.25, 489.212,
-				450.705, 460.903, 5.21649, 3.6806, 2.17746, 1.94417
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.31914, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 24.6687, 19.9245, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 6.66299, 0.0, 0.0, 0.0, 0.0,
+				0.0, 30.2526, 303.751, 0.0, 0.0, 0.0, 0.0, 0.0, 388.209, 2220.62, 0.0,
+				0.0, 0.0, 0.0, 0.0, 770.505, 1361.85, 0.0, 0.0, 0.0, 0.0, 0.0, 1826.73
 			],
 			"ene": [
-				-3529.09, -3696.28, -5294.06, -5376.41, -5514.65, -5823.3, -6023.97,
-				-5649.48, -5596.25, -5481.27, -6046.73, -6112.45, -5836.94, -5728.35,
-				-5982.82, -5710.12, -5846.11, -13835.5, -9663.52, -9416.31, -9089.58,
-				-8930.15, -8658.83, -8631.87, -8512.03, -8251.54, -7903.66, -8179.42,
-				-7698.59, -8640.35, -4765.22, -4777.44, -4298.48, -3629.71, -3675.57,
-				-3957.72, -3961.34, -3915.18, -3933.26, -3621.9, -4347.47, -3440.84,
-				-3520.11, -3706.36, -3667.12, -13452.1, -5946.07, -5971.56, -5930.37,
-				-1570.41, -4371.9, -4470.14, -4778.09, -9612.23, -3037.18, -2701.09,
-				-3016.35, -1471.29, -1305.56, -1271.14, -1326.45, -2621.39, -648.832,
-				-529.423, -639.147, -688.6, -17.7787, -16.9728, -15.2222, -14.9195
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, -45.8076, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 			],
 			"pfe": [
-				14129.7, 14190.6, 17822.7, 18319.0, 19885.4, 18356.9, 18313.8, 18808.2,
-				20863.0, 19317.7, 18938.3, 18298.9, 19119.5, 19757.0, 20801.6, 20220.0,
-				18210.4, 4769.89, 30450.5, 34016.4, 28772.8, 28701.5, 28258.0, 31438.9,
-				29316.4, 29612.3, 31176.7, 28064.6, 27753.9, 22632.6, 23188.4, 18814.9,
-				26014.2, 31832.5, 23133.9, 16093.7, 21354.1, 22392.6, 19019.0, 23658.1,
-				17139.6, 27593.1, 18142.3, 20383.7, 21384.6, 227.124, 21667.0, 25631.6,
-				22047.7, 59028.2, 14258.1, 19536.5, 15408.9, 6971.31, 12468.3, 14565.4,
-				12542.6, 25782.1, 6446.96, 7794.35, 6296.68, 47.7568, 3744.81, 3808.7,
-				3264.26, 3796.14, 5.5505, 0.0, 0.0, 0.0
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11259.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 			],
-			"epe": 2997.26,
-			"eepe": 4115.41,
-			"epe_error": 76.2747,
-			"eepe_error": 115.605,
+			"epe": 8.98282,
+			"eepe": 0.0,
+			"epe_error": 1.30492,
+			"eepe_error": 0.0,
 			"pfe_error": [
-				555.325, 631.126, 801.104, 600.653, 478.347, 585.188, 551.455, 988.503,
-				985.394, 901.598, 624.601, 418.429, 644.406, 811.675, 890.906, 914.618,
-				744.733, 309.023, 1652.27, 1435.91, 1287.69, 1024.98, 2172.56, 1816.95,
-				2289.73, 1073.47, 2330.59, 2124.86, 3467.49, 4316.06, 3047.69, 1642.48,
-				3450.76, 3614.27, 2220.2, 4574.54, 3626.2, 4064.67, 4538.19, 3012.73,
-				2208.35, 2002.26, 3454.3, 2746.4, 4973.78, 109.697, 2152.18, 2169.69,
-				2103.56, 2801.6, 1898.8, 2104.73, 1640.21, 456.025, 2134.61, 1249.33,
-				1849.39, 1226.16, 1218.85, 1186.55, 956.042, 9.10535, 574.819, 468.449,
-				649.031, 456.598, 7.26282, 0.0, 0.0, 0.0
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 672.804, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+			],
+			"quantile_levels": [
+				0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95,
+				0.975, 0.99
+			],
+			"value_quantiles": [
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1044.76, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 6605.79, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11259.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 17630.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				],
+				[
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+					455.376, 0.0, 0.0, 0.0, 0.0, 0.0, 6575.06, 34009.3, 0.0, 0.0, 0.0,
+					0.0, 0.0, 42613.2, 75356.6, 0.0, 0.0, 0.0, 0.0, 0.0, 99408.2
+				]
 			]
 		},
 		"risk_unavailable": null,
 		"adjustments": {
-			"cva": { "value": -0.919481, "error": 0.124647 },
-			"dva": { "value": 0.613275, "error": 0.0998574 },
-			"cva_independent": { "value": -0.919481, "error": 0.124647 },
-			"dva_independent": { "value": 0.613275, "error": 0.0998574 },
+			"cva": {
+				"value": -0.919481,
+				"error": 0.124647
+			},
+			"dva": {
+				"value": 0.613275,
+				"error": 0.0998574
+			},
+			"cva_independent": {
+				"value": -0.919481,
+				"error": 0.124647
+			},
+			"dva_independent": {
+				"value": 0.613275,
+				"error": 0.0998574
+			},
 			"cva_unilateral": -1.00069,
 			"fca": -414.097,
 			"fba": 396.58,
@@ -1598,10 +1994,22 @@
 			"cva_rule_of_thumb": -1.13746
 		},
 		"adjustments_uncollateralised": {
-			"cva": { "value": -16032.6, "error": 488.971 },
-			"dva": { "value": 2630.98, "error": 100.445 },
-			"cva_independent": { "value": -16032.6, "error": 488.971 },
-			"dva_independent": { "value": 2630.98, "error": 100.445 },
+			"cva": {
+				"value": -16032.6,
+				"error": 488.971
+			},
+			"dva": {
+				"value": 2630.98,
+				"error": 100.445
+			},
+			"cva_independent": {
+				"value": -16032.6,
+				"error": 488.971
+			},
+			"dva_independent": {
+				"value": 2630.98,
+				"error": 100.445
+			},
 			"cva_unilateral": -16923.4,
 			"fca": -7573.4,
 			"fba": 1802.49,
@@ -1863,15 +2271,15 @@
 			{
 				"title": "Interest-rate scenarios",
 				"paragraphs": [
-					"Rates follow the one-factor Hull-White model, dr = (\u03b8(t) \u2212 a r)dt + \u03c3 dW, fitted exactly to today's swap curve. In this model the price of every zero-coupon bond at a future date is a closed formula of one state variable, so swaps and European swaptions are repriced exactly on each path, without approximation.",
-					"The two parameters are calibrated to the swaptions actually traded: the mean reversion a and the volatility \u03c3 that best reproduce the normal vols implied by traded premiums (see the Rates page). The swap curve is the median rate of the swaps traded on the latest day. These are medians of trades published by DTCC, not dealer quotes."
+					"Rates follow the one-factor Hull-White model, dr = (θ(t) − a r)dt + σ dW, fitted exactly to today's swap curve. In this model the price of every zero-coupon bond at a future date is a closed formula of one state variable, so swaps and European swaptions are repriced exactly on each path, without approximation.",
+					"The two parameters are calibrated to the swaptions actually traded: the mean reversion a and the volatility σ that best reproduce the normal vols implied by traded premiums (see the Rates page). The swap curve is the median rate of the swaps traded on the latest day. These are medians of trades published by DTCC, not dealer quotes."
 				]
 			},
 			{
 				"title": "CVA and DVA",
 				"paragraphs": [
-					"CVA = \u2212LGD \u00d7 \u03a3 EE*(t_i) \u00d7 S_bank(t_{i\u22121}) \u00d7 PD_counterparty(t_{i\u22121}, t_i), where EE* is the discounted expected exposure, LGD = 1 \u2212 recovery, PD the probability that the counterparty defaults in the interval and S_bank the probability that the bank has not defaulted before: only the first default matters. DVA is the mirror image, on the negative exposure and the bank's own default. The unilateral CVA ignores the bank's default.",
-					"Each figure carries its Monte-Carlo standard error, computed from the dispersion of the loss path by path. Rule of thumb shown next to it: CVA \u2248 \u2212credit spread \u00d7 EPE \u00d7 maturity.",
+					"CVA = −LGD × Σ EE*(t_i) × S_bank(t_{i−1}) × PD_counterparty(t_{i−1}, t_i), where EE* is the discounted expected exposure, LGD = 1 − recovery, PD the probability that the counterparty defaults in the interval and S_bank the probability that the bank has not defaulted before: only the first default matters. DVA is the mirror image, on the negative exposure and the bank's own default. The unilateral CVA ignores the bank's default.",
+					"Each figure carries its Monte-Carlo standard error, computed from the dispersion of the loss path by path. Rule of thumb shown next to it: CVA ≈ −credit spread × EPE × maturity.",
 					"The model assumes that default is independent of the level of rates (no wrong-way risk) and that the two defaults are independent of each other."
 				]
 			},
@@ -1886,14 +2294,14 @@
 				"title": "Trades written as scripts",
 				"paragraphs": [
 					"A trade can be given as a script in the payoff language of the Scripting page, on interest rates: dated events that read the curve of their date with df(DATE), keep what they need in variables and pay with `pays`. The engine does not know what the trade is. It replays the script on every scenario, which gives its cash flows, and estimates its value at each date by regressing the cash flows still to come on the level of rates and on the script's own variables, as for a Bermudan. A swap written this way has the exposure and the CVA of the native swap, within the accuracy of the regression.",
-					"This is the idea of Andreasen and Savine: the cash flows are the one description of a trade, and every calculation \u2014 value, exposure, capital \u2014 is run on them. So the capital of a scripted trade is the internal models method's, which reads the simulated exposure; the standardised approach would need a supervisory description the script does not carry. Its value today is a Monte-Carlo price, and ISDA SIMM, which needs sensitivities scenario by scenario, gives way to the regression model of the margin."
+					"This is the idea of Andreasen and Savine: the cash flows are the one description of a trade, and every calculation — value, exposure, capital — is run on them. So the capital of a scripted trade is the internal models method's, which reads the simulated exposure; the standardised approach would need a supervisory description the script does not carry. Its value today is a Monte-Carlo price, and ISDA SIMM, which needs sensitivities scenario by scenario, gives way to the regression model of the margin."
 				]
 			},
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
-					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, λ(t) = exp(a(t) + b × V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
+					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 ≈ 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
 			{
@@ -1901,35 +2309,35 @@
 				"paragraphs": [
 					"Under the margin rules for non-cleared derivatives each party also posts initial margin, held apart, sized to cover 99 % of the move of the netting set's value over the margin period of risk. Pricing it needs that margin in every scenario at every date. It is projected by regression (Anfuso, Aziz, Giltinan & Loukopoulos, 2017): on the simulated paths, the squared move of the value over the next ten days is regressed on the value, which gives its conditional standard deviation; the margin is 2.33 times it, the 99 % quantile of a normal move. This is a model of the margin, not the industry's rule (ISDA SIMM works from sensitivities): if you give today's actual margin, the whole profile is scaled to start from it.",
 					"When every trade is a swap or a European swaption, the margin is instead ISDA SIMM itself (methodology version 2.8+2512, interest rate risk class), computed in every scenario at every date from the sensitivities of that scenario: the PV01 at each of the twelve vertices of the curve, weighted by ISDA's risk weights and aggregated with its correlations, plus the vega and curvature of the options. The sensitivities come from the closed forms, not from a bump: each cash flow's sensitivity to its own zero rate, shared between the two vertices around it; for an option, its vega at the normal volatility its price implies. (SIMM asks for sensitivities to market rates; zero rates are used here.) SIMM is calibrated on a period of stress and comes out about one and a half times the regression model's margin.",
-					"With that margin the exposure is what is left beyond it, on about one path in a hundred: the CVA almost disappears. What replaces it is the cost of funding the margin posted, MVA = \u2212\u03a3 E[D \u00d7 IM](t) \u00d7 survival of both parties \u00d7 funding spread \u00d7 \u0394t. Segregated margin funds nothing, so the funding adjustments stay those of the variation margin."
+					"With that margin the exposure is what is left beyond it, on about one path in a hundred: the CVA almost disappears. What replaces it is the cost of funding the margin posted, MVA = −Σ E[D × IM](t) × survival of both parties × funding spread × Δt. Segregated margin funds nothing, so the funding adjustments stay those of the variation margin."
 				]
 			},
 			{
 				"title": "ColVA",
 				"paragraphs": [
-					"A collateral agreement pays a rate on the cash it holds. When that rate is the overnight rate the trades are discounted at, nothing is gained or lost: this is why collateralised trades are discounted on the OIS curve (Piterbarg, 2010). When it differs, ColVA = \u2212\u03a3 E[D \u00d7 collateral held](t) \u00d7 survival of both parties \u00d7 (rate paid \u2212 discount rate) \u00d7 \u0394t: a cost when the bank holds collateral on which it pays more."
+					"A collateral agreement pays a rate on the cash it holds. When that rate is the overnight rate the trades are discounted at, nothing is gained or lost: this is why collateralised trades are discounted on the OIS curve (Piterbarg, 2010). When it differs, ColVA = −Σ E[D × collateral held](t) × survival of both parties × (rate paid − discount rate) × Δt: a cost when the bank holds collateral on which it pays more."
 				]
 			},
 			{
 				"title": "Capital and KVA",
 				"paragraphs": [
-					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 \u00d7 (replacement cost + multiplier \u00d7 add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
+					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 × (replacement cost + multiplier × add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
 					"The probability of default of that formula is a historical frequency: the share of the issuers of the counterparty's rating category that defaulted within a year, averaged over the years on record (S&P's corporate ratings, as the agency reports them to ESMA). It is not the probability the credit spread implies, which the CVA uses: a spread also pays for bearing the risk, and implies several times more defaults than have been observed. A probability of default can be entered instead.",
-					"The other way to the exposure at default is the internal models method (CRE53): 1.4 \u00d7 the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
-					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price \u2014 the forward swap rate under a swaption, the spot under an equity option \u2014 with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
+					"The other way to the exposure at default is the internal models method (CRE53): 1.4 × the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
+					"KVA = −Σ E[D × capital](t) × survival of both parties × cost of capital × Δt (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price — the forward swap rate under a swaption, the spot under an equity option — with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
 				]
 			},
 			{
 				"title": "Credit curves",
 				"paragraphs": [
-					"No free source publishes CDS spreads by name. The counterparty and the bank are given a rating, and the rating a spread: the option-adjusted spread of the ICE BofA US corporate index of that rating (FRED). The hazard rate is the constant default intensity that reprices a five-year CDS at that spread, about spread / (1 \u2212 recovery).",
+					"No free source publishes CDS spreads by name. The counterparty and the bank are given a rating, and the rating a spread: the option-adjusted spread of the ICE BofA US corporate index of that rating (FRED). The hazard rate is the constant default intensity that reprices a five-year CDS at that spread, about spread / (1 − recovery).",
 					"These are bond spreads, which differ from CDS spreads by a basis and include a liquidity premium: a proxy, as banks use for counterparties without a traded CDS."
 				]
 			},
 			{
 				"title": "Collateral",
 				"paragraphs": [
-					"Under a collateral agreement (CSA) the party that is owed money receives variation margin: the value above a threshold, called when the change exceeds a minimum transfer amount. What remains is the margin period of risk: if the counterparty defaults at t, the collateral in hand is the one called on the value some days earlier (ten business days by regulatory convention), and the exposure is V(t) \u2212 C(t \u2212 MPoR).",
+					"Under a collateral agreement (CSA) the party that is owed money receives variation margin: the value above a threshold, called when the change exceeds a minimum transfer amount. What remains is the margin period of risk: if the counterparty defaults at t, the collateral in hand is the one called on the value some days earlier (ten business days by regulatory convention), and the exposure is V(t) − C(t − MPoR).",
 					"Coupons paid during that period matter: where the bank pays a coupon the value jumps while the collateral still reflects the value before it, which shows as spikes in the exposure. The treatment can be changed (both parties keep paying, both stop, or only the bank keeps paying).",
 					"The comparison with the uncollateralised netting set is made on the same paths."
 				]
@@ -1937,14 +2345,14 @@
 			{
 				"title": "Two measures: prices and risks",
 				"paragraphs": [
-					"CVA is a price: its exposure is computed on risk-neutral scenarios, calibrated to option prices. PFE and credit limits are risk measures \u2014 how large the exposure can really get \u2014 and are computed on scenarios that follow the historical behaviour of rates, dr = a(\u03b8 \u2212 r)dt + \u03c3 dW, estimated on the 3-month Treasury yield since 1990. In both cases each trade is valued on each path by the market-calibrated model: only the probability of the scenarios differs.",
-					"The historical volatility \u03c3 is well determined by the data. The mean reversion a and the long-run rate \u03b8 are not: they change entirely with the estimation window, and \u03b8 drives the result (a long-run rate below today's makes payer swaps lose value on average). They are shown with their standard errors and can be set by hand."
+					"CVA is a price: its exposure is computed on risk-neutral scenarios, calibrated to option prices. PFE and credit limits are risk measures — how large the exposure can really get — and are computed on scenarios that follow the historical behaviour of rates, dr = a(θ − r)dt + σ dW, estimated on the 3-month Treasury yield since 1990. In both cases each trade is valued on each path by the market-calibrated model: only the probability of the scenarios differs.",
+					"The historical volatility σ is well determined by the data. The mean reversion a and the long-run rate θ are not: they change entirely with the estimation window, and θ drives the result (a long-run rate below today's makes payer swaps lose value on average). They are shown with their standard errors and can be set by hand."
 				]
 			},
 			{
 				"title": "The share of each trade",
 				"paragraphs": [
-					"Stand-alone CVA: the trade as if it were alone. Incremental CVA: the CVA of the netting set minus its CVA without the trade \u2014 the price to charge for adding it, positive when the trade reduces the risk. Marginal CVA: the Euler allocation, the trade's value on the paths where the netting set is positive; the shares add up to the total. There is no exact allocation under a CSA with a threshold or a minimum transfer amount."
+					"Stand-alone CVA: the trade as if it were alone. Incremental CVA: the CVA of the netting set minus its CVA without the trade — the price to charge for adding it, positive when the trade reduces the risk. Marginal CVA: the Euler allocation, the trade's value on the paths where the netting set is positive; the shares add up to the total. There is no exact allocation under a CSA with a threshold or a minimum transfer amount."
 				]
 			},
 			{
@@ -1970,7 +2378,7 @@
 	"cross_currency": {
 		"portfolio": "cross_currency",
 		"portfolio_label": "One 10-year cross-currency swap",
-		"lesson": "The notionals are exchanged back at maturity at the rate agreed today: the swap is, above all, a ten-year FX forward on its whole notional. Its exposure keeps rising until the end and is several times that of an interest rate swap of the same size \u2014 compare with the first portfolio.",
+		"lesson": "The notionals are exchanged back at maturity at the rate agreed today: the swap is, above all, a ten-year FX forward on its whole notional. Its exposure keeps rising until the end and is several times that of an interest rate swap of the same size — compare with the first portfolio.",
 		"value_today": 0.0,
 		"trades": [
 			{
@@ -2278,13 +2686,304 @@
 			]
 		},
 		"exposure_uncollateralised": null,
-		"risk": null,
-		"risk_unavailable": "The real-world measure is estimated here for one interest rate. With two currencies it would take the joint history of two rates and of the exchange rate: the profiles are those of the pricing measure.",
+		"risk": {
+			"times": [
+				0.0192308, 0.0384615, 0.0576923, 0.0769231, 0.0833333, 0.166667, 0.25,
+				0.333333, 0.416667, 0.5, 0.583333, 0.666667, 0.75, 0.833333, 0.916667,
+				0.99726, 1.0, 1.08333, 1.16667, 1.25, 1.33333, 1.41667, 1.5, 1.58333,
+				1.66667, 1.75, 1.83333, 1.91667, 1.99726, 2.0, 2.25, 2.5, 2.75, 2.99726,
+				3.0, 3.25, 3.5, 3.75, 3.99726, 4.0, 4.25, 4.5, 4.75, 4.99726, 5.0, 5.25,
+				5.5, 5.75, 5.99726, 6.0, 6.25, 6.5, 6.75, 6.99726, 7.0, 7.25, 7.5, 7.75,
+				7.99726, 8.0, 8.25, 8.5, 8.75, 8.99726, 9.0, 9.25, 9.5, 9.75, 9.99726,
+				10.0
+			],
+			"ee": [
+				33919.7, 48678.8, 62842.4, 74370.5, 77650.9, 120647.0, 147098.0,
+				175060.0, 198688.0, 219328.0, 235676.0, 243369.0, 253296.0, 266933.0,
+				274952.0, 279205.0, 278550.0, 211314.0, 215097.0, 218702.0, 224355.0,
+				225454.0, 228055.0, 226344.0, 225845.0, 225835.0, 224290.0, 226115.0,
+				225676.0, 285262.0, 296546.0, 299259.0, 299490.0, 299401.0, 357551.0,
+				358248.0, 358007.0, 351083.0, 350155.0, 396351.0, 393644.0, 391110.0,
+				391609.0, 392133.0, 427808.0, 413267.0, 413955.0, 413222.0, 409574.0,
+				454513.0, 446980.0, 449207.0, 450221.0, 446873.0, 483509.0, 472508.0,
+				470236.0, 471187.0, 476020.0, 516445.0, 508337.0, 505680.0, 505526.0,
+				500395.0, 541011.0, 537042.0, 531488.0, 527164.0, 525762.0, 0.0
+			],
+			"ene": [
+				-24540.0, -31679.4, -36378.9, -38264.3, -39464.0, -54101.1, -64212.1,
+				-72943.8, -76034.6, -86711.6, -93774.9, -102615.0, -110251.0, -119975.0,
+				-130894.0, -142619.0, -135055.0, -205070.0, -218642.0, -233055.0,
+				-246836.0, -258947.0, -275986.0, -292603.0, -310241.0, -324319.0,
+				-336429.0, -353068.0, -366343.0, -274628.0, -308661.0, -341560.0,
+				-378008.0, -416568.0, -326788.0, -354312.0, -396341.0, -427383.0,
+				-464965.0, -379753.0, -407252.0, -440931.0, -473729.0, -498041.0,
+				-425793.0, -464648.0, -492382.0, -518015.0, -554422.0, -468594.0,
+				-495503.0, -522825.0, -555486.0, -582908.0, -503796.0, -541001.0,
+				-571167.0, -603050.0, -624756.0, -534792.0, -563213.0, -588364.0,
+				-616043.0, -640205.0, -550510.0, -576996.0, -603280.0, -628792.0,
+				-656582.0, 0.0
+			],
+			"pfe": [
+				124874.0, 175663.0, 221643.0, 261969.0, 273180.0, 418525.0, 496003.0,
+				582643.0, 639529.0, 723191.0, 805893.0, 832794.0, 901111.0, 955927.0,
+				992981.0, 1000630.0, 983994.0, 900778.0, 926753.0, 926376.0, 979254.0,
+				983524.0, 1004040.0, 997129.0, 1004560.0, 997156.0, 1021690.0,
+				1057290.0, 1077700.0, 1178050.0, 1272610.0, 1287830.0, 1314380.0,
+				1341350.0, 1455330.0, 1509450.0, 1558020.0, 1597620.0, 1634740.0,
+				1715820.0, 1713950.0, 1719570.0, 1719430.0, 1776200.0, 1841010.0,
+				1833420.0, 1859740.0, 1905890.0, 1906260.0, 1984720.0, 1966810.0,
+				2022260.0, 2044290.0, 2046390.0, 2105930.0, 2068980.0, 2059410.0,
+				2151600.0, 2169130.0, 2209200.0, 2229320.0, 2272790.0, 2310590.0,
+				2345970.0, 2377140.0, 2417920.0, 2460940.0, 2469280.0, 2404310.0, 0.0
+			],
+			"epe": 384378.0,
+			"eepe": 205913.0,
+			"epe_error": 10197.3,
+			"eepe_error": 4758.1,
+			"pfe_error": [
+				4010.78, 2747.62, 5364.42, 6085.42, 7855.91, 8880.46, 14009.6, 18778.6,
+				12345.3, 16142.2, 26855.7, 25606.0, 21182.4, 33733.3, 21263.7, 15800.6,
+				17679.0, 27417.8, 35087.4, 31779.9, 21424.4, 35756.6, 39823.6, 28143.4,
+				28097.2, 31141.0, 33447.4, 44264.0, 33924.3, 34628.2, 32426.5, 35309.4,
+				41436.6, 39828.2, 32386.4, 57342.9, 39851.4, 41522.3, 55460.4, 42362.9,
+				69635.2, 56958.7, 51454.4, 48615.8, 52170.9, 44532.6, 58982.4, 59781.0,
+				70587.0, 64135.2, 60220.2, 47222.0, 66666.2, 47301.6, 47707.2, 47597.0,
+				55329.7, 125106.0, 54314.2, 63988.8, 90126.8, 73141.5, 59651.5, 54642.1,
+				68571.0, 83550.8, 68094.1, 89493.9, 82885.4, 0.0
+			],
+			"quantile_levels": [
+				0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95,
+				0.975, 0.99
+			],
+			"value_quantiles": [
+				[
+					-154144.0, -215421.0, -258535.0, -286380.0, -285822.0, -409252.0,
+					-512399.0, -560751.0, -656889.0, -702240.0, -808846.0, -853189.0,
+					-894013.0, -907769.0, -1027630.0, -1075350.0, -1044310.0, -1215830.0,
+					-1288850.0, -1303420.0, -1371910.0, -1464240.0, -1479860.0,
+					-1518560.0, -1569440.0, -1668260.0, -1729060.0, -1757890.0,
+					-1778800.0, -1566180.0, -1639730.0, -1854780.0, -1914970.0,
+					-2073670.0, -1852990.0, -1942880.0, -2061010.0, -2191510.0,
+					-2234220.0, -2049980.0, -2128930.0, -2253000.0, -2427730.0,
+					-2423990.0, -2263140.0, -2376940.0, -2511430.0, -2531280.0,
+					-2592480.0, -2375550.0, -2514520.0, -2573640.0, -2684210.0,
+					-2796010.0, -2592760.0, -2686830.0, -2788060.0, -2886310.0,
+					-3038840.0, -2802560.0, -2859930.0, -2922320.0, -3054640.0,
+					-3127730.0, -2889710.0, -2917860.0, -2975740.0, -3097100.0,
+					-3146380.0, 0.0
+				],
+				[
+					-130978.0, -175229.0, -212110.0, -244295.0, -253215.0, -333630.0,
+					-406345.0, -461299.0, -515035.0, -594173.0, -636629.0, -683071.0,
+					-687134.0, -742585.0, -786227.0, -851566.0, -814111.0, -1015360.0,
+					-1058570.0, -1095620.0, -1108320.0, -1209490.0, -1282970.0,
+					-1335540.0, -1378500.0, -1441010.0, -1463690.0, -1479340.0,
+					-1496820.0, -1319290.0, -1443250.0, -1533390.0, -1614240.0,
+					-1744300.0, -1546890.0, -1675040.0, -1832710.0, -1916020.0,
+					-2010030.0, -1844060.0, -1906430.0, -2012210.0, -2035700.0,
+					-2105210.0, -1929920.0, -2080970.0, -2125480.0, -2237090.0,
+					-2351070.0, -2162980.0, -2200210.0, -2255140.0, -2385280.0,
+					-2482630.0, -2265030.0, -2388460.0, -2429230.0, -2530120.0,
+					-2564310.0, -2357970.0, -2445280.0, -2544440.0, -2554330.0,
+					-2640990.0, -2436610.0, -2570480.0, -2582930.0, -2652520.0,
+					-2716340.0, 0.0
+				],
+				[
+					-110733.0, -148675.0, -178036.0, -185502.0, -202580.0, -277024.0,
+					-324627.0, -370925.0, -392785.0, -470174.0, -490514.0, -540455.0,
+					-561790.0, -599559.0, -634895.0, -677296.0, -655122.0, -847074.0,
+					-865113.0, -920641.0, -979428.0, -1010500.0, -1067620.0, -1121410.0,
+					-1168440.0, -1211600.0, -1231480.0, -1242640.0, -1277790.0,
+					-1093430.0, -1200070.0, -1274700.0, -1407910.0, -1475520.0,
+					-1308130.0, -1407780.0, -1527630.0, -1598590.0, -1674790.0,
+					-1474270.0, -1566000.0, -1663980.0, -1739220.0, -1794330.0,
+					-1642470.0, -1743350.0, -1811640.0, -1860910.0, -1997650.0,
+					-1811310.0, -1865650.0, -1995930.0, -2062470.0, -2128660.0,
+					-1952910.0, -2035500.0, -2069550.0, -2183500.0, -2203610.0,
+					-2016510.0, -2095440.0, -2192350.0, -2218550.0, -2239320.0,
+					-2054600.0, -2137410.0, -2175820.0, -2255290.0, -2360460.0, 0.0
+				],
+				[
+					-85715.8, -108950.0, -131382.0, -136610.0, -144693.0, -203230.0,
+					-239601.0, -275239.0, -290995.0, -310889.0, -347888.0, -375168.0,
+					-405472.0, -433956.0, -478072.0, -521826.0, -484748.0, -641835.0,
+					-699140.0, -731633.0, -790318.0, -819488.0, -865940.0, -880689.0,
+					-926172.0, -964790.0, -985338.0, -1009880.0, -1040520.0, -866687.0,
+					-952851.0, -1071970.0, -1133740.0, -1224820.0, -1051720.0, -1096560.0,
+					-1197400.0, -1266560.0, -1363450.0, -1198500.0, -1271550.0,
+					-1335310.0, -1405180.0, -1476320.0, -1335440.0, -1417420.0,
+					-1516490.0, -1567860.0, -1621080.0, -1451700.0, -1516190.0,
+					-1568950.0, -1693640.0, -1741780.0, -1579670.0, -1642240.0,
+					-1694050.0, -1781850.0, -1845740.0, -1653030.0, -1685790.0,
+					-1733330.0, -1821930.0, -1874830.0, -1700480.0, -1783120.0,
+					-1855590.0, -1865540.0, -1937240.0, 0.0
+				],
+				[
+					-53183.7, -65426.2, -76214.7, -80012.4, -81095.4, -109315.0,
+					-129636.0, -148208.0, -144277.0, -170671.0, -178593.0, -206140.0,
+					-219856.0, -240073.0, -268208.0, -287197.0, -277950.0, -449552.0,
+					-475732.0, -502159.0, -520588.0, -541344.0, -587059.0, -616268.0,
+					-625722.0, -672937.0, -704020.0, -727604.0, -751649.0, -585670.0,
+					-656420.0, -729286.0, -794986.0, -860468.0, -699687.0, -747996.0,
+					-819151.0, -885571.0, -956823.0, -806116.0, -891578.0, -936506.0,
+					-997557.0, -1066600.0, -925230.0, -1004690.0, -1049920.0, -1084400.0,
+					-1166960.0, -1004220.0, -1077970.0, -1127290.0, -1176180.0,
+					-1225240.0, -1067910.0, -1165650.0, -1215910.0, -1276780.0,
+					-1343360.0, -1172750.0, -1223520.0, -1271090.0, -1322610.0,
+					-1347810.0, -1174940.0, -1210010.0, -1272570.0, -1339730.0,
+					-1390600.0, 0.0
+				],
+				[
+					-28790.9, -34452.8, -36903.3, -35298.1, -34036.6, -43721.3, -48885.7,
+					-52027.4, -47847.3, -60252.9, -54702.7, -77675.9, -78884.0, -111788.0,
+					-118484.0, -143526.0, -127587.0, -280918.0, -280682.0, -315151.0,
+					-349911.0, -356424.0, -377709.0, -400353.0, -447603.0, -465746.0,
+					-487274.0, -512127.0, -541568.0, -382949.0, -431827.0, -479486.0,
+					-537154.0, -610232.0, -441961.0, -500314.0, -577207.0, -609640.0,
+					-671968.0, -530329.0, -560586.0, -614286.0, -709915.0, -719507.0,
+					-592057.0, -659399.0, -699001.0, -751659.0, -821960.0, -661410.0,
+					-698865.0, -748429.0, -804787.0, -860771.0, -721002.0, -775279.0,
+					-858827.0, -897513.0, -925784.0, -771479.0, -824439.0, -856526.0,
+					-911566.0, -929489.0, -779683.0, -860089.0, -890364.0, -921132.0,
+					-993646.0, 0.0
+				],
+				[
+					-7806.27, -8505.18, -1944.89, 2292.39, 2101.93, 10936.4, 13338.5,
+					26588.9, 43461.2, 37203.5, 44122.5, 34749.1, 24753.9, 30712.4,
+					11913.5, 971.107, 17266.9, -125515.0, -149205.0, -153230.0, -173756.0,
+					-186324.0, -207490.0, -234705.0, -268075.0, -289833.0, -297161.0,
+					-337139.0, -354320.0, -197438.0, -237646.0, -267436.0, -318936.0,
+					-376449.0, -211580.0, -241290.0, -323077.0, -365370.0, -422546.0,
+					-280058.0, -306436.0, -368512.0, -397818.0, -429944.0, -316065.0,
+					-364554.0, -408664.0, -444073.0, -492539.0, -355157.0, -401246.0,
+					-437964.0, -472858.0, -524732.0, -386231.0, -439866.0, -485609.0,
+					-550188.0, -550116.0, -404259.0, -470046.0, -497937.0, -550829.0,
+					-597551.0, -443380.0, -474970.0, -525376.0, -564613.0, -592823.0, 0.0
+				],
+				[
+					10166.1, 16453.1, 27401.4, 37128.1, 38197.4, 66764.3, 78689.0,
+					102165.0, 121674.0, 129505.0, 126121.0, 129459.0, 130060.0, 138473.0,
+					147601.0, 146198.0, 148735.0, 16110.7, -9596.23, -24611.9, -27142.0,
+					-37846.7, -46921.1, -68525.1, -95120.6, -95282.5, -117241.0,
+					-151051.0, -162763.0, -12128.5, -40033.1, -48954.2, -114579.0,
+					-155772.0, -8221.11, -31153.6, -68228.7, -117660.0, -181156.0,
+					-44042.5, -67480.1, -107184.0, -146493.0, -182880.0, -79651.5,
+					-104667.0, -126577.0, -153453.0, -206856.0, -77491.3, -109389.0,
+					-111107.0, -150709.0, -197182.0, -87784.1, -149794.0, -169293.0,
+					-196231.0, -236905.0, -102064.0, -113556.0, -149798.0, -187861.0,
+					-238804.0, -100065.0, -125967.0, -191243.0, -203840.0, -229432.0, 0.0
+				],
+				[
+					29776.0, 42030.7, 56228.6, 70271.2, 75814.0, 121020.0, 142899.0,
+					181371.0, 208286.0, 216009.0, 230224.0, 248155.0, 236657.0, 255115.0,
+					268267.0, 265764.0, 270897.0, 135052.0, 137138.0, 117543.0, 114053.0,
+					118975.0, 105029.0, 83581.4, 73905.5, 87521.2, 70434.6, 50206.7,
+					15323.9, 159634.0, 169448.0, 164019.0, 120849.0, 71639.3, 211396.0,
+					188425.0, 185433.0, 123906.0, 71574.1, 194981.0, 163364.0, 152916.0,
+					117866.0, 94778.3, 198673.0, 168049.0, 151824.0, 131035.0, 125058.0,
+					247944.0, 216214.0, 181049.0, 166299.0, 168609.0, 262081.0, 223870.0,
+					161803.0, 140571.0, 97290.0, 229907.0, 198451.0, 187276.0, 189362.0,
+					131420.0, 244681.0, 228486.0, 199782.0, 164866.0, 175267.0, 0.0
+				],
+				[
+					48462.3, 67715.6, 89890.4, 105126.0, 112903.0, 176238.0, 214368.0,
+					260317.0, 288783.0, 322331.0, 342365.0, 351888.0, 364989.0, 381354.0,
+					389589.0, 388243.0, 394724.0, 276688.0, 266648.0, 268628.0, 284544.0,
+					273293.0, 270173.0, 272642.0, 260045.0, 261307.0, 243632.0, 227937.0,
+					222626.0, 366842.0, 378061.0, 382855.0, 350122.0, 337861.0, 465995.0,
+					463386.0, 450378.0, 396391.0, 376733.0, 493042.0, 469207.0, 455165.0,
+					443664.0, 431027.0, 528239.0, 480894.0, 466841.0, 441860.0, 428749.0,
+					546941.0, 505725.0, 541494.0, 500055.0, 474544.0, 580908.0, 546316.0,
+					527657.0, 518125.0, 513193.0, 630968.0, 583903.0, 608210.0, 587571.0,
+					558591.0, 661878.0, 627874.0, 587932.0, 569155.0, 590743.0, 0.0
+				],
+				[
+					71963.5, 102619.0, 124971.0, 149728.0, 154108.0, 243072.0, 293831.0,
+					346141.0, 391623.0, 436174.0, 468859.0, 478244.0, 496319.0, 524707.0,
+					544959.0, 540223.0, 539001.0, 434132.0, 448946.0, 468449.0, 484038.0,
+					475607.0, 479711.0, 473483.0, 475324.0, 469553.0, 466163.0, 484984.0,
+					478646.0, 611802.0, 626263.0, 628969.0, 642609.0, 634350.0, 757060.0,
+					753328.0, 756741.0, 736189.0, 743207.0, 837392.0, 811323.0, 819565.0,
+					811495.0, 829699.0, 911259.0, 869070.0, 871550.0, 869247.0, 826493.0,
+					913351.0, 885227.0, 919690.0, 911637.0, 901111.0, 988059.0, 969740.0,
+					983509.0, 953267.0, 970168.0, 1058130.0, 1042370.0, 1053380.0,
+					1029380.0, 1015740.0, 1103890.0, 1068970.0, 1059340.0, 1052810.0,
+					1099350.0, 0.0
+				],
+				[
+					98637.0, 145144.0, 185634.0, 212383.0, 216902.0, 335067.0, 406672.0,
+					467570.0, 545241.0, 589481.0, 645400.0, 674902.0, 720040.0, 743624.0,
+					769231.0, 795623.0, 785298.0, 672542.0, 701738.0, 734754.0, 727458.0,
+					726955.0, 775532.0, 768543.0, 748330.0, 777175.0, 784555.0, 807050.0,
+					821189.0, 946360.0, 974480.0, 973194.0, 1010060.0, 1043460.0,
+					1154240.0, 1173060.0, 1155630.0, 1204470.0, 1207690.0, 1306860.0,
+					1319960.0, 1328840.0, 1378370.0, 1348310.0, 1403290.0, 1395120.0,
+					1413610.0, 1412780.0, 1418620.0, 1490680.0, 1491880.0, 1539940.0,
+					1553160.0, 1524960.0, 1602420.0, 1592790.0, 1606480.0, 1648900.0,
+					1644120.0, 1721320.0, 1711320.0, 1685140.0, 1685120.0, 1715190.0,
+					1771500.0, 1792440.0, 1767370.0, 1776310.0, 1765440.0, 0.0
+				],
+				[
+					124874.0, 175663.0, 221643.0, 261969.0, 273180.0, 418525.0, 496003.0,
+					582643.0, 639529.0, 723191.0, 805893.0, 832794.0, 901111.0, 955927.0,
+					992981.0, 1000630.0, 983994.0, 900778.0, 926753.0, 926376.0, 979254.0,
+					983524.0, 1004040.0, 997129.0, 1004560.0, 997156.0, 1021690.0,
+					1057290.0, 1077700.0, 1178050.0, 1272610.0, 1287830.0, 1314380.0,
+					1341350.0, 1455330.0, 1509450.0, 1558020.0, 1597620.0, 1634740.0,
+					1715820.0, 1713950.0, 1719570.0, 1719430.0, 1776200.0, 1841010.0,
+					1833420.0, 1859740.0, 1905890.0, 1906260.0, 1984720.0, 1966810.0,
+					2022260.0, 2044290.0, 2046390.0, 2105930.0, 2068980.0, 2059410.0,
+					2151600.0, 2169130.0, 2209200.0, 2229320.0, 2272790.0, 2310590.0,
+					2345970.0, 2377140.0, 2417920.0, 2460940.0, 2469280.0, 2404310.0, 0.0
+				],
+				[
+					143813.0, 203368.0, 276832.0, 299425.0, 311977.0, 482226.0, 590774.0,
+					675761.0, 739544.0, 839102.0, 941201.0, 1007690.0, 1042120.0,
+					1117360.0, 1155420.0, 1180020.0, 1173660.0, 1074290.0, 1092230.0,
+					1098790.0, 1147530.0, 1165050.0, 1188200.0, 1207380.0, 1243700.0,
+					1235770.0, 1241750.0, 1195730.0, 1311350.0, 1424340.0, 1473760.0,
+					1549930.0, 1564010.0, 1665710.0, 1755210.0, 1806220.0, 1854640.0,
+					1871250.0, 1998180.0, 2053050.0, 2102620.0, 2169580.0, 2120710.0,
+					2196590.0, 2246790.0, 2135370.0, 2286000.0, 2353210.0, 2412670.0,
+					2451450.0, 2390690.0, 2448160.0, 2486180.0, 2441290.0, 2490970.0,
+					2541050.0, 2547320.0, 2619460.0, 2688740.0, 2721370.0, 2692640.0,
+					2730220.0, 2788810.0, 2873790.0, 2909680.0, 2959970.0, 2937890.0,
+					3109600.0, 2999370.0, 0.0
+				],
+				[
+					173842.0, 261091.0, 311800.0, 352223.0, 374222.0, 544506.0, 706563.0,
+					785184.0, 904685.0, 996482.0, 1097050.0, 1139330.0, 1186780.0,
+					1295940.0, 1323330.0, 1353810.0, 1333110.0, 1216270.0, 1239520.0,
+					1267750.0, 1347140.0, 1402420.0, 1502860.0, 1446720.0, 1569050.0,
+					1507830.0, 1549410.0, 1561240.0, 1600050.0, 1688390.0, 1752530.0,
+					1847040.0, 1908000.0, 1942670.0, 2006290.0, 2183150.0, 2263040.0,
+					2324600.0, 2424070.0, 2498370.0, 2598960.0, 2647240.0, 2703040.0,
+					2723070.0, 2745730.0, 2834430.0, 2778760.0, 2810980.0, 2860460.0,
+					2878090.0, 3034340.0, 3061350.0, 2983830.0, 3134960.0, 3140430.0,
+					3253720.0, 3226720.0, 3328010.0, 3426840.0, 3459680.0, 3475620.0,
+					3475140.0, 3542020.0, 3720800.0, 3705390.0, 3601210.0, 3717980.0,
+					3808320.0, 3590010.0, 0.0
+				]
+			]
+		},
+		"risk_unavailable": null,
 		"adjustments": {
-			"cva": { "value": -68302.1, "error": 1721.85 },
-			"dva": { "value": 21225.5, "error": 645.945 },
-			"cva_independent": { "value": -68302.1, "error": 1721.85 },
-			"dva_independent": { "value": 21225.5, "error": 645.945 },
+			"cva": {
+				"value": -68302.1,
+				"error": 1721.85
+			},
+			"dva": {
+				"value": 21225.5,
+				"error": 645.945
+			},
+			"cva_independent": {
+				"value": -68302.1,
+				"error": 1721.85
+			},
+			"dva_independent": {
+				"value": 21225.5,
+				"error": 645.945
+			},
 			"cva_unilateral": -73059.6,
 			"fca": -32207.3,
 			"fba": 14528.7,
@@ -2465,6 +3164,47 @@
 				"years": 26,
 				"defaults": 53,
 				"rate": 0.00113462
+			},
+			"historical_currencies": {
+				"domestic": {
+					"currency": "USD",
+					"series": "DGS3MO",
+					"mean_reversion": 0.708917,
+					"long_run_rate": 0.0293851,
+					"sigma": 0.00539664,
+					"estimated_mean_reversion": 0.708917,
+					"estimated_long_run_rate": 0.0293851,
+					"estimated_sigma": 0.00539664,
+					"mean_reversion_std_error": 0.313026,
+					"long_run_rate_std_error": 0.00310954,
+					"sigma_std_error": 0.000198117
+				},
+				"foreign": {
+					"currency": "EUR",
+					"series": "EUR.AAA_SPOT_3M",
+					"mean_reversion": 1.15868,
+					"long_run_rate": 0.0181369,
+					"sigma": 0.00460126,
+					"estimated_mean_reversion": 1.15868,
+					"estimated_long_run_rate": 0.0181369,
+					"estimated_sigma": 0.00460126,
+					"mean_reversion_std_error": 0.50479,
+					"long_run_rate_std_error": 0.00154792,
+					"sigma_std_error": 0.000168918
+				},
+				"fx_drift": 0.0,
+				"estimated_fx_drift": 0.157785,
+				"fx_drift_std_error": 0.0163466,
+				"fx_volatility": 0.0435883,
+				"estimated_fx_volatility": 0.0435883,
+				"fx_volatility_std_error": 0.00160018,
+				"correlation_rates": 0.693493,
+				"correlation_domestic_fx": -0.0433971,
+				"correlation_foreign_fx": -0.0122402,
+				"since": "2016-01-08",
+				"until": "2023-02-17",
+				"observations": 372,
+				"overridden": []
 			}
 		},
 		"paths": 2000,
@@ -2477,7 +3217,7 @@
 		"evaluation_reason": "The figures were read on the CPU from the value of every trade on every path: a second currency or a share is simulated on the CPU.",
 		"compute_ms": 1016.23,
 		"warnings": [
-			"The three correlations \u2014 between dollar and euro rates, and of each with the exchange rate \u2014 are historical estimates on weekly changes: no freely published price implies them.",
+			"The three correlations — between dollar and euro rates, and of each with the exchange rate — are historical estimates on weekly changes: no freely published price implies them.",
 			"The volatility of the exchange rate is calibrated on options of 1 year(s), the longest expiry traded in number; these trades run to 10 years, where it is an extrapolation.",
 			"Counterparty and own credit curves are rating proxies built from bond spreads (ICE BofA indices), not CDS quotes of a name."
 		],
@@ -2499,15 +3239,15 @@
 			{
 				"title": "Interest-rate scenarios",
 				"paragraphs": [
-					"Rates follow the one-factor Hull-White model, dr = (\u03b8(t) \u2212 a r)dt + \u03c3 dW, fitted exactly to today's swap curve. In this model the price of every zero-coupon bond at a future date is a closed formula of one state variable, so swaps and European swaptions are repriced exactly on each path, without approximation.",
-					"The two parameters are calibrated to the swaptions actually traded: the mean reversion a and the volatility \u03c3 that best reproduce the normal vols implied by traded premiums (see the Rates page). The swap curve is the median rate of the swaps traded on the latest day. These are medians of trades published by DTCC, not dealer quotes."
+					"Rates follow the one-factor Hull-White model, dr = (θ(t) − a r)dt + σ dW, fitted exactly to today's swap curve. In this model the price of every zero-coupon bond at a future date is a closed formula of one state variable, so swaps and European swaptions are repriced exactly on each path, without approximation.",
+					"The two parameters are calibrated to the swaptions actually traded: the mean reversion a and the volatility σ that best reproduce the normal vols implied by traded premiums (see the Rates page). The swap curve is the median rate of the swaps traded on the latest day. These are medians of trades published by DTCC, not dealer quotes."
 				]
 			},
 			{
 				"title": "CVA and DVA",
 				"paragraphs": [
-					"CVA = \u2212LGD \u00d7 \u03a3 EE*(t_i) \u00d7 S_bank(t_{i\u22121}) \u00d7 PD_counterparty(t_{i\u22121}, t_i), where EE* is the discounted expected exposure, LGD = 1 \u2212 recovery, PD the probability that the counterparty defaults in the interval and S_bank the probability that the bank has not defaulted before: only the first default matters. DVA is the mirror image, on the negative exposure and the bank's own default. The unilateral CVA ignores the bank's default.",
-					"Each figure carries its Monte-Carlo standard error, computed from the dispersion of the loss path by path. Rule of thumb shown next to it: CVA \u2248 \u2212credit spread \u00d7 EPE \u00d7 maturity.",
+					"CVA = −LGD × Σ EE*(t_i) × S_bank(t_{i−1}) × PD_counterparty(t_{i−1}, t_i), where EE* is the discounted expected exposure, LGD = 1 − recovery, PD the probability that the counterparty defaults in the interval and S_bank the probability that the bank has not defaulted before: only the first default matters. DVA is the mirror image, on the negative exposure and the bank's own default. The unilateral CVA ignores the bank's default.",
+					"Each figure carries its Monte-Carlo standard error, computed from the dispersion of the loss path by path. Rule of thumb shown next to it: CVA ≈ −credit spread × EPE × maturity.",
 					"The model assumes that default is independent of the level of rates (no wrong-way risk) and that the two defaults are independent of each other."
 				]
 			},
@@ -2522,14 +3262,14 @@
 				"title": "Trades written as scripts",
 				"paragraphs": [
 					"A trade can be given as a script in the payoff language of the Scripting page, on interest rates: dated events that read the curve of their date with df(DATE), keep what they need in variables and pay with `pays`. The engine does not know what the trade is. It replays the script on every scenario, which gives its cash flows, and estimates its value at each date by regressing the cash flows still to come on the level of rates and on the script's own variables, as for a Bermudan. A swap written this way has the exposure and the CVA of the native swap, within the accuracy of the regression.",
-					"This is the idea of Andreasen and Savine: the cash flows are the one description of a trade, and every calculation \u2014 value, exposure, capital \u2014 is run on them. So the capital of a scripted trade is the internal models method's, which reads the simulated exposure; the standardised approach would need a supervisory description the script does not carry. Its value today is a Monte-Carlo price, and ISDA SIMM, which needs sensitivities scenario by scenario, gives way to the regression model of the margin."
+					"This is the idea of Andreasen and Savine: the cash flows are the one description of a trade, and every calculation — value, exposure, capital — is run on them. So the capital of a scripted trade is the internal models method's, which reads the simulated exposure; the standardised approach would need a supervisory description the script does not carry. Its value today is a Monte-Carlo price, and ISDA SIMM, which needs sensitivities scenario by scenario, gives way to the regression model of the margin."
 				]
 			},
 			{
 				"title": "Wrong-way risk",
 				"paragraphs": [
-					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, \u03bb(t) = exp(a(t) + b \u00d7 V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
-					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 \u2248 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
+					"Every figure above assumes that the counterparty's default has nothing to do with what it owes. Wrong-way risk is the case where it defaults more often precisely when it owes more. It is modelled as Hull & White (2012) do: the hazard rate depends on the value of the netting set, λ(t) = exp(a(t) + b × V(t)), with a(t) solved at each date so that the counterparty's CDS keeps its market spread, each scenario counting with its discount factor. The parameter moves default probability between scenarios; it does not change what the market pays for it.",
+					"The parameter is entered per reference notional of 10 M: a value of 10 multiplies the hazard by e^0.5 ≈ 1.65 in a scenario where the netting set is worth 5 % of the notional more. It has no market quote: it is a scenario, and the figure to read is the ratio of the CVA with it to the independent CVA, shown side by side. Under a collateral agreement the effect nearly disappears: the exposure is then the move of the value over ten days, which is no larger where the value is high. Funding, margin and capital adjustments keep the market survival curve."
 				]
 			},
 			{
@@ -2537,35 +3277,35 @@
 				"paragraphs": [
 					"Under the margin rules for non-cleared derivatives each party also posts initial margin, held apart, sized to cover 99 % of the move of the netting set's value over the margin period of risk. Pricing it needs that margin in every scenario at every date. It is projected by regression (Anfuso, Aziz, Giltinan & Loukopoulos, 2017): on the simulated paths, the squared move of the value over the next ten days is regressed on the value, which gives its conditional standard deviation; the margin is 2.33 times it, the 99 % quantile of a normal move. This is a model of the margin, not the industry's rule (ISDA SIMM works from sensitivities): if you give today's actual margin, the whole profile is scaled to start from it.",
 					"When every trade is a swap or a European swaption, the margin is instead ISDA SIMM itself (methodology version 2.8+2512, interest rate risk class), computed in every scenario at every date from the sensitivities of that scenario: the PV01 at each of the twelve vertices of the curve, weighted by ISDA's risk weights and aggregated with its correlations, plus the vega and curvature of the options. The sensitivities come from the closed forms, not from a bump: each cash flow's sensitivity to its own zero rate, shared between the two vertices around it; for an option, its vega at the normal volatility its price implies. (SIMM asks for sensitivities to market rates; zero rates are used here.) SIMM is calibrated on a period of stress and comes out about one and a half times the regression model's margin.",
-					"With that margin the exposure is what is left beyond it, on about one path in a hundred: the CVA almost disappears. What replaces it is the cost of funding the margin posted, MVA = \u2212\u03a3 E[D \u00d7 IM](t) \u00d7 survival of both parties \u00d7 funding spread \u00d7 \u0394t. Segregated margin funds nothing, so the funding adjustments stay those of the variation margin."
+					"With that margin the exposure is what is left beyond it, on about one path in a hundred: the CVA almost disappears. What replaces it is the cost of funding the margin posted, MVA = −Σ E[D × IM](t) × survival of both parties × funding spread × Δt. Segregated margin funds nothing, so the funding adjustments stay those of the variation margin."
 				]
 			},
 			{
 				"title": "ColVA",
 				"paragraphs": [
-					"A collateral agreement pays a rate on the cash it holds. When that rate is the overnight rate the trades are discounted at, nothing is gained or lost: this is why collateralised trades are discounted on the OIS curve (Piterbarg, 2010). When it differs, ColVA = \u2212\u03a3 E[D \u00d7 collateral held](t) \u00d7 survival of both parties \u00d7 (rate paid \u2212 discount rate) \u00d7 \u0394t: a cost when the bank holds collateral on which it pays more."
+					"A collateral agreement pays a rate on the cash it holds. When that rate is the overnight rate the trades are discounted at, nothing is gained or lost: this is why collateralised trades are discounted on the OIS curve (Piterbarg, 2010). When it differs, ColVA = −Σ E[D × collateral held](t) × survival of both parties × (rate paid − discount rate) × Δt: a cost when the bank holds collateral on which it pays more."
 				]
 			},
 			{
 				"title": "Capital and KVA",
 				"paragraphs": [
-					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 \u00d7 (replacement cost + multiplier \u00d7 add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
+					"Two regulatory charges are projected. By default the exposure at default is the standardised approach's (SA-CCR, Basel framework CRE52): 1.4 × (replacement cost + multiplier × add-on). At a future date the add-on comes from the trades that are left, the same in every scenario; the replacement cost and the multiplier come from the value, and the margin held, in the scenario. The default-risk capital is the IRB formula on that exposure (CRE31, with the PD floor of 0.05 % of CRE32.4, the foundation LGD of CRE32.6 and an effective maturity capped at five years, CRE32.46); the CVA capital is the reduced basic approach (BA-CVA, MAR50), with the sector and investment-grade risk weight of the counterparty and no cap on the maturity (MAR50.15).",
 					"The probability of default of that formula is a historical frequency: the share of the issuers of the counterparty's rating category that defaulted within a year, averaged over the years on record (S&P's corporate ratings, as the agency reports them to ESMA). It is not the probability the credit spread implies, which the CVA uses: a spread also pays for bearing the risk, and implies several times more defaults than have been observed. A probability of default can be entered instead.",
-					"The other way to the exposure at default is the internal models method (CRE53): 1.4 \u00d7 the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
-					"KVA = \u2212\u03a3 E[D \u00d7 capital](t) \u00d7 survival of both parties \u00d7 cost of capital \u00d7 \u0394t (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price \u2014 the forward swap rate under a swaption, the spot under an equity option \u2014 with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
+					"The other way to the exposure at default is the internal models method (CRE53): 1.4 × the Effective EPE, the average over the coming year of the expected exposure made non-decreasing, read off the simulation itself with its collateral. Its effective maturity is a ratio of areas under the exposure profile (CRE53.20), capped at five years for the default charge and not for the CVA charge, whose supervisory discount it replaces (MAR50.15). It needs no description of the trades, so it is the method of a netting set that holds a script; on swaps it can be asked for, to compare. Three things a bank's approved model does are not done here: the exposure of a future date is the one expected today, not the one the bank would compute in each scenario; the profile comes from the pricing simulation, which the rule allows; and the stressed calibration the rule adds (CRE53.7) is not run.",
+					"KVA = −Σ E[D × capital](t) × survival of both parties × cost of capital × Δt (Green, Kenyon & Dennis, 2014). A European option's supervisory delta (CRE52.40) is taken on each path at that path's underlying price — the forward swap rate under a swaption, the spot under an equity option — with the time left to its exercise; after its exercise date it is carried as its underlying where it ended in the money and is gone where it did not. A Bermudan keeps today's moneyness and, after its last exercise date, is carried as its underlying swap. Market-risk capital of the hedges and the leverage ratio are not included."
 				]
 			},
 			{
 				"title": "Credit curves",
 				"paragraphs": [
-					"No free source publishes CDS spreads by name. The counterparty and the bank are given a rating, and the rating a spread: the option-adjusted spread of the ICE BofA US corporate index of that rating (FRED). The hazard rate is the constant default intensity that reprices a five-year CDS at that spread, about spread / (1 \u2212 recovery).",
+					"No free source publishes CDS spreads by name. The counterparty and the bank are given a rating, and the rating a spread: the option-adjusted spread of the ICE BofA US corporate index of that rating (FRED). The hazard rate is the constant default intensity that reprices a five-year CDS at that spread, about spread / (1 − recovery).",
 					"These are bond spreads, which differ from CDS spreads by a basis and include a liquidity premium: a proxy, as banks use for counterparties without a traded CDS."
 				]
 			},
 			{
 				"title": "Collateral",
 				"paragraphs": [
-					"Under a collateral agreement (CSA) the party that is owed money receives variation margin: the value above a threshold, called when the change exceeds a minimum transfer amount. What remains is the margin period of risk: if the counterparty defaults at t, the collateral in hand is the one called on the value some days earlier (ten business days by regulatory convention), and the exposure is V(t) \u2212 C(t \u2212 MPoR).",
+					"Under a collateral agreement (CSA) the party that is owed money receives variation margin: the value above a threshold, called when the change exceeds a minimum transfer amount. What remains is the margin period of risk: if the counterparty defaults at t, the collateral in hand is the one called on the value some days earlier (ten business days by regulatory convention), and the exposure is V(t) − C(t − MPoR).",
 					"Coupons paid during that period matter: where the bank pays a coupon the value jumps while the collateral still reflects the value before it, which shows as spikes in the exposure. The treatment can be changed (both parties keep paying, both stop, or only the bank keeps paying).",
 					"The comparison with the uncollateralised netting set is made on the same paths."
 				]
@@ -2573,14 +3313,14 @@
 			{
 				"title": "Two measures: prices and risks",
 				"paragraphs": [
-					"CVA is a price: its exposure is computed on risk-neutral scenarios, calibrated to option prices. PFE and credit limits are risk measures \u2014 how large the exposure can really get \u2014 and are computed on scenarios that follow the historical behaviour of rates, dr = a(\u03b8 \u2212 r)dt + \u03c3 dW, estimated on the 3-month Treasury yield since 1990. In both cases each trade is valued on each path by the market-calibrated model: only the probability of the scenarios differs.",
-					"The historical volatility \u03c3 is well determined by the data. The mean reversion a and the long-run rate \u03b8 are not: they change entirely with the estimation window, and \u03b8 drives the result (a long-run rate below today's makes payer swaps lose value on average). They are shown with their standard errors and can be set by hand."
+					"CVA is a price: its exposure is computed on risk-neutral scenarios, calibrated to option prices. PFE and credit limits are risk measures — how large the exposure can really get — and are computed on scenarios that follow the historical behaviour of rates, dr = a(θ − r)dt + σ dW, estimated on the 3-month Treasury yield since 1990. In both cases each trade is valued on each path by the market-calibrated model: only the probability of the scenarios differs.",
+					"The historical volatility σ is well determined by the data. The mean reversion a and the long-run rate θ are not: they change entirely with the estimation window, and θ drives the result (a long-run rate below today's makes payer swaps lose value on average). They are shown with their standard errors and can be set by hand."
 				]
 			},
 			{
 				"title": "The share of each trade",
 				"paragraphs": [
-					"Stand-alone CVA: the trade as if it were alone. Incremental CVA: the CVA of the netting set minus its CVA without the trade \u2014 the price to charge for adding it, positive when the trade reduces the risk. Marginal CVA: the Euler allocation, the trade's value on the paths where the netting set is positive; the shares add up to the total. There is no exact allocation under a CSA with a threshold or a minimum transfer amount."
+					"Stand-alone CVA: the trade as if it were alone. Incremental CVA: the CVA of the netting set minus its CVA without the trade — the price to charge for adding it, positive when the trade reduces the risk. Marginal CVA: the Euler allocation, the trade's value on the paths where the netting set is positive; the shares add up to the total. There is no exact allocation under a CSA with a threshold or a minimum transfer amount."
 				]
 			},
 			{
@@ -2605,22 +3345,22 @@
 				"title": "Two currencies",
 				"paragraphs": [
 					"Each currency has its own interest rate, a one-factor Hull-White model calibrated on that currency's swap curve and swaption trades. The exchange rate is lognormal, and the three move together through three correlations. Everything is valued in dollars: a euro trade is worth its value in euros, on the euro rate of the scenario, times the exchange rate of the scenario.",
-					"What is simulated is not the spot but the forward exchange rate to the last date of the netting set, F(t, T*) = S(t) P_EUR(t, T*) / P_USD(t, T*). It has no drift under the measure the simulation runs in, and a volatility known in advance, so the three factors are jointly Gaussian and each step is drawn exactly, whatever its length. The spot is read back from the forward and the two rates. Seen from the dollar measure, the euro rate carries a drift \u2212\u03c1 \u03c3_EUR \u03c3_S, the quanto adjustment.",
-					"Source: Brigo & Mercurio, Interest Rate Models \u2014 Theory and Practice, 2nd ed., Springer, 2006, \u00a714.3; Piterbarg, Smiling hybrids, Risk, 2006."
+					"What is simulated is not the spot but the forward exchange rate to the last date of the netting set, F(t, T*) = S(t) P_EUR(t, T*) / P_USD(t, T*). It has no drift under the measure the simulation runs in, and a volatility known in advance, so the three factors are jointly Gaussian and each step is drawn exactly, whatever its length. The spot is read back from the forward and the two rates. Seen from the dollar measure, the euro rate carries a drift −ρ σ_EUR σ_S, the quanto adjustment.",
+					"Source: Brigo & Mercurio, Interest Rate Models — Theory and Practice, 2nd ed., Springer, 2006, §14.3; Piterbarg, Smiling hybrids, Risk, 2006."
 				]
 			},
 			{
 				"title": "The volatility of the exchange rate",
 				"paragraphs": [
-					"Implied FX volatilities are not published for free, but the trades are: every FX option dealt by a US person is published with its premium by DTCC's swap data repository. An option's premium says little without the forward it was struck against, and the store holds one spot fixing a day while the rate moves by half a percent in a session. A straddle \u2014 a call and a put with the same strike, traded together \u2014 carries its own forward by put-call parity, C \u2212 P = DF (F \u2212 K), and with it the volatility that reprices either leg. The term structure is the median over the at-the-money straddles of each expiry.",
-					"The model's spot volatility is the one that gives the option of the calibration expiry its market volatility. The model then gives a volatility to every expiry \u2014 the forward also carries the volatility of both rates \u2014 and the table shows it next to the market's. One number cannot follow a term structure: the fit is exact at one expiry.",
+					"Implied FX volatilities are not published for free, but the trades are: every FX option dealt by a US person is published with its premium by DTCC's swap data repository. An option's premium says little without the forward it was struck against, and the store holds one spot fixing a day while the rate moves by half a percent in a session. A straddle — a call and a put with the same strike, traded together — carries its own forward by put-call parity, C − P = DF (F − K), and with it the volatility that reprices either leg. The term structure is the median over the at-the-money straddles of each expiry.",
+					"The model's spot volatility is the one that gives the option of the calibration expiry its market volatility. The model then gives a volatility to every expiry — the forward also carries the volatility of both rates — and the table shows it next to the market's. One number cannot follow a term structure: the fit is exact at one expiry.",
 					"Source: Garman & Kohlhagen, Foreign currency option values, Journal of International Money and Finance, 1983."
 				]
 			},
 			{
 				"title": "The correlations",
 				"paragraphs": [
-					"Between dollar and euro rates, and of each with the exchange rate. No freely published price implies them \u2014 quanto and cross-currency options do, and are not disseminated \u2014 so they are estimated on three years of weekly changes of the five-year yields of each currency and of the ECB's reference rate, with a 95 % confidence interval. Weekly, because the series are not observed at the same hour and daily changes would bias the estimate towards zero.",
+					"Between dollar and euro rates, and of each with the exchange rate. No freely published price implies them — quanto and cross-currency options do, and are not disseminated — so they are estimated on three years of weekly changes of the five-year yields of each currency and of the ECB's reference rate, with a 95 % confidence interval. Weekly, because the series are not observed at the same hour and daily changes would bias the estimate towards zero.",
 					"A cross-currency swap's exposure is that of its final exchange of notionals: Gregory, The xVA Challenge, 4th ed., Wiley, 2020, the exposure profiles of the chapter on future value and exposure."
 				]
 			}
@@ -2630,11 +3370,26 @@
 		"portfolio": "single_swap",
 		"portfolio_label": "One 10-year payer swap",
 		"adjustments": {
-			"cva": { "value": -24712.9, "error": 828.218 },
-			"dva": { "value": 16916.6, "error": 512.522 },
-			"fca": { "value": -11668.5, "error": 391.078 },
-			"fba": { "value": 11581.4, "error": 350.745 },
-			"cva_unilateral": { "value": -25944.2, "error": 868.537 }
+			"cva": {
+				"value": -24712.9,
+				"error": 828.218
+			},
+			"dva": {
+				"value": 16916.6,
+				"error": 512.522
+			},
+			"fca": {
+				"value": -11668.5,
+				"error": 391.078
+			},
+			"fba": {
+				"value": 11581.4,
+				"error": 350.745
+			},
+			"cva_unilateral": {
+				"value": -25944.2,
+				"error": 868.537
+			}
 		},
 		"swap_rates": [
 			{
@@ -2642,165 +3397,390 @@
 				"expiry": 0.0,
 				"tenor": 1.0,
 				"level": 0.044617,
-				"cva": { "value": 38179.3, "error": 872.15 },
-				"dva": { "value": 41307.2, "error": 762.063 },
-				"fca": { "value": 18310.8, "error": 418.803 },
-				"fba": { "value": 28345.9, "error": 522.938 },
-				"cva_unilateral": { "value": 38440.9, "error": 886.276 }
+				"cva": {
+					"value": 38179.3,
+					"error": 872.15
+				},
+				"dva": {
+					"value": 41307.2,
+					"error": 762.063
+				},
+				"fca": {
+					"value": 18310.8,
+					"error": 418.803
+				},
+				"fba": {
+					"value": 28345.9,
+					"error": 522.938
+				},
+				"cva_unilateral": {
+					"value": 38440.9,
+					"error": 886.276
+				}
 			},
 			{
 				"label": "swap rate 2Y",
 				"expiry": 0.0,
 				"tenor": 2.0,
 				"level": 0.046293,
-				"cva": { "value": 74133.7, "error": 2164.01 },
-				"dva": { "value": 55487.8, "error": 1389.61 },
-				"fca": { "value": 34996.3, "error": 1021.47 },
-				"fba": { "value": 37970.9, "error": 950.87 },
-				"cva_unilateral": { "value": 76018.5, "error": 2218.36 }
+				"cva": {
+					"value": 74133.7,
+					"error": 2164.01
+				},
+				"dva": {
+					"value": 55487.8,
+					"error": 1389.61
+				},
+				"fca": {
+					"value": 34996.3,
+					"error": 1021.47
+				},
+				"fba": {
+					"value": 37970.9,
+					"error": 950.87
+				},
+				"cva_unilateral": {
+					"value": 76018.5,
+					"error": 2218.36
+				}
 			},
 			{
 				"label": "swap rate 3Y",
 				"expiry": 0.0,
 				"tenor": 3.0,
 				"level": 0.0469092,
-				"cva": { "value": 149417.0, "error": 3896.07 },
-				"dva": { "value": 77517.2, "error": 1871.66 },
-				"fca": { "value": 70562.9, "error": 1838.82 },
-				"fba": { "value": 53016.4, "error": 1280.13 },
-				"cva_unilateral": { "value": 155263.0, "error": 4040.33 }
+				"cva": {
+					"value": 149417.0,
+					"error": 3896.07
+				},
+				"dva": {
+					"value": 77517.2,
+					"error": 1871.66
+				},
+				"fca": {
+					"value": 70562.9,
+					"error": 1838.82
+				},
+				"fba": {
+					"value": 53016.4,
+					"error": 1280.13
+				},
+				"cva_unilateral": {
+					"value": 155263.0,
+					"error": 4040.33
+				}
 			},
 			{
 				"label": "swap rate 4Y",
 				"expiry": 0.0,
 				"tenor": 4.0,
 				"level": 0.0470696,
-				"cva": { "value": 182198.0, "error": 4215.44 },
-				"dva": { "value": 102690.0, "error": 2075.61 },
-				"fca": { "value": 85979.9, "error": 1989.17 },
-				"fba": { "value": 70237.1, "error": 1419.7 },
-				"cva_unilateral": { "value": 191501.0, "error": 4430.92 }
+				"cva": {
+					"value": 182198.0,
+					"error": 4215.44
+				},
+				"dva": {
+					"value": 102690.0,
+					"error": 2075.61
+				},
+				"fca": {
+					"value": 85979.9,
+					"error": 1989.17
+				},
+				"fba": {
+					"value": 70237.1,
+					"error": 1419.7
+				},
+				"cva_unilateral": {
+					"value": 191501.0,
+					"error": 4430.92
+				}
 			},
 			{
 				"label": "swap rate 5Y",
 				"expiry": 0.0,
 				"tenor": 5.0,
 				"level": 0.0471555,
-				"cva": { "value": 213603.0, "error": 5149.88 },
-				"dva": { "value": 124098.0, "error": 2660.37 },
-				"fca": { "value": 100438.0, "error": 2415.19 },
-				"fba": { "value": 84882.6, "error": 1819.73 },
-				"cva_unilateral": { "value": 227108.0, "error": 5474.86 }
+				"cva": {
+					"value": 213603.0,
+					"error": 5149.88
+				},
+				"dva": {
+					"value": 124098.0,
+					"error": 2660.37
+				},
+				"fca": {
+					"value": 100438.0,
+					"error": 2415.19
+				},
+				"fba": {
+					"value": 84882.6,
+					"error": 1819.73
+				},
+				"cva_unilateral": {
+					"value": 227108.0,
+					"error": 5474.86
+				}
 			},
 			{
 				"label": "swap rate 6Y",
 				"expiry": 0.0,
 				"tenor": 6.0,
 				"level": 0.047165,
-				"cva": { "value": 244511.0, "error": 5668.39 },
-				"dva": { "value": 140225.0, "error": 3138.04 },
-				"fca": { "value": 115416.0, "error": 2675.58 },
-				"fba": { "value": 95912.9, "error": 2146.44 },
-				"cva_unilateral": { "value": 263206.0, "error": 6102.77 }
+				"cva": {
+					"value": 244511.0,
+					"error": 5668.39
+				},
+				"dva": {
+					"value": 140225.0,
+					"error": 3138.04
+				},
+				"fca": {
+					"value": 115416.0,
+					"error": 2675.58
+				},
+				"fba": {
+					"value": 95912.9,
+					"error": 2146.44
+				},
+				"cva_unilateral": {
+					"value": 263206.0,
+					"error": 6102.77
+				}
 			},
 			{
 				"label": "swap rate 7Y",
 				"expiry": 0.0,
 				"tenor": 7.0,
 				"level": 0.0477069,
-				"cva": { "value": 260907.0, "error": 6102.88 },
-				"dva": { "value": 162275.0, "error": 3579.42 },
-				"fca": { "value": 123155.0, "error": 2880.64 },
-				"fba": { "value": 110996.0, "error": 2448.35 },
-				"cva_unilateral": { "value": 284288.0, "error": 6650.46 }
+				"cva": {
+					"value": 260907.0,
+					"error": 6102.88
+				},
+				"dva": {
+					"value": 162275.0,
+					"error": 3579.42
+				},
+				"fca": {
+					"value": 123155.0,
+					"error": 2880.64
+				},
+				"fba": {
+					"value": 110996.0,
+					"error": 2448.35
+				},
+				"cva_unilateral": {
+					"value": 284288.0,
+					"error": 6650.46
+				}
 			},
 			{
 				"label": "swap rate 8Y",
 				"expiry": 0.0,
 				"tenor": 8.0,
 				"level": 0.04782,
-				"cva": { "value": 289050.0, "error": 6987.53 },
-				"dva": { "value": 171698.0, "error": 4175.82 },
-				"fca": { "value": 136439.0, "error": 3298.29 },
-				"fba": { "value": 117439.0, "error": 2856.28 },
-				"cva_unilateral": { "value": 318522.0, "error": 7700.06 }
+				"cva": {
+					"value": 289050.0,
+					"error": 6987.53
+				},
+				"dva": {
+					"value": 171698.0,
+					"error": 4175.82
+				},
+				"fca": {
+					"value": 136439.0,
+					"error": 3298.29
+				},
+				"fba": {
+					"value": 117439.0,
+					"error": 2856.28
+				},
+				"cva_unilateral": {
+					"value": 318522.0,
+					"error": 7700.06
+				}
 			},
 			{
 				"label": "swap rate 9Y",
 				"expiry": 0.0,
 				"tenor": 9.0,
 				"level": 0.0481002,
-				"cva": { "value": 302697.0, "error": 7152.47 },
-				"dva": { "value": 187611.0, "error": 4566.81 },
-				"fca": { "value": 142881.0, "error": 3376.26 },
-				"fba": { "value": 128323.0, "error": 3123.75 },
-				"cva_unilateral": { "value": 337417.0, "error": 7978.23 }
+				"cva": {
+					"value": 302697.0,
+					"error": 7152.47
+				},
+				"dva": {
+					"value": 187611.0,
+					"error": 4566.81
+				},
+				"fca": {
+					"value": 142881.0,
+					"error": 3376.26
+				},
+				"fba": {
+					"value": 128323.0,
+					"error": 3123.75
+				},
+				"cva_unilateral": {
+					"value": 337417.0,
+					"error": 7978.23
+				}
 			},
 			{
 				"label": "swap rate 10Y",
 				"expiry": 0.0,
 				"tenor": 10.0,
 				"level": 0.0481952,
-				"cva": { "value": -3397500.0, "error": 60000.7 },
-				"dva": { "value": -2469850.0, "error": 41067.0 },
-				"fca": { "value": -1605000.0, "error": 28352.4 },
-				"fba": { "value": -1690970.0, "error": 28108.1 },
-				"cva_unilateral": { "value": -3593230.0, "error": 63521.8 }
+				"cva": {
+					"value": -3397500.0,
+					"error": 60000.7
+				},
+				"dva": {
+					"value": -2469850.0,
+					"error": 41067.0
+				},
+				"fca": {
+					"value": -1605000.0,
+					"error": 28352.4
+				},
+				"fba": {
+					"value": -1690970.0,
+					"error": 28108.1
+				},
+				"cva_unilateral": {
+					"value": -3593230.0,
+					"error": 63521.8
+				}
 			},
 			{
 				"label": "swap rate 12Y",
 				"expiry": 0.0,
 				"tenor": 12.0,
 				"level": 0.048645,
-				"cva": { "value": -14695.0, "error": 642.959 },
-				"dva": { "value": 11293.0, "error": 345.32 },
-				"fca": { "value": -6938.25, "error": 303.589 },
-				"fba": { "value": 7731.24, "error": 236.329 },
-				"cva_unilateral": { "value": -15417.5, "error": 675.709 }
+				"cva": {
+					"value": -14695.0,
+					"error": 642.959
+				},
+				"dva": {
+					"value": 11293.0,
+					"error": 345.32
+				},
+				"fca": {
+					"value": -6938.25,
+					"error": 303.589
+				},
+				"fba": {
+					"value": 7731.24,
+					"error": 236.329
+				},
+				"cva_unilateral": {
+					"value": -15417.5,
+					"error": 675.709
+				}
 			},
 			{
 				"label": "swap rate 15Y",
 				"expiry": 0.0,
 				"tenor": 15.0,
 				"level": 0.049525,
-				"cva": { "value": 7313.64, "error": 401.405 },
-				"dva": { "value": -5679.47, "error": 206.992 },
-				"fca": { "value": 3453.07, "error": 189.521 },
-				"fba": { "value": -3888.12, "error": 141.655 },
-				"cva_unilateral": { "value": 7671.92, "error": 423.534 }
+				"cva": {
+					"value": 7313.64,
+					"error": 401.405
+				},
+				"dva": {
+					"value": -5679.47,
+					"error": 206.992
+				},
+				"fca": {
+					"value": 3453.07,
+					"error": 189.521
+				},
+				"fba": {
+					"value": -3888.12,
+					"error": 141.655
+				},
+				"cva_unilateral": {
+					"value": 7671.92,
+					"error": 423.534
+				}
 			},
 			{
 				"label": "swap rate 20Y",
 				"expiry": 0.0,
 				"tenor": 20.0,
 				"level": 0.0499875,
-				"cva": { "value": 11445.4, "error": 628.216 },
-				"dva": { "value": -8888.04, "error": 323.949 },
-				"fca": { "value": 5403.84, "error": 296.608 },
-				"fba": { "value": -6084.69, "error": 221.694 },
-				"cva_unilateral": { "value": 12006.1, "error": 662.849 }
+				"cva": {
+					"value": 11445.4,
+					"error": 628.216
+				},
+				"dva": {
+					"value": -8888.04,
+					"error": 323.949
+				},
+				"fca": {
+					"value": 5403.84,
+					"error": 296.608
+				},
+				"fba": {
+					"value": -6084.69,
+					"error": 221.694
+				},
+				"cva_unilateral": {
+					"value": 12006.1,
+					"error": 662.849
+				}
 			},
 			{
 				"label": "swap rate 25Y",
 				"expiry": 0.0,
 				"tenor": 25.0,
 				"level": 0.0498094,
-				"cva": { "value": 13968.1, "error": 766.803 },
-				"dva": { "value": -10847.2, "error": 395.405 },
-				"fca": { "value": 6594.93, "error": 362.041 },
-				"fba": { "value": -7425.9, "error": 270.594 },
-				"cva_unilateral": { "value": 14652.4, "error": 809.079 }
+				"cva": {
+					"value": 13968.1,
+					"error": 766.803
+				},
+				"dva": {
+					"value": -10847.2,
+					"error": 395.405
+				},
+				"fca": {
+					"value": 6594.93,
+					"error": 362.041
+				},
+				"fba": {
+					"value": -7425.9,
+					"error": 270.594
+				},
+				"cva_unilateral": {
+					"value": 14652.4,
+					"error": 809.079
+				}
 			},
 			{
 				"label": "swap rate 30Y",
 				"expiry": 0.0,
 				"tenor": 30.0,
 				"level": 0.049261,
-				"cva": { "value": -31188.9, "error": 1710.68 },
-				"dva": { "value": 24219.2, "error": 882.223 },
-				"fca": { "value": -14725.5, "error": 807.686 },
-				"fba": { "value": 16580.3, "error": 603.748 },
-				"cva_unilateral": { "value": -32716.7, "error": 1804.96 }
+				"cva": {
+					"value": -31188.9,
+					"error": 1710.68
+				},
+				"dva": {
+					"value": 24219.2,
+					"error": 882.223
+				},
+				"fca": {
+					"value": -14725.5,
+					"error": 807.686
+				},
+				"fba": {
+					"value": 16580.3,
+					"error": 603.748
+				},
+				"cva_unilateral": {
+					"value": -32716.7,
+					"error": 1804.96
+				}
 			}
 		],
 		"swaption_vols": [
@@ -2809,132 +3789,312 @@
 				"expiry": 0.25,
 				"tenor": 5.0,
 				"level": 0.0104818,
-				"cva": { "value": -138228.0, "error": 4378.91 },
-				"dva": { "value": 104560.0, "error": 2609.63 },
-				"fca": { "value": -65266.7, "error": 2067.75 },
-				"fba": { "value": 71583.3, "error": 1785.81 },
-				"cva_unilateral": { "value": -145063.0, "error": 4590.22 }
+				"cva": {
+					"value": -138228.0,
+					"error": 4378.91
+				},
+				"dva": {
+					"value": 104560.0,
+					"error": 2609.63
+				},
+				"fca": {
+					"value": -65266.7,
+					"error": 2067.75
+				},
+				"fba": {
+					"value": 71583.3,
+					"error": 1785.81
+				},
+				"cva_unilateral": {
+					"value": -145063.0,
+					"error": 4590.22
+				}
 			},
 			{
 				"label": "swaption vol 3M into 10Y",
 				"expiry": 0.25,
 				"tenor": 10.0,
 				"level": 0.00988015,
-				"cva": { "value": -239256.0, "error": 10607.1 },
-				"dva": { "value": 183976.0, "error": 5680.19 },
-				"fca": { "value": -112965.0, "error": 5008.36 },
-				"fba": { "value": 125950.0, "error": 3887.38 },
-				"cva_unilateral": { "value": -251018.0, "error": 11149.9 }
+				"cva": {
+					"value": -239256.0,
+					"error": 10607.1
+				},
+				"dva": {
+					"value": 183976.0,
+					"error": 5680.19
+				},
+				"fca": {
+					"value": -112965.0,
+					"error": 5008.36
+				},
+				"fba": {
+					"value": 125950.0,
+					"error": 3887.38
+				},
+				"cva_unilateral": {
+					"value": -251018.0,
+					"error": 11149.9
+				}
 			},
 			{
 				"label": "swaption vol 6M into 10Y",
 				"expiry": 0.5,
 				"tenor": 10.0,
 				"level": 0.00996925,
-				"cva": { "value": -246322.0, "error": 11040.1 },
-				"dva": { "value": 189502.0, "error": 5898.14 },
-				"fca": { "value": -116301.0, "error": 5212.84 },
-				"fba": { "value": 129733.0, "error": 4036.54 },
-				"cva_unilateral": { "value": -258430.0, "error": 11607.4 }
+				"cva": {
+					"value": -246322.0,
+					"error": 11040.1
+				},
+				"dva": {
+					"value": 189502.0,
+					"error": 5898.14
+				},
+				"fca": {
+					"value": -116301.0,
+					"error": 5212.84
+				},
+				"fba": {
+					"value": 129733.0,
+					"error": 4036.54
+				},
+				"cva_unilateral": {
+					"value": -258430.0,
+					"error": 11607.4
+				}
 			},
 			{
 				"label": "swaption vol 1Y into 1Y",
 				"expiry": 1.0,
 				"tenor": 1.0,
 				"level": 0.0123473,
-				"cva": { "value": -48815.0, "error": 4388.55 },
-				"dva": { "value": 34224.3, "error": 2275.14 },
-				"fca": { "value": -23052.4, "error": 2071.38 },
-				"fba": { "value": 23432.9, "error": 1556.01 },
-				"cva_unilateral": { "value": -51290.2, "error": 4737.78 }
+				"cva": {
+					"value": -48815.0,
+					"error": 4388.55
+				},
+				"dva": {
+					"value": 34224.3,
+					"error": 2275.14
+				},
+				"fca": {
+					"value": -23052.4,
+					"error": 2071.38
+				},
+				"fba": {
+					"value": 23432.9,
+					"error": 1556.01
+				},
+				"cva_unilateral": {
+					"value": -51290.2,
+					"error": 4737.78
+				}
 			},
 			{
 				"label": "swaption vol 1Y into 2Y",
 				"expiry": 1.0,
 				"tenor": 2.0,
 				"level": 0.0121633,
-				"cva": { "value": -80389.2, "error": 3237.16 },
-				"dva": { "value": 59026.4, "error": 1883.87 },
-				"fca": { "value": -37959.5, "error": 1528.03 },
-				"fba": { "value": 40412.0, "error": 1288.45 },
-				"cva_unilateral": { "value": -84404.7, "error": 3487.25 }
+				"cva": {
+					"value": -80389.2,
+					"error": 3237.16
+				},
+				"dva": {
+					"value": 59026.4,
+					"error": 1883.87
+				},
+				"fca": {
+					"value": -37959.5,
+					"error": 1528.03
+				},
+				"fba": {
+					"value": 40412.0,
+					"error": 1288.45
+				},
+				"cva_unilateral": {
+					"value": -84404.7,
+					"error": 3487.25
+				}
 			},
 			{
 				"label": "swaption vol 1Y into 5Y",
 				"expiry": 1.0,
 				"tenor": 5.0,
 				"level": 0.0110864,
-				"cva": { "value": -161894.0, "error": 5586.35 },
-				"dva": { "value": 123064.0, "error": 3214.31 },
-				"fca": { "value": -76440.2, "error": 2637.9 },
-				"fba": { "value": 84250.9, "error": 2199.73 },
-				"cva_unilateral": { "value": -169885.0, "error": 5852.39 }
+				"cva": {
+					"value": -161894.0,
+					"error": 5586.35
+				},
+				"dva": {
+					"value": 123064.0,
+					"error": 3214.31
+				},
+				"fca": {
+					"value": -76440.2,
+					"error": 2637.9
+				},
+				"fba": {
+					"value": 84250.9,
+					"error": 2199.73
+				},
+				"cva_unilateral": {
+					"value": -169885.0,
+					"error": 5852.39
+				}
 			},
 			{
 				"label": "swaption vol 1Y into 10Y",
 				"expiry": 1.0,
 				"tenor": 10.0,
 				"level": 0.0102385,
-				"cva": { "value": -260421.0, "error": 11906.2 },
-				"dva": { "value": 200527.0, "error": 6334.32 },
-				"fca": { "value": -122958.0, "error": 5621.71 },
-				"fba": { "value": 137281.0, "error": 4335.04 },
-				"cva_unilateral": { "value": -273217.0, "error": 12522.3 }
+				"cva": {
+					"value": -260421.0,
+					"error": 11906.2
+				},
+				"dva": {
+					"value": 200527.0,
+					"error": 6334.32
+				},
+				"fca": {
+					"value": -122958.0,
+					"error": 5621.71
+				},
+				"fba": {
+					"value": 137281.0,
+					"error": 4335.04
+				},
+				"cva_unilateral": {
+					"value": -273217.0,
+					"error": 12522.3
+				}
 			},
 			{
 				"label": "swaption vol 1Y into 30Y",
 				"expiry": 1.0,
 				"tenor": 30.0,
 				"level": 0.0082083,
-				"cva": { "value": -419779.0, "error": 23050.6 },
-				"dva": { "value": 325991.0, "error": 11885.7 },
-				"fca": { "value": -198195.0, "error": 10883.2 },
-				"fba": { "value": 223171.0, "error": 8133.94 },
-				"cva_unilateral": { "value": -440343.0, "error": 24321.5 }
+				"cva": {
+					"value": -419779.0,
+					"error": 23050.6
+				},
+				"dva": {
+					"value": 325991.0,
+					"error": 11885.7
+				},
+				"fca": {
+					"value": -198195.0,
+					"error": 10883.2
+				},
+				"fba": {
+					"value": 223171.0,
+					"error": 8133.94
+				},
+				"cva_unilateral": {
+					"value": -440343.0,
+					"error": 24321.5
+				}
 			},
 			{
 				"label": "swaption vol 2Y into 1Y",
 				"expiry": 2.0,
 				"tenor": 1.0,
 				"level": 0.0123407,
-				"cva": { "value": -80431.6, "error": 3235.94 },
-				"dva": { "value": 59060.0, "error": 1883.55 },
-				"fca": { "value": -37979.5, "error": 1527.46 },
-				"fba": { "value": 40435.0, "error": 1288.23 },
-				"cva_unilateral": { "value": -84449.2, "error": 3485.87 }
+				"cva": {
+					"value": -80431.6,
+					"error": 3235.94
+				},
+				"dva": {
+					"value": 59060.0,
+					"error": 1883.55
+				},
+				"fca": {
+					"value": -37979.5,
+					"error": 1527.46
+				},
+				"fba": {
+					"value": 40435.0,
+					"error": 1288.23
+				},
+				"cva_unilateral": {
+					"value": -84449.2,
+					"error": 3485.87
+				}
 			},
 			{
 				"label": "swaption vol 2Y into 2Y",
 				"expiry": 2.0,
 				"tenor": 2.0,
 				"level": 0.0121428,
-				"cva": { "value": -110630.0, "error": 3292.24 },
-				"dva": { "value": 82783.8, "error": 2051.98 },
-				"fca": { "value": -52236.9, "error": 1554.45 },
-				"fba": { "value": 56675.9, "error": 1403.87 },
-				"cva_unilateral": { "value": -116120.0, "error": 3484.03 }
+				"cva": {
+					"value": -110630.0,
+					"error": 3292.24
+				},
+				"dva": {
+					"value": 82783.8,
+					"error": 2051.98
+				},
+				"fca": {
+					"value": -52236.9,
+					"error": 1554.45
+				},
+				"fba": {
+					"value": 56675.9,
+					"error": 1403.87
+				},
+				"cva_unilateral": {
+					"value": -116120.0,
+					"error": 3484.03
+				}
 			},
 			{
 				"label": "swaption vol 2Y into 5Y",
 				"expiry": 2.0,
 				"tenor": 5.0,
 				"level": 0.0114333,
-				"cva": { "value": -188196.0, "error": 7172.01 },
-				"dva": { "value": 143737.0, "error": 3992.9 },
-				"fca": { "value": -88858.1, "error": 3386.57 },
-				"fba": { "value": 98403.6, "error": 2732.64 },
-				"cva_unilateral": { "value": -197470.0, "error": 7520.62 }
+				"cva": {
+					"value": -188196.0,
+					"error": 7172.01
+				},
+				"dva": {
+					"value": 143737.0,
+					"error": 3992.9
+				},
+				"fca": {
+					"value": -88858.1,
+					"error": 3386.57
+				},
+				"fba": {
+					"value": 98403.6,
+					"error": 2732.64
+				},
+				"cva_unilateral": {
+					"value": -197470.0,
+					"error": 7520.62
+				}
 			},
 			{
 				"label": "swaption vol 2Y into 10Y",
 				"expiry": 2.0,
 				"tenor": 10.0,
 				"level": 0.0108125,
-				"cva": { "value": -281721.0, "error": 13347.6 },
-				"dva": { "value": 217276.0, "error": 7051.13 },
-				"fca": { "value": -133014.0, "error": 6302.24 },
-				"fba": { "value": 148747.0, "error": 4825.58 },
-				"cva_unilateral": { "value": -295555.0, "error": 14047.3 }
+				"cva": {
+					"value": -281721.0,
+					"error": 13347.6
+				},
+				"dva": {
+					"value": 217276.0,
+					"error": 7051.13
+				},
+				"fca": {
+					"value": -133014.0,
+					"error": 6302.24
+				},
+				"fba": {
+					"value": 148747.0,
+					"error": 4825.58
+				},
+				"cva_unilateral": {
+					"value": -295555.0,
+					"error": 14047.3
+				}
 			}
 		],
 		"counterparty_spreads": [
@@ -2943,55 +4103,130 @@
 				"expiry": 0.0,
 				"tenor": 0.5,
 				"level": 0.0106,
-				"cva": { "value": 55304.7, "error": 3720.56 },
-				"dva": { "value": -535.16, "error": 18.5377 },
-				"fca": { "value": 309.841, "error": 11.2317 },
-				"fba": { "value": -327.024, "error": 11.3178 },
-				"cva_unilateral": { "value": 56185.0, "error": 3757.65 }
+				"cva": {
+					"value": 55304.7,
+					"error": 3720.56
+				},
+				"dva": {
+					"value": -535.16,
+					"error": 18.5377
+				},
+				"fca": {
+					"value": 309.841,
+					"error": 11.2317
+				},
+				"fba": {
+					"value": -327.024,
+					"error": 11.3178
+				},
+				"cva_unilateral": {
+					"value": 56185.0,
+					"error": 3757.65
+				}
 			},
 			{
 				"label": "counterparty credit spread 1Y",
 				"expiry": 0.0,
 				"tenor": 1.0,
 				"level": 0.0106,
-				"cva": { "value": 124388.0, "error": 9571.56 },
-				"dva": { "value": -3543.05, "error": 125.779 },
-				"fca": { "value": 2081.72, "error": 103.095 },
-				"fba": { "value": -2087.87, "error": 77.2277 },
-				"cva_unilateral": { "value": 130970.0, "error": 9861.15 }
+				"cva": {
+					"value": 124388.0,
+					"error": 9571.56
+				},
+				"dva": {
+					"value": -3543.05,
+					"error": 125.779
+				},
+				"fca": {
+					"value": 2081.72,
+					"error": 103.095
+				},
+				"fba": {
+					"value": -2087.87,
+					"error": 77.2277
+				},
+				"cva_unilateral": {
+					"value": 130970.0,
+					"error": 9861.15
+				}
 			},
 			{
 				"label": "counterparty credit spread 3Y",
 				"expiry": 0.0,
 				"tenor": 3.0,
 				"level": 0.0106,
-				"cva": { "value": 112777.0, "error": 24129.6 },
-				"dva": { "value": -20610.9, "error": 765.291 },
-				"fca": { "value": 13123.8, "error": 605.486 },
-				"fba": { "value": -13234.8, "error": 502.969 },
-				"cva_unilateral": { "value": 142423.0, "error": 24991.2 }
+				"cva": {
+					"value": 112777.0,
+					"error": 24129.6
+				},
+				"dva": {
+					"value": -20610.9,
+					"error": 765.291
+				},
+				"fca": {
+					"value": 13123.8,
+					"error": 605.486
+				},
+				"fba": {
+					"value": -13234.8,
+					"error": 502.969
+				},
+				"cva_unilateral": {
+					"value": 142423.0,
+					"error": 24991.2
+				}
 			},
 			{
 				"label": "counterparty credit spread 5Y",
 				"expiry": 0.0,
 				"tenor": 5.0,
 				"level": 0.0106,
-				"cva": { "value": -588633.0, "error": 39652.9 },
-				"dva": { "value": -49087.4, "error": 1839.37 },
-				"fca": { "value": 35666.0, "error": 1273.44 },
-				"fba": { "value": -35027.7, "error": 1286.87 },
-				"cva_unilateral": { "value": -575036.0, "error": 41212.9 }
+				"cva": {
+					"value": -588633.0,
+					"error": 39652.9
+				},
+				"dva": {
+					"value": -49087.4,
+					"error": 1839.37
+				},
+				"fca": {
+					"value": 35666.0,
+					"error": 1273.44
+				},
+				"fba": {
+					"value": -35027.7,
+					"error": 1286.87
+				},
+				"cva_unilateral": {
+					"value": -575036.0,
+					"error": 41212.9
+				}
 			},
 			{
 				"label": "counterparty credit spread 10Y",
 				"expiry": 0.0,
 				"tenor": 10.0,
 				"level": 0.0106,
-				"cva": { "value": -1867600.0, "error": 67552.0 },
-				"dva": { "value": -37315.4, "error": 1624.5 },
-				"fca": { "value": 30026.9, "error": 1091.87 },
-				"fba": { "value": -29402.1, "error": 1270.36 },
-				"cva_unilateral": { "value": -2023300.0, "error": 73162.7 }
+				"cva": {
+					"value": -1867600.0,
+					"error": 67552.0
+				},
+				"dva": {
+					"value": -37315.4,
+					"error": 1624.5
+				},
+				"fca": {
+					"value": 30026.9,
+					"error": 1091.87
+				},
+				"fba": {
+					"value": -29402.1,
+					"error": 1270.36
+				},
+				"cva_unilateral": {
+					"value": -2023300.0,
+					"error": 73162.7
+				}
 			}
 		],
 		"own_credit": [
@@ -3000,11 +4235,26 @@
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.0121113,
-				"cva": { "value": 98418.8, "error": 3342.75 },
-				"dva": { "value": 1328010.0, "error": 40013.9 },
-				"fca": { "value": 48945.8, "error": 1662.34 },
-				"fba": { "value": -48265.1, "error": 1682.93 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 98418.8,
+					"error": 3342.75
+				},
+				"dva": {
+					"value": 1328010.0,
+					"error": 40013.9
+				},
+				"fca": {
+					"value": 48945.8,
+					"error": 1662.34
+				},
+				"fba": {
+					"value": -48265.1,
+					"error": 1682.93
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			}
 		],
 		"others": [
@@ -3013,44 +4263,104 @@
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.6,
-				"cva": { "value": -41188.1, "error": 1380.36 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": -43240.4, "error": 1447.56 }
+				"cva": {
+					"value": -41188.1,
+					"error": 1380.36
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": -43240.4,
+					"error": 1447.56
+				}
 			},
 			{
 				"label": "own loss given default",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.6,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 28194.4, "error": 854.204 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 28194.4,
+					"error": 854.204
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "borrowing spread",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.005,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": -2333700.0, "error": 78215.6 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": -2333700.0,
+					"error": 78215.6
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "lending spread",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.005,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 2316290.0, "error": 70149.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 2316290.0,
+					"error": 70149.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			}
 		],
 		"model_risks": [
@@ -3059,297 +4369,702 @@
 				"expiry": 0.0,
 				"tenor": 1.0,
 				"level": 0.0436503,
-				"cva": { "value": 47806.1, "error": 1072.05 },
-				"dva": { "value": 30496.3, "error": 585.66 },
-				"fca": { "value": 22637.6, "error": 507.613 },
-				"fba": { "value": 20941.9, "error": 402.177 },
-				"cva_unilateral": { "value": 48632.9, "error": 1090.76 }
+				"cva": {
+					"value": 47806.1,
+					"error": 1072.05
+				},
+				"dva": {
+					"value": 30496.3,
+					"error": 585.66
+				},
+				"fca": {
+					"value": 22637.6,
+					"error": 507.613
+				},
+				"fba": {
+					"value": 20941.9,
+					"error": 402.177
+				},
+				"cva_unilateral": {
+					"value": 48632.9,
+					"error": 1090.76
+				}
 			},
 			{
 				"label": "zero rate 2Y",
 				"expiry": 0.0,
 				"tenor": 2.0,
 				"level": 0.0452906,
-				"cva": { "value": 69520.8, "error": 2179.81 },
-				"dva": { "value": 43015.0, "error": 1171.22 },
-				"fca": { "value": 32825.2, "error": 1029.15 },
-				"fba": { "value": 29420.1, "error": 801.225 },
-				"cva_unilateral": { "value": 71555.0, "error": 2241.16 }
+				"cva": {
+					"value": 69520.8,
+					"error": 2179.81
+				},
+				"dva": {
+					"value": 43015.0,
+					"error": 1171.22
+				},
+				"fca": {
+					"value": 32825.2,
+					"error": 1029.15
+				},
+				"fba": {
+					"value": 29420.1,
+					"error": 801.225
+				},
+				"cva_unilateral": {
+					"value": 71555.0,
+					"error": 2241.16
+				}
 			},
 			{
 				"label": "zero rate 3Y",
 				"expiry": 0.0,
 				"tenor": 3.0,
 				"level": 0.0458954,
-				"cva": { "value": 114517.0, "error": 3256.95 },
-				"dva": { "value": 68870.7, "error": 1727.29 },
-				"fca": { "value": 54045.9, "error": 1537.13 },
-				"fba": { "value": 47084.0, "error": 1181.27 },
-				"cva_unilateral": { "value": 119334.0, "error": 3386.42 }
+				"cva": {
+					"value": 114517.0,
+					"error": 3256.95
+				},
+				"dva": {
+					"value": 68870.7,
+					"error": 1727.29
+				},
+				"fca": {
+					"value": 54045.9,
+					"error": 1537.13
+				},
+				"fba": {
+					"value": 47084.0,
+					"error": 1181.27
+				},
+				"cva_unilateral": {
+					"value": 119334.0,
+					"error": 3386.42
+				}
 			},
 			{
 				"label": "zero rate 4Y",
 				"expiry": 0.0,
 				"tenor": 4.0,
 				"level": 0.0460466,
-				"cva": { "value": 131671.0, "error": 3284.59 },
-				"dva": { "value": 80176.5, "error": 1795.87 },
-				"fca": { "value": 62140.2, "error": 1550.17 },
-				"fba": { "value": 54810.4, "error": 1228.23 },
-				"cva_unilateral": { "value": 139304.0, "error": 3461.91 }
+				"cva": {
+					"value": 131671.0,
+					"error": 3284.59
+				},
+				"dva": {
+					"value": 80176.5,
+					"error": 1795.87
+				},
+				"fca": {
+					"value": 62140.2,
+					"error": 1550.17
+				},
+				"fba": {
+					"value": 54810.4,
+					"error": 1228.23
+				},
+				"cva_unilateral": {
+					"value": 139304.0,
+					"error": 3461.91
+				}
 			},
 			{
 				"label": "zero rate 5Y",
 				"expiry": 0.0,
 				"tenor": 5.0,
 				"level": 0.0461266,
-				"cva": { "value": 143033.0, "error": 3862.52 },
-				"dva": { "value": 85694.9, "error": 2145.54 },
-				"fca": { "value": 67517.1, "error": 1823.31 },
-				"fba": { "value": 58578.8, "error": 1467.43 },
-				"cva_unilateral": { "value": 153824.0, "error": 4124.28 }
+				"cva": {
+					"value": 143033.0,
+					"error": 3862.52
+				},
+				"dva": {
+					"value": 85694.9,
+					"error": 2145.54
+				},
+				"fca": {
+					"value": 67517.1,
+					"error": 1823.31
+				},
+				"fba": {
+					"value": 58578.8,
+					"error": 1467.43
+				},
+				"cva_unilateral": {
+					"value": 153824.0,
+					"error": 4124.28
+				}
 			},
 			{
 				"label": "zero rate 6Y",
 				"expiry": 0.0,
 				"tenor": 6.0,
 				"level": 0.0461286,
-				"cva": { "value": 152715.0, "error": 4254.01 },
-				"dva": { "value": 84318.4, "error": 2425.2 },
-				"fca": { "value": 72093.1, "error": 2008.3 },
-				"fba": { "value": 57631.5, "error": 1658.81 },
-				"cva_unilateral": { "value": 167121.0, "error": 4598.88 }
+				"cva": {
+					"value": 152715.0,
+					"error": 4254.01
+				},
+				"dva": {
+					"value": 84318.4,
+					"error": 2425.2
+				},
+				"fca": {
+					"value": 72093.1,
+					"error": 2008.3
+				},
+				"fba": {
+					"value": 57631.5,
+					"error": 1658.81
+				},
+				"cva_unilateral": {
+					"value": 167121.0,
+					"error": 4598.88
+				}
 			},
 			{
 				"label": "zero rate 7Y",
 				"expiry": 0.0,
 				"tenor": 7.0,
 				"level": 0.0467208,
-				"cva": { "value": 145002.0, "error": 4503.7 },
-				"dva": { "value": 87153.5, "error": 2680.31 },
-				"fca": { "value": 68451.8, "error": 2126.17 },
-				"fba": { "value": 59565.6, "error": 1833.43 },
-				"cva_unilateral": { "value": 162013.0, "error": 4923.72 }
+				"cva": {
+					"value": 145002.0,
+					"error": 4503.7
+				},
+				"dva": {
+					"value": 87153.5,
+					"error": 2680.31
+				},
+				"fca": {
+					"value": 68451.8,
+					"error": 2126.17
+				},
+				"fba": {
+					"value": 59565.6,
+					"error": 1833.43
+				},
+				"cva_unilateral": {
+					"value": 162013.0,
+					"error": 4923.72
+				}
 			},
 			{
 				"label": "zero rate 8Y",
 				"expiry": 0.0,
 				"tenor": 8.0,
 				"level": 0.0468344,
-				"cva": { "value": 141836.0, "error": 4712.78 },
-				"dva": { "value": 81337.8, "error": 2934.76 },
-				"fca": { "value": 66957.3, "error": 2224.86 },
-				"fba": { "value": 55583.0, "error": 2007.42 },
-				"cva_unilateral": { "value": 162022.0, "error": 5228.66 }
+				"cva": {
+					"value": 141836.0,
+					"error": 4712.78
+				},
+				"dva": {
+					"value": 81337.8,
+					"error": 2934.76
+				},
+				"fca": {
+					"value": 66957.3,
+					"error": 2224.86
+				},
+				"fba": {
+					"value": 55583.0,
+					"error": 2007.42
+				},
+				"cva_unilateral": {
+					"value": 162022.0,
+					"error": 5228.66
+				}
 			},
 			{
 				"label": "zero rate 9Y",
 				"expiry": 0.0,
 				"tenor": 9.0,
 				"level": 0.0471468,
-				"cva": { "value": 127261.0, "error": 5149.85 },
-				"dva": { "value": 78321.9, "error": 3420.4 },
-				"fca": { "value": 60076.5, "error": 2431.18 },
-				"fba": { "value": 53515.9, "error": 2339.88 },
-				"cva_unilateral": { "value": 149501.0, "error": 5741.81 }
+				"cva": {
+					"value": 127261.0,
+					"error": 5149.85
+				},
+				"dva": {
+					"value": 78321.9,
+					"error": 3420.4
+				},
+				"fca": {
+					"value": 60076.5,
+					"error": 2431.18
+				},
+				"fba": {
+					"value": 53515.9,
+					"error": 2339.88
+				},
+				"cva_unilateral": {
+					"value": 149501.0,
+					"error": 5741.81
+				}
 			},
 			{
 				"label": "zero rate 10Y",
 				"expiry": 0.0,
 				"tenor": 10.0,
 				"level": 0.0472436,
-				"cva": { "value": -2837010.0, "error": 49991.2 },
-				"dva": { "value": -2071470.0, "error": 34481.5 },
-				"fca": { "value": -1339340.0, "error": 23600.7 },
-				"fba": { "value": -1418220.0, "error": 23600.7 },
-				"cva_unilateral": { "value": -3000560.0, "error": 52929.5 }
+				"cva": {
+					"value": -2837010.0,
+					"error": 49991.2
+				},
+				"dva": {
+					"value": -2071470.0,
+					"error": 34481.5
+				},
+				"fca": {
+					"value": -1339340.0,
+					"error": 23600.7
+				},
+				"fba": {
+					"value": -1418220.0,
+					"error": 23600.7
+				},
+				"cva_unilateral": {
+					"value": -3000560.0,
+					"error": 52929.5
+				}
 			},
 			{
 				"label": "zero rate 12Y",
 				"expiry": 0.0,
 				"tenor": 12.0,
 				"level": 0.0477683,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "zero rate 15Y",
 				"expiry": 0.0,
 				"tenor": 15.0,
 				"level": 0.0488682,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "zero rate 20Y",
 				"expiry": 0.0,
 				"tenor": 20.0,
 				"level": 0.049404,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "zero rate 25Y",
 				"expiry": 0.0,
 				"tenor": 25.0,
 				"level": 0.0489815,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "zero rate 30Y",
 				"expiry": 0.0,
 				"tenor": 30.0,
 				"level": 0.0478771,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "Hull-White mean reversion",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.0440186,
-				"cva": { "value": 103476.0, "error": 4551.99 },
-				"dva": { "value": -79540.1, "error": 2441.82 },
-				"fca": { "value": 48856.2, "error": 2149.33 },
-				"fba": { "value": -54453.3, "error": 1671.12 },
-				"cva_unilateral": { "value": 108563.0, "error": 4784.31 }
+				"cva": {
+					"value": 103476.0,
+					"error": 4551.99
+				},
+				"dva": {
+					"value": -79540.1,
+					"error": 2441.82
+				},
+				"fca": {
+					"value": 48856.2,
+					"error": 2149.33
+				},
+				"fba": {
+					"value": -54453.3,
+					"error": 1671.12
+				},
+				"cva_unilateral": {
+					"value": 108563.0,
+					"error": 4784.31
+				}
 			},
 			{
 				"label": "Hull-White volatility",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.0122787,
-				"cva": { "value": -1895110.0, "error": 70094.8 },
-				"dva": { "value": 1445430.0, "error": 39384.9 },
-				"fca": { "value": -894794.0, "error": 33098.5 },
-				"fba": { "value": 989551.0, "error": 26953.9 },
-				"cva_unilateral": { "value": -1988540.0, "error": 73474.2 }
+				"cva": {
+					"value": -1895110.0,
+					"error": 70094.8
+				},
+				"dva": {
+					"value": 1445430.0,
+					"error": 39384.9
+				},
+				"fca": {
+					"value": -894794.0,
+					"error": 33098.5
+				},
+				"fba": {
+					"value": 989551.0,
+					"error": 26953.9
+				},
+				"cva_unilateral": {
+					"value": -1988540.0,
+					"error": 73474.2
+				}
 			},
 			{
 				"label": "counterparty hazard rate to 0.50Y",
 				"expiry": 0.0,
 				"tenor": 0.5,
 				"level": 0.0176667,
-				"cva": { "value": -29926.6, "error": 1203.77 },
-				"dva": { "value": -8330.49, "error": 255.29 },
-				"fca": { "value": 5774.81, "error": 194.844 },
-				"fba": { "value": -5731.35, "error": 174.947 },
-				"cva_unilateral": { "value": -29440.1, "error": 1207.68 }
+				"cva": {
+					"value": -29926.6,
+					"error": 1203.77
+				},
+				"dva": {
+					"value": -8330.49,
+					"error": 255.29
+				},
+				"fca": {
+					"value": 5774.81,
+					"error": 194.844
+				},
+				"fba": {
+					"value": -5731.35,
+					"error": 174.947
+				},
+				"cva_unilateral": {
+					"value": -29440.1,
+					"error": 1207.68
+				}
 			},
 			{
 				"label": "counterparty hazard rate to 1Y",
 				"expiry": 0.0,
 				"tenor": 1.0,
 				"level": 0.0176667,
-				"cva": { "value": -62554.4, "error": 2644.38 },
-				"dva": { "value": -7938.95, "error": 250.984 },
-				"fca": { "value": 5539.76, "error": 190.468 },
-				"fba": { "value": -5486.45, "error": 172.379 },
-				"cva_unilateral": { "value": -62595.7, "error": 2661.83 }
+				"cva": {
+					"value": -62554.4,
+					"error": 2644.38
+				},
+				"dva": {
+					"value": -7938.95,
+					"error": 250.984
+				},
+				"fca": {
+					"value": 5539.76,
+					"error": 190.468
+				},
+				"fba": {
+					"value": -5486.45,
+					"error": 172.379
+				},
+				"cva_unilateral": {
+					"value": -62595.7,
+					"error": 2661.83
+				}
 			},
 			{
 				"label": "counterparty hazard rate to 3Y",
 				"expiry": 0.0,
 				"tenor": 3.0,
 				"level": 0.0175631,
-				"cva": { "value": -372506.0, "error": 16194.0 },
-				"dva": { "value": -25706.7, "error": 884.426 },
-				"fca": { "value": 18373.9, "error": 641.176 },
-				"fba": { "value": -18167.9, "error": 620.376 },
-				"cva_unilateral": { "value": -380005.0, "error": 16558.2 }
+				"cva": {
+					"value": -372506.0,
+					"error": 16194.0
+				},
+				"dva": {
+					"value": -25706.7,
+					"error": 884.426
+				},
+				"fca": {
+					"value": 18373.9,
+					"error": 641.176
+				},
+				"fba": {
+					"value": -18167.9,
+					"error": 620.376
+				},
+				"cva_unilateral": {
+					"value": -380005.0,
+					"error": 16558.2
+				}
 			},
 			{
 				"label": "counterparty hazard rate to 5Y",
 				"expiry": 0.0,
 				"tenor": 5.0,
 				"level": 0.0175643,
-				"cva": { "value": -366365.0, "error": 13768.0 },
-				"dva": { "value": -15504.4, "error": 600.431 },
-				"fca": { "value": 11635.5, "error": 407.022 },
-				"fba": { "value": -11416.2, "error": 435.174 },
-				"cva_unilateral": { "value": -383168.0, "error": 14399.3 }
+				"cva": {
+					"value": -366365.0,
+					"error": 13768.0
+				},
+				"dva": {
+					"value": -15504.4,
+					"error": 600.431
+				},
+				"fca": {
+					"value": 11635.5,
+					"error": 407.022
+				},
+				"fba": {
+					"value": -11416.2,
+					"error": 435.174
+				},
+				"cva_unilateral": {
+					"value": -383168.0,
+					"error": 14399.3
+				}
 			},
 			{
 				"label": "counterparty hazard rate to 10Y",
 				"expiry": 0.0,
 				"tenor": 10.0,
 				"level": 0.0175603,
-				"cva": { "value": -474059.0, "error": 17147.0 },
-				"dva": { "value": -9471.91, "error": 412.353 },
-				"fca": { "value": 7621.83, "error": 277.153 },
-				"fba": { "value": -7463.25, "error": 322.46 },
-				"cva_unilateral": { "value": -513582.0, "error": 18571.1 }
+				"cva": {
+					"value": -474059.0,
+					"error": 17147.0
+				},
+				"dva": {
+					"value": -9471.91,
+					"error": 412.353
+				},
+				"fca": {
+					"value": 7621.83,
+					"error": 277.153
+				},
+				"fba": {
+					"value": -7463.25,
+					"error": 322.46
+				},
+				"cva_unilateral": {
+					"value": -513582.0,
+					"error": 18571.1
+				}
 			},
 			{
 				"label": "own hazard rate",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.0121113,
-				"cva": { "value": 98418.8, "error": 3342.75 },
-				"dva": { "value": 1328010.0, "error": 40013.9 },
-				"fca": { "value": 48945.8, "error": 1662.34 },
-				"fba": { "value": -48265.1, "error": 1682.93 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 98418.8,
+					"error": 3342.75
+				},
+				"dva": {
+					"value": 1328010.0,
+					"error": 40013.9
+				},
+				"fca": {
+					"value": 48945.8,
+					"error": 1662.34
+				},
+				"fba": {
+					"value": -48265.1,
+					"error": 1682.93
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "counterparty loss given default",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.6,
-				"cva": { "value": -41188.1, "error": 1380.36 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": -43240.4, "error": 1447.56 }
+				"cva": {
+					"value": -41188.1,
+					"error": 1380.36
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": -43240.4,
+					"error": 1447.56
+				}
 			},
 			{
 				"label": "own loss given default",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.6,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 28194.4, "error": 854.204 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 28194.4,
+					"error": 854.204
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "borrowing spread",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.005,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": -2333700.0, "error": 78215.6 },
-				"fba": { "value": 0.0, "error": 0.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": -2333700.0,
+					"error": 78215.6
+				},
+				"fba": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			},
 			{
 				"label": "lending spread",
 				"expiry": 0.0,
 				"tenor": 0.0,
 				"level": 0.005,
-				"cva": { "value": 0.0, "error": 0.0 },
-				"dva": { "value": 0.0, "error": 0.0 },
-				"fca": { "value": 0.0, "error": 0.0 },
-				"fba": { "value": 2316290.0, "error": 70149.0 },
-				"cva_unilateral": { "value": 0.0, "error": 0.0 }
+				"cva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"dva": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fca": {
+					"value": 0.0,
+					"error": 0.0
+				},
+				"fba": {
+					"value": 2316290.0,
+					"error": 70149.0
+				},
+				"cva_unilateral": {
+					"value": 0.0,
+					"error": 0.0
+				}
 			}
 		],
 		"sa_cva": {
@@ -3401,7 +5116,7 @@
 			{
 				"title": "What is computed",
 				"paragraphs": [
-					"The derivative of each adjustment \u2014 CVA, DVA, the funding cost FCA and the funding benefit FBA \u2014 to every quote the market gives: each par swap rate of the curve, each swaption volatility the model was calibrated to, the credit spread of each party, the funding spreads. It is the hedge: how much the adjustment moves when a quote moves, per unit of the quote. A sensitivity to a rate of 1 000 000 means 100 per basis point.",
+					"The derivative of each adjustment — CVA, DVA, the funding cost FCA and the funding benefit FBA — to every quote the market gives: each par swap rate of the curve, each swaption volatility the model was calibrated to, the credit spread of each party, the funding spreads. It is the hedge: how much the adjustment moves when a quote moves, per unit of the quote. A sensitivity to a rate of 1 000 000 means 100 per basis point.",
 					"Every figure comes with its Monte-Carlo error, measured as the dispersion of the sensitivity over batches of 64 scenarios."
 				]
 			},
@@ -3409,26 +5124,26 @@
 				"title": "Adjoint differentiation",
 				"paragraphs": [
 					"Bumping each input and running the simulation again costs two runs per input. The adjoint method (Giles & Glasserman, 2006; Savine, 2018) gets all of them from one run: every operation of the valuation is recorded on a tape, then the tape is read backwards, carrying the derivative of the result to each operation in turn. The cost is a small multiple of one valuation, whatever the number of inputs; the page shows the multiple measured on this run.",
-					"The set-up \u2014 the curve, the model, the coefficients of every trade, the default probabilities \u2014 is recorded once. Each scenario is then recorded, read backwards and erased, so the memory is that of one scenario: the check-pointing of Savine's book."
+					"The set-up — the curve, the model, the coefficients of every trade, the default probabilities — is recorded once. Each scenario is then recorded, read backwards and erased, so the memory is that of one scenario: the check-pointing of Savine's book."
 				]
 			},
 			{
 				"title": "From the model to the market",
 				"paragraphs": [
-					"The simulation is written in zero rates, in the two parameters of Hull-White and in hazard rates; the market quotes swap rates, swaption volatilities and credit spreads. Each quote determines the model's inputs through a calibration \u2014 the bootstrap of the curve, the fit of the two parameters to the volatilities, the bootstrap of the hazard rates \u2014 and the calibration is differentiated at its solution, by the implicit function theorem, not through its iterations. A swap rate therefore moves the adjustment three ways: through the curve, through the model recalibrated on that curve, and through the hazard rates, which reprice the same credit spreads on it.",
+					"The simulation is written in zero rates, in the two parameters of Hull-White and in hazard rates; the market quotes swap rates, swaption volatilities and credit spreads. Each quote determines the model's inputs through a calibration — the bootstrap of the curve, the fit of the two parameters to the volatilities, the bootstrap of the hazard rates — and the calibration is differentiated at its solution, by the implicit function theorem, not through its iterations. A swap rate therefore moves the adjustment three ways: through the curve, through the model recalibrated on that curve, and through the hazard rates, which reprice the same credit spreads on it.",
 					"Checked against the direct calculation: move a quote, rebuild the curve, calibrate again, price again on the same scenarios."
 				]
 			},
 			{
 				"title": "What a path-by-path derivative misses",
 				"paragraphs": [
-					"A swaption that is exercised becomes a swap; one that is not becomes nothing. Scenario by scenario that choice does not move when the curve moves a little, so a naive derivative ignores the scenarios that change sides \u2014 more than a tenth of the sensitivity of a bought swaption to the 10-year rate. The choice is replaced by a narrow ramp (a twentieth of a standard deviation of the swap's value on each side), which recovers them and changes the CVA by a few thousandths of a percent. A minimum transfer amount makes the collateral jump in the same way; that jump is left out, and said so."
+					"A swaption that is exercised becomes a swap; one that is not becomes nothing. Scenario by scenario that choice does not move when the curve moves a little, so a naive derivative ignores the scenarios that change sides — more than a tenth of the sensitivity of a bought swaption to the 10-year rate. The choice is replaced by a narrow ramp (a twentieth of a standard deviation of the swap's value on each side), which recovers them and changes the CVA by a few thousandths of a percent. A minimum transfer amount makes the collateral jump in the same way; that jump is left out, and said so."
 				]
 			},
 			{
 				"title": "SA-CVA",
 				"paragraphs": [
-					"The standardised approach for CVA risk (Basel framework, MAR50.42 to 50.77) computes capital from sensitivities of the regulatory CVA \u2014 the unilateral one, without the bank's own default. Three risk classes matter for interest-rate trades in one currency: the delta to the risk-free yield at 1, 2, 5, 10 and 30 years; the vega, to a relative shift of every volatility; the delta to the counterparty's credit spread at 6 months, 1, 3, 5 and 10 years. Each sensitivity is multiplied by a supervisory risk weight, the weighted sensitivities of a class are aggregated with supervisory correlations, and the classes add up. The text allows the sensitivities to be computed by adjoint differentiation (MAR50.47, FAQ 1).",
+					"The standardised approach for CVA risk (Basel framework, MAR50.42 to 50.77) computes capital from sensitivities of the regulatory CVA — the unilateral one, without the bank's own default. Three risk classes matter for interest-rate trades in one currency: the delta to the risk-free yield at 1, 2, 5, 10 and 30 years; the vega, to a relative shift of every volatility; the delta to the counterparty's credit spread at 6 months, 1, 3, 5 and 10 years. Each sensitivity is multiplied by a supervisory risk weight, the weighted sensitivities of a class are aggregated with supervisory correlations, and the classes add up. The text allows the sensitivities to be computed by adjoint differentiation (MAR50.47, FAQ 1).",
 					"The swap-rate sensitivities are spread over the five prescribed tenors by linear interpolation. No hedge is recognised, and the multiplier is the default of 1."
 				]
 			},

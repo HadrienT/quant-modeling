@@ -9,18 +9,21 @@ from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
 import pandas as pd
 import quantmodeling as qm
 
-from .. import cancellation, credit, db, issuer_credit, rates_derivatives
+from .. import cancellation, credit, db, issuer_credit, rates_derivatives, xva_fx
 
 if TYPE_CHECKING:  # pragma: no cover — xva_equity imports the portfolio modules
     pass
 from ..xva_schemas import (
     CreditInput,
+    HistoricalCurrencies,
     HistoricalDynamics,
+    HistoricalRate,
     StressWindow,
     XvaRequest,
 )
 from .base import (
     CREDIT_HISTORY_SERIES,
+    FOREIGN_HISTORY_SERIES,
     HISTORY_SERIES,
     HISTORY_SINCE,
     XvaUnavailable,
@@ -227,6 +230,119 @@ def _historical(req: XvaRequest) -> HistoricalDynamics:
         observations=len(values),
         overridden=overridden,
     )
+
+
+#: Fewer weeks than this do not tell how a rate moves: five years.
+_MIN_HISTORY_WEEKS = 260
+_WEEK = 7.0 / 365.25
+
+
+def _historical_rate(
+    currency: str, series: str, estimate: dict, given: dict, prefix: str
+) -> HistoricalRate:
+    """One short rate: its estimate, with what the request sets in its place."""
+    reverts = estimate["mean_reverting"]
+    a, theta, sigma = (
+        given[prefix + "mean_reversion"],
+        given[prefix + "long_run_rate"],
+        given[prefix + "sigma"],
+    )
+    if not reverts and (a is None) != (theta is None):
+        raise xva_fx.TwoCurrencyUnavailable(
+            f"the history of {series} shows no mean reversion, so neither its speed "
+            f"nor its level can be estimated: set both `{prefix}mean_reversion` and "
+            f"`{prefix}long_run_rate`, or neither"
+        )
+    if reverts:
+        a = estimate["mean_reversion"] if a is None else a
+        theta = estimate["long_run_rate"] if theta is None else theta
+
+    def estimated(name: str) -> Optional[float]:
+        return estimate[name] if reverts else None
+
+    return HistoricalRate(
+        currency=currency,
+        series=series,
+        mean_reversion=0.0 if a is None else a,
+        long_run_rate=theta,
+        sigma=estimate["sigma"] if sigma is None else sigma,
+        estimated_mean_reversion=estimated("mean_reversion"),
+        estimated_long_run_rate=estimated("long_run_rate"),
+        estimated_sigma=estimate["sigma"],
+        mean_reversion_std_error=estimated("mean_reversion_std_error"),
+        long_run_rate_std_error=estimated("long_run_rate_std_error"),
+        sigma_std_error=estimate["sigma_std_error"],
+    )
+
+
+def _historical_currencies(req: XvaRequest, as_of: date) -> HistoricalCurrencies:
+    """The two short rates and the exchange rate, estimated together on their
+    common weeks up to `as_of` (#154 M2).
+
+    The drift of the exchange rate is estimated and shown, but not used unless
+    the request sets it: a sample says little about it, and "no change" is the
+    forecast that models have failed to beat (Meese & Rogoff 1983)."""
+    levels = xva_fx.weekly_levels(
+        HISTORY_SERIES, FOREIGN_HISTORY_SERIES, HISTORY_SINCE, as_of
+    )
+    if len(levels) < _MIN_HISTORY_WEEKS:
+        raise xva_fx.TwoCurrencyUnavailable(
+            f"{HISTORY_SERIES}, {FOREIGN_HISTORY_SERIES} and EUR/USD have only "
+            f"{len(levels)} common weeks in a row in the store up to "
+            f"{as_of.isoformat()}, since their last gap if any, and it takes "
+            f"{_MIN_HISTORY_WEEKS}"
+        )
+    try:
+        e = qm.estimate_historical_currency_dynamics(
+            levels["domestic"].to_list(),
+            levels["foreign"].to_list(),
+            levels["spot"].to_list(),
+            _WEEK,
+        )
+    except RuntimeError as exc:
+        raise xva_fx.TwoCurrencyUnavailable(str(exc)) from exc
+    given = req.historical.model_dump()
+    rho = e["correlations"]
+    return HistoricalCurrencies(
+        domestic=_historical_rate(
+            xva_fx.DOMESTIC, HISTORY_SERIES, e["domestic"], given, ""
+        ),
+        foreign=_historical_rate(
+            xva_fx.FOREIGN, FOREIGN_HISTORY_SERIES, e["foreign"], given, "foreign_"
+        ),
+        fx_drift=given["fx_drift"] or 0.0,
+        estimated_fx_drift=e["spot_drift"],
+        fx_drift_std_error=e["spot_drift_std_error"],
+        fx_volatility=given["fx_volatility"] or e["spot_volatility"],
+        estimated_fx_volatility=e["spot_volatility"],
+        fx_volatility_std_error=e["spot_volatility_std_error"],
+        correlation_rates=rho[0],
+        correlation_domestic_fx=rho[1],
+        correlation_foreign_fx=rho[2],
+        since=levels.index[0].date(),
+        until=levels.index[-1].date(),
+        observations=len(levels),
+        overridden=[name for name, value in given.items() if value is not None],
+    )
+
+
+def _currencies_argument(h: HistoricalCurrencies) -> dict:
+    """What qm.xva_netting_set takes as `historical_currencies`."""
+    domestic, foreign = (
+        (r.mean_reversion, r.long_run_rate or 0.0, r.sigma)
+        for r in (h.domestic, h.foreign)
+    )
+    return {
+        "domestic": domestic,
+        "foreign": foreign,
+        "spot_drift": h.fx_drift,
+        "spot_volatility": h.fx_volatility,
+        "correlations": (
+            h.correlation_rates,
+            h.correlation_domestic_fx,
+            h.correlation_foreign_fx,
+        ),
+    }
 
 
 #: "Three years of data that include a period of stress" (CRE53.51).

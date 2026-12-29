@@ -66,5 +66,12 @@ describe("counterparties of a portfolio", () => {
 		expect(describeCsa({ ...DEFAULT_CSA, initial_margin: true })).toContain(
 			"minimum transfer 500,000, margin period of risk 10 business days, initial margin posted both ways",
 		);
+		expect(
+			describeCsa({
+				...DEFAULT_CSA,
+				initial_margin: true,
+				initial_margin_model: "regression",
+			}),
+		).toContain("both ways (regression)");
 	});
 });

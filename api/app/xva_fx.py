@@ -52,6 +52,8 @@ PAIR = "EUR USD"
 #: The spot volatility is calibrated on the longest expiry with at least this
 #: many straddles behind it.
 MIN_CALIBRATION_STRADDLES = 10
+#: EUR swaption vol points below which the euro rate model is not calibrated.
+MIN_VOL_POINTS = 3
 #: Rate series the correlations are estimated on: five-year yields, the
 #: middle of the curve the trades live on.
 USD_RATE_SERIES = "DGS5"
@@ -216,6 +218,78 @@ class TwoCurrencyMarket:
         return out
 
 
+def _window(day: date) -> date:
+    """The first day whose trades a market of `day` is calibrated on."""
+    return day - timedelta(days=rates_derivatives.MARKET_WINDOW_DAYS)
+
+
+def _euro_vols(
+    as_of: date,
+    trades: List[db.SwaptionTrade],
+    euribor: Dict[date, List[db.SwapRate]],
+    estr: Optional[Dict[date, List[db.SwapRate]]],
+) -> swaption_market.VolGrid:
+    """The EUR swaption vols of the window of `as_of`, from `trades` and curves
+    that may cover more days."""
+    kept = [t for t in trades if _window(as_of) <= t.report_date <= as_of]
+    return swaption_market.atm_normal_vols(kept, euribor, estr)
+
+
+def common_day(
+    as_of: date, today: Optional[date], two_curves: bool = False
+) -> Tuple[date, Optional[str]]:
+    """The latest day, up to `as_of`, a netting set in both currencies can be valued
+    on, and what `as_of` lacks when it is an earlier one. The day needs every swap
+    curve (SOFR, Euribor and, with `two_curves`, €STR) and enough EUR swaptions in
+    its window to calibrate the euro rate. Around Christmas neither is a given:
+    dollar trades and no euro one on 2026-12-24 (#1014), nine EUR swaptions from
+    the 24th to the 28th (#1028). No older than a dollar curve may be."""
+    oldest = (today or date.today()) - timedelta(
+        days=rates_derivatives.MARKET_STALE_AFTER_DAYS
+    )
+    needed = {"SOFR": rates_derivatives.SOFR_SWAP, "Euribor": EURIBOR_SWAP}
+    if two_curves:
+        needed["€STR"] = ESTR_SWAP
+    # From the start of the oldest window: its trades are priced on these curves.
+    curves = {
+        name: {
+            d: rates
+            for d, rates in db.dtcc_swap_curves(product, _window(oldest)).items()
+            if len(rates) >= 5 and d <= as_of
+        }
+        for name, product in needed.items()
+    }
+    days = {name: {d for d in found if d >= oldest} for name, found in curves.items()}
+    common = set.intersection(*days.values())
+    if not common:
+        names = " and ".join(
+            f"{name} ({max(found).isoformat() if found else 'none'})"
+            for name, found in days.items()
+        )
+        raise TwoCurrencyUnavailable(
+            f"No day since {oldest.isoformat()} has every swap curve this netting set "
+            f"needs; the latest of each: {names} (run data-ingest's dtcc-swap-rates "
+            "source)"
+        )
+    trades = db.dtcc_swaption_trades(EURIBOR_SWAP, _window(oldest))
+    points: Dict[date, int] = {}
+    for day in sorted(common, reverse=True):
+        grid = _euro_vols(day, trades, curves["Euribor"], curves.get("€STR"))
+        points[day] = len(grid.points)
+        if points[day] >= MIN_VOL_POINTS:
+            if day == as_of:
+                return day, None
+            if as_of not in common:
+                return day, "a euro swap curve is missing"
+            return day, "too few euro swaptions can be used to calibrate its rate model"
+    counts = ", ".join(f"{n} on {day.isoformat()}" for day, n in points.items())
+    raise TwoCurrencyUnavailable(
+        f"No day since {oldest.isoformat()} has enough usable EUR swaptions to calibrate "
+        f"a model: {MIN_VOL_POINTS} vol points are needed, and the "
+        f"{rates_derivatives.MARKET_WINDOW_DAYS} days before each give {counts}"
+    )
+
+
 def _estr_curves(as_of: date, since: date) -> Dict[date, List[db.SwapRate]]:
     """The days of the window with a €STR swap curve; `as_of` must be one."""
     curves = {
@@ -235,8 +309,8 @@ def _estr_curves(as_of: date, since: date) -> Dict[date, List[db.SwapRate]]:
 def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
     """The Euribor curve of `as_of` and Hull-White calibrated on the EUR
     swaptions of the window before it; discounted on €STR with `two_curves`."""
-    window = rates_derivatives.MARKET_WINDOW_DAYS
-    curves = db.dtcc_swap_curves(EURIBOR_SWAP, as_of - timedelta(days=window))
+    window_start = _window(as_of)
+    curves = db.dtcc_swap_curves(EURIBOR_SWAP, window_start)
     complete = {
         d: rates for d, rates in curves.items() if len(rates) >= 5 and d <= as_of
     }
@@ -245,15 +319,14 @@ def _foreign_rates(as_of: date, two_curves: bool = False) -> ForeignRates:
             f"No Euribor swap curve for {as_of.isoformat()} in the store (run "
             "data-ingest's dtcc-swap-rates source)"
         )
-    window_start = as_of - timedelta(days=window)
     estr = _estr_curves(as_of, window_start) if two_curves else None
     trades = [
         t
         for t in db.dtcc_swaption_trades(EURIBOR_SWAP, window_start)
         if t.report_date <= as_of
     ]
-    grid = swaption_market.atm_normal_vols(trades, complete, estr)
-    if len(grid.points) < 3:
+    grid = _euro_vols(as_of, trades, complete, estr)
+    if len(grid.points) < MIN_VOL_POINTS:
         raise TwoCurrencyUnavailable(
             f"Only {len(grid.points)} EUR swaption vol points could be built from the "
             f"{len(trades)} trades reported since {window_start.isoformat()}: not "
@@ -358,6 +431,43 @@ def weekly_changes(as_of: date) -> Tuple[pd.Series, pd.Series, pd.Series]:
     d_eur = _weekly(eur, as_of).diff().dropna()
     d_fx = _weekly(spot, as_of).map(math.log).diff().dropna()
     return d_usd, d_eur, d_fx
+
+
+def weekly_levels(
+    domestic_series: str, foreign_series: str, since: date, as_of: date
+) -> pd.DataFrame:
+    """The two rates (decimals) and the exchange rate (dollars per euro) at the
+    end of each complete week up to `as_of`, one column each, without a gap: the
+    weeks after the last one that misses an observation, because the estimate
+    assumes steps of one length."""
+    eur_rows = db.rates_history("intl", foreign_series, since)
+    usd = db.fred_series(domestic_series, since)
+    try:
+        spot = fx.pair_history(FOREIGN, DOMESTIC, since)
+    except fx.FxUnavailable as exc:
+        raise TwoCurrencyUnavailable(str(exc)) from exc
+    if usd.empty or not eur_rows:
+        raise TwoCurrencyUnavailable(
+            f"no history of {domestic_series} or {foreign_series} in the store "
+            "(data-ingest's fred-macro and intl-rates)"
+        )
+    eur = pd.Series([v for _, v in eur_rows], index=[d for d, _ in eur_rows])
+    weekly = [
+        # _weekly labels the week in progress `as_of`: only whole weeks here,
+        # because the estimate assumes steps of one length.
+        w[w.index.dayofweek == 4]
+        for w in (
+            _weekly(usd, as_of) / 100.0,
+            _weekly(eur, as_of) / 100.0,
+            _weekly(spot, as_of),
+        )
+    ]
+    levels = pd.concat(weekly, axis=1, join="inner").dropna().sort_index()
+    levels.columns = ["domestic", "foreign", "spot"]
+    gaps = levels.index.to_series().diff() > pd.Timedelta(days=7)
+    if gaps.any():
+        levels = levels[levels.index >= gaps[gaps].index[-1]]
+    return levels
 
 
 def _correlations(as_of: date) -> Correlations:

@@ -170,6 +170,91 @@ namespace quantModeling::book
         }
     }
 
+    /// Calls quoted near the money only: past them the nodes are a straight line down,
+    /// to vols no local vol gives. The fit then went from one solution to another between two
+    /// bumps of a node, and the vega was fifty times what it is (#929). The smiles are made up,
+    /// the last two drawn at random (scripts/autocall_fit_stability.py: seed 21, and seed 19 of a draft of it).
+    TEST(AutocallNote, AVegaIsTheOneOfAParallelMoveWhereTheCallsAreNotQuoted)
+    {
+        const auto wing = [](Real last)
+        {
+            const std::vector<Real> near = {0.395, 0.27, 0.205, 0.155, 0.12, 0.089, 0.085},
+                                    far = {0.395, 0.27, 0.205, 0.155, 0.12, last + 0.01, last};
+            return std::vector<std::vector<Real>>{near, near, far, far, far};
+        };
+        const std::vector<std::vector<std::vector<Real>>> smiles = {
+            wing(0.042), wing(0.020),
+            // Its error at the last node of a pillar needs the weights by vega...
+            {{0.4329, 0.3052, 0.2350, 0.1810, 0.1437, 0.1088, 0.0959}, {0.4191, 0.2975, 0.2308, 0.1796, 0.1443, 0.1102, 0.0712}, {0.4714, 0.3247, 0.2478, 0.1891, 0.1505, 0.1205, 0.1598}, {0.4146, 0.3006, 0.2375, 0.1880, 0.1536, 0.1205, 0.0943}, {0.4517, 0.3222, 0.2525, 0.2014, 0.1658, 0.1347, 0.1078}},
+            // ... and this one the smoothing, with the weights.
+            {{0.5539, 0.4065, 0.3357, 0.2854, 0.2558, 0.2280, 0.2242}, {0.5557, 0.4081, 0.3373, 0.2871, 0.2574, 0.2296, 0.2257}, {0.5583, 0.4107, 0.3397, 0.2897, 0.2599, 0.2320, 0.2223}, {0.5632, 0.4157, 0.3445, 0.2948, 0.2644, 0.2372, 0.2105}, {0.5670, 0.4203, 0.3488, 0.2994, 0.2685, 0.2415, 0.2098}}};
+        for (std::size_t s = 0; s < smiles.size(); ++s)
+        {
+            SCOPED_TRACE(s);
+            Two d = day(0.0);
+            for (NoteMarket *m : {&d.open, &d.close})
+            {
+                m->spot = 2000.0;
+                m->curve = NoteCurve{{0.06, 1.0, 2.45}, {0.01, 0.01, 0.01}, {0.015, 0.015, 0.015}};
+                m->vols.expiries = {1.0 / 12.0, 0.25, 0.5, 1.0, 2.0};
+                m->vols.vols = smiles[s];
+            }
+            for (Real &t : d.close.curve.times)
+                t -= kDay;
+            AutocallNote n = note({0.5, 1.0, 1.5, 2.0});
+            n.initial = 2000.0;
+            n.coupon = 0.05;
+            const NoteExplain e = explain_notes({n}, d.open, d.close, kDay, coarse()).front();
+            Real sum = 0.0;
+            for (const auto &row : e.vega)
+                for (const Real v : row)
+                    sum += v;
+            const NoteVolShift together = note_vol_shift({n}, d.open, 0.001, coarse()).front();
+            // The limits of the ladder's check (scripts/pnl_autocall_ladder_real.py). The wing down to 2 %
+            // comes nearest, 13 % off on this grid.
+            EXPECT_NEAR(sum, together.vega, 0.20 * std::abs(together.vega));
+            EXPECT_LT(std::abs(together.vega), 100.0);
+            EXPECT_LT(std::abs(together.bend), 0.05);
+            EXPECT_LT(std::abs(e.pnl.unexplained), 0.05);
+        }
+    }
+
+    /// The two values are on the grid of the nodes' vegas. On a grid each, as value_notes lays them, a point now
+    /// and then goes to the next cell between two of them: at 3 % under the recall level below, the vega read 47 % more.
+    TEST(AutocallNote, TheVegaTogetherIsReadOnTheNodesGrid)
+    {
+        NoteMarket open = day(0.0).open;
+        open.vols.expiries = {1.0 / 12.0, 0.25, 0.5, 1.0, 2.0};
+        open.vols.vols.assign(5, kSmile);
+        open.curve = NoteCurve{{0.05, 1.0, 2.5}, {0.03, 0.03, 0.03}, {0.015, 0.015, 0.015}};
+        NoteMarket close = open;
+        for (Real &t : close.curve.times)
+            t -= kDay;
+        std::vector<AutocallNote> notes;
+        for (int i = -6; i <= 6; ++i)
+        {
+            AutocallNote n = note({0.05, 0.55, 1.05});
+            n.past = 1;
+            n.initial = 4900.0 * (1.0 + 0.01 * i);
+            notes.push_back(n);
+        }
+        const std::vector<NoteExplain> explained = explain_notes(notes, open, close, kDay);
+        const std::vector<NoteVolShift> one = note_vol_shift(notes, open), two = note_vol_shift(notes, open, 0.002);
+        ASSERT_EQ(one.size(), notes.size());
+        for (std::size_t i = 0; i < notes.size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            Real sum = 0.0;
+            for (const auto &row : explained[i].vega)
+                for (const Real v : row)
+                    sum += v;
+            EXPECT_NEAR(sum, one[i].vega, 0.01 * std::abs(sum));
+            // A second difference: four times larger for twice the shift.
+            EXPECT_NEAR(two[i].bend / one[i].bend, 4.0, 0.4);
+        }
+        EXPECT_THROW(note_vol_shift(notes, open, 0.0), InvalidInput);
+    }
+
     TEST(AutocallNote, OneFactorMovesOneTerm)
     {
         const std::vector<AutocallNote> notes = {note({0.3, 0.8, 1.3, 1.8})};

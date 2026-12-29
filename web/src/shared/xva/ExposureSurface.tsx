@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { XvaExposure } from "@/shared/api";
+import type { XvaProfile } from "@/shared/api";
 import { SurfaceView, makeGrid } from "@/shared/viz";
 
 const COMPACT = new Intl.NumberFormat("en-US", {
@@ -14,7 +14,7 @@ const COMPACT = new Intl.NumberFormat("en-US", {
  * profiles of the chart above are read off it: the PFE is one of its lines,
  * the expected exposure the average of what is above zero.
  */
-export function ExposureSurface({ exposure }: { exposure: XvaExposure }) {
+export function ExposureSurface({ exposure }: { exposure: XvaProfile }) {
 	const grid = useMemo(
 		() => ({
 			...makeGrid(

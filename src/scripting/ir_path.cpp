@@ -1,4 +1,5 @@
 #include "quantModeling/scripting/ir_path.hpp"
+#include "quantModeling/scripting/ir_preintegration.hpp"
 #include "quantModeling/models/equity/curve_carry.hpp"
 #include "quantModeling/models/equity/knock_out.hpp"
 #include "quantModeling/models/hybrid/heston_hull_white_sim_model.hpp"
@@ -35,6 +36,8 @@ namespace quantModeling::scripting::ir
         std::string why = path_program_unsupported(kind, n_assets);
         if (!why.empty())
             return why;
+        if (script.preintegration)
+            return preintegration_unsupported(kind, n_assets, script.preintegration->on_line);
         if (script.has_knock_out && n_assets != 1)
             return "knockOutAbove() / knockOutBelow() cover one underlying";
         if (script.has_knock_out && kind == DeviceModel::Kind::HestonHullWhite)
@@ -98,6 +101,12 @@ namespace quantModeling::scripting::ir
     PathLayout path_layout(DeviceModel::Kind kind, int n_assets, const Script &script, bool risk, bool last_step,
                            bool half, bool milstein, bool curve, int pillars)
     {
+        if (script.preintegration)
+        {
+            if (last_step || half || milstein)
+                throw InvalidInput("script IR: a preintegrated payoff has no Vibrato, multilevel or Milstein path");
+            return preintegrated_layout(kind, n_assets, script, risk, curve, pillars);
+        }
         PathLayout l;
         l.kind = kind;
         l.n_assets = n_assets;
@@ -352,31 +361,28 @@ namespace quantModeling::scripting::ir
         }
     } // namespace
 
-    namespace
+    /// A monitored quantity of a model without a closed form over its
+    /// last step: the payoff of the simulated spot S, last_step_expectation
+    /// at zero variance.
+    std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S)
     {
-        /// A monitored quantity of a model without a closed form over its
-        /// last step: the payoff of the simulated spot S, last_step_expectation
-        /// at zero variance.
-        std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S)
+        const std::int32_t zero = b.constant(0.0), K = b.constant(q.level);
+        switch (q.kind)
         {
-            const std::int32_t zero = b.constant(0.0), K = b.constant(q.level);
-            switch (q.kind)
-            {
-                case StepQuantity::LastStepForward:
-                    return S;
-                case StepQuantity::LastStepVariance:
-                    return zero;
-                case StepQuantity::LastStepCall:
-                    return b.value(Op::Max, b.sub(S, K), zero);
-                case StepQuantity::LastStepPut:
-                    return b.value(Op::Max, b.sub(K, S), zero);
-                case StepQuantity::LastStepDigital:
-                    return b.value(Op::Gt, S, K);
-                default:
-                    throw InvalidInput("script IR: a bridge survival or a knock-out under a model without them");
-            }
+            case StepQuantity::LastStepForward:
+                return S;
+            case StepQuantity::LastStepVariance:
+                return zero;
+            case StepQuantity::LastStepCall:
+                return b.value(Op::Max, b.sub(S, K), zero);
+            case StepQuantity::LastStepPut:
+                return b.value(Op::Max, b.sub(K, S), zero);
+            case StepQuantity::LastStepDigital:
+                return b.value(Op::Gt, S, K);
+            default:
+                throw InvalidInput("script IR: a bridge survival or a knock-out under a model without them");
         }
-    } // namespace
+    }
 
     Block bind_event(const Block &event, const PathLayout &l)
     {
@@ -804,6 +810,16 @@ namespace quantModeling::scripting::ir
                           b.mul(K2, v_next));
                 return QeDraw{v_next, mean, var};
             };
+            // Preintegrated (#747): ln S after the step, and what its own
+            // Brownian motion adds to c and w, given the standard deviation
+            // `sd` and the draw `z` of that part of the step.
+            const auto own_motion = [&](std::int32_t log_spot, std::int32_t sd, std::int32_t z)
+            {
+                const std::int32_t dir = data(l.dir_col);
+                out(0, log_spot);
+                out(l.n_model - 2, b.add(state(l.n_model - 2), b.mul(sd, dir)));
+                out(l.n_model - 1, b.add(state(l.n_model - 1), b.mul(z, dir)));
+            };
             const int n = l.n_assets;
             // The step's rate: r, or on a forward curve the curve's carry
             // over the step plus r (WP 32 F4), as the CPU model's T(c_k) + r.
@@ -841,6 +857,11 @@ namespace quantModeling::scripting::ir
                             z = knock_out(z, [&]
                                           { return b.value(Op::Log, state(a)); }, m, sz);
                         const std::int32_t x = b.add(m, b.mul(sz, z));
+                        if (l.preintegrated) // one asset
+                        {
+                            own_motion(b.add(state(0), x), sz, z);
+                            continue;
+                        }
                         last(a, state(a), m, sz);
                         const std::int32_t S_next = b.mul(state(a), exp(x));
                         out(a, S_next);
@@ -1069,6 +1090,50 @@ namespace quantModeling::scripting::ir
                     const bool slv = l.kind == DeviceModel::Kind::SLV;
                     const std::int32_t S = state(0), V = state(1);
                     const std::int32_t dt = data(slv ? 1 : 0), sqdt = data(slv ? 2 : 1);
+                    if (l.on_line)
+                    {
+                        // SLVSimModel's step on a line (#747): the draws of W
+                        // moved by the pass's shift of y, the variance's as
+                        // they are; and d ln S / dy, which no adjoint enters.
+                        const int h = l.th_heston;
+                        const std::int32_t k = theta(h + 1), th = theta(h + 2), xi = theta(h + 3), rho = theta(h + 4);
+                        const std::int32_t zero = b.constant(0.0), one = b.constant(1.0), half = b.constant(0.5);
+                        const std::int32_t floor = b.constant(1e-4), dir = data(l.dir_col), z_v = draw(1);
+                        const std::int32_t shift =
+                            b.value(Op::Hold, state(l.integral0() + Preintegration::kShift));
+                        const std::int32_t z_own = b.add(draw(0), b.mul(shift, dir));
+                        // the leverage: slv_corrected_leverage with e = rise covariance
+                        const std::int32_t L0 = b.value(Op::GridLev, S, data(0));
+                        const std::int32_t rise = b.mul(b.value(Op::GridLevSlope, S, data(0)), S);
+                        const std::int32_t vq = b.value(Op::Max, V, zero);
+                        const std::int32_t mean = b.add(th, b.mul(b.sub(vq, th), invariant(4, k)));
+                        const std::int32_t vbar = b.value(Op::Max, b.mul(half, b.add(vq, mean)), b.constant(1e-14));
+                        const std::int32_t w =
+                            b.mul(b.add(b.mul(b.mul(half, vq), dt), b.mul(b.mul(k, b.sub(th, vq)), data(3))),
+                                  b.div(one, vbar));
+                        const std::int32_t covariance = b.mul(b.mul(b.mul(b.constant(2.0), rho), xi), w);
+                        const std::int32_t inside = b.add(one, b.mul(rise, covariance));
+                        const std::int32_t correction = b.value(Op::Sqrt, b.value(Op::Max, inside, floor));
+                        const std::int32_t L = b.mul(L0, correction);
+                        const std::int32_t v_plus = b.value(Op::Max, V, b.constant(mc::variance_floor()));
+                        const std::int32_t sd = b.mul(b.value(Op::Sqrt, v_plus), sqdt);
+                        const std::int32_t half_var = b.mul(b.mul(half, v_plus), dt);
+                        const std::int32_t own = b.mul(sd, invariant(7, rho));
+                        const std::int32_t shock = b.add(b.mul(b.mul(sd, rho), z_v), b.mul(own, z_own));
+                        const std::int32_t drift = b.mul(b.sub(rate(), theta(l.th_div)), dt);
+                        out(0, b.mul(S, exp(b.add(b.sub(drift, b.mul(b.mul(L, L), half_var)), b.mul(L, shock)))));
+                        out(1, b.add(b.add(V, b.mul(b.mul(k, b.sub(th, v_plus)), dt)), b.mul(b.mul(xi, sd), z_v)));
+                        const std::int32_t dL =
+                            b.add(b.mul(rise, correction),
+                                  b.select(b.value(Op::Gt, inside, floor),
+                                           b.div(b.mul(b.mul(b.mul(half, L0), rise), covariance), correction), zero));
+                        const std::int32_t c = state(2);
+                        const std::int32_t moved =
+                            b.mul(b.mul(dL, c), b.sub(shock, b.mul(b.mul(b.constant(2.0), L), half_var)));
+                        out(2, b.value(Op::Hold, b.add(c, b.add(moved, b.mul(b.mul(L, own), dir)))));
+                        out(l.own_y(), b.add(state(l.own_y()), b.mul(draw(0), dir)));
+                        break;
+                    }
                     // slv_step reads its leverage before anything else:
                     // mc::slv_step_leverage, operation for operation (#672)
                     std::int32_t lev = -1;
@@ -1120,6 +1185,12 @@ namespace quantModeling::scripting::ir
                                                                             { return b.value(Op::Log, S); }, qe_mean, qe_sd)
                                                                 : zs;
                         const std::int32_t x = b.add(qe_mean, b.mul(qe_sd, zs_eff));
+                        if (l.preintegrated)
+                        {
+                            own_motion(b.add(S, x), qe_sd, zs);
+                            out(1, v_next);
+                            break;
+                        }
                         out(0, b.mul(S, exp(x)));
                         if (l.last_step) // as the Euler step leaves them: forward S e^{(r-q)dt}, L^2 v+ dt
                         {
@@ -1135,6 +1206,22 @@ namespace quantModeling::scripting::ir
                     }
                     const std::int32_t v_plus = b.value(Op::Max, V, b.constant(mc::variance_floor()));
                     const std::int32_t sqrt_v = b.value(Op::Sqrt, v_plus);
+                    if (l.preintegrated)
+                    {
+                        // The two gaussians read as W's and the variance's,
+                        // as BatesSimModel::affine_log_spot: the same law.
+                        const int h = l.th_heston;
+                        const std::int32_t rho = theta(h + 4), z_own = draw(0), z_v = draw(1);
+                        const std::int32_t rho_c = b.value(Op::Sqrt, b.sub(b.constant(1.0), b.mul(rho, rho)));
+                        const std::int32_t sd = b.mul(sqrt_v, sqdt), own = b.mul(sd, rho_c);
+                        const std::int32_t mean =
+                            b.mul(b.sub(b.sub(rate(), theta(l.th_div)), b.mul(b.constant(0.5), v_plus)), dt);
+                        own_motion(b.add(S, b.add(mean, b.add(b.mul(b.mul(sd, rho), z_v), b.mul(own, z_own)))), own,
+                                   z_own);
+                        out(1, b.add(b.add(V, b.mul(b.mul(theta(h + 1), b.sub(theta(h + 2), v_plus)), dt)),
+                                     b.mul(b.mul(theta(h + 3), sd), z_v)));
+                        break;
+                    }
                     std::int32_t log_return = -1, m = -1, sz = -1;
                     // the spot's draw, conditioned at a knock-out date; it
                     // drives the variance below too (heston_variance_step)
@@ -1222,8 +1309,13 @@ namespace quantModeling::scripting::ir
         p.layout = path_layout(kind, n_assets, script, risk, last_step, half, milstein, curve, pillars);
         p.layout.qe = (qe && !risk && (kind == DeviceModel::Kind::Heston || kind == DeviceModel::Kind::SLV)) ||
                       kind == DeviceModel::Kind::HestonHullWhite;
-        p.init = init_block(p.layout);
         p.step = step_block(p.layout);
+        if (script.preintegration)
+        {
+            preintegrated_blocks(script, p, curve, pillars);
+            return p;
+        }
+        p.init = init_block(p.layout);
         for (const Block &b : script.blocks)
             p.events.push_back(hoist_invariants(bind_event(b, p.layout)));
         return p;
@@ -1298,6 +1390,8 @@ namespace quantModeling::scripting::ir
     PathData path_data(const PathLayout &l, const DeviceModel &m, const Script &script,
                        const std::vector<std::vector<Time>> &discount_mats, const std::vector<Real> &baseline)
     {
+        if (script.preintegration)
+            return preintegrated_data(l, m, script, discount_mats, baseline);
         PathData d;
         const int n = l.n_assets;
         d.theta.assign(static_cast<std::size_t>(l.n_theta), 0.0);
@@ -1603,10 +1697,27 @@ namespace quantModeling::scripting::ir
         val.assign(std::max<std::size_t>(longest, 1), 0.0);
     }
 
+    std::vector<std::vector<int>> event_writes(const PathProgram &p)
+    {
+        std::vector<std::vector<int>> out;
+        for (const Block &event : p.events)
+        {
+            std::vector<int> &slots = out.emplace_back();
+            for (const Out &o : event.outs)
+                if (o.cls == Op::State && o.index < p.layout.n_state())
+                    slots.push_back(o.index);
+            std::sort(slots.begin(), slots.end());
+            slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+        }
+        return out;
+    }
+
     double run_path(const PathProgram &p, const PathData &data, const DeviceModel &model, const Script &script,
                     mc::PathDraws &draws, double sign, PathScratch &scratch)
     {
         const PathLayout &l = p.layout;
+        if (l.on_line)
+            throw InvalidInput("script IR: a payoff preintegrated on a line has the adjoint's run only");
         double z[mc::ScriptLimits::kAssets] = {};
         Frame f;
         f.state = scratch.state.data();

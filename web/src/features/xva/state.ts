@@ -12,6 +12,9 @@ export type XvaView = {
 	own: XvaRating;
 	/** No collateral, variation margin, or variation and initial margin. */
 	csa: "none" | "vm" | "im";
+	/** The initial margin: the model the server chooses, or the regression by
+	 * name, whose sensitivities are computed (SIMM's are not). */
+	margin: "auto" | "regression";
 	/** The agreement's terms: the same threshold on both sides, the minimum
 	 * transfer amount (currency units), the margin period of risk (business
 	 * days), and what happens to the trades' flows during it. */
@@ -26,6 +29,8 @@ export type XvaView = {
 	/** Funding spread on both sides, in basis points. */
 	funding: number;
 	paths: number;
+	/** Also the capital under the leverage ratio. */
+	leverage: boolean;
 };
 
 export const DEFAULT_VIEW: XvaView = {
@@ -33,6 +38,7 @@ export const DEFAULT_VIEW: XvaView = {
 	counterparty: "BBB",
 	own: "A",
 	csa: "none",
+	margin: "auto",
 	threshold: 0,
 	mta: 0,
 	mpor: 10,
@@ -41,6 +47,7 @@ export const DEFAULT_VIEW: XvaView = {
 	wwr: 0,
 	funding: 50,
 	paths: 5000,
+	leverage: false,
 };
 
 /** Recovery of both parties: the market convention for senior debt. */
@@ -48,6 +55,19 @@ export const RECOVERY = 0.4;
 /** One seed: the same scenarios whatever the terms, so that two views differ
  * by their terms and not by their noise. */
 export const SEED = 42;
+
+/** The Basel minimum of the leverage ratio (LEV20.7). */
+export const LEVERAGE_RATIO = 0.03;
+/** Every sensitivity of the CVA offset by hedges, for SA-CVA. */
+const FULLY_HEDGED = {
+	interest_rate_delta: 1,
+	interest_rate_vega: 1,
+	credit_spread: 1,
+	fx_delta: 1,
+	fx_vega: 1,
+	equity_delta: 1,
+	equity_vega: 1,
+};
 
 export const PATHS = [2000, 5000, 10000, 20000] as const;
 /** Terms offered on the page, for books of a 10 million notional. */
@@ -83,7 +103,7 @@ function csa(v: XvaView): XvaRequest["csa"] {
 		margin_period_of_risk_days: v.mpor,
 		cashflows: v.flows,
 		initial_margin: v.csa === "im",
-		initial_margin_model: "auto",
+		initial_margin_model: v.margin,
 		collateral_rate_spread: 0,
 	};
 }
@@ -104,6 +124,16 @@ export function nettingSetRequest(v: XvaView): XvaRequest {
 		pfe_confidence: 0.95,
 		simm_rates: "market",
 		device: "auto",
+		...(v.leverage
+			? {
+					capital: {
+						cost_of_capital: 0.1,
+						sector: "other",
+						method: "auto",
+						leverage_ratio: LEVERAGE_RATIO,
+					},
+				}
+			: {}),
 	};
 }
 
@@ -116,7 +146,11 @@ export function sensitivitiesRequest(v: XvaView): XvaSensitivitiesRequest {
 		recovery: RECOVERY,
 		borrowing_spread: v.funding * 1e-4,
 		lending_spread: v.funding * 1e-4,
+		wrong_way_risk: v.wwr,
 		sector: "financial",
+		// The capital of the page's valuation: the server's defaults.
+		capital: {} as XvaSensitivitiesRequest["capital"],
+		cva_hedges: FULLY_HEDGED,
 		paths: Math.min(v.paths, 20000),
 		seed: SEED,
 	};

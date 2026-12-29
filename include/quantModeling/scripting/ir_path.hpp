@@ -83,7 +83,21 @@ namespace quantModeling::scripting::ir
         int last0() const { return n_model + n_vars + 1; } ///< F of asset a at last0() + 2a, v at + 1
         int surv0() const { return last0() + (last_step ? 2 * n_assets : 0); }
         int ko() const { return surv0() + n_surv; }
-        int n_state() const { return ko() + (knock_out ? 1 : 0); }
+        /// The payoff integrated along the spot's own Brownian motion W (#747,
+        /// ir_preintegration.hpp). The model's slots are then ln S, the
+        /// variance (Heston), c and w at n_model - 2 and - 1 -- ln S moves by
+        /// c per unit of y = W(T) / sqrt(T), and w is the draws' own y so far
+        /// -- and `n_integral` slots follow the payoff. The step row's
+        /// column `dir_col` is sqrt(dt / T).
+        bool preintegrated = false;
+        int n_integral = 0;
+        int dir_col = -1;
+        int integral0() const { return ko() + (knock_out ? 1 : 0); }
+        int n_state() const { return integral0() + n_integral; }
+        /// SLV's (Preintegration::on_line): the spot itself, the variance
+        /// and c; the draws' own y after every slot, read by no adjoint.
+        bool on_line = false;
+        int own_y() const { return n_state() + n_rough; }
         /// Rough Bergomi's factors (DeviceModel::Roughness), after every
         /// other slot: the path's array holds n_slots() of them, but no
         /// checkpoint does -- they and slot 1, the Volterra Gaussian the
@@ -91,8 +105,8 @@ namespace quantModeling::scripting::ir
         /// adjoint enters them, and only slot 1 is read by one.
         int n_rough = 0;
         int rough0() const { return n_state(); }
-        int n_slots() const { return n_state() + n_rough; }
-        bool driven_by_draws_alone(int slot) const { return n_rough > 0 && (slot == 1 || slot >= rough0()); }
+        int n_slots() const { return n_state() + n_rough + (on_line ? 1 : 0); }
+        bool driven_by_draws_alone(int slot) const { return (n_rough > 0 && slot == 1) || slot >= n_state(); }
 
         // theta: the differentiable parameters first, in the CPU model's
         // label order (mc::dual_directions), then what is not differentiated
@@ -203,6 +217,10 @@ namespace quantModeling::scripting::ir
                            bool last_step = false, bool half = false, bool milstein = false, bool curve = false,
                            int pillars = 0);
 
+    /// A monitored quantity of a model without a closed form over its last
+    /// step: the payoff of the simulated spot S. Not a survival or a knock-out.
+    std::int32_t simulated_quantity(Builder &b, const StepMonitor &q, std::int32_t S);
+
     /// The whole program.
     struct PathProgram
     {
@@ -211,6 +229,10 @@ namespace quantModeling::scripting::ir
         Block step;                ///< one model step
         std::vector<Block> events; ///< the script's distinct blocks, bound to the state
     };
+
+    /// Per event block, the checkpointed slots it writes, in order: what an
+    /// adjoint in passes (PathLayout::on_line) saves before it.
+    std::vector<std::vector<int>> event_writes(const PathProgram &program);
 
     /// "" when `path_program` covers the model, else why not.
     std::string path_program_unsupported(DeviceModel::Kind kind, int n_assets);
@@ -245,6 +267,9 @@ namespace quantModeling::scripting::ir
         /// ints (Frame::grid_table), the theta offsets absolute. Empty for
         /// one grid.
         std::vector<std::int32_t> grid_table;
+        /// The adjoint's backward sweep ends here: the steps before move with
+        /// no parameter (a preintegrated payoff's first passes, on a line).
+        int first_differentiated_step = 0;
     };
 
     /**

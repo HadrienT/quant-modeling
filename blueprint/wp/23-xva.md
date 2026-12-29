@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, the sensitivities of Bermudans and American options through their regressions, a second currency next to shares, scripts on one share, wrong-way risk in every adjustment, the recursive FVA, the cheapest-to-deliver collateral (library only), the volatility of a spot by period, as an option, and the Bermudans' continuation on nodes instead of a regression (#946), and a certificate of the regressions' bias on a CVA (#947), control variates on a script's regression (#956, #978), the floating cross-currency swap with its notional resets and two euro curves, as an option (#154 M4 and M6), and, in the library, the capital of the CVA hedges and the leverage ratio (#154 B6) (§14.16–§14.17, §14.19–§14.35). The library differentiates the initial margin by regression, the MVA, the KVA and every adjustment under wrong-way risk (#154 X8-A6, its own section); the API does not ask for them yet. On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). A hazard that follows the level of rates is in the library (#154 C2, its own section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
+| **Status** | In progress. Delivered: every lot of §14, X0 to X10 (tracker #133, closed 2026-10-03): formulas and regulatory capital, the Hull-White exposure engine under both measures, collateral, CVA / DVA on market data, exposure by regression (Bermudans, scripts), DIM / MVA / ColVA / FVA / KVA, the rates SIMM per path, wrong-way risk, the GPU engine, CVA sensitivities by AAD, the `/xva` page, two currencies; then X11 to X14, the xVA of a portfolio's netting sets with its equity options, the two-factor adjoint, several shares in one netting set, the SA-CVA with its FX and equity classes, American options on shares, the stressed calibration and path-by-path exposure of the internal model, a jump at the counterparty's default, the dual bound of the Bermudans' rule, the sensitivities of Bermudans and American options through their regressions, a second currency next to shares, scripts on one share, wrong-way risk in every adjustment, the recursive FVA, the cheapest-to-deliver collateral (library only), the volatility of a spot by period, as an option, and the Bermudans' continuation on nodes instead of a regression (#946), and a certificate of the regressions' bias on a CVA (#947), control variates on a script's regression (#956, #978), the floating cross-currency swap with its notional resets and two euro curves, as an option (#154 M4 and M6), the capital of the CVA hedges and the leverage ratio (#154 B6), and the historical measure of two currencies with its fan (#154 M2 and P2) (§14.16–§14.17, §14.19–§14.36). The library differentiates the initial margin by regression, the MVA, the KVA and every adjustment under wrong-way risk (#154 X8-A6, its own section), and so do the API and, for the MVA and the KVA, the two pages; the xVA page's wrong-way scenario reaches its sensitivities too. On the card (#281): PFE, the trades' CVA, running costs, initial margin and SIMM per path, wrong-way risk (steps 1 to 4, G8 done), the capital with its KVA (step 6), the API's requests that fit (step 7), the Bermudans (step 5), and the initial margin of the API's requests, fitted on the card (step 8). The margin posted is computed apart from the margin received (#824, its own section). Under wrong-way risk the hazard reprices the CDS of each period (#896, last section). A jump of the exchange rate or a share at the counterparty's default is a scenario of its own (#154 C1 and M5, §14.23). A hazard that follows the level of rates is in the library (#154 C2, its own section). The options on a share are each valued on the smile of its expiry (#173, its own section). Remaining: the improvements of §20 (lists A, B, S, K, G, C, T, P, X8, M) in #154; the rest of the API on the card (scripted trades and the regressions' pilot) in #281; what lots X12 to X14 left out of the portfolio's xVA in #173. |
 | **Dépend de** | Hull-White ajusté à la courbe et calibré (WP 21, `models/rates/hull_white_curve.hpp`), swaps / swaptions / bermudans (WP 21), courbes de hazard et bootstrap (WP 20, `market/credit_curve.hpp`), LSMC (`engines/mc/lsm.hpp`, `exercise()` dans les scripts), AAD (WP 17), GPU (WP 19) |
 | **Débloque** | La page `/xva` réservée par le [WP 15 §4](15-future-quant-surfaces.md) ; le chantier 5 option C (arrêt optimal par réseaux) comme alternative à la régression |
 | **Branches** | une par lot : `feat/xva-x0-formulas`, `feat/xva-x1-exposure`, … (§14) |
@@ -2368,7 +2368,7 @@ et change −0,14 [−0,29 ; 0,02], taux EUR et change 0,01.
 - la vol de change est une **extrapolation au-delà d'un an** : il ne se
   traite presque rien de plus long, et les transactions vont à dix ans ;
 - la courbe EUR est celle des swaps Euribor, en courbe unique ;
-- **pas de mesure historique** (elle porte sur un taux), pas de SIMM (la
+- **pas de mesure historique** (elle porte sur un taux ; since 2026-12-29, §14.36), pas de SIMM (la
   marge initiale est le modèle par régression), pas de sensibilités, pas de
   GPU, pas de transaction par régression : chaque refus dit pourquoi ;
 - SA-CCR : forward et swap de devises sont des transactions de change, par
@@ -3855,10 +3855,10 @@ that does not exercise its choice has a list of one; $m$ is the one of the two t
 sign of $C$ calls for. The last factor, which `colva` does not have, makes the adjustment
 the change of rate from $r$ to $r + m$: without it a collateral whose curve is that of the
 trades costs its convexity, and the option is worth 2 % too much in the example below (5 % for a
-collateral constant over ten years at the same volatility).
+collateral constant over ten years at the same volatility and a forward spread of zero, 3 % at −10 bp).
 The spreads are Hull-White processes,
 correlated, each fitted to its forward curve ($E[e^{-\int s_k}]$ is the curve's), drawn by
-their exact transition; a period between two dates reads the mean of its forwards. The ColVA draws one path of spreads per path of the cube.
+their exact transition; the periods are cut where a forward jumps. The ColVA draws one path of spreads per path of the cube.
 
 **Where.** `risk/collateral_choice.hpp`: `CollateralChoice`, `collateral_from_curves()`,
 `collateral_choice_curve()`, `cheapest_to_deliver_colva()`; `XvaInputs::collateral_choice`
@@ -3891,7 +3891,8 @@ example, not calibrated**: `data-ingest` has no cross-currency basis curve to fi
 expected spread is the maximum of two Gaussians (closed form); the discount factor is a
 backward quadrature; the ColVA of a constant collateral, and of an FX forward far in the
 money, is that quadrature; a collateral whose curve is the trades' costs nothing; a jump of
-a forward costs what it lasts, on the grid or off it; at small spreads the ColVA of an FX
+a forward costs what it lasts, on the grid or off it, a change of the best collateral
+included; at small spreads the ColVA of an FX
 forward is Black's formula times the closed-form maxima; one more collateral costs who holds and pays who posts; the two sides mirror each
 other; the errors against the dispersion of seeds. Mutations: without the convexity, the
 decay, the correlation, or with the two lists exchanged, tests fail.
@@ -4350,7 +4351,16 @@ above: SA-CCR counts the threshold and the lag of the margin, this measure neith
 initial margin and independent amount change nothing; the error against 40 seeds; an option at each path's moneyness.
 The existing tests of SA-CVA and of the projected capital pass unchanged.
 
-**Left out**: the API and the page; curvature of a hedge by options (SA-CVA sensitivities
+**API and page.** Both are off by default and move no other figure (tested).
+`capital.leverage_ratio` of a netting-set request adds `capital.leverage`: the exposure, the
+Tier 1 capital and its cost next to the Tier 1 part, 6/8, of the risk-based figures; it is
+refused without SA-CCR, so for a netting set that holds a script, and above 20,000 paths,
+since it keeps one more number per path and date. `cva_hedges` of a sensitivities request
+adds `sa_cva.hedged`: the SA-CVA capital by class with a share of each sensitivity offset,
+and the market-risk capital the exposure hedges would add under BA-CVA. The page has a
+switch for the first, in « Margin and capital », and shows the second fully hedged.
+
+**Left out**: curvature of a hedge by options (SA-CVA sensitivities
 do not give it); the counterparty risk of the hedge; internal hedges; the spread of the
 ratio between the scenarios of a date; the initial margin posted, an asset of the bank in
 the leverage measure; the conditions on the variation margin (LEV30.24: cash, exchanged
@@ -4426,6 +4436,87 @@ payer swaption, 5 years into 5, written as a script; the bond put of the same fi
 Under the CSA the native swaption with the same terms, whose value until the expiry is the same, has an
 EEPE of 3 358, 3 404 and 3 364 for 10 M; the script had 5 622, 10 801 and 7 493 and now has 3 374, 3 404 and
 3 375. The swap written as a script moves by 0.01 % at most, and trades that are not scripts not at all.
+
+### 14.36 The historical measure of two currencies, and its fan (#154 M2 and P2, 2026-12-29)
+
+**Status: done.** Before, a netting set in two currencies had the profiles of the pricing measure alone, and
+the fan and the surface of the page existed under that measure only.
+
+**The dynamics** (`HistoricalCurrencyDynamics`, `market/historical_rate_dynamics.hpp`):
+
+$$dr_i = a_i(\theta_i - r_i)\,dt + \sigma_i\,dW_i \quad (i = d, f), \qquad dS/S = \mu\,dt + \sigma_S\,dW_S,$$
+
+the three Brownian motions correlated. The exchange rate does not follow $r_d - r_f$: parity prices a forward, it
+does not forecast. Each trade is still priced on each path by the risk-neutral model, as in §14.4.
+
+**The estimate** (`estimate_historical_currency_dynamics`). Sampled at a fixed step the process is exactly three
+linear regressions whose regressors differ and whose residuals are correlated: the maximum likelihood is Zellner's
+iterated generalised least squares (1962), not least squares equation by equation. The covariance of the residuals
+is mapped back to $\sigma$ and $\rho$ without a discretisation error. On two rates correlated at 0.95 the standard
+error of a mean reversion is under 0.8 times the one estimated alone (test). The observations are weekly: the three
+series are fixed at different hours, which biases a correlation of daily moves towards zero.
+
+- **A mean reversion the sample does not measure** ($b \ge 1$, or $a$ below its own standard error) makes the rate
+  a random walk from today's level, and the rest is estimated again under it. Otherwise $\theta$ means nothing: on
+  the ECB deposit rate since 2004 the estimate is $a = 0.004 \pm 0.08$ with $\theta = 23$ %. This is a guard, not
+  a unit-root test, which would ask for close to three standard errors.
+- **The drift of the exchange rate is estimated and shown, not used**: $\mu = 0$ unless the request sets it. Meese
+  and Rogoff (1983) found no model that beat "no change", and the table shows how little a sample says.
+
+What the public series of the site give (weekly, to 2026-12-25; EFFR and the ECB deposit rate stand here for the
+three-month rates the API reads, which the site's routes do not serve; computed once with the binding, by hand):
+
+| Since | $a_d$ | $\theta_d$ | $\sigma_d$ | $a_f$ | $\theta_f$ | $\sigma_f$ | $\mu$, a year | $\sigma_S$ | $\rho_{df}$ |
+|---|---|---|---|---|---|---|---|---|---|
+| July 2000 | 0.19 ± 0.08 | 1.6 % ± 0.8 | 80 bp | none seen | | 53 bp | 0.8 % ± 1.7 | 8.9 % | 0.14 |
+| Sept. 2004 | 0.08 ± 0.08 | 3.1 % ± 2.3 | 74 bp | none seen | | 52 bp | −0.2 % ± 1.8 | 8.5 % | 0.16 |
+| Oct. 2016 | 0.13 ± 0.12 | 4.3 % ± 2.4 | 75 bp | none seen | | 55 bp | 0.1 % ± 2.2 | 7.1 % | 0.32 |
+| Oct. 2021 | 0.71 ± 0.23 | 4.9 % ± 0.6 | 84 bp | 0.40 ± 0.23 | 3.7 % ± 1.2 | 76 bp | −1.3 % ± 3.2 | 7.4 % | 0.38 |
+
+As in §14.4: the volatilities are known, the long-run levels are not, and they drive the result.
+
+**The dollar rate can revert alone and not here** (checked 2026-12-29, after the first run on the store: 0.11 ± 0.05
+for a netting set in dollars, none seen for two currencies). The first reads `DGS3MO` since 1990, the second its weeks
+common with the euro rate, since September 2004. It is mostly the window. On the investment rate of the 13-week bill
+auctions (TreasuryDirect, weekly), which stands for `DGS3MO` here, the one-currency estimator gives 0.122 ± 0.057 since
+1990 and 0.047 ± 0.088 since September 2004; the joint one gives 0.058 ± 0.088 on the shorter window (ECB deposit rate
+for the euro one; computed once, by hand). The two samples do not contradict each other: the longer one measures the
+reversion better. The guard does the rest: an estimate below its error is dropped for two currencies, where the
+one-currency view would still show 0.047. The threshold is close: with EFFR in place of the bill the joint estimate is
+0.081 ± 0.079, and is kept. The
+page says what "none seen" means.
+
+**Two correlations of the USD and EUR rates are on the page** (2026-12-29: +0.67 with the second currency, +0.11 with
+the real-world measure). The first is that of the pricing model, on 5-year rates over three years, the second that of
+the 3-month rates since September 2004: other rates and another window. The page says so under the table.
+
+**The simulation** (`ExposureSimulationSettings::historical_currencies`, `CrossCurrencyExposureEngine`). Exact joint
+Gaussian steps of $(r_d, r_f, \ln S)$ from today's, on the draws of the pricing run; the cube is undiscounted and
+the xVA integrals refuse it. A dollar trade has the cube of the one-currency engine under the same dynamics, bit
+for bit. The tests are `tests/testHistoricalCurrencies.cpp`.
+
+**In the API** the dollar rate is the 3-month Treasury yield and the euro rate the ECB's 3-month AAA zero rate
+(`EUR.AAA_SPOT_3M`), on their common complete weeks up to the date of the curve, without a gap (the weeks before the last gap are left out), 260 at least. `risk` is then given
+for two currencies, `market.historical_currencies` holds the estimate, and `historical` takes `foreign_*`,
+`fx_drift` and `fx_volatility`. Without a usable history, or when the second simulation fails, the prices are given as before and
+`risk_unavailable` says why. **P2**: `risk` carries the fifteen quantiles of the value, for one currency too; they came out of the same
+sort. The page draws the fan and the surface of the measure chosen, and a table of what the scenarios are drawn from.
+
+**No figure shown before moves**: prices, adjustments, capital and the pricing profiles are the same numbers. New are
+the real-world view of two currencies, the fan and the surface under that measure, and the table. The time of
+`two_currencies` with 20 000 paths goes from 0.85 to 1.17 s, and from 4.5 to 5.3 s with initial margin (four cores,
+smallest of three runs). The second cube is drawn once the first is freed. With initial margin both are needed: above
+1 GiB together the risk measures are left out with the reason, for the production container has 2 GB.
+
+**Limits**:
+
+- a netting set with a share keeps the pricing measure alone: its expected return is not estimable;
+- trades valued by regression (American options and scripts on the exchange rate, which the site does not offer)
+  are refused: the pilot would have to cover three factors, as §14.24 does for one;
+- the dollar parameters are those of the common sample since 2004, not those of §14.4 since 1990: the same dollar
+  swap has not the same real-world profile alone and next to a euro trade;
+- the short rates start from the swap curves (SOFR, Euribor or €STR) while the levels are those of government
+  rates, some tens of basis points lower. §14.4 has the same gap.
 
 ## 15. Tests de propriété
 
@@ -4547,6 +4638,8 @@ erreur explicite.
 | Longstaff & Schwartz, « Valuing American options by simulation », *RFS*, 2001 | X4 |
 | Andersen, Pykhtin & Sokol, « Rethinking the margin period of risk », *Journal of Credit Risk*, 2017 | X2 |
 | Hull & White, « CVA and wrong-way risk », *Financial Analysts Journal*, 2012 | X6 |
+| Zellner, "An efficient method of estimating seemingly unrelated regressions and tests for aggregation bias", *JASA*, 1962 | §14.36 |
+| Meese & Rogoff, "Empirical exchange rate models of the seventies: do they fit out of sample?", *Journal of International Economics*, 1983 | §14.36 |
 | Brigo & Pallavicini, « Counterparty risk under correlation between default and interest rates », 2007 | X6 |
 | Fujii & Takahashi, "Derivative pricing under asymmetric and imperfect collateralization and CVA", arXiv:1101.5849, 2011 | cheapest-to-deliver collateral |
 | Wolf, Grzelak & Deelstra, "Cheapest-to-deliver collateral: a common factor approach", arXiv:2103.06107, 2021 | cheapest-to-deliver collateral |
@@ -4633,7 +4726,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | B3 | DIM dans la mesure historique du rapport (PFE sous marge initiale) | **Done (2026-12-21)**: `historical_exposure(pricing, real_world, inputs)` (`risk/xva_report.hpp`) gives the EE, PFE, EPE and EEPE of the historical scenarios under the report's CSA and initial margin: the DIM is fitted on the pricing cube (the same fit as the report, anchored on today's SIMM when the margin comes from SIMM; SIMM per path falls back to that anchored regression, the historical scenarios carry no SIMM) and read on each historical scenario at its lagged value (`MarginPaths::Independent`). The binding's `risk` block goes through it, so `/xva`'s PFE under initial margin is no longer the variation-margin-only PFE. `XvaReport.InitialMarginShrinksTheHistoricalPfeAndCoversWhatItWasSizedFor`: the margin lowers EE and PFE at every date on the same scenarios; with historical dynamics equal to the pricing model's (a = 3 %, σ = 1 %, θ at the flat 3 % curve), the EEPE left is 5.3 % of the VM-only one under both measures (5.32 % historical, 5.37 % risk-neutral, 10 000 paths), all of it on the coupon dates where the flows paid inside the MPoR are the model (B8), and the 95 % PFE is nil at the other dates under both; at twice the volatility, more than twice the EEPE is left. Without initial margin the figures are those of the former route (`HistoricalExposureWithoutInitialMarginIsTheCollateralisedCubes`) |
 | B4 | DIM réajustée pour chaque sous-ensemble (CVA incrémental) : mise en cache ou allocation | 14 s pour le book équilibré sous CSA et marge initiale. **Done (2026-12-19), same bits**: a subset's margin is another function of another value, so there is nothing to cache between subsets in general; what each refit repeated is gone instead. `DynamicInitialMargin::fitted_margin()` reads each path's margin off the fit (no second evaluation, none of P1's noise, which no subset's figure used); the drift and the variance share one pivoted QR per bucket (`BucketedRegressionDesign`, `scripting::ExerciseRegressionDesign`), one factorisation per date instead of two; with two trades the netting set without one is the other alone, two subsets instead of four. `InitialMargin.TheMarginAloneIsTheFittedModelsToTheBit`. The times are to be measured on a quiet machine (`qm_gpu_exposure_bench`, host route) |
 | B5 | Capital : delta prudentiel à la monnaie **future**, état d'exercice par chemin | aujourd'hui figé à la monnaie d'aujourd'hui, et l'option échue est portée comme son swap. **Done (2026-12-21)**: `CapitalInputs::option_underlying` carries, per option, the path of its underlying price P (CRE52.40: spot, forward, the forward swap rate of a swaption); when it is given, `projected_capital` computes the SA-CCR add-on path by path, each option's supervisory delta taking the path's P and the time left to its last exercise date (CRE52.42), with the limits of Φ where P + λ <= 0 (a call has no effective notional, a put is its underlying). Past its last exercise date a European is its underlying where it ended in the money and is gone where it did not (`OptionUnderlyingPaths::exercise_by_moneyness`; a Bermudan, which may have been exercised before, stays carried as its swap). The effective maturity of the IRB charge stays the same on every path. Tests `CapitalFutureDelta.*`: today's moneyness gives today's delta and the same profile to 1e-12, the delta is monotone in P and tends to ±1 deep in the money, each path's EAD is SA-CCR's on that path's trades. The exposure engines export the path of P (`ExposureSimulationSettings::option_underlying`, `ExposurePaths::option_underlying`, `FutureValue::underlying_price`): the forward swap rate K + V/A of the swap a European swaption exercises into in the Hull-White engine (on the CPU from the same draws when the values run on the GPU), the spot of an equity or FX option, and a swaption of either currency, in the two-factor engine; the API's SA-CCR capital passes it on (`bind_xva.cpp`), and the KVA's error batches slice it with the paths. A Bermudan exports none and keeps today's moneyness, carried as its swap past its last exercise date: its exercise state on a path is the regression's, which the capital does not read. Tests `CapitalUnderlyingPaths.*`: today's P is the par rate to 1e-12, deterministic paths keep it, the wired capital is SA-CCR's on each path's trades |
-| B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit). **Done in the library (2026-12-28)**, § « The capital of the CVA hedges, and the leverage ratio » of §14: SA-CVA takes the eligible hedges in every class, the ineligible ones have their market-risk capital, the leverage ratio is projected with its cost, and the KVA can be read with SA-CVA. Left: the API and the page |
+| B6 | Capital : risque de marché des couvertures, ratio de levier, SA-CVA sur sensibilités AAD (lot X8) | le KVA ne couvre que le défaut (IRB) et le CVA (BA-CVA réduit). **Done (2026-12-28)**, § « The capital of the CVA hedges, and the leverage ratio » of §14: SA-CVA takes the eligible hedges in every class, the ineligible ones have their market-risk capital, the leverage ratio is projected with its cost, and the KVA can be read with SA-CVA. **Done in the API and on the page** for the leverage ratio and the hedged SA-CVA |
 | B7 | FVA sur le collatéral non décalé ; FVA asymétrique récursif (Brigo et al.) ; option du collatéral le moins cher | le financement utilise l'exposition collatéralisée à la MPoR. **First two done (2026-12-28), as an option**: `funding_detail`, § « Funding on the collateral of the day, and the recursive FVA » of §14. **The cheapest-to-deliver collateral (2026-12-28), in the library**: `XvaInputs::collateral_choice`, same section. Left: the default (the report's FCA and FBA keep the lagged exposure); the choice in the API, which needs a cross-currency basis curve |
 | B8 | Exposition sous marge initiale avec le traitement « Paid » des flux : pics de coupons | **Done (2026-11-17)**: the page offers the flow treatment of the margin period (Withheld, Paid, Only the bank pays) and, outside Withheld, says that the spikes on the bank's payment dates are the model, which initial margin does not cover |
 
@@ -4658,16 +4751,17 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | A3 | Raccourcir la tape d'un chemin (un nœud par date pour les termes nettés, dérivées recalculées à la passe arrière) | deux mégaoctets par chemin : c'est ce qui empêche le passage à l'échelle |
 | A4 | Lisser aussi les sauts du collatéral (MTA, arrondi) | laissés de côté aujourd'hui, avec un avertissement |
 | A5 | Jacobiennes de calibration par AAD (formule de swaption et inversion de Bachelier génériques) | elles sont prises par différences centrées de fonctions déterministes |
-| A6 | Sensibilités du KVA, de la marge initiale, sous wrong-way risk ; deux courbes | hors périmètre de la passe adjointe. **Done in the library (2026-12-28, § « #154 X8-A6 »)** for the margin by regression, SA-CCR and the internal model, in both engines. Open: the API and the page, a margin that is SIMM, path-by-path EAD, two curves |
+| A6 | Sensibilités du KVA, de la marge initiale, sous wrong-way risk ; deux courbes | hors périmètre de la passe adjointe. **Done in the library (2026-12-28, § « #154 X8-A6 »)** for the margin by regression, SA-CCR and the internal model, in both engines. **The API too (2026-12-28).** Open: the page, a margin that is SIMM, path-by-path EAD, two curves |
 | A7 | Événement d'audit des sensibilités (type ou champs à ajouter au contrat de `quant-platform`) | une requête de sensibilités n'est pas tracée comme une valorisation |
 | A8 | SA-CVA : couvertures éligibles, plusieurs contreparties et devises, spreads cotés par échéance | une contrepartie, un spread par notation à toutes les échéances. **Second currency and shares done (2026-12-27, §14.20)**: the interest-rate class has one bucket per currency, the FX and equity classes are fed by the two-factor adjoint. Open: eligible hedges, several counterparties, quoted spreads by tenor, the bucket of a share from its issuer's size, region and sector |
+| A9 | The bank's own hazard moves with the rates | the API reads it from the CDS spread of the bank's rating and the curve, but the sensitivities hold it fixed. On an uncollateralised two-swap netting set, the DVA's sensitivity to the 5-year rate, where the CDS's maturity is, comes out 7 % off a full bump (−19,229 against −20,707, next to 2.1 million for the 7-year rate); the unilateral CVA is not concerned |
 
 ### Page `/xva` (X9)
 
 | # | Amélioration | Pourquoi |
 |---|---|---|
 | P1 | Erreur Monte-Carlo du CVA autonome, incrémental et marginal de chaque transaction, et des profils de marge et d'EAD ; bruit de la régression dans l'erreur du MVA | les ajustements du netting set ont la leur (§14.14) ; la part de chaque transaction est affichée sans ; **in part (2026-11-17)**: the stand-alone, incremental and Euler CVA of each trade carry their error when reduced path by path (`TradeContribution::*_error`, G1). **Mostly done (2026-12-16)**: `xva_report` gives every trade's stand-alone, incremental (paired difference, path by path) and marginal CVA its error from the CVA of each path, equal to the engine's reduction `simulate_netting_set` to 1e-9 (`ExposureProgram.TheTradesContributionsAreThoseOfTheReport`, the CPU reference the card is held to); the unilateral CVA has its error, `InitialMargin::expected_error` and `CapitalProfile::expected_ead_error` give the margin and EAD profiles theirs (path by path; the internal-model EAD, a function of the whole profile, by batch means). Seed spread over 24 seeds of 2 000 paths (`XvaReport.TheSharesOfEachTradeAndTheProfilesCarryTheirErrorBetweenSeeds`, standard deviation between seeds over the mean reported error; sampling interval [0.56, 1.44]): the nine shares without a CSA 1.04 to 1.10, unilateral CVA 1.04, SA-CCR EAD at 2y 0.99, internal-model EAD 0.97, SIMM-per-path margin at 2y 1.02, the shares under a CSA with initial margin 0.73 to 0.96. In the API response (fields above); the page has no slot for them and is unchanged. **Left**: the regression's noise. The errors of a regression margin (profile, MVA, shares under initial margin) are conditional on the fitted model; at one date of the profile the regression's own noise dominates between seeds (ratio 15.7 at 2y, about 2 at 5y and 8y; the MVA averages it out, 1.13). Including it needs a refit per batch of paths. **Done (2026-12-17, § #154 P1 below)**: the regression margin's profile and the MVA carry the regression's noise, by the delta method (each path's influence on the fitted coefficients); seed-spread ratios 0.86, 0.69 and 1.15 at 2y, 5y and 8y, MVA 1.03 (96 seeds: 0.94, 0.94, 0.99, 1.11). Left: the trades' shares under initial margin stay conditional on each subset's model (0.73 to 0.96, inside the band) |
-| P2 | Quantiles de la valeur sous la mesure historique | l'éventail et la surface n'existent que sous la mesure de pricing |
+| P2 | Quantiles de la valeur sous la mesure historique | l'éventail et la surface n'existent que sous la mesure de pricing. **Done (2026-12-29)**, §14.36 |
 | P3 | Termes du CSA réglables (seuil, MTA, période de marge) | **Done (2026-11-17)**: threshold (both sides), minimum transfer amount, margin period of risk and the flows during it, in the URL like the rest of the view (`CsaTerms.tsx`) |
 | P4 | Scripts de l'utilisateur dans la page (voir K4) | **Done (2026-11-17)**: `custom` is offered when the URL carries a script; see K4 |
 | P5 | Libellés des vues prédéfinies de `SurfaceView` (« Smile », « Term ») | **Done (2026-11-17)**: `SurfaceView` takes `viewLabels`; the exposure surface reads "Over time" and "Across scenarios" |
@@ -4712,7 +4806,7 @@ sont tous faits (tableau du §14) ; ce qui reste est dans cette liste.
 | # | Amélioration | Pourquoi |
 |---|---|---|
 | M1 | **Vol de change dépendant du temps** (constante par morceaux, calée échéance par échéance) | un seul $\sigma_S$ ne suit pas la structure par terme : 1 point d'écart à 3 mois et à 2 ans. **Done as an option, off by default (2026-12-28, §14.30)**: the exchange rate and each share, one volatility per period, every kept expiry repriced to 1e-10, an expiry that needs a negative variance left out and named; sensitivities per quote. Open: the option as the site's default (it moves the figures), the smile in strike |
-| M2 | Mesure historique à trois facteurs (deux taux et le change, estimés ensemble) | les portefeuilles à deux devises n'ont que les profils de la mesure de pricing |
+| M2 | Mesure historique à trois facteurs (deux taux et le change, estimés ensemble) | les portefeuilles à deux devises n'ont que les profils de la mesure de pricing. **Done (2026-12-29)**, §14.36. Left: a share, trades valued by regression |
 | M3 | Sensibilités par AAD à deux devises ; SIMM avec le delta de change et une seconde courbe | refusées aujourd'hui, avec la raison |
 | M4 | Swap de devises flottant contre flottant, avec base et remise à niveau du notionnel | c'est le standard de marché ; le fixe contre fixe est l'exemple de manuel. **Done (2026-12-28)**: § « #154 M4 and M6 » below, two netting sets of the page. Left: such a swap booked in a portfolio |
 | M5 | Saut du change au défaut de la contrepartie (wrong-way risk, C1) | le multi-devise existe maintenant. **Done (2026-12-27)** with C1 |
@@ -5258,8 +5352,8 @@ A lower discount curve raises the forward exchange rate, 2 % at ten years for 20
 
 ### The smile between the options on a share (#173, 2026-12-28)
 
-**Status: in the library, not on the site.** No request uses it yet: the API and the site's
-figures before and after are the next lot, after #966 and #968.
+**Status: done.** In the library (#972), then in the API: every netting set of the Portfolio page with options
+on a share that has an option chain is valued with it (« On the site » below).
 
 A share has one volatility in the simulation (§14.16), the one that reprices one of its
 options. Every other option on it is worth something else than its market price from day one.
@@ -5299,9 +5393,12 @@ of a Markov-functional model (Hunt, Kennedy & Pelsser 2000) whose driver is the 
   law is reached: `volatility_term_structure` (§14.30) keeps its use.
 
 **Sensitivities.** $G$ is kept over the forward, so the smile moves with it at fixed moneyness. The quote the
-share is calibrated on moves every volatility in about the same proportion, and $G$ is rescaled so that a
-forward has no vega. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
-Americans, with and without a CSA, and next to a foreign rate that moves. They take about twice the time of one volatility
+share is calibrated on is taken to move every volatility in the same proportion, and $G$ with them (`SmileMap::at()`): a convention, a
+relative shift of the whole smile. Holding $G$ and letting the simulated share alone move, as #972 did, moved each implied volatility
+more than that: 1.05 to 1.15 times on an index-like smile (a skew of 10 points per unit of $\ln(K/F)/\sqrt T$), 1.11 to 1.72 times on the
+steep one of the tests, from one month to two years, simulated at 18 to 40 %, within 1.5 standard deviations. The vega of a CVA was too
+large by as much. No figure of the site was computed so. The tape reads the strips themselves; each adjoint is the bump of the same paths, for Europeans and
+Americans, with and without a CSA, and next to a foreign rate that moves. They take two to three times the time of one volatility
 (two Europeans and two Americans, 4 000 paths).
 
 **Measured** (`benchmarks/xva_smile_options.cpp`, 20 000 paths, results in
@@ -5335,9 +5432,39 @@ from 15 to 37, at the settlement of a put whose 97.5 % payoff is now that. Time:
   (`benchmarks/xva_smile_local_vol.py`): at 0.2 year the 2.5 % quantile of the index is 82 % of the forward instead of 77 %, at 0.8 year
   58 % instead of 55 %; for the stock, 71 % instead of 63 % at 0.2 year; the 2.5 % and 97.5 % quantiles of a move over 0.04 year are within 1.0 % of the spot at every date, index and stock, the 1 % quantile within 2.2 %.
 - A smile with a butterfly arbitrage is refused, or cut where it starts when that is beyond two standard deviations.
-  Quotes past the cut are then ignored and an option there can be far from its own: `SmileMap::range()` says so, for the API to report.
+  Quotes past the cut are then ignored and an option there can be far from its own: `SmileMap::range()` says so, and the API names these options.
 - Below the last strike read (a probability of 1e-4 when the smile goes that far) the share is linear and can fall under zero.
+- The smile follows the simulated deviation to $T$, rates included: the volatility of rates moves the smile of an expiry other than the
+  calibration one a little, though its quotes are given (an elasticity of 0.04 at most, 3 months to 5 years).
 - Not with a jump at default (§14.23), refused; scripts on a share (§14.27) keep one volatility.
+
+**On the site** (`api/app/option_smiles.py`). For each expiry of the European, American and digital options on a share, the smile of the day
+is read at the strikes the map needs (`qm.xva_share_smile`, which also says whether the library accepts it, under the model of the run), and goes to
+the run as data: the asset's `smiles`. The valuation and the sensitivities read the same. The volatility of the simulation does not
+change, nor do the scenarios. An option alone on its share keeps its value; its exposure moves by the shape of the smile.
+One volatility is kept, and said in the warnings, for a share without an option chain, with a jump at default, for an expiry whose
+smile the library refuses, and for a script. The response lists the smiles (`market.equities[].option_smiles`) and the audit event holds
+their hash and says in its scheme that they were used. There is no switch back.
+
+**Limits on the site.** The forward stays the xVA's own (SOFR curve, one dividend yield), when the Portfolio page takes that of the option
+chain: the marks differ (0.7 to 2.6 % for 50 bp a year of carry). An option that hedges a script leaves a residual, one on the smile
+and the other not. The sensitivities take about twice as long: on 4 shared cores, 40 Americans on 2 shares and 10 expiries at 20,000
+paths go from 98 s to over the route's limit of 120 s (408); 24 options at the default 5,000 paths go from 5 s to 12 s.
+
+Before and after, on the netting sets of the site's demonstration portfolio « equity OTC » and on two made of the same options. The
+smiles are those the site showed for the 24 December 2026 snapshot; the rates, credit spreads and correlations are those of the tests, not the day's, so
+the differences are to be read, not the levels (dollars, 10,000 paths):
+
+| Netting set | value today | CVA | DVA | exposure at default |
+|---|---|---|---|---|
+| SPY: 2,000 puts 615, −2,000 calls 750 (June 2027), a swap; margined | 14,830 → 46,482 | −1,639 ± 10 → −1,680 ± 10 | 246 ± 5 → 179 ± 6 | 493,757 → 538,070 |
+| AAPL: 3,000 calls 275 (September 2027); margined with a threshold | 257,714 → 257,713 | −2,655 ± 11 → −3,009 ± 11 | 42 ± 1 → 14 ± 1 | 666,298 → 666,297 |
+| SPY puts and calls alone, no margin | −89,278 → −57,626 | −37 ± 1 → −38 ± 1 | 329 ± 3 → 222 ± 2 | 364,370 → 383,864 |
+| SPY: 2,000 puts 700, −2,000 puts 615, no margin | 31,443 → 23,811 | −151 ± 1 → −115 ± 1 | 0 | 68,388 → 57,703 |
+
+The calls 750 were valued at the volatility of the puts 615, 24.7 %, far above their own: they were 45 % too dear.
+On AAPL the call is deep in the money, on the steep part of the smile: at its volatility the share was too dispersed, and the
+part of the value under the threshold, which stays exposed, too small.
 
 ### § #154 X8-A6 — Sensitivities of the initial margin, of the KVA and under wrong-way risk (2026-12-28)
 
@@ -5355,7 +5482,9 @@ from 15 to 37, at the settlement of a put whose 97.5 % payoff is now that. Time:
 
 With the regression in one bucket, the default, it is exact and not an approximation: the oracle is the same estimator on bumped inputs, each bumped run solving its own c.
 
-**The jump of the margin.** The regression margin is proportional to √u, where u is the fitted variance over its average, and the regression can give u ≤ 0: the report then takes the average, u = 1. A path that crosses zero jumps by a whole margin, which no pathwise derivative sees. Against central differences (20 seeds, 4,096 paths) the sensitivities were off by 1 to 5 %, two to four standard errors. Below k = `margin_smoothing` = 0.05 the root is now (1 − u/k) + (u/k)√u, which joins the two sides without a jump. The differences are then about ten times smaller and within their errors. **What it costs**: the values returned next to the sensitivities are not exactly the report's. How far depends on the book. On 8,192 paths, the book of the tests moves by at most 0.02 %, except its DVA with everything on (0.22 %, a fifth of its standard error); a single swaption moves by 0.4 % on the CVA and 0.3 to 0.55 % on the MVA. The pricing report itself is not smoothed.
+**The jump of the margin.** The regression margin is proportional to √u, where u is the fitted variance over its average, and the regression can give u ≤ 0: the report then takes the average, u = 1. A path that crosses zero jumps by a whole margin, which no pathwise derivative sees. Against central differences (20 seeds, 4,096 paths) the sensitivities were off by 1 to 5 %, two to four standard errors. Below k = `margin_smoothing` = 0.05 the root is now (1 − u/k) + (u/k)√u, which joins the two sides without a jump. The differences are then about ten times smaller and within their errors. **What it costs**: the values returned next to the sensitivities are not exactly the report's. How far depends on the book. On 8,192 paths, the book of the tests moves by at most 0.02 %, except its DVA with everything on (0.22 %, a fifth of its standard error); a single swaption moves by 0.4 % on the CVA and 0.3 to 0.55 % on the MVA. On the API's demonstration books, with the internal model, the CVA, the DVA and the KVA move by 0.4 to 1.9 % where there is a swaption, 0.1 % at most on swaps alone (independent review of #1006). An American option alone in its netting set moves more, the more so in the money: on sold puts (expiries of 1 to 5 years, strikes 100 to 120 for a share near 100, three seeds, 2,000 to 20,000 paths), the DVA is up to 10.5 % lower than the valuation's and the MVA up to 24 % away, on adjustments under 20 dollars for 1,000 options. The FBA, which reads no margin, moves by up to 9 % there, so the smoothing is not the only cause; the other is not established. Beside a swap that dominates, the gap is under 0.1 %. The response warns of it. The regression margin on `balanced` moves the CVA by 2.8 % and the DVA by 2.6 % (8,192 paths, review of #1022).
+
+**Swaptions under wrong-way risk.** The exercise of a European swaption is smoothed as well (`exercise_smoothing`, 0.05 standard deviation). On `sold_swaption` without collateral, the CVA of the sensitivities is 0.9 % smaller than the valuation's when default is independent, and 3.3 % with the parameter at 10 or 20 (5,000 paths; 2.1 to 2.7 % at 20,000, three seeds); at −10, right-way, it is 2.1 to 2.6 % larger. With the smoothing at 1e-4 the gap is 0.02 %. The sensitivity to the 5-year rate is the bump of the unsmoothed valuation to about 1.5 % (−44.9 against −44.2 to −44.6 per basis point). The response warns of it (review of #1022). The pricing report itself is not smoothed.
 
 **The errors.** The dispersion of the per-path derivatives leaves out the noise of c and y. Under wrong-way risk it reported 0.18 of the true error on a hazard. The run is now split into eight groups of paths, c and y are solved again on each, and the sensitivity each group gives is a batch. Ratio of the reported error to the dispersion over 16 independent seeds, 8,192 paths (the ratio is itself known to about 18 %):
 
@@ -5364,11 +5493,13 @@ With the regression in one bucket, the default, it is exact and not an approxima
 | margin, internal model | 0.8 to 1.3 | CVA and DVA 1.4 to 2.1, others 0.65 to 1.7 |
 | margin, SA-CCR, wrong-way on both sides | 0.7 to 1.8, the counterparty's b 2.2 on the CVA | CVA and DVA **3.2 to 6.5**, others 0.65 to 2.0 |
 
-So under initial margin the error of the CVA's and the DVA's vega is **overstated**, by up to six times: a regression on an eighth of the paths is noisier than an eighth of the noise. It errs on the safe side but should not be read as the precision of these figures. On fewer paths it is worse.
+So under initial margin the error of the CVA's and the DVA's vega is **overstated**, by up to six times: a regression on an eighth of the paths is noisier than an eighth of the noise. It errs on the safe side but should not be read as the precision of these figures. On fewer paths it is worse. The exchange rate's errors are too wide as well on a small set: 3.5 to 8.3 times on a single forward at 8,192 paths, 1.0 to 1.9 on three trades (second and third reviews of #1006).
 
 **Cost.** One thread, 8,192 paths, everything on: 19 s against 4 s for the valuation of the same run; about half of it goes to the errors. With the margin and the internal model, 11 s against 1.6 s. The tests of the plain sensitivities take 2 to 4 % more time than before (4.6 to 4.9 s for the suite, three runs, about the noise).
 
-**A defect found on the way.** The SA-CCR multiplier took the exponential of a large positive number when the portfolio's value is above its collateral, then capped the result at 1: harmless in value, an infinite slope for the adjoint. It now returns 1 first (`risk/regulatory/sa_ccr_path.hpp`). Values do not move.
+**A defect found on the way.** The SA-CCR multiplier took the exponential of a large positive number when the portfolio's value is above its collateral, then capped the result at 1: harmless in value, an infinite slope for the adjoint. It now returns 1 first (`risk/regulatory/sa_ccr_path.hpp`). Values do not move. The review of #1006 found the opposite end: a value far below its collateral over the add-on of a swaption about to expire out of the money, which underflows, gave a slope 0 × ∞, and a netting set of swaptions alone had no sensitivities under SA-CCR and a margin. It now returns the floor where the exponential no longer moves it by a bit.
+
+**The exchange rate under SA-CCR.** The notionals of the trades in a second currency enter the capital in dollars, at today's rate. The first version held them fixed, and the KVA's sensitivity to the exchange rate was wrong: −127,158 against −132,381 on a forward without collateral, and of the wrong sign with a margin (+514 against −670). They move twice, in the add-ons and in the weights of the effective maturity. `XvaRiskInputs::capital_follows_spot` says which ones, and an exchange-rate trade without it is refused. The second review of #1006 found it: the C++ tests bumped the rate with the notionals written as constants.
 
 **Tests** (`tests/testXvaRisksMarginCapital.cpp`): ten cases (margin free, margin anchored on two amounts of today, SA-CCR, internal model, wrong-way risk, and their combinations; two of them on two currencies). The values are the pricing report's to 1e-9 without smoothing; every sensitivity is the bump of the run, to 2e-5 of itself plus a floor; the bits do not depend on the threads; the errors are held to the dispersion over 24 seeds under wrong-way risk, and from below only under initial margin. Two Bermudans by regression, with withheld cash flows, pass the bump test too (`testRegressionXvaRisks.cpp`). Eight mutations of the multipliers and of the conditions (one dropped or wrong at a time) each make the bump tests fail.
 
@@ -5376,7 +5507,27 @@ So under initial margin the error of the CVA's and the DVA's vega is **overstate
 
 - a margin regression in several buckets. Their edges are order statistics of the paths' values, so they move with the inputs and make the margin jump; the smoothing also undoes the zero variance of a bucket worth nothing. Measured with four buckets on a swaption, the smoothed MVA was off by 44 %, and its sensitivity to the 5-year rate missed those jumps (−19,560 against −13,994 for a bump of 1e-4);
 - amounts of today that the report refuses (negative, not finite, or a posted one alone), and an SA-CCR exercise date that is not the expiry simulated;
-- a margin that is SIMM, per path or as the regression's anchor. The API's default margin is the SIMM per path for swaps and European swaptions, so its MVA is not the one differentiated here. The amounts of today that anchor the regression are held fixed, not differentiated;
+- a margin that is SIMM, per path or as the regression's anchor. The API's default margin is the SIMM per path for swaps, European swaptions and Bermudans, so its MVA is not the one differentiated here. The amounts of today that anchor the regression are held fixed, not differentiated;
 - the internal model path by path, or together with wrong-way risk in every adjustment;
 - SA-CCR of Bermudans, and of options in the two-factor engine;
-- the API, the page and the audit event. `xva_sensitivities()` returns the same five adjustments, and the API still refuses initial margin in this request.
+- an audit event.
+
+**In the API (2026-12-28).** `POST /api/xva/sensitivities` takes `capital`, `wrong_way_risk`, `wrong_way_everywhere` and `own_wrong_way_risk`, with the meaning they have in the valuation, and an initial margin by regression. Every row then has `mva` (with an initial margin) and `kva` (with a capital); `others` has the margin's spread, the cost of capital and the wrong-way parameters, these in the unit of the request. Left out, they change nothing: on six requests of sensitivities and nine of valuation, every figure of the response is the same to the last bit, timings apart.
+
+- The figures are those of the margin the valuation shows. Where that one is SIMM per path (`auto` on swaps, European swaptions and Bermudans), the request is refused and names the regression model to ask for. A netting set whose `auto` margin is the regression (a second currency, shares, a script beside other trades) now gets its sensitivities, where it was refused. The choice is made on the whole netting set, the trades the sensitivities leave out included, and so is the choice of the capital's method.
+- The margin's spread is the request's `borrowing_spread`, as in the valuation: a move of the bank's funding spread is the sum of the rows « borrowing spread » and « initial margin spread ».
+- With `wrong_way_everywhere` and the counterparty's parameter, the unilateral CVA is the scenario's, and so is the SA-CVA capital computed from it; the bank's parameter alone does not reach them. The response says so, as it says that some errors are too wide under initial margin.
+- The portfolio's route takes the margin of its netting sets' agreements and, with `cost_of_capital`, the capital of the valuation, the counterparty's sector included; not wrong-way risk.
+- A capital whose method is `auto` and is not differentiated (SA-CCR with a Bermudan or an option beside a second factor, the internal model with every adjustment under wrong-way risk) leaves the KVA out and says so; the same method asked for by name is refused.
+
+**On the pages (2026-12-28).** The sensitivities panel offers the MVA and the KVA when the answer has them, next to the four others, and its headline is the adjustment chosen (the CVA first, as before). A second table holds the inputs that are neither a rate, a hazard nor a volatility: losses given default, funding and margin spreads, cost of capital, wrong-way parameter. Both pages ask for the KVA with the valuation's capital. With an initial margin, a control chooses its model (`margin=regression` in the xVA page's address, a field of the agreement in the portfolio's counterparties): the automatic one is the SIMM for most books, whose sensitivities are refused, and the refusal's advice could not be followed from the page. The control's default is the automatic model, so no figure moves. The xVA page's sensitivities follow its wrong-way scenario, which they left out without a word: on the 10-year swap (5,000 paths, the tests' market) under « Wrong-way », their CVA goes from −24,929 to −56,714. With « Independent », the default, nothing moves.
+
+Tests (`api/tests/test_xva_margin_sensitivities.py`): the adjustments are the valuation's, swaptions alone under SA-CCR included; every adjustment's sensitivity to the 5, 7 and 10-year swap rates is that of a bumped quote, the curve, the model and all that the scenarios solve computed again (1e-4, 1e-3 at 5 years), the bank's own hazard held (§20, A9).
+
+### The day of the curves (2026-12-28, #1014)
+
+A netting set was valued on the latest day with a SOFR swap curve, and the euro curve was asked for that same day. On 24 December 2026 the store has a dollar curve and no euro one: every netting set with euros failed. It is now valued on the latest day that has all its curves (SOFR, Euribor, and €STR with `euro_two_curves`), dollar side included, within the seven days already allowed for the dollar curve; the report shows that day and a warning says why. Beyond, it is an error that names the latest day of each curve. A netting set in dollars alone keeps its day. A portfolio's trades are those held on the day of the curves.
+
+Two weeks of holidays also empty the ten-day window the EUR swaptions are read in: the one ending on 28 December 2026 gives one vol point where three are needed, and every netting set with euros failed again (#1028). A day whose window gives fewer than three points is now passed over in the same way, and the warning says that this is the reason. On 28 December the set is valued on the 23rd. **What this does not cover**: the seven-day limit. The 23rd is refused from the 31st on. A year earlier, on the same public files, the windows ending from 29 December to 5 January gave one or two points and the one of 6 January three, so the error is likely to come back for the first days of January. A longer window when the usual one is too thin would close that gap; it is not done.
+
+`today` now also cuts the dollar curves and swaption trades: a run asked at a past date read the latest curve stored. No route passes `today`, so no page was affected. At a past date these are still the latest stored: the credit spreads of the ratings, the CDS curves of the issuers, and the rate histories behind the real-world measure and the stressed calibration.

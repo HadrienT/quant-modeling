@@ -284,8 +284,15 @@ _SECTIONS: List[Tuple[str, List[str]]] = [
             "exercise date it is carried as its underlying where it ended in the "
             "money and is gone where it did not. A Bermudan keeps today's "
             "moneyness and, after its last exercise date, is carried as its "
-            "underlying swap. Market-risk capital of the hedges and the leverage "
-            "ratio are not included.",
+            "underlying swap. The market-risk capital of the hedges is not included.",
+            "The leverage ratio is the other requirement, computed when it is asked "
+            "for: Tier 1 capital of a fixed share, 3 % in the Basel text (LEV20.7), "
+            "of an exposure that ignores risk — 1.4 × (the value less the cash "
+            "variation margin of the day, floored at zero, + the SA-CCR add-on "
+            "with a multiplier of one). Initial margin takes nothing off it, and "
+            "the variation margin is assumed to be cash that meets LEV30.24. A bank "
+            "holds the larger of the two requirements for all its business: the "
+            "costs are compared, never added.",
         ],
     ),
     (
@@ -477,8 +484,16 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "classes add up. The text allows the sensitivities to be computed by "
             "adjoint differentiation (MAR50.47, FAQ 1).",
             "The swap-rate sensitivities are spread over the five prescribed "
-            "tenors by linear interpolation. No hedge is recognised, and the "
-            "multiplier is the default of 1.",
+            "tenors by linear interpolation. The multiplier is the default of 1.",
+            "The capital is that of an unhedged CVA; next to it, when asked for, "
+            "that of the CVA with hedges offsetting a share of each sensitivity, "
+            "tenor by tenor. Hedges net against the CVA and leave a disallowance, "
+            "1 % of the sum of their squared weighted sensitivities (MAR50.53). "
+            "Under the basic approach only credit default swaps are eligible "
+            "(MAR50.18): the hedges of rates, currency and shares then carry "
+            "market-risk capital (MAR50.11), given here by the FRTB standardised "
+            "approach for a trading book that holds nothing else, a vega at an "
+            "expiry of one year and without curvature.",
         ],
     ),
     (
@@ -505,8 +520,10 @@ _SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
         "Not covered",
         [
-            "Scripts, initial margin, wrong-way risk and the capital adjustments "
-            "are not differentiated.",
+            "Scripts, an initial margin that is SIMM on every path, a jump at the "
+            "counterparty's default, a hazard rate that follows the level of rates, "
+            "and a capital with a stressed calibration or an "
+            "exposure at default path by path are not differentiated.",
         ],
     ),
     (
@@ -544,6 +561,11 @@ _TWO_FACTOR_SENSITIVITY_SECTIONS: List[Tuple[str, List[str]]] = [
             "The sensitivities shown hold the market volatility fixed, so a move of "
             "a swaption volatility also counts what it does to the share's or the "
             "exchange rate's volatility in the model.",
+            "The other options on the share are valued on the day's smile. That smile "
+            "follows the share, each volatility staying with its distance from the "
+            "forward in proportion, and the share's market volatility moves "
+            "all of them by about the same relative amount: the vega is that of the "
+            "whole smile, not of one strike.",
             "Beside the swap rates, swaption volatilities and credit spreads, the "
             "second factor has its own: the price of the share or the exchange rate "
             "(the delta of the adjustment), its market volatility (the vega), the "
@@ -607,7 +629,8 @@ _TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
             "the last expiry the last period's volatility goes on.",
             "What it changes is when the price moves, not how much by the last "
             "expiry: the exposure in between, and the options that expire there. "
-            "It is not a smile: at one date every strike has the same volatility.",
+            "It is not a smile: the exchange rate or the share is still lognormal. The "
+            "smile of a share enters by its options, each valued on it.",
             "The sensitivities are to each expiry's market volatility: raising one "
             "raises the volatility before it and lowers the one after. SA-CVA's vega "
             "moves them all by the same relative amount (MAR50.62 and 50.73).",
@@ -616,11 +639,38 @@ _TERM_STRUCTURE_SECTIONS: List[Tuple[str, List[str]]] = [
 ]
 
 
+_HELD_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "Margin, capital and wrong-way risk",
+        [
+            "Three quantities are solved on all the scenarios together: the "
+            "regression that gives the initial margin, the exposure expected by the "
+            "internal models method, and the level a(t) that keeps the CDS repriced "
+            "when the hazard rate follows the value. They move with the market, and "
+            "holding them fixed would give wrong sensitivities.",
+            "Each comes from equations summed over the scenarios. A scenario "
+            "therefore carries its share of those equations, weighted so that the "
+            "total does not depend on the quantity solved: its derivative, taken "
+            "alone, then holds the whole effect. Checked against moving each input "
+            "and solving everything again.",
+            "The errors take in the noise of what is solved: it is solved again on "
+            "eight groups of scenarios, and the spread between the groups is the "
+            "error shown.",
+        ],
+    ),
+]
+
+
 def sensitivities_methodology(
-    two_factors: bool = False, term_structure: bool = False, issuers: bool = False
+    two_factors: bool = False,
+    term_structure: bool = False,
+    issuers: bool = False,
+    held: bool = False,
 ) -> List[MethodologySection]:
+    """`held`: an initial margin, a capital or wrong-way risk."""
     sections = (
         _SENSITIVITY_SECTIONS
+        + (_HELD_SECTIONS if held else [])
         + (_TWO_FACTOR_SENSITIVITY_SECTIONS if two_factors else [])
         + (_TERM_STRUCTURE_SECTIONS if term_structure else [])
         + (_ISSUER_SECTIONS if issuers else [])
@@ -654,6 +704,32 @@ _ISSUER_SECTIONS: List[Tuple[str, List[str]]] = [
     ),
 ]
 
+
+_REAL_WORLD_CURRENCIES_SECTIONS: List[Tuple[str, List[str]]] = [
+    (
+        "The real-world measure in two currencies",
+        [
+            "The risk measures are computed on scenarios in which both short rates "
+            "and the exchange rate move as they have, dr = a(θ − r)dt + σ dW for each "
+            "rate and dS/S = μ dt + σ dW for the exchange rate, with their three "
+            "correlations. The three are estimated together, by maximum likelihood "
+            "on weekly observations of the 3-month Treasury yield, the ECB's 3-month "
+            "AAA government rate and the ECB reference rate: weekly, because the "
+            "three are fixed at different hours of the day. Each trade is still "
+            "valued on each path by the market-calibrated model.",
+            "The exchange rate does not follow the difference of the two rates here, "
+            "as it does in the pricing scenarios: covered interest parity prices a "
+            "forward, it does not forecast. By default no change is expected (μ = 0): "
+            "models have done no better at forecasting an exchange rate, and even "
+            "decades of history leave its drift poorly known. A rate whose "
+            "history shows no mean reversion moves around today's level.",
+            "Source: Zellner, An efficient method of estimating seemingly unrelated "
+            "regressions, Journal of the American Statistical Association, 1962; "
+            "Meese & Rogoff, Empirical exchange rate models of the seventies, "
+            "Journal of International Economics, 1983.",
+        ],
+    ),
+]
 
 _TWO_CURRENCY_SECTIONS: List[Tuple[str, List[str]]] = [
     (
@@ -770,9 +846,29 @@ _EQUITY_SECTIONS = [
             "model is calibrated on has its market Black volatility: the implied "
             "volatility of the day's smile at its strike and expiry, or the "
             "share's realised volatility over 63 business days when no option "
-            "chain is stored (a proxy, said in the warnings). There is one "
-            "volatility: several options are valued without the smile between them, and "
-            "a digital or a barrier without the smile its price depends on.",
+            "chain is stored (a proxy, said in the warnings).",
+            "The other options are not valued at that volatility but on the day's "
+            "smile. For each of their expiries it gives the market's law of the share, "
+            "and the simulated share is mapped to it, quantile by quantile: an option "
+            "is written on the mapped share, and is worth its own implied volatility "
+            "whatever its strike, today and on average at every later date. This is "
+            "the functional of a Markov-functional model (Hunt, Kennedy & Pelsser, "
+            "Markov-functional interest rate models, Finance and Stochastics, 2000), "
+            "whose driver is the simulated share; the market's law comes from the "
+            "slope of the smile (Breeden & Litzenberger, Prices of State-Contingent "
+            "Claims Implicit in Option Prices, Journal of Business, 1978). On every "
+            "scenario a call spread stays between nothing and its width, and a call "
+            "less a put of the same strike is the forward. A digital option has the "
+            "probability the slope of the smile gives.",
+            "Four limits. Options of two expiries see two shares, equal today and "
+            "close afterwards, so the netting between expiries is approximate; between "
+            "options of one expiry it is exact. An American option is that of the "
+            "mapped share, not the one its own implied volatility would give. A "
+            "product written as a script reads the simulated share, with its one "
+            "volatility: a barrier has no smile, though its price depends on it. And with "
+            "a jump at default, a proxied volatility, or quotes that hold an arbitrage, "
+            "the options are valued at the volatility of the simulation, and the warnings "
+            "say so.",
             "The correlation of the share with the interest rate is a historical "
             "estimate — weekly changes of the five-year Treasury yield against "
             "weekly log returns of the share over three years — given with its 95 % "
@@ -821,7 +917,7 @@ _JUMP_SECTIONS: List[Tuple[str, List[str]]] = [
             "currencies' measures are in the ratio 1 + J. No free source is stored. "
             "Two approximations: the volatility stays the one calibrated without a "
             "jump, although the jump would explain part of it, and options are "
-            "valued at that volatility, before the default as after. The exposure "
+            "valued at that volatility, without the smile, before the default as after. The exposure "
             "profile, the unilateral CVA, funding, margin and capital are without "
             "the jump; on request (wrong_way_everywhere) they are also given with "
             "it, beside them.",
@@ -967,12 +1063,14 @@ def methodology(
     two_curves: bool = False,
     floating_swap: bool = False,
     rates_hazard: bool = False,
+    real_world_currencies: bool = False,
 ) -> List[MethodologySection]:
     """`simm_version`, `simm_rates`: the version of ISDA SIMM the margins were
     computed under, and the rates its sensitivities are to."""
     sections = (
         _SECTIONS
         + (_TWO_CURRENCY_SECTIONS if two_currencies else [])
+        + (_REAL_WORLD_CURRENCIES_SECTIONS if real_world_currencies else [])
         + (_TWO_CURVE_SECTIONS if two_curves else [])
         + (_FLOATING_SWAP_SECTIONS if floating_swap else [])
         + (_EQUITY_SECTIONS if equity else [])

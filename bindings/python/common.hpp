@@ -22,6 +22,7 @@
 #include "quantModeling/market/discount_curve.hpp"
 #include "quantModeling/models/equity/heston.hpp"
 #include "quantModeling/pricers/registry.hpp"
+#include "quantModeling/utils/stop_poll.hpp"
 
 namespace py = pybind11;
 namespace qm_ = quantModeling;

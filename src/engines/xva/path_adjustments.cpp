@@ -63,6 +63,7 @@ namespace quantModeling::xva_adjoint
             n.survival_i = each(s.survival_i);
             n.weights = {each(s.weights.cva), each(s.weights.dva), each(s.weights.unilateral), each(s.weights.alive)};
             n.value_today = s.value_today;
+            n.spot_ratio = s.spot_ratio;
             n.capital_cost = s.capital_cost;
             return n;
         }
@@ -278,6 +279,45 @@ namespace quantModeling::xva_adjoint
             reported.push_back(times[static_cast<std::size_t>(i)]);
         std::vector<int> exercise_date;
         a.sa_ccr = sa_ccr_path_table(*in.capital, reported, on_path, exercise_date);
+
+        // The notionals converted at the exchange rate: the add-ons are
+        // proportional to them hedging set by hedging set, and the effective
+        // maturity, which sets the capital per unit of exposure, weighs the
+        // trades by them.
+        const std::vector<sa_ccr::Trade> &trades = in.capital->trades;
+        const std::vector<bool> &follows = in.capital_follows_spot;
+        if (!follows.empty() && follows.size() != trades.size())
+            throw InvalidInput("xVA risks: capital_follows_spot must have one entry per trade");
+        for (std::size_t k = 0; k < trades.size(); ++k)
+            if (trades[k].subclass == sa_ccr::SubClass::ForeignExchange && (follows.empty() || !follows[k]))
+                throw InvalidInput("xVA risks: the SA-CCR notional of an exchange-rate trade follows the exchange "
+                                   "rate; say so in capital_follows_spot (trade " +
+                                   std::to_string(k) + ")");
+        if (std::find(follows.begin(), follows.end(), true) == follows.end())
+            return a;
+        if (a.options > 0)
+            throw InvalidInput("xVA risks: notionals that follow the exchange rate go with the two-factor engine, "
+                               "without options under SA-CCR");
+        // Central differences of closed formulas: linear for the add-ons, and
+        // smooth for the rates, the error is of the order of kMove².
+        constexpr Real kMove = 1e-4;
+        const auto moved = [&](Real ratio)
+        {
+            CapitalInputs at = *in.capital;
+            for (std::size_t k = 0; k < trades.size(); ++k)
+                if (follows[k])
+                    at.trades[k].notional *= ratio;
+            return sa_ccr_path_table(at, reported, on_path, exercise_date);
+        };
+        const CapitalPathTable up = moved(1.0 + kMove), down = moved(1.0 - kMove);
+        for (std::size_t r = 0; r < reported.size(); ++r)
+        {
+            const auto slope = [&](const std::vector<Real> &high, const std::vector<Real> &low)
+            { return (high[r] - low[r]) / (2.0 * kMove); };
+            a.spot_unmargined.push_back(slope(up.add_on_unmargined, down.add_on_unmargined));
+            a.spot_margined.push_back(slope(up.add_on_margined, down.add_on_margined));
+            a.spot_rate.push_back(slope(up.default_rate, down.default_rate) + slope(up.cva_rate, down.cva_rate));
+        }
         return a;
     }
 

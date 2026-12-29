@@ -1,5 +1,6 @@
 #include "quantModeling/engines/xva/cross_currency_exposure_engine.hpp"
 
+#include "forward_rate_today.hpp"
 #include "two_factor_streams.hpp"
 
 #include "quantModeling/engines/xva/hull_white_future_value.hpp"
@@ -203,8 +204,8 @@ namespace quantModeling
 
         /**
          * The spot a payoff at `expiry` is written on: the simulated one, or
-         * the share a SmileMap makes of it, whose forward today and scale are
-         * those of the model.
+         * the share a SmileMap makes of it, whose forward today and deviation
+         * are those of the model.
          */
         class PayoffSpot
         {
@@ -217,7 +218,7 @@ namespace quantModeling
                 if (std::abs(smile_->expiry() - expiry_) > 1e-8)
                     throw InvalidInput("smile option: the smile is at another expiry than the option");
                 forward_today_ = model_.forward_fx(expiry_);
-                scale_ = smile_->scale(std::sqrt(model_.forward_variance(0.0, expiry_))).value;
+                smile_ = smile_under(smile_, std::sqrt(model_.forward_variance(0.0, expiry_)));
             }
 
             const std::shared_ptr<const SmileMap> &smile() const { return smile_; }
@@ -241,12 +242,12 @@ namespace quantModeling
                 };
                 for (const Real v : deviation)
                 {
-                    forwards_.push_back(curve(v, [map = smile_, v, today = forward_today_, scale = scale_](Real F)
-                                              { return map->expected_forward(F, v, today, scale); }));
+                    forwards_.push_back(curve(v, [map = smile_, v, today = forward_today_](Real F)
+                                              { return map->expected_forward(F, v, today); }));
                     if (strike != nullptr)
                         options_.push_back(
-                            curve(v, [map = smile_, v, today = forward_today_, scale = scale_, K = *strike, call](Real F)
-                                  { return map->option(F, v, today, scale, K, call); }));
+                            curve(v, [map = smile_, v, today = forward_today_, K = *strike, call](Real F)
+                                  { return map->option(F, v, today, K, call); }));
                 }
             }
 
@@ -254,7 +255,7 @@ namespace quantModeling
             /// forward.
             Real option(Real forward, Real strike, Real deviation, bool call) const
             {
-                return smile_ ? smile_->option(forward, deviation, forward_today_, scale_, strike, call).value
+                return smile_ ? smile_->option(forward, deviation, forward_today_, strike, call).value
                               : black(forward, strike, deviation, call);
             }
             /// The same at the i-th date bound, for the option bound.
@@ -267,7 +268,7 @@ namespace quantModeling
                 if (!smile_ || i > times_.size())
                     return spot;
                 if (i == times_.size())
-                    return smile_->expected_forward(spot, 0.0, forward_today_, scale_).value;
+                    return smile_->expected_forward(spot, 0.0, forward_today_).value;
                 const Real carry =
                     model_.foreign().zcb(times_[i], expiry_, x_foreign) / model_.domestic().zcb(times_[i], expiry_, x_domestic);
                 return forwards_[i](spot * carry) / carry;
@@ -276,14 +277,14 @@ namespace quantModeling
             /// is `strike`.
             Real simulated_strike(Real strike) const
             {
-                return smile_ ? smile_->simulated_strike(strike, forward_today_, scale_) : strike;
+                return smile_ ? smile_->simulated_strike(strike, forward_today_) : strike;
             }
 
           private:
             std::shared_ptr<const SmileMap> smile_;
             Time expiry_;
             const CrossCurrencyHullWhiteModel &model_;
-            Real forward_today_ = 0.0, scale_ = 1.0;
+            Real forward_today_ = 0.0;
             std::vector<Time> times_;
             std::vector<SmileCurve> forwards_, options_; ///< per date
         };
@@ -946,8 +947,25 @@ namespace quantModeling
         if (settings.paths == 0)
             throw InvalidInput("two-currency engine: the number of paths must be > 0");
         if (settings.historical)
-            throw InvalidInput("two-currency engine: scenarios under the historical measure are not "
-                               "supported");
+            throw InvalidInput("two-currency engine: the historical measure of one rate does not cover a second "
+                               "currency; give historical_currencies");
+        const HistoricalCurrencyDynamics *const real_world =
+            settings.historical_currencies ? &*settings.historical_currencies : nullptr;
+        if (real_world != nullptr)
+        {
+            real_world->validate();
+            if (assets_ != nullptr)
+                throw InvalidInput("two-currency engine: the historical measure covers two rates and the exchange "
+                                   "rate, not a share, whose expected return no history pins down");
+            if (settings.jump_at_default)
+                throw InvalidInput("two-currency engine: a jump at default is a scenario of the pricing measure");
+            for (std::size_t k = 0; k < trades_.size(); ++k)
+                if (trades_[k].value->needs_pilot())
+                    throw InvalidInput("two-currency engine: trade " + std::to_string(k) + " is " +
+                                       trades_[k].value->name() +
+                                       ", valued by a regression on scenarios of the pricing measure, which may not "
+                                       "go where the historical ones do");
+        }
         if (settings.simm)
             throw InvalidInput("two-currency engine: SIMM on every path is not supported");
         if (settings.device == ComputeDevice::Gpu)
@@ -983,6 +1001,8 @@ namespace quantModeling
         }
 
         ExposurePaths out;
+        if (real_world != nullptr)
+            out.measure = ExposureMeasure::Historical;
         out.times = grid(settings.grid);
         if (settings.device == ComputeDevice::Auto)
             out.device_note = "the two-currency exposure engine runs on the CPU";
@@ -1040,6 +1060,27 @@ namespace quantModeling
         for (std::size_t i = 0; i < m; ++i)
         {
             const Time t = simulated[i];
+            if (real_world != nullptr)
+            {
+                // Both short rates and ln S move as they have, from today's:
+                // the states are x = r - f(0, ·) as in the one-currency engine,
+                // z is ln S(t) / S(0), and nothing is discounted.
+                const Time dt = t - previous;
+                const HistoricalRateDynamics::Step d = real_world->domestic.step(dt), f = real_world->foreign.step(dt);
+                const auto drift = [&](const HistoricalRateDynamics::Step &step, const DiscountCurve &curve)
+                { return step.decay * forward_rate_today(curve, previous) + step.level - forward_rate_today(curve, t); };
+                const Real vol = real_world->spot_volatility;
+                steps[i] = {{d.decay, f.decay},
+                            {drift(d, domestic.discount()), drift(f, model_.foreign().discount()),
+                             (real_world->spot_drift - 0.5 * vol * vol) * dt},
+                            real_world->cholesky(dt)};
+                residual[i] = steps[i].cholesky[2][2];
+                G_domestic[i] = G_foreign[i] = 0.0;
+                weight_scale[i] = 1.0;
+                spot_scale[i] = model_.spot();
+                previous = t;
+                continue;
+            }
             if (assets_ != nullptr)
             {
                 const MultiAssetHullWhiteModel::Transition step = assets_->transition(previous, t, horizon);
@@ -1072,7 +1113,7 @@ namespace quantModeling
             previous = t;
         }
         for (const Time t : out.times)
-            out.discount.push_back(domestic.discount().discount(t));
+            out.discount.push_back(real_world != nullptr ? 1.0 : domestic.discount().discount(t));
 
         out.paths = N;
         out.discount_weight.resize(N * n);

@@ -1642,6 +1642,8 @@ export interface components {
             expiry: number;
             fba: components["schemas"]["Estimate"];
             fca: components["schemas"]["Estimate"];
+            /** @description With a capital only */
+            kva?: components["schemas"]["Estimate"] | null;
             /** Label */
             label: string;
             /**
@@ -1656,6 +1658,8 @@ export interface components {
             move?: number | null;
             /** Move Label */
             move_label?: string | null;
+            /** @description With an initial margin only */
+            mva?: components["schemas"]["Estimate"] | null;
             /**
              * Tenor
              * @description Tenor of the swap, the swaption or the spread
@@ -1985,6 +1989,11 @@ export interface components {
              */
             future_ead?: "expected_profile" | "path_by_path";
             /**
+             * Leverage Ratio
+             * @description Also compute the Tier 1 capital under the leverage ratio and its cost, in `capital.leverage`, for this minimum ratio, buffers included (0.03 in the Basel text, LEV20.7). With sa_ccr alone. No other figure moves; None, the default, does not
+             */
+            leverage_ratio?: number | null;
+            /**
              * Lgd
              * @description Regulatory loss given default; unset takes the foundation approach's 45 % for a financial counterparty, 40 % otherwise
              */
@@ -2056,6 +2065,8 @@ export interface components {
             kva_dispersion?: components["schemas"]["Estimate"] | null;
             /** @description With future_ead path_by_path: the KVA the expected profile gives */
             kva_expected_profile?: components["schemas"]["Estimate"] | null;
+            /** @description When the request gives a leverage_ratio */
+            leverage?: components["schemas"]["LeverageOut"] | null;
             /** Lgd */
             lgd: number;
             /**
@@ -2592,6 +2603,49 @@ export interface components {
              */
             single_curve: boolean;
         };
+        /**
+         * CvaHedgesInput
+         * @description The share of each sensitivity of the CVA that hedges offset, tenor by
+         *     tenor: 0 for none, 1 for all of it.
+         */
+        CvaHedgesInput: {
+            /**
+             * Credit Spread
+             * @description By protection bought on the counterparty itself
+             * @default 0
+             */
+            credit_spread: number;
+            /**
+             * Equity Delta
+             * @default 0
+             */
+            equity_delta: number;
+            /**
+             * Equity Vega
+             * @default 0
+             */
+            equity_vega: number;
+            /**
+             * Fx Delta
+             * @default 0
+             */
+            fx_delta: number;
+            /**
+             * Fx Vega
+             * @default 0
+             */
+            fx_vega: number;
+            /**
+             * Interest Rate Delta
+             * @default 0
+             */
+            interest_rate_delta: number;
+            /**
+             * Interest Rate Vega
+             * @default 0
+             */
+            interest_rate_vega: number;
+        };
         /** DataRead */
         DataRead: {
             /** Days */
@@ -3021,6 +3075,11 @@ export interface components {
              * @description The Black volatility the model is calibrated to
              */
             market_volatility: number;
+            /**
+             * Option Smiles
+             * @description What its European, American and digital options are valued on, one per expiry. Empty for a proxied volatility and with a jump at default: they are then valued at `spot_volatility`
+             */
+            option_smiles?: components["schemas"]["OptionSmileOut"][];
             /** Spot */
             spot: number;
             /**
@@ -3118,8 +3177,18 @@ export interface components {
              * @description Standard error of the PFE at each date, from the order statistics around the quantile
              */
             pfe_error: number[];
+            /**
+             * Quantile Levels
+             * @description Levels of the quantiles of the netting set's value
+             */
+            quantile_levels: number[];
             /** Times */
             times: number[];
+            /**
+             * Value Quantiles
+             * @description value_quantiles[k][i]: the quantile quantile_levels[k] of the value at times[i] — the distribution the profiles summarise
+             */
+            value_quantiles: number[][];
         };
         /** FactorRegression */
         FactorRegression: {
@@ -4216,6 +4285,50 @@ export interface components {
             market_density?: ((number | null)[] | null)[] | null;
         };
         /**
+         * HistoricalCurrencies
+         * @description The real-world dynamics of the two short rates and of the exchange rate,
+         *     estimated together on weekly observations.
+         */
+        HistoricalCurrencies: {
+            /** Correlation Domestic Fx */
+            correlation_domestic_fx: number;
+            /** Correlation Foreign Fx */
+            correlation_foreign_fx: number;
+            /** Correlation Rates */
+            correlation_rates: number;
+            domestic: components["schemas"]["HistoricalRate"];
+            /** Estimated Fx Drift */
+            estimated_fx_drift: number;
+            /** Estimated Fx Volatility */
+            estimated_fx_volatility: number;
+            foreign: components["schemas"]["HistoricalRate"];
+            /**
+             * Fx Drift
+             * @description Expected relative change per year: 0 unless the request sets it
+             */
+            fx_drift: number;
+            /** Fx Drift Std Error */
+            fx_drift_std_error: number;
+            /** Fx Volatility */
+            fx_volatility: number;
+            /** Fx Volatility Std Error */
+            fx_volatility_std_error: number;
+            /** Observations */
+            observations: number;
+            /** Overridden */
+            overridden: string[];
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
+        /**
          * HistoricalDefaultRate
          * @description The default rate of a rating category on record: the average of the
          *     yearly rates the agency reported to ESMA (CEREP).
@@ -4278,12 +4391,59 @@ export interface components {
          *     Any field left out takes the value estimated on the stored history.
          */
         HistoricalInput: {
+            /** Foreign Long Run Rate */
+            foreign_long_run_rate?: number | null;
+            /** Foreign Mean Reversion */
+            foreign_mean_reversion?: number | null;
+            /** Foreign Sigma */
+            foreign_sigma?: number | null;
+            /**
+             * Fx Drift
+             * @description Expected relative change of the exchange rate per year. Left out it is 0, not the estimate, which a sample determines poorly
+             */
+            fx_drift?: number | null;
+            /** Fx Volatility */
+            fx_volatility?: number | null;
             /** Long Run Rate */
             long_run_rate?: number | null;
             /** Mean Reversion */
             mean_reversion?: number | null;
             /** Sigma */
             sigma?: number | null;
+        };
+        /**
+         * HistoricalRate
+         * @description One of the two short rates of a netting set in two currencies.
+         */
+        HistoricalRate: {
+            /** Currency */
+            currency: string;
+            /** Estimated Long Run Rate */
+            estimated_long_run_rate: number | null;
+            /** Estimated Mean Reversion */
+            estimated_mean_reversion: number | null;
+            /** Estimated Sigma */
+            estimated_sigma: number;
+            /**
+             * Long Run Rate
+             * @description None for a random walk
+             */
+            long_run_rate: number | null;
+            /** Long Run Rate Std Error */
+            long_run_rate_std_error: number | null;
+            /**
+             * Mean Reversion
+             * @description 0 for a random walk from today's rate: the history shows no mean reversion
+             */
+            mean_reversion: number;
+            /** Mean Reversion Std Error */
+            mean_reversion_std_error: number | null;
+            /** Series */
+            series: string;
+            /** Sigma */
+            sigma: number;
+            /** Sigma Std Error */
+            sigma_std_error: number;
         };
         /** HistoryPointView */
         HistoryPointView: {
@@ -4803,6 +4963,38 @@ export interface components {
             steps_per_year: number;
         };
         /**
+         * LeverageOut
+         * @description The netting set under the leverage ratio (Basel framework, LEV30.14 to
+         *     30.25). An alternative to the risk-based capital, not an addition to it: the
+         *     bank holds the larger of the two, for all its business.
+         */
+        LeverageOut: {
+            /** @description Cost of that Tier 1 over the life of the netting set, for a bank bound by its leverage ratio */
+            cost: components["schemas"]["Estimate"];
+            /** Expected Exposure */
+            expected_exposure: number[];
+            /** Expected Exposure Error */
+            expected_exposure_error: number[];
+            /**
+             * Exposure Today
+             * @description 1.4 × (value less the cash variation margin, floored at zero, + the SA-CCR add-on with a multiplier of one)
+             */
+            exposure_today: number;
+            /** Ratio */
+            ratio: number;
+            /** @description 6/8 of the KVA: the same for a bank bound by its risk-weighted assets */
+            risk_based_cost: components["schemas"]["Estimate"];
+            /**
+             * Risk Based Tier1 Today
+             * @description What it is compared with: the Tier 1 part, 6/8, of the default risk and CVA capital today
+             */
+            risk_based_tier1_today: number;
+            /** Tier1 Today */
+            tier1_today: number;
+            /** Times */
+            times: number[];
+        };
+        /**
          * LocalVolSurfaceResponse
          * @description Dupire local-volatility surface grid.
          */
@@ -5296,6 +5488,42 @@ export interface components {
             /** Type */
             type: string[];
         };
+        /**
+         * OptionSmileOut
+         * @description The smile the options of one expiry on a share are valued on, each at
+         *     its own implied volatility.
+         */
+        OptionSmileOut: {
+            /**
+             * Cut High
+             * @description The same at `high`
+             */
+            cut_high: boolean;
+            /**
+             * Cut Low
+             * @description True when an arbitrage in the volatilities stops them at `low`
+             */
+            cut_low: boolean;
+            /** Expiry */
+            expiry: number;
+            /**
+             * High
+             * @description The highest one
+             */
+            high: number;
+            /**
+             * Low
+             * @description The lowest strike the volatilities are followed to
+             */
+            low: number;
+            /** Strikes */
+            strikes: number[];
+            /**
+             * Volatilities
+             * @description Black, one per strike
+             */
+            volatilities: number[];
+        };
         /** OptionStrategyData */
         OptionStrategyData: {
             /** Fingerprints */
@@ -5638,9 +5866,8 @@ export interface components {
         };
         /**
          * PortfolioXvaSensitivitiesRequest
-         * @description The netting set whose CVA, DVA and FVA are differentiated to every
-         *     market quote: its dollar swaps and European swaptions, at the rates of
-         *     their contracts.
+         * @description The netting set whose adjustments are differentiated to every market
+         *     quote, its trades at the rates of their contracts.
          */
         PortfolioXvaSensitivitiesRequest: {
             /**
@@ -5648,6 +5875,11 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
+            /**
+             * Cost Of Capital
+             * @description Also differentiate the KVA, at this return on the capital of the valuation. None: no KVA
+             */
+            cost_of_capital?: number | null;
             /**
              * Equity Buckets
              * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
@@ -7234,6 +7466,36 @@ export interface components {
             vega_risk_weight: number;
         };
         /**
+         * SaCvaHedgedOut
+         * @description The capital of the CVA with the hedges asked for, by class.
+         */
+        SaCvaHedgedOut: {
+            /**
+             * Capital
+             * @description SA-CVA, which recognises every hedge above; a perfect one still leaves the hedging disallowance (MAR50.53)
+             */
+            capital: number;
+            /** Capital Credit Spread Delta */
+            capital_credit_spread_delta: number;
+            /** Capital Equity Delta */
+            capital_equity_delta: number;
+            /** Capital Equity Vega */
+            capital_equity_vega: number;
+            /** Capital Fx Delta */
+            capital_fx_delta: number;
+            /** Capital Fx Vega */
+            capital_fx_vega: number;
+            /** Capital Interest Rate Delta */
+            capital_interest_rate_delta: number;
+            /** Capital Interest Rate Vega */
+            capital_interest_rate_vega: number;
+            /**
+             * Market Risk If Ineligible
+             * @description Under BA-CVA the hedges of the exposure -- rates, currency, shares -- are not eligible (MAR50.18): the market-risk capital they then add (MAR50.11), by the FRTB standardised approach, on a trading book that holds nothing else, a vega at an expiry of one year
+             */
+            market_risk_if_ineligible: number;
+        };
+        /**
          * SaCvaOut
          * @description The standardised approach for CVA risk (MAR50), from the sensitivities
          *     of the unilateral CVA. The reporting currency is the dollar.
@@ -7271,6 +7533,8 @@ export interface components {
              * @description The shares of the netting set, if any
              */
             equities: components["schemas"]["SaCvaEquity"][];
+            /** @description When the request gives cva_hedges */
+            hedged?: components["schemas"]["SaCvaHedgedOut"] | null;
             /**
              * Interest Rate Delta
              * @description Sensitivity to the risk-free yield of each tenor, per unit
@@ -8104,6 +8368,10 @@ export interface components {
             dva: components["schemas"]["Estimate"];
             fba: components["schemas"]["Estimate"];
             fca: components["schemas"]["Estimate"];
+            /** @description With a capital only */
+            kva?: components["schemas"]["Estimate"] | null;
+            /** @description With an initial margin only */
+            mva?: components["schemas"]["Estimate"] | null;
         };
         /** SeriesValue */
         SeriesValue: {
@@ -9811,6 +10079,7 @@ export interface components {
             equity_correlations: components["schemas"]["EquityCorrelation"][];
             foreign?: components["schemas"]["ForeignMarket"] | null;
             historical: components["schemas"]["HistoricalDynamics"] | null;
+            historical_currencies?: components["schemas"]["HistoricalCurrencies"] | null;
             hull_white: components["schemas"]["HullWhiteInput"];
             own: components["schemas"]["CreditInput"];
             /** Recovery */
@@ -10085,9 +10354,8 @@ export interface components {
         };
         /**
          * XvaSensitivitiesRequest
-         * @description The netting set whose CVA, DVA and FVA are differentiated to every
-         *     market quote: every trade but a script, with or without variation
-         *     margin.
+         * @description The netting set whose adjustments are differentiated to every market
+         *     quote: every trade but a script, with or without margin.
          */
         XvaSensitivitiesRequest: {
             /**
@@ -10095,6 +10363,8 @@ export interface components {
              * @default 0
              */
             borrowing_spread: number;
+            /** @description Also differentiate the KVA, on this capital. Not with a stressed calibration, an exposure at default path by path or a leverage_ratio; sa_ccr takes neither a Bermudan nor an option beside a second factor: `auto` then leaves the KVA out and says so. None: no KVA */
+            capital?: components["schemas"]["CapitalInput"] | null;
             /**
              * Counterparty Issuer
              * @description A named issuer, whose credit curve is then built from its traded CDS (keys: `ISSUERS` in xva/issuers.py), its rating keeping the regulatory parameters. Refused unless the server turned these curves on. None: the curve of the rating
@@ -10108,6 +10378,8 @@ export interface components {
             counterparty_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
             /** @description None for an uncollateralised netting set */
             csa?: components["schemas"]["CsaInput"] | null;
+            /** @description Also compute the capital of the hedged CVA, in `sa_cva.hedged`. No other figure moves */
+            cva_hedges?: components["schemas"]["CvaHedgesInput"] | null;
             /**
              * Equity Buckets
              * @description The SA-CVA bucket of each share, by ticker (MAR50.70, Table 11): 1 to 4 large caps of emerging markets and 5 to 8 of advanced economies, by sector; 9 and 10 small caps; 11 other sector; 12 and 13 qualified indices. A share left out is in bucket 11, the S&P 500 in bucket 12
@@ -10136,6 +10408,11 @@ export interface components {
              * @enum {string}
              */
             own_rating: "AAA" | "AA" | "A" | "BBB" | "BB" | "B" | "CCC";
+            /**
+             * Own Wrong Way Risk
+             * @description As in the valuation; needs wrong_way_everywhere
+             */
+            own_wrong_way_risk?: number;
             /**
              * Paths
              * @default 5000
@@ -10169,6 +10446,16 @@ export interface components {
              * @description For a netting set with euros or shares: the volatility of the exchange rate and of each share changes with time, one per period, so that the simulation reprices the at-the-money option of every expiry traded (for a share, the smile at the calibration option's distance from the forward). False, the default: one volatility, that of the longest option
              */
             volatility_term_structure?: boolean;
+            /**
+             * Wrong Way Everywhere
+             * @description Every adjustment under the scenario of wrong_way_risk, the unilateral CVA and the SA-CVA capital included. Not with the capital of the internal models method
+             */
+            wrong_way_everywhere?: boolean;
+            /**
+             * Wrong Way Risk
+             * @description As in the valuation: the CVA and the DVA, and their sensitivities, are then those of this scenario
+             */
+            wrong_way_risk?: number;
         };
         /** XvaSensitivitiesResponse */
         XvaSensitivitiesResponse: {
@@ -10214,7 +10501,7 @@ export interface components {
             model_risks: components["schemas"]["AdjustmentRisks"][];
             /**
              * Others
-             * @description Losses given default and funding spreads
+             * @description Losses given default and funding spreads; the initial margin's spread, the cost of capital and the wrong-way parameters when they are used
              */
             others: components["schemas"]["AdjustmentRisks"][];
             /** Own Credit */

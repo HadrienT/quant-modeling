@@ -38,6 +38,7 @@ from api.app.audit.store import set_store_for_testing
 from api.app.main import app
 from api.app.routers import xva as xva_router
 from api.app.xva import calculation
+from api.app.xva_schemas import XvaResponse
 
 client = TestClient(app)
 
@@ -111,6 +112,35 @@ def _history() -> pd.Series:
     return pd.Series(values, index=index)
 
 
+def _noise(k: int, salt: float) -> float:
+    x = math.sin(12.9898 * k + salt) * 43758.5453
+    return 2.0 * (x - math.floor(x)) - 1.0
+
+
+def stub_euro_history(monkeypatch, dollar=None) -> None:
+    """The euro rate, which follows the dollar one in part around 1.5 %, and
+    dollars per euro, on the days of the dollar history."""
+    dollar = _history() if dollar is None else dollar
+    euro, spot, own, level = [], {}, 0.0, math.log(1.1)
+    for k, (d, r) in enumerate(dollar.items()):
+        own = 0.998 * own + 0.03 * _noise(k, 1.7)
+        level += 0.004 * _noise(k, 4.1) + 0.0004
+        euro.append((d.date(), 0.6 * r + own))
+        spot[d.date()] = math.exp(level)
+    monkeypatch.setattr(
+        db,
+        "rates_history",
+        lambda table, series, since: [x for x in euro if x[0] >= since],
+    )
+    monkeypatch.setattr(
+        xva_fx.fx,
+        "pair_history",
+        lambda base, quote, since=None: pd.Series(
+            {d: v for d, v in spot.items() if since is None or d >= since}
+        ),
+    )
+
+
 @pytest.fixture(autouse=True)
 def store(monkeypatch):
     state = {"market": True}
@@ -143,6 +173,7 @@ def store(monkeypatch):
         lambda table, ids: (date.today(), {i: by_series[i] for i in ids}),
     )
     monkeypatch.setattr(db, "fred_series", lambda series_id, since=None: _history())
+    stub_euro_history(monkeypatch)
 
     def default_rates(agency, rating):
         if not state["default_rates"]:
@@ -223,6 +254,11 @@ def store(monkeypatch):
 
     state["euro"] = True
     monkeypatch.setattr(xva_fx, "market", two_currency_market)
+    # Every curve is stored on the day of the dollar one (test_xva_dates.py has
+    # the other case).
+    monkeypatch.setattr(
+        xva_fx, "common_day", lambda as_of, today, two_curves: (as_of, None)
+    )
     events = []
     monkeypatch.setattr(
         xva_router,
@@ -1412,22 +1448,33 @@ _ROUTE_FIELDS = {
 }
 
 
-def _expect_same_figures(got, want, path="response"):
+def _expect_same_figures(got, want, path="response", rel=1e-9, abs=1e-6):
     """Every figure of two responses, to 1e-9 of its value (a millionth of a
     currency unit for one that is zero to rounding), everything else equal."""
     if isinstance(want, dict):
         assert set(got) == set(want), path
         for key in want:
             if path != "response" or key not in _ROUTE_FIELDS:
-                _expect_same_figures(got[key], want[key], f"{path}.{key}")
+                _expect_same_figures(got[key], want[key], f"{path}.{key}", rel, abs)
     elif isinstance(want, list):
         assert len(got) == len(want), path
         for k, (a, b) in enumerate(zip(got, want)):
-            _expect_same_figures(a, b, f"{path}[{k}]")
+            _expect_same_figures(a, b, f"{path}[{k}]", rel, abs)
     elif isinstance(want, float) and got is not None:
-        assert got == pytest.approx(want, rel=1e-9, abs=1e-6), path
+        assert got == pytest.approx(want, rel=rel, abs=abs), path
     else:
         assert got == want, path
+
+
+def _expect_unmoved(got, want, body, plain):
+    """Figures of `body` that its options leave as in `plain`: to the bit when
+    both responses come from the same device by the same route. An option that
+    the card does not reduce sends its request to the cube, whose sums are the
+    reduction's to the last bits only (#1012)."""
+    if all(body[route] == plain[route] for route in ("device", "evaluation")):
+        assert got == want
+    else:
+        _expect_same_figures(got, want, "figures", rel=1e-12, abs=1e-9)
 
 
 @pytest.mark.parametrize(
@@ -1627,14 +1674,22 @@ def test_the_stressed_calibration_is_the_most_volatile_period_of_credit_stress(
     assert s["sigma"] > s["current_sigma"] and s["retained_today"] == "stressed"
     assert s["ead_today_stressed"] == k["ead_today"] > s["ead_today_current"]
     alone = run(capital={"method": "internal_model"}, historical=historical)
-    assert s["ead_today_current"] == alone["capital"]["ead_today"]
-    assert s["kva_current"]["value"] == alone["adjustments"]["kva"]
+    _expect_unmoved(
+        [s["ead_today_current"], s["kva_current"]["value"]],
+        [alone["capital"]["ead_today"], alone["adjustments"]["kva"]],
+        body,
+        alone,
+    )
     assert body["adjustments"]["kva"] <= s["kva_stressed"]["value"] + 1e-9
     assert body["adjustments"]["kva"] < s["kva_current"]["value"]
     # Off by default, and nothing but the capital moves.
     assert alone["capital"]["stressed"] is None
-    assert body["adjustments"]["cva"] == alone["adjustments"]["cva"]
-    assert body["exposure"] == alone["exposure"]
+    _expect_unmoved(
+        [body["adjustments"]["cva"], body["exposure"]],
+        [alone["adjustments"]["cva"], alone["exposure"]],
+        body,
+        alone,
+    )
     # The window is a market input of the audit record.
     names = [n for n, *_ in xva.market_inputs(xva_schemas.XvaResponse(**body))]
     assert "stressed_volatility:DGS3MO" in names
@@ -1685,9 +1740,13 @@ def test_the_ead_path_by_path_keeps_today_and_says_what_it_adds_to_the_kva():
     a, b = profile["capital"], by_path["capital"]
     assert (a["future_ead"], b["future_ead"]) == ("expected_profile", "path_by_path")
     assert a["kva_dispersion"] is None and b["stressed"] is None
-    assert b["ead_today"] == a["ead_today"]
     kva = by_path["adjustments"]["kva"]
-    assert b["kva_expected_profile"]["value"] == profile["adjustments"]["kva"]
+    _expect_unmoved(
+        [b["ead_today"], b["kva_expected_profile"]["value"]],
+        [a["ead_today"], profile["adjustments"]["kva"]],
+        by_path,
+        profile,
+    )
     assert b["kva_dispersion"]["value"] == pytest.approx(
         kva - profile["adjustments"]["kva"]
     )
@@ -1953,13 +2012,14 @@ def test_two_currencies_say_what_they_rest_on_and_what_they_cannot_do():
     assert foreign["correlation_rates"]["low"] < foreign["correlation_rates"]["value"]
     assert any("historical estimates" in w for w in body["warnings"])
     assert any("extrapolation" in w for w in body["warnings"])
-    assert [s["title"] for s in body["methodology"]][-3:] == [
+    assert [s["title"] for s in body["methodology"]][-4:] == [
         "Two currencies",
         "The volatility of the exchange rate",
         "The correlations",
+        "The real-world measure in two currencies",
     ]
-    # No real-world measure for three factors, and the reason is given.
-    assert body["risk"] is None and "one interest rate" in body["risk_unavailable"]
+    assert body["risk"] is not None and body["risk_unavailable"] is None
+    # The dynamics of one rate are those of a netting set in dollars.
     assert body["market"]["historical"] is None
     # The standardised approach describes every trade.
     assert body["capital"]["method"] == "sa_ccr"
@@ -1968,6 +2028,203 @@ def test_two_currencies_say_what_they_rest_on_and_what_they_cannot_do():
     usd = run(portfolio="single_swap")
     assert usd["market"]["foreign"] is None and usd["risk"] is not None
     assert usd["risk_unavailable"] is None
+
+
+def test_the_risk_measures_of_two_currencies_follow_the_joint_history():
+    """#154 M2: before, the pricing measure alone."""
+    body = run(portfolio="two_currencies")
+    h = body["market"]["historical_currencies"]
+    domestic, foreign = h["domestic"], h["foreign"]
+    assert (domestic["currency"], foreign["currency"]) == ("USD", "EUR")
+    # The histories: 2.5 % and 0.6 times that, moving together.
+    assert domestic["long_run_rate"] == pytest.approx(0.025, abs=0.01)
+    assert foreign["long_run_rate"] == pytest.approx(0.015, abs=0.01)
+    assert h["correlation_rates"] > 0.4
+    assert abs(h["correlation_domestic_fx"]) < 0.2
+    assert h["overridden"] == [] and h["observations"] >= 260
+    # Whole weeks only: the series ends on a Tuesday.
+    assert date.fromisoformat(h["until"]).weekday() == 4
+    # The drift is reported, and not used.
+    assert h["fx_drift"] == 0.0 and h["estimated_fx_drift"] != 0.0
+    said = " ".join(body["warnings"])
+    assert "expected to stay where it is" in said and "is not used" in said
+    assert any(
+        i[0].startswith("rate_history:DGS3MO:EUR.AAA_SPOT_3M")
+        for i in xva.market_inputs(XvaResponse.model_validate(body))
+    )
+
+    # What the request sets replaces the estimate, and moves the risk measures.
+    wild = run(portfolio="cross_currency", historical={"fx_volatility": 0.20})
+    calm = run(portfolio="cross_currency", historical={"fx_volatility": 0.05})
+    assert max(wild["risk"]["pfe"]) > 2 * max(calm["risk"]["pfe"])
+    # Prices do not depend on the historical measure.
+    assert wild["adjustments"] == calm["adjustments"]
+    assert wild["exposure"] == calm["exposure"]
+    # The bank receives the euro leg or pays it: a drift moves one tail up.
+    up = run(portfolio="fx_forward", historical={"fx_drift": 0.05})
+    down = run(portfolio="fx_forward", historical={"fx_drift": -0.05})
+    assert up["market"]["historical_currencies"]["overridden"] == ["fx_drift"]
+    assert "is not used" not in " ".join(up["warnings"])
+    assert up["risk"]["epe"] != pytest.approx(down["risk"]["epe"], rel=0.5)
+
+
+def test_two_currencies_without_a_usable_history_keep_their_prices(monkeypatch):
+    full = run(portfolio="two_currencies")
+    monkeypatch.setattr(
+        db,
+        "rates_history",
+        lambda *a: [(date(2022, 1, 3) + timedelta(days=k), 1.0 + k) for k in range(90)],
+    )
+    body = run(portfolio="two_currencies")
+    assert body["risk"] is None
+    assert "weeks" in body["risk_unavailable"] and "260" in body["risk_unavailable"]
+    assert body["market"]["historical_currencies"] is None
+    assert body["adjustments"] == full["adjustments"]
+    assert body["exposure"] == full["exposure"]
+    assert not any("real-world" in s["title"] for s in body["methodology"])
+
+
+def _weekdays(first: date, days: int) -> list:
+    found = [first + timedelta(days=k) for k in range(days)]
+    return [d for d in found if d.weekday() < 5]
+
+
+def test_the_weekly_levels_are_whole_weeks_in_a_row_up_to_the_date(monkeypatch):
+    days = _weekdays(date(2024, 1, 1), 400)
+    monkeypatch.setattr(
+        db,
+        "fred_series",
+        lambda s, since=None: pd.Series(
+            [100.0 * k for k in range(len(days))], index=pd.to_datetime(days)
+        ),
+    )
+    missing = (date(2024, 6, 3), date(2024, 6, 14))  # two weeks without a euro rate
+    monkeypatch.setattr(
+        db,
+        "rates_history",
+        lambda *a: [
+            (d, 200.0 + k)
+            for k, d in enumerate(days)
+            if not missing[0] <= d <= missing[1]
+        ],
+    )
+    monkeypatch.setattr(
+        xva_fx.fx,
+        "pair_history",
+        lambda base, quote, since: pd.Series(
+            {d: 1.0 + k / 1000 for k, d in enumerate(days)}
+        ),
+    )
+    as_of = date(2024, 12, 18)  # a Wednesday
+    levels = xva_fx.weekly_levels("USD3M", "EUR3M", date(1990, 1, 1), as_of)
+    # From the week after the gap to the last whole week before the date.
+    assert levels.index[0].date() == date(2024, 6, 21)
+    assert levels.index[-1].date() == date(2024, 12, 13)
+    assert set(levels.index.to_series().diff().dropna().dt.days) == {7}
+    # Friday's own values: rates as decimals, dollars per euro.
+    k = days.index(date(2024, 12, 13))
+    assert levels.iloc[-1].to_list() == pytest.approx(
+        [float(k), (200.0 + k) / 100.0, 1.0 + k / 1000]
+    )
+
+
+def test_each_estimate_goes_to_its_own_factor():
+    from api.app.xva import market
+    from api.app.xva_schemas import XvaRequest
+
+    req = XvaRequest(
+        portfolio="two_currencies",
+        historical={"sigma": 0.011, "foreign_sigma": 0.022, "fx_drift": 0.01},
+    )
+    h = market._historical_currencies(req, date(2024, 1, 1))
+    given = market._currencies_argument(h)
+    assert given["domestic"] == (
+        h.domestic.estimated_mean_reversion,
+        h.domestic.estimated_long_run_rate,
+        0.011,
+    )
+    assert given["foreign"] == (
+        h.foreign.estimated_mean_reversion,
+        h.foreign.estimated_long_run_rate,
+        0.022,
+    )
+    assert (given["spot_drift"], given["spot_volatility"]) == (0.01, h.fx_volatility)
+    # Nothing after the date asked for, which falls inside the history here.
+    early = market._historical_currencies(req, date(2022, 6, 1))
+    assert early.until == date(2022, 5, 27)
+    # A history that stops long before the curves is said to.
+    stale = calculation._real_world_warning
+    assert "36 days before" in stale(h, h.until + timedelta(days=36))
+    assert "days before" not in stale(h, h.until + timedelta(days=35))
+    # What the library estimates, in its order.
+    levels = xva_fx.weekly_levels(
+        "DGS3MO", "EUR.AAA_SPOT_3M", date(1990, 1, 1), date(2024, 1, 1)
+    )
+    e = qm.estimate_historical_currency_dynamics(
+        *(levels[c].to_list() for c in ("domestic", "foreign", "spot")), 7 / 365.25
+    )
+    assert given["correlations"] == e["correlations"]
+    assert h.domestic.estimated_sigma == e["domestic"]["sigma"]
+    assert h.foreign.estimated_sigma == e["foreign"]["sigma"]
+
+
+def test_the_risk_measures_never_take_the_prices_away(monkeypatch):
+    full = run(portfolio="two_currencies")
+    given = calculation._currencies_argument
+
+    def broken(h):
+        return {**given(h), "correlations": (0.9, 0.9, -0.9)}
+
+    monkeypatch.setattr(calculation, "_currencies_argument", broken)
+    failing = client.post(
+        "/api/xva/netting-set", json={"paths": PATHS, "portfolio": "two_currencies"}
+    )
+    assert failing.status_code == 200
+    assert failing.json()["adjustments"] == full["adjustments"]
+    assert failing.json()["risk"] is None
+    assert "positive definite" in failing.json()["risk_unavailable"]
+    assert any("real-world measure" in w for w in full["warnings"])
+    assert not any("real-world measure" in w for w in failing.json()["warnings"])
+    # What a netting set in dollars does not read, it says.
+    body = run(portfolio="single_swap", historical={"foreign_sigma": 0.01})
+    assert any(w.startswith("foreign_sigma: read") for w in body["warnings"])
+
+
+def test_a_euro_rate_without_mean_reversion_moves_around_todays(monkeypatch):
+    history = [
+        (d.date(), 0.5 + 0.001 * k + 0.03 * _noise(k, 1.7))
+        for k, d in enumerate(_history().index)
+    ]
+    monkeypatch.setattr(db, "rates_history", lambda *a: history)
+    body = run(portfolio="two_currencies")
+    foreign = body["market"]["historical_currencies"]["foreign"]
+    assert foreign["mean_reversion"] == 0.0 and foreign["long_run_rate"] is None
+    assert foreign["estimated_mean_reversion"] is None
+    assert body["risk"] is not None
+    assert "EUR rate shows no mean reversion" in " ".join(body["warnings"])
+    # Its level and its speed go together.
+    asked = {"foreign_mean_reversion": 0.2, "foreign_long_run_rate": 0.03}
+    both = run(portfolio="two_currencies", historical=asked)
+    foreign = both["market"]["historical_currencies"]["foreign"]
+    assert (foreign["mean_reversion"], foreign["long_run_rate"]) == (0.2, 0.03)
+    half = run(portfolio="two_currencies", historical={"foreign_long_run_rate": 0.03})
+    assert half["risk"] is None and "foreign_mean_reversion" in half["risk_unavailable"]
+    assert half["adjustments"] == body["adjustments"]
+
+
+@pytest.mark.parametrize("portfolio", ["single_swap", "two_currencies"])
+def test_the_real_world_measure_has_its_fan(portfolio):
+    """#154 P2: the quantiles of the value, under both measures."""
+    body = run(portfolio=portfolio, csa={"initial_margin": True})
+    risk, levels = body["risk"], body["exposure"]["quantile_levels"]
+    assert risk["quantile_levels"] == levels and len(levels) == 15
+    fan = risk["value_quantiles"]
+    assert len(fan) == 15 and all(len(q) == len(risk["times"]) for q in fan)
+    for low, high in zip(fan, fan[1:], strict=False):
+        assert all(a <= b for a, b in zip(low, high, strict=True))
+    # The PFE is one of its lines.
+    assert [max(v, 0.0) for v in fan[levels.index(0.95)]] == risk["pfe"]
+    assert fan != body["exposure"]["value_quantiles"]
 
 
 def test_two_currencies_under_a_csa_take_the_regression_margin():
@@ -2073,7 +2330,7 @@ def test_wrong_way_risk_in_every_adjustment_is_given_beside_the_others(store):
     for name in ("adjustments", "adjustments_uncollateralised"):
         a, w = body[name], body[name]["wrong_way"]
         # Nothing that was there moves.
-        assert {**a, "wrong_way": None} == plain[name]
+        _expect_unmoved({**a, "wrong_way": None}, plain[name], body, plain)
         assert w["cva"] == a["cva"] and w["dva"] == a["dva"]
         assert w["fva"]["value"] == pytest.approx(
             w["fca"]["value"] + w["fba"]["value"], rel=1e-12
@@ -2154,7 +2411,7 @@ def test_the_funding_of_the_collateral_of_the_day(store):
     plain, body = run(**asked), run(**asked, funding_detail=True)
     for name in ("adjustments", "adjustments_uncollateralised"):
         assert plain[name]["funding"] is None
-        assert {**body[name], "funding": None} == plain[name]
+        _expect_unmoved({**body[name], "funding": None}, plain[name], body, plain)
     a = body["adjustments_uncollateralised"]
     f = a["funding"]
     # Without collateral there is no lag to leave out.
@@ -2166,6 +2423,113 @@ def test_the_funding_of_the_collateral_of_the_day(store):
     f = body["adjustments"]["funding"]
     assert a["fca"] < f["fca"]["value"] < 0 < f["fba"]["value"] < a["fba"]
     assert f["fca"]["value"] != body["adjustments"]["fca"]
+
+
+def test_the_leverage_ratio_moves_no_other_figure():
+    asked = {
+        "portfolio": "single_swap",
+        "csa": {"threshold_counterparty": 1e5, "threshold_bank": 1e5},
+    }
+    plain = run(**asked)
+    body = run(**asked, capital={"leverage_ratio": 0.03})
+    _expect_unmoved(body["adjustments"], plain["adjustments"], body, plain)
+    for name, adjustments in (
+        ("capital", "adjustments"),
+        ("capital_uncollateralised", "adjustments_uncollateralised"),
+    ):
+        k = body[name]
+        leverage = k["leverage"]
+        assert plain[name]["leverage"] is None
+        _expect_unmoved({**k, "leverage": None}, plain[name], body, plain)
+        # LEV20.7: 3 % of the exposure, in Tier 1.
+        assert leverage["tier1_today"] == pytest.approx(
+            0.03 * leverage["exposure_today"]
+        )
+        assert leverage["risk_based_tier1_today"] == pytest.approx(
+            0.75 * (k["default_capital_today"] + k["cva_capital_today"])
+        )
+        assert leverage["risk_based_cost"]["value"] == pytest.approx(
+            0.75 * body[adjustments]["kva"]
+        )
+        assert leverage["cost"]["value"] < 0 < leverage["exposure_today"]
+        assert len(leverage["times"]) == len(leverage["expected_exposure"])
+        assert min(leverage["expected_exposure"]) >= 0
+    # Twice the minimum, twice the cost.
+    doubled = run(**asked, capital={"leverage_ratio": 0.06})["capital"]["leverage"]
+    assert doubled["cost"]["value"] == pytest.approx(
+        2 * body["capital"]["leverage"]["cost"]["value"]
+    )
+
+
+def test_the_leverage_ratio_is_refused_where_it_cannot_be_computed():
+    for capital, paths, reason in (
+        ({"leverage_ratio": 0.03, "method": "internal_model"}, PATHS, "SA-CCR"),
+        ({"leverage_ratio": 0.03}, 50_000, "leverage_ratio"),
+    ):
+        r = client.post(
+            "/api/xva/netting-set",
+            json={"portfolio": "single_swap", "paths": paths, "capital": capital},
+        )
+        assert r.status_code == 422, r.text
+        assert reason in r.text
+
+
+def test_the_capital_of_the_hedged_cva():
+    asked = {"portfolio": "two_currencies"}
+    plain = sensitivities(**asked)["sa_cva"]
+    assert plain["hedged"] is None
+    unhedged = sensitivities(**asked, cva_hedges={})["sa_cva"]
+    hedged = unhedged.pop("hedged")
+    del plain["hedged"]
+    assert unhedged == plain
+    # No hedge: the same capital, and nothing for the trading book.
+    assert hedged["market_risk_if_ineligible"] == 0.0
+    classes = [k for k in hedged if k.startswith("capital")]
+    assert len(classes) == 8
+    for name in classes:
+        assert hedged[name] == pytest.approx(plain[name])
+    rates = sensitivities(**asked, cva_hedges={"interest_rate_delta": 1.0})["sa_cva"]
+    hedged = rates["hedged"]
+    # What is left of a perfect hedge is the disallowance of MAR50.53: 1 % of
+    # the sum of the squares, tenor by tenor, in each currency.
+    euro = plain["currencies"][0]
+    weights = plain["interest_rate_risk_weights"]
+    left = sum(
+        0.01 * (w * s) ** 2
+        for side in (plain["interest_rate_delta"], euro["interest_rate_delta"])
+        for w, s in zip(weights, side, strict=True)
+    )
+    assert hedged["capital_interest_rate_delta"] == pytest.approx(math.sqrt(left))
+    # Only the hedged class moves.
+    for name in classes:
+        if name not in ("capital", "capital_interest_rate_delta"):
+            assert hedged[name] == pytest.approx(plain[name])
+    assert hedged["market_risk_if_ineligible"] > 0
+    # Protection on the counterparty is eligible under both approaches.
+    credit = sensitivities(**asked, cva_hedges={"credit_spread": 1.0})["sa_cva"]
+    assert credit["hedged"]["market_risk_if_ineligible"] == 0.0
+    assert (
+        credit["hedged"]["capital_credit_spread_delta"]
+        < plain["capital_credit_spread_delta"]
+    )
+
+
+def test_the_leverage_ratio_has_no_sensitivities():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "capital": {"leverage_ratio": 0.03}},
+    )
+    assert r.status_code == 422
+    assert "leverage_ratio" in r.text
+
+
+def test_a_hedge_that_does_not_exist_is_refused():
+    r = client.post(
+        "/api/xva/sensitivities",
+        json={"paths": PATHS, "cva_hedges": {"credit_spred": 1.0}},
+    )
+    assert r.status_code == 422
+    assert "credit_spred" in r.text
 
 
 def test_two_currencies_have_their_sensitivities_too():
@@ -2290,4 +2654,7 @@ def test_the_audit_record_names_the_inputs_of_both_currencies(store):
     names = [m.name for m in payload.market_inputs]
     assert {"sofr_swap_curve", "euribor_swap_curve", "fx_spot:EURUSD"} <= set(names)
     assert "fx_volatility:EURUSD" in names and "correlations:USD_EUR_EURUSD" in names
-    assert not any(n.startswith("rate_history") for n in names)
+    # The joint history of the three factors, not that of the dollar rate alone.
+    assert [n for n in names if n.startswith("rate_history")] == [
+        "rate_history:DGS3MO:EUR.AAA_SPOT_3M:EURUSD"
+    ]

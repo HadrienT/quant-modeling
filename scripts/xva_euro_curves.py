@@ -9,6 +9,9 @@ forward exchange rate and the fixed euro coupon come from the discount curve.
 Same seed on both sides, so the same random draws: the error of a difference is
 smaller than the errors printed, which are those of the figures under one curve.
 
+At a past date the curves, the volatilities and the exchange rate are those known
+then, but the credit spreads of the ratings are the latest stored, on both sides.
+
 It prints aggregates only: adjustments, their differences and the number of days
 each curve is stored. No rate, volatility or exchange rate. Read only; it calls
 xva.compute() itself, not the route, so it leaves no audit event. From the
@@ -82,6 +85,12 @@ def compare(today: date, paths: int) -> None:
             on = compute(portfolio, today, paths, True)
         except xva.XvaUnavailable as exc:
             print(f"\n{portfolio}, {today}: {exc}")
+            continue
+        if on.market.curve_as_of != off.market.curve_as_of:
+            print(
+                f"\n{portfolio}, {today}: not compared, one curve is valued on "
+                f"{off.market.curve_as_of} and two on {on.market.curve_as_of}"
+            )
             continue
         print(f"\n{portfolio}, curves of {off.market.curve_as_of}, in USD")
         print(f"{'':10}{'one curve':>14}{'error':>9}{'two curves':>14}{'change':>12}")

@@ -69,6 +69,26 @@ describe("counterparties of a portfolio", () => {
 		});
 	});
 
+	it("chooses the initial margin model once there is an initial margin", async () => {
+		const user = await openTab();
+		await user.click(screen.getByRole("button", { name: "New counterparty" }));
+		await user.type(screen.getByLabelText("Name"), "Acme Corp");
+		await user.click(screen.getByLabelText("Collateralised (CSA)"));
+		expect(screen.queryByLabelText("Margin model")).not.toBeInTheDocument();
+		await user.click(screen.getByLabelText("Initial margin, both ways"));
+		expect(screen.getByLabelText("Margin model")).toHaveValue("auto");
+		await user.selectOptions(
+			screen.getByLabelText("Margin model"),
+			"regression",
+		);
+		await user.click(screen.getByRole("button", { name: "Save counterparty" }));
+		await screen.findByRole("article", { name: "Acme Corp" });
+		expect(stored().counterparties![0]!.netting_sets![0]!.csa).toMatchObject({
+			initial_margin: true,
+			initial_margin_model: "regression",
+		});
+	});
+
 	it("trades a derivative under a netting set, which then keeps its counterparty", async () => {
 		const user = await openTab();
 		const add = screen.getByRole("button", {

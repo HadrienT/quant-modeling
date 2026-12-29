@@ -1,3 +1,5 @@
+import type { XvaQuoteRisk } from "@/shared/api";
+
 /** Formatting of the xVA page's figures. Money is in the curve's currency. */
 
 const INT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -19,9 +21,10 @@ export function signed(v: number | null | undefined): string {
 	return v > 0 ? `+${body}` : `−${body}`;
 }
 
-/** An unsigned amount: an exposure, a margin, a capital. */
+/** An amount without a plus sign: an exposure, a margin, a capital. */
 export function amount(v: number | null | undefined): string {
-	return v == null || Number.isNaN(v) ? dash : INT.format(v);
+	if (v == null || Number.isNaN(v)) return dash;
+	return Math.round(v) === 0 ? "0" : INT.format(v); // never "-0"
 }
 
 /** A Monte-Carlo standard error, next to the figure it qualifies; nothing
@@ -64,3 +67,10 @@ const TWO = new Intl.NumberFormat("en-US", {
 export function twoDecimals(v: number): string {
 	return TWO.format(v);
 }
+
+/** An adjustment whose sensitivities are shown. */
+export type RiskKey = "cva" | "dva" | "fca" | "fba" | "mva" | "kva";
+
+/** Null for an MVA without margin, a KVA not covered: never offered then. */
+export const riskOf = (r: XvaQuoteRisk, adjustment: RiskKey) =>
+	r[adjustment] ?? { value: 0, error: 0 };

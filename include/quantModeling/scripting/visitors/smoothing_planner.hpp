@@ -195,8 +195,12 @@ namespace quantModeling::scripting
         {
             const Value v = eval(*n.arguments[1]);
             if (const auto *target = dynamic_cast<const NodeVar *>(n.arguments[0].get()))
+            {
                 if (target->index < vars_.size())
                     vars_[target->index] = v;
+                if (target->name == NodeStepQuantity::kKnockOutVariable)
+                    weight_variable_ = static_cast<std::ptrdiff_t>(target->index);
+            }
         }
         void visit(const NodePays &n) override
         {
@@ -411,6 +415,7 @@ namespace quantModeling::scripting
             out.rebates = !rebate_events_.empty();
             if (out.rebates && linear_payments_)
                 out.linear_events.assign(linear_events_.begin(), linear_events_.end());
+            out.weight_variable = weight_variable_;
             out.thresholds = std::move(thresholds_);
             if (roots > max_roots_)
                 refuse(std::to_string(roots) + " roots a path, over the " + std::to_string(max_roots_) +
@@ -430,6 +435,7 @@ namespace quantModeling::scripting
         std::vector<SpotThreshold> thresholds_;
         std::vector<std::pair<SpotThreshold, bool>> knock_outs_; ///< the barrier, whether it knocks out above
         std::set<std::size_t> payment_events_;
+        std::ptrdiff_t weight_variable_ = -1; ///< the knock-outs' weight
         bool constant_payments_ = true;
         bool affine_payments_ = true;
         std::optional<std::size_t> linear_event_; ///< the event the affine payments read
