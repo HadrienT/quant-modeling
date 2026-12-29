@@ -960,7 +960,8 @@ def _real_world_warning(h: HistoricalCurrencies, as_of: date) -> str:
     if walks:
         text += (
             f" The history of the {' and '.join(walks)} rate shows no mean "
-            "reversion: unless set, it moves around today's level."
+            "reversion larger than its own error: unless set, it moves around "
+            "today's level."
         )
     if "fx_drift" not in h.overridden:
         text += (

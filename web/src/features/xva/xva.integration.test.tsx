@@ -415,6 +415,7 @@ describe("two currencies", () => {
 		expect(
 			within(table).getByRole("row", { name: /^EUR\/USD/ }),
 		).toHaveTextContent("today's");
+		expect(screen.queryByText(/None seen/)).not.toBeInTheDocument();
 	});
 
 	it("says which parameters were set, and which the history does not show", async () => {
@@ -440,6 +441,9 @@ describe("two currencies", () => {
 		);
 		const row = (name: RegExp) => screen.getByRole("row", { name });
 		expect(row(/^EUR 3-month rate/)).toHaveTextContent("none seen");
+		expect(
+			screen.getByText(/“None seen” does not mean there is none/),
+		).toBeInTheDocument();
 		expect(row(/^USD 3-month rate/)).toHaveTextContent(/bp set/);
 		expect(row(/^EUR\/USD/)).toHaveTextContent("2.0 % a year");
 	});

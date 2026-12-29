@@ -64,6 +64,18 @@ function rateRow(
 	};
 }
 
+/** The two-currency history starts with the euro rate's, in 2004; the dollar
+ * rate of a single-currency netting set is read since 1990. */
+const NONE_SEEN =
+	" “None seen” does not mean there is none: over these weeks the reversion is " +
+	"smaller than its own error. A netting set in dollars alone reads a longer " +
+	"history, over which the same USD rate can show one.";
+
+const rates = (two: NonNullable<XvaMarket["historical_currencies"]>) => [
+	two.domestic,
+	two.foreign,
+];
+
 /**
  * The dynamics the real-world scenarios were drawn from, each figure with the
  * error of its estimate: volatilities are known, speeds and long-run levels
@@ -156,6 +168,7 @@ export function RealWorldDynamics({ market }: { market: XvaMarket }) {
 						`of the ${two.domestic.currency} and ${two.foreign.currency} rates with the exchange rate. `}
 				Volatilities are well determined; the speed of reversion and the
 				long-run level are not, and the profiles above depend on them.
+				{two && rates(two).some((r) => r.mean_reversion === 0) && NONE_SEEN}
 			</p>
 		</section>
 	);
