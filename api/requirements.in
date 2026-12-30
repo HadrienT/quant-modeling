@@ -1,4 +1,6 @@
 fastapi
+# Imported by api/app/compute_slots.py; fastapi's own.
+anyio
 uvicorn
 pydantic
 # Market data (prices, macro) is read from the local Postgres filled by the
