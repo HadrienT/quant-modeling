@@ -3,6 +3,7 @@
 import dataclasses
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -13,7 +14,7 @@ from qmml.deep_hedging_test import compare, terms
 from qmml.hedging import replay
 from qmml.learned_barrier_hedge import BarrierBandPolicy
 from qmml.learned_hedge import TrainingSettings, batch_cvar, train
-from qmml.optimal_barrier_hedge import solve_barrier
+from qmml.optimal_barrier_hedge import knocked_out, solve_barrier
 from qmml.optimal_hedge import solve
 
 STEPS = 16
@@ -175,3 +176,118 @@ def test_training_improves_on_the_delta_it_starts_from():
         learned = replay(fresh, OPTION.payoff(fresh.spots), policy.plan(fresh), cost)
     delta = run(fresh, TableBand(table(OPTION, STEPS)), cost)
     assert risk.cvar(learned.pnl, 0.9).value < risk.cvar(delta.pnl, 0.9).value - 0.5
+
+
+# -- Each of these fails for a mistake the tests above let through ----------
+
+
+def step(spots, option, dt, nodes=60):
+    """Next spots and probabilities, Gauss-Legendre on each side of the strike
+    and of the barrier: (spots, nodes)."""
+    deviation = option.vol * math.sqrt(dt)
+    x, w = (torch.as_tensor(v) for v in np.polynomial.legendre.leggauss(nodes))
+    levels = torch.tensor([option.strike, option.barrier], dtype=torch.float64)
+    cuts = torch.log(levels / spots[:, None]) / deviation + 0.5 * deviation
+    ends = torch.full((len(spots), 1), 8.0, dtype=torch.float64)
+    edges = torch.cat([-ends, cuts.clamp(-8.0, 8.0), ends], dim=1)
+    half = 0.5 * edges.diff(dim=1)[:, :, None]
+    z = (edges[:, :-1, None] + half * (x + 1.0)).flatten(1)
+    weights = (half * w).flatten(1) * torch.exp(-0.5 * z * z) / math.sqrt(2 * math.pi)
+    return spots[:, None] * torch.exp(deviation * z - 0.5 * deviation**2), weights
+
+
+def brute_force(option, cost, aversion, x):
+    """Two dates: the lowest risk over the first position and, for each next
+    spot, over the second, all tried on the grid `x`."""
+    dt = option.expiry / 2
+    start = torch.tensor([100.0], dtype=torch.float64)
+    first, w = (v[0] for v in step(start, option, dt))
+    last, v = step(first, option, dt)
+    owed = torch.clamp(last - option.strike, min=0.0) * (last < option.barrier)
+    e = aversion * (owed[:, :, None] - (last - first[:, None])[:, :, None] * x)
+    q = torch.logsumexp(e + torch.log(v)[:, :, None], 1) / aversion
+    trade = cost * first[:, None, None] * (x[None, :, None] - x[None, None, :]).abs()
+    alive = (q[:, :, None] + trade).amin(1)
+    sale = cost * first[:, None] * x.abs()
+    ahead = torch.where((first < option.barrier)[:, None], alive, sale)
+    e = aversion * (ahead - (first[:, None] - 100.0) * x)
+    now = torch.logsumexp(e + torch.log(w)[:, None], 0) / aversion
+    return (now + cost * 100.0 * x.abs()).min().item()
+
+
+@pytest.mark.parametrize(
+    "strike, cost, aversion", [(100, 0.0, 1.0), (100, 0.01, 1.0), (80, 0.005, 0.05)]
+)
+def test_dynamic_programme_against_brute_force_on_two_dates(strike, cost, aversion):
+    option = UpAndOutCall(float(strike), 112.0, 0.25, 0.2)
+    grid = torch.linspace(-1.5, 1.5, 301, dtype=torch.float64)
+    expected = brute_force(option, cost, aversion, grid)
+    found = solve_barrier(option, 100.0, 2, cost, aversion, 601, 301, 48, (-1.5, 1.5))
+    assert found.price == pytest.approx(expected, abs=3e-4)
+
+
+def test_knocked_out_part_pays_the_sale():
+    """Against a plain sum on a fine grid."""
+    spot, deviation, a = 112.0, 0.05, 0.05
+    xs = np.array([-2.0, 0.0, 1.0])
+    for cost in (0.0, 0.03):
+        found = knocked_out(
+            OPTION, np.array([math.log(spot)]), deviation, cost, a, xs, 48
+        )[0]
+        z = np.linspace(-8.0, 8.0, 400_001)
+        ahead = spot * np.exp(deviation * z - 0.5 * deviation**2)
+        density = np.exp(-0.5 * z * z) / math.sqrt(2 * math.pi) * (z[1] - z[0])
+        for x, value in zip(xs, found):
+            e = np.exp(a * (cost * ahead * abs(x) - x * (ahead - spot)))
+            expected = (e * density)[ahead >= OPTION.barrier].sum()
+            assert math.exp(value) == pytest.approx(expected, rel=1e-4)
+
+
+def test_closing_at_expiry_is_free_on_both_sides_of_the_barrier():
+    """One date: no cost but the first trade, whatever happens at expiry."""
+    option = dataclasses.replace(OPTION, strike=80.0, barrier=112.0)
+    c, a = 0.005, 0.05
+    grid = torch.linspace(-4.0, 1.5, 1101, dtype=torch.float64)
+    last, v = step(torch.tensor([100.0], dtype=torch.float64), option, option.expiry)
+    owed = torch.clamp(last - option.strike, min=0.0) * (last < option.barrier)
+    e = a * (owed[0][:, None] - (last[0] - 100.0)[:, None] * grid)
+    risk_of = torch.logsumexp(e + torch.log(v[0])[:, None], 0) / a
+    expected = (risk_of + c * 100.0 * grid.abs()).min().item()
+    found = solve_barrier(option, 100.0, 1, c, a, 601, 1101, 48, (-4.0, 1.5))
+    assert found.price == pytest.approx(expected, abs=3e-4)
+
+
+def test_table_reads_the_same_delta_along_paths_and_its_gamma():
+    t = table(OPTION, STEPS)
+    market = paths.black_scholes(200, STEPS, 5, 100.0, 0.2, 0.25)
+    spots = market.spots[:, :-1].clamp(max=114.0)
+    along = t.every_delta(spots)
+    for k in range(STEPS):
+        one = t.read(t.deltas, market.times[k], spots[:, k])
+        assert torch.allclose(along[:, k], one, atol=1e-12)
+    time = market.times[8]
+    s = torch.linspace(90.0, 113.0, 40, dtype=torch.float64)
+    bump = 0.05
+    up, down = (t.read(t.deltas, time, s + b) for b in (bump, -bump))
+    gamma = t.read(t.gammas, time, s)
+    assert torch.allclose((up - down) / (2 * bump), gamma, atol=1e-3)
+
+
+def test_aware_policy_without_its_weight_on_the_gains_is_the_blind_one(market):
+    blind = BarrierBandPolicy(OPTION, 8, False, 118.0)
+    blind.start(3)
+    aware = BarrierBandPolicy(OPTION, 8, True, 118.0)
+    state = blind.state_dict()
+    for name, value in aware.state_dict().items():
+        if value.shape != state[name].shape:
+            padded = value.clone() if value.ndim == 1 else torch.zeros_like(value)
+            padded[..., :-1] = state[name]
+            state[name] = padded
+    aware.load_state_dict(state)
+    few = paths.Paths(market.times, market.spots[:2000])
+    with torch.no_grad():
+        a, b = (
+            replay(few, OPTION.payoff(few.spots), p.plan(few), 0.01).positions
+            for p in (blind, aware)
+        )
+    assert torch.allclose(a, b, atol=1e-12)

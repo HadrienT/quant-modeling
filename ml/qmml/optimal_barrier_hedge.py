@@ -39,6 +39,30 @@ def _panels(start: np.ndarray, end: np.ndarray, nodes: int) -> tuple[np.ndarray,
     return z, weights
 
 
+def knocked_out(
+    option: UpAndOutCall,
+    logs: np.ndarray,
+    deviation: float,
+    cost: float,
+    aversion: float,
+    xs: np.ndarray,
+    nodes: int,
+) -> np.ndarray:
+    """log E[exp(a [c S' |x| - x (S' - S)]) ; S' >= B], by spot and position."""
+    start = (math.log(option.barrier) - logs) / deviation + 0.5 * deviation
+    start = np.clip(start, -TAIL, TAIL)
+    z, log_weights = _panels(start, np.full(len(logs), TAIL), nodes)
+    spots = np.exp(logs)
+    total = np.full((len(logs), len(xs)), -np.inf)
+    for j in range(nodes):
+        ahead = np.exp(logs + deviation * z[:, j] - 0.5 * deviation**2)
+        gain = xs * (ahead - spots)[:, None]
+        sale = cost * ahead[:, None] * np.abs(xs)
+        term = log_weights[:, j][:, None] + aversion * (sale - gain)
+        total = np.logaddexp(total, term)
+    return total
+
+
 def solve_barrier(
     option: UpAndOutCall,
     spot: float,
@@ -66,9 +90,8 @@ def solve_barrier(
     to_strike = np.clip(
         (math.log(option.strike) - logs) / deviation + drift, -TAIL, TAIL
     )
-    floor, ceiling = np.full(spot_points, -TAIL), np.full(spot_points, TAIL)
+    floor = np.full(spot_points, -TAIL)
     below = _panels(floor, to_barrier, nodes)
-    beyond = _panels(to_barrier, ceiling, nodes)
     # The payoff has a kink at the strike: the last step has a panel more.
     last = [
         np.concatenate(parts, axis=1)
@@ -83,19 +106,12 @@ def solve_barrier(
     value = np.empty((spot_points, position_points))
     lows = np.empty((steps, spot_points))
     highs = np.empty((steps, spot_points))
-    knocked = None
+    # The same at every date, but for the sale, which is free at expiry.
+    sold = knocked_out(option, logs, deviation, cost, aversion, xs, nodes)
+    sold_free = knocked_out(option, logs, deviation, 0.0, aversion, xs, nodes)
     for k in range(steps - 1, -1, -1):
         final = k == steps - 1
-        if final or knocked is None or k == steps - 2:
-            # The part beyond the barrier is the same at every earlier date.
-            knocked = np.full((spot_points, position_points), -np.inf)
-            for j in range(nodes):
-                ahead = next_spot(beyond[0][:, j])
-                gain = xs * (ahead - spots)[:, None]
-                sale = 0.0 if final else cost * ahead[:, None] * np.abs(xs)
-                term = beyond[1][:, j][:, None] + aversion * (sale - gain)
-                knocked = np.logaddexp(knocked, term)
-        exponent = knocked
+        exponent = sold_free if final else sold
         z, log_weights = last if final else below
         for j in range(z.shape[1]):
             ahead = next_spot(z[:, j])
