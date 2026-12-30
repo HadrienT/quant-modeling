@@ -31,7 +31,7 @@ usual cost**; at expiry closing is free, as in M8 and M9.
 | The position is closed when the barrier is touched | same two |
 | **The desk's rule: hedge as if the barrier were further away**; "common industry practice" for Shreve, "barrier shifting" for Clark | same; Bouzoubaa, Osseiran 2010, §10.3.1; Bossu 2014, §1-1.3 (KB) |
 | Discrete dates change the price of a barrier noticeably, so the model delta is computed for the 64 dates, by quadrature, not from the continuous formula | Broadie, Glasserman, Kou 1997 (KB `broadie-et-al-1997-...`); Gatheral 2006, ch. 9 (KB) |
-| Whalley-Wilmott's band depends on the square of gamma's root, so it holds whatever its sign | Whalley, Wilmott 1997, eq. 3.10 (KB) |
+| The width of Whalley and Wilmott's band depends on gamma squared, so it holds whatever its sign | Whalley, Wilmott 1997, eq. 3.10 (KB) |
 | Leland's volatility is justified for a convex payoff. This one is not, and his equation is ill-posed for a Leland number of 1 or more | Wei, Erlangga, Zhumakhanova 2020, §1 (KB `arxiv-2010.13541`) |
 | Exact optimum under exponential utility: dynamic programming on (spot, position) | Hodges, Neuberger 1989 (KB) |
 | **Under the CVaR the state has to include the cost accumulated so far** | Bäuerle, Ott 2011, as used by Carpin, Chow, Pavone 2016 ([arXiv 1602.05130](https://arxiv.org/abs/1602.05130)) and Ugurlu 2015 ([arXiv 1501.02518](https://arxiv.org/abs/1501.02518), th. 2.2 and 2.3). **Not in the KB**; the original was not read |
@@ -127,3 +127,20 @@ expiry favours whoever holds a large position then, the plain delta first.
 - The aversion 0.3 was chosen by looking at the size of the losses.
 
 ## Amendments
+
+**2026-12-30, after the tuning, before any final training.** The grid chose
+`124-0.02` (validation CVaR 95 %, premium not deducted, training seed 0):
+
+| Centre, learning rate | Cost 0.05 % | Cost 1 % | Sum |
+|---|---|---|---|
+| 120, 0.005 | 4.8399 | 6.7777 | 11.6176 |
+| 120, 0.02 | 4.5071 | 6.5681 | 11.0752 |
+| 124, 0.005 | 4.6942 | 6.6630 | 11.3572 |
+| **124, 0.02** | 4.4746 | 6.4802 | **10.9548** |
+| 128, 0.005 | 4.7438 | 6.7014 | 11.4452 |
+| 128, 0.02 | 4.5329 | 6.5757 | 11.1086 |
+
+One training seed each. The higher rate wins at the three centres, so a still
+higher one, or more iterations, might do better: the grid is not extended. No
+criterion changes. The final trainings run on a GPU; paths and initial weights
+come from the CPU's generator on every device.
