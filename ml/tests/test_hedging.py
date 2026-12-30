@@ -347,3 +347,17 @@ def test_training_is_deterministic_and_learns(kind):
         learned = risk.cvar(run(m, policy, 0.002).pnl, 0.5).value
     naked = risk.cvar(-CALL.payoff(m.spots), 0.5).value
     assert learned < 0.75 * naked
+
+
+def test_training_draws_new_paths_at_every_iteration():
+    seeds = []
+
+    def draw(count, seed):
+        seeds.append(seed)
+        return paths.black_scholes(count, 4, seed, SPOT, VOL, EXPIRY)
+
+    for seed in (0, 1):
+        policy = BandPolicy(100.0, 0.25, 0.1, 4)
+        settings = TrainingSettings(iterations=3, batch_paths=64, seed=seed)
+        train(draw, CALL.payoff, policy, 0.0, batch_cvar(0.5), settings)
+    assert len(set(seeds)) == 6

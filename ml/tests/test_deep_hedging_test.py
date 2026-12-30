@@ -5,7 +5,14 @@ import math
 import pytest
 import torch
 
-from qmml.deep_hedging_test import T4, compare, terms
+from qmml.deep_hedging_test import (
+    T4,
+    best_classical,
+    compare,
+    holm_passed,
+    terms,
+    within,
+)
 
 
 def test_student_closed_form():
@@ -31,3 +38,28 @@ def test_paired_error_is_the_spread_of_repeated_differences(measure):
         errors.append((ta - tb).std().item() / math.sqrt(4_000))
     spread = torch.tensor(gaps).std().item()
     assert sum(errors) / len(errors) == pytest.approx(spread, rel=0.15)
+
+
+def test_verdict_rules():
+    assert holm_passed({1: 0.008, 2: 0.012, 3: 0.024}) == {1: True, 2: True, 3: True}
+    # 0.013 > 0.025 / 2 fails, and so does everything after it.
+    assert holm_passed({1: 0.024, 2: 0.013, 3: 0.001}) == {
+        3: True,
+        2: False,
+        1: False,
+    }
+    assert holm_passed({1: 0.009, 2: 0.009}) == {1: True, 2: True}
+    assert not any(holm_passed({1: 0.009, 2: 0.009, 3: 0.009}).values())
+    assert within({"mean": 0.01, "half_width": 0.009}, 0.02)
+    assert not within({"mean": 0.01, "half_width": 0.011}, 0.02)
+    names = ["Leland|1 d|1.60", "Whalley|a = 32|1.70", "Hodges-Neuberger|a = 4|1.40"]
+    assert best_classical(names) == "Leland|1 d|1.60"
+
+
+def test_monte_carlo_error_enters_the_comparison():
+    x = torch.randn(1_000, generator=torch.Generator().manual_seed(3)).double()
+    zero = (0.0, torch.zeros(1_000, dtype=torch.float64))
+    result = compare([(0.1, x)] * 5, zero)
+    assert result["seed_error"] == 0.0
+    expected = T4 * x.std().item() / math.sqrt(1_000)
+    assert result["half_width"] == pytest.approx(expected)

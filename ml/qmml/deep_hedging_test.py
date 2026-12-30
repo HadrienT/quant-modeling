@@ -14,6 +14,7 @@ import json
 import math
 import multiprocessing
 from pathlib import Path
+from typing import Iterable
 
 import torch
 
@@ -76,6 +77,31 @@ def compare(
         "worst_seed": gaps.max().item(),
         "best_seed": gaps.min().item(),
     }
+
+
+def within(gap: dict[str, float], allowance: float) -> bool:
+    """The upper end of the interval of the difference is at most `allowance`."""
+    return gap["mean"] + gap["half_width"] <= allowance
+
+
+def holm_passed(
+    p_values: dict[float, float], level: float = 0.025
+) -> dict[float, bool]:
+    """Holm: the k-th smallest p-value against level / (n - k), k from 0, and
+    everything fails from the first failure on. One-sided at 2.5 %: the upper
+    end of a 95 % interval below 0."""
+    passed, going = {}, True
+    for rank, key in enumerate(sorted(p_values, key=lambda k: p_values[k])):
+        going = going and p_values[key] <= level / (len(p_values) - rank)
+        passed[key] = going
+    return passed
+
+
+def best_classical(names: Iterable[str]) -> str:
+    """The lowest validation CVaR, the last field of the names `tuned_rules`
+    gives, among the rules that are not the dynamic programme."""
+    classical = [n for n in names if not n.startswith("Hodges")]
+    return min(classical, key=lambda n: float(n.split("|")[2]))
 
 
 def solved(args: tuple[float, float, int, int]) -> OptimalBand:
@@ -168,7 +194,7 @@ def main() -> None:
         found = terms(hedge(market, optimum, cost).pnl, "entropic1")
         gap = compare(networks("entropic1", cost), found)
         gap["optimal_price"] = optimum.price
-        gap["passed"] = gap["mean"] + gap["half_width"] <= 0.02
+        gap["passed"] = within(gap, 0.02)
         exact[f"{cost:g}"] = gap
     report["H1"] = exact
 
@@ -220,8 +246,7 @@ def main() -> None:
             name: terms(hedge(market, policy, cost, stride).pnl, "cvar95")
             for name, (stride, policy) in chosen.items()
         }
-        classical = [n for n in scores if not n.startswith("Hodges")]
-        best = min(classical, key=lambda n: float(n.split("|")[2]))
+        best = best_classical(scores)
         every_day = terms(
             hedge(market, rules(cost, STEPS)["delta, every date"][""][1], cost).pnl,
             "cvar95",
@@ -240,15 +265,10 @@ def main() -> None:
         }
         holm[cost] = entry["against_best_classical"]["p_not_better"]
         main_table[f"{cost:g}"] = entry
-    # Holm: the k-th smallest p-value against 5 % / (3 - k), stop at a failure.
-    # One-sided at 2.5 %, which is the upper end of a 95 % interval below 0.
-    going = True
-    for rank, cost in enumerate(sorted(holm, key=lambda c: holm[c])):
-        going = going and holm[cost] <= 0.025 / (len(holm) - rank)
-        main_table[f"{cost:g}"]["H4_passed"] = going
+    for cost, passed in holm_passed(holm).items():
+        main_table[f"{cost:g}"]["H4_passed"] = passed
     for entry in main_table.values():
-        d = entry["against_delta"]
-        entry["H5_passed"] = d["mean"] + d["half_width"] <= 0
+        entry["H5_passed"] = within(entry["against_delta"], 0.0)
     report["H4_H5"] = main_table
 
     args.out.write_text(json.dumps(report, indent=1))

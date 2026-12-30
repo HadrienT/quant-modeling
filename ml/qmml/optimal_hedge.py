@@ -12,6 +12,13 @@ simulates (closing at expiry is free):
 
 `price` is the seller's indifference price, G_0(S_0, 0). Q_k is convex in x,
 so the minimum keeps x inside a band and otherwise trades to its edge.
+
+Two limits. With lognormal steps the exponential moment is infinite for any
+x < 1: this is the optimum for steps truncated at the last quadrature node, as
+any finite sample is. And `price` is about 0.002 too high on the call of the
+study (a second solver without interpolation, 2026-12-30): the value is convex
+in the spot and interpolated linearly. The policies of the two solvers have the
+same risk to 0.00002, so a comparison uses the policy's risk, not `price`.
 """
 
 from __future__ import annotations
