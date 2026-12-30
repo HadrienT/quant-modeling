@@ -17,6 +17,7 @@ import multiprocessing
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 import torch
 
@@ -120,16 +121,22 @@ def run(job: Job, out: Path, device: str = "cpu") -> dict[str, object]:
     return record
 
 
-def _run(args: tuple[Job, Path, str]) -> dict[str, object]:
-    return run(*args)
+def _call(args: tuple[Any, ...]) -> dict[str, object]:
+    return args[0](*args[1:])
 
 
-def run_all(jobs: list[Job], out: Path, processes: int, devices: list[str]) -> None:
+def run_all(
+    jobs: list[Job],
+    out: Path,
+    processes: int,
+    devices: list[str],
+    runner: Callable[[Job, Path, str], dict[str, object]] = run,
+) -> None:
     out.mkdir(parents=True, exist_ok=True)
     todo = [j for j in jobs if not (out / f"{j.name}.json").exists()]
-    work = [(j, out, devices[i % len(devices)]) for i, j in enumerate(todo)]
+    work = [(runner, j, out, devices[i % len(devices)]) for i, j in enumerate(todo)]
     with multiprocessing.get_context("spawn").Pool(processes) as pool:
-        for r in pool.imap_unordered(_run, work):
+        for r in pool.imap_unordered(_call, work):
             print(
                 f"{r['config']} {r['measure']} c={r['cost']:g} n={r['steps']} "
                 f"seed {r['seed']}: {r['validation']:.4f} in {r['seconds']} s",
