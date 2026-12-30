@@ -132,6 +132,13 @@ read to the audit trail.
   framework), and the sensitivities of the CVA by adjoint differentiation. A
   portfolio's trades are booked against counterparties and netting sets,
   marked daily, and their xVA computed on stored market data.
+- **Deep hedging, tested against the exact optimum**: networks that hedge a call
+  and an up-and-out call under transaction costs, compared with the desk's rules
+  (delta, Leland, Whalley-Wilmott, barrier shift) and with Hodges and
+  Neuberger's dynamic programme, under a protocol written before the results.
+  On the call the network only equals the dynamic programme; on the barrier it
+  beats it, with a heavier extreme tail and 2 trainings out of 45 that failed
+  ([results](blueprint/wp/25-ml.md), [figure](ml/studies/m10/pnl_distributions.png)).
 - **Property-based tests over exact-number tests**: call-put parity,
   `in + out = vanilla`, monotonicity bounds, measured log-log convergence
   order — not just "this number equals that number."

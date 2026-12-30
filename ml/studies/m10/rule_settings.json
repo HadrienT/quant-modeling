@@ -1,0 +1,41 @@
+{
+ "0.0005": {
+  "Whalley-Wilmott": {
+   "setting": [
+    126.0,
+    128.0
+   ],
+   "cvar95": 1.9850518142863
+  },
+  "Hodges-Neuberger": {
+   "aversion": 1.4142135623730951,
+   "cvar95": 1.682721366890684
+  }
+ },
+ "0.002": {
+  "Whalley-Wilmott": {
+   "setting": [
+    127.0,
+    22.6
+   ],
+   "cvar95": 2.4618073762947636
+  },
+  "Hodges-Neuberger": {
+   "aversion": 1.681792830507429,
+   "cvar95": 2.105414347058404
+  }
+ },
+ "0.01": {
+  "Whalley-Wilmott": {
+   "setting": [
+    128.0,
+    2.8
+   ],
+   "cvar95": 4.189663843672088
+  },
+  "Hodges-Neuberger": {
+   "aversion": 2.0,
+   "cvar95": 3.577399018729455
+  }
+ }
+}
