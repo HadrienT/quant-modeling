@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { SITE } from "@/shared/config";
 import { ContactLink, LegalPage, Section } from "./LegalPage";
 
-/** Mentions légales: what French law (LCEN art. 6-III) asks a site to state. */
+/** Mentions légales: what French law (LCEN art. 1-1, formerly 6-III) asks a site to state. */
 export default function LegalNoticePage() {
 	return (
 		<LegalPage title="Legal notice">
@@ -51,11 +51,25 @@ export default function LegalNoticePage() {
 
 			<Section title="Market data">
 				<p>
-					Prices, option chains, dividend yields and rates come from public
-					sources: the Federal Reserve Bank of St. Louis (FRED), the European
-					Central Bank, the Bank of England and Yahoo Finance. They remain the
-					property of those providers, are shown for illustration, and may be
-					delayed, incomplete or wrong. They must not be used to trade.
+					The data come from third parties. Share prices, dividends and option
+					quotes: Yahoo Finance. History of index options: ThetaData and
+					OptionsDX. Rates: the Federal Reserve Bank of St. Louis (FRED), the
+					European Central Bank, the Bank of England, the Swiss National Bank,
+					the Bank of Japan and Japan&apos;s Ministry of Finance. Credit spreads
+					and corporate yields: ICE Data Indices and Moody&apos;s, through FRED.
+					Traded swaps, swaptions and currency options: DTCC. Company accounts:
+					the SEC. Default rates by rating: ESMA. Factor returns: Kenneth
+					French&apos;s data library. Index membership and sectors: Wikipedia.
+				</p>
+				<p>
+					They remain the property of those providers or of the owners they
+					name, and the MIT licence of the code does not cover them. They are
+					shown for illustration, and may be delayed, incomplete or wrong. They
+					must not be used to trade.
+				</p>
+				<p>
+					This product uses the FRED® API but is not endorsed or certified by
+					the Federal Reserve Bank of St. Louis.
 				</p>
 			</Section>
 

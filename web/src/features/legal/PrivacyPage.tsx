@@ -9,11 +9,12 @@ export default function PrivacyPage() {
 		<LegalPage title="Privacy policy">
 			<Section title="In short">
 				<p>
-					No advertising, no analytics, no third-party scripts, no tracking
-					cookies. The site collects what it needs to run, keeps it on its own
-					server, and sells none of it. Three companies see part of it, only to
-					carry the traffic, to sign you in with Google if you choose to, and to
-					answer your messages to the assistants.
+					No advertising, no analytics, no tracking cookies. The only script
+					that is not the site&apos;s own is Cloudflare&apos;s, which tells
+					people from robots. The site collects what it needs to run, keeps it
+					on its own server, and sells none of it. Three companies see part of
+					it, only to carry the traffic, to sign you in with Google if you
+					choose to, and to answer your messages to the assistants.
 				</p>
 			</Section>
 
@@ -38,10 +39,13 @@ export default function PrivacyPage() {
 					used in the audit trail.
 				</p>
 				<p>
-					The only cookie is set while you sign in with Google: it holds a
-					random value that protects the sign-in against forgery, and lasts ten
-					minutes. Both are strictly necessary to the service you ask for, so
-					they need no consent and there is no cookie banner.
+					The site itself sets one cookie, while you sign in with Google: it
+					holds a random value that protects the sign-in against forgery, and
+					lasts ten minutes. Cloudflare, which carries the traffic, adds a
+					script to each page to detect robots, and may keep its result in a
+					cookie of its own (cf_clearance or __cf_bm). All of these serve the
+					functions you ask for or the security of the site, not tracking, so
+					there is no cookie banner.
 				</p>
 			</Section>
 
@@ -69,8 +73,16 @@ export default function PrivacyPage() {
 					>
 						deletes them within 30 days
 					</a>
-					, except in the cases its policy lists. Nobody else: the servers, the
-					database and the logs are all run by the publisher.
+					, except in the cases its policy lists. An email you write to the
+					contact address goes through the publisher&apos;s email provider.
+					Nobody else: the servers, the database and the logs are all run by the
+					publisher.
+				</p>
+				<p>
+					These companies may process data in the United States. For Anthropic,
+					the transfer rests on the standard contractual clauses of its data
+					processing addendum. Google handles your sign-in under its own privacy
+					policy.
 				</p>
 			</Section>
 
@@ -100,8 +112,8 @@ export default function PrivacyPage() {
 				<p>
 					HTTPS everywhere, passwords stored only as bcrypt hashes, IP addresses
 					hashed in the audit trail, no port of the server open to the internet,
-					and a strict content security policy that forbids any third-party
-					script.
+					and a strict content security policy: the browser runs only the
+					site&apos;s own scripts and Cloudflare&apos;s robot detection.
 				</p>
 			</Section>
 		</LegalPage>

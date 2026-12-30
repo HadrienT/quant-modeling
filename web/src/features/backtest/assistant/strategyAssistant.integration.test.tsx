@@ -109,6 +109,8 @@ describe("strategy assistant", () => {
 		expect(sent[1]!.messages.at(-1)!.content).toBe("The S&P 500 members");
 
 		expect(await screen.findByText(/members of "sp500_members"/)).toBeTruthy();
+		// Said during the conversation too, not only on the empty panel.
+		expect(screen.getByText(/You are talking to an AI/)).toBeTruthy();
 		const run = screen.getByRole("button", { name: "Run" });
 		expect(run).toHaveProperty("disabled", true);
 		expect(runBody).toBeNull();

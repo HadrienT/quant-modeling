@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSessionActions } from "@/shared/session";
-import { Button } from "@/shared/ui";
+import { AiNotice, Button } from "@/shared/ui";
 import { AssistantStatus, AssistantStatusNotice } from "./AssistantStatus";
 import { MessageBody } from "./MessageBody";
 import { useAssistantChat, type EditorContext } from "./useAssistantChat";
@@ -76,6 +76,7 @@ export function AssistantPanel({
 					</Button>
 				)}
 			</div>
+			<AiNotice />
 			<AssistantStatusNotice />
 			<div className="flex max-h-[28rem] min-h-40 flex-col gap-3 overflow-y-auto">
 				{chat.messages.length === 0 ? (
