@@ -79,6 +79,12 @@ def _isolated_store_and_caches(tmp_path, monkeypatch):
             importlib.import_module(f"{root}.path_budget").forget()
         except ImportError:
             pass
+    # Every test signs in from the same address.
+    for root in ("app", "api.app"):
+        try:
+            importlib.import_module(f"{root}.auth").reset_rate_limits()
+        except ImportError:
+            pass
     yield
     for _, market_snapshot, stochastic_vol in trees:
         market_snapshot.clear_caches()

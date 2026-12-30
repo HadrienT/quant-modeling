@@ -94,6 +94,21 @@ namespace quantModeling
         /// a share of the threads: the blocks are where the regression's sums
         /// are cut, hence its bits (issue #782).
         static constexpr std::size_t kInductionBlock = 2048;
+
+        /// The pilot keeps a row of all its paths per date: an automatic
+        /// count is lowered to what this holds (512 MB: 35 000 paths over 370
+        /// dates of a two-regressor rule on a stochastic volatility, 125 000
+        /// over 250 dates of one regressor), and a rule left with fewer than
+        /// kLeastPilotPaths is refused.
+        static constexpr std::size_t kPilotBytes = std::size_t{512} << 20;
+        static constexpr int kLeastPilotPaths = 4000;
+
+        /// The bytes of one pilot path at one date: reached, exercised value,
+        /// regressors, the hedge's two states.
+        static constexpr std::size_t pilot_bytes(std::size_t regressors, bool hedged)
+        {
+            return sizeof(char) + sizeof(double) * (1 + regressors + (hedged ? 2 : 0));
+        }
     };
 
     struct LsmReport
@@ -189,10 +204,17 @@ namespace quantModeling
         const int least_paths = control             ? LsmSettings::kVolPilotPaths
                                 : on_stochastic_vol ? LsmSettings::kUnhedgedVolPilotPaths
                                                     : 20000;
+        const std::size_t held = LsmSettings::kPilotBytes /
+                                 (std::max<std::size_t>(n_events, 1) *
+                                  LsmSettings::pilot_bytes(product.exercise_regressors(), control));
+        if (settings.pilot_paths <= 0 && held < static_cast<std::size_t>(LsmSettings::kLeastPilotPaths))
+            throw InvalidInput("exercise(): " + std::to_string(n_events) +
+                               " dates are too many to fit an exercise rule on: use fewer dates");
         const int n_pilot =
             settings.pilot_paths > 0
                 ? settings.pilot_paths
-                : std::min(200000, std::max(least_paths, pricing_paths / 4));
+                : static_cast<int>(std::min<std::size_t>(
+                      held, static_cast<std::size_t>(std::min(200000, std::max(least_paths, pricing_paths / 4)))));
         report.pilot_paths = n_pilot;
 
         // What the pilot leaves, a row of all the paths per date (#782): the

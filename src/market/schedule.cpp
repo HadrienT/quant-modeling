@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <string>
 #include <utility>
 
 namespace quantModeling
@@ -17,6 +18,12 @@ namespace quantModeling
             v.erase(std::unique(v.begin(), v.end()), v.end());
         }
 
+        void check_size(std::size_t dates)
+        {
+            if (dates >= Schedule::kMaxDates)
+                throw InvalidInput("Schedule: more than " + std::to_string(Schedule::kMaxDates) + " dates");
+        }
+
         std::vector<Date> raw_forward(const Date &eff, const Date &term,
                                       const Period &tenor)
         {
@@ -26,6 +33,7 @@ namespace quantModeling
                 const Date d = advance(eff, Period{tenor.n * k, tenor.unit});
                 if (!(d < term))
                     break;
+                check_size(out.size());
                 out.push_back(d);
             }
             out.push_back(term);
@@ -41,6 +49,7 @@ namespace quantModeling
                 const Date d = advance(term, Period{-tenor.n * k, tenor.unit});
                 if (!(eff < d))
                     break;
+                check_size(out.size());
                 out.push_back(d);
             }
             out.push_back(eff);
@@ -58,6 +67,8 @@ namespace quantModeling
             throw InvalidInput("Schedule: effective date must precede termination");
         if (rule != DateGenerationRule::Zero && tenor.n <= 0)
             throw InvalidInput("Schedule: tenor must be positive");
+        if (rule != DateGenerationRule::Zero && !tenor.within_bounds())
+            throw InvalidInput("Schedule: the tenor is longer than " + std::to_string(Period::kMaxYears) + " years");
 
         std::vector<Date> raw;
         switch (rule)

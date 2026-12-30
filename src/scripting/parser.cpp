@@ -228,8 +228,28 @@ namespace quantModeling::scripting
              tok);
     }
 
+    void Parser::check_asset_index(double index, const Token &tok) const
+    {
+        if (!(index < static_cast<double>(kMaxUnderlyings)))
+            fail("asset index too large: '" + tok.lexeme + "' (a script reads at most " +
+                     std::to_string(kMaxUnderlyings) + " underlyings, numbered from 0)",
+                 tok);
+    }
+
     std::vector<Date> Parser::parse_schedule()
     {
+        // What the calendar refuses, said where the script says it.
+        const auto located = [&](const Token &at, const auto &make)
+        {
+            try
+            {
+                return make();
+            }
+            catch (const InvalidInput &e)
+            {
+                fail(e.what(), at);
+            }
+        };
         expect(TokenKind::LParen, "'(' after 'schedule'");
         const Date start =
             to_date(expect(TokenKind::DateEvent, "a start date (YYYY-MM-DD)"));
@@ -238,7 +258,8 @@ namespace quantModeling::scripting
             to_date(expect(TokenKind::DateEvent, "an end date (YYYY-MM-DD)"));
         expect(TokenKind::Comma, "',' after the end date");
         const Token &tenor_tok = expect(TokenKind::Tenor, "a tenor (e.g. 3M, 1Y)");
-        const Period tenor = Period::parse(tenor_tok.lexeme);
+        const Period tenor = located(tenor_tok, [&]
+                                     { return Period::parse(tenor_tok.lexeme); });
         expect(TokenKind::Comma, "',' after the tenor");
         const Calendar &calendar = resolve_calendar(
             expect(TokenKind::Identifier, "a calendar name (e.g. TARGET)"));
@@ -247,7 +268,8 @@ namespace quantModeling::scripting
             TokenKind::Identifier, "a business day convention (e.g. MF)"));
         expect(TokenKind::RParen, "')' to close 'schedule(...)'");
 
-        const Schedule schedule(start, end, tenor, calendar, convention);
+        const Schedule schedule = located(tenor_tok, [&]
+                                          { return Schedule(start, end, tenor, calendar, convention); });
         return std::vector<Date>(schedule.begin(), schedule.end());
     }
 
@@ -733,6 +755,7 @@ namespace quantModeling::scripting
                     }
                     if (value < 0.0 || value != std::floor(value))
                         fail("spot(i): i must be a non-negative integer", idx);
+                    check_asset_index(value, idx);
                     node->index = static_cast<std::size_t>(value);
                 }
                 expect(TokenKind::RParen, "')' to close 'spot(...)'");
@@ -884,6 +907,7 @@ namespace quantModeling::scripting
                     }
                     if (value < 0.0 || value != std::floor(value))
                         fail(std::string(name) + "(" + letter + ", i): i must be a non-negative integer", idx);
+                    check_asset_index(value, idx);
                     node->asset = static_cast<std::size_t>(value);
                 }
                 const std::string close = std::string("')' to close '") + name + "(...)'";

@@ -70,4 +70,42 @@ namespace quantModeling
         EXPECT_FALSE(imm::is_imm_date(Date(2024, 3, 19)));
     }
 
+    TEST(Schedule, ATenorIsBounded)
+    {
+        for (const char *ok : {"200Y", "2400M", "10600W", "73200D", "-3M"})
+            EXPECT_NO_THROW(Period::parse(ok)) << ok;
+        for (const char *longer : {"201Y", "2401M", "10601W", "73201D", "2147483647D", "178956971Y", "306783379W", "-2147483648M"})
+            EXPECT_THROW(Period::parse(longer), InvalidInput) << longer;
+        // Built by hand, it is refused by the schedule and by the arithmetic.
+        const Date from(2025, 6, 3), to(2035, 6, 3);
+        for (const DateGenerationRule rule : {DateGenerationRule::Forward, DateGenerationRule::Backward})
+            EXPECT_THROW(Schedule(from, to, Period{2147483647, TimeUnit::Months}, NullCalendar::instance(),
+                                  BusinessDayConvention::Unadjusted, rule),
+                         InvalidInput);
+        for (const TimeUnit unit : {TimeUnit::Days, TimeUnit::Weeks, TimeUnit::Months, TimeUnit::Years})
+            for (const int n : {2147483647, -2147483647 - 1})
+                EXPECT_THROW(advance(from, Period{n, unit}), InvalidInput);
+    }
+
+    TEST(Schedule, TheLongestTenorGivesTheTwoEnds)
+    {
+        for (const char *tenor : {"200Y", "2400M", "10600W", "73200D"})
+        {
+            const Schedule s(Date(2025, 6, 3), Date(2035, 6, 3), Period::parse(tenor), NullCalendar::instance(),
+                             BusinessDayConvention::Unadjusted);
+            EXPECT_EQ(s.size(), 2u) << tenor;
+        }
+    }
+
+    TEST(Schedule, TheNumberOfDatesIsBounded)
+    {
+        const Date from(2000, 1, 1);
+        const auto daily = [&](const Date &to)
+        {
+            return Schedule(from, to, Period::parse("1D"), NullCalendar::instance(), BusinessDayConvention::Unadjusted).size();
+        };
+        EXPECT_EQ(daily(Date(2200, 1, 1)), 73'050u);
+        EXPECT_THROW(daily(Date(9999, 12, 31)), InvalidInput);
+    }
+
 } // namespace quantModeling
