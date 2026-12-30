@@ -72,6 +72,7 @@ services:
       # before a 429 (issue #347, deploy/RUNBOOK.md "Pricing slots").
       - QM_PRICING_SLOTS=${QM_PRICING_SLOTS:-3}
       - QM_PRICING_SLOT_WAIT_S=${QM_PRICING_SLOT_WAIT_S:-10}
+      - QM_PRICING_QUEUE=${QM_PRICING_QUEUE:-16}
       # GPU memory pools: what a request freed kept for the next one, up to
       # 6 GiB a card while the API is busy, given back to 256 MiB after 30 s
       # idle (issue #350, api/app/gpu_pool.py, deploy/RUNBOOK.md).
@@ -116,6 +117,12 @@ services:
       # disables the export; the API runs the same.
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT-http://otel-collector:4318}
       - OTEL_SERVICE_NAME=quant-modeling-api
+    # Both processes run as `quant` and need no capability; nothing in the image
+    # may gain a privilege. The limit counts threads: the engines, the GPU
+    # runtime and the kernel compiler use a few hundred.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 2048
     # Local debug only — the tunnel reaches the container over the compose
     # network, not through a host port. 8091 avoids the dev stack on 5180.
     ports:
@@ -175,6 +182,8 @@ services:
     # deploy.sh adds `--profile tunnel` once CLOUDFLARE_TUNNEL_TOKEN is set.
     profiles: ["tunnel"]
     command: tunnel --no-autoupdate run
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
