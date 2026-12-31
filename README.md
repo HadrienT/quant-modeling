@@ -34,8 +34,8 @@ That library is then carried all the way to something a non-engineer can use:
 C++20 core  →  pybind11 bindings  →  FastAPI service  →  React front end
 ```
 
-Every layer is real, tested, and in the same repo: ~77k lines of C++ behind
-about 1,900 GoogleTest cases (plus an AddressSanitizer/UBSan build), a corpus
+Every layer is real, tested, and in the same repo: ~105k lines of C++ (comments
+excluded) behind about 3,000 GoogleTest cases (plus an AddressSanitizer/UBSan build), a corpus
 of results from the published literature the engines must reproduce, a typed
 Python API with its own pytest suite, and a React app whose types are
 generated from the API's OpenAPI schema — with CI that fails the build on

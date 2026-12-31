@@ -2,8 +2,8 @@
 
 Derivatives pricing library in **C++20**, exposed all the way to a usable product:
 `include/quantModeling` + `src` → **pybind11** bindings → **FastAPI** API →
-**React/Vite** front end. ~77,000 LOC of C++ (`include/` + `src/`), ~175 GoogleTest
-files (about 1,900 cases), GitHub Actions CI.
+**React/Vite** front end. ~105,000 LOC of C++ (`include/` + `src/`, without comments,
+blank lines and the Sobol table), ~270 GoogleTest files (about 3,000 cases), GitHub Actions CI.
 
 The C++ split is that of a desk library and must be preserved: **payoff**
 (`instruments/`), **model** (`models/`), **numerical method** (`engines/`),
