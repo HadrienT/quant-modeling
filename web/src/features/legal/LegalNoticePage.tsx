@@ -51,21 +51,10 @@ export default function LegalNoticePage() {
 
 			<Section title="Market data">
 				<p>
-					The data come from third parties. Share prices, dividends and option
-					quotes: Yahoo Finance. History of index options: ThetaData and
-					OptionsDX. Rates: the Federal Reserve Bank of St. Louis (FRED), the
-					European Central Bank, the Bank of England, the Swiss National Bank,
-					the Bank of Japan and Japan&apos;s Ministry of Finance. Credit spreads
-					and corporate yields: ICE Data Indices and Moody&apos;s, through FRED.
-					Traded swaps, swaptions and currency options: DTCC. Company accounts:
-					the SEC. Default rates by rating: ESMA. Factor returns: Kenneth
-					French&apos;s data library. Index membership and sectors: Wikipedia.
-				</p>
-				<p>
-					They remain the property of those providers or of the owners they
-					name, and the MIT licence of the code does not cover them. They are
-					shown for illustration, and may be delayed, incomplete or wrong. They
-					must not be used to trade.
+					The market data shown come from third parties. They remain the
+					property of their providers or owners, and the MIT licence of the code
+					does not cover them. They are shown for illustration, and may be
+					delayed, incomplete or wrong. They must not be used to trade.
 				</p>
 				<p>
 					This product uses the FRED® API but is not endorsed or certified by
