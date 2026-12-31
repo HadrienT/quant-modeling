@@ -170,19 +170,21 @@ _LEVEL_TIMES_S0 = re.compile(r"\*\s*s\d+\b")
 #: S(T), no strike), paid on the part's last date; strike and units are
 #: expressions in the part's terms and s0 (+ - * / and parentheses). The
 #: script below it stays the oracle its test prices by Monte Carlo.
-_CLOSED_FORM = re.compile(
-    r"^\s*# closed-form: (\w+)\s*([^;]*?)\s*(?:;\s*units\s+(.+?))?\s*$", re.M
-)
+_CLOSED_FORM = re.compile(r"^[^\S\n]*# closed-form: (\w+)([^\n]*)$", re.M)
+_UNITS = re.compile(r"units\s+(\S.*)")
 CLOSED_FORM_KINDS = ("call", "put", "stock")
 
 
 def closed_form_of(part: str) -> Optional[Tuple[str, str, str]]:
     """(kind, strike expression, units expression) of a part's
     `# closed-form:` line, or None."""
-    m = _CLOSED_FORM.search(part)
-    if m is None:
-        return None
-    return m.group(1), m.group(2) or "0", m.group(3) or "1"
+    # split by hand rather than by one pattern for the whole line
+    for m in _CLOSED_FORM.finditer(part):
+        strike, semicolon, rest = m.group(2).partition(";")
+        units = _UNITS.fullmatch(rest.strip()) if semicolon else None
+        if units or not semicolon:
+            return m.group(1), strike.strip() or "0", units.group(1) if units else "1"
+    return None
 
 
 def evaluate(expr: str, names: Mapping[str, float]) -> float:
@@ -377,7 +379,7 @@ def parse(slug: str, text: str, check_smoothing: bool = True) -> Template:
 
 
 def _assignment(name: str) -> "re.Pattern[str]":
-    return re.compile(rf"^(\s+{re.escape(name)} = )(\S+)$", re.M)
+    return re.compile(rf"^([^\S\n]+{re.escape(name)} = )(\S+)$", re.M)
 
 
 #: Whether templates() runs parse's smoothing check, which needs the

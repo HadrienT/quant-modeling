@@ -735,12 +735,17 @@ xVA, path simulation and its calibrations, the local-vol surfaces, and the
 portfolio's valuation, history, stress test and booking quotes. They get
 120 s of computing (the front end's long timeout) instead of 20 s, and stop
 at their own checks (between days of a history, between revaluations of a
-stress test, before the xVA engine runs). Backtests and VaR keep their task
-queue (`api/app/tasks.py`).
+stress test, before the xVA engine runs). The synchronous backtests
+(strategy, script, report, validation, promotion) take a slot too, at most all
+but one of them, so that one is left for the other computations: the engine does not stop at a 408,
+so a backtest past its 120 s holds its slot to its end. Hedging and option
+backtests and VaR keep their task queue (`api/app/tasks.py`).
 
 - `QM_PRICING_SLOTS` (default 3) pricings compute at once. Another waits for
   a slot up to `QM_PRICING_SLOT_WAIT_S` (default 10 s), then gets a **429**
   ("The pricing server is busy"). Script validation takes no slot.
+- `QM_PRICING_QUEUE` (default 16) computations wait at once, of which as many
+  backtests as may compute. Past it, a 429 after half a second.
 - A pricing gets 20 s of computing from when it has its slot, then a
   **408**. Its thread cannot be killed: the 408 sets a flag, and the pricing
   stops at its next check, between two of the runs it chains (precision

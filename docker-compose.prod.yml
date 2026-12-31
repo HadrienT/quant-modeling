@@ -72,6 +72,7 @@ services:
       # before a 429 (issue #347, deploy/RUNBOOK.md "Pricing slots").
       - QM_PRICING_SLOTS=${QM_PRICING_SLOTS:-3}
       - QM_PRICING_SLOT_WAIT_S=${QM_PRICING_SLOT_WAIT_S:-10}
+      - QM_PRICING_QUEUE=${QM_PRICING_QUEUE:-16}
       # GPU memory pools: what a request freed kept for the next one, up to
       # 6 GiB a card while the API is busy, given back to 256 MiB after 30 s
       # idle (issue #350, api/app/gpu_pool.py, deploy/RUNBOOK.md).
