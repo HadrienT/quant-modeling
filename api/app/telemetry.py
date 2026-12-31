@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from opentelemetry import metrics, trace
 
 from .audit.metrics import audit_dropped_total, audit_spool_depth
+from .logging_utils import SIGN_IN_PATHS
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -102,6 +103,11 @@ def _zero_series() -> None:
         auth_events.add(0, {"outcome": outcome.value})
 
 
+def _without_sign_in_query(span: trace.Span, scope: dict) -> None:
+    if span.is_recording() and scope.get("path", "").startswith(SIGN_IN_PATHS):
+        span.set_attribute("url.query", "")
+
+
 def setup_telemetry(app: "FastAPI") -> bool:
     """Installs the SDK and the instrumentations if an OTLP endpoint is
     configured; returns whether it did. Called once, from main.py."""
@@ -144,7 +150,9 @@ def setup_telemetry(app: "FastAPI") -> bool:
             MeterProvider(resource=resource, metric_readers=[reader])
         )
 
-        FastAPIInstrumentor.instrument_app(app, excluded_urls="health")
+        FastAPIInstrumentor.instrument_app(
+            app, excluded_urls="health", server_request_hook=_without_sign_in_query
+        )
         PsycopgInstrumentor().instrument()
         _zero_series()
         return True

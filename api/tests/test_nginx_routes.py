@@ -13,6 +13,7 @@ os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
 from fastapi.routing import APIRoute, iter_route_contexts  # noqa: E402
 
+from app.logging_utils import SIGN_IN_PATHS  # noqa: E402
 from app.main import app  # noqa: E402
 
 NGINX = Path(__file__).resolve().parents[2] / "web/nginx.conf.template"
@@ -60,3 +61,20 @@ def test_every_api_route_is_forwarded_by_nginx():
         f"not forwarded by web/nginx.conf.template: {missing} -- "
         "put them under /api/, /market/ or /price/"
     )
+
+
+def test_the_sign_in_block_logs_no_query():
+    text = NGINX.read_text(encoding="utf-8")
+    [block] = re.findall(rf"location {SIGN_IN_PATHS} \{{(.*?)\n    \}}", text, re.S)
+    assert re.search(r"access_log\s+\S+ no_query;", block)
+    [line] = re.findall(r"log_format no_query (.*?);", text, re.S)
+    assert "$uri" in line
+    for name in (
+        "$request ",
+        '$request"',
+        "$args",
+        "$query",
+        "$request_uri",
+        "referer",
+    ):
+        assert name not in line
