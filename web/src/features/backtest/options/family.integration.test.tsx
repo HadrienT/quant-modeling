@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { makeQueryClient, setAuthToken } from "@/shared/api";
+import { makeQueryClient, queryKeys, setAuthToken } from "@/shared/api";
 import { __TOKEN_KEY, SessionProvider } from "@/shared/session";
 import fixture from "@/shared/test/backtest-options.fixture.json";
 import { server } from "@/shared/test/msw-server";
@@ -36,9 +36,9 @@ function Page() {
 	);
 }
 
-const show = () =>
+const show = (client = makeQueryClient()) =>
 	render(
-		<QueryClientProvider client={makeQueryClient()}>
+		<QueryClientProvider client={client}>
 			<SessionProvider>
 				<TooltipProvider delayDuration={0}>
 					<Page />
@@ -115,11 +115,16 @@ describe("options in a research family", () => {
 	it("records a signed-in run and says which trial it is", async () => {
 		signIn();
 		const asked = optionsApi("done");
-		show();
+		// A report read before the run: its N is no longer the family's.
+		const client = makeQueryClient();
+		const report = [...queryKeys.backtest.reports(), "read before"];
+		client.setQueryData(report, {});
+		show(client);
 		await run();
 		expect(await screen.findByText(/Recorded as trial/)).toHaveTextContent(
 			"#1 of Default family",
 		);
+		expect(client.getQueryState(report)?.isInvalidated).toBe(true);
 		expect(asked).toEqual(["f1"]);
 		expect(await screen.findByText("1 trials · 0 failed")).toBeInTheDocument();
 	});
@@ -146,6 +151,32 @@ describe("options in a research family", () => {
 		).toBeInTheDocument();
 		await userEvent.click(other);
 		expect(await screen.findByText(/Recorded as trial/)).toBeInTheDocument();
+	});
+
+	it("follows a run whose section is left before the server answers", async () => {
+		signIn();
+		optionsApi("done");
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		server.use(
+			http.post("*/api/backtest/options", async () => {
+				await held; // then the handler of optionsApi answers
+			}),
+		);
+		show();
+		const script = await screen.findByLabelText("Strategy script");
+		await userEvent.type(script, "# mine");
+		await run();
+		const other = screen.getByRole("button", { name: "Switch section" });
+		await userEvent.click(other);
+		answer();
+		expect(await screen.findByText("1 trials · 0 failed")).toBeInTheDocument();
+		await userEvent.click(other);
+		expect(await screen.findByText(/Recorded as trial/)).toBeInTheDocument();
+		// Under the form that produced it, not the default one.
+		expect(
+			(screen.getByLabelText("Strategy script") as HTMLTextAreaElement).value,
+		).toContain("# mine");
 	});
 
 	it("waits for the family before it lets a signed-in run start", async () => {

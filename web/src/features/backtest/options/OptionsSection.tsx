@@ -1,11 +1,10 @@
-import { useCancelBacktestTask, useStartOptions } from "@/shared/api";
+import { useCancelBacktestTask } from "@/shared/api";
 import { Button } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { TrialStatus } from "../family/TrialStatus";
 import type { RunFamily } from "../family/useResearchFamily";
 import { OptionsControls } from "./OptionsControls";
 import { OptionsResults } from "./OptionsResults";
-import { optionsRequest } from "./form";
 import type { OptionsRun } from "./useOptionsRun";
 
 /**
@@ -21,11 +20,14 @@ export function OptionsSection({
 	family: RunFamily;
 	run: OptionsRun;
 }) {
-	const start = useStartOptions();
 	const cancel = useCancelBacktestTask();
-	const { started, setStarted, task } = run;
+	const { start, started, task } = run;
 	const status = task.data?.status;
-	const busy = start.isPending || status === "queued" || status === "running";
+	const busy =
+		start.isPending ||
+		task.isLoading || // accepted, not read yet: a second click is a second trial
+		status === "queued" ||
+		status === "running";
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -36,16 +38,9 @@ export function OptionsSection({
 				only; the forwards and discounts come from each day's put-call parity.
 			</p>
 			<OptionsControls
+				initial={run.asked}
 				running={busy || !family.ready}
-				onRun={(form) =>
-					start.mutate(
-						{ request: optionsRequest(form), family: family.id },
-						{
-							onSuccess: (t, asked) =>
-								setStarted({ id: t.id, family: asked.family }),
-						},
-					)
-				}
+				onRun={(form) => run.run(form, family.id)}
 			/>
 			{start.error && <ErrorState error={start.error} />}
 			{task.error && <ErrorState error={task.error} />}
