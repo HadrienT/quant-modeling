@@ -696,6 +696,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market-making/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Maker Calibration
+         * @description The measures of a day, or the latest before it.
+         */
+        get: operations["maker_calibration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-making/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maker Days */
+        get: operations["maker_days"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-making/fills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maker Fills */
+        get: operations["maker_fills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-making/minutes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maker Minutes */
+        get: operations["maker_minutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-making/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maker Status */
+        get: operations["maker_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio-valuation/close": {
         parameters: {
             query?: never;
@@ -5026,6 +5114,340 @@ export interface components {
             ticker: string;
             /** Values */
             values: (number | null)[][];
+        };
+        /**
+         * MakerAccount
+         * @description The account at the end of a minute; money, in whole dollars, and counts run
+         *     from midnight UTC.
+         */
+        MakerAccount: {
+            /**
+             * Fees
+             * @description Maker fees, dollars.
+             */
+            fees: number;
+            /** Fills */
+            fills: number;
+            /**
+             * Gross
+             * @description spread + inventory, dollars.
+             */
+            gross: number;
+            /**
+             * Inventory
+             * @description Change in value of what was held, dollars.
+             */
+            inventory: number;
+            /**
+             * Net
+             * @description gross - fees, dollars.
+             */
+            net: number;
+            /**
+             * Position
+             * @description Coins held; negative when short.
+             */
+            position: number;
+            /**
+             * Spread
+             * @description Spread captured by the fills, dollars.
+             */
+            spread: number;
+            /**
+             * Ts
+             * Format: date-time
+             * @description Start of the minute, UTC.
+             */
+            ts: string;
+        };
+        /** MakerCalibration */
+        MakerCalibration: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Decay
+             * @description k, per dollar.
+             */
+            decay?: number | null;
+            /** Decay High */
+            decay_high?: number | null;
+            /** Decay Low */
+            decay_low?: number | null;
+            /** Rates */
+            rates: components["schemas"]["MakerRate"][];
+            /**
+             * Volatility
+             * @description Of the mid at one minute, dollars per root minute.
+             */
+            volatility?: number | null;
+        };
+        /**
+         * MakerDay
+         * @description The account at the last minute written of a day.
+         */
+        MakerDay: {
+            /**
+             * Complete
+             * @description False for a day still in progress.
+             */
+            complete: boolean;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Fees
+             * @description Maker fees, dollars.
+             */
+            fees: number;
+            /** Fills */
+            fills: number;
+            /**
+             * Gross
+             * @description spread + inventory, dollars.
+             */
+            gross: number;
+            /**
+             * Holes
+             * @description Interruptions of the feed.
+             */
+            holes: number;
+            /**
+             * Inventory
+             * @description Change in value of what was held, dollars.
+             */
+            inventory: number;
+            /**
+             * Net
+             * @description gross - fees, dollars.
+             */
+            net: number;
+            /**
+             * Position
+             * @description Coins held; negative when short.
+             */
+            position: number;
+            /**
+             * Spread
+             * @description Spread captured by the fills, dollars.
+             */
+            spread: number;
+            /**
+             * Ts
+             * Format: date-time
+             * @description Start of the minute, UTC.
+             */
+            ts: string;
+            /**
+             * Unknown Seconds
+             * @description Their total length.
+             */
+            unknown_seconds: number;
+        };
+        /** MakerDays */
+        MakerDays: {
+            /**
+             * Days
+             * @description The latest first.
+             */
+            days: components["schemas"]["MakerDay"][];
+        };
+        /** MakerFill */
+        MakerFill: {
+            /**
+             * Edge
+             * @description Distance to the mid at the fill, dollars per coin.
+             */
+            edge?: number | null;
+            /** Markout 10S */
+            markout_10s?: number | null;
+            /** Markout 1S */
+            markout_1s?: number | null;
+            /** Markout 60S */
+            markout_60s?: number | null;
+            /** Quantity */
+            quantity: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+        };
+        /** MakerFills */
+        MakerFills: {
+            /**
+             * Fills
+             * @description The most recent of them.
+             */
+            fills: components["schemas"]["MakerFill"][];
+            /**
+             * First
+             * Format: date
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             */
+            last: string;
+            /** Markouts */
+            markouts: components["schemas"]["MakerMarkout"][];
+            /** Total */
+            total: number;
+        };
+        /** MakerMarkout */
+        MakerMarkout: {
+            /**
+             * Half Width
+             * @description Of the 95 % interval, clustered by hour; None with fewer than 5 hours.
+             */
+            half_width?: number | null;
+            /**
+             * Mean
+             * @description Dollars per coin, weighted by the size of the fills.
+             */
+            mean?: number | null;
+            /**
+             * N
+             * @description Fills whose markout is known.
+             */
+            n: number;
+            /**
+             * Seconds
+             * @description Time after the fill; 0 is the fill itself.
+             */
+            seconds: number;
+        };
+        /** MakerMinutes */
+        MakerMinutes: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Minutes
+             * @description Without those of an interruption of the recording.
+             */
+            minutes: components["schemas"]["MakerAccount"][];
+            /**
+             * Parameters
+             * @description What the quotes used, or why there were none.
+             */
+            parameters: components["schemas"]["MakerQuoting"][];
+        };
+        /** MakerQuoting */
+        MakerQuoting: {
+            /** Calibration Date */
+            calibration_date?: string | null;
+            /** Quoting */
+            quoting: boolean;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+        };
+        /** MakerRate */
+        MakerRate: {
+            /**
+             * Distance
+             * @description Dollars from the mid.
+             */
+            distance: number;
+            /** High */
+            high?: number | null;
+            /** Low */
+            low?: number | null;
+            /**
+             * Measured
+             * @description Orders per hour and per side that reach that far.
+             */
+            measured?: number | null;
+            /**
+             * Model
+             * @description A exp(-k d), same unit.
+             */
+            model?: number | null;
+        };
+        /** MakerSettings */
+        MakerSettings: {
+            /**
+             * Gamma
+             * @description Risk aversion, per tick and per order.
+             */
+            gamma: number;
+            /**
+             * Inventory Limit
+             * @description Coins, on each side.
+             */
+            inventory_limit: number;
+            /** Latency Ms */
+            latency_ms: number;
+            /**
+             * Maker Fee
+             * @description Fraction of the amount traded.
+             */
+            maker_fee: number;
+            /**
+             * Order Size
+             * @description Coins per order.
+             */
+            order_size: number;
+            /**
+             * Skew
+             * @description Whether the quotes lean on the inventory.
+             */
+            skew: boolean;
+        };
+        /** MakerStatus */
+        MakerStatus: {
+            /**
+             * Calibration Date
+             * @description The day whose measures the quotes use.
+             */
+            calibration_date?: string | null;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            last_minute?: components["schemas"]["MakerAccount"] | null;
+            /** Methodology */
+            methodology: components["schemas"]["MethodologySection"][];
+            /**
+             * Quoted Sides
+             * @description 0, 1 or 2.
+             * @default 0
+             */
+            quoted_sides: number;
+            /**
+             * Quoted Width
+             * @description Ask less bid of its own quotes, dollars; None unless both are there.
+             */
+            quoted_width?: number | null;
+            /**
+             * Reason
+             * @description Why nothing is quoted.
+             */
+            reason?: string | null;
+            settings?: components["schemas"]["MakerSettings"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "running" | "late" | "not_quoting";
         };
         /** MarketHistoryPoint */
         MarketHistoryPoint: {
@@ -11425,6 +11847,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -11434,6 +11863,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11604,6 +12040,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -11613,6 +12056,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11715,6 +12165,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -11724,6 +12181,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11781,6 +12245,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -11790,6 +12261,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11941,6 +12419,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -11950,6 +12435,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12297,6 +12789,155 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    maker_calibration: {
+        parameters: {
+            query?: {
+                /** @description UTC. */
+                day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MakerCalibration"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    maker_days: {
+        parameters: {
+            query?: {
+                count?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MakerDays"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    maker_fills: {
+        parameters: {
+            query?: {
+                /** @description How many days, up to it. */
+                days?: number;
+                /** @description UTC. */
+                day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MakerFills"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    maker_minutes: {
+        parameters: {
+            query?: {
+                /** @description UTC. */
+                day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MakerMinutes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    maker_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MakerStatus"];
                 };
             };
         };

@@ -54,7 +54,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from ..audit import emit
-from .. import tasks
+from .. import compute_slots, tasks
 from ..auth import optional_user, require_user
 from ..backtest import (
     engine,
@@ -94,6 +94,13 @@ _ERRORS = {
 }
 
 
+#: Of the routes that compute.
+_RUN_ERRORS = {
+    **_ERRORS,
+    408: {"description": "The backtest ran past its timeout."},
+    429: {"description": "Every computing slot is taken: retry in a few seconds."},
+}
+
 _FAMILY_ERRORS = {
     401: {"description": "A research family belongs to an account: sign in."},
     404: {"description": "No such research family on this account."},
@@ -101,10 +108,17 @@ _FAMILY_ERRORS = {
 }
 
 
-async def _guarded(call: Callable[..., Any], *args: Any) -> Any:
+async def _guarded(call: Callable[..., Any], *args: Any, computes: bool = True) -> Any:
+    """`call(*args)` off the event loop (the engine releases the GIL), in one
+    of the computing slots every heavy route shares (compute_slots.py: 429
+    when they are all taken, 408 past the timeout); `computes=False`: a read
+    of the database, which takes none."""
     try:
-        # The engine releases the GIL: off the event loop.
-        return await run_in_threadpool(call, *args)
+        if not computes:
+            return await run_in_threadpool(call, *args)
+        return await compute_slots.run(
+            call, *args, what="backtest", share=compute_slots.backtests
+        )
     except (market.MissingData, engine.Error) as exc:
         # Both carry an English message meant to be shown as it is.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -112,6 +126,15 @@ async def _guarded(call: Callable[..., Any], *args: Any) -> Any:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except lg.UnknownFamily as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _audited(kind: str, call: Callable[..., Any], req: Any, *args: Any) -> Any:
+    """`call(req, *args)`, then its audit event, both on the thread that
+    computes: a run its request gave up on (408) still ends, and still leaves
+    its trial in the ledger."""
+    response = call(req, *args)
+    emit(record.EVENT_TYPE, record.payload(kind, req, response))
+    return response
 
 
 FamilyQuery = Query(
@@ -160,13 +183,13 @@ def _family(
 
 @router.get("/universe", response_model=UniverseResponse, responses=_ERRORS)
 async def backtest_universe() -> UniverseResponse:
-    return await _guarded(universe.universe)
+    return await _guarded(universe.universe, computes=False)
 
 
 @router.post(
     "/strategy",
     response_model=StrategyResponse,
-    responses={**_ERRORS, **_FAMILY_ERRORS},
+    responses={**_RUN_ERRORS, **_FAMILY_ERRORS},
 )
 async def backtest_strategy(
     req: StrategyRequest,
@@ -175,15 +198,15 @@ async def backtest_strategy(
     user: Optional[str] = Depends(optional_user),
 ) -> StrategyResponse:
     found = _family(family_id, user, recorded)
-    response = await _guarded(family.run_strategy, req, found, recorded)
-    emit(record.EVENT_TYPE, record.payload("strategy", req, response))
-    return response
+    return await _guarded(
+        _audited, "strategy", family.run_strategy, req, found, recorded
+    )
 
 
 @router.post(
     "/script",
     response_model=script.StrategyScriptResponse,
-    responses={**_ERRORS, **_FAMILY_ERRORS},
+    responses={**_RUN_ERRORS, **_FAMILY_ERRORS},
 )
 async def backtest_script(
     req: script.StrategyScriptRequest,
@@ -191,9 +214,7 @@ async def backtest_script(
     user: Optional[str] = Depends(optional_user),
 ) -> script.StrategyScriptResponse:
     found = _family(family_id, user)
-    response = await _guarded(family.run_script, req, found)
-    emit(record.EVENT_TYPE, record.payload("script", req, response))
-    return response
+    return await _guarded(_audited, "script", family.run_script, req, found)
 
 
 class ReportUnavailable(HTTPException):
@@ -210,7 +231,7 @@ class ReportUnavailable(HTTPException):
     "/report",
     response_model=StrategyReportResponse,
     responses={
-        **_ERRORS,
+        **_RUN_ERRORS,
         **_FAMILY_ERRORS,
         501: {"description": "The installed engine has no strategy report."},
     },
@@ -224,15 +245,13 @@ async def backtest_report(
     if not report.available():
         raise ReportUnavailable()
     found = _family(family_id, user, recorded)
-    response = await _guarded(family.run_report, req, found, recorded)
-    emit(record.EVENT_TYPE, record.payload("report", req, response))
-    return response
+    return await _guarded(_audited, "report", family.run_report, req, found, recorded)
 
 
 @router.post(
     "/validation",
     response_model=ValidationResponse,
-    responses={**_ERRORS, **_FAMILY_ERRORS},
+    responses={**_RUN_ERRORS, **_FAMILY_ERRORS},
 )
 async def backtest_validation(
     req: ValidationRequest,
@@ -240,9 +259,7 @@ async def backtest_validation(
     user: Optional[str] = Depends(optional_user),
 ) -> ValidationResponse:
     found = _family(family_id, user)
-    response = await _guarded(family.run_validation, req, found)
-    emit(record.EVENT_TYPE, record.payload("validation", req, response))
-    return response
+    return await _guarded(_audited, "validation", family.run_validation, req, found)
 
 
 # ── Hedging: a task ──────────────────────────────────────────────────────────
@@ -460,7 +477,7 @@ async def backtest_close_family(
     "/families/{family_id}/trials/{trial_id}/promotion",
     response_model=promotion.PromotionResponse,
     responses={
-        **_ERRORS,
+        **_RUN_ERRORS,
         **_FAMILY_ERRORS,
         501: {"description": "The installed engine has no strategy report."},
     },

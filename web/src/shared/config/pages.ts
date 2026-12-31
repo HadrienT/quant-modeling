@@ -8,6 +8,7 @@ export const NAV_PAGES = [
 	{ path: "/scripting", label: "Scripting" },
 	{ path: "/market", label: "Market" },
 	{ path: "/credit", label: "Credit" },
+	{ path: "/market-making", label: "Market Making" },
 	{ path: "/xva", label: "xVA" },
 	{ path: "/frtb", label: "FRTB" },
 	{ path: "/simulation", label: "Simulation" },
@@ -39,7 +40,7 @@ export const NAV_GROUPS: readonly {
 		key: "market",
 		label: "Market",
 		question: "What does the market say?",
-		pages: ["/market", "/credit"],
+		pages: ["/market", "/credit", "/market-making"],
 	},
 	{
 		key: "price",
@@ -65,6 +66,8 @@ export const NAV_GROUPS: readonly {
 export const PAGE_HINTS: Record<PagePath, string> = {
 	"/market": "Prices, volatility surfaces, rate curves, FX",
 	"/credit": "Spreads by rating, hazard rates, company statements",
+	"/market-making":
+		"A paper market maker on a live order book, updated every minute",
 	"/price": "The product catalogue under every engine, with greeks",
 	"/scripting": "Write a payoff, price it on CPU or GPU",
 	"/visualize": "Build an option strategy leg by leg",

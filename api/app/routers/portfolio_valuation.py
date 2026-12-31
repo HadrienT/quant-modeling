@@ -157,15 +157,32 @@ class CloseResponse(BaseModel):
     currency: str
 
 
-def _checked(pf: Portfolio) -> Portfolio:
-    pf = migrate(pf)
-    if len(pf.instruments) > MAX_INSTRUMENTS or len(pf.transactions) > MAX_TRADES:
+def _bounded(pf: Portfolio) -> None:
+    # `positions`: an old portfolio, each of which migrates to an instrument
+    if (
+        max(len(pf.instruments), len(pf.positions)) > MAX_INSTRUMENTS
+        or len(pf.transactions) > MAX_TRADES
+    ):
         raise HTTPException(
             status_code=422,
             detail=f"at most {MAX_INSTRUMENTS} instruments and {MAX_TRADES} trades",
         )
+
+
+async def _migrated(pf: Portfolio) -> Portfolio:
+    """The portfolio in its current form, once its size is known to be
+    acceptable; off the event loop, as migrating one reads the closes its
+    trades were struck on in the database."""
+    _bounded(pf)
+    pf = await run_in_threadpool(migrate, pf)
+    _bounded(pf)
+    return pf
+
+
+async def _checked(pf: Portfolio) -> Portfolio:
+    pf = await _migrated(pf)
     try:
-        validate(pf)
+        await run_in_threadpool(validate, pf)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return pf
@@ -173,7 +190,7 @@ def _checked(pf: Portfolio) -> Portfolio:
 
 @router.post("/snapshot", response_model=SnapshotResponse)
 async def portfolio_snapshot(req: SnapshotRequest) -> SnapshotResponse:
-    pf = _checked(req.portfolio)
+    pf = await _checked(req.portfolio)
     as_of = req.as_of or date.today()
     s = await compute_slots.run(pv.snapshot, pf, as_of, what="valuation")
     return SnapshotResponse(
@@ -208,7 +225,7 @@ async def portfolio_snapshot(req: SnapshotRequest) -> SnapshotResponse:
 
 @router.post("/history", response_model=HistoryResponse)
 async def portfolio_history(req: HistoryRequest) -> HistoryResponse:
-    pf = _checked(req.portfolio)
+    pf = await _checked(req.portfolio)
     end = req.end or date.today()
     start = end - timedelta(days=WINDOWS[req.window])
     points, warnings = await compute_slots.run(
@@ -223,7 +240,7 @@ async def portfolio_history(req: HistoryRequest) -> HistoryResponse:
 
 @router.post("/migrate", response_model=Portfolio)
 async def portfolio_migrate(req: MigrateRequest) -> Portfolio:
-    return migrate(req.portfolio)
+    return await _migrated(req.portfolio)
 
 
 @router.get("/close", response_model=CloseResponse)
@@ -432,7 +449,7 @@ class StressResponse(BaseModel):
 
 @router.post("/stress", response_model=StressResponse)
 async def portfolio_stress(req: StressRequest) -> StressResponse:
-    pf = _checked(req.portfolio)
+    pf = await _checked(req.portfolio)
     as_of = req.as_of or date.today()
     results, warnings = await compute_slots.run(
         risk.stress, pf, as_of, what="stress test"
@@ -525,7 +542,7 @@ def _var_task(t: tasks.Task) -> VarTask:
     responses={429: {"description": "Too many long runs queued."}},
 )
 async def portfolio_var(req: VarRequest) -> VarTask:
-    pf = _checked(req.portfolio)
+    pf = await _checked(req.portfolio)
     as_of = req.as_of or date.today()
 
     def run(task: tasks.Task) -> VarResponse:

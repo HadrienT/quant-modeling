@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
+	ArrowLeftRight,
 	BookOpen,
 	Braces,
 	Briefcase,
@@ -24,6 +25,7 @@ type Feature = {
 		| "/scripting"
 		| "/market"
 		| "/credit"
+		| "/market-making"
 		| "/xva"
 		| "/frtb"
 		| "/simulation"
@@ -59,6 +61,12 @@ const FEATURES: Feature[] = [
 		title: "Credit",
 		icon: Building2,
 		text: "Credit spreads by rating, the hazard rates they imply, and company statements with a structural default model.",
+	},
+	{
+		to: "/market-making",
+		title: "Market Making",
+		icon: ArrowLeftRight,
+		text: "A market maker on paper, on a live order book: what it earns on the spread, what the price moves and the fees take back, minute by minute.",
 	},
 	{
 		to: "/xva",

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from . import db
+from . import db, owner_files
 from .audit.middleware import AuditMiddleware
 from .audit.sinks import close_sink, get_sink
 from .logging_utils import LOGGER_NAME, configure_logging
@@ -29,6 +29,7 @@ from .routers.credit import router as credit_router
 from .routers.rates_derivatives import router as rates_derivatives_router
 from .routers.errors import store_unavailable
 from .routers.frtb import router as frtb_router
+from .routers.market_making import router as market_making_router
 from .routers.xva import router as xva_router
 from .telemetry import setup_telemetry, shutdown_telemetry
 
@@ -266,6 +267,7 @@ def _close_db_pool() -> None:
 
 
 _STARTUP = (
+    owner_files.move_all,
     _start_audit_sink,
     _start_ledger_statements,
     _warm_up_gpu,
@@ -299,3 +301,4 @@ app.include_router(credit_router)
 app.include_router(rates_derivatives_router)
 app.include_router(xva_router)
 app.include_router(frtb_router)
+app.include_router(market_making_router)

@@ -8,8 +8,7 @@ browser only navigates:
                                   exchange the code, verify the ID token, then
                                   redirect to the SPA with our own JWT.
 
-No new dependency: `requests` talks to Google, `python-jose` verifies the ID
-token against Google's published keys.
+`requests` talks to Google, PyJWT verifies the ID token against Google's published keys.
 
 Google accounts are stored as `google:<sub>` — `sub` is Google's stable account
 id (an email can change or be recycled). Password usernames cannot contain ':'
@@ -22,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -29,9 +29,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from urllib.parse import urlencode
 
+import jwt
 import requests
 from fastapi import HTTPException
-from jose import JWTError, jwt
 
 from .auth import JWT_ALGORITHM, JWT_SECRET
 
@@ -44,6 +44,8 @@ STATE_COOKIE = "qm_oauth_state"
 STATE_TTL_S = 600
 _HTTP_TIMEOUT_S = 8
 _JWKS_TTL_S = 3600
+#: How far Google's clock may be from ours when it dates a token.
+_CLOCK_SKEW_S = 10
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,20 @@ def safe_next(path: Optional[str]) -> str:
     return path
 
 
+def safe_flow(flow: Optional[str]) -> str:
+    """The value the page made up for this sign-in, or "" for anything else
+    than a plain identifier. It comes back beside our token, so that the page
+    takes the token of a sign-in it started and no other."""
+    return flow if flow and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", flow) else ""
+
+
+def flow_of(state_cookie: Optional[str]) -> str:
+    try:
+        return safe_flow(_read_state_cookie(state_cookie).get("flow"))
+    except HTTPException:
+        return ""
+
+
 def return_path(state_cookie: Optional[str]) -> str:
     """Where the callback sends the visitor: the page recorded in the state
     cookie at /login, "/" when the cookie is missing or no longer valid."""
@@ -116,7 +132,9 @@ def return_path(state_cookie: Optional[str]) -> str:
         return "/"
 
 
-def start_login(next_path: Optional[str] = None) -> tuple[str, str]:
+def start_login(
+    next_path: Optional[str] = None, flow: Optional[str] = None
+) -> tuple[str, str]:
     """Return (google_authorization_url, signed_state_cookie_value)."""
     _require_enabled()
     state = secrets.token_urlsafe(24)
@@ -129,6 +147,7 @@ def start_login(next_path: Optional[str] = None) -> tuple[str, str]:
             "verifier": verifier,
             "nonce": nonce,
             "next": safe_next(next_path),
+            "flow": safe_flow(flow),
             "exp": datetime.now(timezone.utc) + timedelta(seconds=STATE_TTL_S),
         },
         JWT_SECRET,
@@ -159,7 +178,7 @@ def _read_state_cookie(cookie: Optional[str]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Missing OAuth state")
     try:
         claims = jwt.decode(cookie, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except JWTError as exc:
+    except jwt.PyJWTError as exc:
         raise HTTPException(
             status_code=400, detail="Invalid or expired OAuth state"
         ) from exc
@@ -205,28 +224,50 @@ def _exchange_code(code: str, verifier: str) -> dict[str, Any]:
     return resp.json()
 
 
+def _check_at_hash(claims: dict[str, Any], access_token: Optional[str]) -> None:
+    """The ID token names the access token it came with, when it carries
+    `at_hash` (OpenID Connect Core 1.0, §3.1.3.6): the left half of its
+    SHA-256, base64url without padding."""
+    if "at_hash" not in claims:
+        return
+    digest = hashlib.sha256((access_token or "").encode()).digest()[:16]
+    expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    if not secrets.compare_digest(str(claims["at_hash"]).encode(), expected.encode()):
+        raise jwt.InvalidTokenError("at_hash does not match the access token")
+
+
 def _verify_id_token(tokens: dict[str, Any], nonce: str) -> GoogleProfile:
     id_token = tokens.get("id_token")
     if not id_token:
         raise HTTPException(status_code=400, detail="Google returned no ID token")
 
     def _decode(keys: dict[str, Any]) -> dict[str, Any]:
-        return jwt.decode(
+        kid = jwt.get_unverified_header(id_token).get("kid")
+        try:
+            key = jwt.PyJWKSet.from_dict(keys)[kid]
+        except KeyError as exc:
+            raise jwt.InvalidKeyError("no such key") from exc
+        # The issuer has two valid spellings: checked below.
+        claims = jwt.decode(
             id_token,
-            keys,
+            key,
             algorithms=["RS256"],
             audience=_client_id(),
-            access_token=tokens.get("access_token"),
-            options={"verify_iss": False},  # two valid spellings, checked below
+            leeway=_CLOCK_SKEW_S,
+            # a clock ahead of ours is no reason to refuse a sign-in: `exp` and
+            # the nonce bound the token's life
+            options={"require": ["exp", "iat", "aud", "sub"], "verify_iat": False},
         )
+        _check_at_hash(claims, tokens.get("access_token"))
+        return claims
 
     try:
         try:
             claims = _decode(_google_keys())
-        except JWTError:
+        except jwt.PyJWTError:
             # Google rotates its keys: retry once against a fresh set.
             claims = _decode(_google_keys(force=True))
-    except (JWTError, requests.RequestException) as exc:
+    except (jwt.PyJWTError, requests.RequestException) as exc:
         raise HTTPException(status_code=400, detail="Invalid Google ID token") from exc
 
     if claims.get("iss") not in ISSUERS or claims.get("nonce") != nonce:

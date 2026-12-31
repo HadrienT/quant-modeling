@@ -43,6 +43,16 @@ export const queryKeys = {
 			["market", "rates", "history", currency, seriesId, years] as const,
 	},
 
+	marketMaking: {
+		status: () => ["market-making", "status"] as const,
+		days: () => ["market-making", "days"] as const,
+		minutes: (day: string | null) => ["market-making", "minutes", day] as const,
+		fills: (day: string | null, days: number) =>
+			["market-making", "fills", day, days] as const,
+		calibration: (day: string | null) =>
+			["market-making", "calibration", day] as const,
+	},
+
 	credit: {
 		all: () => ["credit"] as const,
 		spreads: (recovery: number) => ["credit", "spreads", recovery] as const,

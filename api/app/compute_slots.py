@@ -14,10 +14,22 @@ them.
   set, so the computation stops at its next check (cancellation.py) instead
   of running on with nobody waiting; it keeps its slot until it has stopped;
 - the computation is marked GPU-busy (gpu_pool.busy), so the idle trim of
-  the GPU memory pools waits for it.
+  the GPU memory pools waits for it;
+- past QM_PRICING_QUEUE requests waiting, 429 without that wait: each holds a
+  thread of the pool every route shares, which the short reads need. A
+  computation that finds a slot free never enters the queue, and one that
+  finds the queue full tries again for QUEUE_GRACE_S, holding no thread, so
+  that a burst of short requests passes.
+
+The synchronous backtests compute in these slots too, at most BACKTESTS of
+them: the engine does not read the cancellation flag, so one past its timeout
+holds its slot to its end, and a slot is left for the other computations.
+Those that wait for one another have a queue of their own, smaller, so that they
+do not fill the one the prices wait in.
 
 The long computations that already go through the task queue (tasks.py:
-backtest, VaR) keep their queue: they answer at once with a task id.
+hedging and option backtests, VaR) keep their queue: they answer at once with
+a task id.
 """
 
 from __future__ import annotations
@@ -26,10 +38,11 @@ import asyncio
 import os
 import threading
 import time
-from typing import Callable, Optional, TypeVar
+from dataclasses import dataclass
+from typing import Callable, Optional, Sequence, TypeVar
 
+from anyio import to_thread
 from fastapi import HTTPException
-from starlette.concurrency import run_in_threadpool
 
 from . import cancellation, gpu_pool
 from .logging_utils import get_logger
@@ -50,6 +63,28 @@ SLOT_WAIT_S = float(os.environ.get("QM_PRICING_SLOT_WAIT_S") or 10)
 #: Held by the worker thread for as long as it computes -- past a 408 too, so
 #: an abandoned computation still counts until it has stopped.
 slots = threading.BoundedSemaphore(SLOTS)
+
+#: Computations waiting for a slot; the next is refused at once. A waiting one
+#: holds a thread of the pool every route shares (40), so this, the slots and
+#: `parse_queue` together stay well under it.
+waiting = threading.BoundedSemaphore(int(os.environ.get("QM_PRICING_QUEUE") or 16))
+#: How long a computation that finds the queue full tries again.
+QUEUE_GRACE_S = 0.5
+
+
+@dataclass(frozen=True)
+class Share:
+    """One kind of computation's part of the slots, and of the queue."""
+
+    pool: threading.BoundedSemaphore
+    waiting: threading.BoundedSemaphore
+
+
+#: Backtests computing at once, among the slots, and waiting (module docstring).
+BACKTESTS = max(1, SLOTS - 1)
+backtests = Share(
+    threading.BoundedSemaphore(BACKTESTS), threading.BoundedSemaphore(BACKTESTS)
+)
 
 #: The scripts only parsed and analysed (the editor's "Validate"), one at a
 #: time and beside the computing slots: a click waits for no pricing, but the
@@ -73,6 +108,25 @@ class Busy(Exception):
     computation asked for once it had one."""
 
 
+class _QueueFull(Busy):
+    """No slot free, and no place left to wait for one."""
+
+
+def _take(pools: Sequence[threading.BoundedSemaphore], wait_s: float) -> bool:
+    """Every one of `pools` within `wait_s`, in order; or none, and False."""
+    until = time.monotonic() + wait_s
+    for k, pool in enumerate(pools):
+        if not pool.acquire(timeout=max(0.0, until - time.monotonic())):
+            _give_back(pools[:k])
+            return False
+    return True
+
+
+def _give_back(pools: Sequence[threading.BoundedSemaphore]) -> None:
+    for pool in reversed(pools):
+        pool.release()
+
+
 def _calibration_advice(what: str, calibration: cancellation.Calibration) -> str:
     """What a user can do about a timeout spent in a calibration."""
     if what not in MODEL_CHOICE:
@@ -94,6 +148,7 @@ async def run(
     slot: bool = True,
     timeout_s: Optional[float] = None,
     what: str = "computation",
+    share: Optional[Share] = None,
 ) -> _T:
     """`func(*args)` in a worker thread, once it has one of the slots
     (`slot=False`: a parse, which takes its turn in `parses`), within
@@ -101,7 +156,9 @@ async def run(
     SLOT_WAIT_S, or too many parses waiting: 429. Past the timeout: 408, and the
     computation's cancellation flag is set, so it stops at its next check;
     it keeps its slot until it has stopped. `what` names the computation in
-    the error messages ("pricing", "xVA"...)."""
+    the error messages ("pricing", "xVA"...). `share` (`backtests`) also bounds
+    the computations of one kind; it is taken before the slot, so that waiting
+    for it holds none."""
     if timeout_s is None:
         timeout_s = LONG_TIMEOUT_S
     flag = cancellation.Flag()
@@ -115,40 +172,72 @@ async def run(
 
     # released on the semaphore it was taken from, even if the pool is
     # replaced meanwhile (the tests do)
-    pool = slots if slot else parses
-    queue = parse_queue
+    pools = [slots if slot else parses]
+    queues = [waiting if slot else parse_queue]
+    if share is not None:
+        pools.insert(0, share.pool)
+        queues.insert(0, share.waiting)
     checking = "Other scripts are being checked. Retry in a few seconds."
 
+    def compute() -> _T:
+        if flag.is_set():  # abandoned while it waited
+            raise cancellation.Cancelled("abandoned before it started")
+        # the computing time starts now, not when the request came
+        loop.call_soon_threadsafe(_start_the_clock)
+        with gpu_pool.busy():
+            return cancellation.run_with(
+                flag, func, *args, deadline=time.perf_counter() + timeout_s
+            )
+
     def job() -> _T:
-        if slot:
+        # a free slot is taken at once; else a place in the queue, held until
+        # the computation has its slot
+        if not _take(pools, 0.0):
+            if not _take(queues, 0.0):
+                raise _QueueFull()
+            try:
+                if not _take(pools, SLOT_WAIT_S):
+                    raise Busy()
+            finally:
+                _give_back(queues)
+        try:
             return compute()
-        if not queue.acquire(blocking=False):
+        finally:
+            _give_back(pools)
+
+    def check_job() -> _T:
+        # a script check keeps its place until it ends
+        if not _take(queues, 0.0):
             raise Busy(checking)
         try:
-            return compute()
+            if not _take(pools, SLOT_WAIT_S):
+                raise Busy(checking)
+            try:
+                return compute()
+            finally:
+                _give_back(pools)
         finally:
-            queue.release()
+            _give_back(queues)
 
-    def compute() -> _T:
-        if not pool.acquire(timeout=SLOT_WAIT_S):
-            raise Busy() if slot else Busy(checking)
-        try:
-            if flag.is_set():  # abandoned while it waited
-                raise cancellation.Cancelled("abandoned before it started")
-            # the computing time starts now, not when the request came
-            loop.call_soon_threadsafe(_start_the_clock)
-            with gpu_pool.busy():
-                return cancellation.run_with(
-                    flag, func, *args, deadline=time.perf_counter() + timeout_s
+    async def answer() -> _T:
+        give_up = loop.time() + QUEUE_GRACE_S
+        while True:
+            try:
+                # abandon_on_cancel: past the timeout the answer leaves at once,
+                # not when the computation has reached its next check
+                return await to_thread.run_sync(
+                    job if slot else check_job, abandon_on_cancel=True
                 )
-        finally:
-            pool.release()
+            except _QueueFull:
+                if loop.time() >= give_up:
+                    raise
+                await asyncio.sleep(0.05)
 
     try:
         # first the wait for a slot (the job gives up on its own at
         # SLOT_WAIT_S), then the job moves the deadline
         async with asyncio.timeout(SLOT_WAIT_S + 5.0) as timeout:
-            return await run_in_threadpool(job)
+            return await answer()
     except Busy as exc:
         logger.warning(
             "%s refused: %s",

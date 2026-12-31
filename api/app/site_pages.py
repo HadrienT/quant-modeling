@@ -25,6 +25,7 @@ HIDEABLE_PAGES: tuple[str, ...] = (
     "/scripting",
     "/market",
     "/credit",
+    "/market-making",
     "/xva",
     "/frtb",
     "/simulation",
