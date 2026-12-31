@@ -232,5 +232,12 @@ preset, Python tests, OpenAPI regeneration) is in [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
-[MIT](LICENSE). Code and data by others that this repository contains keep their own licences:
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+The author's own code is under the [MIT licence](LICENSE). The licence covers that code only, and the
+author claims no right over anything else found here:
+
+- **Market data**, in this repository or on the site, and the figures computed from them, are not
+  under the MIT licence. The data belong to their providers or owners, whose terms apply.
+- **Papers, books and regulatory texts** cited or quoted belong to their authors and publishers.
+- **Names and trademarks** belong to their owners.
+- **Third-party code and tables** keep their own licences: see
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

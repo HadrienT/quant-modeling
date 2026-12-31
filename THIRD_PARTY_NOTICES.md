@@ -1,7 +1,8 @@
 # Third-party notices
 
-What this repository contains that others wrote, with the licence it keeps. The MIT licence in
-[`LICENSE`](LICENSE) covers the rest.
+Code and tables that others wrote and this repository contains, with the licence they keep. The MIT
+licence in [`LICENSE`](LICENSE) covers the author's own code only. It does not cover market data, papers,
+books or trademarks either, which belong to their owners (see the README's License section).
 
 The npm packages the website ships are not listed here: each build of the front end writes their
 licences to `third-party-notices.txt` (`web/scripts/third-party-notices.ts`), linked from the site's
@@ -41,3 +42,8 @@ Frances Y. Kuo (<https://web.maths.unsw.edu.au/~fkuo/sobol/>).
 `include/quantModeling/engines/analytic/lets_be_rational.hpp` and
 `src/engines/analytic/lets_be_rational.cpp` port Peter Jäckel's reference code. His notice is kept in
 both files.
+
+## EBA benchmarking figures
+
+`api/tests/data/frtb_eba_*.json` hold figures of the European Banking Authority, used as test
+references. Their terms are in [`frtb_eba_2025.NOTICE`](api/tests/data/frtb_eba_2025.NOTICE).
