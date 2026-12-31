@@ -25,6 +25,18 @@ describe("parseAuthFragment", () => {
 		}
 	});
 
+	it("lets the value expire", () => {
+		vi.useFakeTimers();
+		const flow = signInFlow();
+		const hash = `#qm_auth=abc.def.ghi&qm_flow=${flow}`;
+		vi.advanceTimersByTime(13 * 3600_000);
+		expect(parseAuthFragment(hash)?.token).toBe("abc.def.ghi");
+		vi.advanceTimersByTime(12 * 3600_000);
+		expect(parseAuthFragment(hash)?.token).toBeUndefined();
+		expect(signInFlow()).not.toBe(flow);
+		vi.useRealTimers();
+	});
+
 	it("says so when the browser stores nothing", () => {
 		const blocked = vi
 			.spyOn(Storage.prototype, "getItem")

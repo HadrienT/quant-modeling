@@ -25,6 +25,7 @@ from typing import List
 
 from pydantic import BaseModel
 
+from . import owner_files
 from .auth import UserInfo, forget_user, user_info
 from .backtest import family as research
 from .backtest import ledger
@@ -94,3 +95,4 @@ def delete_account(username: str) -> None:
     delete_all_portfolios(username)
     research.forget_owner(username)
     forget_user(username)
+    owner_files.forget(username)
