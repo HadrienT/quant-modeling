@@ -4,6 +4,7 @@ import { defineConfig, type PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { visualizer } from "rollup-plugin-visualizer";
+import { securityTxtFile } from "./scripts/security-txt";
 import { thirdPartyNotices } from "./scripts/third-party-notices";
 
 // VITE_API_KEY is deliberately NOT read here — see blueprint ADR-008.
@@ -21,6 +22,7 @@ export default defineConfig({
 		react(),
 		tailwindcss(),
 		thirdPartyNotices(),
+		securityTxtFile(),
 		visualizer({
 			filename: "dist/bundle-report.html",
 			gzipSize: true,

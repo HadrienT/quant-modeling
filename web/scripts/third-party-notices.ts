@@ -71,9 +71,7 @@ export function renderNotices(packages: Package[]): string {
 	const head =
 		"Third-party software and fonts in the pages of this site, with their licences.\n" +
 		"Generated at each build from the packages that build ships.";
-	// The byte-order mark: the server sends text/plain without a charset, and
-	// the names of authors are not all ASCII.
-	return `\uFEFF${[head, ...sections].join(rule)}\n`;
+	return `${[head, ...sections].join(rule)}\n`;
 }
 
 /** Writes the notices of every package the bundle holds (MIT, BSD, Apache and OFL ask for it). */

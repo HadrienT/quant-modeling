@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { SITE } from "@/shared/config";
-import { ContactLink, LegalPage, Section } from "./LegalPage";
+import { LegalPage, Section } from "./LegalPage";
 
 /** Terms of use, and the financial disclaimer the pricing pages link to. */
 export default function TermsPage() {
@@ -52,10 +52,14 @@ export default function TermsPage() {
 				<p>
 					The Monte Carlo engines run on the publisher&apos;s own hardware,
 					shared by every visitor, and the publisher pays for each question to
-					the assistants. Do not automate bulk requests, scrape the market data,
-					probe the site for vulnerabilities or try to get around its rate
-					limits. The publisher may suspend an account or block traffic that
-					does. A security issue is welcome at <ContactLink />.
+					the assistants. Do not automate bulk requests, scrape the market data
+					or try to get around its rate limits. The publisher may suspend an
+					account or block traffic that does. Looking for vulnerabilities is
+					allowed within the{" "}
+					<Link to="/security" className="text-accent hover:underline">
+						rules for security reports
+					</Link>
+					.
 				</p>
 			</Section>
 
