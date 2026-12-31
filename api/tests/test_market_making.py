@@ -236,6 +236,14 @@ def test_the_days_of_a_window_pay_together_what_its_volume_costs(client, monkeyp
     body = client.get("/api/market-making/status").json()
     assert body["volume_30d"] == 30e6 and body["fee_rate"] == 0.0002
 
+    # A day is charged the same minute by minute, the first one included.
+    monkeypatch.setattr(
+        mm, "minutes", lambda config, day: [a for a in rows if a.day == day]
+    )
+    for a, fee in ((rows[0], 200), (rows[-1], round(fees[0]))):
+        found = client.get(f"/api/market-making/minutes?day={a.day}").json()
+        assert [m["fees"] for m in found["minutes"]] == [fee]
+
 
 def test_the_minutes_of_an_interruption_are_left_out():
     """The service writes them with the account frozen, and adds the length of

@@ -222,7 +222,10 @@ def fees_up_to(volume: float) -> float:
 
 def traded(series: Series, account: Account) -> float:
     """The dollars traded since midnight, from the service's own flat fee."""
-    return account.fees / series.settings["maker_fee"]
+    rate = series.settings["maker_fee"]
+    if not rate > 0:
+        raise ValueError("a series without a fee does not say what it traded")
+    return account.fees / rate
 
 
 def volume_before(series: Series, day: date, closed: Iterable[Account]) -> float:

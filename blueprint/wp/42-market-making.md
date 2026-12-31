@@ -26,8 +26,8 @@ error of the mean markouts and applies the fee schedule.
 ## 3. Choices
 
 - **Before and after fees, on two charts.** The quotes ignore the fees; the page deducts them. They
-  can be ten times the loss before them, on the first days of an account: on one axis, that loss and what
-  it is made of could not be read.
+  are about four times the loss before them on the first day of an account, and about its size once the
+  volume is there: on one axis, they would hide the lines of the spread and of the inventory.
 - **Fees by the exchange's schedule, step by step** (maintainer's choice, 2026-12-31). The service charges a
   flat 0.30 %; its account trades some $0.5 million a day and would not stay at that rate. The amount
   traded is its fees over its rate; the fee of a day is what the schedule costs between the volume of the

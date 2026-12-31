@@ -94,7 +94,7 @@ def _volume_before(series: mm.Series, day: date) -> float:
     """What sets the fees of `day`: the volume of the days before it."""
     count = mm.FEE_WINDOW - 1
     closed = _cached(
-        f"closed:{day}",
+        f"closed:{series.config_id}:{day}",
         lambda: mm.days(series.config_id, day - timedelta(days=1), count),
     )
     return mm.volume_before(series, day, closed)
@@ -143,7 +143,8 @@ def maker_days(count: int = Query(30, ge=1, le=90)) -> MakerDays:
     # The days before the first one shown set its fees.
     reach = count + mm.FEE_WINDOW - 1
     rows = _cached(
-        f"days:{count}", lambda: mm.days(series.config_id, series.last.day, reach)
+        f"days:{series.config_id}:{series.last.day}:{count}",
+        lambda: mm.days(series.config_id, series.last.day, reach),
     )
     first = series.last.day - timedelta(days=count - 1)
     return MakerDays(
@@ -181,7 +182,7 @@ def maker_minutes(day: Optional[date] = Depends(_day)) -> MakerMinutes:
             ],
         )
 
-    return _cached(f"minutes:{on}", read)
+    return _cached(f"minutes:{series.config_id}:{on}", read)
 
 
 @router.get("/fills", response_model=MakerFills)
@@ -217,7 +218,7 @@ def maker_fills(
             ],
         )
 
-    return _cached(f"fills:{first}:{last}", read)
+    return _cached(f"fills:{series.config_id}:{first}:{last}", read)
 
 
 @router.get("/calibration", response_model=MakerCalibration)
