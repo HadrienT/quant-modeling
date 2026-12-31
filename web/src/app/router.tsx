@@ -217,6 +217,19 @@ const portfolioRoute = createRoute({
 	component: PortfolioPage,
 });
 
+// ── Market making: the paper market maker (issue 1051) ─────────────────
+const MarketMakingPage = lazy(
+	() => import("@/features/market-making/MarketMakingPage"),
+);
+const marketMakingRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/market-making",
+	validateSearch: z.object({
+		day: z.string().date().optional().catch(undefined),
+	}).parse,
+	component: MarketMakingPage,
+});
+
 // ── Backtest ─────────────────────────────────────────────────────────────
 // The configuration is one base64 parameter: a backtest is a link.
 const BacktestPage = lazy(() => import("@/features/backtest/BacktestPage"));
@@ -297,6 +310,7 @@ const routeTree = rootRoute.addChildren([
 	marketRoute,
 	ratesRoute,
 	creditRoute,
+	marketMakingRoute,
 	xvaRoute,
 	frtbRoute,
 	priceRoute,

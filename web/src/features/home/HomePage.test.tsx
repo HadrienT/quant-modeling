@@ -68,6 +68,7 @@ describe("home page links to hidden pages", () => {
 			"/scripting",
 			"/market",
 			"/credit",
+			"/market-making",
 			"/xva",
 			"/frtb",
 			"/simulation",

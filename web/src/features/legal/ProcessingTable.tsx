@@ -1,20 +1,19 @@
 /**
  * What the site processes, why, on what legal basis (GDPR art. 6) and for how
  * long. Each duration is the one the deployment is set to, not a promise. The
- * audit trail's is not enforced yet: only quant-platform's `migrate.sh maintain`
- * drops partitions and its timer is not installed (quant-platform#33). The first
- * month expires in autumn 2027: past that, without the timer, the page is false.
- *
+ * audit trail's is enforced by quant-platform's nightly `migrate.sh maintain`
+ * (its timer runs since 2026-12-28, quant-platform#33). The first month expires
+ * in autumn 2027.
  *
  * - the user store and portfolios until deletion, then in the nightly archives
  *   of the data volume, kept 14 days (`scripts/backup_data.sh`), longer only while
  *   every new backup fails: the last good ones are not removed then;
  * - the API log file 30 days (`logging_utils.py`), Loki 720 h, Tempo 72 h;
  *   nginx writes its access log inside the container, which a release replaces;
- * - the audit database is to drop whole months 12 months after their end
- *   (quant-platform `AUDIT_RETENTION_MONTHS`), and to keep for 60 months a month
- *   that holds a `trading.*` event, with everything else in it (its migration
- *   `0007_retention_policy.sql`);
+ * - the audit database drops whole months 12 months after their end
+ *   (quant-platform `AUDIT_RETENTION_MONTHS`), and keeps only the `trading.*`
+ *   events of a month for 60 months (its migration `0009_retention_split.sql`);
+ *   its nightly dumps are kept 14 days (`scripts/backup_audit.sh`);
  * - the trial ledger is append-only and keyed by a per-account key that the
  *   account's deletion removes (`backtest/ledger.py`), but a `backtest.run`
  *   event holds the username beside the family and the rows (issue 835).
@@ -69,7 +68,7 @@ const ROWS: { what: string; why: string; basis: string; kept: string }[] = [
 		what: "Audit trail: sign-ins (successful or not), account creation and deletion; each request to the API (route, status, duration); the inputs and result of each pricing, each xVA run (with the trades of the portfolio it is run on), each market risk capital and each backtest (with its script); each entry of the trial ledger: its fingerprint, its date, whether the run failed and, when it did not, its research family (without your username, but the record of that backtest holds both); each request to promote a strategy, with its research family and the verdict; a line for each assistant conversation; missing market data; changes made by an administrator. Most entries hold your username when you are signed in, and a keyed hash of your IP address, never the address itself. A sign-in attempt holds the username typed, even when it fails",
 		why: "Detect account attacks; reproduce a price or a backtest exactly as it was computed",
 		basis: "Legitimate interest",
-		kept: "12 to 60 months. Entries are deleted by whole calendar months, normally 12 months after the month ends. The publisher's paper-trading service writes to the same log, and its records are kept 60 months: a month that holds one is kept whole for 60 months after it ends, your entries included. This log cannot be edited, so deleting your account does not remove its earlier entries: they expire on this schedule",
+		kept: "12 months after the month ends: entries are deleted by whole calendar months, then stay in the nightly backups, normally for up to 14 days. Only the records of the publisher's own paper-trading service, which writes to the same log, are kept 60 months; they hold nothing about you. This log cannot be edited, so deleting your account does not remove its earlier entries: they expire on this schedule",
 	},
 ];
 
