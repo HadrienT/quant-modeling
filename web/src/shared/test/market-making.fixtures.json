@@ -1,0 +1,627 @@
+{
+	"status": {
+		"state": "running",
+		"reason": null,
+		"checked_at": "2026-12-31T18:00:12.345370Z",
+		"last_minute": {
+			"ts": "2026-12-31T17:57:00Z",
+			"position": -0.02,
+			"gross": 10.585729440962538,
+			"net": -954.1059359178345,
+			"spread": 9.51920130780901,
+			"inventory": 1.0665281331535288,
+			"fees": 964.691665358797,
+			"fills": 374
+		},
+		"quoted_width": 5.2000000000116415,
+		"calibration_date": "2026-12-30",
+		"settings": {
+			"gamma": 1e-5,
+			"order_size": 0.01,
+			"inventory_limit": 0.1,
+			"latency_ms": 100.0,
+			"maker_fee": 0.003,
+			"skew": true
+		},
+		"methodology": [
+			{
+				"title": "Where the figures come from",
+				"paragraphs": [
+					"Another service of the same server records one exchange's BTC/USD order book, order by order, and replays each event to a market maker as it arrives. Nothing is sent to the exchange: no account, no key, no order.",
+					"The quotes are the closed-form approximation of Gu\u00e9ant, Lehalle and Fernandez-Tapia (2013): a half-spread and a skew that grows with the inventory, from the volatility and the order arrival rates measured on the day before. A day starts flat at midnight UTC."
+				]
+			},
+			{
+				"title": "How the P&L is split",
+				"paragraphs": [
+					"Spread captured: for each fill, its distance to the mid at that moment times its size. Inventory: the change of the mid times the position held. Their sum is the result before fees; fees are the exchange's base maker rate on the amount traded. What is held is valued at the mid, at no cost."
+				]
+			},
+			{
+				"title": "How to read a markout",
+				"paragraphs": [
+					"The markout of a fill is what it is worth some seconds later: the side times (mid then less price paid), in dollars per coin. The spread earned at the fill is included. A markout that falls towards zero or below as time passes means that the orders were filled by better informed traders.",
+					"The interval is the mean \u00b1 1.96 standard errors, clustered by hour: fills of one hour share the same market and are not independent."
+				]
+			}
+		]
+	},
+	"days": {
+		"days": [
+			{
+				"ts": "2026-12-31T17:57:00Z",
+				"position": -0.02,
+				"gross": 10.585729440962538,
+				"net": -954.1059359178345,
+				"spread": 9.51920130780901,
+				"inventory": 1.0665281331535288,
+				"fees": 964.691665358797,
+				"fills": 374,
+				"date": "2026-12-31",
+				"complete": false,
+				"holes": 0,
+				"unknown_seconds": 0.0
+			},
+			{
+				"ts": "2026-12-30T23:59:00Z",
+				"position": -0.01,
+				"gross": 66.45745022925068,
+				"net": -1303.4209315115424,
+				"spread": 13.532695557415504,
+				"inventory": 52.924754671835174,
+				"fees": 1369.8783817407932,
+				"fills": 533,
+				"date": "2026-12-30",
+				"complete": true,
+				"holes": 0,
+				"unknown_seconds": 0.0
+			},
+			{
+				"ts": "2026-12-29T23:59:00Z",
+				"position": -0.01,
+				"gross": -50.85282039427025,
+				"net": -1380.8711984764043,
+				"spread": 13.742255278368903,
+				"inventory": -64.59507567263915,
+				"fees": 1330.018378082134,
+				"fills": 511,
+				"date": "2026-12-29",
+				"complete": true,
+				"holes": 0,
+				"unknown_seconds": 0.0
+			},
+			{
+				"ts": "2026-12-28T23:59:00Z",
+				"position": 0.03,
+				"gross": 27.866894263829302,
+				"net": -1307.0278007353006,
+				"spread": 13.103498554755332,
+				"inventory": 14.763395709073972,
+				"fees": 1334.89469499913,
+				"fills": 507,
+				"date": "2026-12-28",
+				"complete": true,
+				"holes": 0,
+				"unknown_seconds": 0.0
+			},
+			{
+				"ts": "2026-12-27T23:59:00Z",
+				"position": -0.0,
+				"gross": -39.726931591469565,
+				"net": -1401.7506780711333,
+				"spread": 13.133806081124048,
+				"inventory": -52.860737672593615,
+				"fees": 1362.0237464796637,
+				"fills": 514,
+				"date": "2026-12-27",
+				"complete": true,
+				"holes": 1,
+				"unknown_seconds": 42.0
+			}
+		]
+	},
+	"minutes": {
+		"date": "2026-12-31",
+		"parameters": [
+			{
+				"since": "2026-12-31T00:00:00Z",
+				"quoting": true,
+				"reason": null,
+				"calibration_date": "2026-12-29"
+			},
+			{
+				"since": "2026-12-31T01:25:00Z",
+				"quoting": true,
+				"reason": null,
+				"calibration_date": "2026-12-30"
+			}
+		],
+		"minutes": [
+			{
+				"ts": "2026-12-31T00:00:00Z",
+				"position": 0.0,
+				"gross": 0.0,
+				"net": 0.0,
+				"spread": 0.0,
+				"inventory": 0.0,
+				"fees": 0.0,
+				"fills": 0
+			},
+			{
+				"ts": "2026-12-31T00:30:00Z",
+				"position": 0.01,
+				"gross": -0.9439659168377323,
+				"net": -24.337272233946297,
+				"spread": 0.266493016773452,
+				"inventory": -1.2104589336111844,
+				"fees": 23.393306317108564,
+				"fills": 9
+			},
+			{
+				"ts": "2026-12-31T01:00:00Z",
+				"position": 0.0,
+				"gross": -2.267275841476086,
+				"net": -49.031423046090474,
+				"spread": 0.42091726735231344,
+				"inventory": -2.6881931088283992,
+				"fees": 46.76414720461439,
+				"fills": 18
+			},
+			{
+				"ts": "2026-12-31T01:30:00Z",
+				"position": 0.04,
+				"gross": 3.4494639694964158,
+				"net": -64.03726237001275,
+				"spread": 0.5190377515313016,
+				"inventory": 2.930426217965114,
+				"fees": 67.48672633950918,
+				"fills": 26
+			},
+			{
+				"ts": "2026-12-31T02:00:00Z",
+				"position": 0.03,
+				"gross": -13.190242964532569,
+				"net": -114.31877901628019,
+				"spread": 0.8729437866466292,
+				"inventory": -14.063186751179199,
+				"fees": 101.12853605174762,
+				"fills": 39
+			},
+			{
+				"ts": "2026-12-31T02:30:00Z",
+				"position": -0.01,
+				"gross": -9.994104912562475,
+				"net": -131.7774849905024,
+				"spread": 1.0730220720523582,
+				"inventory": -11.067126984614834,
+				"fees": 121.78338007793992,
+				"fills": 47
+			},
+			{
+				"ts": "2026-12-31T03:00:00Z",
+				"position": -0.01,
+				"gross": -10.864120127138952,
+				"net": -153.30840288436522,
+				"spread": 1.2816760552979838,
+				"inventory": -12.145796182436936,
+				"fees": 142.44428275722626,
+				"fills": 55
+			},
+			{
+				"ts": "2026-12-31T03:30:00Z",
+				"position": 0.04,
+				"gross": -14.001541454369384,
+				"net": -179.72738841550225,
+				"spread": 1.4799029735194587,
+				"inventory": -15.481444427888842,
+				"fees": 165.72584696113287,
+				"fills": 64
+			},
+			{
+				"ts": "2026-12-31T04:00:00Z",
+				"position": 0.04,
+				"gross": -8.051963295292527,
+				"net": -215.26664669075564,
+				"spread": 1.771201161799099,
+				"inventory": -9.823164457091625,
+				"fees": 207.2146833954631,
+				"fills": 80
+			},
+			{
+				"ts": "2026-12-31T04:30:00Z",
+				"position": 0.01,
+				"gross": -4.349815509130974,
+				"net": -250.50550409281595,
+				"spread": 2.1318537831384603,
+				"inventory": -6.481669292269435,
+				"fees": 246.155688583685,
+				"fills": 95
+			},
+			{
+				"ts": "2026-12-31T05:00:00Z",
+				"position": 0.02,
+				"gross": -10.969660284549004,
+				"net": -270.06244628884,
+				"spread": 2.305085069255456,
+				"inventory": -13.27474535380446,
+				"fees": 259.09278600429104,
+				"fills": 100
+			},
+			{
+				"ts": "2026-12-31T05:30:00Z",
+				"position": -0.01,
+				"gross": -9.120434601697415,
+				"net": -291.45283110926806,
+				"spread": 2.5145836855699963,
+				"inventory": -11.63501828726741,
+				"fees": 282.33239650757065,
+				"fills": 109
+			},
+			{
+				"ts": "2026-12-31T06:00:00Z",
+				"position": -0.04,
+				"gross": -7.855875047114587,
+				"net": -318.5579742076178,
+				"spread": 2.791167810322212,
+				"inventory": -10.6470428574368,
+				"fees": 310.7020991605032,
+				"fills": 120
+			},
+			{
+				"ts": "2026-12-31T06:30:00Z",
+				"position": -0.01,
+				"gross": -4.387818825961018,
+				"net": -338.28397460573973,
+				"spread": 2.9392574106577625,
+				"inventory": -7.3270762366187805,
+				"fees": 333.8961557797787,
+				"fills": 129
+			},
+			{
+				"ts": "2026-12-31T07:00:00Z",
+				"position": -0.04,
+				"gross": 0.15725193060805465,
+				"net": -367.21269643709115,
+				"spread": 3.2618740094320002,
+				"inventory": -3.1046220788239456,
+				"fees": 367.3699483676992,
+				"fills": 142
+			},
+			{
+				"ts": "2026-12-31T07:30:00Z",
+				"position": 0.02,
+				"gross": -1.6038000870862374,
+				"net": -394.7226924393165,
+				"spread": 3.438614704108473,
+				"inventory": -5.042414791194711,
+				"fees": 393.11889235223026,
+				"fills": 152
+			},
+			{
+				"ts": "2026-12-31T08:00:00Z",
+				"position": 0.02,
+				"gross": -3.1532587661315423,
+				"net": -411.72192166760385,
+				"spread": 3.5100930646989053,
+				"inventory": -6.663351830830448,
+				"fees": 408.5686629014723,
+				"fills": 158
+			},
+			{
+				"ts": "2026-12-31T08:30:00Z",
+				"position": -0.02,
+				"gross": -6.401107201616494,
+				"net": -435.5572970967356,
+				"spread": 3.699247727901213,
+				"inventory": -10.100354929517707,
+				"fees": 429.15618989511916,
+				"fills": 166
+			},
+			{
+				"ts": "2026-12-31T09:00:00Z",
+				"position": 0.01,
+				"gross": 0.9583240431245148,
+				"net": -456.5015390670239,
+				"spread": 3.946665939581995,
+				"inventory": -2.9883418964574804,
+				"fees": 457.4598631101484,
+				"fills": 177
+			},
+			{
+				"ts": "2026-12-31T09:30:00Z",
+				"position": 0.01,
+				"gross": 2.0714312990679384,
+				"net": -491.5469898903221,
+				"spread": 4.299164488566923,
+				"inventory": -2.2277331894989847,
+				"fees": 493.61842118939,
+				"fills": 191
+			},
+			{
+				"ts": "2026-12-31T10:00:00Z",
+				"position": -0.01,
+				"gross": 0.5277809210191804,
+				"net": -503.4401247538552,
+				"spread": 4.375906028392033,
+				"inventory": -3.848125107372853,
+				"fees": 503.9679056748744,
+				"fills": 195
+			},
+			{
+				"ts": "2026-12-31T10:30:00Z",
+				"position": -0.0,
+				"gross": 2.789999591678086,
+				"net": -529.6930821501178,
+				"spread": 4.693861041856217,
+				"inventory": -1.9038614501781315,
+				"fees": 532.4830817417959,
+				"fills": 206
+			},
+			{
+				"ts": "2026-12-31T11:00:00Z",
+				"position": -0.02,
+				"gross": 1.3724955619095658,
+				"net": -556.9640843028442,
+				"spread": 4.9325117031067025,
+				"inventory": -3.5600161411971367,
+				"fees": 558.3365798647537,
+				"fills": 216
+			},
+			{
+				"ts": "2026-12-31T11:30:00Z",
+				"position": -0.03,
+				"gross": 6.557613051727863,
+				"net": -580.1154269092461,
+				"spread": 5.232997586246337,
+				"inventory": 1.324615465481526,
+				"fees": 586.673039960974,
+				"fills": 227
+			},
+			{
+				"ts": "2026-12-31T12:00:00Z",
+				"position": -0.04,
+				"gross": 12.125173401597586,
+				"net": -602.8225760574169,
+				"spread": 5.572648915370896,
+				"inventory": 6.552524486226689,
+				"fees": 614.9477494590145,
+				"fills": 238
+			},
+			{
+				"ts": "2026-12-31T12:30:00Z",
+				"position": -0.01,
+				"gross": 10.97024415793954,
+				"net": -642.5146029823626,
+				"spread": 6.012497636405665,
+				"inventory": 4.957746521533875,
+				"fees": 653.4848471403021,
+				"fills": 253
+			},
+			{
+				"ts": "2026-12-31T13:00:00Z",
+				"position": -0.01,
+				"gross": 9.418808480326978,
+				"net": -674.9599411174735,
+				"spread": 6.195330016196691,
+				"inventory": 3.2234784641302867,
+				"fees": 684.3787495978005,
+				"fills": 265
+			},
+			{
+				"ts": "2026-12-31T13:30:00Z",
+				"position": 0.04,
+				"gross": 6.361060660552125,
+				"net": -706.3304196956228,
+				"spread": 6.595832104327369,
+				"inventory": -0.2347714437752435,
+				"fees": 712.6914803561749,
+				"fills": 276
+			},
+			{
+				"ts": "2026-12-31T14:00:00Z",
+				"position": 0.04,
+				"gross": 10.479294397543763,
+				"net": -717.6494173251812,
+				"spread": 6.757764345542646,
+				"inventory": 3.721530052001117,
+				"fees": 728.1287117227249,
+				"fills": 282
+			},
+			{
+				"ts": "2026-12-31T14:30:00Z",
+				"position": 0.03,
+				"gross": 0.7745504215916048,
+				"net": -745.3514214395265,
+				"spread": 6.949822935688715,
+				"inventory": -6.17527251409711,
+				"fees": 746.125971861118,
+				"fills": 289
+			},
+			{
+				"ts": "2026-12-31T15:00:00Z",
+				"position": 0.02,
+				"gross": 4.59917244836322,
+				"net": -780.0035350993452,
+				"spread": 7.352714657102773,
+				"inventory": -2.7535422087395536,
+				"fees": 784.6027075477084,
+				"fills": 304
+			},
+			{
+				"ts": "2026-12-31T15:30:00Z",
+				"position": 0.0,
+				"gross": 6.1514465219652,
+				"net": -809.2212850807143,
+				"spread": 7.863739956278308,
+				"inventory": -1.7122934343131075,
+				"fees": 815.3727316026796,
+				"fills": 316
+			},
+			{
+				"ts": "2026-12-31T16:00:00Z",
+				"position": 0.02,
+				"gross": 7.211220036254973,
+				"net": -839.019175972091,
+				"spread": 8.224221363045224,
+				"inventory": -1.0130013267902513,
+				"fees": 846.230396008346,
+				"fills": 328
+			},
+			{
+				"ts": "2026-12-31T16:30:00Z",
+				"position": 0.01,
+				"gross": 10.760133983260701,
+				"net": -863.8118954275657,
+				"spread": 8.488902245596792,
+				"inventory": 2.2712317376639097,
+				"fees": 874.5720294108264,
+				"fills": 339
+			},
+			{
+				"ts": "2026-12-31T17:00:00Z",
+				"position": 0.0,
+				"gross": 8.92596635173936,
+				"net": -883.6652910139153,
+				"spread": 8.6064387750024,
+				"inventory": 0.31952757673695864,
+				"fees": 892.5912573656547,
+				"fills": 346
+			},
+			{
+				"ts": "2026-12-31T17:30:00Z",
+				"position": -0.01,
+				"gross": 9.618475195073795,
+				"net": -921.6074346013402,
+				"spread": 9.066283500194208,
+				"inventory": 0.5521916948795866,
+				"fees": 931.2259097964139,
+				"fills": 361
+			}
+		]
+	},
+	"fills": {
+		"first": "2026-12-25",
+		"last": "2026-12-31",
+		"total": 3417,
+		"markouts": [
+			{
+				"seconds": 0,
+				"n": 3417,
+				"mean": 2.592658196974518,
+				"half_width": 0.07297251488039859
+			},
+			{
+				"seconds": 1,
+				"n": 3417,
+				"mean": 0.5514872149641022,
+				"half_width": 0.200145203097494
+			},
+			{
+				"seconds": 10,
+				"n": 3417,
+				"mean": -0.11398326283851075,
+				"half_width": 0.36945778863526046
+			},
+			{
+				"seconds": 60,
+				"n": 3417,
+				"mean": 0.49545146149776853,
+				"half_width": 0.8579095700904517
+			}
+		],
+		"fills": [
+			{
+				"ts": "2026-12-31T17:55:00.804825Z",
+				"side": "buy",
+				"quantity": 0.01,
+				"edge": 1.9492908383108443,
+				"markout_1s": -0.24792585753570506,
+				"markout_10s": 19.950313729629187,
+				"markout_60s": -2.6063925835690593
+			},
+			{
+				"ts": "2026-12-31T17:51:49.936982Z",
+				"side": "sell",
+				"quantity": 0.01,
+				"edge": 4.67932924615161,
+				"markout_1s": 3.027929543468203,
+				"markout_10s": -7.017853415930386,
+				"markout_60s": -13.233593450194261
+			},
+			{
+				"ts": "2026-12-31T17:48:17.818648Z",
+				"side": "sell",
+				"quantity": 0.01,
+				"edge": 0.8716389105538838,
+				"markout_1s": 5.892559448219248,
+				"markout_10s": -10.744942560075632,
+				"markout_60s": 16.545711884248615
+			}
+		]
+	},
+	"calibration": {
+		"date": "2026-12-30",
+		"volatility": 43.044336909749234,
+		"decay": 0.2789,
+		"decay_low": 0.2094,
+		"decay_high": 0.39370000000000005,
+		"rates": [
+			{
+				"distance": 0.1,
+				"measured": 97.668,
+				"low": 65.232,
+				"high": 140.076,
+				"model": 97.67743148805414
+			},
+			{
+				"distance": 0.5,
+				"measured": 82.836,
+				"low": 52.56,
+				"high": 120.88799999999999,
+				"model": 87.36637946041667
+			},
+			{
+				"distance": 1.0,
+				"measured": 69.948,
+				"low": 42.912,
+				"high": 104.32799999999999,
+				"model": 75.99446694565425
+			},
+			{
+				"distance": 2.0,
+				"measured": 51.696,
+				"low": 29.595599999999997,
+				"high": 80.928,
+				"model": 57.498596240085
+			},
+			{
+				"distance": 5.0,
+				"measured": 23.731199999999998,
+				"low": 9.5616,
+				"high": 42.696000000000005,
+				"model": 24.90479945987325
+			},
+			{
+				"distance": 10.0,
+				"measured": 10.2312,
+				"low": 3.0204,
+				"high": 21.7332,
+				"model": 6.175318957950049
+			},
+			{
+				"distance": 20.0,
+				"measured": 3.35448,
+				"low": 0.43776,
+				"high": 8.8164,
+				"model": 0.37967507200734046
+			},
+			{
+				"distance": 50.0,
+				"measured": 1.3125600000000002,
+				"low": 0.041687999999999996,
+				"high": 3.8808,
+				"model": 8.824094570036202e-5
+			}
+		]
+	}
+}

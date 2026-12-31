@@ -9,6 +9,7 @@ export * from "./assistant";
 export * from "./credit";
 export * from "./xva";
 export * from "./frtb";
+export * from "./marketMaking";
 export * from "./rates";
 export * from "./backtest";
 export * from "./researchFamilies";
