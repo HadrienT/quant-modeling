@@ -3,7 +3,7 @@ import { formatNumber } from "@/shared/format";
 import { Card, LabelText, PanelHeader, Segmented } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { IntervalChart } from "@/shared/viz";
-import { dollars, utcClock, utcDay } from "./format";
+import { dollars, utcClock, utcDay, wholeDollars } from "./format";
 
 const LABELS: Record<number, string> = {
 	0: "At the fill",
@@ -117,9 +117,9 @@ export function FillsTable({ data }: { data: MakerFills }) {
 								<td className="px-3 py-1.5 text-ink">{f.side}</td>
 								<td className={cell}>{f.quantity}</td>
 								<td className={cell}>{dollars(f.edge)}</td>
-								<td className={cell}>{dollars(f.markout_1s)}</td>
-								<td className={cell}>{dollars(f.markout_10s)}</td>
-								<td className={cell}>{dollars(f.markout_60s)}</td>
+								<td className={cell}>{wholeDollars(f.markout_1s)}</td>
+								<td className={cell}>{wholeDollars(f.markout_10s)}</td>
+								<td className={cell}>{wholeDollars(f.markout_60s)}</td>
 							</tr>
 						))}
 					</tbody>

@@ -70,11 +70,16 @@ function Results({ status }: { status: MakerStatus }) {
 	const days = useMakerDays(started);
 	const minutes = useMakerMinutes(day, started);
 	const fills = useMakerFills(day, span, started);
-	const calibration = useMakerCalibration(day, true);
+	// The measures its quotes used: on a past day, those of the day before it.
+	const used = minutes.data?.parameters.at(-1);
+	const calibration = useMakerCalibration(
+		day ? (used?.calibration_date ?? null) : (status.calibration_date ?? null),
+		!day || used?.calibration_date != null,
+	);
 	const show = (d: string) =>
 		navigate({ search: { day: d === today ? undefined : d } });
 
-	const model = (
+	const model = (!day || !used || used.calibration_date) && (
 		<ArrivalRateChart
 			title="Model against market"
 			subtitle={`orders per hour and per side that reach a distance${calibration.data ? ` · ${utcDay(calibration.data.date)}` : ""}`}
@@ -86,7 +91,7 @@ function Results({ status }: { status: MakerStatus }) {
 				model: r.model ?? null,
 			}))}
 			decay={calibration.data?.decay ?? null}
-			isLoading={calibration.isLoading}
+			isLoading={calibration.isPending}
 			error={calibration.error}
 			onRetry={() => calibration.refetch()}
 		/>
@@ -118,6 +123,17 @@ function Results({ status }: { status: MakerStatus }) {
 							: `since midnight UTC, at ${utcClock(account.ts)}`
 					}
 				/>
+			)}
+			{day && days.data && !past && (
+				<p className="text-sm text-ink-secondary">
+					No result for this day among the last {days.data.days.length}.
+				</p>
+			)}
+			{day && used && !used.quoting && (
+				<p className="text-sm text-ink-secondary">
+					It sent no order from {utcClock(used.since)} UTC on
+					{used.reason ? `: ${used.reason}` : ""}.
+				</p>
 			)}
 			<DayCharts
 				data={minutes.data}

@@ -1,7 +1,7 @@
 import type { MakerAccount } from "@/shared/api";
 import { formatNumber } from "@/shared/format";
 import { Metric, MetricRow } from "@/shared/ui";
-import { coins, dollars } from "./format";
+import { coins, wholeDollars } from "./format";
 
 /** The account of a day: the net result first, then what it is made of. */
 export function ResultPanel({
@@ -16,27 +16,27 @@ export function ResultPanel({
 			<Metric
 				className="col-span-2 sm:col-span-1"
 				label="Net result"
-				value={<span className="text-accent">{dollars(account.net)}</span>}
+				value={<span className="text-accent">{wholeDollars(account.net)}</span>}
 				footnote={when}
 			/>
 			<Metric
 				label="Before fees"
-				value={dollars(account.gross)}
+				value={wholeDollars(account.gross)}
 				footnote="spread + inventory"
 			/>
 			<Metric
 				label="Spread captured"
-				value={dollars(account.spread)}
+				value={wholeDollars(account.spread)}
 				footnote={`${formatNumber(account.fills, "integer")} fills`}
 			/>
 			<Metric
 				label="Inventory"
-				value={dollars(account.inventory)}
+				value={wholeDollars(account.inventory)}
 				footnote="price moves on what it held"
 			/>
 			<Metric
 				label="Fees"
-				value={dollars(-account.fees)}
+				value={wholeDollars(-account.fees)}
 				footnote="a small account's rate"
 			/>
 			<Metric

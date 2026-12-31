@@ -29,18 +29,24 @@ gives the error of the mean markouts.
   are some ten times the loss before them (ADR-017 of `quant-microstructure`, 14 days): on one axis, that
   loss and what it is made of could not be read.
 - **No market price leaves the API.** No mid, no quote, no price of a fill: a fill is given by its
-  distance to the mid. The page publishes results. A test holds the answers to it. The live book of
-  #1052 is a separate decision.
+  distance to the mid. The page publishes results. The account is given in whole dollars and
+  hundredths of a coin, and the markouts of a single fill in whole dollars: to the cent, fees over size
+  gave the price of a fill and the P&L over the position every move of the mid. What can still be worked
+  out is the rough size of a large move (a dollar on 0.05 BTC held is a move of $20). Tests hold the
+  answers to it. The live book of #1052 is a separate decision.
 - **The state is said, never left to be guessed**: running, late (three minutes without a row, as the
   service's own health check), not quoting and why, not started. Late wins over the others: old rows
-  say nothing of now. A minute that is missing is a gap in the line.
+  say nothing of now. The service writes the minutes of an interruption too, with the account frozen: the
+  API leaves them out, and they are a gap in the line.
 - **The interval of a markout is clustered by hour** (Cameron & Miller 2015): the fills of an hour
-  share one market. A test checks its coverage on hours with a common shock. With fewer than five
-  hours, the mean is given alone.
+  share one market, and a fill counts for its size, as in the study. Student's quantile, as a day has 24
+  hours at most. A test checks the coverage on 5, 10 and 48 hours with a common shock. With fewer than
+  five hours, the mean is given alone.
 - **The assumptions are on the page**, not behind a disclosure: simulated fills, nobody reacts,
   latency, fees, one market, a flat start each day.
 - **The law and the measures share one chart**, log-log: the exponential the quotes assume falls
-  below the measured rates from about $10, and that is where it shows.
+  below the measured rates from about $10, and that is where it shows. They are those the quotes of the
+  day shown used, measured on the day before it.
 - **One series at a time.** Other settings are another `config_id`; the page shows the one being
   written, and its days start again.
 - The page is in the *Market* space. An administrator can hide it (`site_pages.py`).

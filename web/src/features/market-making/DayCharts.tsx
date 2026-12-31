@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { MakerMinutes } from "@/shared/api";
 import { timestampMs } from "@/shared/format";
 import { DayLinesChart } from "@/shared/viz";
-import { coins, dollarTick, dollars } from "./format";
+import { coins, wholeDollars } from "./format";
 
 /**
  * A day minute by minute. Fees are some ten times the rest: before and
@@ -35,8 +35,7 @@ export function DayCharts({
 					{...common}
 					title="Before fees"
 					subtitle="since midnight UTC, dollars"
-					format={dollars}
-					axisFormat={dollarTick}
+					format={wholeDollars}
 					lines={[
 						{ label: "Spread", color: 0, y: rows.map((m) => m.spread) },
 						{ label: "Inventory", color: 1, y: rows.map((m) => m.inventory) },
@@ -48,8 +47,7 @@ export function DayCharts({
 				{...common}
 				title="After fees"
 				subtitle="since midnight UTC, dollars"
-				format={dollars}
-				axisFormat={dollarTick}
+				format={wholeDollars}
 				lines={[{ label: "Net", color: 3, y: rows.map((m) => m.net) }]}
 			/>
 			<DayLinesChart

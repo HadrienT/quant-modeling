@@ -25,8 +25,9 @@ export function dollars(v: number | null | undefined): string {
 		: `$${formatNumber(v)}`;
 }
 
-/** The same on an axis: no cents that are all zeros. */
-export const dollarTick = (v: number) => dollars(v).replace(/\.00$/, "");
+/** The account comes in whole dollars: no cents that are all zeros. */
+export const wholeDollars = (v: number | null | undefined) =>
+	dollars(v).replace(/\.00$/, "");
 
 export const coins = (v: number) =>
 	`${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(+v.toFixed(4))}`;

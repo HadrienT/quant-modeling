@@ -15,7 +15,9 @@ Tables (schema `microstructure`):
 
 What is left out of the answers, on purpose: the market's own prices (the mid,
 the quotes, the price of a fill). The page publishes results, not market data:
-a fill is given by its distance to the mid.
+a fill is given by its distance to the mid. The amounts leave the API in whole
+dollars (`routers/market_making.py`): to the cent, fees over size would give the
+price of a fill, and the P&L over the position every move of the mid.
 """
 
 from __future__ import annotations
@@ -24,7 +26,9 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
+
+from scipy.stats import t as student
 
 from . import db
 
@@ -72,8 +76,9 @@ METHODOLOGY: list[tuple[str, list[str]]] = [
             "times (mid then less price paid), in dollars per coin. The spread earned "
             "at the fill is included. A markout that falls towards zero or below as "
             "time passes means that the orders were filled by better informed traders.",
-            "The interval is the mean ± 1.96 standard errors, clustered by hour: fills "
-            "of one hour share the same market and are not independent.",
+            "The mean is per coin: a fill counts for its size. The interval is at 95 %, "
+            "clustered by hour: fills of one hour share the same market and are not "
+            "independent.",
         ],
     ),
 ]
@@ -97,6 +102,8 @@ class Account:
     holes: int
     unknown_seconds: float
     quoted_width: float | None
+    #: 0, 1 or 2: a quote is absent at the limit, or when nothing is quoted.
+    quoted_sides: int
 
     @property
     def gross(self) -> float:
@@ -118,7 +125,8 @@ class Account:
 
 _ACCOUNT = (
     "m.ts, m.position, m.spread, m.inventory, m.fees, m.fills, m.orders_sent, "
-    "m.holes, m.unknown_seconds, m.ask - m.bid"
+    "m.holes, m.unknown_seconds, m.ask - m.bid, "
+    "num_nonnulls(m.bid, m.ask)"
 )
 _SETTINGS = (
     "gamma",
@@ -205,16 +213,37 @@ def state(last: Account, latest: Quoting | None, now: datetime) -> str:
     return "running"
 
 
+def observed(rows: Sequence[Account]) -> list[Account]:
+    """The minutes of a day whose end was seen. The service writes every minute,
+    those of an interruption too, with the account frozen; the length of the
+    interruption is added to `unknown_seconds` in the minute where the feed comes
+    back. What lies that far before the end of that minute is left out."""
+    out: list[Account] = []
+    before = 0.0
+    for row in rows:
+        lost = timedelta(seconds=row.unknown_seconds - before)
+        before = row.unknown_seconds
+        if lost > MINUTE:
+            came_back = row.ts + MINUTE
+            while out and out[-1].ts + MINUTE > came_back - lost:
+                out.pop()
+        out.append(row)
+    return out
+
+
 def minutes(config_id: str, day: date) -> list[Account]:
-    return [
+    """A day minute by minute, without the interruptions of the recording nor
+    what precedes its first book (no mid yet)."""
+    rows = [
         Account(*row)
         for row in _rows(
             f"SELECT {_ACCOUNT} FROM microstructure.paper_maker_1m m "
             "WHERE venue = %s AND pair = %s AND config_id = %s "
-            "AND ts >= %s AND ts < %s ORDER BY ts",
+            "AND ts >= %s AND ts < %s AND mid IS NOT NULL ORDER BY ts",
             (VENUE, PAIR, config_id, _midnight(day), _midnight(day + timedelta(1))),
         )
     ]
+    return observed(rows)
 
 
 def days(config_id: str, last: date, count: int) -> list[Account]:
@@ -268,36 +297,44 @@ class Mean:
     half_width: float | None
 
 
-def clustered_mean(values: Iterable[tuple[Any, float | None]]) -> Mean:
-    """The mean of (cluster, value) pairs, with a standard error that lets the
-    values of one cluster be correlated: the usual cluster-robust variance of a
-    mean, G / (G - 1) x sum over g of (sum of the residuals of g)^2 / n^2
-    (Cameron & Miller 2015, eq. 11 with a constant as only regressor)."""
-    groups: dict[Any, list[float]] = defaultdict(list)
-    for cluster, value in values:
+def clustered_mean(values: Iterable[tuple[Any, float, float | None]]) -> Mean:
+    """The mean of (cluster, weight, value) triples, with a standard error that
+    lets the values of one cluster be correlated: the cluster-robust variance of
+    a weighted mean, G / (G - 1) x sum over g of (sum of the weighted residuals
+    of g)^2 / (sum of the weights)^2, and Student's quantile with G - 1 degrees
+    of freedom, as clusters are few (Cameron & Miller 2015, eq. 11 with a
+    constant as only regressor, and section VI)."""
+    groups: dict[Any, list[tuple[float, float]]] = defaultdict(list)
+    for cluster, weight, value in values:
         if value is not None:
-            groups[cluster].append(value)
+            groups[cluster].append((weight, value))
     n = sum(map(len, groups.values()))
     if n == 0:
         return Mean(0, None, None)
-    mean = math.fsum(v for g in groups.values() for v in g) / n
+    total = math.fsum(w for x in groups.values() for w, _ in x)
+    mean = math.fsum(w * v for x in groups.values() for w, v in x) / total
     g = len(groups)
     if g < MIN_CLUSTERS:
         return Mean(n, mean, None)
-    squares = math.fsum(math.fsum(v - mean for v in x) ** 2 for x in groups.values())
-    return Mean(n, mean, 1.96 * math.sqrt(g / (g - 1) * squares) / n)
+    squares = math.fsum(
+        math.fsum(w * (v - mean) for w, v in x) ** 2 for x in groups.values()
+    )
+    error = math.sqrt(g / (g - 1) * squares) / total
+    return Mean(n, mean, float(student.ppf(0.975, g - 1)) * error)
 
 
 def markouts(rows: Sequence[Fill]) -> list[tuple[int, Mean]]:
-    """(seconds, mean), from the fill itself (0 s: the edge) to a minute."""
+    """(seconds, mean per coin), from the fill itself (0 s: the edge) to a minute."""
 
-    def hour(f: Fill) -> datetime:
-        return f.ts.replace(minute=0, second=0, microsecond=0)
+    def mean(value: Callable[[Fill], float | None]) -> Mean:
+        return clustered_mean(
+            (f.ts.replace(minute=0, second=0, microsecond=0), f.quantity, value(f))
+            for f in rows
+        )
 
-    out = [(0, clustered_mean((hour(f), f.edge) for f in rows))]
-    for i, h in enumerate(HORIZONS):
-        out.append((h, clustered_mean((hour(f), f.markouts[i]) for f in rows)))
-    return out
+    return [(0, mean(lambda f: f.edge))] + [
+        (h, mean(lambda f, i=i: f.markouts[i])) for i, h in enumerate(HORIZONS)
+    ]
 
 
 @dataclass(frozen=True)

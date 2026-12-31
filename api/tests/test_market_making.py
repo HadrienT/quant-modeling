@@ -43,6 +43,7 @@ def _account(ts: datetime, **over) -> mm.Account:
         holes=0,
         unknown_seconds=0.0,
         quoted_width=6.4,
+        quoted_sides=2,
     )
     return mm.Account(ts, **{**values, **over})
 
@@ -174,6 +175,50 @@ def test_the_fills_carry_no_market_price(client, monkeypatch):
         assert not {"price", "mid", "bid", "ask", "mid_before"} & row.keys()
 
 
+def test_no_price_can_be_worked_out_of_the_account(client, monkeypatch):
+    """Fees over size give a price, P&L over position a move of the mid, when
+    they are exact."""
+    price, size = 88_123.45, 0.01
+    before = _account(NOW, position=0.05, fees=400.0, inventory=-15.0)
+    after = _account(
+        NOW + timedelta(minutes=1),
+        position=0.05,
+        fees=400.0 + 0.003 * price * size,
+        inventory=-15.0 + 0.05 * 7.3,
+    )
+    a, b = routes._account(before), routes._account(after)
+    assert all(
+        float(x[k]).is_integer()
+        for x in (a, b)
+        for k in ("spread", "inventory", "fees", "gross", "net")
+    )
+    assert abs((b["fees"] - a["fees"]) / (0.003 * size) - price) > 1_000
+    assert b["inventory"] == a["inventory"]  # a move of $7 does not show
+    assert b["net"] == b["gross"] - b["fees"]
+
+
+def test_the_minutes_of_an_interruption_are_left_out():
+    """The service writes them with the account frozen, and adds the length of
+    the interruption where the feed comes back."""
+    start = NOW.replace(hour=3, minute=0, second=0)
+    # Lost from 03:02:30 to 03:06:20: the ends of 03:02 to 03:05 were not seen.
+    lost = [0, 0, 0, 0, 0, 0, 230, 230]
+    rows = [
+        _account(start + timedelta(minutes=i), unknown_seconds=float(u))
+        for i, u in enumerate(lost)
+    ]
+    seen = [r.ts.minute for r in mm.observed(rows)]
+    assert seen[:2] == [0, 1] and seen[-2:] == [6, 7]
+    assert not {3, 4, 5} & set(seen)
+
+
+def test_a_date_out_of_range_is_refused(client):
+    for path in ("minutes", "fills", "calibration"):
+        for day in ("9999-12-31", "0001-01-01"):
+            url = f"/api/market-making/{path}?day={day}"
+            assert client.get(url).status_code == 422
+
+
 def test_the_calibration_is_in_dollars_and_hours(client, monkeypatch):
     found = mm.Calibration(
         date(2026, 12, 30),
@@ -198,29 +243,43 @@ def test_the_calibration_is_in_dollars_and_hours(client, monkeypatch):
 
 def test_the_interval_of_independent_values_is_the_usual_one():
     x = np.random.default_rng(1).normal(1.0, 2.0, 4000)
-    found = mm.clustered_mean(enumerate(x))
+    found = mm.clustered_mean((i, 0.01, v) for i, v in enumerate(x))
     assert found.mean == pytest.approx(x.mean())
     assert found.half_width == pytest.approx(
-        1.96 * x.std(ddof=1) / math.sqrt(len(x)), rel=1e-9
+        1.96 * x.std(ddof=1) / math.sqrt(len(x)), rel=1e-3
     )
 
 
-def test_the_interval_covers_when_the_fills_of_an_hour_move_together():
+def test_a_mean_markout_is_per_coin():
+    start = NOW.replace(hour=2, minute=0, second=0)
+    rows = [
+        mm.Fill(start, "buy", 0.01, 2.0, (1.0, -10.0, None)),
+        mm.Fill(start, "sell", 0.0025, 4.0, (1.0, 10.0, None)),
+    ]
+    found = dict(mm.markouts(rows))
+    assert found[0].mean == pytest.approx(2.4)
+    assert found[10].mean == pytest.approx(-6.0)
+
+
+@pytest.mark.parametrize("hours", [5, 10, 48])
+def test_the_interval_covers_when_the_fills_of_an_hour_move_together(hours):
     """A common shock per hour: an interval that ignored it would be too narrow
     by a factor of about 4 and would cover the true mean one time in three."""
     rng = np.random.default_rng(2)
-    covered, trials = 0, 400
+    covered, trials = 0, 1000
     for _ in range(trials):
-        shocks = rng.normal(0, 1, 48)
+        shocks = rng.normal(0, 1, hours)
         rows = [
-            (h, 0.5 + shocks[h] + rng.normal()) for h in range(48) for _ in range(30)
+            (h, 1.0, 0.5 + shocks[h] + rng.normal())
+            for h in range(hours)
+            for _ in range(20)
         ]
         found = mm.clustered_mean(rows)
         covered += abs(found.mean - 0.5) < found.half_width
-    # 95 % nominal, about 94 % expected with 48 clusters
-    assert 0.90 < covered / trials < 0.98
+    # 95 % nominal; four standard errors of a proportion on 1,000 trials: 2.8 %
+    assert 0.922 < covered / trials < 0.978
 
 
 def test_too_few_hours_give_a_mean_without_an_interval():
-    found = mm.clustered_mean([(h, 1.0 * h) for h in range(4)] + [(9, None)])
+    found = mm.clustered_mean([(h, 1.0, 1.0 * h) for h in range(4)] + [(9, 1.0, None)])
     assert found == mm.Mean(4, 1.5, None)

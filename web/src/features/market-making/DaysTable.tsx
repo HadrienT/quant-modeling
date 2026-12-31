@@ -1,7 +1,7 @@
 import type { MakerDay } from "@/shared/api";
 import { formatNumber } from "@/shared/format";
 import { Badge, Card, PanelHeader, cn } from "@/shared/ui";
-import { dollars, utcDay } from "./format";
+import { wholeDollars, utcDay } from "./format";
 
 const HEAD = ["Net", "Before fees", "Spread", "Inventory", "Fees", "Fills"];
 
@@ -19,11 +19,11 @@ export function DaysTable({
 		days.reduce((total, d) => total + f(d), 0);
 	const holes = days.filter((d) => d.holes > 0);
 	const cells = (f: (g: (d: MakerDay) => number) => number) => [
-		dollars(f((d) => d.net)),
-		dollars(f((d) => d.gross)),
-		dollars(f((d) => d.spread)),
-		dollars(f((d) => d.inventory)),
-		dollars(-f((d) => d.fees)),
+		wholeDollars(f((d) => d.net)),
+		wholeDollars(f((d) => d.gross)),
+		wholeDollars(f((d) => d.spread)),
+		wholeDollars(f((d) => d.inventory)),
+		wholeDollars(-f((d) => d.fees)),
 		formatNumber(
 			f((d) => d.fills),
 			"integer",

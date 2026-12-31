@@ -47,7 +47,6 @@ export function DayLinesChart({
 	time,
 	lines,
 	format,
-	axisFormat = format,
 	step = false,
 	height = 220,
 	title,
@@ -62,8 +61,6 @@ export function DayLinesChart({
 	time: number[];
 	lines: DayLine[];
 	format: (v: number) => string;
-	/** The ticks of the y axis, when they need less precision. */
-	axisFormat?: (v: number) => string;
 	/** A quantity that changes by jumps (a position). */
 	step?: boolean;
 	height?: number;
@@ -130,7 +127,7 @@ export function DayLinesChart({
 				yDomain={niceDomain(values, { includeZero: true })}
 				xTickValues={[0, 6, 12, 18, 24].map((h) => start + h * HOUR)}
 				xFormat={(v) => (v === start + 24 * HOUR ? "24:00" : hhmm(v))}
-				yFormat={axisFormat}
+				yFormat={format}
 				zeroLine
 				margin={{ top: 8, right: 16, bottom: 24, left: 56 }}
 			>

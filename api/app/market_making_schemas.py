@@ -11,7 +11,8 @@ from .schemas import MethodologySection
 
 
 class MakerAccount(BaseModel):
-    """The account at the end of a minute; money and counts run from midnight UTC."""
+    """The account at the end of a minute; money, in whole dollars, and counts run
+    from midnight UTC."""
 
     ts: datetime = Field(..., description="Start of the minute, UTC.")
     position: float = Field(..., description="Coins held; negative when short.")
@@ -40,8 +41,10 @@ class MakerStatus(BaseModel):
     checked_at: datetime
     last_minute: Optional[MakerAccount] = None
     quoted_width: Optional[float] = Field(
-        None, description="Ask less bid of its own quotes, dollars; None on one side."
+        None,
+        description="Ask less bid of its own quotes, dollars; None unless both are there.",
     )
+    quoted_sides: int = Field(0, description="0, 1 or 2.")
     calibration_date: Optional[date] = Field(
         None, description="The day whose measures the quotes use."
     )
@@ -74,13 +77,17 @@ class MakerMinutes(BaseModel):
     parameters: List[MakerQuoting] = Field(
         ..., description="What the quotes used, or why there were none."
     )
-    minutes: List[MakerAccount]
+    minutes: List[MakerAccount] = Field(
+        ..., description="Without those of an interruption of the recording."
+    )
 
 
 class MakerMarkout(BaseModel):
     seconds: int = Field(..., description="Time after the fill; 0 is the fill itself.")
     n: int = Field(..., description="Fills whose markout is known.")
-    mean: Optional[float] = Field(None, description="Dollars per coin.")
+    mean: Optional[float] = Field(
+        None, description="Dollars per coin, weighted by the size of the fills."
+    )
     half_width: Optional[float] = Field(
         None,
         description="Of the 95 % interval, clustered by hour; None with fewer than 5 hours.",

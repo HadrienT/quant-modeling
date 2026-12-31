@@ -5117,7 +5117,8 @@ export interface components {
         };
         /**
          * MakerAccount
-         * @description The account at the end of a minute; money and counts run from midnight UTC.
+         * @description The account at the end of a minute; money, in whole dollars, and counts run
+         *     from midnight UTC.
          */
         MakerAccount: {
             /**
@@ -5312,7 +5313,7 @@ export interface components {
             half_width?: number | null;
             /**
              * Mean
-             * @description Dollars per coin.
+             * @description Dollars per coin, weighted by the size of the fills.
              */
             mean?: number | null;
             /**
@@ -5333,7 +5334,10 @@ export interface components {
              * Format: date
              */
             date: string;
-            /** Minutes */
+            /**
+             * Minutes
+             * @description Without those of an interruption of the recording.
+             */
             minutes: components["schemas"]["MakerAccount"][];
             /**
              * Parameters
@@ -5423,8 +5427,14 @@ export interface components {
             /** Methodology */
             methodology: components["schemas"]["MethodologySection"][];
             /**
+             * Quoted Sides
+             * @description 0, 1 or 2.
+             * @default 0
+             */
+            quoted_sides: number;
+            /**
              * Quoted Width
-             * @description Ask less bid of its own quotes, dollars; None on one side.
+             * @description Ask less bid of its own quotes, dollars; None unless both are there.
              */
             quoted_width?: number | null;
             /**
@@ -12716,6 +12726,7 @@ export interface operations {
     maker_calibration: {
         parameters: {
             query?: {
+                /** @description UTC. */
                 day?: string | null;
             };
             header?: never;
@@ -12778,10 +12789,10 @@ export interface operations {
     maker_fills: {
         parameters: {
             query?: {
-                /** @description The last day; today by default. */
-                day?: string | null;
                 /** @description How many days, up to it. */
                 days?: number;
+                /** @description UTC. */
+                day?: string | null;
             };
             header?: never;
             path?: never;
@@ -12812,6 +12823,7 @@ export interface operations {
     maker_minutes: {
         parameters: {
             query?: {
+                /** @description UTC. */
                 day?: string | null;
             };
             header?: never;

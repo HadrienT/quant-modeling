@@ -7875,7 +7875,7 @@
         "type": "object"
       },
       "MakerAccount": {
-        "description": "The account at the end of a minute; money and counts run from midnight UTC.",
+        "description": "The account at the end of a minute; money, in whole dollars, and counts run\nfrom midnight UTC.",
         "properties": {
           "fees": {
             "description": "Maker fees, dollars.",
@@ -8235,7 +8235,7 @@
                 "type": "null"
               }
             ],
-            "description": "Dollars per coin.",
+            "description": "Dollars per coin, weighted by the size of the fills.",
             "title": "Mean"
           },
           "n": {
@@ -8264,6 +8264,7 @@
             "type": "string"
           },
           "minutes": {
+            "description": "Without those of an interruption of the recording.",
             "items": {
               "$ref": "#/components/schemas/MakerAccount"
             },
@@ -8469,6 +8470,12 @@
             "title": "Methodology",
             "type": "array"
           },
+          "quoted_sides": {
+            "default": 0,
+            "description": "0, 1 or 2.",
+            "title": "Quoted Sides",
+            "type": "integer"
+          },
           "quoted_width": {
             "anyOf": [
               {
@@ -8478,7 +8485,7 @@
                 "type": "null"
               }
             ],
-            "description": "Ask less bid of its own quotes, dollars; None on one side.",
+            "description": "Ask less bid of its own quotes, dollars; None unless both are there.",
             "title": "Quoted Width"
           },
           "reason": {
@@ -24023,6 +24030,7 @@
         "operationId": "maker_calibration",
         "parameters": [
           {
+            "description": "UTC.",
             "in": "query",
             "name": "day",
             "required": false,
@@ -24036,6 +24044,7 @@
                   "type": "null"
                 }
               ],
+              "description": "UTC.",
               "title": "Day"
             }
           }
@@ -24118,7 +24127,21 @@
         "operationId": "maker_fills",
         "parameters": [
           {
-            "description": "The last day; today by default.",
+            "description": "How many days, up to it.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "How many days, up to it.",
+              "maximum": 14,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UTC.",
             "in": "query",
             "name": "day",
             "required": false,
@@ -24132,22 +24155,8 @@
                   "type": "null"
                 }
               ],
-              "description": "The last day; today by default.",
+              "description": "UTC.",
               "title": "Day"
-            }
-          },
-          {
-            "description": "How many days, up to it.",
-            "in": "query",
-            "name": "days",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "description": "How many days, up to it.",
-              "maximum": 14,
-              "minimum": 1,
-              "title": "Days",
-              "type": "integer"
             }
           }
         ],
@@ -24184,6 +24193,7 @@
         "operationId": "maker_minutes",
         "parameters": [
           {
+            "description": "UTC.",
             "in": "query",
             "name": "day",
             "required": false,
@@ -24197,6 +24207,7 @@
                   "type": "null"
                 }
               ],
+              "description": "UTC.",
               "title": "Day"
             }
           }

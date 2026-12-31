@@ -11,7 +11,7 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional, TypeVar
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import market_making as mm
 from ..cache import TTLCache
@@ -64,14 +64,30 @@ def _series() -> mm.Series:
 
 
 def _account(a: mm.Account) -> dict:
-    """Rounded far below what is shown: a day is 1,440 of them."""
-    money = ("gross", "net", "spread", "inventory", "fees")
+    """Whole dollars and hundredths of a coin, so that no market price can be
+    worked out of the account; the sums are those of the rounded parts."""
+    spread, inventory, fees = (round(x) for x in (a.spread, a.inventory, a.fees))
     return {
         "ts": a.ts,
-        "position": round(a.position, 8),
+        "position": round(a.position, 2),
         "fills": a.fills,
-        **{name: round(getattr(a, name), 4) for name in money},
+        "spread": spread,
+        "inventory": inventory,
+        "fees": fees,
+        "gross": spread + inventory,
+        "net": spread + inventory - fees,
     }
+
+
+def _whole(x: Optional[float]) -> Optional[float]:
+    return None if x is None else round(x)
+
+
+def _day(day: Optional[date] = Query(None, description="UTC.")) -> Optional[date]:
+    """A date the arithmetic below can take."""
+    if day is not None and not 2000 <= day.year <= 2100:
+        raise HTTPException(status_code=422, detail="day is out of range")
+    return day
 
 
 @router.get("/status", response_model=MakerStatus)
@@ -94,6 +110,7 @@ def maker_status() -> MakerStatus:
         checked_at=now,
         last_minute=MakerAccount(**_account(last)),
         quoted_width=last.quoted_width,
+        quoted_sides=last.quoted_sides,
         calibration_date=latest.calibration_date if latest else None,
         settings=MakerSettings(
             gamma=s["gamma"],
@@ -128,7 +145,7 @@ def maker_days(count: int = Query(30, ge=1, le=90)) -> MakerDays:
 
 
 @router.get("/minutes", response_model=MakerMinutes)
-def maker_minutes(day: Optional[date] = Query(None)) -> MakerMinutes:
+def maker_minutes(day: Optional[date] = Depends(_day)) -> MakerMinutes:
     series = _series()
     on = day or series.last.day
 
@@ -148,7 +165,7 @@ def maker_minutes(day: Optional[date] = Query(None)) -> MakerMinutes:
 
 @router.get("/fills", response_model=MakerFills)
 def maker_fills(
-    day: Optional[date] = Query(None, description="The last day; today by default."),
+    day: Optional[date] = Depends(_day),
     days: int = Query(1, ge=1, le=14, description="How many days, up to it."),
 ) -> MakerFills:
     series = _series()
@@ -171,9 +188,9 @@ def maker_fills(
                     side=f.side,
                     quantity=f.quantity,
                     edge=f.edge,
-                    markout_1s=f.markouts[0],
-                    markout_10s=f.markouts[1],
-                    markout_60s=f.markouts[2],
+                    markout_1s=_whole(f.markouts[0]),
+                    markout_10s=_whole(f.markouts[1]),
+                    markout_60s=_whole(f.markouts[2]),
                 )
                 for f in rows[:FILLS_SHOWN]
             ],
@@ -183,7 +200,7 @@ def maker_fills(
 
 
 @router.get("/calibration", response_model=MakerCalibration)
-def maker_calibration(day: Optional[date] = Query(None)) -> MakerCalibration:
+def maker_calibration(day: Optional[date] = Depends(_day)) -> MakerCalibration:
     """The measures of a day, or the latest before it."""
     on = day or _now().date()
 

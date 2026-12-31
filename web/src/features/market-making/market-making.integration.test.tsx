@@ -15,7 +15,7 @@ import fixtures from "@/shared/test/market-making.fixtures.json";
 import { server } from "@/shared/test/msw-server";
 import { TooltipProvider } from "@/shared/ui";
 import MarketMakingPage from "./MarketMakingPage";
-import { coins, dollars, utcDay } from "./format";
+import { coins, dollars, utcDay, wholeDollars } from "./format";
 
 /**
  * The market making page against answers recorded from the API on made-up
@@ -58,7 +58,7 @@ describe("the market making page", () => {
 		expect(await screen.findByRole("status")).toHaveTextContent("Running");
 		const last = fixtures.status.last_minute;
 		for (const v of [last.net, last.gross, last.spread, last.inventory])
-			expect(screen.getAllByText(dollars(v)).length).toBeGreaterThan(0);
+			expect(screen.getAllByText(wholeDollars(v)).length).toBeGreaterThan(0);
 		expect(screen.getByText("Net result")).toBeVisible();
 		expect(screen.getByText("Nobody reacts to it")).toBeVisible();
 	});
@@ -71,9 +71,15 @@ describe("the market making page", () => {
 	});
 
 	it("says why it does not quote", async () => {
-		status({ state: "not_quoting", reason: "no calibration" });
+		status({
+			state: "not_quoting",
+			reason: "no calibration",
+			quoted_width: null,
+			quoted_sides: 0,
+		});
 		openAt("/market-making");
 		expect(await screen.findByText(/no order: no calibration\./)).toBeVisible();
+		expect(screen.getByText("no quote")).toBeVisible();
 	});
 
 	it("shows no result, and no empty chart, before the first run", async () => {
@@ -101,6 +107,38 @@ describe("the market making page", () => {
 			screen.getByRole("button", { name: "Back to today" }),
 		);
 		await waitFor(() => expect(router.state.location.search).toEqual({}));
+	});
+
+	it("draws the law that a past day's quotes used, not that day's own", async () => {
+		const past = fixtures.days.days[1]!;
+		let asked: string | null = null;
+		server.use(
+			http.get("*/api/market-making/minutes", () =>
+				HttpResponse.json({
+					...fixtures.minutes,
+					date: past.date,
+					parameters: [
+						{
+							since: `${past.date}T00:00:00Z`,
+							quoting: true,
+							reason: null,
+							calibration_date: "2026-12-29",
+						},
+					],
+				}),
+			),
+			http.get("*/api/market-making/calibration", ({ request }) => {
+				asked = new URL(request.url).searchParams.get("day");
+				return HttpResponse.json(fixtures.calibration);
+			}),
+		);
+		openAt(`/market-making?day=${past.date}`);
+		await waitFor(() => expect(asked).toBe("2026-12-29"));
+	});
+
+	it("says that a day has no result", async () => {
+		openAt("/market-making?day=2025-01-01");
+		expect(await screen.findByText(/No result for this day/)).toBeVisible();
 	});
 
 	it("draws a hole of the recording as a gap", async () => {

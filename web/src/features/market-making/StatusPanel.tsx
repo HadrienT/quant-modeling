@@ -39,9 +39,11 @@ export function StatusPanel({ status }: { status: MakerStatus }) {
 				["Risk aversion", `${s.gamma} per tick`],
 				[
 					"Quoted width",
-					status.quoted_width == null
-						? "one side only"
-						: `$${formatFixed(status.quoted_width, 2)}`,
+					status.quoted_width != null
+						? `$${formatFixed(status.quoted_width, 2)}`
+						: status.quoted_sides === 1
+							? "one side only"
+							: "no quote",
 				],
 				[
 					"Measured on",
