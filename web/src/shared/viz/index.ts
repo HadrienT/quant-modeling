@@ -42,6 +42,8 @@ export { PnlHistoryChart, type PnlPoint } from "./charts/PnlHistoryChart";
 export { GrowthChart, type GrowthSeries } from "./charts/GrowthChart";
 export { WeightsChart } from "./charts/WeightsChart";
 export { IntervalChart, type IntervalRow } from "./charts/IntervalChart";
+export { DayLinesChart, type DayLine } from "./charts/DayLinesChart";
+export { ArrivalRateChart, type ArrivalRate } from "./charts/ArrivalRateChart";
 export { FanChart, type FanBand, type FanLine } from "./charts/FanChart";
 export {
 	DensityChart,

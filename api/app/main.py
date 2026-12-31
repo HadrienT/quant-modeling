@@ -29,6 +29,7 @@ from .routers.credit import router as credit_router
 from .routers.rates_derivatives import router as rates_derivatives_router
 from .routers.errors import store_unavailable
 from .routers.frtb import router as frtb_router
+from .routers.market_making import router as market_making_router
 from .routers.xva import router as xva_router
 from .telemetry import setup_telemetry, shutdown_telemetry
 
@@ -300,3 +301,4 @@ app.include_router(credit_router)
 app.include_router(rates_derivatives_router)
 app.include_router(xva_router)
 app.include_router(frtb_router)
+app.include_router(market_making_router)

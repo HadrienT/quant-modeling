@@ -51,6 +51,14 @@ export type FigureCell = Schemas["FigureCell"];
 export type StructuralResponse = Schemas["StructuralResponse"];
 export type MethodologySection = Schemas["MethodologySection"];
 
+export type MakerStatus = Schemas["MakerStatus"];
+export type MakerAccount = Schemas["MakerAccount"];
+export type MakerDays = Schemas["MakerDays"];
+export type MakerDay = Schemas["MakerDay"];
+export type MakerMinutes = Schemas["MakerMinutes"];
+export type MakerFills = Schemas["MakerFills"];
+export type MakerCalibration = Schemas["MakerCalibration"];
+
 export type FrtbPortfolios = Schemas["FrtbPortfoliosResponse"];
 export type FrtbRequest = Schemas["FrtbRequest"];
 export type FrtbResponse = Schemas["FrtbResponse"];

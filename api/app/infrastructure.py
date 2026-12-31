@@ -263,6 +263,14 @@ DATASETS: Tuple[Dataset, ...] = (
         ("Research: order-book microstructure",),
         date_column=None,
     ),
+    Dataset(
+        "microstructure-calibration",
+        "Order-book measures of each day",
+        "Computed from the recorded order books",
+        "microstructure.daily_calibration",
+        "daily",
+        ("Market Making: quotes, model against market",),
+    ),
 )
 
 #: Tables of data-ingest's schemas that are not a source's own table: views
@@ -271,6 +279,11 @@ COMPANION_TABLES = frozenset(
     {
         "factors.french_daily_latest",
         "macro.fred_series_latest",
+        # The paper market maker, a service of its own and not a DAG.
+        "microstructure.paper_maker_1m",
+        "microstructure.paper_maker_config",
+        "microstructure.paper_maker_fills",
+        "microstructure.paper_maker_parameters",
         "options.chain_iv_expiries",
         "options.chain_iv_loads",
         "options.chain_snapshot_loads",
