@@ -47,6 +47,8 @@ namespace quantModeling::scripting
         /// Nodes over all the dates. Thirty years of daily observations
         /// leave 120 per date.
         static constexpr std::size_t kMaxNodes = 1'000'000;
+        /// Underlyings: spot(i) sizes every table by its largest i.
+        static constexpr std::size_t kMaxUnderlyings = 256;
 
         Parser(std::vector<Token> tokens, std::string_view source);
 
@@ -65,6 +67,8 @@ namespace quantModeling::scripting
                                const Token &at) const;
         Date to_date(const Token &tok) const;
         std::vector<Date> parse_schedule();
+        /// Fails at `tok` on an index of kMaxUnderlyings or more.
+        void check_asset_index(double index, const Token &tok) const;
         const Calendar &resolve_calendar(const Token &tok) const;
         BusinessDayConvention resolve_convention(const Token &tok) const;
 

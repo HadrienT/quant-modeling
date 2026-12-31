@@ -9276,6 +9276,16 @@
             "title": "Equity",
             "type": "array"
           },
+          "family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FamilyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "journal": {
             "$ref": "#/components/schemas/OptionJournal"
           },
@@ -22246,8 +22256,45 @@
     },
     "/api/backtest/options": {
       "post": {
-        "description": "A strategy script over SPX options on the end-of-day history\n(quant-backtest B18): a task, polled at `/tasks/{id}`.",
+        "description": "A strategy script over SPX options on the end-of-day history\n(quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its\ntrial is recorded when the task ends (issue 1045).",
         "operationId": "backtest_options",
+        "parameters": [
+          {
+            "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family.",
+              "title": "Family"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -22268,6 +22315,15 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "A research family belongs to an account: sign in."
+          },
+          "404": {
+            "description": "No such research family on this account."
+          },
+          "409": {
+            "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "content": {

@@ -253,6 +253,7 @@ const infrastructureRoute = createRoute({
 const LegalNoticePage = lazy(() => import("@/features/legal/LegalNoticePage"));
 const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
 const TermsPage = lazy(() => import("@/features/legal/TermsPage"));
+const SecurityPage = lazy(() => import("@/features/legal/SecurityPage"));
 const legalRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/legal",
@@ -267,6 +268,11 @@ const termsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/terms",
 	component: TermsPage,
+});
+const securityRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/security",
+	component: SecurityPage,
 });
 
 // ── Profile (from the avatar menu, not in the nav) ───────────────────────
@@ -304,6 +310,7 @@ const routeTree = rootRoute.addChildren([
 	legalRoute,
 	privacyRoute,
 	termsRoute,
+	securityRoute,
 	profileRoute,
 	adminRoute,
 ]);
@@ -330,6 +337,7 @@ export const PAGE_TITLES: Record<string, string> = {
 	"/legal": "Legal notice",
 	"/privacy": "Privacy policy",
 	"/terms": "Terms & disclaimer",
+	"/security": "Reporting a vulnerability",
 	"/profile": "Profile",
 	"/admin": "Admin",
 };

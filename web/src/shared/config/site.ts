@@ -10,5 +10,5 @@ export const SITE = {
 	contact: "contact@tramonihadrien.com",
 	repository: "https://github.com/HadrienT/quant-modeling",
 	/** Last substantive change to the legal pages (ISO date). */
-	legalUpdated: "2026-12-30",
+	legalUpdated: "2026-12-31",
 } as const;

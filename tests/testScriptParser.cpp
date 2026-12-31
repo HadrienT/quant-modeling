@@ -528,4 +528,22 @@ namespace quantModeling::scripting
         EXPECT_THROW(parse_script(on_a_date("x = 1") + std::string(Parser::kMaxSourceLength, '\n')), InvalidInput);
     }
 
+    TEST(ScriptParser, AnAssetIndexIsBounded)
+    {
+        const std::string last = std::to_string(Parser::kMaxUnderlyings - 1), beyond = std::to_string(Parser::kMaxUnderlyings);
+        EXPECT_NO_THROW(parse_script(on_a_date("x = spot(" + last + ")")));
+        EXPECT_NO_THROW(parse_script(on_a_date("x = survivalAbove(100, " + last + ")")));
+        for (const std::string &index : {beyond, std::string("999999999"), std::string("1e300")})
+        {
+            EXPECT_THROW(parse_script(on_a_date("x = spot(" + index + ")")), ScriptError) << index;
+            EXPECT_THROW(parse_script(on_a_date("x = survivalAbove(100, " + index + ")")), ScriptError) << index;
+        }
+    }
+
+    TEST(ScriptParser, ATenorOutOfBoundsIsAnErrorOfTheScript)
+    {
+        for (const std::string tenor : {"2147483647M", "999999999D", "201Y"})
+            EXPECT_THROW(parse_script("schedule(2025-06-03, 2035-06-03, " + tenor + ", TARGET, F)\n    x = 1\n"), ScriptError) << tenor;
+    }
+
 } // namespace quantModeling::scripting

@@ -13,6 +13,8 @@ POST /api/backtest/validation   a grid of configurations against overfitting
 POST /api/backtest/hedging      an option delta-hedged in a simulated world:
                                 a task (minutes in a Heston world), whose id
                                 is returned at once
+POST /api/backtest/options      a strategy script over SPX options on their
+                                end-of-day history: a task
 POST /api/backtest/risk-model   a portfolio's VaR against its hypothetical
                                 P&L over a year: a task
 GET  /api/backtest/tasks/{id}   a task's progress, then its result
@@ -30,8 +32,8 @@ POST /api/backtest/families/{id}/trials/{trial}/promotion
                                             its reports, or the criteria that
                                             refuse it (issue #625, ADR-012)
 
-The strategy, script, report and validation routes take `?family=<id>`: the
-run is then recorded in the trial ledger (issue #623, `backtest/ledger.py`),
+The strategy, script, report, validation and options routes take
+`?family=<id>`: the run is then recorded in the trial ledger (issue #623, `backtest/ledger.py`),
 failed or not; the report receives the table of every trial of the family,
 and the validation's deflated Sharpe ratio counts it (issue #737). The strategy
 and report routes take `&record=false` to show a run without making it a trial
@@ -69,7 +71,6 @@ from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
 from ..backtest.options import (
     OptionStrategyRequest,
     OptionStrategyResponse,
-    run_option_strategy,
 )
 from ..backtest.risk_model import RiskModelRequest, RiskModelResponse, run_risk_model
 from ..backtest.schemas import (
@@ -316,18 +317,27 @@ async def backtest_risk_model(req: RiskModelRequest) -> TaskStatus:
     "/options",
     response_model=TaskStatus,
     status_code=202,
-    responses={429: {"description": "Too many long runs queued."}},
+    responses={
+        **_FAMILY_ERRORS,
+        429: {"description": "Too many long runs queued."},
+    },
 )
-async def backtest_options(req: OptionStrategyRequest) -> TaskStatus:
+async def backtest_options(
+    req: OptionStrategyRequest,
+    family_id: Optional[str] = FamilyQuery,
+    user: Optional[str] = Depends(optional_user),
+) -> TaskStatus:
     """A strategy script over SPX options on the end-of-day history
-    (quant-backtest B18): a task, polled at `/tasks/{id}`."""
+    (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
+    trial is recorded when the task ends (issue 1045)."""
+    found = _family(family_id, user)
 
     def record_it(response: OptionStrategyResponse) -> None:
         emit(record.EVENT_TYPE, record.payload("options", req, response))
 
     try:
         task = tasks.submit(
-            "options", lambda t: run_option_strategy(req, t), on_done=record_it
+            "options", lambda t: family.run_options(req, found, t), on_done=record_it
         )
     except tasks.QueueFull as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc

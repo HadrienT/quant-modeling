@@ -34,7 +34,8 @@ export default function LegalNoticePage() {
 
 			<Section title="Intellectual property">
 				<p>
-					The source code is published under the MIT licence on{" "}
+					The publisher&apos;s own source code is published under the MIT
+					licence on{" "}
 					<a
 						className="text-accent hover:underline"
 						href={SITE.repository}
@@ -43,9 +44,33 @@ export default function LegalNoticePage() {
 					>
 						GitHub
 					</a>
-					. The texts of the site are the publisher's; the papers and books
-					cited in the product documentation belong to their authors and
-					publishers.
+					. That licence covers this code only. The publisher claims no right
+					over the market data, the third-party software, the names and
+					trademarks, or the papers and books cited: they belong to their
+					owners. The texts of the site are the publisher&apos;s.
+				</p>
+				<p>
+					The site is built with open-source software and fonts. Their authors
+					and licences are in the{" "}
+					<a
+						className="text-accent hover:underline"
+						href="/third-party-notices.txt"
+						target="_blank"
+						rel="noreferrer"
+					>
+						third-party notices
+					</a>
+					. Some charts are drawn with TradingView Lightweight Charts™,
+					Copyright (c) TradingView, Inc.,{" "}
+					<a
+						className="text-accent hover:underline"
+						href="https://www.tradingview.com/"
+						target="_blank"
+						rel="noreferrer"
+					>
+						tradingview.com
+					</a>
+					.
 				</p>
 			</Section>
 

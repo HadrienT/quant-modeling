@@ -654,4 +654,27 @@ namespace quantModeling
         EXPECT_NEAR(spread / std::sqrt(full), 1.0, 0.34) << "held rule: " << spread / std::sqrt(held);
         EXPECT_GT(spread / std::sqrt(held), 1.34) << "the rule's noise is no longer visible: the test proves nothing";
     }
+
+    TEST(Lsm, ThePilotFitsItsMemory)
+    {
+        // An automatic count is lowered to what the budget holds, whatever the
+        // pricing asks; the rule still prices the put above its European.
+        const auto daily = [](const std::string &end)
+        {
+            return "schedule(2024-06-04, " + end + ", 1D, NONE, U)\n    if exercise(spot()) then\n        pays max(100 - spot(), 0)\n    endIf\n";
+        };
+        const auto fitted = [&](const std::string &end)
+        {
+            ScriptedProduct<Real> product(daily(end), ctx());
+            auto model = make_script_model<Real>(black_scholes(100.0, 0.05, 0.2));
+            const LsmReport report = fit_exercise_policy(product, *model, 5'000'000, 7);
+            const std::size_t dates = product.timeline().size();
+            EXPECT_LE(static_cast<std::size_t>(report.pilot_paths) * dates * LsmSettings::pilot_bytes(1, false),
+                      LsmSettings::kPilotBytes);
+            return report.pilot_paths;
+        };
+        EXPECT_GE(fitted("2027-06-03"), 25'000);
+        EXPECT_THROW(fitted("2054-06-03"), InvalidInput);
+    }
+
 } // namespace quantModeling

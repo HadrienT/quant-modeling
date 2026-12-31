@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors, the filings' fundamentals and the sectors at the time handed to scripts (§ #734; futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the option backtests recorded in it (§ #1045), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors, the filings' fundamentals and the sectors at the time handed to scripts (§ #734; futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -139,7 +139,7 @@ page's family selector and default family in issue #736, below).
   art. 17); the account export carries the families and their rows (art. 15),
   and the privacy page says so.
 - **One row per run**, failed runs included: `POST /api/backtest/strategy`,
-  `/script` (§ #737), `/report` and `/validation` take `?family=<id>` (sign-in required, checked
+  `/script` (§ #737), `/options` (§ #1045), `/report` and `/validation` take `?family=<id>` (sign-in required, checked
   before the run: 401, 404, 409 when closed). A row holds the kind, the status,
   the strategy fingerprint, the script it was computed from, the request and
   its hash, the requested window, the series digest (or the error), the
@@ -225,8 +225,8 @@ page's family selector and default family in issue #736, below).
   and the ledger takes no update (ADR-014); deleting the account deletes it
   with the key. A per-process lock makes the check-then-open atomic. Every
   family the API returns says whether it is the default (`default`). The
-  `/backtest` page's "Research family" panel (signed-in only, strategy and
-  script sections) picks an open family, opens a new one, closes the
+  `/backtest` page's "Research family" panel (signed-in only, strategy,
+  script and options sections) picks an open family, opens a new one, closes the
   current one with a reason, and lists a family's rows; the runs wait for
   the family before they start, so that the page can say whether what it
   shows is a trial of it (§ above, issue #764). The Full report's validation section shows the `family`
@@ -328,6 +328,50 @@ runs in one, but a visitor's run still has no family.
   (equal to the bit), SR₀ against eq. 2 (4.4e-16 relative measured, bound
   1e-14), failed and misaligned runs, a grid run twice, a closed family, the
   replay, a script run.
+
+## § #1045 — Option backtests are trials of the family
+
+**Status:** Done (issue #1045, maintainer decision of 2026-12-31). What
+remains is in issue #1047.
+
+- **What is recorded.** `POST /api/backtest/options?family=` records one trial,
+  as `/script` does, with the same answers (401, 404, 409) before anything is
+  queued. The run is a task, so its row is written when the task ends: its daily
+  returns, or its error. Trying many option strategies then raises N in the
+  report of any run of the family and in its Overfitting tab, by the rules
+  above: a column when the run covers the periods, one more in `other_trials`
+  when it does not.
+- **What is a trial.** A run that fails, and a run cancelled half-way (ADR-014:
+  abandoned variants count), are failed rows. A script that does not parse, and
+  a task cancelled while it was queued, ran nothing and leave none. Neither does
+  a run lost to a restart of the API: nobody saw its result. A family closed
+  while the task waits or runs refuses the trial, and the run with it.
+- **Its name.** The engine's fingerprint of the script, and the root it traded:
+  a script says `underlying SPX` for SPX and for SPXW, so the row's `tickers` is
+  the root (`identity.universe_tickers`), and the two are two experiments.
+- **Its returns** (`family.option_returns`). One per close after the first, from
+  the equity; the first is measured from the initial equity, because a position
+  opened on the first close has already paid its costs there. Compounded, they
+  are the run's. A short book can lose more than it has: from the first close at
+  or below zero the return is -100 %, then zero. Such a trial spreads V, the
+  variance of the trials' Sharpe ratios, and lowers the others' deflated ones.
+- **Audit and replay.** `backtest.run` carries `family_id` and `trial_ids`, and
+  the ledger states the row (`backtest.trial`, kind `options`): no change of the
+  contract. The replay runs outside the family and records nothing. An option
+  trial cannot be promoted.
+- **Page.** The Options section shows the Research family panel and says which
+  trial a run is. The page, not the section, follows the task
+  (`useOptionsRun`), so opening another section loses neither the result nor
+  the new counts; leaving the page does, and the trial is recorded all the same.
+  It shows no Sharpe ratio of the option run, corrected or not.
+- **A limit.** The deflated Sharpe ratio is computed on total returns. An option
+  book holds its collateral in cash, whose interest has almost no variance, so a
+  small book's Sharpe ratio is mostly the interest rate. On a window it shares
+  with a grid or a report, such a trial can be named the best and distort the
+  deflated Sharpe ratio of the others (issue #1047). A separate family keeps
+  option strategies and allocations apart until that is decided.
+- **Tests.** `api/tests/test_backtest_options_family.py`,
+  `web/src/features/backtest/options/family.integration.test.tsx`.
 
 ## 2. Ce que ce dépôt doit faire (lot B8)
 
