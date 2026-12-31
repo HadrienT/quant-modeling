@@ -101,6 +101,9 @@ def test_sign_ins_are_bounded_per_address_over_all_accounts(cheap_hash):
     limit = auth._LOGIN_PER_ADDRESS.limit
     codes = [_login(client, f"user{k}").status_code for k in range(limit + 1)]
     assert codes == [401] * limit + [429]
+    # The refused one left no key of its own.
+    assert len(auth._LOGIN_PER_PAIR._hits) == limit
+    assert len(auth._LOGIN_PER_ACCOUNT._hits) == limit
 
 
 def test_a_forgotten_key_frees_its_memory(monkeypatch):
@@ -123,6 +126,17 @@ def test_lengths_are_bounded(name, password):
     assert _register(client, name, password).status_code == 400
     assert _login(client, name, password).status_code == 401
     assert auth._load_users() == {}
+
+
+def test_an_account_older_than_the_limit_on_names_still_signs_in(
+    cheap_hash, monkeypatch
+):
+    client, name = _client(), "x" * 100
+    with monkeypatch.context() as before:
+        before.setattr(auth, "MAX_USERNAME_LEN", 200)
+        assert _register(client, name).status_code == 201
+    assert _login(client, name).status_code == 200
+    assert _login(client, "x" * 1025).status_code == 401
 
 
 def test_the_longest_password_works():

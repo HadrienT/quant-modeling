@@ -40,6 +40,8 @@ MIN_PASSWORD_LEN = int(os.getenv("QM_MIN_PASSWORD_LEN", "8"))
 _USERS_KEY = "auth/users"
 
 MAX_USERNAME_LEN = 64
+#: Of a name that signs in: an account may be older than MAX_USERNAME_LEN.
+MAX_SIGN_IN_NAME_LEN = 1024
 #: What bcrypt reads of a password; it refuses a longer one.
 MAX_PASSWORD_BYTES = 72
 
@@ -87,7 +89,7 @@ _LOGIN_PER_PAIR = _SlidingLimit(10, 300)
 _LOGIN_PER_ADDRESS = _SlidingLimit(50, 300)
 _LOGIN_PER_ACCOUNT = _SlidingLimit(200, 300)
 _REGISTER_PER_ADDRESS = _SlidingLimit(
-    int(os.getenv("QM_REGISTER_PER_HOUR", "10")), 3600
+    int(os.getenv("QM_REGISTER_PER_HOUR") or 10), 3600
 )
 
 
@@ -214,9 +216,10 @@ def _too_many(username: str) -> HTTPException:
 
 def _rate_limit(username: str) -> None:
     address = current_ip_hash() or "unknown"
+    # The address first: past its limit, a new name leaves no key behind.
     if not (
-        _LOGIN_PER_PAIR.hit(f"{address} {username}")
-        and _LOGIN_PER_ADDRESS.hit(address)
+        _LOGIN_PER_ADDRESS.hit(address)
+        and _LOGIN_PER_PAIR.hit(f"{address} {username}")
         and _LOGIN_PER_ACCOUNT.hit(username)
     ):
         raise _too_many(username)
@@ -280,7 +283,10 @@ def register_user(username: str, password: str) -> AuthResponse:
 
 def login_user(username: str, password: str) -> AuthResponse:
     username = username.strip().lower()
-    if len(username) > MAX_USERNAME_LEN or len(password.encode()) > MAX_PASSWORD_BYTES:
+    if (
+        len(username) > MAX_SIGN_IN_NAME_LEN
+        or len(password.encode()) > MAX_PASSWORD_BYTES
+    ):
         # No account has either: nothing to look up, to count or to record.
         raise HTTPException(status_code=401, detail="Invalid credentials")
     _rate_limit(username)
