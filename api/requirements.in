@@ -15,7 +15,7 @@ scipy
 requests
 # Scripting assistant: Claude through the official SDK (issue #337).
 anthropic
-python-jose[cryptography]
+PyJWT[crypto]
 # Audit trail → quant-platform (blueprint WP 18b): the Kafka producer
 # (librdkafka, Apache 2.0), and the audit database read by the replay endpoint.
 confluent-kafka

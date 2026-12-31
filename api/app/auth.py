@@ -16,8 +16,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Deque, Dict, Literal, Optional, TypeVar
 
 import bcrypt
+import jwt
 from fastapi import Depends, Header, HTTPException
-from jose import JWTError, jwt
 from pydantic import BaseModel
 
 from .audit.emit import emit
@@ -185,8 +185,14 @@ def _create_token(username: str) -> str:
 
 def _decode_claims(token: str) -> Optional[dict]:
     try:
-        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except JWTError:
+        return jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            # `iat` is ours, compared with the account in _token_matches_account
+            options={"require": ["exp", "sub"], "verify_iat": False},
+        )
+    except jwt.PyJWTError:
         return None
 
 
