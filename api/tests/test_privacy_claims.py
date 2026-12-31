@@ -1,11 +1,10 @@
 """The privacy page and the account export against the code (issue #835).
 
-The texts promised less than the platform keeps: 12 months where a month
-holding a trading event stays 60, no mention of the backtests, and "no link"
-from the trial ledger to a deleted account. What this repository can check of
-them is checked here; quant-platform's side (its `AUDIT_RETENTION_MONTHS` of 12
-and the 60 months of `trading.%` in its migration `0007_retention_policy.sql`,
-read on 2026-12-23) is only restated.
+The texts once promised less than the platform keeps. What this repository can
+check of them is checked here; quant-platform's side (its
+`AUDIT_RETENTION_MONTHS` of 12, the 60 months of the `trading.%` events alone in
+its migration `0009_retention_split.sql` and the 14 dumps of its
+`scripts/backup_audit.sh`, read on 2026-12-31) is only restated.
 
 Run from the repo root:  pytest api/tests/test_privacy_claims.py
 """
@@ -66,15 +65,16 @@ def test_every_audit_event_is_named():
         pytest.param(lambda: " ".join(account._NOT_INCLUDED), id="export"),
     ],
 )
-def test_the_audit_trail_is_said_to_last_up_to_60_months(text):
+def test_the_audit_trail_is_said_to_last_12_months(text):
     said = text()
     assert "12 months after the month ends" in said
-    assert "60 months" in said and "paper-trading" in said
+    assert "nightly backups, normally for up to 14 days" in said
 
 
-def test_a_month_with_a_trading_record_is_said_to_be_kept_whole():
+def test_only_the_paper_trading_records_are_said_to_last_60_months():
     kept = _rows()["Audit trail"]["kept"]
-    assert "a month that holds one is kept whole for 60 months" in kept
+    assert "Only the records of the publisher's own paper-trading service" in kept
+    assert "are kept 60 months" in kept
 
 
 def test_a_failed_sign_in_is_said_to_hold_the_username():
