@@ -9,6 +9,7 @@ const KINDS: Record<string, string> = {
 	report: "Report",
 	validation: "Grid",
 	script: "Script",
+	options: "Options",
 };
 
 /**

@@ -284,6 +284,9 @@ class OptionStrategyResponse(BaseModel):
     data: OptionStrategyData
     engine: s.EngineBuild
     compute_ms: float
+    #: The research family the run was recorded in, and its ledger row; None
+    #: outside any family.
+    family: Optional[s.FamilyRun] = None
 
 
 def _floats(values) -> list[Optional[float]]:

@@ -116,7 +116,10 @@ export default function BacktestPage() {
 			{section === "hedging" ? (
 				<HedgingSection />
 			) : section === "options" ? (
-				<OptionsSection />
+				<>
+					<FamilyPanel choice={family} />
+					<OptionsSection family={family} />
+				</>
 			) : section === "risk" ? (
 				<RiskModelSection />
 			) : section === "script" ? (

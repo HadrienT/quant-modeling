@@ -6,6 +6,8 @@ import {
 } from "@/shared/api";
 import { Button } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
+import { TrialStatus } from "../family/TrialStatus";
+import type { RunFamily } from "../family/useResearchFamily";
 import { OptionsControls } from "./OptionsControls";
 import { OptionsResults } from "./OptionsResults";
 import { optionsRequest } from "./form";
@@ -13,13 +15,17 @@ import { optionsRequest } from "./form";
 /**
  * The options tab (quant-backtest B18): a strategy script over SPX options
  * run on the end-of-day chains of one source, as a task on the server; the
- * page follows its progress, can cancel it, and shows the result.
+ * page follows its progress, can cancel it, and shows the result. Signed in,
+ * the run is a trial of the research family picked when Run was pressed.
  */
-export function OptionsSection() {
+export function OptionsSection({ family }: { family: RunFamily }) {
 	const start = useStartOptions();
 	const cancel = useCancelBacktestTask();
-	const [taskId, setTaskId] = useState<string | null>(null);
-	const task = useBacktestTask(taskId);
+	const [started, setStarted] = useState<{
+		id: string;
+		family: string | null;
+	} | null>(null);
+	const task = useBacktestTask(started?.id ?? null, started?.family);
 	const status = task.data?.status;
 	const busy = start.isPending || status === "queued" || status === "running";
 
@@ -32,11 +38,15 @@ export function OptionsSection() {
 				only; the forwards and discounts come from each day's put-call parity.
 			</p>
 			<OptionsControls
-				running={busy}
+				running={busy || !family.ready}
 				onRun={(form) =>
-					start.mutate(optionsRequest(form), {
-						onSuccess: (t) => setTaskId(t.id),
-					})
+					start.mutate(
+						{ request: optionsRequest(form), family: family.id },
+						{
+							onSuccess: (t, asked) =>
+								setStarted({ id: t.id, family: asked.family }),
+						},
+					)
 				}
 			/>
 			{start.error && <ErrorState error={start.error} />}
@@ -53,7 +63,7 @@ export function OptionsSection() {
 							variant="secondary"
 							size="sm"
 							disabled={cancel.isPending}
-							onClick={() => taskId && cancel.mutate(taskId)}
+							onClick={() => started && cancel.mutate(started.id)}
 						>
 							Cancel
 						</Button>
@@ -79,7 +89,10 @@ export function OptionsSection() {
 				<p className="text-sm text-ink-muted">Cancelled.</p>
 			)}
 			{status === "done" && task.data?.options && (
-				<OptionsResults data={task.data.options} />
+				<>
+					<TrialStatus run={task.data.options.family} />
+					<OptionsResults data={task.data.options} />
+				</>
 			)}
 		</div>
 	);

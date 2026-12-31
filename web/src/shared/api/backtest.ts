@@ -1,5 +1,6 @@
 import {
 	keepPreviousData,
+	type QueryClient,
 	useMutation,
 	useQuery,
 	useQueryClient,
@@ -30,7 +31,7 @@ import type {
  * a day: a request is its own key, a result stays fresh for the session, and
  * nothing is retried, since a refusal of the engine is an answer.
  *
- * The strategy, script, report and validation runs take the research family
+ * The strategy, script, report, validation and options runs take the research family
  * they are made in (`family`, issue 736; null: outside any family, as a
  * visitor's run), which is part of the key.
  *
@@ -38,7 +39,8 @@ import type {
  * What a page load, a family switch or a tab shows (`useBacktestStrategy`,
  * `useBacktestReport`) goes with `record=false` and writes nothing; what
  * records is `useRunBacktestStrategy`, `useBacktestScript` (its request is
- * set by a click) and the `refetch` of `useBacktestValidation`.
+ * set by a click), the `refetch` of `useBacktestValidation` and
+ * `useStartOptions`, whose trial is written when its task ends.
  */
 
 /** `?family=` when the run is made in a research family: a trial of it. */
@@ -53,20 +55,18 @@ function readFamily(family: string | null) {
 
 /** After a trial in a family, failed ones included: its counts moved, and so
  * did the N of its reports, which are read again (they write nothing). */
+function readAgain(client: QueryClient) {
+	void client.invalidateQueries({ queryKey: queryKeys.backtest.families() });
+	void client.invalidateQueries({ queryKey: queryKeys.backtest.reports() });
+}
+
 function useRecorded(family: string | null) {
 	const client = useQueryClient();
 	return async <T>(run: () => Promise<T>): Promise<T> => {
 		try {
 			return await run();
 		} finally {
-			if (family) {
-				void client.invalidateQueries({
-					queryKey: queryKeys.backtest.families(),
-				});
-				void client.invalidateQueries({
-					queryKey: queryKeys.backtest.reports(),
-				});
-			}
+			if (family) readAgain(client);
 		}
 	};
 }
@@ -234,19 +234,33 @@ export function useStartHedging() {
 }
 
 /** Starts a strategy over SPX options on the history (B18): a task, like
- * the hedging tab's. */
+ * the hedging tab's. In a family it is a trial, recorded when the task ends
+ * (issue 1045): follow it with the same family. */
 export function useStartOptions() {
-	return useMutation<BacktestTask, ApiError, BacktestOptionsRequest>({
-		mutationFn: (body) =>
+	return useMutation<
+		BacktestTask,
+		ApiError,
+		{ request: BacktestOptionsRequest; family: string | null }
+	>({
+		mutationFn: ({ request, family }) =>
 			call<BacktestTask>(undefined, (s) =>
-				api.POST("/api/backtest/options", { body, signal: s }),
+				api.POST("/api/backtest/options", {
+					params: { query: inFamily(family) },
+					body: request,
+					signal: s,
+				}),
 			),
 	});
 }
 
 /** A task's progress, polled every second while it is queued or running,
- * then its result (null: no task). */
-export function useBacktestTask(id: string | null) {
+ * then its result (null: no task). `family`: where its end adds a trial,
+ * whose counts are then read again. */
+export function useBacktestTask(
+	id: string | null,
+	family: string | null = null,
+) {
+	const client = useQueryClient();
 	return useQuery<BacktestTask, ApiError>({
 		queryKey: queryKeys.backtest.task(id),
 		enabled: id != null,
@@ -255,13 +269,17 @@ export function useBacktestTask(id: string | null) {
 			const status = q.state.data?.status;
 			return status === "queued" || status === "running" ? 1000 : false;
 		},
-		queryFn: ({ signal }) =>
-			call<BacktestTask>(signal, (s) =>
+		queryFn: async ({ signal }) => {
+			const task = await call<BacktestTask>(signal, (s) =>
 				api.GET("/api/backtest/tasks/{task_id}", {
 					params: { path: { task_id: id as string } },
 					signal: s,
 				}),
-			),
+			);
+			if (family && !["queued", "running"].includes(task.status))
+				readAgain(client);
+			return task;
+		},
 	});
 }
 

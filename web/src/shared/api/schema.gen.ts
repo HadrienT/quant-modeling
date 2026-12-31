@@ -351,7 +351,8 @@ export interface paths {
         /**
          * Backtest Options
          * @description A strategy script over SPX options on the end-of-day history
-         *     (quant-backtest B18): a task, polled at `/tasks/{id}`.
+         *     (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
+         *     trial is recorded when the task ends (issue 1045).
          */
         post: operations["backtest_options"];
         delete?: never;
@@ -5622,6 +5623,7 @@ export interface components {
             engine: components["schemas"]["EngineBuild"];
             /** Equity */
             equity: number[];
+            family?: components["schemas"]["FamilyRun"] | null;
             journal: components["schemas"]["OptionJournal"];
             /** Marks */
             marks: {
@@ -11495,8 +11497,13 @@ export interface operations {
     };
     backtest_options: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description A research family of the account: the run is recorded in its trial ledger, and a report receives every trial of the family. */
+                family?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11514,6 +11521,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskStatus"];
                 };
+            };
+            /** @description A research family belongs to an account: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such research family on this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The research family is closed: it takes no new trial. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -50,8 +50,9 @@ from typing import Optional
 
 import numpy as np
 from ..storage import get_storage
+from ..tasks import Cancelled, Task
 from ..valuation import value_hash
-from . import engine, report
+from . import engine, options, report
 from . import script as sc
 from . import ledger as lg
 from . import schemas as s
@@ -513,6 +514,106 @@ def run_script(
     ids = ledger.record(
         family.id, family.owner, [_script_trial(req, fingerprint, dates, returns)]
     )
+    response.family = _family_run(ledger, family.id, ids)
+    return response
+
+
+def _option_trial(
+    req: options.OptionStrategyRequest,
+    fingerprint: str,
+    dates: Optional[np.ndarray] = None,
+    returns: Optional[np.ndarray] = None,
+    error: Optional[str] = None,
+) -> lg.NewTrial:
+    request = req.model_dump(mode="json")
+    return lg.NewTrial(
+        kind="options",
+        strategy_fingerprint=fingerprint,
+        script=req.script,
+        request_hash=value_hash(request),
+        request=request,
+        window_start=req.start,
+        window_end=req.end,
+        dates=dates,
+        returns=returns,
+        error=error,
+    )
+
+
+def option_returns(
+    req: options.OptionStrategyRequest, r: options.OptionStrategyResponse
+) -> tuple[np.ndarray, np.ndarray]:
+    """The per-period returns of an option run, one per close after the first,
+    as every recorded series.
+
+    A book opened on the first close has already paid its costs there, so the
+    first period is measured from the initial equity: compounded, the returns
+    are the run's, the cost of its first trade included.
+
+    A short book can lose more than its equity. The first close at or below
+    zero is a return of -100 %, and nothing is earned afterwards: a return on
+    a negative equity has no meaning, and the trial must still count."""
+    value = np.asarray(r.equity, dtype=np.float64).copy()
+    value[0] = req.initial_equity
+    ruined = np.flatnonzero(value <= 0.0)
+    if len(ruined):
+        value[ruined[0] :] = 0.0
+    before = value[:-1]
+    returns = np.zeros(len(before))
+    alive = before > 0.0
+    returns[alive] = value[1:][alive] / before[alive] - 1.0
+    return np.asarray(r.dates[1:], dtype="datetime64[D]"), returns
+
+
+def run_options(
+    req: options.OptionStrategyRequest,
+    family: Optional[lg.Family],
+    task: Optional[Task] = None,
+) -> options.OptionStrategyResponse:
+    """An option strategy run in a family: one trial, as a script's run
+    (issue #1045), named by the engine's fingerprint of the script and by the
+    root it traded (`identity.universe_tickers`).
+
+    It runs as a task, so its row is written when it ends. Stopped half-way it
+    is a failed trial (ADR-014: abandoned variants count); a task cancelled
+    while it was queued never comes here, and a script the engine does not
+    parse names no strategy: neither is recorded. A family closed while the
+    task waited or ran refuses the trial, and the run with it."""
+    if family is None:
+        return options.run_option_strategy(req, task)
+    checked = sc.validate(req.script)
+    if not checked["ok"]:
+        return options.run_option_strategy(req, task)  # raises its errors
+    fingerprint = str(checked["fingerprint"])
+    ledger = lg.get_ledger()
+    if ledger.family(family.id).closed:
+        # Said before minutes of work, not after.
+        raise options.UserError(
+            f"The research family {family.name!r} was closed while this run waited: "
+            "it takes no new trial."
+        )
+    try:
+        response = options.run_option_strategy(req, task)
+    except Exception as exc:
+        error = (
+            "Cancelled before it finished."
+            if isinstance(exc, Cancelled)
+            else str(exc) or type(exc).__name__
+        )
+        try:
+            ledger.record(
+                family.id, family.owner, [_option_trial(req, fingerprint, error=error)]
+            )
+        except lg.LedgerError:
+            pass
+        raise
+    dates, returns = option_returns(req, response)
+    try:
+        ids = ledger.record(
+            family.id, family.owner, [_option_trial(req, fingerprint, dates, returns)]
+        )
+    except lg.ClosedFamily as exc:
+        raise options.UserError(str(exc)) from exc
     response.family = _family_run(ledger, family.id, ids)
     return response
 
