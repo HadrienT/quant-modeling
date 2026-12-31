@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useAssistantStatus } from "@/shared/api";
 import { useSessionActions } from "@/shared/session";
-import { Button, cn } from "@/shared/ui";
+import { AiNotice, Button, cn } from "@/shared/ui";
 import { StrategyBubble } from "./StrategyBubble";
 import { type ProposedScript, useStrategyChat } from "./useStrategyChat";
 
 const STARTERS = [
 	"Each month, buy the 10% of S&P 500 members with the best 12-month return, skipping the last month.",
 	"Minimum variance of the tickers I choose, on 252 daily returns, no asset above 30%, rebalanced monthly.",
-	"Buy low-volatility stocks.",
+	"Test a portfolio of low-volatility stocks.",
 ];
 
 /** Whether the model answers: a dot and a word (the colour is never the
@@ -84,6 +84,7 @@ export function StrategyChat({
 					</Button>
 				)}
 			</div>
+			<AiNotice />
 			<div className="flex max-h-144 min-h-40 flex-col gap-3 overflow-y-auto">
 				{chat.messages.length === 0 ? (
 					<div className="flex flex-col gap-2">

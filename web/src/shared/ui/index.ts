@@ -27,6 +27,7 @@ export {
 	type ComputeTimings,
 	type KernelReport,
 } from "./compute-breakdown";
+export { AiNotice } from "./ai-notice";
 export { Disclaimer } from "./disclaimer";
 export { Segmented } from "./segmented";
 export { EnginePanel, ToggleChip } from "./engine-panel";

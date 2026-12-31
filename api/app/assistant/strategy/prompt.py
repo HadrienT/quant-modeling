@@ -19,6 +19,7 @@ import quantbacktest as qb
 
 from ...backtest import market as mkt
 from ...backtest import script as page
+from ..advice import NO_ADVICE
 
 #: sentence → the script that says it. Each named-signal parameter without a
 #: default, and the universe, carry the user's words in a `# user:` comment.
@@ -318,7 +319,7 @@ def build_system_prompt(*, current_script: str | None) -> str:
         "language, which the engine parses, checks, describes and runs.",
         "THE LANGUAGE\n" + _language(),
         "EXAMPLES (all valid on this page)\n" + _render_examples(),
-        "HOW TO ANSWER\n" + _BEHAVIOUR.replace("- PAGE\n", page_runs()),
+        "HOW TO ANSWER\n" + _BEHAVIOUR.replace("- PAGE\n", page_runs()) + NO_ADVICE,
     ]
     if current_script and current_script.strip():
         sections.append(

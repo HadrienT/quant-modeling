@@ -10,6 +10,8 @@ the test instead of silently teaching the model a dead idiom.
 
 from __future__ import annotations
 
+from .advice import NO_ADVICE
+
 EXAMPLES: dict[str, str] = {
     "European call, strike 100": ("2027-09-10\n" "    pays max(spot() - 100, 0)\n"),
     "Arithmetic Asian call, 4 fixings, strike 100": (
@@ -515,7 +517,7 @@ def build_system_prompt(
         "Computational Finance: Scripting for Derivatives and xVA).",
         "THE LANGUAGE\n" + _LANGUAGE,
         "EXAMPLES (all valid)\n" + _render_examples(),
-        "HOW TO ANSWER\n" + _BEHAVIOUR,
+        "HOW TO ANSWER\n" + _BEHAVIOUR + NO_ADVICE,
         f"Valuation date (time 0): {valuation_date}.",
     ]
     if current_script and current_script.strip():

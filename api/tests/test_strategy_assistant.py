@@ -20,6 +20,7 @@ from api.app.assistant.strategy.agent import (
     provenance_errors,
     run_strategy_assistant,
 )
+from api.app.assistant.advice import NO_ADVICE
 from api.app.assistant.strategy.prompt import EXAMPLES, build_system_prompt
 from api.app.assistant.strategy.schemas import StrategyChatEvent
 from api.app.audit.sinks import (
@@ -83,6 +84,12 @@ def test_the_prompt_s_catalogue_is_the_engine_s():
 
 def test_the_prompt_carries_the_user_s_current_script():
     assert GOOD.strip() in build_system_prompt(current_script=GOOD)
+
+
+def test_the_prompt_refuses_personal_investment_advice_but_not_a_rule():
+    """What the model is told, not what it answers: that needs the API."""
+    assert NO_ADVICE in build_system_prompt(current_script=None)
+    assert "A rule or a payoff the user states is not a request" in NO_ADVICE
 
 
 # --- the checks -------------------------------------------------------------

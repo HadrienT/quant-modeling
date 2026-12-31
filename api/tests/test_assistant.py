@@ -27,6 +27,7 @@ from api.app.assistant.agent import (
     run_assistant,
 )
 from api.app.assistant.llm import LLMError, LLMNotConfigured
+from api.app.assistant.advice import NO_ADVICE, NO_ADVICE_REPLY
 from api.app.assistant.prompt import EXAMPLES, build_system_prompt
 from api.app.assistant.schemas import ScriptingChatEvent, ScriptingChatRequest
 from api.app.auth import optional_user
@@ -135,6 +136,14 @@ def test_prompt_carries_editor_context():
         valuation_date=VALUATION, current_script="  ", last_error=None
     )
     assert "CURRENT SCRIPT" not in bare
+
+
+def test_prompt_refuses_personal_investment_advice():
+    """What the model is told, not what it answers: that needs the API."""
+    prompt = build_system_prompt(
+        valuation_date=VALUATION, current_script=None, last_error=None
+    )
+    assert NO_ADVICE in prompt and NO_ADVICE_REPLY in prompt
 
 
 # --- extraction ---------------------------------------------------------------

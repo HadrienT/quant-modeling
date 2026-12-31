@@ -196,6 +196,13 @@ describe("scripting page — assistant status", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
+	it("says it is an AI before the first message", async () => {
+		mount();
+		expect(
+			await screen.findByText(/You are talking to an AI/),
+		).toHaveTextContent("does not give investment advice");
+	});
+
 	it("says the assistant is offline, in words and not only in colour", async () => {
 		mount({
 			state: "down",
