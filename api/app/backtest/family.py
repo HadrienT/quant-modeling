@@ -554,10 +554,12 @@ def option_returns(
     zero is a return of -100 %, and nothing is earned afterwards: a return on
     a negative equity has no meaning, and the trial must still count."""
     value = np.asarray(r.equity, dtype=np.float64).copy()
-    value[0] = req.initial_equity
     ruined = np.flatnonzero(value <= 0.0)
     if len(ruined):
-        value[ruined[0] :] = 0.0
+        # Never the first value, the initial equity below: a book already
+        # ruined on the first close loses everything over the first period.
+        value[max(int(ruined[0]), 1) :] = 0.0
+    value[0] = req.initial_equity
     before = value[:-1]
     returns = np.zeros(len(before))
     alive = before > 0.0

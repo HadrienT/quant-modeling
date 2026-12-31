@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeQueryClient, setAuthToken } from "@/shared/api";
 import { __TOKEN_KEY, SessionProvider } from "@/shared/session";
@@ -12,6 +13,7 @@ import { FamilyPanel } from "../family/FamilyPanel";
 import { ledger } from "../family/familyApi.test-utils";
 import { useResearchFamily } from "../family/useResearchFamily";
 import { OptionsSection } from "./OptionsSection";
+import { useOptionsRun } from "./useOptionsRun";
 
 /**
  * The Options section in a research family (issue 1045): a signed-in run
@@ -21,10 +23,15 @@ import { OptionsSection } from "./OptionsSection";
 
 function Page() {
 	const family = useResearchFamily();
+	const run = useOptionsRun();
+	const [open, setOpen] = useState(true);
 	return (
 		<>
 			<FamilyPanel choice={family} />
-			<OptionsSection family={family} />
+			<button type="button" onClick={() => setOpen(!open)}>
+				Switch section
+			</button>
+			{open && <OptionsSection family={family} run={run} />}
 		</>
 	);
 }
@@ -42,7 +49,8 @@ const show = () =>
 
 /** The options task on top of the in-memory ledger: its row is written when
  * the task ends. */
-function optionsApi(end: "done" | "failed") {
+function optionsApi(end: "done" | "failed", runningPolls = 0) {
+	let polls = 0;
 	const state = ledger();
 	const asked: (string | null)[] = [];
 	const task = { id: "t1", kind: "options", step: "", ahead: 0 };
@@ -55,6 +63,8 @@ function optionsApi(end: "done" | "failed") {
 			);
 		}),
 		http.get("*/api/backtest/tasks/t1", () => {
+			if (polls++ < runningPolls)
+				return HttpResponse.json({ ...task, status: "running", progress: 0.5 });
 			const f = state.families.find((x) => x.id === asked[0]);
 			if (f) Object.assign(f, { trials: 1, failed: end === "failed" ? 1 : 0 });
 			return HttpResponse.json({
@@ -121,6 +131,40 @@ describe("options in a research family", () => {
 		await run();
 		expect(await screen.findByText("No SPX forwards.")).toBeInTheDocument();
 		expect(await screen.findByText("1 trials · 1 failed")).toBeInTheDocument();
+	});
+
+	it("follows the run when another section is opened", async () => {
+		signIn();
+		optionsApi("done", 1);
+		show();
+		await run();
+		await screen.findByRole("progressbar");
+		const other = screen.getByRole("button", { name: "Switch section" });
+		await userEvent.click(other);
+		expect(
+			await screen.findByText("1 trials · 0 failed", {}, { timeout: 4000 }),
+		).toBeInTheDocument();
+		await userEvent.click(other);
+		expect(await screen.findByText(/Recorded as trial/)).toBeInTheDocument();
+	});
+
+	it("waits for the family before it lets a signed-in run start", async () => {
+		signIn();
+		const asked = optionsApi("done");
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		server.use(
+			http.post("*/api/backtest/families/default", async () => {
+				await held; // then the ledger's own handler answers
+			}),
+		);
+		show();
+		const button = await screen.findByRole("button", { name: "Running…" });
+		expect(button).toBeDisabled();
+		answer();
+		await run();
+		await screen.findByText(/Recorded as trial/);
+		expect(asked).toEqual(["f1"]);
 	});
 
 	it("runs outside any family for a visitor", async () => {

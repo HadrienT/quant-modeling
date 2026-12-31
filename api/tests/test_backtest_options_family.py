@@ -94,6 +94,11 @@ def test_a_book_that_loses_everything_stays_there(low):
     assert returns.tolist() == [pytest.approx(-0.2), -1.0, 0.0, 0.0]
 
 
+def test_a_book_ruined_on_the_first_close_loses_everything():
+    _, returns = _returns([-5.0, 20.0, 30.0])
+    assert returns.tolist() == [-1.0, 0.0]
+
+
 # ── A trial of the family ────────────────────────────────────────────────────
 
 
@@ -113,6 +118,10 @@ def test_an_option_run_is_a_trial_and_replays_recording_nothing(
         "options",
         "completed",
         SCRIPT,
+    )
+    assert (row["window_start"], row["window_end"]) == (
+        REQUEST["start"],
+        REQUEST["end"],
     )
     # Named by the wheel's fingerprint of the script and the root it traded.
     assert row["strategy_fingerprint"] == qb.validate_strategy(SCRIPT)["fingerprint"]
@@ -209,10 +218,7 @@ def test_a_run_cancelled_half_way_is_a_trial_and_a_queued_one_is_not(
 
 
 @pytest.mark.parametrize("when", ["waiting", "running"])
-def test_a_family_closed_meanwhile_refuses_the_run(
-    store, client, monkeypatch, when  # noqa: F811
-):
-    alice = _bearer("alice")
+def test_a_family_closed_meanwhile_refuses_the_run(monkeypatch, when):
     lg = ledger.get_ledger()
     owned = lg.open_family("alice-key", "Closed meanwhile", "")
     ran = []
@@ -234,7 +240,28 @@ def test_a_family_closed_meanwhile_refuses_the_run(
         family.run_options(options.OptionStrategyRequest(**REQUEST), owned)
     assert len(ran) == (when == "running")
     assert lg.trials(owned.id) == []
-    assert alice
+
+
+def test_a_failure_in_a_family_closed_meanwhile_keeps_its_own_error(monkeypatch):
+    lg = ledger.get_ledger()
+    owned = lg.open_family("alice-key", "Closed meanwhile", "")
+
+    def run(req, task):
+        lg.close_family(owned.id, "alice-key", "")
+        raise options.UserError("no whole contract")
+
+    monkeypatch.setattr(options, "run_option_strategy", run)
+    with pytest.raises(options.UserError, match="no whole contract"):
+        family.run_options(options.OptionStrategyRequest(**REQUEST), owned)
+
+
+def test_the_task_follows_a_run_outside_any_family(monkeypatch):
+    """Its progress and its cancellation go through it."""
+    given = []
+    monkeypatch.setattr(options, "run_option_strategy", lambda r, t: given.append(t))
+    task = tasks.Task(id="t", kind="options")
+    family.run_options(options.OptionStrategyRequest(**REQUEST), None, task)
+    assert given == [task]
 
 
 def test_the_two_roots_are_two_experiments_under_one_script():

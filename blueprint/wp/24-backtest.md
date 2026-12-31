@@ -225,8 +225,8 @@ page's family selector and default family in issue #736, below).
   and the ledger takes no update (ADR-014); deleting the account deletes it
   with the key. A per-process lock makes the check-then-open atomic. Every
   family the API returns says whether it is the default (`default`). The
-  `/backtest` page's "Research family" panel (signed-in only, strategy and
-  script sections) picks an open family, opens a new one, closes the
+  `/backtest` page's "Research family" panel (signed-in only, strategy,
+  script and options sections) picks an open family, opens a new one, closes the
   current one with a reason, and lists a family's rows; the runs wait for
   the family before they start, so that the page can say whether what it
   shows is a trial of it (§ above, issue #764). The Full report's validation section shows the `family`
@@ -353,16 +353,23 @@ remains is in issue #1047.
   the equity; the first is measured from the initial equity, because a position
   opened on the first close has already paid its costs there. Compounded, they
   are the run's. A short book can lose more than it has: from the first close at
-  or below zero the return is -100 %, then zero.
+  or below zero the return is -100 %, then zero. Such a trial spreads V, the
+  variance of the trials' Sharpe ratios, and lowers the others' deflated ones.
 - **Audit and replay.** `backtest.run` carries `family_id` and `trial_ids`, and
   the ledger states the row (`backtest.trial`, kind `options`): no change of the
   contract. The replay runs outside the family and records nothing. An option
   trial cannot be promoted.
 - **Page.** The Options section shows the Research family panel and says which
-  trial a run is. It shows no Sharpe ratio of the option run, corrected or not.
+  trial a run is. The page, not the section, follows the task
+  (`useOptionsRun`), so opening another section loses neither the result nor
+  the new counts; leaving the page does, and the trial is recorded all the same.
+  It shows no Sharpe ratio of the option run, corrected or not.
 - **A limit.** The deflated Sharpe ratio is computed on total returns. An option
   book holds its collateral in cash, whose interest has almost no variance, so a
-  small book's Sharpe ratio is mostly the interest rate (issue #1047).
+  small book's Sharpe ratio is mostly the interest rate. On a window it shares
+  with a grid or a report, such a trial can be named the best and distort the
+  deflated Sharpe ratio of the others (issue #1047). A separate family keeps
+  option strategies and allocations apart until that is decided.
 - **Tests.** `api/tests/test_backtest_options_family.py`,
   `web/src/features/backtest/options/family.integration.test.tsx`.
 

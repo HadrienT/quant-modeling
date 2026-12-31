@@ -1,9 +1,4 @@
-import { useState } from "react";
-import {
-	useBacktestTask,
-	useCancelBacktestTask,
-	useStartOptions,
-} from "@/shared/api";
+import { useCancelBacktestTask, useStartOptions } from "@/shared/api";
 import { Button } from "@/shared/ui";
 import { ErrorState } from "@/shared/ui/states";
 import { TrialStatus } from "../family/TrialStatus";
@@ -11,6 +6,7 @@ import type { RunFamily } from "../family/useResearchFamily";
 import { OptionsControls } from "./OptionsControls";
 import { OptionsResults } from "./OptionsResults";
 import { optionsRequest } from "./form";
+import type { OptionsRun } from "./useOptionsRun";
 
 /**
  * The options tab (quant-backtest B18): a strategy script over SPX options
@@ -18,14 +14,16 @@ import { optionsRequest } from "./form";
  * page follows its progress, can cancel it, and shows the result. Signed in,
  * the run is a trial of the research family picked when Run was pressed.
  */
-export function OptionsSection({ family }: { family: RunFamily }) {
+export function OptionsSection({
+	family,
+	run,
+}: {
+	family: RunFamily;
+	run: OptionsRun;
+}) {
 	const start = useStartOptions();
 	const cancel = useCancelBacktestTask();
-	const [started, setStarted] = useState<{
-		id: string;
-		family: string | null;
-	} | null>(null);
-	const task = useBacktestTask(started?.id ?? null, started?.family);
+	const { started, setStarted, task } = run;
 	const status = task.data?.status;
 	const busy = start.isPending || status === "queued" || status === "running";
 
