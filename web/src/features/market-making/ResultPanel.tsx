@@ -37,7 +37,7 @@ export function ResultPanel({
 			<Metric
 				label="Fees"
 				value={wholeDollars(-account.fees)}
-				footnote="a small account's rate"
+				footnote="by its 30-day volume"
 			/>
 			<Metric
 				label="Position"

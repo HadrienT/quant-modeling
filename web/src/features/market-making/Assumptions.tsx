@@ -1,5 +1,4 @@
 import type { MakerStatus } from "@/shared/api";
-import { formatFixed } from "@/shared/format";
 import { Card, PanelHeader } from "@/shared/ui";
 
 /** What the result assumes, in plain sight: it is worth no more than this. */
@@ -27,7 +26,7 @@ export function Assumptions({
 		],
 		[
 			"Fees",
-			`${formatFixed(100 * settings.maker_fee, 2)} % of each trade, the rate of an account with little volume. The quotes ignore it: with it, no quote near the market could pay.`,
+			"The exchange's published schedule, by the volume of the last 30 days: 0.30 % for a new account, less as it trades more. The quotes ignore it, and trading more to pay less does not help: the loss is there before any fee.",
 		],
 		[
 			"One market",
