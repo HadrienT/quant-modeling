@@ -12,8 +12,8 @@ export type AuthFragment = { token?: string; error?: string };
 
 const FLOW_KEY = "qm_auth_flow";
 
-/** This browser's value for its next Google sign-in. One for every tab: the
- *  link may be opened in another one. Null where nothing can be stored. */
+/** This browser's value for its Google sign-ins. The same in every tab, and
+ *  kept: two may sign in at once. Null where nothing can be stored. */
 export function signInFlow(): string | null {
 	try {
 		const known = localStorage.getItem(FLOW_KEY);
@@ -29,29 +29,18 @@ export function signInFlow(): string | null {
 	}
 }
 
-/** Whether `flow` is the value above, which then serves no more. */
-export function takeSignInFlow(flow: string | null): boolean {
-	try {
-		const known = localStorage.getItem(FLOW_KEY);
-		if (!known || known !== flow) return false;
-		localStorage.removeItem(FLOW_KEY);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-export function parseAuthFragment(
-	hash: string,
-	expected: (flow: string | null) => boolean = takeSignInFlow,
-): AuthFragment | null {
+export function parseAuthFragment(hash: string): AuthFragment | null {
 	const params = new URLSearchParams(hash.replace(/^#/, ""));
 	const token = params.get("qm_auth");
 	const error = params.get("qm_auth_error");
-	if (token)
-		return expected(params.get("qm_flow"))
+	if (token) {
+		const flow = signInFlow();
+		if (flow === null)
+			return { error: "this browser does not let the site store its data." };
+		return params.get("qm_flow") === flow
 			? { token }
-			: { error: "This sign-in was not started here. Try again." };
+			: { error: "it was not started in this browser. Try again." };
+	}
 	if (error) return { error };
 	return null;
 }

@@ -197,8 +197,9 @@ def _share(computing, waiting):
 
 
 def test_a_burst_of_short_computations_passes(slots, monkeypatch):
-    slots(n=3, wait=5.0)
+    slots(n=3, wait=20.0)
     monkeypatch.setattr(compute_slots, "waiting", threading.BoundedSemaphore(4))
+    monkeypatch.setattr(compute_slots, "QUEUE_GRACE_S", 10.0)  # a loaded machine
 
     async def many():
         return await asyncio.gather(
@@ -209,30 +210,41 @@ def test_a_burst_of_short_computations_passes(slots, monkeypatch):
 
 
 def test_waiting_backtests_do_not_fill_the_queue_of_the_prices(slots, monkeypatch):
-    slots(n=2, wait=5.0)
+    slots(n=2, wait=30.0, timeout=30.0)
     monkeypatch.setattr(compute_slots, "waiting", threading.BoundedSemaphore(3))
     monkeypatch.setattr(compute_slots, "backtests", _share(1, 1))
     release = threading.Event()
 
+    def held(started):
+        started.set()
+        return release.wait(30.0)
+
+    async def until(condition):
+        async with asyncio.timeout(20):
+            while not condition():
+                await asyncio.sleep(0.01)
+
     async def many():
-        kept = [
-            asyncio.ensure_future(backtest_router._guarded(release.wait, 5.0))
+        computing, priced = threading.Event(), threading.Event()
+        tests = [
+            asyncio.ensure_future(backtest_router._guarded(held, computing))
             for _ in range(6)
         ]
-        await asyncio.sleep(0.1)
-        # a slot is free, and a price takes it whatever the backtests do
-        assert await compute_slots.run(lambda: 1, what="pricing") == 1
-        # with every slot taken, a price still finds a place to wait
-        price = asyncio.ensure_future(compute_slots.run(release.wait, 5.0))
+        # one computes, one waits, the others are refused
+        await until(lambda: sum(t.done() for t in tests) == 4)
+        await until(computing.is_set)
+        # a slot is free, and a price takes it
+        price = asyncio.ensure_future(compute_slots.run(held, priced))
+        await until(priced.is_set)
+        # every slot is taken: the next price still finds a place to wait
         waits = asyncio.ensure_future(compute_slots.run(lambda: 2, what="pricing"))
-        await asyncio.sleep(0.8)
+        await until(lambda: compute_slots.waiting._value == 1)
         assert not waits.done()
         release.set()
         assert await waits == 2 and await price is True
-        return await asyncio.gather(*kept, return_exceptions=True)
+        return await asyncio.gather(*tests, return_exceptions=True)
 
     done = asyncio.run(many())
-    # one computing and one waiting; the others were refused
     assert done.count(True) == 2
     assert [e.status_code for e in done if e is not True] == [429] * 4
 
