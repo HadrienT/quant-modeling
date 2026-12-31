@@ -5,11 +5,15 @@ needed). JWT_SECRET has no default: the app refuses to start without a real one
 (a default secret is worse than a missing one — it goes unnoticed).
 """
 
+import asyncio
+import contextvars
 import os
+import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import Deque, Dict, Literal, Optional
+from typing import Callable, Deque, Dict, Literal, Optional, TypeVar
 
 import bcrypt
 from fastapi import Depends, Header, HTTPException
@@ -35,10 +39,83 @@ JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "72"))
 MIN_PASSWORD_LEN = int(os.getenv("QM_MIN_PASSWORD_LEN", "8"))
 _USERS_KEY = "auth/users"
 
-# crude in-process rate limit on /login (WP 04 server tasks)
-_LOGIN_ATTEMPTS: Dict[str, Deque[float]] = defaultdict(deque)
-_LOGIN_WINDOW_S = 300
-_LOGIN_MAX = 10
+MAX_USERNAME_LEN = 64
+#: Of a name that signs in: an account may be older than MAX_USERNAME_LEN.
+MAX_SIGN_IN_NAME_LEN = 1024
+#: What bcrypt reads of a password; it refuses a longer one.
+MAX_PASSWORD_BYTES = 72
+
+
+class _SlidingLimit:
+    """At most `limit` hits per key over the last `window_s` seconds, in this
+    process. A key without a recent hit is forgotten."""
+
+    def __init__(self, limit: int, window_s: float):
+        self.limit = limit
+        self.window_s = window_s
+        self._hits: Dict[str, Deque[float]] = {}
+        self._lock = threading.Lock()
+        self._swept = time.monotonic()
+
+    def hit(self, key: str) -> bool:
+        """Count one hit; False, counting nothing, when there is none left."""
+        now = time.monotonic()
+        with self._lock:
+            if now - self._swept > self.window_s:
+                self._swept = now
+                for k in [
+                    k for k, q in self._hits.items() if now - q[-1] > self.window_s
+                ]:
+                    del self._hits[k]
+            q = self._hits.get(key)
+            while q and now - q[0] > self.window_s:
+                q.popleft()
+            if q and len(q) >= self.limit:
+                return False
+            if q is None:
+                q = self._hits[key] = deque()
+            q.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+# In-process rate limits (WP 04 server tasks). Sign-ins count per account and
+# address, so that failures from one address do not shut the owner out, then
+# per address over all accounts, then per account over all addresses.
+_LOGIN_PER_PAIR = _SlidingLimit(10, 300)
+_LOGIN_PER_ADDRESS = _SlidingLimit(50, 300)
+_LOGIN_PER_ACCOUNT = _SlidingLimit(200, 300)
+_REGISTER_PER_ADDRESS = _SlidingLimit(
+    int(os.getenv("QM_REGISTER_PER_HOUR") or 10), 3600
+)
+
+
+def reset_rate_limits() -> None:
+    for limit in (
+        _LOGIN_PER_PAIR,
+        _LOGIN_PER_ADDRESS,
+        _LOGIN_PER_ACCOUNT,
+        _REGISTER_PER_ADDRESS,
+    ):
+        limit.reset()
+
+
+# bcrypt costs a quarter of a second of CPU on purpose. It runs on threads of
+# its own: neither the event loop nor the pool the other routes share waits.
+_HASHING = ThreadPoolExecutor(max_workers=2, thread_name_prefix="auth")
+T = TypeVar("T")
+
+
+async def off_loop(func: Callable[..., T], *args) -> T:
+    """`func(*args)` on the authentication threads, with the request's context
+    (the audit events read it)."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(
+        _HASHING, lambda: context.run(func, *args)
+    )
 
 
 def _hash_password(password: str) -> str:
@@ -78,6 +155,10 @@ class UserInfo(BaseModel):
 
 
 # ── User store ───────────────────────────────────────────────────────────────
+
+
+#: Held from the read of the store to its write: the callers are on threads.
+_USERS_LOCK = threading.RLock()
 
 
 def _load_users() -> dict[str, UserRecord]:
@@ -124,23 +205,24 @@ def _token_matches_account(claims: dict) -> bool:
     return int(iat) >= int(created)
 
 
+def _too_many(username: str) -> HTTPException:
+    emit(
+        "auth.rate_limited",
+        AuthEventPayload(outcome=AuthOutcome.RATE_LIMITED, ip_hash=current_ip_hash()),
+        username=username,
+    )
+    return HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+
+
 def _rate_limit(username: str) -> None:
-    now = time.monotonic()
-    q = _LOGIN_ATTEMPTS[username]
-    while q and now - q[0] > _LOGIN_WINDOW_S:
-        q.popleft()
-    if len(q) >= _LOGIN_MAX:
-        emit(
-            "auth.rate_limited",
-            AuthEventPayload(
-                outcome=AuthOutcome.RATE_LIMITED, ip_hash=current_ip_hash()
-            ),
-            username=username,
-        )
-        raise HTTPException(
-            status_code=429, detail="Too many attempts. Try again later."
-        )
-    q.append(now)
+    address = current_ip_hash() or "unknown"
+    # The address first: past its limit, a new name leaves no key behind.
+    if not (
+        _LOGIN_PER_ADDRESS.hit(address)
+        and _LOGIN_PER_PAIR.hit(f"{address} {username}")
+        and _LOGIN_PER_ACCOUNT.hit(username)
+    ):
+        raise _too_many(username)
 
 
 # ── Public helpers / dependencies ────────────────────────────────────────────
@@ -150,6 +232,11 @@ def register_user(username: str, password: str) -> AuthResponse:
     username = username.strip().lower()
     if len(username) < 2:
         raise HTTPException(status_code=400, detail="Username too short")
+    if len(username) > MAX_USERNAME_LEN:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Username must be at most {MAX_USERNAME_LEN} characters",
+        )
     if ":" in username:
         # ':' namespaces provider accounts ("google:<sub>"): a password user must
         # never be able to claim one.
@@ -160,16 +247,32 @@ def register_user(username: str, password: str) -> AuthResponse:
             detail=f"Password must be at least {MIN_PASSWORD_LEN} characters",
         )
 
-    users = _load_users()
-    if username in users:
-        raise HTTPException(status_code=409, detail="Username already taken")
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at most {MAX_PASSWORD_BYTES} bytes",
+        )
+    # A name of QM_ADMIN_USERS belongs to the account that exists when it is
+    # listed there: it is not open to registration.
+    taken = HTTPException(status_code=409, detail="Username already taken")
+    if username in {name.lower() for name in _admin_users()}:
+        raise taken
+    if username in _load_users():
+        raise taken
+    if not _REGISTER_PER_ADDRESS.hit(current_ip_hash() or "unknown"):
+        raise _too_many(username)
 
-    users[username] = UserRecord(
-        username=username,
-        hashed_password=_hash_password(password),
-        created_at=datetime.now(timezone.utc).isoformat(),
-    )
-    _save_users(users)
+    hashed = _hash_password(password)
+    with _USERS_LOCK:
+        users = _load_users()
+        if username in users:
+            raise taken
+        users[username] = UserRecord(
+            username=username,
+            hashed_password=hashed,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        _save_users(users)
     emit(
         "auth.register",
         AuthEventPayload(outcome=AuthOutcome.REGISTER, ip_hash=current_ip_hash()),
@@ -180,6 +283,12 @@ def register_user(username: str, password: str) -> AuthResponse:
 
 def login_user(username: str, password: str) -> AuthResponse:
     username = username.strip().lower()
+    if (
+        len(username) > MAX_SIGN_IN_NAME_LEN
+        or len(password.encode()) > MAX_PASSWORD_BYTES
+    ):
+        # No account has either: nothing to look up, to count or to record.
+        raise HTTPException(status_code=401, detail="Invalid credentials")
     _rate_limit(username)
     user = _load_users().get(username)
     if (
@@ -206,31 +315,29 @@ def login_user(username: str, password: str) -> AuthResponse:
 def login_google(sub: str, email: str) -> AuthResponse:
     """Find or create the account for a verified Google identity, issue a JWT."""
     username = f"google:{sub}"
-    users = _load_users()
-    user = users.get(username)
-    if user is None:
-        user = UserRecord(
-            username=username,
-            hashed_password="",
-            created_at=datetime.now(timezone.utc).isoformat(),
-            email=email,
-        )
-        users[username] = user
-        _save_users(users)
-        emit(
-            "auth.register",
-            AuthEventPayload(outcome=AuthOutcome.REGISTER, ip_hash=current_ip_hash()),
-            username=username,
-        )
-    else:
-        if user.email != email:
+    with _USERS_LOCK:
+        users = _load_users()
+        user = users.get(username)
+        created = user is None
+        if user is None:
+            users[username] = UserRecord(
+                username=username,
+                hashed_password="",
+                created_at=datetime.now(timezone.utc).isoformat(),
+                email=email,
+            )
+            _save_users(users)
+        elif user.email != email:
             user.email = email  # keep the display email current
             _save_users(users)
-        emit(
-            "auth.login_ok",
-            AuthEventPayload(outcome=AuthOutcome.LOGIN_OK, ip_hash=current_ip_hash()),
-            username=username,
-        )
+    emit(
+        "auth.register" if created else "auth.login_ok",
+        AuthEventPayload(
+            outcome=AuthOutcome.REGISTER if created else AuthOutcome.LOGIN_OK,
+            ip_hash=current_ip_hash(),
+        ),
+        username=username,
+    )
     return AuthResponse(token=_create_token(username), username=username)
 
 
@@ -250,10 +357,11 @@ def user_info(username: str) -> UserInfo:
 def forget_user(username: str) -> bool:
     """Remove the account record. Its data (portfolios) is the caller's to
     delete first — see `account.delete_account`."""
-    users = _load_users()
-    if users.pop(username, None) is None:
-        return False
-    _save_users(users)
+    with _USERS_LOCK:
+        users = _load_users()
+        if users.pop(username, None) is None:
+            return False
+        _save_users(users)
     emit(
         "auth.account_deleted",
         AuthEventPayload(

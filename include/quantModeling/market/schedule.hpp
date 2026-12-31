@@ -29,6 +29,10 @@ namespace quantModeling
     class Schedule
     {
       public:
+        /// The most dates generated: two centuries of days. Beyond, the
+        /// constructor throws InvalidInput while it generates them.
+        static constexpr std::size_t kMaxDates = 75'000;
+
         Schedule(
             const Date &effective, const Date &termination, const Period &tenor,
             const Calendar &calendar,

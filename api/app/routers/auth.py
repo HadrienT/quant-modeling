@@ -16,6 +16,7 @@ from ..auth import (
     UserInfo,
     login_google,
     login_user,
+    off_loop,
     register_user,
     require_user,
     user_info,
@@ -30,12 +31,12 @@ class Providers(BaseModel):
 
 @router.post("/register", response_model=AuthResponse, status_code=201)
 async def api_register(body: AuthRequest):
-    return register_user(body.username, body.password)
+    return await off_loop(register_user, body.username, body.password)
 
 
 @router.post("/login", response_model=AuthResponse)
 async def api_login(body: AuthRequest):
-    return login_user(body.username, body.password)
+    return await off_loop(login_user, body.username, body.password)
 
 
 @router.get("/me", response_model=UserInfo)

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
 
 namespace quantModeling
 {
@@ -42,7 +43,20 @@ namespace quantModeling
         if (ec != std::errc{} || ptr != last)
             throw InvalidInput("Period::parse: bad count in '" + s + "'");
 
-        return Period{n, unit};
+        const Period period{n, unit};
+        if (!period.within_bounds())
+            throw InvalidInput("Period::parse: '" + s + "' is longer than " + std::to_string(kMaxYears) + " years");
+        return period;
+    }
+
+    bool Period::within_bounds() const
+    {
+        const int per_year = unit == TimeUnit::Days     ? 366
+                             : unit == TimeUnit::Weeks  ? 53
+                             : unit == TimeUnit::Months ? 12
+                                                        : 1;
+        const int most = kMaxYears * per_year;
+        return n >= -most && n <= most;
     }
 
     std::string Period::to_string() const
@@ -58,18 +72,30 @@ namespace quantModeling
     {
         using namespace std::chrono;
 
+        // In 64 bits: a period built from an int may be any of them. The
+        // calendar's year is a 16-bit integer, hence a bound on the move.
+        constexpr std::int64_t kMostMonths = 12 * 10'000;
+        constexpr std::int64_t kMostDays = 366 * 10'000;
+        const std::int64_t n = p.n;
+        const auto checked = [&](std::int64_t move, std::int64_t most)
+        {
+            if (move < -most || move > most)
+                throw InvalidInput("advance: " + p.to_string() + " is out of the calendar");
+            return static_cast<int>(move);
+        };
+
         switch (p.unit)
         {
             case TimeUnit::Days:
-                return d + p.n;
+                return d + checked(n, kMostDays);
             case TimeUnit::Weeks:
-                return d + 7 * p.n;
+                return d + checked(7 * n, kMostDays);
             case TimeUnit::Months:
             case TimeUnit::Years:
             {
                 const auto ymd0 = d.ymd();
                 const int months_to_add =
-                    p.unit == TimeUnit::Years ? 12 * p.n : p.n;
+                    checked(p.unit == TimeUnit::Years ? 12 * n : n, kMostMonths);
                 const year_month ym =
                     year_month{ymd0.year(), ymd0.month()} + months{months_to_add};
                 const year_month_day_last last{ym / std::chrono::last};

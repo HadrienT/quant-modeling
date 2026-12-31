@@ -623,6 +623,8 @@ namespace quantModeling
 
         /// The script has exercise() or call(): it prices only once an
         /// exercise rule is set (fit_exercise_policy, engines/mc/lsm.hpp).
+        /// The regressors of each exercise() / call().
+        std::size_t exercise_regressors() const { return exercise_regressors_; }
         bool has_exercise() const { return has_exercise_; }
         bool issuer_exercise() const { return policy_.issuer; }
 
