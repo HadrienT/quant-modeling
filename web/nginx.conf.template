@@ -34,6 +34,8 @@ server {
 
     root /usr/share/nginx/html;
     index index.html;
+    # third-party-notices.txt and security.txt (RFC 9116 asks for it) hold UTF-8 text.
+    charset utf-8;
 
     # Security headers — see the snippet's comment: nginx does not merge
     # add_header across levels, so every location that sets a header of its own

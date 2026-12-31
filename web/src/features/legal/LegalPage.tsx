@@ -7,9 +7,10 @@ const PAGES = [
 	{ to: "/legal", label: "Legal notice" },
 	{ to: "/privacy", label: "Privacy" },
 	{ to: "/terms", label: "Terms & disclaimer" },
+	{ to: "/security", label: "Report a vulnerability" },
 ] as const;
 
-/** The frame shared by the three legal pages: title, date, and links between them. */
+/** The frame shared by the legal pages: title, date, and links between them. */
 export function LegalPage({
 	title,
 	children,

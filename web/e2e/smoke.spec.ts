@@ -23,6 +23,7 @@ test("no horizontal scroll at 390 px", async ({ page }) => {
 		"/legal",
 		"/privacy",
 		"/terms",
+		"/security",
 	]) {
 		await page.goto(path);
 		await page.waitForLoadState("networkidle");
