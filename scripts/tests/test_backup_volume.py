@@ -269,3 +269,10 @@ def test_the_volume_is_mounted_writable_and_the_container_has_no_network(run, tm
     arguments = (tmp_path / "arguments").read_text().splitlines()
     assert "quant-modeling-prod_qm_data:/data" in arguments
     assert arguments[arguments.index("--network") + 1] == "none"
+
+
+def test_the_container_reads_the_disk_after_everything_else(run, tmp_path):
+    assert run().returncode == 0
+    arguments = (tmp_path / "arguments").read_text().splitlines()
+    assert arguments[arguments.index("--entrypoint") + 1] == "ionice"
+    assert arguments[arguments.index("image") + 1 :][:2] == ["-c", "3"]

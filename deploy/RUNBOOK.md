@@ -379,7 +379,11 @@ unit analogue pour `~/data-ingest` (même modèle : `Type=oneshot`,
 
 Accounts, portfolios and the trial ledger, every night at 03:00, kept 14 days:
 the privacy page states that duration. The GPU kernel cache is left out: it
-fills itself again. The site keeps running meanwhile.
+fills itself again. The site keeps running meanwhile, and the backup takes the disk
+only when nothing else asks for it.
+
+After a change of the unit files, the server's copy in `/etc/systemd/system` does not
+follow a deployment: run the `cp` and the `daemon-reload` below again.
 
 Installing (once, needs root). Each step runs only if the one before
 succeeded, so the timer starts only after a first good backup:
@@ -724,7 +728,7 @@ the `llama-bridge` socket.
 
 ## Pricing slots: concurrency, 429 and 408
 
-The API is one uvicorn process in a container of 2 CPUs and 2 GB, so the
+The API is one uvicorn process in a container of 2 CPUs and 4 GB, so the
 pricing routes take a slot before they compute (issue #347). Since #358 the
 other heavy routes take one from the same pool (`api/app/compute_slots.py`):
 xVA, path simulation and its calibrations, the local-vol surfaces, and the
@@ -755,6 +759,20 @@ queue (`api/app/tasks.py`).
 - In Grafana, `qm_pricing_errors_total{code="429"}` and `{code="timeout"}`
   count them. Many 429s with the CPUs idle: raise `QM_PRICING_SLOTS` in
   `.env` and redeploy. A container near its memory limit: lower it.
+
+### Memory: 4 GB and no swap
+
+`memory` and `memswap_limit` are equal in `docker-compose.prod.yml`, which is how
+Docker gives a container no swap; change them together. Until 2026-12-31 the
+container had 2 GB of memory and, by Docker's default, 2 GB of swap: when a
+download filled the system disk, the API waited for its own memory and answered
+nothing for seven minutes. The total is unchanged, so no request that passed is
+refused. Past 4 GB the kernel kills the process, as it did before, and Docker
+restarts the container. To read the use, the peak since the start and the kills:
+
+```bash
+docker exec quant-modeling sh -c 'cd /sys/fs/cgroup; head memory.current memory.peak memory.swap.max memory.events'
+```
 
 ## GPU memory pools: kept while busy, given back when idle
 
