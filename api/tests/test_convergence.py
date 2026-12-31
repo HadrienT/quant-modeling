@@ -15,7 +15,7 @@ os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
 import math
 
-from fastapi.routing import APIRoute
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from api.app import convergence
@@ -85,7 +85,7 @@ def test_the_ladder_stops_at_the_request_models_floor():
 
 def test_every_monte_carlo_product_has_its_convergence_route():
     assert sorted(MC_ROUTES.values()) == sorted(convergence.MC_PRODUCTS)
-    paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    paths = {r.path for r in iter_route_contexts(app.routes)}
     for path in MC_ROUTES:
         assert path in paths, path
         assert f"{path}/convergence" in paths, path

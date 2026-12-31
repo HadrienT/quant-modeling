@@ -20,4 +20,8 @@ Type=oneshot
 # Optional: `BACKUP_DEST=...` in this file overrides the local default below.
 EnvironmentFile=-/etc/quant-modeling-backup.conf
 WorkingDirectory=/home/hadriensuper/quant-modeling-prod
+# After everything else, on the CPU and on the disk. This covers the writing and the
+# check of the archive; backup_data.sh does the same for the container that reads.
+Nice=19
+IOSchedulingClass=idle
 ExecStart=/bin/bash -c 'scripts/backup_data.sh "${BACKUP_DEST:-/var/backups/quant-modeling}"'

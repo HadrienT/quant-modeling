@@ -69,7 +69,7 @@ VOL_SCALE: contextvars.ContextVar[float] = contextvars.ContextVar(
     "qm_vol_scale", default=1.0
 )
 
-_DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})\b", re.M)
+_DATE = re.compile(r"^[^\S\n]*(\d{4}-\d{2}-\d{2})\b", re.M)
 
 
 class PrecisionUnavailable(ValueError):

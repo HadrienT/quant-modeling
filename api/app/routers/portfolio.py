@@ -58,8 +58,9 @@ async def api_update_portfolio(
     if existing is None:
         raise HTTPException(status_code=404, detail="Portfolio not found")
     try:
-        body = ledger.migrate(body)
-        ledger.validate(body)
+        # off the event loop: a migration reads closes in the database
+        body = await run_in_threadpool(ledger.migrate, body)
+        await run_in_threadpool(ledger.validate, body)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     body.id = portfolio_id

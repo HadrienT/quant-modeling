@@ -29,8 +29,9 @@ def test_the_lifespan_runs_every_startup_then_every_shutdown_in_order(monkeypatc
         assert calls == list(starts)
         assert client.get("/health").status_code == 200
     assert calls == list(starts) + list(stops)
-    # what the on_event hooks registered, in their order
+    # the account files first, then what the on_event hooks registered, in order
     assert starts == (
+        "move_all",
         "_start_audit_sink",
         "_start_ledger_statements",
         "_warm_up_gpu",
