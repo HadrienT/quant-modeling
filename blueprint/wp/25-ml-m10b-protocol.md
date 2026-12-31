@@ -105,3 +105,16 @@ were trained on another risk: H4 measures the whole change, not one part of it.
 **So H3 is expected to pass at 0.2 % and to be close at 1 %; H4 to pass; H6 to
 fail, at 0.2 % and 1 % at least.** Nothing was seen at 0.05 %, nor for the network
 that sees its P&L.
+
+## Amendments
+
+**2026-12-31, after the tuning, before any final training.** The grid chose the
+centre 124, M10's (validation mix, premium not deducted, training seed 0):
+
+| Centre | Cost 0.05 % | Cost 1 % | Sum |
+|---|---|---|---|
+| **124** | 4.6656 | 6.6709 | **11.3365** |
+| 128 | 4.6664 | 6.7332 | 11.3996 |
+| 132 | 4.6792 | 6.7269 | 11.4061 |
+
+One training seed each. No criterion changes.
