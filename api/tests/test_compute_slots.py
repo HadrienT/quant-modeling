@@ -190,9 +190,88 @@ def test_a_full_queue_is_refused_at_once(slots, monkeypatch):
     assert asyncio.run(many()) == 429
 
 
+def _share(computing, waiting):
+    return compute_slots.Share(
+        threading.BoundedSemaphore(computing), threading.BoundedSemaphore(waiting)
+    )
+
+
+def test_a_burst_of_short_computations_passes(slots, monkeypatch):
+    slots(n=3, wait=5.0)
+    monkeypatch.setattr(compute_slots, "waiting", threading.BoundedSemaphore(4))
+
+    async def many():
+        return await asyncio.gather(
+            *(compute_slots.run(time.sleep, 0.005) for _ in range(40))
+        )
+
+    assert asyncio.run(many()) == [None] * 40
+
+
+def test_waiting_backtests_do_not_fill_the_queue_of_the_prices(slots, monkeypatch):
+    slots(n=2, wait=5.0)
+    monkeypatch.setattr(compute_slots, "waiting", threading.BoundedSemaphore(3))
+    monkeypatch.setattr(compute_slots, "backtests", _share(1, 1))
+    release = threading.Event()
+
+    async def many():
+        kept = [
+            asyncio.ensure_future(backtest_router._guarded(release.wait, 5.0))
+            for _ in range(6)
+        ]
+        await asyncio.sleep(0.1)
+        # a slot is free, and a price takes it whatever the backtests do
+        assert await compute_slots.run(lambda: 1, what="pricing") == 1
+        # with every slot taken, a price still finds a place to wait
+        price = asyncio.ensure_future(compute_slots.run(release.wait, 5.0))
+        waits = asyncio.ensure_future(compute_slots.run(lambda: 2, what="pricing"))
+        await asyncio.sleep(0.8)
+        assert not waits.done()
+        release.set()
+        assert await waits == 2 and await price is True
+        return await asyncio.gather(*kept, return_exceptions=True)
+
+    done = asyncio.run(many())
+    # one computing and one waiting; the others were refused
+    assert done.count(True) == 2
+    assert [e.status_code for e in done if e is not True] == [429] * 4
+
+
+def test_a_backtest_given_up_on_still_leaves_its_audit_event(slots, monkeypatch):
+    slots(n=2, timeout=0.2)
+    release, sent = threading.Event(), threading.Event()
+    events = []
+
+    def emit(kind, payload):
+        events.append((kind, payload))
+        sent.set()
+
+    monkeypatch.setattr(backtest_router, "emit", emit)
+    monkeypatch.setattr(backtest_router.record, "payload", lambda *a: a)
+
+    def run_strategy(req):
+        release.wait(5.0)
+        return "recorded"
+
+    async def run():
+        with pytest.raises(HTTPException) as late:
+            await backtest_router._guarded(
+                backtest_router._audited, "strategy", run_strategy, "req"
+            )
+        assert events == []
+        release.set()
+        return late.value.status_code
+
+    assert asyncio.run(run()) == 408
+    assert sent.wait(5.0)
+    [(kind, payload)] = events
+    assert kind == backtest_router.record.EVENT_TYPE
+    assert payload == ("strategy", "req", "recorded")
+
+
 def test_backtests_leave_a_slot_to_the_other_computations(slots, monkeypatch):
     sem = slots(n=2, wait=0.2)
-    monkeypatch.setattr(compute_slots, "backtests", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(compute_slots, "backtests", _share(1, 1))
     release = threading.Event()
 
     async def both():

@@ -128,6 +128,15 @@ async def _guarded(call: Callable[..., Any], *args: Any, computes: bool = True) 
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+def _audited(kind: str, call: Callable[..., Any], req: Any, *args: Any) -> Any:
+    """`call(req, *args)`, then its audit event, both on the thread that
+    computes: a run its request gave up on (408) still ends, and still leaves
+    its trial in the ledger."""
+    response = call(req, *args)
+    emit(record.EVENT_TYPE, record.payload(kind, req, response))
+    return response
+
+
 FamilyQuery = Query(
     None,
     alias="family",
@@ -189,9 +198,9 @@ async def backtest_strategy(
     user: Optional[str] = Depends(optional_user),
 ) -> StrategyResponse:
     found = _family(family_id, user, recorded)
-    response = await _guarded(family.run_strategy, req, found, recorded)
-    emit(record.EVENT_TYPE, record.payload("strategy", req, response))
-    return response
+    return await _guarded(
+        _audited, "strategy", family.run_strategy, req, found, recorded
+    )
 
 
 @router.post(
@@ -205,9 +214,7 @@ async def backtest_script(
     user: Optional[str] = Depends(optional_user),
 ) -> script.StrategyScriptResponse:
     found = _family(family_id, user)
-    response = await _guarded(family.run_script, req, found)
-    emit(record.EVENT_TYPE, record.payload("script", req, response))
-    return response
+    return await _guarded(_audited, "script", family.run_script, req, found)
 
 
 class ReportUnavailable(HTTPException):
@@ -238,9 +245,7 @@ async def backtest_report(
     if not report.available():
         raise ReportUnavailable()
     found = _family(family_id, user, recorded)
-    response = await _guarded(family.run_report, req, found, recorded)
-    emit(record.EVENT_TYPE, record.payload("report", req, response))
-    return response
+    return await _guarded(_audited, "report", family.run_report, req, found, recorded)
 
 
 @router.post(
@@ -254,9 +259,7 @@ async def backtest_validation(
     user: Optional[str] = Depends(optional_user),
 ) -> ValidationResponse:
     found = _family(family_id, user)
-    response = await _guarded(family.run_validation, req, found)
-    emit(record.EVENT_TYPE, record.payload("validation", req, response))
-    return response
+    return await _guarded(_audited, "validation", family.run_validation, req, found)
 
 
 # ── Hedging: a task ──────────────────────────────────────────────────────────

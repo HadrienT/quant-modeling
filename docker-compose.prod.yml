@@ -118,11 +118,9 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT-http://otel-collector:4318}
       - OTEL_SERVICE_NAME=quant-modeling-api
     # Both processes run as `quant` and need no capability; nothing in the image
-    # may gain a privilege. The limit counts threads: the engines, the GPU
-    # runtime and the kernel compiler use a few hundred.
+    # may gain a privilege.
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    pids_limit: 2048
     # Local debug only — the tunnel reaches the container over the compose
     # network, not through a host port. 8091 avoids the dev stack on 5180.
     ports:
@@ -151,6 +149,10 @@ services:
         limits:
           cpus: "2.0"
           memory: 2g
+          # Threads count: the engines, the GPU runtime and the kernel
+          # compiler use a few hundred. (`pids_limit` beside this block is
+          # refused by Compose.)
+          pids: 2048
         # The V100s, for the GPU Monte-Carlo backend (blueprint/wp/19-gpu.md
         # §8). Needs the NVIDIA container runtime on the host (installed: it
         # serves AgenticEnv's llama-server too). Shared, not exclusive: the
