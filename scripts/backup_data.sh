@@ -38,9 +38,12 @@ partial="$file.partial"
 trap 'rm -f "$partial"' EXIT
 
 # Not read-only: SQLite needs its side files to read a database in WAL mode.
-docker run --rm --network none --entrypoint python \
+# `ionice -c 3`: the disk only when nothing else asks for it. Set in the container,
+# whose processes are the daemon's children: the unit's own setting stops at the
+# docker client. The disk's scheduler must know priorities (mq-deadline, bfq).
+docker run --rm --network none --entrypoint ionice \
   -v "$VOLUME:/data" -v "$HERE/backup_volume.py:/backup_volume.py:ro" \
-  "$image" /backup_volume.py /data >"$partial"
+  "$image" -c 3 nice -n 19 python /backup_volume.py /data >"$partial"
 
 tar tzf "$partial" >/dev/null
 mv "$partial" "$file"

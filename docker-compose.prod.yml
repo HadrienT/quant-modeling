@@ -139,11 +139,18 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    # The same figure as `memory` below, so no swap: with part of its memory in
+    # swap, the API's event loop waited for the system disk, and a download that
+    # filled that disk stopped the whole site for seven minutes (2026-12-30).
+    # Left unset, Docker allows as much swap as memory: the former 2g were 4 GB in
+    # all, and the largest xVA sensitivities use more than 2 (WP 23 §14.26). Hence
+    # 4g: what fitted still fits, in memory.
+    memswap_limit: 4g
     deploy:
       resources:
         limits:
           cpus: "2.0"
-          memory: 2g
+          memory: 4g
         # The V100s, for the GPU Monte-Carlo backend (blueprint/wp/19-gpu.md
         # §8). Needs the NVIDIA container runtime on the host (installed: it
         # serves AgenticEnv's llama-server too). Shared, not exclusive: the
