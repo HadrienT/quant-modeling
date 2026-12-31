@@ -11847,6 +11847,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -11856,6 +11863,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12026,6 +12040,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -12035,6 +12056,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12137,6 +12165,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -12146,6 +12181,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12203,6 +12245,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -12212,6 +12261,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12363,6 +12419,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The backtest ran past its timeout. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The research family is closed: it takes no new trial. */
             409: {
                 headers: {
@@ -12372,6 +12435,13 @@ export interface operations {
             };
             /** @description A datum is missing, or the engine refuses the request. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Every computing slot is taken: retry in a few seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

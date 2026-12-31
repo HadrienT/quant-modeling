@@ -22846,11 +22846,17 @@
           "404": {
             "description": "No such research family on this account."
           },
+          "408": {
+            "description": "The backtest ran past its timeout."
+          },
           "409": {
             "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
+          },
+          "429": {
+            "description": "Every computing slot is taken: retry in a few seconds."
           },
           "501": {
             "description": "The installed engine has no strategy report."
@@ -23079,11 +23085,17 @@
           "404": {
             "description": "No such research family on this account."
           },
+          "408": {
+            "description": "The backtest ran past its timeout."
+          },
           "409": {
             "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
+          },
+          "429": {
+            "description": "Every computing slot is taken: retry in a few seconds."
           },
           "501": {
             "description": "The installed engine has no strategy report."
@@ -23209,11 +23221,17 @@
           "404": {
             "description": "No such research family on this account."
           },
+          "408": {
+            "description": "The backtest ran past its timeout."
+          },
           "409": {
             "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
+          },
+          "429": {
+            "description": "Every computing slot is taken: retry in a few seconds."
           },
           "503": {
             "description": "The market data store is unreachable."
@@ -23304,11 +23322,17 @@
           "404": {
             "description": "No such research family on this account."
           },
+          "408": {
+            "description": "The backtest ran past its timeout."
+          },
           "409": {
             "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
+          },
+          "429": {
+            "description": "Every computing slot is taken: retry in a few seconds."
           },
           "503": {
             "description": "The market data store is unreachable."
@@ -23496,11 +23520,17 @@
           "404": {
             "description": "No such research family on this account."
           },
+          "408": {
+            "description": "The backtest ran past its timeout."
+          },
           "409": {
             "description": "The research family is closed: it takes no new trial."
           },
           "422": {
             "description": "A datum is missing, or the engine refuses the request."
+          },
+          "429": {
+            "description": "Every computing slot is taken: retry in a few seconds."
           },
           "503": {
             "description": "The market data store is unreachable."

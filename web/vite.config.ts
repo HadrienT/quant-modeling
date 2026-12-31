@@ -24,7 +24,8 @@ export default defineConfig({
 		thirdPartyNotices(),
 		securityTxtFile(),
 		visualizer({
-			filename: "dist/bundle-report.html",
+			// Beside dist/, which the site serves.
+			filename: "bundle-report.html",
 			gzipSize: true,
 			brotliSize: true,
 		}) as PluginOption,

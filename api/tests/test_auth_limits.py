@@ -88,6 +88,13 @@ def test_registrations_are_bounded_per_address(cheap_hash):
     assert _register(_client("198.51.100.2"), "other").status_code == 201
 
 
+def test_names_taken_count_as_registrations(cheap_hash):
+    client = _client()
+    limit = auth._REGISTER_PER_ADDRESS.limit
+    codes = [_register(client, "alice").status_code for _ in range(limit + 1)]
+    assert codes == [201] + [409] * (limit - 1) + [429]
+
+
 def test_failures_from_one_address_do_not_shut_the_owner_out(cheap_hash):
     owner, other = _client(), _client("198.51.100.2")
     assert _register(owner, "alice").status_code == 201

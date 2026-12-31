@@ -11,7 +11,7 @@ from pathlib import Path
 
 os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-deployment")
 
-from fastapi.routing import APIRoute  # noqa: E402
+from fastapi.routing import APIRoute, iter_route_contexts  # noqa: E402
 
 from app.main import app  # noqa: E402
 
@@ -44,12 +44,17 @@ def test_nginx_forwards_something():
 
 def test_every_api_route_is_forwarded_by_nginx():
     rules = forwarded()
+    # app.routes holds an included router as one entry: walk into it
+    routes = [
+        r
+        for r in iter_route_contexts(app.routes)
+        if isinstance(r.original_route, APIRoute)
+    ]
+    assert len(routes) > 50
     missing = [
         r.path
-        for r in app.routes
-        if isinstance(r, APIRoute)
-        and r.path not in NOT_PUBLIC
-        and not any(rule.match(r.path) for rule in rules)
+        for r in routes
+        if r.path not in NOT_PUBLIC and not any(rule.match(r.path) for rule in rules)
     ]
     assert not missing, (
         f"not forwarded by web/nginx.conf.template: {missing} -- "

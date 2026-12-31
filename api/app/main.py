@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from . import db
+from . import db, owner_files
 from .audit.middleware import AuditMiddleware
 from .audit.sinks import close_sink, get_sink
 from .logging_utils import LOGGER_NAME, configure_logging
@@ -267,6 +267,7 @@ def _close_db_pool() -> None:
 
 
 _STARTUP = (
+    owner_files.move_all,
     _start_audit_sink,
     _start_ledger_statements,
     _warm_up_gpu,

@@ -140,7 +140,19 @@ def _delistings(
 
 # Keyed by tickers AND dates: two windows never share their prices (finding 1
 # of the old page, an acceptance criterion of WP 24).
-_markets: TTLCache[tuple, Market] = TTLCache(max_size=32, ttl_seconds=15 * 60)
+# Bounded in bytes too: a window of the whole S&P 500 holds a hundred times
+# more than one of ten tickers, and the container has 2 GB for everything.
+_MARKETS_BYTES = 256 << 20
+
+
+def _bytes(market: Market) -> int:
+    bars = (market.open, market.high, market.low, market.close, market.volume)
+    return market.dates.nbytes + sum(field.nbytes for field in bars)
+
+
+_markets: TTLCache[tuple, Market] = TTLCache(
+    max_size=32, ttl_seconds=15 * 60, max_bytes=_MARKETS_BYTES, size_of=_bytes
+)
 
 
 def market(tickers: Sequence[str], start: date, end: date) -> Market:

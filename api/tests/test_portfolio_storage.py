@@ -8,7 +8,8 @@ import pytest
 
 from api.app import fixings
 from api.app import portfolio_ledger as L
-from api.app import portfolio_storage
+from api.app import owner_files, owner_names, portfolio_storage
+from api.app.backtest import family
 from api.app.portfolio_schemas import (
     DerivativeSpec,
     EquitySpec,
@@ -73,3 +74,99 @@ def test_a_ledger_with_dates_is_saved_and_read_back(tmp_path, monkeypatch):
     assert store.read_json("portfolios/alice/p1")["version"] == L.VERSION
     [summary] = portfolio_storage.list_portfolios("alice")
     assert summary.n_positions == 2
+
+
+NAMES = ["john_doe", "john/doe", "john%2fdoe", "a..b", "a_b", "a%2e%2eb", "alice"] + [
+    "alice.x",
+    "alice.y",
+    "alice.json",
+    "alice%2ex",
+    "google:123",
+    "_anon",
+    "a.b",
+]
+
+
+def test_two_accounts_never_share_their_files(tmp_path, monkeypatch):
+    store = LocalJsonStorage(tmp_path)
+    monkeypatch.setattr(portfolio_storage, "get_storage", lambda: store)
+    monkeypatch.setattr(family, "get_storage", lambda: store)
+    for name in NAMES:
+        pf = Portfolio(id="p", name=name, owner=name, version=L.VERSION)
+        portfolio_storage.save_portfolio(pf)
+    for name in NAMES:
+        assert portfolio_storage.get_portfolio("p", name).name == name
+        [summary] = portfolio_storage.list_portfolios(name)
+        assert summary.name == name
+    assert len({family.owner_key(name) for name in NAMES}) == len(NAMES)
+    assert portfolio_storage.delete_all_portfolios("john/doe") == 1
+    assert portfolio_storage.get_portfolio("p", "john_doe") is not None
+
+
+def test_an_ordinary_account_keeps_the_directory_it_has():
+    for name in ("alice", "john_doe", "google:123", "ann@example.com", "a%b"):
+        assert owner_names.directory(name) == name
+    assert owner_names.file_stem("google:123") == "google:123"
+
+
+@pytest.fixture
+def old_files(tmp_path, monkeypatch):
+    """A store as it was written before owner_names, and its accounts."""
+    store = LocalJsonStorage(tmp_path)
+    for module in (portfolio_storage, family, owner_files):
+        monkeypatch.setattr(module, "get_storage", lambda: store)
+
+    def accounts(*names):
+        monkeypatch.setattr(owner_files, "_load_users", lambda: dict.fromkeys(names))
+        for name in names:
+            old = name.replace("/", "_").replace("..", "_")
+            pf = Portfolio(id=f"of-{len(name)}", owner=name, version=L.VERSION)
+            store.write_json(f"portfolios/{old}/{pf.id}", pf.model_dump(mode="json"))
+            store.write_json(f"{family._OWNERS}/{old}", {"key": f"key of {name}"})
+        return store
+
+    return accounts
+
+
+def test_the_files_of_an_account_follow_its_name(old_files, tmp_path):
+    names = ["ann@example.com", "john/doe", "a%b", "c..d", "google:123", "bob"]
+    old_files(*names)
+    for _ in range(2):  # again: nothing changes
+        owner_files.move_all()
+        for name in names:
+            assert family.owner_key(name, create=False) == f"key of {name}"
+            [summary] = portfolio_storage.list_portfolios(name)
+            assert summary.id == f"of-{len(name)}"
+    # and nothing stays behind once they are deleted
+    for name in names:
+        assert family.forget_owner(name)
+        assert portfolio_storage.delete_all_portfolios(name) == 1
+    assert list(tmp_path.rglob("*.json")) == []
+
+
+def test_an_interrupted_move_ends_at_the_next_start(old_files, tmp_path):
+    store = old_files("ann.lee")
+    store.write_json(f"{family._OWNERS}/ann%Dlee", {"key": "key of ann.lee"})
+    owner_files.move_all()
+    assert not (tmp_path / family._OWNERS / "ann.json").exists()
+    assert family.owner_key("ann.lee", create=False) == "key of ann.lee"
+
+
+@pytest.mark.parametrize("names", [("ann.lee", "ann"), ("ann.lee", "ann.ray")])
+def test_a_file_two_accounts_may_claim_stays(old_files, caplog, names):
+    store = old_files(*names)
+    before = store.read_json(f"{family._OWNERS}/{names[0]}")
+    with caplog.at_level("WARNING", logger=owner_files.logger.name):
+        owner_files.move_all()
+        assert store.read_json(f"{family._OWNERS}/{names[0]}") == before
+    # their portfolios name their owner, and are found
+    for name in names:
+        assert len(portfolio_storage.list_portfolios(name)) == 1
+
+
+def test_an_unreadable_store_does_not_stop_the_start(monkeypatch):
+    def broken():
+        raise ValueError("not JSON")
+
+    monkeypatch.setattr(owner_files, "_load_users", broken)
+    owner_files.move_all()

@@ -5,7 +5,7 @@ services:
       dockerfile: api/Dockerfile
     container_name: quant-modeling-api
     ports:
-      - "${QM_API_PORT:-8010}:8000"
+      - "${QM_DEV_BIND:-127.0.0.1}:${QM_API_PORT:-8010}:8000"
     networks:
       - default
       - dataplatform
@@ -85,7 +85,7 @@ services:
       - VITE_COMMIT_SHA=${COMMIT_SHA:-dev}
       - CHOKIDAR_USEPOLLING=true
     ports:
-      - "${QM_WEB_PORT:-5180}:5173"
+      - "${QM_DEV_BIND:-127.0.0.1}:${QM_WEB_PORT:-5180}:5173"
     command:
       - sh
       - -c

@@ -16,8 +16,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Deque, Dict, Literal, Optional, TypeVar
 
 import bcrypt
+import jwt
 from fastapi import Depends, Header, HTTPException
-from jose import JWTError, jwt
 from pydantic import BaseModel
 
 from .audit.emit import emit
@@ -185,8 +185,14 @@ def _create_token(username: str) -> str:
 
 def _decode_claims(token: str) -> Optional[dict]:
     try:
-        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except JWTError:
+        return jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            # `iat` is ours, compared with the account in _token_matches_account
+            options={"require": ["exp", "sub"], "verify_iat": False},
+        )
+    except jwt.PyJWTError:
         return None
 
 
@@ -254,13 +260,14 @@ def register_user(username: str, password: str) -> AuthResponse:
         )
     # A name of QM_ADMIN_USERS belongs to the account that exists when it is
     # listed there: it is not open to registration.
+    # Every attempt counts, a name already taken included.
+    if not _REGISTER_PER_ADDRESS.hit(current_ip_hash() or "unknown"):
+        raise _too_many(username)
     taken = HTTPException(status_code=409, detail="Username already taken")
     if username in {name.lower() for name in _admin_users()}:
         raise taken
     if username in _load_users():
         raise taken
-    if not _REGISTER_PER_ADDRESS.hit(current_ip_hash() or "unknown"):
-        raise _too_many(username)
 
     hashed = _hash_password(password)
     with _USERS_LOCK:

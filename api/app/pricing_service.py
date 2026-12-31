@@ -159,7 +159,7 @@ def _risk_run_steps(req, model: str, price_steps: int) -> Dict:
     }
 
 
-_SCRIPT_DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})\b", re.M)
+_SCRIPT_DATE = re.compile(r"^[^\S\n]*(\d{4}-\d{2}-\d{2})\b", re.M)
 
 
 def _steps_per_year(req, model: str, script: str = "", valuation_date=None) -> int:
@@ -2294,7 +2294,9 @@ def _closed_form_part(
     first = min(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", script))
     names = {
         m.group(1): float(m.group(2))
-        for m in re.finditer(r"^\s+(\w+)\s*=\s*([-+0-9.eE]+)\s*$", script, re.M)
+        for m in re.finditer(
+            r"^[^\S\n]+(\w+)[^\S\n]*=[^\S\n]*([-+0-9.eE]+)[^\S\n]*$", script, re.M
+        )
     }
     names["s0"] = (fixings.get(first) or [market.spot])[0]
     kind, strike, units = product_templates.closed_form_of(script)
