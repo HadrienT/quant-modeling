@@ -193,7 +193,7 @@ def _blocks(script: str) -> List[Tuple[str, List[str]]]:
 
 
 #: An assignment, top-level or in an `if`: `name = expression`.
-_ASSIGN = re.compile(r"^\s+(\w+) = (.+?)\s*$")
+_ASSIGN = re.compile(r"^\s+(\w+) = .")
 
 #: fix(when, script): the value a one-event script dated `when` pays, read
 #: on the curve of `when` (curve_fixer).

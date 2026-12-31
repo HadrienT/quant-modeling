@@ -8,7 +8,8 @@ import pytest
 
 from api.app import fixings
 from api.app import portfolio_ledger as L
-from api.app import portfolio_storage
+from api.app import owner_names, portfolio_storage
+from api.app.backtest import family
 from api.app.portfolio_schemas import (
     DerivativeSpec,
     EquitySpec,
@@ -73,3 +74,36 @@ def test_a_ledger_with_dates_is_saved_and_read_back(tmp_path, monkeypatch):
     assert store.read_json("portfolios/alice/p1")["version"] == L.VERSION
     [summary] = portfolio_storage.list_portfolios("alice")
     assert summary.n_positions == 2
+
+
+NAMES = ["john_doe", "john/doe", "john%2fdoe", "a..b", "a_b", "a%2e%2eb", "alice"] + [
+    "alice.x",
+    "alice.y",
+    "alice.json",
+    "alice%2ex",
+    "google:123",
+    "_anon",
+    "a.b",
+]
+
+
+def test_two_accounts_never_share_their_files(tmp_path, monkeypatch):
+    store = LocalJsonStorage(tmp_path)
+    monkeypatch.setattr(portfolio_storage, "get_storage", lambda: store)
+    monkeypatch.setattr(family, "get_storage", lambda: store)
+    for name in NAMES:
+        pf = Portfolio(id="p", name=name, owner=name, version=L.VERSION)
+        portfolio_storage.save_portfolio(pf)
+    for name in NAMES:
+        assert portfolio_storage.get_portfolio("p", name).name == name
+        [summary] = portfolio_storage.list_portfolios(name)
+        assert summary.name == name
+    assert len({family.owner_key(name) for name in NAMES}) == len(NAMES)
+    assert portfolio_storage.delete_all_portfolios("john/doe") == 1
+    assert portfolio_storage.get_portfolio("p", "john_doe") is not None
+
+
+def test_an_ordinary_account_keeps_the_directory_it_has():
+    for name in ("alice", "john_doe", "google:123", "ann@example.com"):
+        assert owner_names.directory(name) == name
+    assert owner_names.file_stem("google:123") == "google:123"

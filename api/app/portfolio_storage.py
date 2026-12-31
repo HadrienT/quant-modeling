@@ -2,6 +2,7 @@
 
 from typing import List, Optional
 
+from .owner_names import directory
 from .portfolio_ledger import QTY_EPS, holdings, migrate
 from .portfolio_schemas import Portfolio, PortfolioSummary
 from .storage import get_storage
@@ -9,16 +10,17 @@ from .storage import get_storage
 _BASE_PREFIX = "portfolios"
 
 
-def _safe(owner: str) -> str:
-    return owner.strip().lower().replace("/", "_").replace("..", "_") or "_anon"
-
-
 def _key(portfolio_id: str, owner: str) -> str:
-    return f"{_BASE_PREFIX}/{_safe(owner)}/{portfolio_id}"
+    return f"{_BASE_PREFIX}/{directory(owner)}/{portfolio_id}"
 
 
 def _prefix_for(owner: str) -> str:
-    return f"{_BASE_PREFIX}/{_safe(owner)}/"
+    return f"{_BASE_PREFIX}/{directory(owner)}/"
+
+
+def _owned(pf: Portfolio, owner: str) -> bool:
+    """A portfolio saved without an owner is its directory's."""
+    return not pf.owner or pf.owner == owner.strip().lower()
 
 
 def list_portfolios(owner: str) -> List[PortfolioSummary]:
@@ -31,6 +33,8 @@ def list_portfolios(owner: str) -> List[PortfolioSummary]:
         try:
             pf = migrate(Portfolio(**data))
         except Exception:
+            continue
+        if not _owned(pf, owner):
             continue
         # Open positions come from the ledger. The value needs market data
         # (the valuation endpoints), so the list does not carry one.
@@ -56,7 +60,7 @@ def get_portfolio(portfolio_id: str, owner: str) -> Optional[Portfolio]:
     # before the term sheets) is read in the current one.
     stored = Portfolio(**data)
     pf = migrate(stored)
-    if pf.owner and pf.owner != _safe(owner):
+    if not _owned(pf, owner):
         return None
     if pf.version != stored.version:
         # migrated once: written back, so a later read does not redo it

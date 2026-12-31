@@ -65,9 +65,13 @@ async def api_providers():
 
 
 @router.get("/google/login", include_in_schema=False)
-def api_google_login(next: Optional[str] = Query(default=None)):
-    """`next` is the page the visitor signs in from; they land back on it."""
-    url, state_cookie = google_oauth.start_login(next)
+def api_google_login(
+    next: Optional[str] = Query(default=None),
+    flow: Optional[str] = Query(default=None),
+):
+    """`next` is the page the visitor signs in from; they land back on it.
+    `flow` is that page's own value, given back with the token."""
+    url, state_cookie = google_oauth.start_login(next, flow)
     resp = RedirectResponse(url, status_code=302)
     resp.set_cookie(
         google_oauth.STATE_COOKIE,
@@ -107,4 +111,7 @@ def api_google_callback(
     except HTTPException as exc:
         return _to_app("qm_auth_error=" + quote(str(exc.detail)), back)
     session = login_google(profile.sub, profile.email)
-    return _to_app("qm_auth=" + session.token, back)
+    fragment = "qm_auth=" + session.token
+    if flow := google_oauth.flow_of(qm_oauth_state):
+        fragment += "&qm_flow=" + flow
+    return _to_app(fragment, back)

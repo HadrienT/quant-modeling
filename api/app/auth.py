@@ -260,13 +260,14 @@ def register_user(username: str, password: str) -> AuthResponse:
         )
     # A name of QM_ADMIN_USERS belongs to the account that exists when it is
     # listed there: it is not open to registration.
+    # Every attempt counts, a name already taken included.
+    if not _REGISTER_PER_ADDRESS.hit(current_ip_hash() or "unknown"):
+        raise _too_many(username)
     taken = HTTPException(status_code=409, detail="Username already taken")
     if username in {name.lower() for name in _admin_users()}:
         raise taken
     if username in _load_users():
         raise taken
-    if not _REGISTER_PER_ADDRESS.hit(current_ip_hash() or "unknown"):
-        raise _too_many(username)
 
     hashed = _hash_password(password)
     with _USERS_LOCK:

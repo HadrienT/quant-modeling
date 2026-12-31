@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -108,6 +109,20 @@ def safe_next(path: Optional[str]) -> str:
     return path
 
 
+def safe_flow(flow: Optional[str]) -> str:
+    """The value the page made up for this sign-in, or "" for anything else
+    than a plain identifier. It comes back beside our token, so that the page
+    takes the token of a sign-in it started and no other."""
+    return flow if flow and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", flow) else ""
+
+
+def flow_of(state_cookie: Optional[str]) -> str:
+    try:
+        return safe_flow(_read_state_cookie(state_cookie).get("flow"))
+    except HTTPException:
+        return ""
+
+
 def return_path(state_cookie: Optional[str]) -> str:
     """Where the callback sends the visitor: the page recorded in the state
     cookie at /login, "/" when the cookie is missing or no longer valid."""
@@ -117,7 +132,9 @@ def return_path(state_cookie: Optional[str]) -> str:
         return "/"
 
 
-def start_login(next_path: Optional[str] = None) -> tuple[str, str]:
+def start_login(
+    next_path: Optional[str] = None, flow: Optional[str] = None
+) -> tuple[str, str]:
     """Return (google_authorization_url, signed_state_cookie_value)."""
     _require_enabled()
     state = secrets.token_urlsafe(24)
@@ -130,6 +147,7 @@ def start_login(next_path: Optional[str] = None) -> tuple[str, str]:
             "verifier": verifier,
             "nonce": nonce,
             "next": safe_next(next_path),
+            "flow": safe_flow(flow),
             "exp": datetime.now(timezone.utc) + timedelta(seconds=STATE_TTL_S),
         },
         JWT_SECRET,
@@ -236,7 +254,9 @@ def _verify_id_token(tokens: dict[str, Any], nonce: str) -> GoogleProfile:
             algorithms=["RS256"],
             audience=_client_id(),
             leeway=_CLOCK_SKEW_S,
-            options={"require": ["exp", "iat", "aud", "sub"]},
+            # a clock ahead of ours is no reason to refuse a sign-in: `exp` and
+            # the nonce bound the token's life
+            options={"require": ["exp", "iat", "aud", "sub"], "verify_iat": False},
         )
         _check_at_hash(claims, tokens.get("access_token"))
         return claims

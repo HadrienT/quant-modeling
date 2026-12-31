@@ -80,9 +80,9 @@ def fake_google(monkeypatch, rsa_key):
     return state
 
 
-def _begin(client):
+def _begin(client, **params):
     """Hit /login; return (state param sent to Google, nonce, cookie jar)."""
-    r = client.get("/api/auth/google/login", follow_redirects=False)
+    r = client.get("/api/auth/google/login", params=params, follow_redirects=False)
     assert r.status_code == 302
     q = parse_qs(urlparse(r.headers["location"]).query)
     assert q["code_challenge_method"] == ["S256"]
@@ -126,6 +126,32 @@ def test_full_flow_creates_google_account(fake_google):
     assert me["created_at"]
 
 
+def _callback(c, state):
+    r = c.get(
+        "/api/auth/google/callback",
+        params={"code": "good-code", "state": state},
+        follow_redirects=False,
+    )
+    return parse_qs(urlparse(r.headers["location"]).fragment)
+
+
+def test_a_clock_ahead_of_ours_does_not_refuse_the_sign_in(fake_google):
+    c = TestClient(app, base_url="https://qm.example.com")
+    state, nonce = _begin(c)
+    fake_google["claims"] = {"nonce": nonce, "iat": int(time.time()) + 60}
+    assert "qm_auth" in _callback(c, state)
+
+
+@pytest.mark.parametrize("flow, back", [("f" * 32, ["f" * 32]), ("a&qm_auth=x", None)])
+def test_the_page_gets_its_own_value_back(fake_google, flow, back):
+    c = TestClient(app, base_url="https://qm.example.com")
+    state, nonce = _begin(c, flow=flow)
+    fake_google["claims"] = {"nonce": nonce}
+    fragment = _callback(c, state)
+    assert fragment.get("qm_flow") == back
+    assert len(fragment["qm_auth"]) == 1
+
+
 def test_second_login_reuses_account(fake_google):
     c = TestClient(app, base_url="https://qm.example.com")
     for _ in range(2):
@@ -145,7 +171,6 @@ def test_second_login_reuses_account(fake_google):
         {"aud": "someone-else"},
         {"iss": "https://evil.example.com"},
         {"exp": int(time.time()) - 60},
-        {"iat": int(time.time()) + 3600},
         {"at_hash": "not-the-one-of-at"},
         {"email_verified": False},
         {"nonce": "wrong"},

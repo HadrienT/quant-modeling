@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
+from ..owner_names import file_stem
 from ..storage import get_storage
 from ..tasks import Cancelled, Task
 from ..valuation import value_hash
@@ -112,8 +113,7 @@ _OWNER_LOCK = threading.Lock()
 
 
 def _owner_path(username: str) -> str:
-    safe = username.strip().lower().replace("/", "_").replace("..", "_") or "_anon"
-    return f"{_OWNERS}/{safe}"
+    return f"{_OWNERS}/{file_stem(username)}"
 
 
 def owner_key(username: str, create: bool = True) -> Optional[str]:

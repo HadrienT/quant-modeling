@@ -13,7 +13,11 @@ import {
 	Label,
 } from "@/shared/ui";
 import { getConfig } from "@/shared/config";
-import { useAuthProviders, useSessionActions } from "@/shared/session";
+import {
+	signInFlow,
+	useAuthProviders,
+	useSessionActions,
+} from "@/shared/session";
 import googleLogo from "./google-g.svg";
 
 const schema = z.object({
@@ -75,7 +79,7 @@ export function AuthDialog() {
 						<a
 							href={`${getConfig().apiBase}/api/auth/google/login?next=${encodeURIComponent(
 								window.location.pathname + window.location.search,
-							)}`}
+							)}&flow=${signInFlow() ?? ""}`}
 							aria-label="Sign in with Google"
 							title="Sign in with Google"
 							className="mx-auto flex size-11 items-center justify-center rounded-full border border-hairline bg-surface shadow-sm transition-colors hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"
