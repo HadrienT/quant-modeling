@@ -26,7 +26,8 @@ gives the error of the mean markouts.
 ## 3. Choices
 
 - **Before and after fees, on two charts.** The quotes ignore the fees; the page deducts them. They
-  are some hundred times the captured spread: on one axis, the result before fees would be a flat line.
+  are some ten times the loss before them (ADR-017 of `quant-microstructure`, 14 days): on one axis, that
+  loss and what it is made of could not be read.
 - **No market price leaves the API.** No mid, no quote, no price of a fill: a fill is given by its
   distance to the mid. The page publishes results. A test holds the answers to it. The live book of
   #1052 is a separate decision.

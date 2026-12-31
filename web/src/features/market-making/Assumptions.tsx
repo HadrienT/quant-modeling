@@ -22,6 +22,10 @@ export function Assumptions({
 			`An order reaches the market ${settings.latency_ms} ms after the decision, always. A real delay varies, and grows when the market moves.`,
 		],
 		[
+			"The limit is not a hard one",
+			`It sends no order that would take it beyond ±${settings.inventory_limit} BTC, but orders already on their way can still be filled: in a sharp move it goes over, up to twice the limit on the days studied.`,
+		],
+		[
 			"Fees",
 			`${formatFixed(100 * settings.maker_fee, 2)} % of each trade, the rate of an account with little volume. The quotes ignore it: with it, no quote near the market could pay.`,
 		],
