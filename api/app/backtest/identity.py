@@ -86,7 +86,10 @@ def strategy_document(config: s.Configuration, window: s._Window) -> dict[str, s
 def universe_tickers(request: dict[str, Any]) -> list[str]:
     """The tickers a recorded request named, sorted: the order they were
     typed in is not another experiment. Empty when the script itself names
-    the universe."""
+    the universe. An option run names the root it traded, SPX or SPXW: a
+    script says `underlying SPX` for both (issue #1045)."""
+    if "root" in request:
+        return [str(request["root"])]
     return sorted(str(t) for t in request.get("tickers") or [])
 
 

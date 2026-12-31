@@ -22,6 +22,7 @@ import { TrialStatus } from "./family/TrialStatus";
 import { useResearchFamily } from "./family/useResearchFamily";
 import { HedgingSection } from "./HedgingSection";
 import { OptionsSection } from "./options/OptionsSection";
+import { useOptionsRun } from "./options/useOptionsRun";
 import { RiskModelSection } from "./RiskModelSection";
 import { InferencePanel } from "./InferencePanel";
 import { PerformancePanel } from "./PerformancePanel";
@@ -89,6 +90,7 @@ export default function BacktestPage() {
 		family.id,
 	);
 	const record = useRunBacktestStrategy(family.id);
+	const optionsRun = useOptionsRun();
 	const data = result.data;
 
 	return (
@@ -116,7 +118,10 @@ export default function BacktestPage() {
 			{section === "hedging" ? (
 				<HedgingSection />
 			) : section === "options" ? (
-				<OptionsSection />
+				<>
+					<FamilyPanel choice={family} />
+					<OptionsSection family={family} run={optionsRun} />
+				</>
 			) : section === "risk" ? (
 				<RiskModelSection />
 			) : section === "script" ? (

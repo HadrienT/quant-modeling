@@ -138,11 +138,11 @@ export function FamilyPanel({ choice }: { choice: FamilyChoice }) {
 							{current.question && (
 								<span className="text-ink">{current.question} </span>
 							)}
-							Run backtest, the Overfitting tab's grid and a script you run each
-							add their trials to this family's ledger, failed runs included,
-							and none is ever removed. Opening a link, a tab or another family
-							adds none. The Full report and the Overfitting tab correct for the
-							family's trials.
+							Run backtest, the Overfitting tab's grid, a script and an option
+							strategy you run each add their trials to this family's ledger,
+							failed runs included, and none is ever removed. Opening a link, a
+							tab or another family adds none. The Full report and the
+							Overfitting tab correct for the family's trials.
 						</p>
 						{mode === "new" && (
 							<NewFamilyForm

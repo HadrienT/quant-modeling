@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Button, Field, Label, Segmented } from "@/shared/ui";
 import {
-	DEFAULT_FORM,
 	type OptionsForm,
 	ROOTS,
 	type Root,
@@ -15,13 +14,15 @@ import {
  * filter of the chain read, which the engine prints in its conventions.
  */
 export function OptionsControls({
+	initial,
 	running,
 	onRun,
 }: {
+	initial: OptionsForm;
 	running: boolean;
 	onRun: (form: OptionsForm) => void;
 }) {
-	const [f, setF] = useState<OptionsForm>(DEFAULT_FORM);
+	const [f, setF] = useState<OptionsForm>(initial);
 	const set = (key: keyof OptionsForm) => (e: { target: { value: string } }) =>
 		setF((prev) => ({ ...prev, [key]: e.target.value }));
 	const years =
