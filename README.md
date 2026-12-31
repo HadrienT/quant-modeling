@@ -232,4 +232,5 @@ preset, Python tests, OpenAPI regeneration) is in [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Code and data by others that this repository contains keep their own licences:
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

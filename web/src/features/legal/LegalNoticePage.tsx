@@ -47,6 +47,29 @@ export default function LegalNoticePage() {
 					cited in the product documentation belong to their authors and
 					publishers.
 				</p>
+				<p>
+					The site is built with open-source software and fonts. Their authors
+					and licences are in the{" "}
+					<a
+						className="text-accent hover:underline"
+						href="/third-party-notices.txt"
+						target="_blank"
+						rel="noreferrer"
+					>
+						third-party notices
+					</a>
+					. Some charts are drawn with TradingView Lightweight Charts™,
+					Copyright (c) TradingView, Inc.,{" "}
+					<a
+						className="text-accent hover:underline"
+						href="https://www.tradingview.com/"
+						target="_blank"
+						rel="noreferrer"
+					>
+						tradingview.com
+					</a>
+					.
+				</p>
 			</Section>
 
 			<Section title="Market data">
