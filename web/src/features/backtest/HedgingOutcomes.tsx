@@ -1,7 +1,7 @@
 import type { BacktestHedging } from "@/shared/api";
 import { DensityChart, useChartTheme } from "@/shared/viz";
-import { hedgeLabel, withInterval } from "./hedging";
-import { focusOf } from "./hedgingReading";
+import { hedgeLabel, num, withInterval } from "./hedging";
+import { atHedgeVolatility, focusOf } from "./hedgingReading";
 
 /** Where each method ends up: the chart, how to read it, and its figures. */
 export function HedgingOutcomes({ data }: { data: BacktestHedging }) {
@@ -21,12 +21,13 @@ export function HedgingOutcomes({ data }: { data: BacktestHedging }) {
 				]
 			: []),
 	];
+	const fixed = data.hedges.find((h) => atHedgeVolatility(h.hedge));
 	const inside = (h: number[]) => h.reduce((a, b) => a + b, 0);
 	return (
 		<section className="flex flex-col gap-3">
 			<DensityChart
 				title="What you end up with"
-				subtitle={`Gain or loss once the option has expired, per method, in currency, after ${data.side === "seller" ? "selling" : "buying"} it at its fair price`}
+				subtitle={`Gain or loss once the option has expired, per method, in currency, after ${data.side === "seller" ? "selling" : "buying"} it at ${fixed ? "the price its method gives" : "its fair price"}`}
 				histograms={curves.map((c, i) => ({
 					label: c.label,
 					lo,
@@ -117,6 +118,15 @@ export function HedgingOutcomes({ data }: { data: BacktestHedging }) {
 					Risk left is the standard deviation of the result: the usual distance
 					between what you get and the average.
 				</p>
+				{fixed && (
+					<p className="mt-2 text-xs text-ink-muted">
+						{hedgeLabel(fixed.hedge)} starts from the price at its own
+						volatility, {num(100 * fixed.inception_volatility, 1)}%; the other
+						methods start from the simulated market's price. When the two prices
+						differ, its average result and its margin contain the gap: compare
+						the risk left, not those two columns.
+					</p>
+				)}
 			</div>
 		</section>
 	);

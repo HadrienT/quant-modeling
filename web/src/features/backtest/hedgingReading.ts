@@ -23,13 +23,27 @@ export const oneIn = (p: number) => {
 		: `${num(100 * p, 1)}% of the time`;
 };
 
+/** Whether the option is traded at the hedger's own fixed volatility. The
+ * engine's premium is then that price, not the simulated market's. */
+export const atHedgeVolatility = (hedge: HedgeResult["hedge"]) =>
+	hedge === "black_scholes_fixed";
+
+/** What the premium of a method is, in words. */
+export const premiumName = (hedge: HedgeResult["hedge"]) =>
+	atHedgeVolatility(hedge) ? "price at the hedge volatility" : "fair price";
+
 /** The price to quote with a margin, and the volatility it stands for (the
- * margin over the vega, to first order). */
+ * margin over the vega, to first order). No volatility when it would move by
+ * more than its own level: the vega is too small for a first order to hold. */
 export function quote(d: BacktestHedging, h: HedgeResult, margin: number) {
 	const sign = d.side === "seller" ? 1 : -1;
+	const move = margin / h.inception_vega;
 	return {
 		price: d.premium + sign * margin,
-		volatility: h.inception_volatility + (sign * margin) / h.inception_vega,
+		volatility:
+			h.inception_vega > 0 && Math.abs(move) < h.inception_volatility
+				? h.inception_volatility + sign * move
+				: null,
 	};
 }
 
