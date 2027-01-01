@@ -118,6 +118,8 @@ export type BacktestRiskModel = Schemas["RiskModelResponse"];
 /** A strategy script over listed options on their end-of-day history (B18). */
 export type BacktestOptionsRequest = Schemas["OptionStrategyRequest"];
 export type BacktestOptions = Schemas["OptionStrategyResponse"];
+/** An option strategy started on each day of one of its cycles. */
+export type BacktestOptionStarts = Schemas["OptionStartsResponse"];
 /** The days one source has the option chains of a root for. */
 export type OptionHistory = Schemas["OptionHistory"];
 /** The strategy report of quant-backtest B14 (ADR-016): every figure with its

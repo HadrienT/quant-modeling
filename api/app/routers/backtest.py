@@ -15,6 +15,9 @@ POST /api/backtest/hedging      an option delta-hedged in a simulated world:
                                 is returned at once
 POST /api/backtest/options      a strategy script over SPX options on their
                                 end-of-day history: a task
+POST /api/backtest/options/starts
+                                the same strategy from each day of one of its
+                                cycles: a task, on demand
 POST /api/backtest/risk-model   a portfolio's VaR against its hypothetical
                                 P&L over a year: a task
 GET  /api/backtest/tasks/{id}   a task's progress, then its result
@@ -69,6 +72,7 @@ from ..backtest import (
 from ..backtest import ledger as lg
 from ..backtest import options
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
+from ..backtest.option_starts import OptionStartsResponse, run_option_starts
 from ..backtest.options import (
     OptionHistory,
     OptionStrategyRequest,
@@ -279,6 +283,7 @@ class TaskStatus(BaseModel):
     hedging: Optional[HedgingResponse] = None
     risk_model: Optional[RiskModelResponse] = None
     options: Optional[OptionStrategyResponse] = None
+    option_starts: Optional[OptionStartsResponse] = None
 
 
 def _status(task: tasks.Task) -> TaskStatus:
@@ -293,6 +298,7 @@ def _status(task: tasks.Task) -> TaskStatus:
         hedging=task.result if task.kind == "hedging" else None,
         risk_model=task.result if task.kind == "risk_model" else None,
         options=task.result if task.kind == "options" else None,
+        option_starts=task.result if task.kind == "option_starts" else None,
     )
 
 
@@ -364,6 +370,30 @@ async def backtest_options(
     try:
         task = tasks.submit(
             "options", lambda t: family.run_options(req, found, t), on_done=record_it
+        )
+    except tasks.QueueFull as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    return _status(task)
+
+
+@router.post(
+    "/options/starts",
+    response_model=TaskStatus,
+    status_code=202,
+    responses={429: {"description": "Too many long runs queued."}},
+)
+async def backtest_option_starts(req: OptionStrategyRequest) -> TaskStatus:
+    """How much an option strategy's result owes to its first day: the same
+    request started on each close of one of its cycles, every run measured over
+    the same days. A task, polled at `/tasks/{id}`. It is no trial: nothing is
+    chosen among the starts."""
+
+    def record_it(response: OptionStartsResponse) -> None:
+        emit(record.EVENT_TYPE, record.payload("option_starts", req, response))
+
+    try:
+        task = tasks.submit(
+            "option_starts", lambda t: run_option_starts(req, t), on_done=record_it
         )
     except tasks.QueueFull as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc

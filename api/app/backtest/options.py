@@ -600,7 +600,7 @@ def _dates(values) -> list[Any]:
     return [d.astype(object) for d in np.asarray(values, dtype="datetime64[D]")]
 
 
-def _checked(req: OptionStrategyRequest) -> bool:
+def holds_underlying(req: OptionStrategyRequest) -> bool:
     """Whether the script holds the underlying. Raises, before anything is read,
     when the engine refuses the script or this request cannot run it."""
     checked = script.validate(req.script)
@@ -721,23 +721,16 @@ def _mark_changes(
     return used
 
 
-def run_option_strategy(
-    req: OptionStrategyRequest, task: Optional[Task] = None
-) -> OptionStrategyResponse:
-    """The run, a pure function of its request and the stored data. With a
-    task, progress is reported to it and its cancellation stops the engine."""
-    from .engine import build
-
-    started = time.perf_counter()
-    report = task.report if task is not None else (lambda *_a, **_k: False)
-    covered = _checked(req)
+def read(
+    req: OptionStrategyRequest, covered: bool
+) -> tuple[list[SourceSpan], OptionInputs]:
+    """What a checked request runs on, and whose chains they are."""
     sources = (
         sources_of(req.root, req.start, req.end)
         if req.source is None
         else [SourceSpan(source=req.source, first=req.start, last=req.end)]
     )
-    report(0.0, f"Reading the {req.root} chains")
-    inputs = option_inputs(
+    return sources, option_inputs(
         req.root,
         sources,
         req.start,
@@ -747,6 +740,20 @@ def run_option_strategy(
         req.max_abs_log_moneyness,
         covered,
     )
+
+
+def run_option_strategy(
+    req: OptionStrategyRequest, task: Optional[Task] = None
+) -> OptionStrategyResponse:
+    """The run, a pure function of its request and the stored data. With a
+    task, progress is reported to it and its cancellation stops the engine."""
+    from .engine import build
+
+    started = time.perf_counter()
+    report = task.report if task is not None else (lambda *_a, **_k: False)
+    covered = holds_underlying(req)
+    report(0.0, f"Reading the {req.root} chains")
+    sources, inputs = read(req, covered)
     report(0.1, "Running the option book")
     try:
         raw = run_option_script(

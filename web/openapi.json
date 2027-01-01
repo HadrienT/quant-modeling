@@ -10663,6 +10663,109 @@
         "title": "OptionSmileOut",
         "type": "object"
       },
+      "OptionStartsData": {
+        "properties": {
+          "fingerprints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fingerprints",
+            "type": "object"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceSpan"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "root",
+          "sources",
+          "fingerprints"
+        ],
+        "title": "OptionStartsData",
+        "type": "object"
+      },
+      "OptionStartsResponse": {
+        "properties": {
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          },
+          "cycle": {
+            "description": "The median number of closes between two openings.",
+            "title": "Cycle",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/OptionStartsData"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineBuild"
+          },
+          "growth": {
+            "description": "The growth of each run's equity from `measured_from` to `measured_to`, as a fraction.",
+            "items": {
+              "type": "number"
+            },
+            "title": "Growth",
+            "type": "array"
+          },
+          "highest": {
+            "title": "Highest",
+            "type": "number"
+          },
+          "lowest": {
+            "title": "Lowest",
+            "type": "number"
+          },
+          "measured_from": {
+            "description": "The last start.",
+            "format": "date",
+            "title": "Measured From",
+            "type": "string"
+          },
+          "measured_to": {
+            "format": "date",
+            "title": "Measured To",
+            "type": "string"
+          },
+          "median": {
+            "title": "Median",
+            "type": "number"
+          },
+          "starts": {
+            "description": "The first day of each run; the first is the request's.",
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Starts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "starts",
+          "growth",
+          "measured_from",
+          "measured_to",
+          "cycle",
+          "lowest",
+          "median",
+          "highest",
+          "data",
+          "engine",
+          "compute_ms"
+        ],
+        "title": "OptionStartsResponse",
+        "type": "object"
+      },
       "OptionStrategyData": {
         "properties": {
           "fingerprints": {
@@ -20468,6 +20571,16 @@
             "title": "Kind",
             "type": "string"
           },
+          "option_starts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionStartsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "options": {
             "anyOf": [
               {
@@ -24399,6 +24512,51 @@
           }
         },
         "summary": "Backtest Options History",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/options/starts": {
+      "post": {
+        "description": "How much an option strategy's result owes to its first day: the same\nrequest started on each close of one of its cycles, every run measured over\nthe same days. A task, polled at `/tasks/{id}`. It is no trial: nothing is\nchosen among the starts.",
+        "operationId": "backtest_option_starts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionStrategyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many long runs queued."
+          }
+        },
+        "summary": "Backtest Option Starts",
         "tags": [
           "backtest"
         ]

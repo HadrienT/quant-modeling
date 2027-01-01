@@ -440,6 +440,23 @@ storage, whose only visible effect was to close half of the dates. The sources a
   against the 16:00 close. `terms.parity_forward` gives the engine the spot they imply (quant-backtest ADR-034).
 - **The API still takes a `source`**, to compare two of them and to replay the runs recorded with one.
 
+## § Dependence on the first day of an option run
+
+**Status:** Done: `POST /api/backtest/options/starts` (`api/app/backtest/option_starts.py`) and the panel under the
+equity of an option run, on demand. Its duration on the real chains was not measured before the merge.
+
+- **Why**: a strategy that renews an option at its expiry trades on the days its first day leads to. A covered call on
+  SPY, June 2022 to May 2024, started on each of 25 consecutive closes: growth over the same closes from 20.2 % to
+  29.4 %, median 27.6 % (2027-01-01, real chains). One run does not tell two settings apart by less than that.
+- **The starts are the closes of one cycle**, the median number of closes between two openings of the run asked, 25 at
+  most spread over it: past a cycle, a start falls back on a calendar already run. Every growth is measured from the
+  last start to the end, so the market's move before it is in none.
+- **Each start is exactly the run asked from that day** (tested to the bit); the chain is read once. A period of fewer
+  than four cycles is refused.
+- **Not a confidence interval**: the runs overlap and share one market. The page says so.
+- **Not trials of the research family**: nothing is chosen among the starts. The `backtest.run` event is emitted
+  (kind `option_starts`) and replays.
+
 ## 2. Ce que ce dépôt doit faire (lot B8)
 
 Règle de partage : **tout calcul là-bas, toute entrée-sortie ici**.

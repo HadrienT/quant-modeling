@@ -268,6 +268,17 @@ export function useStartOptions() {
 	});
 }
 
+/** Starts the same option strategy from each day of one of its cycles: a task,
+ * and no trial of a family, since nothing is chosen among the starts. */
+export function useStartOptionStarts() {
+	return useMutation<BacktestTask, ApiError, BacktestOptionsRequest>({
+		mutationFn: (body) =>
+			call<BacktestTask>(undefined, (s) =>
+				api.POST("/api/backtest/options/starts", { body, signal: s }),
+			),
+	});
+}
+
 /** A task's progress, polled every second while it is queued or running,
  * then its result (null: no task). `family`: where its end adds a trial,
  * whose counts are then read again. */

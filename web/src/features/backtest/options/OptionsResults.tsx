@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { BacktestOptions } from "@/shared/api";
 import { formatDuration, formatNumber, formatSigned } from "@/shared/format";
 import { PanelHeader } from "@/shared/ui";
@@ -12,7 +13,14 @@ import { UnusableDays } from "./UnusableDays";
  * split that adds up to it, the equity curve, the days whose data could not
  * be used, the journal and the conventions the engine ran under.
  */
-export function OptionsResults({ data }: { data: BacktestOptions }) {
+export function OptionsResults({
+	data,
+	children,
+}: {
+	data: BacktestOptions;
+	/** Shown right under the equity. */
+	children?: ReactNode;
+}) {
 	const last = data.equity[data.equity.length - 1] ?? 0;
 	const change = Object.entries(data.pnl_parts).reduce(
 		(sum, [k, v]) => sum + (k === "costs" ? -v : v),
@@ -67,6 +75,7 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 					height={300}
 				/>
 			</div>
+			{children}
 			<UnusableDays data={data} />
 			<OptionsJournal journal={data.journal} />
 			<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-md border border-hairline bg-surface p-4 text-sm">
