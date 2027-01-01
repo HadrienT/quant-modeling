@@ -32,8 +32,11 @@ from .vol_aware_hedge import (
     delta,
     edges,
     fit,
+    follow,
     leland,
+    premium,
     scaled_pnl,
+    size,
     whalley_wilmott,
 )
 
@@ -51,6 +54,15 @@ RULE = TrainingSettings(
     iterations=600, batch_paths=2048, lr=0.05, final_lr=1e-4, warmup=100, clip=1.0
 )
 WIDTHS = [round(-2.0 + 0.125 * i, 3) for i in range(21)]  # -log(aversion) / 3
+
+# An E-mini S&P 500 future, in index points: tick, vol above which the spread is
+# wider than a tick, tick of the calendar spread, fees of one side ($2.25 for $50
+# a point). Sources: quant-research, studies/learned-hedge/protocol, section 5.
+TICK, TICK_VOL, ROLL_TICK, FEES = 0.25, 0.16, 0.05, 0.045
+# Mean close of the S&P 500 by year, 2010 to 2026, rounded (Cboe).
+LEVELS = [1140, 1268, 1379, 1644, 1931, 2061, 2095, 2449, 2746, 2913, 3218, 4273]
+LEVELS += [4099, 4284, 5428, 6217, 7298]
+FIRST_MONTH = 3  # the first option of the test expires in April 2010
 
 
 def times(sessions: int = SESSIONS) -> torch.Tensor:
@@ -107,6 +119,29 @@ def history(number: int) -> VolPaths:
     left = np.arange(SESSIONS, 0, -1)
     vols = smile(left, np.array(variances)[rows[:, :-1]], -f[:, :-1])
     return VolPaths(times(), torch.as_tensor(np.exp(f)), torch.as_tensor(vols))
+
+
+def dated_pnl(rule, market: VolPaths, points: float = FEES) -> torch.Tensor:
+    """P&L over `size` of the monthly options of whole histories, each trade
+    billed as an E-mini future of that year: half a spread that widens with the
+    vol, `points` of fees, and one roll a quarter."""
+    with torch.no_grad():
+        book = follow(rule, market, 0.0)
+    count = market.spots.shape[0]
+    month = torch.arange(count) % MONTHS + FIRST_MONTH  # of expiry, 0 in January 2010
+    level = torch.tensor(LEVELS, dtype=DTYPE)[(month // 12).clamp(max=len(LEVELS) - 1)]
+    spread = TICK * torch.clamp(market.vols / TICK_VOL, min=1.0)
+    held = book.positions
+    moved = torch.diff(held, dim=1, prepend=torch.zeros_like(held[:, :1])).abs()
+    paid = ((0.5 * spread + points) * moved).sum(1)
+    # The third Friday of the last quarterly expiry is 21 or 42 sessions before
+    # the option's end, and the roll 6 sessions earlier; none in a quarterly month.
+    late = (month + 1) % 3
+    for k in (1, 2):
+        roll = (late == k).to(DTYPE) * held[:, SESSIONS - 21 * k - 6].abs()
+        paid = paid + roll * (0.5 * ROLL_TICK + 2.0 * points)
+    # The strike is the index at the sale: points over the level are strikes.
+    return (book.pnl + premium(market) - paid / level) / size(market)
 
 
 def tuned_band(out: Path, cost: float) -> float:
@@ -188,6 +223,9 @@ def freeze(out: Path) -> None:
         for name, seeds in named.items():
             runs = torch.stack([pnl(rule, market, float(cost)) for rule in seeds])
             gains[f"{cost} {name}"] = runs.reshape(len(seeds), -1, MONTHS).numpy()
+            if cost == COSTS[0]:
+                runs = torch.stack([dated_pnl(rule, market) for rule in seeds])
+                gains[f"dated {name}"] = runs.reshape(len(seeds), -1, MONTHS).numpy()
     np.savez_compressed(out / "histories.npz", **gains)
 
 

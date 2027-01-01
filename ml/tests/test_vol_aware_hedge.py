@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import torch
 
+from qmml import historical_hedge
 from qmml.hedging import replay
 from qmml.classical_hedges import Call, Delta, WhalleyWilmott, leland as old_leland
 from qmml.learned_hedge import TrainingSettings, batch_cvar
@@ -143,3 +144,16 @@ def test_vols_must_be_positive_and_one_per_date():
         VolPaths(market.times, market.spots, market.vols[:, :-1])
     with pytest.raises(ValueError, match="positive"):
         VolPaths(market.times, market.spots, 0 * market.vols)
+
+
+def test_a_dated_cost_is_the_one_of_a_future_of_that_year(monkeypatch):
+    """Three expiries, April to June 2010, held at a constant half: one trade of
+    half a unit, and a roll except in June."""
+    monkeypatch.setattr(historical_hedge, "MONTHS", 3)
+    market = flat(3, vol=0.32)
+    half = lambda left, f, vol: (torch.full_like(f, 0.5),) * 2
+    paid = historical_hedge.dated_pnl(half, market) - scaled_pnl(half, market, 0.0)
+    trade = 0.5 * (0.25 + 0.045)  # a spread of two ticks at 32 %
+    roll = 0.5 * (0.025 + 0.09)
+    expected = -torch.tensor([trade + roll, trade + roll, trade]) / 1140
+    assert torch.allclose(paid * size(market), expected.double(), atol=1e-12)

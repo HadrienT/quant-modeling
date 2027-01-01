@@ -22,7 +22,7 @@ from typing import Callable
 
 import torch
 
-from .hedging import replay
+from .hedging import Hedge, replay
 from .learned_hedge import Measure, TrainingSettings
 from .stochastic_vol import VolPaths
 from .twin import DTYPE, TwinNetwork
@@ -135,17 +135,21 @@ def edges(rule, market: VolPaths) -> Band:
     return rule(left, f, vol)
 
 
-def scaled_pnl(rule, market: VolPaths, cost: float) -> torch.Tensor:
-    """P&L of the seller over `size`, premium received at the implied vol."""
+def follow(rule, market: VolPaths, cost: float) -> Hedge:
+    """The book of a seller who moves to the nearest edge of the rule's band."""
     low, high = (edge.unbind(1) for edge in edges(rule, market))
 
-    def follow(times, spots, held):
+    def policy(times, spots, held):
         k = times.shape[0] - 1
         return torch.minimum(torch.maximum(held, low[k]), high[k])
 
     payoff = torch.clamp(market.spots[:, -1] - 1.0, min=0.0)
-    pnl = replay(market, payoff, follow, cost).pnl
-    return (pnl + premium(market)) / size(market)
+    return replay(market, payoff, policy, cost)
+
+
+def scaled_pnl(rule, market: VolPaths, cost: float) -> torch.Tensor:
+    """P&L of the seller over `size`, premium received at the implied vol."""
+    return (follow(rule, market, cost).pnl + premium(market)) / size(market)
 
 
 def fit(
