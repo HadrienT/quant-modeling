@@ -108,6 +108,22 @@ def _options_request() -> type[BaseModel]:
     return options.OptionStrategyRequest
 
 
+def _option_starts_headline(r: Any) -> dict[str, float | None]:
+    return {
+        "starts": float(len(r.starts)),
+        "lowest": r.lowest,
+        "median": r.median,
+        "highest": r.highest,
+        "from_the_first_day": r.growth[0],
+    }
+
+
+def _run_option_starts(req: BaseModel) -> Any:
+    from . import option_starts
+
+    return option_starts.run_option_starts(req)
+
+
 def _risk_model_headline(r: Any) -> dict[str, float | None]:
     return {
         "observations": float(r.observations),
@@ -169,6 +185,8 @@ KINDS: dict[str, tuple[type[BaseModel], Callable, Callable]] = {
     # A strategy script over options (quant-backtest B18): the request holds
     # the script, the root, the source and the filter of the chain read.
     "options": (_options_request(), _run_options, _options_headline),
+    # The same request started on each day of one of its cycles.
+    "option_starts": (_options_request(), _run_option_starts, _option_starts_headline),
     "report": (s.StrategyRequest, _run_report, _report_headline),
     # A strategy script (issue #622): the request holds the script itself,
     # whose fingerprint is the strategy's identity.

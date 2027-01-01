@@ -403,6 +403,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/options/starts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backtest Option Starts
+         * @description How much an option strategy's result owes to its first day: the same
+         *     request started on each close of one of its cycles, every run measured over
+         *     the same days. A task, polled at `/tasks/{id}`. It is no trial: nothing is
+         *     chosen among the starts.
+         */
+        post: operations["backtest_option_starts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtest/report": {
         parameters: {
             query?: never;
@@ -6416,6 +6439,56 @@ export interface components {
              */
             volatilities: number[];
         };
+        /** OptionStartsData */
+        OptionStartsData: {
+            /** Fingerprints */
+            fingerprints: {
+                [key: string]: string;
+            };
+            /** Root */
+            root: string;
+            /** Sources */
+            sources: components["schemas"]["SourceSpan"][];
+        };
+        /** OptionStartsResponse */
+        OptionStartsResponse: {
+            /** Compute Ms */
+            compute_ms: number;
+            /**
+             * Cycle
+             * @description The median number of closes between two openings.
+             */
+            cycle: number;
+            data: components["schemas"]["OptionStartsData"];
+            engine: components["schemas"]["EngineBuild"];
+            /**
+             * Growth
+             * @description The growth of each run's equity from `measured_from` to `measured_to`, as a fraction.
+             */
+            growth: number[];
+            /** Highest */
+            highest: number;
+            /** Lowest */
+            lowest: number;
+            /**
+             * Measured From
+             * Format: date
+             * @description The last start.
+             */
+            measured_from: string;
+            /**
+             * Measured To
+             * Format: date
+             */
+            measured_to: string;
+            /** Median */
+            median: number;
+            /**
+             * Starts
+             * @description The first day of each run; the first is the request's.
+             */
+            starts: string[];
+        };
         /** OptionStrategyData */
         OptionStrategyData: {
             /** Fingerprints */
@@ -10655,6 +10728,7 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            option_starts?: components["schemas"]["OptionStartsResponse"] | null;
             options?: components["schemas"]["OptionStrategyResponse"] | null;
             /** Progress */
             progress: number;
@@ -12696,6 +12770,46 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OptionHistory"][];
                 };
+            };
+        };
+    };
+    backtest_option_starts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionStrategyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many long runs queued. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
