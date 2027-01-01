@@ -28,6 +28,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Paper
+         * @description The paper portfolios of quant-trading, one per strategy, as it last
+         *     wrote them.
+         */
+        get: operations["get_paper"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/replay/{event_id}": {
         parameters: {
             query?: never;
@@ -6514,6 +6535,97 @@ export interface components {
             /** Splits */
             splits: number;
         };
+        /** PaperBacktest */
+        PaperBacktest: {
+            /**
+             * Checked On
+             * Format: date
+             */
+            checked_on: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Gap
+             * @enum {string}
+             */
+            gap: "none" | "explained" | "unexplained" | "not_compared";
+        };
+        /** PaperClose */
+        PaperClose: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Value */
+            value: number;
+        };
+        /** PaperPortfolio */
+        PaperPortfolio: {
+            backtest: components["schemas"]["PaperBacktest"] | null;
+            /** Capital */
+            capital: number;
+            /** Closes */
+            closes: components["schemas"]["PaperClose"][];
+            /** Day Start */
+            day_start: number;
+            /** Max Daily Loss */
+            max_daily_loss: number | null;
+            /** Max Drawdown */
+            max_drawdown: number | null;
+            /** Name */
+            name: string;
+            /** Peak */
+            peak: number | null;
+            /** Positions */
+            positions: components["schemas"]["PaperPosition"][];
+            /**
+             * Suspended
+             * @description Why it does not trade, or None.
+             */
+            suspended: string | null;
+            /**
+             * Value
+             * @description None: a position has no mark.
+             */
+            value: number | null;
+        };
+        /** PaperPortfolios */
+        PaperPortfolios: {
+            /** By Hand */
+            by_hand: {
+                [key: string]: number;
+            };
+            /** Currency */
+            currency: string;
+            /**
+             * Format
+             * @constant
+             */
+            format: "quant-trading.portfolios.v1";
+            /** Gaps */
+            gaps: string[];
+            /** Marked At */
+            marked_at: string | null;
+            /** Portfolios */
+            portfolios: components["schemas"]["PaperPortfolio"][];
+            /** Trading Stopped */
+            trading_stopped: boolean;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            written_at: string;
+        };
+        /** PaperPosition */
+        PaperPosition: {
+            /** Contract */
+            contract: string;
+            /** Mark */
+            mark: number | null;
+            /** Quantity */
+            quantity: number;
+        };
         /**
          * ParameterSource
          * @description One parameter of a calibrated model and where its value comes from.
@@ -11674,6 +11786,58 @@ export interface operations {
             };
             /** @description An unknown page. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_paper: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperPortfolios"];
+                };
+            };
+            /** @description Not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an administrator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description No portfolio file, or not one this build reads. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -10959,6 +10959,264 @@
         "title": "Overfitting",
         "type": "object"
       },
+      "PaperBacktest": {
+        "properties": {
+          "checked_on": {
+            "format": "date",
+            "title": "Checked On",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "gap": {
+            "enum": [
+              "none",
+              "explained",
+              "unexplained",
+              "not_compared"
+            ],
+            "title": "Gap",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checked_on",
+          "gap",
+          "detail"
+        ],
+        "title": "PaperBacktest",
+        "type": "object"
+      },
+      "PaperClose": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "value"
+        ],
+        "title": "PaperClose",
+        "type": "object"
+      },
+      "PaperPortfolio": {
+        "properties": {
+          "backtest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaperBacktest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capital": {
+            "title": "Capital",
+            "type": "number"
+          },
+          "closes": {
+            "items": {
+              "$ref": "#/components/schemas/PaperClose"
+            },
+            "title": "Closes",
+            "type": "array"
+          },
+          "day_start": {
+            "title": "Day Start",
+            "type": "number"
+          },
+          "max_daily_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Daily Loss"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "peak": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PaperPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "suspended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it does not trade, or None.",
+            "title": "Suspended"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: a position has no mark.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "capital",
+          "value",
+          "day_start",
+          "peak",
+          "max_daily_loss",
+          "max_drawdown",
+          "positions",
+          "suspended",
+          "backtest",
+          "closes"
+        ],
+        "title": "PaperPortfolio",
+        "type": "object"
+      },
+      "PaperPortfolios": {
+        "properties": {
+          "by_hand": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Hand",
+            "type": "object"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "format": {
+            "const": "quant-trading.portfolios.v1",
+            "title": "Format",
+            "type": "string"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "marked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked At"
+          },
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/PaperPortfolio"
+            },
+            "title": "Portfolios",
+            "type": "array"
+          },
+          "trading_stopped": {
+            "title": "Trading Stopped",
+            "type": "boolean"
+          },
+          "written_at": {
+            "format": "date-time",
+            "title": "Written At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "written_at",
+          "marked_at",
+          "currency",
+          "trading_stopped",
+          "gaps",
+          "by_hand",
+          "portfolios"
+        ],
+        "title": "PaperPortfolios",
+        "type": "object"
+      },
+      "PaperPosition": {
+        "properties": {
+          "contract": {
+            "title": "Contract",
+            "type": "string"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contract",
+          "quantity",
+          "mark"
+        ],
+        "title": "PaperPosition",
+        "type": "object"
+      },
       "ParameterSource": {
         "description": "One parameter of a calibrated model and where its value comes from.",
         "properties": {
@@ -22892,6 +23150,65 @@
           }
         },
         "summary": "Put Pages",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/paper": {
+      "get": {
+        "description": "The paper portfolios of quant-trading, one per strategy, as it last\nwrote them.",
+        "operationId": "get_paper",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperPortfolios"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Not an administrator."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "No portfolio file, or not one this build reads."
+          }
+        },
+        "summary": "Get Paper",
         "tags": [
           "admin"
         ]

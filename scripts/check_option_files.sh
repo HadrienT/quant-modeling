@@ -14,6 +14,9 @@ from pathlib import Path
 app = json.load(sys.stdin)["services"]["app"]
 source = (app["environment"].get("QM_OPTION_HISTORY") or "").strip().lower() or "postgres"
 folder = Path(next(v["source"] for v in app["volumes"] if v["target"] == "/data/option-files"))
+for v in app["volumes"]:
+    if v["target"] == "/data/paper" and not Path(v["source"]).is_dir():
+        sys.exit("✗ " + v["source"] + " is not a folder: correct QM_PAPER_DIR in .env, or empty it")
 if source not in ("postgres", "files"):
     sys.exit(f"✗ QM_OPTION_HISTORY={source}: postgres or files")
 if not folder.is_dir():
