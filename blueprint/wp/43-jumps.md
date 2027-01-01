@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress*: lot 1 delivers Bates, Merton and Kou on one underlying, calibrated to the stored surface, in the API and on the pages. Lot 2 delivers Bates on several underlyings, with common and individual jumps. Lot 3 (the effect measured in the validation files) remains |
+| **Status** | *Done*: lot 1 delivers Bates, Merton and Kou on one underlying, calibrated to the stored surface, in the API and on the pages. Lot 2 delivers Bates on several underlyings, with common and individual jumps. Lot 3 measures the effect in the validation files. Nothing remains |
 | **Depends on** | WP 16 (scripts), WP 17 (adjoint), WP 32 (forward curve), WP 33 (surface) |
 
 ## 1. What was missing
@@ -119,10 +119,15 @@ it can end in a 408, and the next one starts from the fits already stored.
 
 Needed: a stored chain for every underlying, in the payment currency and on one date, as local vol.
 
-## 6. Later lot
+## 6. What the jumps are worth
 
-3. **Measured effect** in `docs/validation/heston.md` and `autocall-slv.md`, which say "not
-   measured", priced along the profile.
+Measured by `validation/jumps.py` on the Heston and autocall files' market, Bates fitted to the same vols as
+Heston, then with the jumps held or imposed: `docs/validation/heston.md` § 7.1 and `autocall-slv.md` § 7.1.
+Read there: the two autocalls do not move beyond the noise; the capped cliquet and the daily-watched put do,
+and the cliquet's sign depends on which jumps the fit is given, which the vanillas do not settle.
+
+On that market the site's last forward is at 2.1 years, so its fit misses by less than § 3's table, which goes
+to 4 years, and the gain over Heston is as small.
 
 Not planned: jumps under local or stochastic-local vol (the Dupire equation gains an integral term),
 and a GPU kernel, until someone needs the speed.

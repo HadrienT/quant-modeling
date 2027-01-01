@@ -96,7 +96,7 @@ $\xi$ = 1.57). The site no longer uses the expiries beyond SPY's last forward, a
 |---|---|---|
 | The exact shape of the smile, which five parameters cannot follow | up to 5.3 on a plain option | §6.4 |
 | Another future smile | the largest item on the cliquet, 8.1 | §7 |
-| Jumps in the spot | **not measured** | they matter most for short expiries, where the fit is worst |
+| Jumps in the spot | −1.8 to +1.5 on the cliquet, −1.6 to +0.1 on the put, 0.2 at most on the forward-start call | §7, Bates fitted to the same vols |
 | Rates that move | **not measured here** | the autocalls' file found 0.3 at most on a three-year note, no more than its noise |
 | Dividends paid in cash | **not measured** | the forward carries them as a yield |
 | Bid-offer, cost of the hedge | **not measured** | needs option quotes with their spreads |
@@ -244,6 +244,30 @@ Moves from the model, with each rival's error on the same vols:
   forward-start call and the cliquet, and puts the put higher.
 - **Rough Bergomi** misses the vols by more than Heston and is lower on all three.
 
+### 7.1 With jumps in the spot
+
+Bates (1996) is Heston plus jumps of log-normal size at random times. Every line below is fitted again to the vols of the surface from one week to the
+last expiry of this file, so the vanillas are the same and the move is what the jumps do to the exotic. In the last two lines the jumps are imposed and only Heston's
+five parameters are fitted: the jumps Bakshi, Cao and Chen (1997) found in S&P 500 options, and a crash that is our own choice.
+
+| Model | Jumps a year | Log-size of one, %: mean ± spread | Misfit, vol points | Down-and-in put | Forward-start call | Capped cliquet |
+|---|---:|---:|---:|---:|---:|---:|
+| Heston, no jump | 0 |  | 0.37 | 42.7 ± 0.08 | 77.5 ± 0.05 | 69.0 ± 0.02 |
+| **Bates, the site's fit** | 0.75 | +1.3 ± 3.2 | 0.36 | +0.1 ± 0.11 | +0.0 ± 0.10 | −0.6 ± 0.03 |
+| Bates, number of jumps held | 0.10 | −2.8 ± 6.2 | 0.37 | −0.1 ± 0.11 | +0.0 ± 0.08 | +0.1 ± 0.03 |
+| Bates, number of jumps held | 0.30 | +0.2 ± 4.7 | 0.37 | +0.0 ± 0.11 | +0.0 ± 0.08 | −0.2 ± 0.03 |
+| Bates, number of jumps held | 1.00 | +1.2 ± 3.1 | 0.36 | +0.1 ± 0.12 | +0.0 ± 0.10 | −0.8 ± 0.02 |
+| Bates, number of jumps held | 3.00 | +0.9 ± 2.2 | 0.35 | +0.1 ± 0.10 | −0.2 ± 0.07 | −1.8 ± 0.02 |
+| Bates, jumps of Bakshi, Cao and Chen (1997) held | 0.59 | −5.0 ± 7.0 | 0.40 | −1.6 ± 0.12 | −0.1 ± 0.11 | +1.3 ± 0.03 |
+| Bates, a 20 % crash every ten years held | 0.10 | −20.0 ± 10.0 | 0.39 | −1.3 ± 0.10 | +0.2 ± 0.08 | +1.5 ± 0.03 |
+
+- **The vols do not ask for jumps, and do not rule them out.** The best fit gains 0.01 vol point on Heston. It finds small jumps, up as well
+  as down. Large falls fit almost as well: the quotes cannot tell them from a random vol.
+- **The cliquet moves, and its sign depends on which jumps.** Frequent small jumps lower it and large falls raise it. Our reading: a quarter's return is capped and floored,
+  so it pays for the middle of the law of a quarter, whose shape the jumps change.
+- **The put knocked in at 70 % is cheaper with large falls** and does not move with small ones, within the noise.
+- **The forward-start call at the money hardly moves**: 0.2 at most, near the noise.
+
 ## 8. Greeks
 
 One run of the site gives every sensitivity. The table shows the mean of four runs, with one deviation between runs in brackets, against bumps of the exact
@@ -348,7 +372,8 @@ with equal weights; the 90 % point is the second worst.
 **For the holder of a cliquet this file recommends more**: the whole distance to local vol, 8.1, in place of the 90 % point. No quote settles
 the future smile, and local vol is a price some desks would trade at. The table of §1 carries that figure.
 
-**What the reserve does not cover:** the error on the vols (multiply the last line of §1's table by it), the noise of one run, jumps, hedging costs,
+**What the reserve does not cover:** the error on the vols (multiply the last line of §1's table by it), the noise of one run, jumps (§7.1: up to 1.5 against the seller of a cliquet, more than the
+seller's reserve, and 1.6 against the holder of the put, less than the holder's), hedging costs,
 the issuer's credit.
 
 ## 12. Worst errors found
@@ -386,4 +411,6 @@ cover the sensitivities.
 - F. Fang and C. Oosterlee, "A novel pricing method for European options based on Fourier-cosine series expansions", *SIAM Journal on
   Scientific Computing* 31(2), 2008.
 - L. Andersen, "Simple and efficient simulation of the Heston stochastic volatility model", *Journal of Computational Finance* 11(3), 2008.
+- D. Bates, "Jumps and stochastic volatility: exchange rate processes implicit in Deutsche Mark options", *Review of Financial Studies* 9(1), 1996.
+- G. Bakshi, C. Cao and Z. Chen, "Empirical performance of alternative option pricing models", *Journal of Finance* 52(5), 1997, table III.
 - Commission Delegated Regulation (EU) 2016/101 on prudent valuation, Article 11 and Annex.

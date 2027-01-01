@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from .. import jumps as with_jumps
 from ..autocall_slv.tables import num, table
 
 Data = Dict[str, Any]
@@ -190,6 +191,23 @@ def rivals(d: Data) -> str:
         rows.append((label, fit, *(_move(d, r[key][n]["price"], n) for n in PRODUCTS)))
     head = ("Model", "Misfit, vol points", *(NAMES[n] for n in PRODUCTS))
     return table(head, rows)
+
+
+def jumps(d: Data) -> str:
+    return with_jumps.table(d["jumps"], NAMES)
+
+
+def jumps_gain(d: Data) -> str:
+    return num(d["jumps"]["rows"][0]["rmse"] - d["jumps"]["rows"][1]["rmse"])
+
+
+def jumps_forward(d: Data) -> str:
+    s = d["jumps"]["summary"]["forward"]
+    return num(max(-s["low"], s["high"]), 1)
+
+
+def jumps_put_holder(d: Data) -> str:
+    return num(-d["jumps"]["summary"]["put"]["low"], 1)
 
 
 def stress(d: Data) -> str:
