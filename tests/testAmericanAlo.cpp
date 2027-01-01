@@ -428,5 +428,64 @@ namespace quantModeling
             EXPECT_LT(best, 1e-3);
 #endif
         }
+
+        // Issue 1072: three places where a planted mistake passed every test.
+
+        TEST(AloEngine, GaussLegendreGivesTheTanhSinhPrice)
+        {
+            // The other quadrature of AloSettings: nothing else runs it. The
+            // fixed point is the same, only the rule on [-1, 1] changes.
+            AloSettings gl = AloSettings::high_precision();
+            gl.quadrature = AloQuadrature::GaussLegendre;
+            double worst = 0.0;
+            for (const bool call : {false, true})
+                for (auto [r, q] : {std::pair{0.05, 0.02}, std::pair{0.03, 0.06}, std::pair{0.05, 0.05}})
+                    for (const double S : {90.0, 100.0, 115.0})
+                    {
+                        const double err =
+                            alo_american_price(call, S, 100, 1.0, r, q, 0.2, gl) - alo_american_price(call, S, 100, 1.0, r, q, 0.2);
+                        worst = std::max(worst, std::abs(err));
+                        EXPECT_NEAR(err, 0.0, 2e-6) << "call " << call << " r " << r << " q " << q << " S " << S;
+                    }
+            std::printf("[ALO] Gauss-Legendre against tanh-sinh: max difference %.2e\n", worst);
+        }
+
+        TEST(AloEngine, NegativeYieldPutsAndNegativeRateCallsMatchTheTree)
+        {
+            // q < 0 < r for the put, r < 0 < q for the call: one boundary, and
+            // the premium's yield term adds to the price instead of reducing
+            // it. The references are the BBSR tree and the symmetry.
+            double worst = 0.0;
+            for (const double S : {90.0, 100.0, 115.0})
+                for (const double carry : {-0.005, -0.02, -0.04})
+                {
+                    const double put = alo_american_price(false, S, 100, 1.0, 0.05, carry, 0.2);
+                    const double tree = through_registry(EngineKind::BinomialTree, S, 100, 1.0, 0.05, carry, 0.2, false).npv;
+                    worst = std::max(worst, std::abs(put - tree));
+                    EXPECT_NEAR(put, tree, 1e-4) << "put S " << S << " q " << carry;
+                    const double call = alo_american_price(true, S, 100, 1.0, carry, 0.05, 0.2);
+                    const double call_tree =
+                        through_registry(EngineKind::BinomialTree, S, 100, 1.0, carry, 0.05, 0.2, true).npv;
+                    worst = std::max(worst, std::abs(call - call_tree));
+                    EXPECT_NEAR(call, call_tree, 1e-4) << "call S " << S << " r " << carry;
+                }
+            std::printf("[ALO] negative carry: max |engine - tree| = %.2e\n", worst);
+        }
+
+        TEST(AloEngine, RhoAtZeroAndNegativeRates)
+        {
+            // The engine's rho against a wider difference of its own prices,
+            // themselves held to the tree above: at r <= 0 it is not zero.
+            for (const double r : {-0.02, -0.005, 0.0, 5e-5, 0.02})
+            {
+                const double h = 1e-3;
+                const double fd = (alo_american_price(true, 100, 100, 1.0, r + h, 0.03, 0.2) -
+                                   alo_american_price(true, 100, 100, 1.0, r - h, 0.03, 0.2)) /
+                                  (2.0 * h);
+                const PricingResult res = through_registry(EngineKind::Analytic, 100, 100, 1.0, r, 0.03, 0.2, true);
+                EXPECT_GT(fd, 10.0) << "r " << r;
+                EXPECT_NEAR(*res.greeks.rho, fd, 1e-3 * fd) << "r " << r;
+            }
+        }
     } // namespace
 } // namespace quantModeling
