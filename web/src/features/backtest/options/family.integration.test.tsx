@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/shared/ui";
 import { FamilyPanel } from "../family/FamilyPanel";
 import { ledger } from "../family/familyApi.test-utils";
 import { useResearchFamily } from "../family/useResearchFamily";
+import { optionHistory } from "./optionHistory.test-utils";
 import { OptionsSection } from "./OptionsSection";
 import { useOptionsRun } from "./useOptionsRun";
 
@@ -55,6 +56,7 @@ function optionsApi(end: "done" | "failed", runningPolls = 0) {
 	const asked: (string | null)[] = [];
 	const task = { id: "t1", kind: "options", step: "", ahead: 0 };
 	server.use(
+		optionHistory(),
 		http.post("*/api/backtest/options", ({ request }) => {
 			asked.push(new URL(request.url).searchParams.get("family"));
 			return HttpResponse.json(

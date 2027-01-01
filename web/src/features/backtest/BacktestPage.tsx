@@ -47,9 +47,8 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number];
 
-/** The page's sections (WP 24): a strategy on history, the same from a
- * sentence (the strategy assistant, issue 622), a hedge in a simulated world,
- * listed SPX options on their history (quant-backtest B18). */
+/** The page's sections (WP 24): a strategy on history, the same from a sentence
+ * (issue 622), a hedge in a simulated world, listed options on their history. */
 const VIEWS = [
 	["strategy", "Strategy"],
 	["script", "Script"],
@@ -134,6 +133,7 @@ export default function BacktestPage() {
 							first={universe.data.first}
 							last={last}
 							family={family}
+							options={optionsRun}
 							onPeriod={(period) => {
 								const c = encodeView(withPeriod(view, period, last));
 								void navigate({

@@ -8,13 +8,13 @@ const REASONS: Record<string, string> = {
 	no_quote: "No usable quote",
 	parity: "Quote off parity",
 	forward_off_parity: "Forward off parity",
-	no_close: "No index close",
+	no_close: "No close of the underlying",
 };
 
 const ACTIONS: Record<string, string> = {
 	marked_at_mid: "Marked at the mid, unchecked",
 	marked_by_model: "Marked by the model",
-	marked_on_index: "Marked by the model, on the index close",
+	marked_on_index: "Marked by the model, on the underlying's close",
 	mark_carried: "Last mark kept",
 	opening_postponed: "Opening postponed",
 	closing_postponed: "Renewal postponed",

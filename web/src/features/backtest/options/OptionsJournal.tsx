@@ -6,8 +6,15 @@ const EVENTS: Record<string, string> = {
 	opened: "Opened",
 	closed: "Closed",
 	settled: "Settled",
+	assigned: "Exercised at expiry",
+	assigned_early: "Exercised before a dividend",
+	underlying_traded: "Shares traded",
 	rejected_no_quote: "No quote",
 };
+
+/** A stock's strikes are not whole numbers, unlike the index's. */
+const strike = (k: number) =>
+	formatNumber(k, Number.isInteger(k) ? "integer" : "plain");
 
 /** The engine's journal, one row per fill, settlement or refusal. */
 export function OptionsJournal({
@@ -53,9 +60,9 @@ export function OptionsJournal({
 									{EVENTS[journal.event[i]!] ?? journal.event[i]}
 								</td>
 								<td className="px-3 py-1 whitespace-nowrap text-ink">
-									{journal.type[i]}{" "}
-									{formatNumber(journal.strike[i]!, "integer")} ·{" "}
-									{formatDate(journal.expiry[i]!)}
+									{journal.expiry[i] && journal.strike[i] != null
+										? `${journal.type[i]} ${strike(journal.strike[i]!)} · ${formatDate(journal.expiry[i]!)}`
+										: "shares"}
 								</td>
 								<td className="px-3 py-1 text-right text-ink">
 									{formatSigned(journal.quantity[i]!, "integer")}

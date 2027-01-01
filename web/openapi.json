@@ -10387,6 +10387,49 @@
         "title": "NettingSet",
         "type": "object"
       },
+      "OptionHistory": {
+        "description": "The days one source has a root's option chains for, with forwards.",
+        "properties": {
+          "european": {
+            "description": "Cash-settled index options; otherwise American options on a stock or an ETF, on which only covered calls run.",
+            "title": "European",
+            "type": "boolean"
+          },
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "max_years": {
+            "description": "The longest run on this root.",
+            "title": "Max Years",
+            "type": "integer"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "source",
+          "first",
+          "last",
+          "european",
+          "max_years"
+        ],
+        "title": "OptionHistory",
+        "type": "object"
+      },
       "OptionJournal": {
         "properties": {
           "cost": {
@@ -10419,6 +10462,7 @@
             "type": "array"
           },
           "event": {
+            "description": "opened, closed, settled, rejected_no_quote, underlying_traded, assigned (exercised at expiry), assigned_early (before an ex-date).",
             "items": {
               "type": "string"
             },
@@ -10426,9 +10470,17 @@
             "type": "array"
           },
           "expiry": {
+            "description": "None on a trade of the underlying, as the strike.",
             "items": {
-              "format": "date",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Expiry",
             "type": "array"
@@ -10448,7 +10500,7 @@
             "type": "array"
           },
           "price": {
-            "description": "None on a refused order: there was no usable quote.",
+            "description": "None on a refused order: there was no usable quote. On the line of shares delivered, the strike.",
             "items": {
               "anyOf": [
                 {
@@ -10471,12 +10523,20 @@
           },
           "strike": {
             "items": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Strike",
             "type": "array"
           },
           "type": {
+            "description": "call, put or underlying.",
             "items": {
               "type": "string"
             },
@@ -10656,11 +10716,8 @@
           },
           "root": {
             "default": "SPX",
-            "description": "SPX: AM-settled monthlies; SPXW: PM-settled weeklies.",
-            "enum": [
-              "SPX",
-              "SPXW"
-            ],
+            "description": "SPX: AM-settled monthlies; SPXW: PM-settled weeklies; else the ticker of a stock or an ETF, for covered calls. What is stored: `GET /api/backtest/options/history`.",
+            "pattern": "^[A-Z][A-Z.]{0,5}$",
             "title": "Root",
             "type": "string"
           },
@@ -10672,10 +10729,11 @@
           },
           "source": {
             "default": "thetadata",
-            "description": "Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.",
+            "description": "Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.",
             "enum": [
               "optionsdx",
-              "thetadata"
+              "thetadata",
+              "github-mirror"
             ],
             "title": "Source",
             "type": "string"
@@ -10790,9 +10848,24 @@
             "additionalProperties": {
               "type": "number"
             },
-            "description": "equity - initial equity = premiums + settlements + interest + open_value - costs.",
+            "description": "equity - initial equity = premiums + settlements + interest + open_value + underlying_moves + dividends - costs.",
             "title": "Pnl Parts",
             "type": "object"
+          },
+          "underlying_close": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Underlying Close",
+            "type": "array"
+          },
+          "underlying_value": {
+            "description": "The shares held against written calls, at their close.",
+            "items": {
+              "type": "number"
+            },
+            "title": "Underlying Value",
+            "type": "array"
           },
           "unusable_days": {
             "$ref": "#/components/schemas/UnusableDays",
@@ -10805,6 +10878,8 @@
           "cash",
           "options_value",
           "collateral",
+          "underlying_value",
+          "underlying_close",
           "journal",
           "pnl_parts",
           "marks",
@@ -23810,7 +23885,7 @@
     },
     "/api/backtest/options": {
       "post": {
-        "description": "A strategy script over SPX options on the end-of-day history\n(quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its\ntrial is recorded when the task ends (issue 1045).",
+        "description": "A strategy script over SPX options, or covered calls on a stock, on the\nend-of-day history (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its\ntrial is recorded when the task ends (issue 1045).",
         "operationId": "backtest_options",
         "parameters": [
           {
@@ -23894,6 +23969,32 @@
           }
         },
         "summary": "Backtest Options",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/options/history": {
+      "get": {
+        "description": "The option roots an option strategy can run on, with the days each source\nhas.",
+        "operationId": "backtest_options_history",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OptionHistory"
+                  },
+                  "title": "Response Backtest Options History",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Backtest Options History",
         "tags": [
           "backtest"
         ]

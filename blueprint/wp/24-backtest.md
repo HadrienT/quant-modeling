@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the option backtests recorded in it (§ #1045), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors, the filings' fundamentals and the sectors at the time handed to scripts (§ #734; futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
+| **Status** | Done (lot B8, issue #166): the wheel, the point-in-time reads, the router, the `backtest.run` event and its replay, the strategy tab, the hedging tab with its tasks, the trials journal, the S&P 500 universe at date, the stress tests and VaR of the trade ledger (#292), the risk-model tab, the strategy report of quant-backtest B14 (`POST /api/backtest/report`, the Full report tab and its HTML export, issue #624; shown only when the installed wheel has `strategy_report()`: the pin at quant-backtest ebba5aa (2026-12-17) has it), the trial ledger and its research families (§ #623; the page's family selector, issue #736; a trial is an explicit run only, issue #764), the validation's deflated Sharpe ratio counted from the family's ledger (§ #737), the option backtests recorded in it (§ #1045), the covered calls on a stock and the option scripts run from the Script section (§ #1079), the strategy assistant and the script runs of quant-backtest B11 (the Script section, issue #622, § #622 below), with French's factors, the filings' fundamentals and the sectors at the time handed to scripts (§ #734; futures curves and short selling still refused), and the promotion of a family's report to quant-trading (`POST /api/backtest/families/{id}/trials/{trial}/promotion`, the package `quant-trading.promotion.v1`, issue #625; its criteria are ADR-012 of `blueprint/decisions.md`, status Accepted (2026-12-18); the Promote panel of the Full report, on a run recorded in a family). Set aside: risk parity and the validation grid on the S&P 500 universe (minutes on some 500 names); a vol-surface shift for products under stochastic-local or local volatility in the stress tests (listed as not revalued). |
 | **Dépend de** | le dépôt `~/quant-backtest` ([GitHub](https://github.com/HadrienT/quant-backtest)) et ses lots B2 à B7 ; la piste d'audit et le replay ([WP 18](18-observability.md)) ; le portefeuille et sa VaR ([WP 09](09-portfolio-risk.md)) ; le dépôt `~/data-ingest` (lot B1) |
 | **Débloque** | une page `/backtest` dont chaque chiffre est défendable |
 | **Branches** | `feat/backtest-b8-…`, une par tranche |
@@ -384,6 +384,32 @@ remains is in issue #1047.
   option strategies and allocations apart until that is decided.
 - **Tests.** `api/tests/test_backtest_options_family.py`,
   `web/src/features/backtest/options/family.integration.test.tsx`.
+
+## § #1079 — Options from the Script section, covered calls on a stock
+
+**Status:** In progress (issue #1079). Delivered: what follows. Waiting: the option history of MSFT
+(HadrienT/data-ingest#171), which the page offers by itself once it is stored.
+
+A covered call on MSFT could not be run: the Script section took every script for one over a universe of
+assets, and answered a script over options that `the universe "None"` was not read.
+
+- **One grammar, two runs.** A script with an `underlying` line has no universe. The Script section sends it
+  to the same task as the Options section (`POST /api/backtest/options`), a trial of the family like it.
+- **What can run is read, not listed in code**: `GET /api/backtest/options/history` gives each root, source
+  and first and last day whose forwards are stored (`options.chain_history_iv_loads`). A ticker that
+  data-ingest starts to collect is offered without a change here. Both the prompt and the check of a draft
+  read the same list.
+- **The period**: the page takes the source that covers most of the period asked and shows the days it runs on
+  before the run. At most two years for SPX, SPXW, SPY, QQQ and IWM, whose chains are dense, and five for
+  a stock.
+- **Covered calls** hold the underlying, so its dividends are read: those of the stock, or, for the index, what
+  takes the S&P 500 to its total return. On a stock or an ETF the options are American and settled by
+  delivery (quant-backtest ADR-034), and only covered calls run.
+- **A split since the start refuses the run**: stored closes are restated for it and the strikes are not.
+- **The assistant** asks all it misses in one message (up to four questions), and each can be handed back
+  ("You choose"). The half-spread of a fill is a value the user must give, like a paper's parameter. What
+  the page said of a draft or of a run goes back to it in the conversation, so that it can explain or sum up
+  a failure.
 
 ## 2. Ce que ce dépôt doit faire (lot B8)
 

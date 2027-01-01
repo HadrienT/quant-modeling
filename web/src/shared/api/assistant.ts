@@ -83,8 +83,8 @@ export type StrategyEvent =
 	| { type: "delta"; text: string }
 	/** The draft was rejected by the engine; a new one follows. */
 	| { type: "retry"; attempt: number; errors: StrategyScriptError[] }
-	/** The sentence leaves a choice open: nothing was defaulted. */
-	| { type: "question"; question: string; options: string[] }
+	/** The sentence leaves choices open, all asked at once: nothing was defaulted. */
+	| { type: "question"; questions: { question: string; options: string[] }[] }
 	/** Other dates, asked for by the user; null: left as it is. */
 	| { type: "period"; start: string | null; end: string | null }
 	| {
@@ -97,6 +97,8 @@ export type StrategyEvent =
 			fingerprint: string | null;
 			warm_up: string | null;
 			universe: "sp500_members" | "all" | null;
+			/** A script over options has an option root in place of a universe. */
+			underlying: string | null;
 	  }
 	| { type: "error"; message: string }
 	| { type: "done" };

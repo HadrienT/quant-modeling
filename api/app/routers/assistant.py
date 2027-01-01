@@ -46,6 +46,8 @@ from ..assistant.llm import (
 from ..assistant.schemas import AssistantStatusResponse, ScriptingChatRequest
 from ..assistant.strategy.agent import run_strategy_assistant
 from ..assistant.strategy.schemas import StrategyChatRequest
+from ..backtest.options import OptionHistory, histories
+from ..db import StoreUnavailable
 from ..audit import emit
 from ..audit.payloads import AssistantChatPayload, AssistantOutcome
 from ..auth import optional_user
@@ -294,6 +296,15 @@ def scripting_chat_endpoint(
     )
 
 
+def _option_histories() -> Optional[list[OptionHistory]]:
+    """What option strategies can run on; None when the database does not say,
+    so that a strategy on stocks is still answered."""
+    try:
+        return histories()
+    except StoreUnavailable:
+        return None
+
+
 @router.post(
     "/strategy/chat",
     response_class=StreamingResponse,
@@ -319,6 +330,7 @@ def strategy_chat_endpoint(
             history=[m.model_dump() for m in req.messages],
             current_script=req.current_script,
             period=req.period,
+            histories=_option_histories(),
         )
 
     return _respond(

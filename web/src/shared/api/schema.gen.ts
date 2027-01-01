@@ -350,11 +350,32 @@ export interface paths {
         put?: never;
         /**
          * Backtest Options
-         * @description A strategy script over SPX options on the end-of-day history
-         *     (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
+         * @description A strategy script over SPX options, or covered calls on a stock, on the
+         *     end-of-day history (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
          *     trial is recorded when the task ends (issue 1045).
          */
         post: operations["backtest_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/options/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Backtest Options History
+         * @description The option roots an option strategy can run on, with the days each source
+         *     has.
+         */
+        get: operations["backtest_options_history"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6243,6 +6264,36 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * OptionHistory
+         * @description The days one source has a root's option chains for, with forwards.
+         */
+        OptionHistory: {
+            /**
+             * European
+             * @description Cash-settled index options; otherwise American options on a stock or an ETF, on which only covered calls run.
+             */
+            european: boolean;
+            /**
+             * First
+             * Format: date
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             */
+            last: string;
+            /**
+             * Max Years
+             * @description The longest run on this root.
+             */
+            max_years: number;
+            /** Root */
+            root: string;
+            /** Source */
+            source: string;
+        };
         /** OptionJournal */
         OptionJournal: {
             /** Cost */
@@ -6251,22 +6302,31 @@ export interface components {
             date: string[];
             /** Delta */
             delta: (number | null)[];
-            /** Event */
+            /**
+             * Event
+             * @description opened, closed, settled, rejected_no_quote, underlying_traded, assigned (exercised at expiry), assigned_early (before an ex-date).
+             */
             event: string[];
-            /** Expiry */
-            expiry: string[];
+            /**
+             * Expiry
+             * @description None on a trade of the underlying, as the strike.
+             */
+            expiry: (string | null)[];
             /** Mid */
             mid: (number | null)[];
             /**
              * Price
-             * @description None on a refused order: there was no usable quote.
+             * @description None on a refused order: there was no usable quote. On the line of shares delivered, the strike.
              */
             price: (number | null)[];
             /** Quantity */
             quantity: number[];
             /** Strike */
-            strike: number[];
-            /** Type */
+            strike: (number | null)[];
+            /**
+             * Type
+             * @description call, put or underlying.
+             */
             type: string[];
         };
         /**
@@ -6369,11 +6429,10 @@ export interface components {
             max_expiry_days: number;
             /**
              * Root
-             * @description SPX: AM-settled monthlies; SPXW: PM-settled weeklies.
+             * @description SPX: AM-settled monthlies; SPXW: PM-settled weeklies; else the ticker of a stock or an ETF, for covered calls. What is stored: `GET /api/backtest/options/history`.
              * @default SPX
-             * @enum {string}
              */
-            root: "SPX" | "SPXW";
+            root: string;
             /**
              * Script
              * @description A strategy script over options (underlying, schedule, options, size, costs): the grammar of `GET /api/backtest/grammar`.
@@ -6381,11 +6440,11 @@ export interface components {
             script: string;
             /**
              * Source
-             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.
+             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.
              * @default thetadata
              * @enum {string}
              */
-            source: "optionsdx" | "thetadata";
+            source: "optionsdx" | "thetadata" | "github-mirror";
             /**
              * Start
              * Format: date
@@ -6427,11 +6486,18 @@ export interface components {
             parity_checks: number;
             /**
              * Pnl Parts
-             * @description equity - initial equity = premiums + settlements + interest + open_value - costs.
+             * @description equity - initial equity = premiums + settlements + interest + open_value + underlying_moves + dividends - costs.
              */
             pnl_parts: {
                 [key: string]: number;
             };
+            /** Underlying Close */
+            underlying_close: number[];
+            /**
+             * Underlying Value
+             * @description The shares held against written calls, at their close.
+             */
+            underlying_value: number[];
             /** @description Days whose data could not be used, and what the run did: to show beside the equity, never to hide. */
             unusable_days: components["schemas"]["UnusableDays"];
         };
@@ -12398,6 +12464,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    backtest_options_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionHistory"][];
+                };
             };
         };
     };
