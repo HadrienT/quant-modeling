@@ -40,6 +40,8 @@ Events = tuple[np.ndarray, np.ndarray, np.ndarray]
 class MissingData(ValueError):
     """A datum the run needs is not in the database. Shown as it is (422)."""
 
+    user_facing = True
+
 
 @dataclass(frozen=True)
 class Market:

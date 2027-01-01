@@ -51,7 +51,7 @@ from typing import Optional
 import numpy as np
 from ..owner_names import file_stem
 from ..storage import get_storage
-from ..tasks import Cancelled, Task
+from ..tasks import Cancelled, Task, told
 from ..valuation import value_hash
 from . import engine, options, report
 from . import script as sc
@@ -598,9 +598,7 @@ def run_options(
         response = options.run_option_strategy(req, task)
     except Exception as exc:
         error = (
-            "Cancelled before it finished."
-            if isinstance(exc, Cancelled)
-            else str(exc) or type(exc).__name__
+            "Cancelled before it finished." if isinstance(exc, Cancelled) else told(exc)
         )
         try:
             ledger.record(

@@ -131,6 +131,29 @@ def support(canonical: dict, available: Optional[Sequence[OptionHistory]]) -> li
     return []
 
 
+def _last_trading_day(
+    expiry: np.ndarray, days: np.ndarray, sessions: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The expiry of each row as the day its option last trades, and the rows to
+    keep. Until February 2015 the monthly options were dated on the Saturday
+    after their last session, and the chains of those years keep that date: it is
+    brought back to the last session before. A row left with no day to trade
+    goes, and so does one whose day already has an expiry of its own."""
+    weekend = ~np.is_busday(expiry)
+    if not weekend.any():
+        return expiry, np.ones(len(expiry), dtype=bool)
+    moved = expiry.copy()
+    at = np.searchsorted(sessions, expiry[weekend], side="right") - 1
+    friday = np.busday_offset(expiry[weekend], 0, roll="preceding")
+    # Past the sessions read, the calendar's Friday: nothing expires there.
+    moved[weekend] = np.where(
+        expiry[weekend] > sessions[-1], friday, sessions[np.maximum(at, 0)]
+    ).astype("datetime64[D]")
+    row = days.astype(np.int64) * 1_000_000 + moved.astype(np.int64)
+    taken = np.isin(row, row[~weekend])
+    return moved, ~(weekend & (taken | (moved <= days)))
+
+
 def _index_dividends(closes: Sequence[tuple[date, float]], start: date, end: date):
     """The dividends in index points that take the S&P 500 to its total return.
     Published levels are rounded, so a day without one may give a small
@@ -240,6 +263,17 @@ def option_inputs(
         forward=np.array([t[2] for t in terms], dtype=np.float64),
         discount=np.array([t[3] for t in terms], dtype=np.float64),
     )
+    noisy = np.array([bool(t[4]) for t in terms])
+    if not index:
+        # A day with quotes and no close is a session all the same: its expiry
+        # must not slide to the day before.
+        sessions = np.union1d(dates, chain["date"])
+        for table in (chain, term_table):
+            moved, kept = _last_trading_day(table["expiry"], table["date"], sessions)
+            table["expiry"] = moved
+            table.update({k: v[kept] for k, v in table.items()})
+            if table is term_table:
+                noisy = noisy[kept]
     settlements = None
     if trading_class is not None:
         # Every expiry up to a quarter past the window: a position opened
@@ -277,7 +311,9 @@ def option_inputs(
         settlements=settlements,
         facts=facts,
         fingerprint=qb.fingerprint(*arrays),
-        dispersed=frozenset((t[0], t[1]) for t in terms if t[4]),
+        dispersed=frozenset(
+            zip(_dates(term_table["date"][noisy]), _dates(term_table["expiry"][noisy]))
+        ),
     )
 
 
