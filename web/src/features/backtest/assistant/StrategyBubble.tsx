@@ -15,6 +15,7 @@ export function StrategyBubble({
 	onRun,
 	onSignIn,
 	running,
+	blocked,
 	busy,
 }: {
 	message: StrategyMessage;
@@ -22,6 +23,7 @@ export function StrategyBubble({
 	onRun: (proposal: ProposedScript) => void;
 	onSignIn: () => void;
 	running: boolean;
+	blocked: boolean;
 	busy: boolean;
 }) {
 	if (message.role === "user")
@@ -31,7 +33,7 @@ export function StrategyBubble({
 			</div>
 		);
 	const text = prose(message.content);
-	const { question, script } = message;
+	const { question, script, period } = message;
 	return (
 		<div className="mr-2 flex min-w-0 flex-col gap-2 text-sm text-ink">
 			{message.repairing && (
@@ -40,6 +42,14 @@ export function StrategyBubble({
 				</p>
 			)}
 			{text && <p className="whitespace-pre-wrap">{text}</p>}
+			{period && (
+				<p className="text-2xs text-ink-secondary">
+					Period set:{" "}
+					<span className="font-mono">
+						{period.start} → {period.end}
+					</span>
+				</p>
+			)}
 			{question && (
 				<div className="flex flex-col gap-2 rounded-md border border-accent-line p-3">
 					<p className="text-sm text-ink">{question.question}</p>
@@ -57,7 +67,12 @@ export function StrategyBubble({
 				</div>
 			)}
 			{script && (
-				<ScriptProposal proposal={script} onRun={onRun} running={running} />
+				<ScriptProposal
+					proposal={script}
+					onRun={onRun}
+					running={running}
+					blocked={blocked}
+				/>
 			)}
 			{message.error && (
 				<p role="alert" className="text-2xs text-critical">

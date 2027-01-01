@@ -13,10 +13,13 @@ export function ScriptProposal({
 	proposal,
 	onRun,
 	running,
+	blocked,
 }: {
 	proposal: ProposedScript;
 	onRun: (proposal: ProposedScript) => void;
 	running: boolean;
+	/** The period above cannot be run. */
+	blocked: boolean;
 }) {
 	const [confirmed, setConfirmed] = useState(false);
 	return (
@@ -53,7 +56,7 @@ export function ScriptProposal({
 					<Button
 						size="sm"
 						className="self-start"
-						disabled={!confirmed || running}
+						disabled={!confirmed || running || blocked}
 						onClick={() => onRun(proposal)}
 					>
 						{running ? "Running…" : "Run"}

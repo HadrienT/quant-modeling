@@ -85,6 +85,8 @@ export type StrategyEvent =
 	| { type: "retry"; attempt: number; errors: StrategyScriptError[] }
 	/** The sentence leaves a choice open: nothing was defaulted. */
 	| { type: "question"; question: string; options: string[] }
+	/** Other dates, asked for by the user; null: left as it is. */
+	| { type: "period"; start: string | null; end: string | null }
 	| {
 			type: "script";
 			script: string;
