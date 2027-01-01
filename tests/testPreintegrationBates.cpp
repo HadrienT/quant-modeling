@@ -436,12 +436,17 @@ namespace quantModeling
 
     // Knock-outs and last steps conditioned on the last step need it
     // lognormal, so a model with jumps refuses them; the integral does not.
-    TEST(PreintegrationBates, KnockOutsAndLastStepsArePricedWhereTheConditionedWritingIsRefused)
+    TEST(PreintegrationBates, KnockOutsArePricedWhereTheConditionedWritingIsRefused)
     {
         auto m = bates(kSpy);
         for (const std::string &script : {kUpAndOut, kNoTouch, kLastStepDigital})
         {
-            EXPECT_THROW((void)simulate(product(script, false), m, cpu(200)), InvalidInput) << script;
+            // Unconditioned, a last step is the simulated spot's payoff; a knock-out has no such fallback.
+            if (script == kLastStepDigital)
+                EXPECT_EQ(simulate(product(script, false), m, cpu(200)).npv(),
+                          simulate(product(kDigital, false), m, cpu(200)).npv());
+            else
+                EXPECT_THROW((void)simulate(product(script, false), m, cpu(200)), InvalidInput) << script;
             const SimulationMCResult r = simulate(product(script), m, cpu(200));
             EXPECT_NE(r.diagnostics.find("+ analytic preintegration"), std::string::npos) << r.diagnostics;
         }

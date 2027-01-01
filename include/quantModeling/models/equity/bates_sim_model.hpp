@@ -78,8 +78,10 @@ namespace quantModeling
      * Given the variance's draws and the jumps, ln S is affine in the spot's
      * own Brownian motion, so a script's digitals and knock-outs can be
      * integrated along it (prepare_affine_log_spot, issue #747), with jumps
-     * too, where init() refuses knockOut*() and lastStep*() with jumps: the
-     * integral needs no lognormal last step.
+     * too, where init() refuses knockOut*(): the integral needs no lognormal
+     * last step. lastStep*() with jumps is the simulated spot's own payoff, as
+     * under the Hull-White models: unbiased, without the variance the
+     * lognormal closed form saves.
      *
      * With a ForwardCurve (set_forward_curve, WP 32 F2), every step's rate
      * argument is the curve's carry rate over it plus r, and discounting
@@ -142,9 +144,6 @@ namespace quantModeling
             has_knock_out_ = mc::check_knock_outs(defline, "BatesSimModel");
             if (has_knock_out_ && !(to_double(lambda_) == 0.0))
                 refuse_knock_outs(defline, "BatesSimModel with jumps");
-            if (has_last_step_ && !(to_double(lambda_) == 0.0))
-                throw InvalidInput("BatesSimModel: lastStepCall() / lastStepPut() / lastStepDigital() need a lognormal "
-                                   "last step, and jumps make it a mixture (Heston, lambda = 0, has one)");
             timeline_ = canonical_timeline(product_timeline);
             sim_timeline_ = refine_steps(add_monitoring_steps(timeline_, max_dt_), refinement_);
             defline_ = defline;
@@ -288,7 +287,8 @@ namespace quantModeling
             T v = v0_;
             // The last-step expectations (WP 27 §8 rung 1): an event before
             // any step pays its payoff of S0; the others are computed on the
-            // step that reaches them (lognormal given v: no jumps, init()).
+            // step that reaches them: lognormal given v, or, with jumps, the
+            // payoff of the simulated spot.
             if (has_last_step_ && !defline_.empty())
                 mc::fill_last_step(defline_[0], path[0], S, T(0.0));
             Time t_prev = 0.0;
@@ -382,7 +382,10 @@ namespace quantModeling
                 const std::ptrdiff_t event = event_index_of_step_[i];
                 if (event < 0)
                     continue;
-                if (has_last_step_) // given v: lognormal, forward S e^{(r - q) dt}, log-variance v+ dt
+                if (has_last_step_ && to_double(lambda_) > 0.0)
+                    mc::fill_last_step(defline_[static_cast<std::size_t>(event)], path[static_cast<std::size_t>(event)],
+                                       S, T(0.0));
+                else if (has_last_step_) // given v: lognormal, forward S e^{(r - q) dt}, log-variance v+ dt
                     mc::fill_last_step(defline_[static_cast<std::size_t>(event)], path[static_cast<std::size_t>(event)],
                                        T(S_before * exp((rk - q_) * dt)), T(v_plus * dt));
 

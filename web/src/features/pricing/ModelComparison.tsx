@@ -3,7 +3,13 @@ import { formatNumber } from "@/shared/format";
 import { scriptedRequest, type ScriptedProduct } from "@/shared/products";
 import { MODEL_LABELS } from "./scripting/modelLabels";
 
-const MODELS = ["black_scholes", "local_vol", "heston", "slv"] as const;
+const MODELS = [
+	"black_scholes",
+	"local_vol",
+	"heston",
+	"slv",
+	"bates",
+] as const;
 type Model = (typeof MODELS)[number];
 
 const WHAT: Record<Model, string> = {
@@ -11,6 +17,7 @@ const WHAT: Record<Model, string> = {
 	local_vol: "today's whole smile, exactly; a flat forward smile",
 	heston: "its own smile dynamics; today's smile only up to its fit error",
 	slv: "today's smile exactly, and Heston's forward smile",
+	bates: "Heston's smile dynamics, and sudden moves of the spot",
 };
 
 /**
@@ -30,7 +37,11 @@ export function ModelComparison({
 	const lv = useModelPrice(product, values, "local_vol");
 	const heston = useModelPrice(product, values, "heston");
 	const slv = useModelPrice(product, values, "slv");
-	const rows = [bs, lv, heston, slv].map((q, i) => ({ model: MODELS[i]!, q }));
+	const bates = useModelPrice(product, values, "bates");
+	const rows = [bs, lv, heston, slv, bates].map((q, i) => ({
+		model: MODELS[i]!,
+		q,
+	}));
 	const base = rows[0]!.q.data;
 	return (
 		<div className="overflow-x-auto rounded-md border border-hairline bg-surface">

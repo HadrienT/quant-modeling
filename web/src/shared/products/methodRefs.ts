@@ -99,6 +99,24 @@ export const METHOD_REFS = {
 		cite: "A closed-form solution for options with stochastic volatility with applications to bond and currency options. Review of Financial Studies 6(2), 327–343.",
 		url: "https://doi.org/10.1093/rfs/6.2.327",
 	},
+	bates: {
+		kind: "paper",
+		label: "Bates (1996)",
+		cite: "Jumps and stochastic volatility: exchange rate processes implicit in Deutsche Mark options. Review of Financial Studies 9(1), 69–107.",
+		url: "https://doi.org/10.1093/rfs/9.1.69",
+	},
+	merton: {
+		kind: "paper",
+		label: "Merton (1976)",
+		cite: "Option pricing when underlying stock returns are discontinuous. Journal of Financial Economics 3(1–2), 125–144.",
+		url: "https://doi.org/10.1016/0304-405X(76)90022-2",
+	},
+	kou: {
+		kind: "paper",
+		label: "Kou (2002)",
+		cite: "A jump-diffusion model for option pricing. Management Science 48(8), 1086–1101.",
+		url: "https://doi.org/10.1287/mnsc.48.8.1086.166",
+	},
 	cos: {
 		kind: "paper",
 		label: "Fang & Oosterlee (2008)",

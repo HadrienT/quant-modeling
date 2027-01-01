@@ -17,10 +17,12 @@ import { pricingBody } from "./requestBody";
  *
  * Monte-Carlo only (a closed form compiles nothing), on the device the page
  * defaults to ("auto"). Rates products have no model to choose and price on
- * the CPU: left out.
+ * the CPU: left out, as are the models with jumps, which have no kernel.
  */
 
 const FILE = resolve(__dirname, "../../../../api/app/page_requests.json");
+
+const CPU_ONLY = ["bates", "merton", "kou"];
 
 type Entry = {
 	product: string;
@@ -36,7 +38,8 @@ function pageRequests(): { default_product: string; requests: Entry[] } {
 		if (!d.enabled || !d.scripted || d.scripted.market === "rates") continue;
 		if (!d.engines.some((e) => e.key === "mc")) continue;
 		const shape = (d.schema as z.AnyZodObject).shape;
-		const models: readonly string[] = shape.model?.options ?? [];
+		const offered: readonly string[] = shape.model?.options ?? [];
+		const models = offered.filter((m) => !CPU_ONLY.includes(m));
 		for (const model of models)
 			requests.push({
 				product: d.scripted.slug,
@@ -58,7 +61,7 @@ describe("the Pricing page's default requests", () => {
 		expect(readFileSync(FILE, "utf8")).toBe(built);
 	});
 
-	it("cover every single-ticker model and the default product", () => {
+	it("cover every single-ticker model with a kernel and the default product", () => {
 		const { requests, default_product } = pageRequests();
 		const call = requests.filter((r) => r.product === default_product);
 		expect(call.map((r) => r.model)).toEqual([

@@ -34,6 +34,36 @@ const calibrated: ModelChoice = {
 	calibration: { ticker: "SPY", snapshot: "2026-11-30", heston, seconds: 1 },
 };
 
+const bates: ModelChoice = {
+	...calibrated,
+	requested: "bates",
+	model: "bates",
+	calibration: {
+		ticker: "SPY",
+		snapshot: "2026-11-30",
+		seconds: 1,
+		jumps: {
+			parameters: [
+				{ name: "v0", value: 0.03835912345 },
+				{ name: "kappa", value: 1.469051234 },
+				{ name: "theta", value: 0.05444541234 },
+				{ name: "xi", value: 0.5906201234 },
+				{ name: "rho", value: -0.2749141234 },
+				{ name: "jump_intensity", value: 0.5896171234 },
+				{ name: "jump_mean", value: -0.05673971234 },
+				{ name: "jump_vol", value: 0.05937271234 },
+			],
+			iv_rmse: 0.0016,
+			iv_worst: 0.0037,
+			n_quotes: 48,
+			n_maturities: 6,
+			heston_iv_rmse: 0.0027,
+			feller: false,
+			profile: [],
+		},
+	},
+};
+
 const scenario: ModelChoice = {
 	...calibrated,
 	scenario: {
@@ -67,6 +97,29 @@ describe("ScenarioEditor", () => {
 		expect(
 			screen.getByRole("button", { name: "Reprice scenario" }),
 		).toBeDisabled();
+	});
+
+	it("does not take a calibrated value shown rounded for an edit", () => {
+		render(
+			<ScenarioEditor choice={bates} overrides={null} onChange={() => {}} />,
+		);
+		expect(screen.getByLabelText("λ jumps a year")).toHaveValue("0.589617");
+		expect(screen.queryByText(/calibrated 0/)).not.toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Reprice scenario" }),
+		).toBeDisabled();
+	});
+
+	it("edits a model with jumps in a block of its own", () => {
+		const onChange = vi.fn();
+		render(
+			<ScenarioEditor choice={bates} overrides={null} onChange={onChange} />,
+		);
+		fireEvent.change(screen.getByLabelText("λ jumps a year"), {
+			target: { value: "2" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Reprice scenario" }));
+		expect(onChange).toHaveBeenCalledWith({ bates: { jump_intensity: 2 } });
 	});
 
 	it("sends only the parameter that was edited", () => {

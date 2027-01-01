@@ -775,10 +775,14 @@ __all__ = [
 ]
 
 
+#: The models with jumps (jump_models.py): a step is a mixture of lognormal
+#: laws, so neither a last step nor a knock-out is conditioned on.
+JUMP_MODELS = ("bates", "merton", "kou")
+
 #: The models with no closed form over a step: a lastStepDigital there is the
 #: simulated spot's own jump, whose path-by-path derivative is zero, and
 #: `fuzzy`, which smooths comparisons, does not reach it.
-HARD_LAST_STEP_MODELS = ("hull_white", "heston_hull_white")
+HARD_LAST_STEP_MODELS = ("hull_white", "heston_hull_white", *JUMP_MODELS)
 
 #: The models under which lastStepDigital's adjoint greeks fail (#372).
 #: Heston and SLV: the probability over the last step divides by that step's
@@ -795,10 +799,15 @@ HARD_LAST_STEP_MODELS = ("hull_white", "heston_hull_white")
 LAST_STEP_FALLBACK_MODELS = ("heston", "slv", "rough_bergomi", *HARD_LAST_STEP_MODELS)
 
 #: The models that cannot condition their step on a knock-out (#369): the
-#: Hull-White models, whose step into a date is not lognormal given the path,
-#: and rough Bergomi, which refuses knockOutAbove / Below. A library product
-#: with a knock-out is priced on the thresholds there.
-KNOCK_OUT_THRESHOLD_MODELS = ("rough_bergomi", "hull_white", "heston_hull_white")
+#: Hull-White models and those with jumps, whose step into a date is not
+#: lognormal given the path, and rough Bergomi, which refuses knockOutAbove /
+#: Below. A library product with a knock-out is priced on the thresholds there.
+KNOCK_OUT_THRESHOLD_MODELS = (
+    "rough_bergomi",
+    "hull_white",
+    "heston_hull_white",
+    *JUMP_MODELS,
+)
 
 #: The models a library product's greeks run may be preintegrated under
 #: (Template.preintegrated_models, #747): the two whose greeks are smoothed for
