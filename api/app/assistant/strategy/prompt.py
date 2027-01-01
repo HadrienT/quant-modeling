@@ -306,22 +306,19 @@ def options_run(histories: Sequence[OptionHistory] | None) -> str:
             "  asks for a strategy on options, and write no script for it.\n"
         )
     else:
-        by_root: dict[str, list[OptionHistory]] = {}
-        for h in histories:
-            by_root.setdefault(h.root, []).append(h)
         stored = (
-            "  The roots stored, and their days (the page picks the source and\n"
-            "  cuts its period to them, you need not ask):\n"
+            "  The roots stored, and their days (the page cuts its period to them,\n"
+            "  you need not ask):\n"
         )
-        for root, held in by_root.items():
-            days = ", ".join(f"{h.first} to {h.last}" for h in held)
+        for h in histories:
             kind = (
                 "index, any option strategy below"
-                if held[0].european
+                if h.european
                 else "stock or ETF, covered calls only"
             )
             stored += (
-                f"  * {root}: {days}; {kind}; at most {held[0].max_years} years a run\n"
+                f"  * {h.root}: {h.first} to {h.last}; {kind}; "
+                f"at most {h.max_years} years a run\n"
             )
         stored += (
             "  No other root. If the user names another stock, say at once that its\n"

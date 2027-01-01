@@ -3,7 +3,7 @@
 ~/quant-backtest/docs/contract.md).
 
 Reads and reshapes only, as `market.py` does: the chain of one root, of the
-^SPX options or of a stock or an ETF, from one source of `options.chain_history` (`..option_history`: the
+^SPX options or of a stock or an ETF, from `options.chain_history` (`..option_history`: the
 table, or its Parquet files under QM_OPTION_HISTORY=files), the forwards and
 discounts data-ingest computed on that same chain
 (`options.chain_history_iv_expiries`: the accepted expiries, and those rejected
@@ -18,6 +18,12 @@ expiry window in calendar days and a band of log-moneyness around each
 expiry's forward, or the index's close without one. Both are handed to the
 engine as facts, which prints them in the conventions and fails a run whose
 selection lands on their edge.
+
+The sources read as one history: each day has one source, chosen by the days
+stored and never by the quotes found (`joined`), so a window that crosses a
+change of source runs like any other. They quote at different times of the day,
+16:00 or 17:15 New York, and the run says what the change did to the contract
+then held (`_mark_changes`).
 
 Missing data is an error (`MissingData`), never a fallback.
 """
@@ -52,9 +58,12 @@ ROOTS = {
     "SPXW": ("^SPX", "cash_pm", None),
 }
 DELIVERY = "physical"
+Source = Literal["thetadata", "github-mirror", "optionsdx"]
 #: The sources whose chains have forwards (data-ingest #51), the preferred
-#: first: ThetaData's quotes are the tighter.
-SOURCES = ("thetadata", "optionsdx", "github-mirror")
+#: first: ThetaData is the one still collected; on the ETFs, the calls and puts
+#: of the GitHub mirror agree with each other better than OptionsDX's
+#: (data-ingest docs/sources.md, #83).
+SOURCES: tuple[Source, ...] = ("thetadata", "github-mirror", "optionsdx")
 #: The index the options settle on, its total return, which gives the
 #: dividends of a covered call on it, and the contracts' multiplier.
 INDEX = "^GSPC"
@@ -65,13 +74,23 @@ MAX_EXPIRY_DAYS = 70
 MAX_ABS_LOG_MONEYNESS = 0.25
 
 
-class OptionHistory(BaseModel):
-    """The days one source has a root's option chains for, with forwards."""
+class SourceSpan(BaseModel):
+    """Consecutive days whose chains come from one source."""
 
-    root: str
-    source: str
+    source: Source
     first: date
     last: date
+
+
+class OptionHistory(BaseModel):
+    """The days a root has option chains for, with forwards."""
+
+    root: str
+    first: date
+    last: date
+    sources: list[SourceSpan] = Field(
+        ..., description="Whose chains each part of these days comes from."
+    )
     european: bool = Field(
         ...,
         description="Cash-settled index options; otherwise American options on a "
@@ -84,28 +103,79 @@ def max_years(root: str) -> int:
     return MAX_YEARS if root in DENSE_ROOTS else MAX_YEARS_STOCK
 
 
+def joined(stored: Sequence[SourceSpan], start: date, end: date) -> list[SourceSpan]:
+    """One source a day from `start` to `end`: the preferred one of those that
+    have it. A day outside every source's goes with the days before it, or
+    after it at the start: nothing is stored there, and the run says so.
+    Empty when no source has a day of the window."""
+    held = sorted(
+        (h for h in stored if h.first <= end and h.last >= start),
+        key=lambda h: SOURCES.index(h.source),
+    )
+    if not held:
+        return []
+    day = timedelta(days=1)
+    cuts = {start, *(h.first for h in held), *(h.last + day for h in held)}
+    spans: list[SourceSpan] = []
+    for cut in sorted(c for c in cuts if start <= c <= end):
+        source = next((h.source for h in held if h.first <= cut <= h.last), None)
+        if source is None or (spans and source == spans[-1].source):
+            continue
+        if spans:
+            spans[-1].last = cut - day
+        spans.append(SourceSpan(source=source, first=cut if spans else start, last=end))
+    return spans
+
+
+def _stored() -> dict[str, list[SourceSpan]]:
+    """The days each source has, by ticker, from data-ingest's registry."""
+    found: dict[str, list[SourceSpan]] = {}
+    for source, ticker, first, last in db.option_history_coverage():
+        if source in SOURCES:
+            span = SourceSpan(source=source, first=first, last=last)
+            found.setdefault(ticker, []).append(span)
+    return found
+
+
 def histories() -> list[OptionHistory]:
     """What can be run, read from data-ingest's registry: a ticker it starts to
     collect is offered without a change here."""
     roots: dict[str, list[str]] = {}
     for root, (ticker, _, _) in ROOTS.items():
         roots.setdefault(ticker, []).append(root)
-    found = [
-        OptionHistory(
-            root=root,
-            source=source,
-            first=first,
-            last=last,
-            european=root in ROOTS,
-            max_years=max_years(root),
+    found = []
+    for ticker, stored in _stored().items():
+        first, last = min(h.first for h in stored), max(h.last for h in stored)
+        for root in roots.get(ticker, [ticker]):
+            found.append(
+                OptionHistory(
+                    root=root,
+                    first=first,
+                    last=last,
+                    sources=joined(stored, first, last),
+                    european=root in ROOTS,
+                    max_years=max_years(root),
+                )
+            )
+    return sorted(found, key=lambda h: (not h.european, h.root))
+
+
+def sources_of(root: str, start: date, end: date) -> list[SourceSpan]:
+    """Whose chains a run on `root` reads, day by day."""
+    ticker = ROOTS[root][0] if root in ROOTS else root
+    stored = _stored().get(ticker, [])
+    spans = joined(stored, start, end)
+    if not spans:
+        days = (
+            f"stored from {min(h.first for h in stored)} "
+            f"to {max(h.last for h in stored)}"
+            if stored
+            else "not stored"
         )
-        for source, ticker, first, last in db.option_history_coverage()
-        if source in SOURCES
-        for root in roots.get(ticker, [ticker])
-    ]
-    return sorted(
-        found, key=lambda h: (not h.european, h.root, SOURCES.index(h.source))
-    )
+        raise mkt.MissingData(
+            f"No {root} options between {start} and {end}: they are {days}."
+        )
+    return spans
 
 
 def support(canonical: dict, available: Optional[Sequence[OptionHistory]]) -> list[str]:
@@ -213,7 +283,7 @@ class OptionInputs:
 
 def option_inputs(
     root: str,
-    source: str,
+    sources: Sequence[SourceSpan],
     start: date,
     end: date,
     initial_equity: float,
@@ -221,9 +291,8 @@ def option_inputs(
     max_abs_log_moneyness: float = MAX_ABS_LOG_MONEYNESS,
     covered: bool = False,
 ) -> OptionInputs:
-    """`covered`: the run holds the underlying, so its dividends are read."""
-    if source not in SOURCES:
-        raise ValueError(f"source {source!r}: one of {', '.join(SOURCES)}")
+    """`sources`: whose chains to read, day by day, from `start` to `end`.
+    `covered`: the run holds the underlying, so its dividends are read."""
     ticker, settlement, trading_class = ROOTS.get(root, (root, DELIVERY, None))
     index = root in ROOTS
 
@@ -242,27 +311,52 @@ def option_inputs(
         dates, mkt.annual_cash_rate(dates), basis=mkt.CASH_BASIS
     )
 
-    terms = db.option_history_terms(source, ticker, root, start, end, max_expiry_days)
+    names = ", ".join(h.source for h in sources)
+    terms = [
+        term
+        for h in sources
+        for term in db.option_history_terms(
+            h.source, ticker, root, h.first, h.last, max_expiry_days
+        )
+    ]
     if not terms:
         raise mkt.MissingData(
-            f"No {root} forwards of {source} between {start} and {end} "
+            f"No {root} forwards of {names} between {start} and {end} "
             "(options.chain_history_iv_expiries)."
         )
-    quotes = option_history.quotes(
-        source, ticker, root, start, end, max_expiry_days, max_abs_log_moneyness, closes
-    )
-    if not len(quotes):
-        raise mkt.MissingData(
-            f"No {root} quotes of {source} between {start} and {end}."
+    parts = [
+        option_history.quotes(
+            h.source,
+            ticker,
+            root,
+            h.first,
+            h.last,
+            max_expiry_days,
+            max_abs_log_moneyness,
+            [c for c in closes if h.first <= c[0] <= h.last],
         )
+        for h in sources
+    ]
+    if not any(len(p) for p in parts):
+        raise mkt.MissingData(f"No {root} quotes of {names} between {start} and {end}.")
 
-    chain = {f.name: getattr(quotes, f.name) for f in fields(quotes)}
+    chain = {
+        f.name: np.concatenate([getattr(p, f.name) for p in parts])
+        for f in fields(option_history.Quotes)
+    }
+    del parts
     term_table = dict(
         date=np.array([t[0] for t in terms], dtype="datetime64[D]"),
         expiry=np.array([t[1] for t in terms], dtype="datetime64[D]"),
         forward=np.array([t[2] for t in terms], dtype=np.float64),
         discount=np.array([t[3] for t in terms], dtype=np.float64),
     )
+    if not index:
+        # The engine checks parity at the spot these forwards imply: the quotes
+        # of an ETF are a few cents wide, and not of the moment of its close.
+        term_table["parity_forward"] = np.array(
+            [np.nan if t[5] is None else t[5] for t in terms], dtype=np.float64
+        )
     noisy = np.array([bool(t[4]) for t in terms])
     if not index:
         # A day with quotes and no close is a session all the same: its expiry
@@ -355,10 +449,11 @@ class OptionStrategyRequest(BaseModel):
         "ticker of a stock or an ETF, for covered calls. What is stored: "
         "`GET /api/backtest/options/history`.",
     )
-    source: Literal["optionsdx", "thetadata", "github-mirror"] = Field(
-        "thetadata",
-        description="Whose end-of-day chains: OptionsDX 2010-2023, ThetaData "
-        "from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.",
+    source: Optional[Source] = Field(
+        None,
+        description="Whose end-of-day chains. None, the default: the sources as one "
+        "history, each day from the preferred one that has it (the response says "
+        "which). One name: that source alone, to compare two of them.",
     )
     start: date
     end: date
@@ -435,8 +530,20 @@ class DispersedForwards(BaseModel):
     expiry: list[date]
 
 
+class SourceUsed(SourceSpan):
+    mark_change: Optional[float] = Field(
+        None,
+        description="On the first day, what the contract held was worth on this "
+        "source's quotes less what it was worth on those of the source before, "
+        "which has that day too. None: the first source, no contract held, or no "
+        "quote of it on both.",
+    )
+
+
 class OptionStrategyData(BaseModel):
-    source: str
+    sources: list[SourceUsed] = Field(
+        ..., description="Whose chains were read, in the order of the days."
+    )
     root: str
     fingerprints: dict[str, str]
 
@@ -547,6 +654,73 @@ def _dispersed_used(inputs: OptionInputs, raw: dict) -> DispersedForwards:
     return DispersedForwards(date=[d for d, _ in used], expiry=[e for _, e in used])
 
 
+def _mid(quotes: Any, expiry: date, is_call: bool, strike: float) -> Optional[float]:
+    """The mid of one contract on the only day of `quotes`."""
+    at = np.flatnonzero(
+        (quotes.expiry == np.datetime64(expiry))
+        & (quotes.is_call == int(is_call))
+        & (quotes.strike == strike)
+    )
+    mid = (quotes.bid[at[0]] + quotes.ask[at[0]]) / 2 if len(at) else np.nan
+    return float(mid) if np.isfinite(mid) else None
+
+
+def _mark_changes(
+    req: OptionStrategyRequest, sources: Sequence[SourceSpan], inputs: OptionInputs, raw
+) -> list[SourceUsed]:
+    """`sources`, with what each change did to the contract held through it. The
+    two sources are read on the same day, so the market's move is not in it."""
+    used = [SourceUsed(**h.model_dump()) for h in sources]
+    j = raw["journal"]
+    trades = list(
+        zip(
+            _dates(j["date"]),
+            _dates(j["expiry"]),
+            j["type"],
+            j["strike"],
+            j["quantity"],
+            j["event"],
+        )
+    )
+    days = _dates(inputs.underlying["dates"])
+    ticker = ROOTS[req.root][0] if req.root in ROOTS else req.root
+    for before, after in zip(used, used[1:]):
+        t = bisect_left(days, after.first)
+        if t == len(days) or days[t] > after.last:
+            continue
+        held = None
+        for day, expiry, kind, strike, quantity, event in trades:
+            if day >= days[t]:
+                break
+            if event == "opened":
+                held = (expiry, kind == "call", float(strike), float(quantity))
+            elif event in ENDS:
+                held = None
+        if held is None:
+            continue
+        *contract, quantity = held
+        close = [(days[t], float(inputs.underlying["close"][t]))]
+        old, new = (
+            _mid(
+                option_history.quotes(
+                    h.source,
+                    ticker,
+                    req.root,
+                    days[t],
+                    days[t],
+                    req.max_expiry_days,
+                    req.max_abs_log_moneyness,
+                    close,
+                ),
+                *contract,
+            )
+            for h in (before, after)
+        )
+        if old is not None and new is not None:
+            after.mark_change = quantity * MULTIPLIER * (new - old)
+    return used
+
+
 def run_option_strategy(
     req: OptionStrategyRequest, task: Optional[Task] = None
 ) -> OptionStrategyResponse:
@@ -557,10 +731,15 @@ def run_option_strategy(
     started = time.perf_counter()
     report = task.report if task is not None else (lambda *_a, **_k: False)
     covered = _checked(req)
-    report(0.0, f"Reading the {req.root} chains of {req.source}")
+    sources = (
+        sources_of(req.root, req.start, req.end)
+        if req.source is None
+        else [SourceSpan(source=req.source, first=req.start, last=req.end)]
+    )
+    report(0.0, f"Reading the {req.root} chains")
     inputs = option_inputs(
         req.root,
-        req.source,
+        sources,
         req.start,
         req.end,
         req.initial_equity,
@@ -616,7 +795,7 @@ def run_option_strategy(
         crossed_quotes=int(raw["crossed_quotes"]),
         conventions=str(raw["conventions"]),
         data=OptionStrategyData(
-            source=req.source,
+            sources=_mark_changes(req, sources, inputs, raw),
             root=req.root,
             fingerprints={"options": inputs.fingerprint},
         ),

@@ -334,8 +334,8 @@ async def backtest_risk_model(req: RiskModelRequest) -> TaskStatus:
 
 @router.get("/options/history", response_model=list[OptionHistory])
 async def backtest_options_history() -> list[OptionHistory]:
-    """The option roots an option strategy can run on, with the days each source
-    has."""
+    """The option roots an option strategy can run on, with the days stored and
+    whose chains they come from."""
     return await run_in_threadpool(options.histories)
 
 

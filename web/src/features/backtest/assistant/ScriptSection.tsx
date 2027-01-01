@@ -6,7 +6,7 @@ import {
 } from "@/shared/api";
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import type { RunFamily } from "../family/useResearchFamily";
-import { planRun, SOURCES } from "../options/form";
+import { planRun } from "../options/form";
 import { OptionsOutcome } from "../options/OptionsOutcome";
 import type { OptionsRun } from "../options/useOptionsRun";
 import {
@@ -118,7 +118,7 @@ export function ScriptSection({
 		if (form)
 			return {
 				blocked: false,
-				text: `Runs from ${form.start} to ${form.end}, on the ${underlying} options of ${SOURCES[form.source].label}.`,
+				text: `Runs from ${form.start} to ${form.end}, on the stored ${underlying} options.`,
 			};
 		return {
 			blocked: true,

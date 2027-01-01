@@ -7,7 +7,7 @@ import type { OptionsRun } from "./useOptionsRun";
 
 /**
  * The options tab (quant-backtest B18): a strategy script over listed options
- * run on the end-of-day chains of one source, as a task on the server; the
+ * run on their end-of-day chains, as a task on the server; the
  * page follows its progress, can cancel it, and shows the result. Signed in,
  * the run is a trial of the research family picked when Run was pressed.
  */

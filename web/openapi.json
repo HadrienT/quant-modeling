@@ -10388,7 +10388,7 @@
         "type": "object"
       },
       "OptionHistory": {
-        "description": "The days one source has a root's option chains for, with forwards.",
+        "description": "The days a root has option chains for, with forwards.",
         "properties": {
           "european": {
             "description": "Cash-settled index options; otherwise American options on a stock or an ETF, on which only covered calls run.",
@@ -10414,16 +10414,20 @@
             "title": "Root",
             "type": "string"
           },
-          "source": {
-            "title": "Source",
-            "type": "string"
+          "sources": {
+            "description": "Whose chains each part of these days comes from.",
+            "items": {
+              "$ref": "#/components/schemas/SourceSpan"
+            },
+            "title": "Sources",
+            "type": "array"
           }
         },
         "required": [
           "root",
-          "source",
           "first",
           "last",
+          "sources",
           "european",
           "max_years"
         ],
@@ -10672,13 +10676,17 @@
             "title": "Root",
             "type": "string"
           },
-          "source": {
-            "title": "Source",
-            "type": "string"
+          "sources": {
+            "description": "Whose chains were read, in the order of the days.",
+            "items": {
+              "$ref": "#/components/schemas/SourceUsed"
+            },
+            "title": "Sources",
+            "type": "array"
           }
         },
         "required": [
-          "source",
+          "sources",
           "root",
           "fingerprints"
         ],
@@ -10728,15 +10736,21 @@
             "type": "string"
           },
           "source": {
-            "default": "thetadata",
-            "description": "Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.",
-            "enum": [
-              "optionsdx",
-              "thetadata",
-              "github-mirror"
+            "anyOf": [
+              {
+                "enum": [
+                  "thetadata",
+                  "github-mirror",
+                  "optionsdx"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Source",
-            "type": "string"
+            "description": "Whose end-of-day chains. None, the default: the sources as one history, each day from the preferred one that has it (the response says which). One name: that source alone, to compare two of them.",
+            "title": "Source"
           },
           "start": {
             "format": "date",
@@ -17946,6 +17960,79 @@
         "title": "SnapshotResponse",
         "type": "object"
       },
+      "SourceSpan": {
+        "description": "Consecutive days whose chains come from one source.",
+        "properties": {
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "thetadata",
+              "github-mirror",
+              "optionsdx"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "first",
+          "last"
+        ],
+        "title": "SourceSpan",
+        "type": "object"
+      },
+      "SourceUsed": {
+        "properties": {
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "mark_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the first day, what the contract held was worth on this source's quotes less what it was worth on those of the source before, which has that day too. None: the first source, no contract held, or no quote of it on both.",
+            "title": "Mark Change"
+          },
+          "source": {
+            "enum": [
+              "thetadata",
+              "github-mirror",
+              "optionsdx"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "first",
+          "last"
+        ],
+        "title": "SourceUsed",
+        "type": "object"
+      },
       "SpotVolatilityPoint": {
         "description": "One expiry the volatility of a spot was fitted to.",
         "properties": {
@@ -24293,7 +24380,7 @@
     },
     "/api/backtest/options/history": {
       "get": {
-        "description": "The option roots an option strategy can run on, with the days each source\nhas.",
+        "description": "The option roots an option strategy can run on, with the days stored and\nwhose chains they come from.",
         "operationId": "backtest_options_history",
         "responses": {
           "200": {

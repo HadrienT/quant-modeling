@@ -228,7 +228,14 @@
 	"crossed_quotes": 0,
 	"conventions": "options: European, settled in cash at expiry from the final settlement value of the expiry (AM); multiplier 100; decision and fills at the close, at the mid plus 50% of the quoted half-spread on a purchase, minus it on a sale; no fill without a usable quote (bid > 0, ask >= bid); marks: the mid of a usable quote, otherwise Black-76 at the contract's last implied volatility with the day's forward and discount, that volatility being at most 5 trading days old; a quote whose ask is below its bid is not usable; put-call parity checked on every held or chosen strike, within the sum of the two half-spreads; the run lists every day whose data could not be used: a quote beyond parity gives way to the model, unless parity fails on most strikes of the expiry, the forward being then the suspect; the mark is the mid without a forward to check it, and without a quote either the model at the last implied volatility, on a forward that follows the close of the index, or the last mark when that is not possible; an opening, or a renewal with both its legs, waits for the next close, for at most 5 trading days, a day without a close not counting; time to expiry in calendar days / 365; delta is dV/dS of the underlying close; implied volatilities by the quantModeling library; short puts sized so that strike x multiplier x contracts is at most 100% of equity, rounded down; a short put holds strike x multiplier x contracts of cash aside; held to expiry, renewed at the close of the day it settles; cash earns the simple rate given for each period; chain filtered to expiries within 70 calendar days; chain filtered to |log(strike / close)| <= 0.25",
 	"data": {
-		"source": "thetadata",
+		"sources": [
+			{
+				"source": "thetadata",
+				"first": "2024-01-02",
+				"last": "2024-03-11",
+				"mark_change": null
+			}
+		],
 		"root": "SPX",
 		"fingerprints": {
 			"options": "b3085a1be22902aad08b6ce504771031b6fdce0741f4e6bd4550b0ef8ddda45a"

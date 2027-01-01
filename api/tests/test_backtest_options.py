@@ -45,6 +45,15 @@ def _call(forward, strike, ttm, discount):
     return discount * (forward * n(d1) - strike * n(d1 - sd))
 
 
+#: What data-ingest's registry says is stored.
+COVERAGE = [
+    ("optionsdx", "^SPX", date(2010, 1, 4), date(2023, 12, 29)),
+    ("thetadata", "^SPX", date(2023, 6, 1), date(2026, 12, 30)),
+    ("thetadata", "MSFT", date(2023, 6, 1), date(2026, 12, 30)),
+    ("yfinance", "SPY", date(2024, 1, 2), date(2024, 1, 3)),
+]
+
+
 class Store:
     def __init__(self, days=70):
         self.days = [START + timedelta(days=k) for k in range(days)]
@@ -70,7 +79,7 @@ class Store:
 
     def terms(self, source, ticker, root, start, end, horizon):
         self.asked["terms"] = (source, ticker, root)
-        return [(*t[:4], False) for t in self._terms(start, end, horizon)]
+        return [(*t[:4], False, None) for t in self._terms(start, end, horizon)]
 
     def quotes(self, source, ticker, root, start, end, horizon, band, closes):
         assert closes == self.closes("^GSPC", start, end)
@@ -95,9 +104,15 @@ class Store:
         return [(e, self.level[e]) for e in self.expiries if e in self.level]
 
 
+def whole(store, source="thetadata"):
+    """Every day of the store from one source."""
+    return [options.SourceSpan(source=source, first=START, last=store.days[-1])]
+
+
 @pytest.fixture
 def store(monkeypatch):
     fake = Store()
+    monkeypatch.setattr(db, "option_history_coverage", lambda: COVERAGE)
     monkeypatch.setattr(db, "index_closes", fake.closes)
     monkeypatch.setattr(db, "option_history_terms", fake.terms)
     monkeypatch.setattr(db, "option_history_quotes", fake.quotes)
@@ -111,7 +126,7 @@ def store(monkeypatch):
 
 
 def test_a_put_write_runs_on_the_history_and_adds_up(store):
-    inputs = options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+    inputs = options.option_inputs("SPX", whole(store), START, store.days[-1], 1e6)
     assert store.asked["terms"] == ("thetadata", "^SPX", "SPX")
     assert store.asked["band"] == (
         options.MAX_EXPIRY_DAYS,
@@ -200,7 +215,7 @@ def test_a_forward_rejected_on_dispersion_is_used_and_listed(store, monkeypatch)
     monkeypatch.setattr(
         db,
         "option_history_terms",
-        lambda *a: [(*t[:4], t[0] in noisy) for t in store.terms(*a)],
+        lambda *a: [(*t[:4], t[0] in noisy, None) for t in store.terms(*a)],
     )
     result = options.run_option_strategy(request)
     assert result.equity == clean.equity
@@ -218,7 +233,7 @@ def _noisy(store, monkeypatch, days):
     monkeypatch.setattr(
         db,
         "option_history_terms",
-        lambda *a: [(*t[:4], t[0] in days) for t in store.terms(*a)],
+        lambda *a: [(*t[:4], t[0] in days, None) for t in store.terms(*a)],
     )
 
 
@@ -301,26 +316,23 @@ def test_a_refused_renewal_is_a_readable_result(store, monkeypatch):
 
 
 def test_the_weeklies_settle_on_the_close_and_read_no_settlement(store):
-    inputs = options.option_inputs("SPXW", "optionsdx", START, store.days[-1], 1e6)
+    inputs = options.option_inputs(
+        "SPXW", whole(store, "optionsdx"), START, store.days[-1], 1e6
+    )
     assert inputs.settlements is None and inputs.facts["settlement"] == "cash_pm"
 
 
 def test_the_fingerprint_follows_the_data(store):
-    a = options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+    a = options.option_inputs("SPX", whole(store), START, store.days[-1], 1e6)
     store.level[store.days[5]] += 1.0
-    b = options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+    b = options.option_inputs("SPX", whole(store), START, store.days[-1], 1e6)
     assert a.fingerprint != b.fingerprint
-
-
-def test_a_source_without_forwards_is_refused(store):
-    with pytest.raises(ValueError, match="one of thetadata"):
-        options.option_inputs("SPX", "yfinance", START, store.days[-1], 1e6)
 
 
 def test_no_forward_is_missing_data(store, monkeypatch):
     monkeypatch.setattr(db, "option_history_terms", lambda *a: [])
     with pytest.raises(market.MissingData, match="chain_history_iv_expiries"):
-        options.option_inputs("SPX", "thetadata", START, store.days[-1], 1e6)
+        options.option_inputs("SPX", whole(store), START, store.days[-1], 1e6)
 
 
 @pytest.fixture
@@ -331,9 +343,7 @@ def sink():
     reset_sink_for_testing()
 
 
-REQUEST = dict(
-    script=SCRIPT, root="SPX", source="thetadata", start="2024-01-02", end="2024-03-10"
-)
+REQUEST = dict(script=SCRIPT, root="SPX", start="2024-01-02", end="2024-03-10")
 
 
 def _wait(client, task_id: str, timeout: float = 60.0) -> dict:
@@ -558,27 +568,18 @@ def test_a_covered_call_on_the_index_collects_its_dividends(store, monkeypatch):
     monkeypatch.setattr(db, "raw_daily_bars", lambda *a: total_return(*a)[:-3])
     with pytest.raises(market.MissingData, match="and 2 other days"):
         options.option_inputs(
-            "SPX", "thetadata", START, store.days[-1], 1e6, covered=True
+            "SPX", whole(store), START, store.days[-1], 1e6, covered=True
         )
-
-
-COVERAGE = [
-    ("optionsdx", "^SPX", date(2010, 1, 4), date(2023, 12, 29)),
-    ("thetadata", "^SPX", date(2023, 6, 1), date(2026, 12, 30)),
-    ("thetadata", "MSFT", date(2023, 6, 1), date(2026, 12, 30)),
-    ("yfinance", "SPY", date(2024, 1, 2), date(2024, 1, 3)),
-]
 
 
 def test_the_route_lists_what_an_option_strategy_can_run_on(monkeypatch):
     monkeypatch.setattr(db, "option_history_coverage", lambda: COVERAGE)
     body = TestClient(app).get("/api/backtest/options/history").json()
-    assert [(h["root"], h["source"]) for h in body] == [
-        ("SPX", "thetadata"),
-        ("SPX", "optionsdx"),
-        ("SPXW", "thetadata"),
-        ("SPXW", "optionsdx"),
-        ("MSFT", "thetadata"),
+    assert [h["root"] for h in body] == ["SPX", "SPXW", "MSFT"]
+    assert (body[0]["first"], body[0]["last"]) == ("2010-01-04", "2026-12-30")
+    assert body[0]["sources"] == [
+        dict(source="optionsdx", first="2010-01-04", last="2023-05-31"),
+        dict(source="thetadata", first="2023-06-01", last="2026-12-30"),
     ]
     assert body[0]["european"] and body[0]["max_years"] == 2
     assert not body[-1]["european"] and body[-1]["max_years"] == 5
@@ -597,3 +598,160 @@ def test_what_the_page_cannot_run_is_said(monkeypatch):
     assert "TSLA has no option history here" in say("TSLA", covered)[0]
     assert "SPX, SPXW, MSFT" in say("TSLA", covered)[0]
     assert "cannot be read" in options.support({"underlying": "SPX"}, None)[0]
+
+
+def test_a_stock_is_held_against_parity_at_the_spot_of_its_options(stock, monkeypatch):
+    """Quotes of another moment than the close, 0.5 % away: no day is unusable
+    once the forward they imply is given, and the run cannot open without it."""
+    quoted = dict(stock.level)
+
+    def at_quotes(read):
+        def ask(*a):
+            closing, stock.level = stock.level, quoted
+            try:
+                return read(*a)
+            finally:
+                stock.level = closing
+
+        return ask
+
+    def terms(given):
+        rows = at_quotes(stock.terms)
+        return lambda *a: [
+            (d, e, f * 1.005, df, False, f if given else None)
+            for d, e, f, df, *_ in rows(*a)
+        ]
+
+    monkeypatch.setattr(db, "option_history_quotes", at_quotes(stock.quotes))
+    stock.level = {d: v * 1.005 for d, v in quoted.items()}
+    monkeypatch.setattr(db, "option_history_terms", terms(given=True))
+    assert options.run_option_strategy(_covered(stock)).unusable_days.date == []
+    monkeypatch.setattr(db, "option_history_terms", terms(given=False))
+    with pytest.raises(options.UserError, match="out of its American bounds"):
+        options.run_option_strategy(_covered(stock))
+
+
+# ── Several sources, one history ────────────────────────────────────────────
+
+
+def _span(source, first, last):
+    return options.SourceSpan(source=source, first=first, last=last)
+
+
+def test_each_day_has_one_source_the_preferred_that_stores_it():
+    d = date
+    etf = [
+        _span("optionsdx", d(2010, 1, 4), d(2023, 12, 29)),
+        _span("github-mirror", d(2008, 1, 2), d(2025, 12, 12)),
+        _span("thetadata", d(2023, 6, 1), d(2026, 12, 30)),
+    ]
+    assert options.joined(etf, d(2008, 1, 2), d(2026, 12, 30)) == [
+        _span("github-mirror", d(2008, 1, 2), d(2023, 5, 31)),
+        _span("thetadata", d(2023, 6, 1), d(2026, 12, 30)),
+    ]
+    index = [etf[0], etf[2]]
+    assert options.joined(index, d(2023, 5, 31), d(2023, 6, 1)) == [
+        _span("optionsdx", d(2023, 5, 31), d(2023, 5, 31)),
+        _span("thetadata", d(2023, 6, 1), d(2023, 6, 1)),
+    ]
+    # One source is enough inside its days; the days nobody has are kept, for
+    # the run to say that nothing is stored there.
+    assert options.joined(index, d(2023, 7, 3), d(2023, 9, 1)) == [
+        _span("thetadata", d(2023, 7, 3), d(2023, 9, 1))
+    ]
+    assert options.joined(index, d(2009, 6, 1), d(2010, 6, 1)) == [
+        _span("optionsdx", d(2009, 6, 1), d(2010, 6, 1))
+    ]
+    apart = [
+        _span("optionsdx", d(2010, 1, 4), d(2012, 1, 3)),
+        _span("thetadata", d(2013, 1, 2), d(2014, 1, 2)),
+    ]
+    assert options.joined(apart, d(2011, 1, 3), d(2014, 6, 2)) == [
+        _span("optionsdx", d(2011, 1, 3), d(2013, 1, 1)),
+        _span("thetadata", d(2013, 1, 2), d(2014, 6, 2)),
+    ]
+    assert options.joined(apart, d(2012, 2, 1), d(2012, 3, 1)) == []
+
+
+def _two_sources(store, monkeypatch, change, gap=0.0):
+    """OptionsDX up to the day before `change` and on it, ThetaData from it on,
+    whose quotes are `gap` above."""
+    last = store.days[-1]
+    monkeypatch.setattr(
+        db,
+        "option_history_coverage",
+        lambda: [
+            ("optionsdx", "^SPX", START, last),
+            ("thetadata", "^SPX", change, last),
+        ],
+    )
+
+    def quotes(source, *rest):
+        up = gap if source == "thetadata" else 0.0
+        return [(*q[:4], q[4] + up, q[5] + up) for q in store.quotes(source, *rest)]
+
+    monkeypatch.setattr(db, "option_history_quotes", quotes)
+
+
+def test_a_run_crosses_a_change_of_source_as_if_there_were_one(store, monkeypatch):
+    """The same quotes under two names give the same run, bit for bit, whatever
+    the day of the change: the day of a roll (30) too."""
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    alone = options.run_option_strategy(request)
+    assert [h.source for h in alone.data.sources] == ["thetadata"]
+    for k in (1, 12, 30, 31):
+        _two_sources(store, monkeypatch, store.days[k])
+        both = options.run_option_strategy(request)
+        assert both.equity == alone.equity and both.journal == alone.journal
+        assert both.data.fingerprints == alone.data.fingerprints
+        old, new = both.data.sources
+        assert (old.source, old.last) == ("optionsdx", store.days[k - 1])
+        assert (new.source, new.first) == ("thetadata", store.days[k])
+        # On the day of the roll the contract held settles: it has no quote left.
+        assert old.mark_change is None
+        assert new.mark_change == (None if k == 30 else 0.0)
+
+
+def test_what_a_change_of_source_does_to_the_option_held_is_said(store, monkeypatch):
+    request = options.OptionStrategyRequest(
+        script=SCRIPT, start=START, end=store.days[-1]
+    )
+    alone = options.run_option_strategy(request)
+    sold = alone.journal.quantity[0]
+    assert sold < 0
+    _two_sources(store, monkeypatch, store.days[12], gap=0.25)
+    both = options.run_option_strategy(request)
+    effect = both.data.sources[1].mark_change
+    assert effect == pytest.approx(sold * options.MULTIPLIER * 0.25)
+    assert both.equity[:12] == alone.equity[:12]
+    assert both.equity[12] - alone.equity[12] == pytest.approx(effect)
+    # Settled on the index: nothing of it is left once the contract expires.
+    expired = alone.dates.index(alone.journal.expiry[0])
+    assert both.journal.event[1] == "settled"
+    assert both.cash[expired - 1] == pytest.approx(alone.cash[expired - 1])
+    assert both.journal.price[1] == alone.journal.price[1]
+
+
+def test_a_source_can_still_be_asked_alone(store, monkeypatch):
+    """A recorded run names its source: its replay reads that one."""
+    _two_sources(store, monkeypatch, store.days[12], gap=0.25)
+    run = lambda **kw: options.run_option_strategy(  # noqa: E731
+        options.OptionStrategyRequest(
+            script=SCRIPT, start=START, end=store.days[-1], **kw
+        )
+    )
+    old, new = run(source="optionsdx"), run(source="thetadata")
+    assert [h.source for h in old.data.sources] == ["optionsdx"]
+    assert old.data.fingerprints != new.data.fingerprints
+    assert run().data.fingerprints not in (old.data.fingerprints, new.data.fingerprints)
+
+
+def test_days_or_a_root_that_are_not_stored_are_said(store):
+    with pytest.raises(
+        market.MissingData, match="stored from 2010-01-04 to 2026-12-30"
+    ):
+        options.sources_of("SPX", date(2009, 1, 2), date(2009, 6, 1))
+    with pytest.raises(market.MissingData, match="TSLA.*not stored"):
+        options.sources_of("TSLA", START, store.days[-1])

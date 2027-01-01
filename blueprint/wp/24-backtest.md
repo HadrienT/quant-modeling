@@ -395,13 +395,13 @@ assets, and answered a script over options that `the universe "None"` was not re
 
 - **One grammar, two runs.** A script with an `underlying` line has no universe. The Script section sends it
   to the same task as the Options section (`POST /api/backtest/options`), a trial of the family like it.
-- **What can run is read, not listed in code**: `GET /api/backtest/options/history` gives each root, source
-  and first and last day whose forwards are stored (`options.chain_history_iv_loads`). A ticker that
+- **What can run is read, not listed in code**: `GET /api/backtest/options/history` gives each root
+  and the first and last day whose forwards are stored (`options.chain_history_iv_loads`). A ticker that
   data-ingest starts to collect is offered without a change here. Both the prompt and the check of a draft
   read the same list.
-- **The period**: the page takes the source that covers most of the period asked and shows the days it runs on
-  before the run. At most two years for SPX, SPXW, SPY, QQQ and IWM, whose chains are dense, and five for
-  a stock.
+- **The period**: the page takes the days of the period asked that are stored and shows them before the run
+  (one history whatever the source, next section). At most two years for SPX, SPXW, SPY, QQQ and IWM, whose
+  chains are dense, and five for a stock.
 - **Covered calls** hold the underlying, so its dividends are read: those of the stock, or, for the index, what
   takes the S&P 500 to its total return. On a stock or an ETF the options are American and settled by
   delivery (quant-backtest ADR-034), and only covered calls run.
@@ -411,6 +411,34 @@ assets, and answered a script over options that `the universe "None"` was not re
   ("You choose"). The half-spread of a fill is a value the user must give, like a paper's parameter. What
   the page said of a draft or of a run goes back to it in the conversation, so that it can explain or sum up
   a failure.
+
+## § One option history, whatever the source
+
+**Status:** Done. The page asked which vendor's chains to run on, ThetaData or OptionsDX: a question about our
+storage, whose only visible effect was to close half of the dates. The sources are now one history.
+
+- **Each day has one source**, the preferred one that stores it (`options.joined`): ThetaData from June 2023,
+  the GitHub mirror before it on the ETFs, OptionsDX before it on the index. The choice reads the days stored,
+  never the quotes, so nothing is picked because it suits a run. It is not a fallback either: a day its source
+  lacks stays a day without data.
+- **A run may cross a change.** A contract is the same one in every source (expiry, strike, type), and its
+  settlement is read from the index's or the stock's value, so the change moves the mark of one day and leaves
+  nothing once the contract expires. An option closed or sold after the change trades at a quote that existed.
+- **The sources quote at different times**: OptionsDX at 16:00 New York, ThetaData at 17:15. The first
+  interval after the change is then one hour and a quarter longer than a day.
+- **The effect is measured, not assumed**: on the day of the change both sources store the chain, and
+  `data.sources[].mark_change` is what the contract held is worth on the new one less the old one, same day.
+- **Measured on the live site (2027-01-01)**: the page's put-write on SPX, 1,000,000 USD, 2023-06-01 to
+  2023-12-29, once on each source. The same seven contracts, and a final equity of 1,035,537 USD on both, less
+  than 1 USD apart: the premiums and the half-spreads differ and happen to cancel. Day by day the value of the
+  option held differs by 110 USD in the median (1 bp of the equity) and by 2,060 USD at most (21 bp, on
+  2023-10-19). One strategy and seven months: an order of magnitude, not a bound.
+- **Checked on the real chains** (2027-01-01, June 2022 to May 2024): SPX and SPY are equal to the older source
+  alone up to the change, bit for bit, and the equity moves that day by the `mark_change` announced. Afterwards
+  the run is that of ThetaData alone started on the same roll day: no contract differs, 0.1 bp at most.
+- **Parity of American quotes at their own spot**: the SPY run listed 118 unusable days, mostly quotes held
+  against the 16:00 close. `terms.parity_forward` gives the engine the spot they imply (quant-backtest ADR-034).
+- **The API still takes a `source`**, to compare two of them and to replay the runs recorded with one.
 
 ## 2. Ce que ce dépôt doit faire (lot B8)
 

@@ -105,7 +105,6 @@ describe("a script over options", () => {
 		expect(asked[0]).toMatchObject({
 			script: SCRIPT,
 			root: "MSFT",
-			source: "thetadata",
 			start: "2023-06-01",
 			end: "2026-12-15",
 		});

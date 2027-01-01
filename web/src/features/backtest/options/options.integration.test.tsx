@@ -66,3 +66,47 @@ describe("days without usable data", () => {
 		).toBeInTheDocument();
 	});
 });
+
+describe("whose quotes a run read", () => {
+	const crossing = (mark_change: number | null): BacktestOptions => ({
+		...run,
+		data: {
+			...run.data,
+			sources: [
+				{
+					source: "optionsdx",
+					first: "2022-06-01",
+					last: "2023-05-31",
+					mark_change: null,
+				},
+				{
+					source: "thetadata",
+					first: "2023-06-01",
+					last: "2024-05-31",
+					mark_change,
+				},
+			],
+		},
+	});
+
+	it("names the only source and speaks of no change", () => {
+		show(run);
+		expect(screen.getByText(/ThetaData, quotes at 17:15/)).toBeInTheDocument();
+		expect(screen.queryByText(/source of the quotes changes/)).toBeNull();
+	});
+
+	it("says what a change of source did to the option held", () => {
+		show(crossing(-340));
+		expect(screen.getByText(/OptionsDX, quotes at 16:00/)).toBeInTheDocument();
+		expect(
+			screen.getByText(/this changed the value of the option held by .340 USD/),
+		).toBeInTheDocument();
+	});
+
+	it("does not pass an effect that is not measured for none", () => {
+		show(crossing(null));
+		expect(
+			screen.getByText(/Its effect on the equity is not measured/),
+		).toBeInTheDocument();
+	});
+});

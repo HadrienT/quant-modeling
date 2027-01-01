@@ -16,15 +16,18 @@ size collateral(100%)
 costs fill(half_spread=50%)
 `;
 
-export type Source = BacktestOptionsRequest["source"];
+type SourceSpan = BacktestOptions["data"]["sources"][number];
 
-/** The sources, the preferred first: on a tie, the tighter quotes. */
-export const SOURCES: Record<Source, { label: string; title: string }> = {
-	thetadata: { label: "ThetaData", title: "The 17:15 New York report" },
-	optionsdx: { label: "OptionsDX", title: "Quotes at 16:00 New York" },
+/** What the page says of a source: the run picks it, never the user. */
+export const SOURCES: Record<
+	SourceSpan["source"],
+	{ label: string; quotes: string }
+> = {
+	thetadata: { label: "ThetaData", quotes: "at 17:15 New York" },
+	optionsdx: { label: "OptionsDX", quotes: "at 16:00 New York" },
 	"github-mirror": {
-		label: "GitHub mirror",
-		title: "Chains of the large ETFs",
+		label: "a public archive of ETF chains",
+		quotes: "at the close",
 	},
 };
 
@@ -41,7 +44,6 @@ export const withRoot = (script: string, root: string) =>
 
 export type OptionsForm = {
 	script: string;
-	source: Source;
 	start: string;
 	end: string;
 	equity: string;
@@ -51,7 +53,6 @@ export type OptionsForm = {
 
 export const DEFAULT_FORM: OptionsForm = {
 	script: DEFAULT_SCRIPT,
-	source: "thetadata",
 	start: "2024-01-02",
 	end: "2025-12-31",
 	equity: "1000000",
@@ -63,7 +64,6 @@ export function optionsRequest(f: OptionsForm): BacktestOptionsRequest {
 	return {
 		script: f.script,
 		root: rootOf(f.script),
-		source: f.source,
 		start: f.start,
 		end: f.end,
 		initial_equity: Number(f.equity),
@@ -79,11 +79,29 @@ function yearsBefore(day: string, years: number): string {
 	return d.toISOString().slice(0, 10);
 }
 
+/** Why a run cannot start, null when it can. */
+export function runProblem(
+	f: OptionsForm,
+	histories: OptionHistory[],
+): string | null {
+	const root = rootOf(f.script);
+	if (!root) return "The script names no underlying.";
+	const held = histories.find((h) => h.root === root);
+	if (!held) return `No option history is stored for ${root}.`;
+	const years =
+		(Date.parse(f.end) - Date.parse(f.start)) / (365.25 * 86_400_000);
+	if (!(years > 0)) return "The start date must be before the end date.";
+	if (f.start < held.first || f.start >= held.last)
+		return `The ${root} options are stored from ${held.first} to ${held.last}: start within these days.`;
+	if (years > held.max_years + 0.01)
+		return `A run on ${root} covers at most ${held.max_years} years.`;
+	return null;
+}
+
 /**
- * The run of a script the assistant wrote, on the page's period: the source
- * that covers most of it, and the days of it this source has, the last ones
- * when the longest run is shorter. Null when no source has any. The expiries
- * read reach past the ones the script looks for.
+ * The run of a script the assistant wrote, on the page's period: the days of it
+ * that are stored, the last ones when the longest run is shorter. Null when
+ * there is none. The expiries read reach past the ones the script looks for.
  */
 export function planRun(
 	script: string,
@@ -91,30 +109,18 @@ export function planRun(
 	histories: OptionHistory[],
 	equity: number,
 ): OptionsForm | null {
-	const order = Object.keys(SOURCES);
-	const windows = histories
-		.filter((h) => h.root === rootOf(script))
-		.map((h) => {
-			const end = period.end < h.last ? period.end : h.last;
-			const start = [period.start, h.first, yearsBefore(end, h.max_years)]
-				.sort()
-				.at(-1)!;
-			return { source: h.source as Source, start, end };
-		})
-		.filter((w) => w.start < w.end)
-		.sort(
-			(a, b) =>
-				Date.parse(b.end) -
-					Date.parse(b.start) -
-					(Date.parse(a.end) - Date.parse(a.start)) ||
-				order.indexOf(a.source) - order.indexOf(b.source),
-		);
-	const best = windows[0];
-	if (!best) return null;
+	const held = histories.find((h) => h.root === rootOf(script));
+	if (!held) return null;
+	const end = period.end < held.last ? period.end : held.last;
+	const start = [period.start, held.first, yearsBefore(end, held.max_years)]
+		.sort()
+		.at(-1)!;
+	if (start >= end) return null;
 	const days = Number(/\bdays\s*=\s*(\d+)/.exec(script)?.[1] ?? 0);
 	return {
 		...DEFAULT_FORM,
-		...best,
+		start,
+		end,
 		script,
 		equity: String(equity),
 		maxExpiryDays: String(Math.min(400, Math.max(70, days + 45))),

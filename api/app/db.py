@@ -1284,13 +1284,16 @@ def option_history_coverage() -> List[Tuple[str, str, date, date]]:
 
 def option_history_terms(
     source: str, ticker: str, root: str, start: date, end: date, max_expiry_days: int
-) -> List[Tuple[date, date, float, float, bool]]:
-    """(date, expiry, forward, discount, dispersed) of the expiries of one root
+) -> List[Tuple[date, date, float, float, bool, Optional[float]]]:
+    """(date, expiry, forward, discount, dispersed, parity_forward) of the expiries of one root
     whose forward can be used, up to `max_expiry_days` calendar days ahead.
-    `dispersed`: rejected by data-ingest on the dispersion of its quotes."""
+    `dispersed`: rejected by data-ingest on the dispersion of its quotes.
+    `parity_forward`: what the quotes of an American expiry imply, None for an
+    index: `forward` rests on the close, which they are not of the moment of."""
     with _cursor() as cur:
         cur.execute(
-            "SELECT e.date, e.expiry, e.forward, e.discount, e.status <> 'accepted' "
+            "SELECT e.date, e.expiry, e.forward, e.discount, e.status <> 'accepted', "
+            "e.parity_forward "
             "FROM options.chain_history_iv_expiries e "
             f"WHERE e.source = %s AND e.ticker = %s AND e.root = %s AND {_USABLE_FORWARD} "
             "AND e.date BETWEEN %s AND %s AND e.expiry <= e.date + %s "
