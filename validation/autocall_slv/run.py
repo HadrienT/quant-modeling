@@ -32,6 +32,7 @@ from api.app import product_templates as pt
 from api.app import rough_vol
 
 from .. import common as co
+from .. import jumps
 from ..common import ATHENA, PHOENIX, Leverage, Market
 from . import challenger as ch
 
@@ -1168,6 +1169,40 @@ def section_reserve() -> Dict:
             "issuer_reserve": max(issuer - fair[name], 0.0),
         }
     return out
+
+
+def _jumps_job(job) -> Dict:
+    """One fit of validation/jumps.py on the notes, and on the put struck at
+    60 % that the Phoenix holds at its last date, which the market prices."""
+    params, name = job
+    m = market()
+    end = PHOENIX.dates[-1].isoformat()
+    scripts = {
+        "athena": ATHENA.script(),
+        # a step with jumps is not conditioned on a level: plain comparisons
+        "phoenix": co.plain_phoenix(),
+        "put": f"{end}\n    pays 1000 * max(0.6 - spot() / {m.spot!r}, 0)\n",
+    }
+    return jumps.pooled(
+        lambda engine, seed: co.price(
+            m, scripts[name], paths=2**16, seed=seed, **engine
+        )["npv"],
+        params,
+    )
+
+
+def section_jumps() -> Dict:
+    """Jumps in the spot (Bates) against none (Heston), neither with a
+    leverage, both fitted to the same surface."""
+    rows = jumps.fits(MARKET)
+    names = (*NOTES, "put")
+    found = iter(run_all(_jumps_job, [(r["params"], n) for r in rows for n in names]))
+    rows = [{**r, **{n: next(found) for n in names}} for r in rows]
+    return {
+        "rows": rows,
+        "summary": jumps.summary(rows, names),
+        "market_put": surface_price("put", 0.6, PHOENIX.times()[-1])["price"],
+    }
 
 
 def pinned_price(name: str) -> float:

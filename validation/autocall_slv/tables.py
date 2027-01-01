@@ -6,6 +6,8 @@ import math
 
 from typing import Any, Dict, List, Sequence
 
+from .. import jumps as with_jumps
+
 Data = Dict[str, Any]
 NOTES = ("athena", "phoenix")
 
@@ -352,6 +354,25 @@ def rivals(d: Data) -> str:
             ]
             for name, values in lines
         ],
+    )
+
+
+def jumps(d: Data) -> str:
+    names = {"athena": "Athena", "phoenix": "Phoenix", "put": "Put at 60 %"}
+    return with_jumps.table(d["jumps"], names, 2)
+
+
+def jumps_worst(d: Data) -> str:
+    """The largest move of either note under any set of jumps."""
+    s = d["jumps"]["summary"]
+    return num(max(max(-s[n]["low"], s[n]["high"]) for n in NOTES), 1)
+
+
+def jumps_noise(d: Data) -> str:
+    """Two standard errors of the noisiest of those moves."""
+    base, *rows = d["jumps"]["rows"]
+    return num(
+        2 * max(math.hypot(r[n]["se"], base[n]["se"]) for r in rows for n in NOTES), 1
     )
 
 
