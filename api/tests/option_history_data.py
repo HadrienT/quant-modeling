@@ -137,15 +137,16 @@ def fill_expiries(conn, terms):
         "CREATE TABLE options.chain_history_iv_expiries (source text, ticker text, "
         "root text, date date, expiry date, ttm double precision, "
         "forward double precision, discount double precision, status text, rejection_reason text, "
+        "parity_forward double precision, "
         "PRIMARY KEY (source, date, ticker, expiry, root))"
     )
     with conn.cursor() as cur:
         cur.executemany(
             "INSERT INTO options.chain_history_iv_expiries (source, ticker, root, "
-            "date, expiry, forward, discount, status, rejection_reason, ttm) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "date, expiry, forward, discount, status, rejection_reason, ttm, parity_forward) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
-                (*t[:7], status, reason or None, (t[4] - t[3]).days / 365.0)
+                (*t[:7], status, reason or None, (t[4] - t[3]).days / 365.0, None)
                 for t in terms
                 for status, _, reason in [t[7].partition(":")]
             ],

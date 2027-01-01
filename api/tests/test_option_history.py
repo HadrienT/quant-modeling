@@ -149,7 +149,7 @@ def store(monkeypatch):
 
     def terms(source, ticker, root, start, end, max_days):
         return sorted(
-            (t[3], t[4], t[5], t[6], t[7] == DISPERSED)
+            (t[3], t[4], t[5], t[6], t[7] == DISPERSED, None)
             for t in TERMS
             if t[:3] == (source, ticker, root)
             and t[7] in USABLE

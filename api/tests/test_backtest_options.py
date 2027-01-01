@@ -79,7 +79,7 @@ class Store:
 
     def terms(self, source, ticker, root, start, end, horizon):
         self.asked["terms"] = (source, ticker, root)
-        return [(*t[:4], False) for t in self._terms(start, end, horizon)]
+        return [(*t[:4], False, None) for t in self._terms(start, end, horizon)]
 
     def quotes(self, source, ticker, root, start, end, horizon, band, closes):
         assert closes == self.closes("^GSPC", start, end)
@@ -215,7 +215,7 @@ def test_a_forward_rejected_on_dispersion_is_used_and_listed(store, monkeypatch)
     monkeypatch.setattr(
         db,
         "option_history_terms",
-        lambda *a: [(*t[:4], t[0] in noisy) for t in store.terms(*a)],
+        lambda *a: [(*t[:4], t[0] in noisy, None) for t in store.terms(*a)],
     )
     result = options.run_option_strategy(request)
     assert result.equity == clean.equity
@@ -233,7 +233,7 @@ def _noisy(store, monkeypatch, days):
     monkeypatch.setattr(
         db,
         "option_history_terms",
-        lambda *a: [(*t[:4], t[0] in days) for t in store.terms(*a)],
+        lambda *a: [(*t[:4], t[0] in days, None) for t in store.terms(*a)],
     )
 
 
@@ -598,6 +598,37 @@ def test_what_the_page_cannot_run_is_said(monkeypatch):
     assert "TSLA has no option history here" in say("TSLA", covered)[0]
     assert "SPX, SPXW, MSFT" in say("TSLA", covered)[0]
     assert "cannot be read" in options.support({"underlying": "SPX"}, None)[0]
+
+
+def test_a_stock_is_held_against_parity_at_the_spot_of_its_options(stock, monkeypatch):
+    """Quotes of another moment than the close, 0.5 % away: no day is unusable
+    once the forward they imply is given, and the run cannot open without it."""
+    quoted = dict(stock.level)
+
+    def at_quotes(read):
+        def ask(*a):
+            closing, stock.level = stock.level, quoted
+            try:
+                return read(*a)
+            finally:
+                stock.level = closing
+
+        return ask
+
+    def terms(given):
+        rows = at_quotes(stock.terms)
+        return lambda *a: [
+            (d, e, f * 1.005, df, False, f if given else None)
+            for d, e, f, df, *_ in rows(*a)
+        ]
+
+    monkeypatch.setattr(db, "option_history_quotes", at_quotes(stock.quotes))
+    stock.level = {d: v * 1.005 for d, v in quoted.items()}
+    monkeypatch.setattr(db, "option_history_terms", terms(given=True))
+    assert options.run_option_strategy(_covered(stock)).unusable_days.date == []
+    monkeypatch.setattr(db, "option_history_terms", terms(given=False))
+    with pytest.raises(options.UserError, match="out of its American bounds"):
+        options.run_option_strategy(_covered(stock))
 
 
 # ── Several sources, one history ────────────────────────────────────────────

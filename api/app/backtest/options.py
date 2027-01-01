@@ -351,6 +351,12 @@ def option_inputs(
         forward=np.array([t[2] for t in terms], dtype=np.float64),
         discount=np.array([t[3] for t in terms], dtype=np.float64),
     )
+    if not index:
+        # The engine checks parity at the spot these forwards imply: the quotes
+        # of an ETF are a few cents wide, and not of the moment of its close.
+        term_table["parity_forward"] = np.array(
+            [np.nan if t[5] is None else t[5] for t in terms], dtype=np.float64
+        )
     noisy = np.array([bool(t[4]) for t in terms])
     if not index:
         # A day with quotes and no close is a session all the same: its expiry

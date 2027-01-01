@@ -433,6 +433,11 @@ storage, whose only visible effect was to close half of the dates. The sources a
   than 1 USD apart: the premiums and the half-spreads differ and happen to cancel. Day by day the value of the
   option held differs by 110 USD in the median (1 bp of the equity) and by 2,060 USD at most (21 bp, on
   2023-10-19). One strategy and seven months: an order of magnitude, not a bound.
+- **Checked on the real chains** (2027-01-01, June 2022 to May 2024): SPX and SPY are equal to the older source
+  alone up to the change, bit for bit, and the equity moves that day by the `mark_change` announced. Afterwards
+  the run is that of ThetaData alone started on the same roll day: no contract differs, 0.1 bp at most.
+- **Parity of American quotes at their own spot**: the SPY run listed 118 unusable days, mostly quotes held
+  against the 16:00 close. `terms.parity_forward` gives the engine the spot they imply (quant-backtest ADR-034).
 - **The API still takes a `source`**, to compare two of them and to replay the runs recorded with one.
 
 ## 2. Ce que ce dépôt doit faire (lot B8)
