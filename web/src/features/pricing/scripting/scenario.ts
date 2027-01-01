@@ -25,7 +25,8 @@ type Block =
 	| "rough_bergomi"
 	| "hull_white"
 	| "flat_vol"
-	| "correlation";
+	| "correlation"
+	| "common_jumps";
 
 export type ScenarioField = {
 	block: Block;
@@ -33,9 +34,14 @@ export type ScenarioField = {
 	name: string;
 	label: string;
 	calibrated: number;
+	/** what `calibrated` is when no quote gives it ("assumed") */
+	origin?: string;
 	min: number;
 	max: number;
 };
+
+/** jump_models.COMMON_SHARE: the share of common jumps when none is given. */
+const COMMON_SHARE = 0.5;
 
 const ROUGH: [string, string, number, number][] = [
 	["H", "H Hurst exponent", 0.001, 0.499],
@@ -125,6 +131,16 @@ export function scenarioFields(choice: ModelChoice): ScenarioField[] {
 				});
 		}),
 	);
+	if (choice.common_jumps)
+		out.push({
+			block: "common_jumps",
+			name: "share",
+			label: "Share of common jumps",
+			calibrated: COMMON_SHARE,
+			origin: "assumed",
+			min: 0,
+			max: 1,
+		});
 	return out;
 }
 

@@ -161,8 +161,8 @@ function Panels({
 	if (script.underlyings !== 1)
 		return (
 			<p className="text-2xs text-ink-muted">
-				Several underlyings: correlated Black-Scholes is the only multi-asset
-				model for scripts, so there is nothing to compare yet.
+				The comparison covers one underlying. On several, pick the model in the
+				form: correlated Black-Scholes, or Bates with jumps.
 			</p>
 		);
 	if (tab === "compare")

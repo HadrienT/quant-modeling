@@ -198,7 +198,7 @@ namespace quantModeling
             sobol ? sobol_points_per_replicate(n_paths, static_cast<std::size_t>(kAadRqmcReplicates)) : 0;
         const std::size_t total = sobol ? per_rep * static_cast<std::size_t>(kAadRqmcReplicates) : n_paths;
         const BrownianLayout layout = sobol ? model.brownian_layout() : BrownianLayout{};
-        const bool bridged = sobol && layout.covers(dim);
+        const bool bridged = sobol && layout.bridges(dim);
 
         constexpr std::size_t BATCH = 64;
         const std::size_t batch_paths = sobol ? per_rep : BATCH;

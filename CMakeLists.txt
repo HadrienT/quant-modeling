@@ -613,6 +613,7 @@ if(QM_BUILD_TESTS)
     tests/testBatesSimModel.cpp
     tests/testJumpCalibration.cpp
     tests/testScriptJumpModels.cpp
+    tests/testMultiAssetBates.cpp
     tests/testSABRSimModel.cpp
     tests/testVasicekSimModel.cpp
     tests/testSLVSimModel.cpp

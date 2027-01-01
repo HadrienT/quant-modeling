@@ -271,7 +271,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              bool exercise_rule_error, const std::string &variance_bump_scheme,
                              int variance_bump_steps_per_year, int exercise_steps_per_year,
                              const py::object &cancel, bool preintegration,
-                             const std::map<std::string, double> &jumps)
+                             const std::map<std::string, double> &jumps,
+                             const std::vector<std::map<std::string, double>> &asset_params,
+                             double common_jump_share)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -409,11 +411,12 @@ static py::dict price_script(const std::string &script, double spot, double rate
                   " correlated assets, flat vols)"
             : " | model black_scholes (flat vol)";
     const bool multi_local_vol = spots.size() > 1 && model == "local_vol";
-    if (spots.size() > 1 && model != "black_scholes" && !multi_local_vol)
+    const bool multi_bates = spots.size() > 1 && model == "bates";
+    if (spots.size() > 1 && model != "black_scholes" && !multi_local_vol && !multi_bates)
         throw std::invalid_argument(
             "price_script: model '" + model +
             "' is single-underlying; several underlyings are priced under "
-            "black_scholes or local_vol");
+            "black_scholes, local_vol or bates");
     const std::string grid = std::to_string(K_grid.size()) + "x" +
                              std::to_string(T_grid.size());
     const std::string steps = std::to_string(steps_per_year) + " steps/yr";
@@ -422,6 +425,27 @@ static py::dict price_script(const std::string &script, double spot, double rate
         kind = scripting::ModelKind::LocalVolSurface;
         model_note = " | model local_vol (" + std::to_string(spots.size()) +
                      " correlated assets, one Dupire surface each, " + steps + ")";
+    }
+    else if (multi_bates)
+    {
+        for (const auto &p : asset_params)
+        {
+            spec.hestons.push_back(heston_from_py(p));
+            const auto at = [&](const char *k)
+            {
+                const auto it = p.find(k);
+                if (it == p.end())
+                    throw InvalidInput(std::string("price_script: bates on several underlyings needs asset_params[i]['") +
+                                       k + "']");
+                return it->second;
+            };
+            spec.asset_jumps.push_back({at("jump_intensity"), at("jump_mean"), at("jump_vol")});
+        }
+        spec.common_jump_share = common_jump_share;
+        kind = scripting::ModelKind::Bates;
+        model_note = " | model bates (" + std::to_string(spots.size()) + " correlated assets, one Bates each, " +
+                     std::to_string(common_jump_share) + " of the slowest one's jumps common, " + steps +
+                     (variance_scheme == "qe" ? ", variance by QE)" : ", variance by Euler)");
     }
     else if (model == "local_vol")
     {
@@ -741,6 +765,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
             // within its errors of the bumps below Feller too (WP 34 § #749).
             const bool euler_adjoint = model != "heston_hull_white" && model != "rough_bergomi";
             std::optional<scripting::Advice> withheld;
+            if (multi_bates)
+                if (auto assets = scripting::withhold_asset_variance_risks(*res.risks, spec.hestons))
+                    aad_advice.push_back(*assets);
             if (euler_adjoint && !preintegration) // whose greeks divide by no volatility
                 withheld = scripting::withhold_last_step_digital_greeks(
                     *res.risks, aad_analysis, spec.heston,
@@ -1166,6 +1193,7 @@ void register_scripting(py::module_ &m)
           py::arg("variance_bump_scheme") = "euler", py::arg("variance_bump_steps_per_year") = 0,
           py::arg("exercise_steps_per_year") = 0, py::arg("cancel") = py::none(),
           py::arg("preintegration") = false, py::arg("jumps") = std::map<std::string, double>{},
+          py::arg("asset_params") = std::vector<std::map<std::string, double>>{}, py::arg("common_jump_share") = 0.0,
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. cancel: a callable without argument, true to stop; a simulation "
           "on the CPU reads it about every 50 ms and ends with SimulationStopped (a run on the GPU does not). "
@@ -1223,7 +1251,8 @@ void register_scripting(py::module_ &m)
           "(a calibration followed: the risk to a swaption vol, or to a swap rate with a and sigma "
           "recalibrated); given, the risks add 'mean_reversion' (a itself), last. "
           "model 'bates': heston plus jumps = {jump_intensity (a year), jump_mean, jump_vol} (log-normal jumps, "
-          "calibrate_jumps); 'merton': the flat `vol` plus the same jumps; 'kou': `vol` plus jumps = "
+          "calibrate_jumps), or, with `spots`, one dict of both per underlying in asset_params, the spots' Brownians "
+          "correlated by `correlation` and common_jump_share of the slowest one's jumps striking all at once; 'merton': the flat `vol` plus the same jumps; 'kou': `vol` plus jumps = "
           "{jump_intensity, jump_prob_up, jump_eta_up, jump_eta_down} (double exponential). On the CPU, without "
           "knockOut*() and lastStep*() conditioning. "
           "model 'heston_hull_white': Heston (heston = {v0, kappa, theta, xi, rho}, the variance by QE "

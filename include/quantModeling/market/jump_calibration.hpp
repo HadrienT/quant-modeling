@@ -57,12 +57,15 @@ namespace quantModeling
 
     /**
      * How strongly the jump parameters are drawn to their prior where the
-     * surface does not settle them: a Tikhonov penalty towards a prior. (The
-     * usual reference for regularising a jump calibration, Cont & Tankov 2004,
-     * by relative entropy to a prior model, was not available when this was
-     * written: this penalty is our parametric choice.) A jump parameter one prior width away from its centre adds
-     * this much, in vol and in quadrature, to the fit's RMSE. 10 bp of vol: on
-     * SPY of 2026-12-04 it costs the fit under 1 bp of RMSE, where intensities
+     * surface does not settle them: a Tikhonov penalty, the squared distance
+     * to a prior, one of the two usual choices (Cont & Tankov 2004, section
+     * 3.2.1). They prefer the relative entropy, because their unknown is a
+     * whole Levy measure with no natural distance; ours are three or four
+     * numbers, which have one. Fixed, where they would set it from the
+     * quotes' bid-ask (Morozov), which the smoothed surface does not carry. A
+     * jump parameter one prior width away from its centre adds this much, in
+     * vol and in quadrature, to the fit's RMSE. 10 bp of vol:
+     * on SPY of 2026-12-04 it costs the fit under 1 bp of RMSE, where intensities
      * from 0.05 to 4 a year fit within 2 bp of each other under Bates
      * (blueprint/wp/43-jumps.md).
      */

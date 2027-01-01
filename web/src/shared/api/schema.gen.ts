@@ -2342,6 +2342,50 @@ export interface components {
             /** Lib Build */
             lib_build: string;
         };
+        /**
+         * CommonJumpsOverrides
+         * @description model='bates' on several underlyings: how many of their jumps strike
+         *     together. Not a calibrated parameter: options on single names say nothing
+         *     of it.
+         */
+        CommonJumpsOverrides: {
+            /**
+             * Share
+             * @description Share of the rarest jumps (the smallest of the underlyings' intensities) that strike every underlying at once: 0, each jumps alone; 1, as often together as their calibrations allow. 0.5 when not given.
+             */
+            share?: number | null;
+        };
+        /**
+         * CommonJumpsUsed
+         * @description model='bates' on several underlyings: the jumps that strike together,
+         *     an assumption, and what the price would be at its two ends.
+         */
+        CommonJumpsUsed: {
+            /**
+             * Intensity
+             * @description Common jumps a year.
+             */
+            intensity: number;
+            /**
+             * Npv All
+             * @description The price with share = 1.
+             */
+            npv_all: number;
+            /** Npv All Std Error */
+            npv_all_std_error: number;
+            /**
+             * Npv None
+             * @description The price with no common jump.
+             */
+            npv_none: number;
+            /** Npv None Std Error */
+            npv_none_std_error: number;
+            /**
+             * Share
+             * @description CommonJumpsOverrides.share, as priced.
+             */
+            share: number;
+        };
         /** CompaniesResponse */
         CompaniesResponse: {
             /** Companies */
@@ -5995,6 +6039,7 @@ export interface components {
              * @description Stable key of the reason ('user' when chosen by hand).
              */
             code: string;
+            common_jumps?: components["schemas"]["CommonJumpsUsed"] | null;
             /** Correlation */
             correlation?: number[][] | null;
             /** Correlation Source */
@@ -6033,6 +6078,7 @@ export interface components {
          */
         ModelOverrides: {
             bates?: components["schemas"]["BatesOverrides"] | null;
+            common_jumps?: components["schemas"]["CommonJumpsOverrides"] | null;
             /**
              * Correlation
              * @description Multi-asset scripts on tickers: the n x n correlation replacing the historical one. Symmetric, unit diagonal, positive semi-definite: a matrix that is not is rejected, never projected.
@@ -10517,6 +10563,8 @@ export interface components {
              * @description An exchange-rate underlying's currency.
              */
             fx?: string | null;
+            /** @description bates: this underlying's own calibration. */
+            jumps?: components["schemas"]["JumpFit"] | null;
             /** Spot */
             spot: number;
             /** Ticker */
