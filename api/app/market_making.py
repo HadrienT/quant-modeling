@@ -2,9 +2,11 @@
 
 `data-ingest` runs the market maker of `quant-microstructure` on the order book
 it records and stores its account every minute (its docs/paper-maker.md). This
-module reads those rows and says what state they are in. It computes no quote,
-no fill and no P&L: only sums of stored figures, and the standard error of the
-mean markouts.
+module reads those rows and says what state they are in. It computes no quote
+and no fill: only sums of stored figures, the standard error of the mean
+markouts, and the fees. The service charges one rate on every trade; the exchange
+charges by the volume of the last 30 days (`FEE_SCHEDULE`), and the quotes
+ignore both, so its fees give the amount traded and the schedule is applied here.
 
 Tables (schema `microstructure`):
   paper_maker_config      the settings, under a config_id
@@ -24,7 +26,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Sequence
 
@@ -42,6 +44,22 @@ TICK = 0.01
 LATE_AFTER = timedelta(minutes=3)
 
 MINUTE = timedelta(minutes=1)
+
+#: (dollars traded over 30 days, maker fee from there on): the exchange's
+#: published schedule for this pair, column "Standard Maker fee", as read by the
+#: maintainer on 2026-12-31 (https://www.bitstamp.net/fee-schedule/).
+FEE_SCHEDULE = (
+    (0.0, 0.0030),
+    (1e4, 0.0020),
+    (1e5, 0.0010),
+    (5e5, 0.0008),
+    (1.5e6, 0.0006),
+    (5e6, 0.0003),
+    (2e7, 0.0002),
+    (5e7, 0.0001),
+    (1e8, 0.0),
+)
+FEE_WINDOW = 30
 HORIZONS = (1, 10, 60)
 #: Below this many hours with a fill, a standard error clustered by hour is a
 #: number without a meaning, and none is given.
@@ -65,8 +83,14 @@ METHODOLOGY: list[tuple[str, list[str]]] = [
         [
             "Spread captured: for each fill, its distance to the mid at that moment "
             "times its size. Inventory: the change of the mid times the position held. "
-            "Their sum is the result before fees; fees are a fixed "
-            "rate on the amount traded, that of a small account. What is held is valued at the mid, at no cost.",
+            "Their sum is the result before fees; "
+            "the fees come after. What is held is valued at the mid, at no cost.",
+            "Fees: the exchange's published maker schedule, by the amount traded over "
+            "the last 30 days. The account is new on its first day: it pays 0.30 %, then "
+            "less as its volume passes each step (0.20 % from $10,000, 0.10 % from "
+            "$100,000, 0.08 % from $500,000, 0.06 % from $1.5 million, 0.03 % from "
+            "$5 million). The 30 days are UTC days, the current one included, and a "
+            "step counts at once: when the exchange itself updates a rate is not modelled.",
         ],
     ),
     (
@@ -179,6 +203,43 @@ def current() -> Series:
     row = rows[0]
     n = 1 + len(_SETTINGS)
     return Series(row[0], dict(zip(_SETTINGS, row[1:n])), Account(*row[n:]))
+
+
+def fee_rate(volume: float) -> float:
+    """The maker fee of an account that has traded `volume` over 30 days."""
+    return next(rate for start, rate in reversed(FEE_SCHEDULE) if volume >= start)
+
+
+def fees_up_to(volume: float) -> float:
+    """What the first `volume` dollars cost, step by step."""
+    ends = [start for start, _ in FEE_SCHEDULE[1:]] + [math.inf]
+    return math.fsum(
+        rate * (min(volume, end) - start)
+        for (start, rate), end in zip(FEE_SCHEDULE, ends)
+        if volume > start
+    )
+
+
+def traded(series: Series, account: Account) -> float:
+    """The dollars traded since midnight, from the service's own flat fee."""
+    rate = series.settings["maker_fee"]
+    if not rate > 0:
+        raise ValueError("a series without a fee does not say what it traded")
+    return account.fees / rate
+
+
+def volume_before(series: Series, day: date, closed: Iterable[Account]) -> float:
+    """Dollars traded in the window that ends on `day`, `day` left out; `closed`
+    holds the last account of each day."""
+    first = day - timedelta(days=FEE_WINDOW - 1)
+    return math.fsum(traded(series, a) for a in closed if first <= a.day < day)
+
+
+def charged(series: Series, account: Account, before: float) -> Account:
+    """The account with the fees of the schedule, after `before` dollars traded
+    earlier in the window."""
+    now = before + traded(series, account)
+    return replace(account, fees=fees_up_to(now) - fees_up_to(before))
 
 
 @dataclass(frozen=True)

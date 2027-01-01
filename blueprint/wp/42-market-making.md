@@ -20,14 +20,21 @@ answer is a loss, and the page exists to show why.
 | Quotes, simulated fills, account | `quant-microstructure`, run by the service `paper-maker` of `data-ingest` (`microstructure.paper_maker_*`) |
 | Routes and page | here |
 
-Nothing about market making is computed here. `api/app/market_making.py` adds stored figures up and
-gives the error of the mean markouts.
+No quote and no fill is computed here. `api/app/market_making.py` adds stored figures up, gives the
+error of the mean markouts and applies the fee schedule.
 
 ## 3. Choices
 
 - **Before and after fees, on two charts.** The quotes ignore the fees; the page deducts them. They
-  are some ten times the loss before them (ADR-017 of `quant-microstructure`, 14 days): on one axis, that
-  loss and what it is made of could not be read.
+  are about four times the loss before them on the first day of an account, and about its size once the
+  volume is there: on one axis, they would hide the lines of the spread and of the inventory.
+- **Fees by the exchange's schedule, step by step** (maintainer's choice, 2026-12-31). The service charges a
+  flat 0.30 %; its account trades some $0.5 million a day and would not stay at that rate. The amount
+  traded is its fees over its rate; the fee of a day is what the schedule costs between the volume of the
+  29 days before and that volume plus the day's. A new series is a new account, at 0.30 %. The schedule is
+  a constant of the code (`FEE_SCHEDULE`), with the date it was read: **to be checked when the exchange
+  changes it**. Applied here and not in the service because no quote depends on it: nothing has to be
+  replayed.
 - **No market price leaves the API.** No mid, no quote, no price of a fill: a fill is given by its
   distance to the mid. The page publishes results. The account is given in whole dollars and
   hundredths of a coin, and the markouts of a single fill in whole dollars: to the cent, fees over size

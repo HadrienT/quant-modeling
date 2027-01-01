@@ -22,7 +22,9 @@ class MakerAccount(BaseModel):
     inventory: float = Field(
         ..., description="Change in value of what was held, dollars."
     )
-    fees: float = Field(..., description="Maker fees, dollars.")
+    fees: float = Field(
+        ..., description="Maker fees by the volume of the last 30 days, dollars."
+    )
     fills: int
 
 
@@ -31,7 +33,6 @@ class MakerSettings(BaseModel):
     order_size: float = Field(..., description="Coins per order.")
     inventory_limit: float = Field(..., description="Coins, on each side.")
     latency_ms: float
-    maker_fee: float = Field(..., description="Fraction of the amount traded.")
     skew: bool = Field(..., description="Whether the quotes lean on the inventory.")
 
 
@@ -47,6 +48,12 @@ class MakerStatus(BaseModel):
     quoted_sides: int = Field(0, description="0, 1 or 2.")
     calibration_date: Optional[date] = Field(
         None, description="The day whose measures the quotes use."
+    )
+    fee_rate: Optional[float] = Field(
+        None, description="Maker fee it pays now, a fraction of the amount traded."
+    )
+    volume_30d: Optional[float] = Field(
+        None, description="Traded over 30 days, today included, which sets the fee."
     )
     settings: Optional[MakerSettings] = None
     methodology: List[MethodologySection]

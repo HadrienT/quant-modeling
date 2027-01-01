@@ -90,6 +90,16 @@ def _day(day: Optional[date] = Query(None, description="UTC.")) -> Optional[date
     return day
 
 
+def _volume_before(series: mm.Series, day: date) -> float:
+    """What sets the fees of `day`: the volume of the days before it."""
+    count = mm.FEE_WINDOW - 1
+    closed = _cached(
+        f"closed:{series.config_id}:{day}",
+        lambda: mm.days(series.config_id, day - timedelta(days=1), count),
+    )
+    return mm.volume_before(series, day, closed)
+
+
 @router.get("/status", response_model=MakerStatus)
 def maker_status() -> MakerStatus:
     now = _now()
@@ -104,20 +114,23 @@ def maker_status() -> MakerStatus:
     )
     latest = used[-1] if used else None
     s = series.settings
+    before = _volume_before(series, last.day)
+    volume = before + mm.traded(series, last)
     return MakerStatus(
         state=mm.state(last, latest, now),
         reason=latest.reason if latest and not latest.quoting else None,
         checked_at=now,
-        last_minute=MakerAccount(**_account(last)),
+        last_minute=MakerAccount(**_account(mm.charged(series, last, before))),
         quoted_width=last.quoted_width,
         quoted_sides=last.quoted_sides,
         calibration_date=latest.calibration_date if latest else None,
+        fee_rate=mm.fee_rate(volume),
+        volume_30d=round(volume, -3),
         settings=MakerSettings(
             gamma=s["gamma"],
             order_size=s["order_size"],
             inventory_limit=s["inventory_limit"],
             latency_ms=1000 * s["latency"],
-            maker_fee=s["maker_fee"],
             skew=s["skew"],
         ),
         methodology=methodology,
@@ -127,19 +140,26 @@ def maker_status() -> MakerStatus:
 @router.get("/days", response_model=MakerDays)
 def maker_days(count: int = Query(30, ge=1, le=90)) -> MakerDays:
     series = _series()
+    # The days before the first one shown set its fees.
+    reach = count + mm.FEE_WINDOW - 1
     rows = _cached(
-        f"days:{count}", lambda: mm.days(series.config_id, series.last.day, count)
+        f"days:{series.config_id}:{series.last.day}:{count}",
+        lambda: mm.days(series.config_id, series.last.day, reach),
     )
+    first = series.last.day - timedelta(days=count - 1)
     return MakerDays(
         days=[
             MakerDay(
-                **_account(a),
+                **_account(
+                    mm.charged(series, a, mm.volume_before(series, a.day, rows))
+                ),
                 date=a.day,
                 complete=a.complete,
                 holes=a.holes,
                 unknown_seconds=a.unknown_seconds,
             )
             for a in rows
+            if a.day >= first
         ]
     )
 
@@ -150,17 +170,19 @@ def maker_minutes(day: Optional[date] = Depends(_day)) -> MakerMinutes:
     on = day or series.last.day
 
     def read() -> MakerMinutes:
+        before = _volume_before(series, on)
         return MakerMinutes(
             date=on,
             parameters=[
                 MakerQuoting(**vars(q)) for q in mm.quoting(series.config_id, on)
             ],
             minutes=[
-                MakerAccount(**_account(a)) for a in mm.minutes(series.config_id, on)
+                MakerAccount(**_account(mm.charged(series, a, before)))
+                for a in mm.minutes(series.config_id, on)
             ],
         )
 
-    return _cached(f"minutes:{on}", read)
+    return _cached(f"minutes:{series.config_id}:{on}", read)
 
 
 @router.get("/fills", response_model=MakerFills)
@@ -196,7 +218,7 @@ def maker_fills(
             ],
         )
 
-    return _cached(f"fills:{first}:{last}", read)
+    return _cached(f"fills:{series.config_id}:{first}:{last}", read)
 
 
 @router.get("/calibration", response_model=MakerCalibration)

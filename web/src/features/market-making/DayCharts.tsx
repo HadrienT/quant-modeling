@@ -5,8 +5,8 @@ import { DayLinesChart } from "@/shared/viz";
 import { coins, wholeDollars } from "./format";
 
 /**
- * A day minute by minute. Fees are some ten times the rest: before and
- * after fees are two charts, each on its own scale, so that both can be read.
+ * A day minute by minute. Fees can be several times the rest:
+ * before and after fees are two charts, each on its own scale.
  */
 export function DayCharts({
 	data,

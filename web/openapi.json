@@ -7878,7 +7878,7 @@
         "description": "The account at the end of a minute; money, in whole dollars, and counts run\nfrom midnight UTC.",
         "properties": {
           "fees": {
-            "description": "Maker fees, dollars.",
+            "description": "Maker fees by the volume of the last 30 days, dollars.",
             "title": "Fees",
             "type": "number"
           },
@@ -8013,7 +8013,7 @@
             "type": "string"
           },
           "fees": {
-            "description": "Maker fees, dollars.",
+            "description": "Maker fees by the volume of the last 30 days, dollars.",
             "title": "Fees",
             "type": "number"
           },
@@ -8406,11 +8406,6 @@
             "title": "Latency Ms",
             "type": "number"
           },
-          "maker_fee": {
-            "description": "Fraction of the amount traded.",
-            "title": "Maker Fee",
-            "type": "number"
-          },
           "order_size": {
             "description": "Coins per order.",
             "title": "Order Size",
@@ -8427,7 +8422,6 @@
           "order_size",
           "inventory_limit",
           "latency_ms",
-          "maker_fee",
           "skew"
         ],
         "title": "MakerSettings",
@@ -8452,6 +8446,18 @@
             "format": "date-time",
             "title": "Checked At",
             "type": "string"
+          },
+          "fee_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maker fee it pays now, a fraction of the amount traded.",
+            "title": "Fee Rate"
           },
           "last_minute": {
             "anyOf": [
@@ -8519,6 +8525,18 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "volume_30d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Traded over 30 days, today included, which sets the fee.",
+            "title": "Volume 30D"
           }
         },
         "required": [

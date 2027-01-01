@@ -35,7 +35,11 @@ export function StatusPanel({ status }: { status: MakerStatus }) {
 				["Order size", `${s.order_size} BTC`],
 				["Position limit", `±${s.inventory_limit} BTC`],
 				["Latency", `${s.latency_ms} ms`],
-				["Fee", `${formatFixed(100 * s.maker_fee, 2)} %`],
+				["Fee now", `${formatFixed(100 * (status.fee_rate ?? 0), 2)} %`],
+				[
+					"Traded, 30 days",
+					`$${formatFixed((status.volume_30d ?? 0) / 1e6, 2)}M`,
+				],
 				["Risk aversion", `${s.gamma} per tick`],
 				[
 					"Quoted width",
@@ -61,7 +65,7 @@ export function StatusPanel({ status }: { status: MakerStatus }) {
 			<div className="flex flex-col gap-4 p-4">
 				<p className="text-sm text-ink-secondary">{explain(status)}</p>
 				{rows.length > 0 && (
-					<dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4 xl:grid-cols-7">
+					<dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4 xl:grid-cols-8">
 						{rows.map(([name, value]) => (
 							<div key={name} className="flex min-w-0 flex-col gap-0.5">
 								<dt className="text-2xs text-ink-muted">{name}</dt>

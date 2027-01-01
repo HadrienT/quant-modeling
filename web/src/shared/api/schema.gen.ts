@@ -5123,7 +5123,7 @@ export interface components {
         MakerAccount: {
             /**
              * Fees
-             * @description Maker fees, dollars.
+             * @description Maker fees by the volume of the last 30 days, dollars.
              */
             fees: number;
             /** Fills */
@@ -5201,7 +5201,7 @@ export interface components {
             date: string;
             /**
              * Fees
-             * @description Maker fees, dollars.
+             * @description Maker fees by the volume of the last 30 days, dollars.
              */
             fees: number;
             /** Fills */
@@ -5396,11 +5396,6 @@ export interface components {
             /** Latency Ms */
             latency_ms: number;
             /**
-             * Maker Fee
-             * @description Fraction of the amount traded.
-             */
-            maker_fee: number;
-            /**
              * Order Size
              * @description Coins per order.
              */
@@ -5423,6 +5418,11 @@ export interface components {
              * Format: date-time
              */
             checked_at: string;
+            /**
+             * Fee Rate
+             * @description Maker fee it pays now, a fraction of the amount traded.
+             */
+            fee_rate?: number | null;
             last_minute?: components["schemas"]["MakerAccount"] | null;
             /** Methodology */
             methodology: components["schemas"]["MethodologySection"][];
@@ -5448,6 +5448,11 @@ export interface components {
              * @enum {string}
              */
             state: "not_started" | "running" | "late" | "not_quoting";
+            /**
+             * Volume 30D
+             * @description Traded over 30 days, today included, which sets the fee.
+             */
+            volume_30d?: number | null;
         };
         /** MarketHistoryPoint */
         MarketHistoryPoint: {

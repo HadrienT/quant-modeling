@@ -78,6 +78,9 @@ def test_a_running_maker_and_its_account(client):
     assert body["settings"]["latency_ms"] == 100
     assert body["calibration_date"] == "2026-12-30"
     account = body["last_minute"]
+    # $400 at the flat 0.30 % is $133,333, after as much the day before.
+    assert body["volume_30d"] == 267_000 and body["fee_rate"] == 0.001
+    assert account["fees"] == 133
     assert account["gross"] == account["spread"] + account["inventory"] == -3.0
     assert account["net"] == account["gross"] - account["fees"]
 
@@ -195,6 +198,51 @@ def test_no_price_can_be_worked_out_of_the_account(client, monkeypatch):
     assert abs((b["fees"] - a["fees"]) / (0.003 * size) - price) > 1_000
     assert b["inventory"] == a["inventory"]  # a move of $7 does not show
     assert b["net"] == b["gross"] - b["fees"]
+
+
+def test_the_fees_follow_the_schedule_step_by_step():
+    # 10,000 at 0.30 %, 90,000 at 0.20 %, 400,000 at 0.10 %, 1,000,000 at
+    # 0.08 %, 3,500,000 at 0.06 % and 2,800,000 at 0.03 %.
+    assert mm.fees_up_to(7.8e6) == pytest.approx(30 + 180 + 400 + 800 + 2100 + 840)
+    assert mm.fees_up_to(0) == 0
+    for start, rate in mm.FEE_SCHEDULE:
+        assert mm.fee_rate(start) == rate
+        slope = mm.fees_up_to(start + 100) - mm.fees_up_to(start)
+        assert slope == pytest.approx(100 * rate, abs=1e-6)
+    assert mm.fee_rate(9_999) == 0.003 and mm.fee_rate(1e12) == 0
+
+
+def test_the_days_of_a_window_pay_together_what_its_volume_costs(client, monkeypatch):
+    """No dollar is charged twice or skipped; the oldest day leaves the window."""
+    last = _account(NOW.replace(minute=29, second=0), fees=3_000.0)  # $1 million
+    series = mm.Series("abc", SETTINGS, last)
+    rows = [mm.replace(last, ts=last.ts - timedelta(days=i)) for i in range(45)]
+    fees = [
+        mm.charged(series, a, mm.volume_before(series, a.day, rows)).fees
+        for a in reversed(rows)
+    ]
+    assert math.fsum(fees[:30]) == pytest.approx(mm.fees_up_to(30e6))
+    # From then on, 29 days are behind each day: $29 million, so 0.02 %.
+    assert fees[29:] == pytest.approx([200.0] * 16)
+
+    def read(config, day, count):
+        first = day - timedelta(days=count - 1)
+        return [a for a in rows if first <= a.day <= day]
+
+    monkeypatch.setattr(mm, "current", lambda: series)
+    monkeypatch.setattr(mm, "days", read)
+    days = client.get("/api/market-making/days?count=2").json()["days"]
+    assert [d["fees"] for d in days] == [200, 200]
+    body = client.get("/api/market-making/status").json()
+    assert body["volume_30d"] == 30e6 and body["fee_rate"] == 0.0002
+
+    # A day is charged the same minute by minute, the first one included.
+    monkeypatch.setattr(
+        mm, "minutes", lambda config, day: [a for a in rows if a.day == day]
+    )
+    for a, fee in ((rows[0], 200), (rows[-1], round(fees[0]))):
+        found = client.get(f"/api/market-making/minutes?day={a.day}").json()
+        assert [m["fees"] for m in found["minutes"]] == [fee]
 
 
 def test_the_minutes_of_an_interruption_are_left_out():
