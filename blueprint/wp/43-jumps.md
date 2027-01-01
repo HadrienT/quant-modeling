@@ -90,7 +90,9 @@ parameter of its own there, and is $R$ here for want of data.
 
 **The common share $s$ is an assumption.** Options on single names say nothing of it, nor of the sizes'
 correlation. It is 0.5 when the request does not say, it is editable
-(`model_overrides.common_jumps.share`), and the response gives the price at both ends, on the same paths.
+(`model_overrides.common_jumps.share`), and the response gives the price at both ends. Those two runs are
+capped in paths as the greeks run is, so that a long request keeps its time; under the cap they are the
+price's own paths.
 Library products at their default terms, synthetic fits (jump intensities 1, 0.5 and 0.8 a year, mean
 -10 %), correlation 0.6, 20,000 paths:
 
