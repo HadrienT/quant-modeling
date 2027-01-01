@@ -44,8 +44,10 @@ maturities to 0.451, 0.439, 0.459 and 0.454. Two consequences:
 - each jump parameter is held near a published estimate by a penalty worth 10 bp of vol one prior
   width away (Bakshi, Cao and Chen 1997 for the normal jumps, Kou 2002 § 5.2 for the exponential
   ones). Without it the fit drifts along a flat valley and a small change of the quotes gives another
-  set of jumps. The usual reference on regularising this problem, Cont and Tankov (2004), was not at
-  hand: the penalty is our choice, not theirs;
+  set of jumps: least squares alone are ill-posed here (Cont and Tankov 2004, § 3). The penalty is their
+  Tikhonov one (§ 3.2.1), a squared distance to a prior. They prefer the relative entropy for a whole Lévy
+  measure, which has no natural distance; three or four parameters have one. Its weight is fixed, where they
+  set it from the bid-ask of the quotes, which the smoothed surface does not carry;
 - the response carries the **profile**, the fits with $\lambda$ held, and the page shows it: a product
   whose price moves from one line to the next has a price the vanillas do not give.
 
@@ -75,10 +77,13 @@ has its single-name price (tested against COS). Merton and Kou stay on one under
 **Spots.** Brownians correlated by the historical correlation $R$. Each variance's is
 $Z^v_i = \rho_i Z^S_i + \sqrt{1 - \rho_i^2}\,\varepsilon_i$ with independent $\varepsilon_i$, so the joint matrix is
 always a correlation matrix, and two variances are correlated through their spots only
-(Kebaier and Lelong, arXiv 1510.03590, § 5.5; arXiv 2309.14784, eq. 3.1).
+(Dimitroff, Lorenz and Szimayer, Assumption 2.1 of the 2009 version, exactly; Kebaier and Lelong, arXiv
+1510.03590, § 5.5; arXiv 2309.14784, eq. 3.1).
 
 **Jumps.** A Poisson clock common to all, of intensity $\lambda_c = s \min_i \lambda_i$, and one of their own
-each, of intensity $\lambda_i - \lambda_c$: the systematic and individual jumps of Bae, Kang and Kim (2011,
+each, of intensity $\lambda_i - \lambda_c$: a common Poisson shock model (Lindskog and McNeil 2003, whose § 5.5
+moves the common share with every individual intensity held, as the two ends below do; Xu and Zheng 2009 with
+jumps of a fixed size), with the systematic and individual jumps of Bae, Kang and Kim (2011,
 § 2.1.1), here of one size law per underlying so that its own fit is kept. At a common jump the log-sizes
 are jointly normal, as theirs and as Boen and in 't Hout's (arXiv 1901.03839, § 2); their correlation is a
 parameter of its own there, and is $R$ here for want of data.
@@ -98,7 +103,9 @@ Library products at their default terms, synthetic fits (jump intensities 1, 0.5
 
 Part of that is correlation: $R$ is that of the diffusions, and common jumps add to the correlation of the
 returns. The historical matrix is measured on returns that hold jumps, so it is not split between the
-two; the page names it "of the diffusions".
+two; the page names it "of the diffusions". Dimitroff, Lorenz and Szimayer correct it for the variances'
+own randomness (§ 2.3: the correlation of returns is not that of the Brownians); doing so here, jumps
+included, is the natural next step if someone needs it.
 
 **Simulation.** The variance does not see the jumps and only the dates' spots are read, so the jumps are
 drawn once per date (`BrownianLayout::tail`), not once per step. The variance steps by QE for the price at
@@ -124,8 +131,8 @@ and a GPU kernel, until someone needs the speed.
 
 In the knowledge base: Bates (1996), Merton (1976), Kou (2002), Kou and Wang (2004), Bakshi, Cao and
 Chen (1997), Lewis (2001), Andersen (2008), Broadie, Chernov and Johannes (2009), Bae, Kang and
-Kim (2011), Boen and in 't Hout (2019), Kebaier and Lelong (2015). Missing from it, and
-wanted: Cont and Tankov, "Non-parametric calibration of jump-diffusion option pricing models" (2004)
-and *Financial Modelling with Jump Processes*; Dimitroff, Lorenz and Szimayer, "A parsimonious
-multi-asset Heston model" (2011); Lindskog and McNeil, "Common Poisson shock models" (2003); Xu and
-Zheng (2009), basket options with common and individual jumps.
+Kim (2011), Boen and in 't Hout (2019), Kebaier and Lelong (2015). Added on 2027-01-01 and read since: Cont
+and Tankov, "Non-parametric calibration of jump-diffusion option pricing models" (2004) and *Financial
+Modelling with Jump Processes* (2004); Dimitroff, Lorenz and Szimayer, "A parsimonious multi-asset Heston
+model" (working paper of 2009, published 2011); Lindskog and McNeil, "Common Poisson shock models" (2003); Xu
+and Zheng, "Approximate basket options valuation for a jump-diffusion model" (2009).
