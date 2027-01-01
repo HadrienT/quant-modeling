@@ -47,6 +47,14 @@ Tout le reste est là-bas, et y est canonique :
   tasks queued or running; a finished task readable for an hour). The run is
   a `backtest.run` event of kind `hedging`, replayed like the others. The
   strategy runs stay synchronous: two seconds.
+- **The hedging tab answers a decision** (2027-01-01): the option is sold or bought, and the page opens on
+  the price to quote, the fair price plus or minus a margin (break-even, a chosen probability of loss,
+  expected shortfall). One method, the `focus`, is run again at 10, 25, 50, 100 and 200 rebalancings on the
+  same paths (`frequency_study`): its risk falls as 1/√N (Derman and Kamal 1999), its costs rise as √N
+  (Leland 1985), and the page names the fewest rebalancings whose margin cannot be told from the lowest.
+  `vega_hedge` adds a second option, sized at each date to bring the vega to zero. The worlds of Merton and
+  Bates add jumps, with the parameter names of the pricing page (`jump_intensity`, `jump_mean`,
+  `jump_vol`). All of it is computed by the engine (quant-backtest ADR-032).
 - **The trials journal is done** (2026-11-17). The deflated Sharpe ratio
   counts, beside the request's grid, every other configuration recorded on
   the same universe and period: the strategy and validation `backtest.run`

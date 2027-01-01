@@ -4116,6 +4116,52 @@
         "title": "FraInput",
         "type": "object"
       },
+      "FrequencyPoint": {
+        "properties": {
+          "costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "margins": {
+            "$ref": "#/components/schemas/Margins"
+          },
+          "rebalances": {
+            "title": "Rebalances",
+            "type": "integer"
+          },
+          "standard_deviation": {
+            "$ref": "#/components/schemas/Metric"
+          }
+        },
+        "required": [
+          "rebalances",
+          "standard_deviation",
+          "costs",
+          "margins"
+        ],
+        "title": "FrequencyPoint",
+        "type": "object"
+      },
+      "FrequencyStudy": {
+        "properties": {
+          "hedge": {
+            "title": "Hedge",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/FrequencyPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hedge",
+          "points"
+        ],
+        "title": "FrequencyStudy",
+        "type": "object"
+      },
       "FrtbCapital": {
         "description": "The capital of the portfolio under one rule set, in USD.",
         "properties": {
@@ -5429,6 +5475,9 @@
             "title": "Convention",
             "type": "string"
           },
+          "costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
           "discretisation_noise": {
             "anyOf": [
               {
@@ -5471,6 +5520,15 @@
             "title": "Histogram",
             "type": "array"
           },
+          "inception_vega": {
+            "description": "Per unit of volatility.",
+            "title": "Inception Vega",
+            "type": "number"
+          },
+          "inception_volatility": {
+            "title": "Inception Volatility",
+            "type": "number"
+          },
           "kurtosis": {
             "anyOf": [
               {
@@ -5485,6 +5543,9 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "margins": {
+            "$ref": "#/components/schemas/Margins"
           },
           "mean": {
             "$ref": "#/components/schemas/Metric"
@@ -5570,7 +5631,11 @@
           "option_step_deviation",
           "uncalibrated_steps",
           "convention",
-          "histogram"
+          "histogram",
+          "costs",
+          "margins",
+          "inception_volatility",
+          "inception_vega"
         ],
         "title": "HedgeResult",
         "type": "object"
@@ -5625,6 +5690,31 @@
             "title": "Cost Rate",
             "type": "number"
           },
+          "focus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "black_scholes_fixed",
+                  "black_scholes_implied",
+                  "skew_adjusted",
+                  "minimum_variance",
+                  "true_model"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The hedge of `frequency_study` and `vega_hedge`, one of `hedges`. Default: the first.",
+            "title": "Focus"
+          },
+          "frequency_study": {
+            "default": false,
+            "description": "Run the focus at several rebalancing frequencies too.",
+            "title": "Frequency Study",
+            "type": "boolean"
+          },
           "hedge_volatility": {
             "anyOf": [
               {
@@ -5660,6 +5750,14 @@
             "title": "Is Call",
             "type": "boolean"
           },
+          "loss_probability": {
+            "default": 0.05,
+            "description": "The tail the margins are set on.",
+            "maximum": 0.5,
+            "minimum": 0.01,
+            "title": "Loss Probability",
+            "type": "number"
+          },
           "maturity": {
             "default": 0.5,
             "description": "Years.",
@@ -5688,6 +5786,16 @@
             "title": "Seed",
             "type": "integer"
           },
+          "side": {
+            "default": "buyer",
+            "description": "Who holds the option and hedges it.",
+            "enum": [
+              "buyer",
+              "seller"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
           "strike": {
             "default": 1.0,
             "description": "As a multiple of the spot.",
@@ -5695,6 +5803,16 @@
             "minimum": 0.5,
             "title": "Strike",
             "type": "number"
+          },
+          "vega_hedge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VegaHedge"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "world": {
             "$ref": "#/components/schemas/HedgingWorld"
@@ -5738,6 +5856,21 @@
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"
           },
+          "focus": {
+            "description": "The hedge studied further.",
+            "title": "Focus",
+            "type": "string"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrequencyStudy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hedges": {
             "items": {
               "$ref": "#/components/schemas/HedgeResult"
@@ -5749,6 +5882,11 @@
             "title": "Is Call",
             "type": "boolean"
           },
+          "loss_probability": {
+            "default": 0.05,
+            "title": "Loss Probability",
+            "type": "number"
+          },
           "maturity": {
             "title": "Maturity",
             "type": "number"
@@ -5757,10 +5895,29 @@
             "title": "Premium",
             "type": "number"
           },
+          "side": {
+            "default": "buyer",
+            "enum": [
+              "buyer",
+              "seller"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
           "strike": {
             "description": "In currency.",
             "title": "Strike",
             "type": "number"
+          },
+          "vega_hedge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VegaHedgeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "world": {
             "additionalProperties": true,
@@ -5777,6 +5934,7 @@
           "premium",
           "hedges",
           "bins",
+          "focus",
           "data",
           "engine",
           "compute_ms"
@@ -5794,6 +5952,30 @@
             "title": "Dividend Yield",
             "type": "number"
           },
+          "jump_intensity": {
+            "default": 1.0,
+            "description": "Jumps per year (merton and bates).",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Jump Intensity",
+            "type": "number"
+          },
+          "jump_mean": {
+            "default": -0.1,
+            "description": "Mean log jump.",
+            "maximum": 1.5,
+            "minimum": -1.5,
+            "title": "Jump Mean",
+            "type": "number"
+          },
+          "jump_vol": {
+            "default": 0.1,
+            "description": "Standard deviation of a log jump.",
+            "maximum": 1.5,
+            "minimum": 0.0,
+            "title": "Jump Vol",
+            "type": "number"
+          },
           "kappa": {
             "default": 2.0,
             "exclusiveMinimum": 0.0,
@@ -5805,7 +5987,9 @@
             "default": "heston",
             "enum": [
               "black_scholes",
-              "heston"
+              "merton",
+              "heston",
+              "bates"
             ],
             "title": "Model",
             "type": "string"
@@ -5860,7 +6044,7 @@
           },
           "volatility": {
             "default": 0.2,
-            "description": "Black-Scholes world.",
+            "description": "Between jumps, in a world without Heston's variance.",
             "exclusiveMinimum": 0.0,
             "maximum": 2.0,
             "title": "Volatility",
@@ -8547,6 +8731,27 @@
         "title": "MakerStatus",
         "type": "object"
       },
+      "Margins": {
+        "description": "To add to the price of an option sold, or to take off that of an option\nbought: currency, at inception.",
+        "properties": {
+          "break_even": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "expected_shortfall": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "loss_probability": {
+            "$ref": "#/components/schemas/Metric"
+          }
+        },
+        "required": [
+          "break_even",
+          "loss_probability",
+          "expected_shortfall"
+        ],
+        "title": "Margins",
+        "type": "object"
+      },
       "MarketHistoryPoint": {
         "properties": {
           "close": {
@@ -9743,6 +9948,51 @@
           "event"
         ],
         "title": "OptionJournal",
+        "type": "object"
+      },
+      "OptionPosition": {
+        "description": "What the second option did.",
+        "properties": {
+          "initial_price": {
+            "title": "Initial Price",
+            "type": "number"
+          },
+          "initial_quantity": {
+            "description": "Per option hedged; negative: sold.",
+            "title": "Initial Quantity",
+            "type": "number"
+          },
+          "kept_fraction": {
+            "description": "Share of the dates on which the vega could not be brought to zero within the largest quantity allowed.",
+            "title": "Kept Fraction",
+            "type": "number"
+          },
+          "maturity": {
+            "title": "Maturity",
+            "type": "number"
+          },
+          "option_costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "share_costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "strike": {
+            "description": "In currency.",
+            "title": "Strike",
+            "type": "number"
+          }
+        },
+        "required": [
+          "strike",
+          "maturity",
+          "initial_quantity",
+          "initial_price",
+          "share_costs",
+          "option_costs",
+          "kept_fraction"
+        ],
+        "title": "OptionPosition",
         "type": "object"
       },
       "OptionSmileOut": {
@@ -20234,6 +20484,54 @@
           "ahead"
         ],
         "title": "VarTask",
+        "type": "object"
+      },
+      "VegaHedge": {
+        "description": "A second option, of the same type, held against the vega of the first.",
+        "properties": {
+          "cost_rate": {
+            "default": 0.01,
+            "description": "Cost of a trade, as a fraction of the option's price.",
+            "maximum": 0.1,
+            "minimum": 0.0,
+            "title": "Cost Rate",
+            "type": "number"
+          },
+          "maturity": {
+            "default": 1.0,
+            "description": "Years; not before the hedged option's.",
+            "maximum": 4.0,
+            "minimum": 0.05,
+            "title": "Maturity",
+            "type": "number"
+          },
+          "strike": {
+            "default": 1.0,
+            "description": "As a multiple of the spot.",
+            "maximum": 1.5,
+            "minimum": 0.5,
+            "title": "Strike",
+            "type": "number"
+          }
+        },
+        "title": "VegaHedge",
+        "type": "object"
+      },
+      "VegaHedgeResult": {
+        "properties": {
+          "option": {
+            "$ref": "#/components/schemas/OptionPosition"
+          },
+          "result": {
+            "$ref": "#/components/schemas/HedgeResult",
+            "description": "The focus with the second option."
+          }
+        },
+        "required": [
+          "option",
+          "result"
+        ],
+        "title": "VegaHedgeResult",
         "type": "object"
       },
       "WalkForward": {

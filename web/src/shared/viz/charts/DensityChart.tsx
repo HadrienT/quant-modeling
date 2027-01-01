@@ -42,6 +42,7 @@ export function DensityChart({
 	histograms = [],
 	curves = [],
 	markers = [],
+	labelMarkers = false,
 	xLabel,
 	xFormat = (v) => v.toFixed(0),
 	height = 260,
@@ -53,6 +54,8 @@ export function DensityChart({
 	histograms?: DensityHistogram[];
 	curves?: DensityCurve[];
 	markers?: { label: string; x: number }[];
+	/** Write each marker's label at its top, on the side away from the centre. */
+	labelMarkers?: boolean;
 	xLabel?: string;
 	xFormat?: (v: number) => string;
 	height?: number;
@@ -153,13 +156,25 @@ export function DensityChart({
 							/>
 						))}
 						{markers.map((m) => (
-							<Line
-								key={m.label}
-								from={{ x: xScale(m.x), y: 0 }}
-								to={{ x: xScale(m.x), y: innerHeight }}
-								stroke={t.inkMuted}
-								strokeDasharray="2 3"
-							/>
+							<g key={m.label}>
+								<Line
+									from={{ x: xScale(m.x), y: 0 }}
+									to={{ x: xScale(m.x), y: innerHeight }}
+									stroke={t.inkMuted}
+									strokeDasharray="2 3"
+								/>
+								{labelMarkers && (
+									<text
+										x={xScale(m.x) + (m.x < (x0 + x1) / 2 ? -5 : 5)}
+										y={9}
+										textAnchor={m.x < (x0 + x1) / 2 ? "end" : "start"}
+										fill={t.inkSecondary}
+										fontSize={11}
+									>
+										{m.label}
+									</text>
+								)}
+							</g>
 						))}
 					</>
 				)}
