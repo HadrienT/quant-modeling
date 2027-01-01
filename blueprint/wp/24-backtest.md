@@ -55,6 +55,10 @@ Tout le reste est là-bas, et y est canonique :
   `vega_hedge` adds a second option, sized at each date to bring the vega to zero. The worlds of Merton and
   Bates add jumps, with the parameter names of the pricing page (`jump_intensity`, `jump_mean`,
   `jump_vol`). All of it is computed by the engine (quant-backtest ADR-032).
+- **The hedging tab takes seconds** (2027-01-01): one engine call for the hedges and one for the
+  frequencies (`hedging_backtests`, quant-backtest ADR-033), on shared paths and prices. The default form
+  goes from 9 s to 1.5 s on four cores, and the cap of paths from 10,000 to 20,000 (Heston, Bates) and
+  50,000 (Merton). A run recorded before replays to about 1e-6 of the P&L of a path, not to the bit.
 - **The trials journal is done** (2026-11-17). The deflated Sharpe ratio
   counts, beside the request's grid, every other configuration recorded on
   the same universe and period: the strategy and validation `backtest.run`
