@@ -104,6 +104,8 @@ HESTON_ADJOINT_STEPS_PER_YEAR = 504
 HESTON_BUMP_REFINEMENT = 2
 
 
+#: (Bates's, on the CPU alone, steps 504 times a year and shares this budget: a
+#: one-year product on 16,384 paths, 4 s on two cores.)
 #: Heston-Hull-White's adjoint run costs the CPU's tape about six times the
 #: price run, so it takes fewer paths: at most this many, and at most this many
 #: path-steps in all (a 5-year product at 64 steps a year: 32,768 paths, about
@@ -125,8 +127,23 @@ def _grid_steps(times, steps_per_year: int) -> int:
     return max(steps, 1)
 
 
+def _script_steps(
+    req, script: str, valuation_date, fixings: Dict, steps_per_year: int
+) -> int:
+    """_grid_steps of a script: every date it expands to, a schedule()'s
+    included."""
+    ahead = qm.validate_script(
+        script,
+        valuation_date.isoformat(),
+        req.day_count,
+        historical_fixings=fixings,
+        past_rights_unexercised=True,  # only the dates matter here
+    )["events"]
+    return _grid_steps([e["t"] for e in ahead], steps_per_year)
+
+
 def _hhw_adjoint_paths(req, steps: int) -> int:
-    """The paths of a Heston-Hull-White risk run of this many steps: under
+    """The paths of a Heston-Hull-White or Bates risk run of this many steps: under
     Sobol, a count the engine runs as it is (it rounds each replicate to a
     power of two, up as well as down)."""
     cap = min(HHW_ADJOINT_PATHS, max(HHW_ADJOINT_PATH_STEPS // steps, 1_000))
@@ -137,7 +154,7 @@ def _hhw_adjoint_paths(req, steps: int) -> int:
 
 
 def _risk_run_steps(req, model: str, price_steps: int) -> Dict:
-    """How a Heston or SLV risk run steps, against its price run (issue #888).
+    """How a Heston, Bates or SLV risk run steps, against its price run (#888).
     Under both, the bumped prices behind the variance risks below Feller step
     the variance by QE. Under Heston, Euler's bias on those risks is larger than
     their noise; under SLV it is smaller than one run's error, and QE is taken
@@ -169,7 +186,7 @@ def _steps_per_year(req, model: str, script: str = "", valuation_date=None) -> i
         from .stochastic_vol import SLV_STEPS_PER_YEAR
 
         return SLV_STEPS_PER_YEAR
-    if model not in ("heston", "heston_hull_white"):  # both step v by QE
+    if model not in ("heston", "bates", "heston_hull_white"):  # step v by QE
         return DEFAULT_STEPS_PER_YEAR
     steps = HESTON_STEPS_PER_YEAR
     life = _script_life(script, valuation_date)
@@ -406,6 +423,30 @@ def _calibration_of(market, sv, model: str) -> Dict:
             "steps_per_year": sv.leverage_steps_per_year,
         }
     return out
+
+
+def _jumps_of(market, fit) -> Dict:
+    """A calibration with jumps (jump_models.JumpFit), for the response."""
+    from . import jump_models, stochastic_vol
+
+    def listed(params: Dict[str, float]) -> List[Dict]:
+        names = jump_models.PARAMETERS[fit.model]
+        return [{"name": n, "value": params[n]} for n in names]
+
+    return {
+        "parameters": listed(fit.params),
+        "iv_rmse": fit.iv_rmse,
+        "iv_worst": fit.iv_worst,
+        "n_quotes": fit.n_quotes,
+        "n_maturities": fit.n_maturities,
+        "heston_iv_rmse": fit.heston_iv_rmse,
+        "feller": jump_models.feller(fit.params),
+        "horizon": stochastic_vol.fit_horizon(market),
+        "profile": [
+            {"parameters": listed(p["params"]), "iv_rmse": p["iv_rmse"]}
+            for p in fit.profile
+        ],
+    }
 
 
 def _local_vol_markets(req: ScriptRequest, m) -> Tuple[Optional[list], str]:
@@ -2554,7 +2595,7 @@ def price_script(
     `preintegrated`: the adjoint risks integrate the script's thresholds
     along the spot's own Brownian motion (#747); qm.PreintegrationRefused
     when the script or the model does not allow it (_preintegrated_greeks)."""
-    from . import market_snapshot, stochastic_vol
+    from . import jump_models, market_snapshot, stochastic_vol
 
     if req.precision is not None:
         return precision.price_to_precision(
@@ -2574,7 +2615,7 @@ def price_script(
 
     market_warnings: List[Dict] = []
     valuation_date = req.valuation_date
-    market = None
+    market, jump_fit = None, None
     if req.ticker and (
         req.model not in ("black_scholes", "hull_white") or req.spot is None
     ):
@@ -2617,8 +2658,17 @@ def price_script(
             raise ValueError(
                 f"model='rough_bergomi' cannot be calibrated: {exc}"
             ) from exc
+    if model in jump_models.MODELS:
+        try:
+            with phase("calibration"):
+                jump_fit = jump_models.calibrate(market, model)
+        except jump_models.JumpCalibrationUnavailable as exc:
+            raise ValueError(f"model='{model}' cannot be calibrated: {exc}") from exc
     if market is not None:
         choice["calibration"] = _calibration_of(market, sv, model)
+        if jump_fit is not None:
+            choice["calibration"]["seconds"] = jump_fit.seconds
+            choice["calibration"]["jumps"] = _jumps_of(market, jump_fit)
         if rv is not None:
             choice["calibration"]["seconds"] = rv.seconds
             choice["calibration"]["rough_bergomi"] = {
@@ -2634,7 +2684,12 @@ def price_script(
                 "n_maturities": rv.n_maturities,
                 "mc_vol_error": rv.mc_vol_error,
             }
-    if market is not None and model in ("heston", "slv", "heston_hull_white"):
+    if market is not None and model in (
+        "heston",
+        "slv",
+        "heston_hull_white",
+        *jump_models.MODELS,
+    ):
         # Heston is fitted up to the last expiry with a market forward (#671).
         horizon = stochastic_vol.horizon_warning(market, model)
         if horizon is not None:
@@ -2723,6 +2778,7 @@ def price_script(
         dividend = carry.dividend
         carry_kwargs = carry.kwargs()
         market_warnings = market_warnings + carry.warnings
+    jumps = dict(jump_fit.params) if jump_fit is not None else {}
     leverage = list(sv.leverage_flat) if (sv is not None and model == "slv") else []
     rough = {"H": rv.H, "eta": rv.eta, "rho": rv.rho} if rv is not None else {}
     if (
@@ -2741,9 +2797,18 @@ def price_script(
 
         hw_curve = (req.hull_white or HullWhiteInputs()).curve
         edited = model_scenario.apply_single(
-            req.model_overrides, model, market, sv, rv, vol, hw_params, hw_curve
+            req.model_overrides,
+            model,
+            market,
+            sv,
+            rv,
+            vol,
+            hw_params,
+            hw_curve,
+            jumps=jump_fit,
         )
         heston, rough, vol = edited.heston, edited.rough_bergomi, edited.vol
+        jumps = edited.jumps
         hw_params = edited.hull_white
         choice["scenario"] = edited.scenario
         market_warnings = market_warnings + edited.warnings
@@ -2758,6 +2823,12 @@ def price_script(
         vol = vol * scale if vol else vol
         if model in ("heston", "heston_hull_white") and heston:
             heston = _scaled_heston(heston, scale)
+        jumps = jump_models.scaled(jumps, scale)
+    jump_kwargs: Dict = {}
+    if jumps:
+        engine = jump_models.engine_inputs(model, jumps)
+        heston, vol = engine["heston"], engine["vol"]
+        jump_kwargs = {"jumps": engine["jumps"]}
 
     script, fixings = _fix_past(req, req.script, valuation_date, [spot], start_today)
     with (
@@ -2842,6 +2913,7 @@ def price_script(
                     else {}
                 ),
                 **carry_kwargs,
+                **jump_kwargs,
                 # The market's forward curve (WP 32 F5): every date of the
                 # script reads its own forward and discount.
                 **(
@@ -2854,30 +2926,38 @@ def price_script(
             )
 
         second = req.second_order and req.greeks_method == "aad"
-        if model in ("heston", "slv"):
+        if model in ("heston", "slv", "bates"):
+            risk_steps = _risk_run_steps(req, model, price_steps)
+            if model == "bates" and req.greeks_method == "aad":
+                risk_paths = _hhw_adjoint_paths(
+                    req,
+                    _script_steps(
+                        req,
+                        script,
+                        valuation_date,
+                        fixings,
+                        risk_steps.get("steps_per_year", price_steps),
+                    ),
+                )
+                if risk_paths < req.n_paths:
+                    risk_steps["n_paths"] = risk_paths
             result = _qe_price_euler_risks(
                 run,
                 req.greeks_method,
                 second,
                 greeks_only,
-                _risk_run_steps(req, model, price_steps),
-                warn_of_the_step=model == "heston",
+                risk_steps,
+                warn_of_the_step=model != "slv",
             )
-            if model == "heston" and greeks_only and req.greeks_method == "aad":
+            if model != "slv" and greeks_only and req.greeks_method == "aad":
                 market_warnings += _coarse_step_note(req.steps_per_year)
         elif model == "heston_hull_white":
             risk_paths = req.n_paths
             if req.greeks_method == "aad":
-                # every date the script expands to, a schedule()'s included
-                ahead = qm.validate_script(
-                    script,
-                    valuation_date.isoformat(),
-                    req.day_count,
-                    historical_fixings=fixings,
-                    past_rights_unexercised=True,  # only the dates matter here
-                )["events"]
-                steps = _grid_steps([e["t"] for e in ahead], price_steps)
-                risk_paths = _hhw_adjoint_paths(req, steps)
+                risk_paths = _hhw_adjoint_paths(
+                    req,
+                    _script_steps(req, script, valuation_date, fixings, price_steps),
+                )
             result = _price_then_adjoint(
                 run, req.greeks_method, greeks_only, risk_paths
             )
@@ -2949,7 +3029,16 @@ def _heston_inputs(req, market, sv) -> Dict:
 #: The models that step on the market's forward curve (WP 32): the
 #: single-underlying equity ones. Hull-White keeps its own rates curve.
 CURVE_MODELS = frozenset(
-    ("black_scholes", "local_vol", "heston", "slv", "rough_bergomi")
+    (
+        "black_scholes",
+        "local_vol",
+        "heston",
+        "slv",
+        "rough_bergomi",
+        "bates",
+        "merton",
+        "kou",
+    )
 )
 
 
@@ -3078,7 +3167,7 @@ def _qe_price_euler_risks(
     risk_steps: Optional[Dict] = None,
     warn_of_the_step: bool = True,
 ) -> Dict:
-    """Heston and SLV (#317): the price run steps the variance by Andersen's
+    """Heston, Bates and SLV (#317): the price run steps the variance by Andersen's
     QE, nearly unbiased at the page's steps where full-truncation Euler is
     not (SPY's fit, 2 kappa theta / xi^2 = 0.13: Euler +0.3 % on a 1y ATM
     call at 252 steps a year, QE within its noise at 32). The adjoint risks
@@ -3093,7 +3182,8 @@ def _qe_price_euler_risks(
     that same rule, under QE.
 
     `risk_steps` (_risk_run_steps): the adjoint run's own steps (Heston), and
-    how the bumped prices behind its variance risks step. `warn_of_the_step`:
+    how the bumped prices behind its variance risks step; its paths, when fewer
+    than the price's (Bates). `warn_of_the_step`:
     say when the two runs' prices part (_schemes_part_warning, Heston)."""
     risk_steps = risk_steps or {}
     if greeks_method != "aad":
@@ -3133,8 +3223,18 @@ def _qe_price_euler_risks(
         priced.get("diagnostics", "")
         + " | greeks from a second, adjoint run stepping the variance by Euler"
         + (f" at {steps} steps/yr" if steps else "")
+        + (
+            f"{path_budget.CAPPED_ADJOINT}{risk_steps['n_paths']:,}"
+            if "n_paths" in risk_steps
+            else ""
+        )
         + f" (its price {risks['npv']:.6g}); the price is the QE run's"
     )
+    refused = re.search(
+        r" \| no second-order risks \(.+\)", risks.get("diagnostics", "")
+    )
+    if second_order and refused:  # why, where the page looks for it
+        merged["diagnostics"] += refused.group(0)
     return merged
 
 

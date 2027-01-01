@@ -250,8 +250,12 @@ def fit_horizon(market: LocalVolMarket) -> Optional[float]:
     return forward_horizon(market) if slices_past_horizon(market) else None
 
 
+#: What horizon_warning says was fitted, when it is not Heston itself.
+_FITTED = {"bates": "Bates", "merton": "Merton", "kou": "Kou"}
+
+
 def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, str]]:
-    """The response's warning when the Heston fit left slices out
+    """The response's warning when `model`'s fit left slices out
     (slices_past_horizon), None when it fitted every one: the fit's horizon
     is then the last expiry with a market forward, and a product past it
     reads the Heston dynamics extrapolated."""
@@ -266,7 +270,7 @@ def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, st
         "code": "heston_fit_beyond_last_expiry",
         "severity": "warning",
         "message": (
-            f"model='{model}': Heston is fitted up to {horizon:.2f}y, the last "
+            f"model='{model}': {_FITTED.get(model, 'Heston')} is fitted up to {horizon:.2f}y, the last "
             f"{market.ticker} option expiry with a market forward "
             f"({expiry.isoformat()}). The surface's slices past it ({listed}) are "
             + (
@@ -282,11 +286,13 @@ def horizon_warning(market: LocalVolMarket, model: str) -> Optional[Dict[str, st
 
 def heston_targets(
     market: LocalVolMarket,
+    min_ttm: float = MIN_TTM,
 ) -> Tuple[List[float], List[float], List[float]]:
     """(strikes, ttms, implied vols) read off the SVI slices, k = ln(K/F_T)
     at the snapshot's spot, rate and dividend (the calibration's own
     convention, see LocalVolMarket.svi_slices). No slice past the last
-    expiry with a market forward (forward_horizon, #671)."""
+    expiry with a market forward (forward_horizon, #671), none shorter than
+    `min_ttm` (jump_models reads shorter ones than Heston)."""
     strikes: List[float] = []
     ttms: List[float] = []
     vols: List[float] = []
@@ -295,7 +301,7 @@ def heston_targets(
     # of this Heston, so both must see the same surface.
     for sl in surface_slices(market.svi_slices):
         T = float(sl["ttm"])
-        if T < MIN_TTM or _past_horizon(T, horizon):
+        if T < min_ttm or _past_horizon(T, horizon):
             continue
         w_atm = _svi_w(sl, 0.0)
         if not w_atm > 0.0:

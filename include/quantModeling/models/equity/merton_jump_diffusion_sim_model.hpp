@@ -3,12 +3,15 @@
 
 #include "quantModeling/aad/number.hpp"
 #include "quantModeling/core/types.hpp"
+#include "quantModeling/models/equity/curve_carry.hpp"
+#include "quantModeling/models/equity/last_step.hpp"
 #include "quantModeling/models/simulation_model.hpp"
 #include "quantModeling/utils/stats.hpp"
 
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -64,33 +67,50 @@ namespace quantModeling
         /// caches pointers into *this* object's own members, so a naive
         /// copy would leave them pointing at the original.
         MertonJumpDiffusionSimModel(const MertonJumpDiffusionSimModel &other)
-            : s0_(other.s0_), r_(other.r_), q_(other.q_), sigma_(other.sigma_), lambda_(other.lambda_), jump_mean_(other.jump_mean_), jump_vol_(other.jump_vol_), timeline_(other.timeline_), defline_(other.defline_), steps_(other.steps_), sim_dim_(other.sim_dim_)
+            : s0_(other.s0_), r_(other.r_), q_(other.q_), sigma_(other.sigma_), lambda_(other.lambda_), jump_mean_(other.jump_mean_), jump_vol_(other.jump_vol_), carry_(other.carry_), timeline_(other.timeline_), defline_(other.defline_), steps_(other.steps_), sim_dim_(other.sim_dim_)
         {
             set_param_pointers();
         }
 
         std::size_t n_underlyings() const override { return 1; }
 
+        /// WP 32 F2: each step's rate is the curve's carry over it plus r,
+        /// and discounting reads its DF(t); r and q become parallel shifts.
+        bool set_forward_curve(const ForwardCurve &curve) override
+        {
+            carry_.emplace(curve);
+            set_param_pointers(); // the pillar shifts (WP 32 F3)
+            return true;
+        }
+
         void init(const TimeLine &product_timeline,
                   const std::vector<SampleDef> &defline) override
         {
-            refuse_step_monitors(defline, "MertonJumpDiffusionSimModel");
+            refuse_bridge_survivals(defline, "MertonJumpDiffusionSimModel"); // lastStep*: generate_path
+            refuse_knock_outs(defline, "MertonJumpDiffusionSimModel");
             using std::exp;
 
             timeline_ = canonical_timeline(product_timeline);
             defline_ = defline;
+            if (carry_)
+            {
+                carry_->set_steps(timeline_);
+                carry_->set_events(timeline_, defline_);
+            }
 
             // k = E[Y - 1], the compensator -- computed once, T-typed: it is
             // a deterministic function of jump_mean/jump_vol, used by every
             // path regardless of how many jumps that path itself draws.
             const T k = exp(jump_mean_ + 0.5 * jump_vol_ * jump_vol_) - 1.0;
-            const T mu = r_ - q_ - 0.5 * sigma_ * sigma_ - lambda_ * k;
+            // The step's drift but for its rate: r, or the curve's carry plus r.
+            const T mu = -q_ - 0.5 * sigma_ * sigma_ - lambda_ * k;
 
             steps_.clear();
             sim_dim_ = 0;
             Time t_prev = 0.0;
-            for (const Time t : timeline_)
+            for (std::size_t i = 0; i < timeline_.size(); ++i)
             {
+                const Time t = timeline_[i];
                 Step s;
                 s.t = t;
                 s.draws = (t > TIMELINE_EPS);
@@ -99,7 +119,7 @@ namespace quantModeling
                     using std::sqrt;
                     const Time dt = t - t_prev;
                     s.dt = dt;
-                    s.drift = mu * dt;
+                    s.drift = ((carry_ ? carry_->step_rate(i, r_) : r_) + mu) * dt;
                     s.vol_sqrt_dt = sigma_ * sqrt(dt);
                     sim_dim_ += 3; // diffusion, jump-count, jump-sum -- see generate_path()
                 }
@@ -161,9 +181,19 @@ namespace quantModeling
 
                 Sample<T> &smp = path[i];
                 smp.spots.assign(1, S);
-                smp.numeraire = exp(r_ * st.t);
-
                 const SampleDef &def = defline_[i];
+                // lastStep*(): the last step is a mixture, so the slot is the
+                // payoff of the simulated spot, an unbiased estimate.
+                if (!def.monitors.empty())
+                    mc::fill_last_step(def, smp, S, T(0.0));
+                if (def.inst_vol) // the diffusion's, jumps aside
+                    smp.inst_vol = sigma_;
+                if (carry_)
+                {
+                    carry_->write_rates(def, i, st.t, S, r_, q_, smp);
+                    continue;
+                }
+                smp.numeraire = exp(r_ * st.t);
                 smp.discounts.resize(def.discount_mats.size());
                 for (std::size_t m = 0; m < def.discount_mats.size(); ++m)
                     smp.discounts[m] = exp(-r_ * (def.discount_mats[m] - st.t));
@@ -174,8 +204,6 @@ namespace quantModeling
                     const Time mat = def.forward_mats[m];
                     smp.forwards[m] = S * exp((r_ - q_) * (mat - st.t));
                 }
-                if (def.inst_vol) // the diffusion's, jumps aside
-                    smp.inst_vol = sigma_;
             }
         }
 
@@ -199,11 +227,18 @@ namespace quantModeling
         }
 
         const std::vector<T *> &parameters() const override { return params_; }
-        const std::vector<std::string> &parameter_labels() const override
+        const std::vector<std::string> &parameter_labels() const override { return labels_; }
+
+        /// The steps are exact and compensated: S(t) / N(t) is a martingale.
+        bool exact_between_dates() const override { return true; }
+        bool deflated_spot_mean(std::size_t asset, Time t, Real &mean) const override
         {
-            static const std::vector<std::string> labels{
-                "spot", "rate", "div", "vol", "jump_intensity", "jump_mean", "jump_vol"};
-            return labels;
+            if (asset != 0)
+                return false;
+            mean = to_double(s0_) * std::exp(-to_double(q_) * t);
+            if (carry_)
+                mean *= carry_->deflated_spot_ratio(t);
+            return true;
         }
 
       private:
@@ -241,6 +276,9 @@ namespace quantModeling
         void set_param_pointers()
         {
             params_ = {&s0_, &r_, &q_, &sigma_, &lambda_, &jump_mean_, &jump_vol_};
+            labels_ = {"spot", "rate", "div", "vol", "jump_intensity", "jump_mean", "jump_vol"};
+            if (carry_)
+                carry_->append_parameters(params_, labels_);
         }
 
         // The last generate_path()'s jump count and simulated time, for
@@ -248,11 +286,13 @@ namespace quantModeling
         mutable double path_jumps_ = 0.0;
         mutable double path_time_ = 0.0;
         T s0_{}, r_{}, q_{}, sigma_{}, lambda_{}, jump_mean_{}, jump_vol_{};
+        std::optional<ModelCurve<T>> carry_; // WP 32: r_, q_ are then shifts over it
         TimeLine timeline_;
         std::vector<SampleDef> defline_;
         std::vector<Step> steps_;
         std::size_t sim_dim_ = 0;
         std::vector<T *> params_;
+        std::vector<std::string> labels_;
     };
 
 } // namespace quantModeling

@@ -307,10 +307,11 @@ under exercise() or call(), and never put it in max(), min() or a comparison:
 such a script is refused. Write the payoff itself there, as in
 `if spot() < 105 then pays max(spot() - 100, 0) endIf`.
 They run under Black-Scholes, local vol, Heston, SLV and rough Bergomi, on the
-CPU and the GPU; under Hull-White they are the payoff itself. Under
+CPU and the GPU; under Hull-White and the models with jumps (Bates, Merton, Kou)
+they are the payoff itself. Under
 Heston or SLV whose variance breaks Feller, lastStepDigital's greeks have
-infinite variance and are withheld (the price stays); under Hull-White they read
-zero. For a digital's greeks under those models, write the threshold and suggest
+infinite variance and are withheld (the price stays); under Hull-White and with
+jumps they read zero. For a digital's greeks under those models, write the threshold and suggest
 Fuzzy.
 
 Generated dates: a date line may be

@@ -5,8 +5,8 @@ The calibration runs as usual, then the parameters a request's
 scenario costs against the market is a number: the quotes the model was
 calibrated to are repriced under the calibrated parameters and under the
 scenario's, with the calibration's own metric (Heston and rough Bergomi:
-implied-vol errors on the surface points they are fitted to, on the same
-paths for rough Bergomi; the flat vol: its distance to those points;
+implied-vol errors on the surface points they are fitted to, as Bates,
+Merton and Kou, on the same paths for rough Bergomi; the flat vol: its distance to those points;
 Hull-White: ATM swaption normal-vol errors in bp). Correlations are
 historical: no quote prices them, so a correlation scenario has no fit,
 only a positive semi-definite check.
@@ -29,6 +29,9 @@ from .schemas import ModelOverrides, ModelScenario, ScenarioFit, ScenarioParamet
 #: The model each override block applies to.
 _BLOCK_MODELS = {
     "heston": ("heston",),
+    "bates": ("bates",),
+    "merton": ("merton",),
+    "kou": ("kou",),
     "rough_bergomi": ("rough_bergomi",),
     "hull_white": ("hull_white",),
     "flat_vol": ("black_scholes", "hull_white"),
@@ -55,6 +58,7 @@ class Single:
     rough_bergomi: Dict[str, float]
     vol: float
     hull_white: Dict[str, float]
+    jumps: Dict[str, float] = field(default_factory=dict)
     scenario: Optional[ModelScenario] = None
     warnings: List[Dict] = field(default_factory=list)
 
@@ -89,11 +93,13 @@ def apply_single(
     vol: float,
     hw_params: Dict[str, float],
     hull_white_curve: Optional[str],
+    jumps=None,
 ) -> Single:
     """The model inputs of a single-underlying pricing under the overrides,
     and the scenario that says what changed. `market` is the ticker's
-    LocalVolMarket (None for typed inputs), `sv` / `rv` the Heston and rough
-    Bergomi calibrations when the model needs them."""
+    LocalVolMarket (None for typed inputs), `sv` / `rv` / `jumps` the Heston,
+    rough Bergomi and jump (jump_models.JumpFit) calibrations when the model
+    needs them."""
     given = overrides.given()
     if overrides.correlation is not None:
         raise ValueError(
@@ -108,6 +114,7 @@ def apply_single(
         ),
         vol=vol,
         hull_white=dict(hw_params),
+        jumps=dict(jumps.params) if jumps is not None else {},
     )
     params: List[ScenarioParameter] = []
     fit: Optional[ScenarioFit] = None
@@ -118,6 +125,10 @@ def apply_single(
         out.heston = {**calibrated, **given["heston"]}
         params += _listed("heston", given["heston"], calibrated)
         fit, feller = _heston_fit(market, calibrated, out.heston)
+    if jumps is not None and model in given:
+        out.jumps = {**jumps.params, **given[model]}
+        params += _listed(model, given[model], jumps.params)
+        fit, feller = _jump_fit(market, jumps, out.jumps)
     if "rough_bergomi" in given:
         calibrated = dict(out.rough_bergomi)
         out.rough_bergomi = {**calibrated, **given["rough_bergomi"]}
@@ -190,6 +201,28 @@ def _heston_fit(market, calibrated, scenario) -> tuple[ScenarioFit, bool]:
             "Heston is calibrated to",
         ),
         bool(after["feller"]),
+    )
+
+
+def _jump_fit(market, jumps, scenario) -> tuple[ScenarioFit, Optional[bool]]:
+    from . import jump_models
+
+    surface = jump_models.targets(market)
+    after = qm.jump_iv_errors(
+        jumps.model, *surface, market.spot, market.rate, market.dividend, scenario
+    )
+    return (
+        ScenarioFit(
+            unit="vol",
+            calibrated_rmse=jumps.iv_rmse,
+            calibrated_worst=jumps.iv_worst,
+            scenario_rmse=_finite(after["iv_rmse"]),
+            scenario_worst=after["iv_worst"] if after["n_quotes"] else None,
+            n_quotes=jumps.n_quotes,
+            quotes=f"{len(surface[0])} implied vols of the {market.ticker} surface "
+            f"{jump_models.NAMES[jumps.model]} is calibrated to",
+        ),
+        jump_models.feller(scenario),
     )
 
 

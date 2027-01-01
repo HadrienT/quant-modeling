@@ -11,6 +11,12 @@ const NAMES: Record<string, [name: string, unit: string]> = {
 	theta: ["Heston θ", "long-run variance"],
 	xi: ["Heston ξ", "vol of vol"],
 	rho: ["Spot / vol correlation ρ", "model parameter, not the rate greek"],
+	jump_intensity: ["Jumps a year λ", "per jump a year"],
+	jump_mean: ["Mean log jump μ", "per 1.00 of log-return"],
+	jump_vol: ["Spread of a log jump δ", "per 1.00 of log-return"],
+	jump_prob_up: ["Share of up-jumps p", "per 1.00 of probability"],
+	jump_eta_up: ["Kou η₁, up-jumps", "per 1.00 of 1 / mean log size"],
+	jump_eta_down: ["Kou η₂, down-jumps", "per 1.00 of 1 / mean log size"],
 	eta: ["Rough Bergomi η", "vol of vol"],
 	xi0: ["Rough Bergomi ξ₀", "flat forward variance"],
 	// Hull-White rates (a rates product of the library)
@@ -43,6 +49,9 @@ export const MODEL_PARAMETER = new Set([
 	"jump_intensity",
 	"jump_mean",
 	"jump_vol",
+	"jump_prob_up",
+	"jump_eta_up",
+	"jump_eta_down",
 ]);
 
 /** A curve factor: a par swap rate the curve was built from, or a pillar's

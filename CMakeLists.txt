@@ -189,6 +189,7 @@ target_sources(quantModeling
         src/market/smile_nodes.cpp
         src/market/slv_pde_calibration.cpp
         src/market/heston_calibration.cpp
+        src/market/jump_calibration.cpp
         src/market/superbucket.cpp
         src/market/calibration/levenberg_marquardt.cpp
         src/models/equity/sabr.cpp
@@ -610,6 +611,8 @@ if(QM_BUILD_TESTS)
     tests/testMertonJumpDiffusionSimModel.cpp
     tests/testKouJumpDiffusionSimModel.cpp
     tests/testBatesSimModel.cpp
+    tests/testJumpCalibration.cpp
+    tests/testScriptJumpModels.cpp
     tests/testSABRSimModel.cpp
     tests/testVasicekSimModel.cpp
     tests/testSLVSimModel.cpp

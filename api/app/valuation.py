@@ -253,6 +253,9 @@ def _model_spec(product: Product, req: BaseModel, resp: PricingResponse) -> Mode
                 }
             )
             params["heston_iv_rmse"] = cal.heston.iv_rmse
+        if cal.jumps is not None:
+            params.update({p.name: p.value for p in cal.jumps.parameters})
+            params["jumps_iv_rmse"] = cal.jumps.iv_rmse
     # A model scenario (issue #402): the calibrated values above, the edited
     # ones here; the request carries model_overrides, so a replay prices it.
     params["overridden"] = int(choice.scenario is not None)
