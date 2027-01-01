@@ -356,19 +356,19 @@ namespace quantModeling
         EXPECT_THROW(m.init(bridge.timeline(), bridge.defline()), InvalidInput);
     }
 
-    TEST(LastStep, ModelsThatDoNotComputeItRefuseTheScript)
+    // Jumps make the last step a mixture of lognormals: the expectation is then
+    // the simulated spot's own payoff, path by path.
+    TEST(LastStep, UnderJumpsItIsThePayoffOfTheSimulatedSpot)
     {
-        ScriptedProduct<Real> prod(kOneEvent, kCtx);
-        MertonJumpDiffusionSimModel<Real> merton(S0, r, q, vol, 0.3, -0.05, 0.1);
-        try
+        const auto price = [](const std::string &payoff)
         {
-            merton.init(prod.timeline(), prod.defline());
-            FAIL() << "Merton accepted lastStepCall()";
-        }
-        catch (const InvalidInput &e)
-        {
-            EXPECT_NE(std::string(e.what()).find("lastStepCall"), std::string::npos) << e.what();
-        }
+            ScriptedProduct<Real> prod(kMid + "2025-06-03\n    " + payoff + "\n", kCtx);
+            MertonJumpDiffusionSimModel<Real> merton(S0, r, q, vol, 0.3, -0.05, 0.1);
+            return simulate<Real>(prod, merton, settings(5000)).npv();
+        };
+        EXPECT_NEAR(price("pays lastStepCall(100)"), price("pays max(spot() - 100, 0)"), 1e-12);
+        EXPECT_NEAR(price("pays lastStepPut(100)"), price("pays max(100 - spot(), 0)"), 1e-12);
+        EXPECT_NEAR(price("pays lastStepDigital(100)"), price("if spot() > 100 then pays 1 endIf"), 1e-12);
     }
 
     TEST(LastStep, TheMilsteinStepIsRefused)

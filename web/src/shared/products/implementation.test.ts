@@ -67,7 +67,7 @@ describe("How it is implemented", () => {
 			);
 			// the smoothed second run, only under api/app's LAST_STEP_FALLBACK_MODELS
 			expect(greeks, slug).toMatch(
-				/Under Heston, stochastic-local volatility, rough Bergomi and the Hull-White models .* second run on the threshold smoothed over a half-width of 3 % of the initial level/,
+				/Under Heston, stochastic-local volatility, rough Bergomi, the Hull-White models and those with jumps .* second run on the threshold smoothed over a half-width of 3 % of the initial level/,
 			);
 			expect(greeks, slug).not.toMatch(/comparisons are smoothed|Vibrato/);
 			expect(

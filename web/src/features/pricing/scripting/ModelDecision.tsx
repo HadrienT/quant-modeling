@@ -3,6 +3,8 @@ import type { ModelChoice } from "@/shared/api";
 import { formatDuration, formatNumber } from "@/shared/format";
 import { Badge } from "@/shared/ui";
 import { HestonHullWhiteRows } from "./HestonHullWhiteRows";
+import { JumpRows } from "./JumpRows";
+import { isJumpModel } from "./jumpParameters";
 import { MODEL_LABELS } from "./modelLabels";
 import { UnderlyingsUsed } from "./UnderlyingsUsed";
 
@@ -124,7 +126,9 @@ export function ModelDecision({
 }) {
 	const cal = choice.calibration;
 	const auto = choice.requested === "auto";
-	const fitted = cal?.heston || cal?.rough_bergomi || cal?.heston_hull_white;
+	const jumps = isJumpModel(choice.model) ? cal?.jumps : null;
+	const fitted =
+		cal?.heston || cal?.rough_bergomi || cal?.heston_hull_white || jumps;
 	return (
 		<section
 			aria-label="Pricing model"
@@ -173,6 +177,10 @@ export function ModelDecision({
 										fit={cal.heston_hull_white}
 										curve={cal.rates_curve}
 									/>
+								</dl>
+							) : jumps && isJumpModel(choice.model) ? (
+								<dl className="mt-2 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-1 text-2xs">
+									<JumpRows model={choice.model} fit={jumps} />
 								</dl>
 							) : cal.rough_bergomi ? (
 								<dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-2xs">

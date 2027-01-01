@@ -2022,6 +2022,52 @@ export interface components {
             /** Vanilla Stderr */
             vanilla_stderr: number;
         };
+        /**
+         * BatesOverrides
+         * @description Hand-edited Bates parameters: Heston's and the jumps'.
+         */
+        BatesOverrides: {
+            /**
+             * Jump Intensity
+             * @description Jumps a year.
+             */
+            jump_intensity?: number | null;
+            /**
+             * Jump Mean
+             * @description Mean of a jump's log-return.
+             */
+            jump_mean?: number | null;
+            /**
+             * Jump Vol
+             * @description Standard deviation of that log-return.
+             */
+            jump_vol?: number | null;
+            /**
+             * Kappa
+             * @description Mean reversion.
+             */
+            kappa?: number | null;
+            /**
+             * Rho
+             * @description Spot-variance correlation.
+             */
+            rho?: number | null;
+            /**
+             * Theta
+             * @description Long-run variance.
+             */
+            theta?: number | null;
+            /**
+             * V0
+             * @description Initial variance.
+             */
+            v0?: number | null;
+            /**
+             * Xi
+             * @description Vol of variance.
+             */
+            xi?: number | null;
+        };
         /** BenchmarkRate */
         BenchmarkRate: {
             /** As Of */
@@ -4970,6 +5016,67 @@ export interface components {
             };
         };
         /**
+         * JumpFit
+         * @description Bates, Merton or Kou calibrated to the stored surface
+         *     (market/jump_calibration.hpp). iv_rmse / iv_worst: exact implied-vol
+         *     errors over the fitted points, in vol.
+         */
+        JumpFit: {
+            /**
+             * Feller
+             * @description bates: 2 kappa theta > xi^2.
+             */
+            feller?: boolean | null;
+            /**
+             * Heston Iv Rmse
+             * @description bates: Heston's RMSE on the same points, without jumps.
+             */
+            heston_iv_rmse?: number | null;
+            /**
+             * Horizon
+             * @description As HestonFit.horizon: the last maturity the fit sees.
+             */
+            horizon?: number | null;
+            /** Iv Rmse */
+            iv_rmse: number;
+            /** Iv Worst */
+            iv_worst: number;
+            /** N Maturities */
+            n_maturities: number;
+            /** N Quotes */
+            n_quotes: number;
+            /**
+             * Parameters
+             * @description bates: v0, kappa, theta, xi, rho, jump_intensity, jump_mean, jump_vol; merton: sigma, jump_intensity, jump_mean, jump_vol; kou: sigma, jump_intensity, jump_prob_up, jump_eta_up, jump_eta_down. Intensities are jumps a year, jump sizes log-returns, Kou's etas the inverses of mean log sizes.
+             */
+            parameters: components["schemas"]["JumpParameter"][];
+            /**
+             * Profile
+             * @description The other parameters refitted with the intensity held at several values: where iv_rmse barely moves, the vanillas do not settle the jumps, and a product that reads them has that much model risk.
+             */
+            profile: components["schemas"]["JumpProfilePoint"][];
+        };
+        /**
+         * JumpParameter
+         * @description One parameter of a model with jumps.
+         */
+        JumpParameter: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * JumpProfilePoint
+         * @description The fit with the jump intensity held at one value.
+         */
+        JumpProfilePoint: {
+            /** Iv Rmse */
+            iv_rmse: number;
+            /** Parameters */
+            parameters: components["schemas"]["JumpParameter"][];
+        };
+        /**
          * KernelEntry
          * @description One GPU kernel a script's pricing runs.
          */
@@ -5017,6 +5124,37 @@ export interface components {
              * @description Kernels read from the server's disk cache.
              */
             read_from_cache: number;
+        };
+        /**
+         * KouOverrides
+         * @description Hand-edited Kou parameters.
+         */
+        KouOverrides: {
+            /**
+             * Jump Eta Down
+             * @description Inverse of a down-jump's mean log size.
+             */
+            jump_eta_down?: number | null;
+            /**
+             * Jump Eta Up
+             * @description Inverse of an up-jump's mean log size.
+             */
+            jump_eta_up?: number | null;
+            /**
+             * Jump Intensity
+             * @description Jumps a year.
+             */
+            jump_intensity?: number | null;
+            /**
+             * Jump Prob Up
+             * @description Share of the jumps that go up.
+             */
+            jump_prob_up?: number | null;
+            /**
+             * Sigma
+             * @description Vol between the jumps.
+             */
+            sigma?: number | null;
         };
         /**
          * LedgerTrial
@@ -5656,6 +5794,32 @@ export interface components {
          * @enum {string}
          */
         McRng: "pcg32" | "philox";
+        /**
+         * MertonOverrides
+         * @description Hand-edited Merton parameters.
+         */
+        MertonOverrides: {
+            /**
+             * Jump Intensity
+             * @description Jumps a year.
+             */
+            jump_intensity?: number | null;
+            /**
+             * Jump Mean
+             * @description Mean of a jump's log-return.
+             */
+            jump_mean?: number | null;
+            /**
+             * Jump Vol
+             * @description Standard deviation of that log-return.
+             */
+            jump_vol?: number | null;
+            /**
+             * Sigma
+             * @description Vol between the jumps.
+             */
+            sigma?: number | null;
+        };
         /** MethodologySection */
         MethodologySection: {
             /** Paragraphs */
@@ -5702,6 +5866,8 @@ export interface components {
             flat_vol_point?: string | null;
             heston?: components["schemas"]["HestonFit"] | null;
             heston_hull_white?: components["schemas"]["HestonHullWhiteFit"] | null;
+            /** @description model='bates', 'merton' or 'kou'. */
+            jumps?: components["schemas"]["JumpFit"] | null;
             leverage?: components["schemas"]["LeverageFit"] | null;
             /**
              * Rates Curve
@@ -5742,7 +5908,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
+            model: "black_scholes" | "local_vol" | "heston" | "slv" | "bates" | "merton" | "kou" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description hull_white.curve = 'sofr': the SOFR curve and Hull-White calibrated to the traded swaptions. */
             rates_calibration?: components["schemas"]["HullWhiteRatesFit"] | null;
             /** Reason */
@@ -5751,7 +5917,7 @@ export interface components {
              * Requested
              * @enum {string}
              */
-            requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
+            requested: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "bates" | "merton" | "kou" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description Set when model_overrides replaced calibrated parameters: which, their calibrated values, and the repricing error before and after. The price is then not market-consistent. */
             scenario?: components["schemas"]["ModelScenario"] | null;
             /**
@@ -5771,6 +5937,7 @@ export interface components {
          *     Nothing given (or every block empty) is today's pricing, unchanged.
          */
         ModelOverrides: {
+            bates?: components["schemas"]["BatesOverrides"] | null;
             /**
              * Correlation
              * @description Multi-asset scripts on tickers: the n x n correlation replacing the historical one. Symmetric, unit diagonal, positive semi-definite: a matrix that is not is rejected, never projected.
@@ -5783,6 +5950,8 @@ export interface components {
             flat_vol?: number | null;
             heston?: components["schemas"]["HestonOverrides"] | null;
             hull_white?: components["schemas"]["HullWhiteOverrides"] | null;
+            kou?: components["schemas"]["KouOverrides"] | null;
+            merton?: components["schemas"]["MertonOverrides"] | null;
             rough_bergomi?: components["schemas"]["RoughBergomiOverrides"] | null;
         };
         /** ModelParamView */
@@ -5877,7 +6046,7 @@ export interface components {
         ModelScenario: {
             /**
              * Feller
-             * @description Heston: 2 kappa theta > xi^2 under the scenario.
+             * @description Heston, Bates: 2 kappa theta > xi^2 under the scenario.
              */
             feller?: boolean | null;
             /** @description None for a historical input (correlations), which no market quote pins down. */
@@ -8066,7 +8235,7 @@ export interface components {
             scenario_worst?: number | null;
             /**
              * Unit
-             * @description 'vol': implied-vol errors in vol (0.01 = one vol point), on the surface points Heston, rough Bergomi or the flat vol are judged on; 'bp': ATM swaption normal-vol errors in basis points.
+             * @description 'vol': implied-vol errors in vol (0.01 = one vol point), on the surface points Heston, a model with jumps, rough Bergomi or the flat vol are judged on; 'bp': ATM swaption normal-vol errors in basis points.
              * @enum {string}
              */
             unit: "vol" | "bp";
@@ -8080,7 +8249,7 @@ export interface components {
             calibrated?: number | null;
             /**
              * Model
-             * @description 'heston', 'rough_bergomi', 'hull_white', 'flat_vol' or 'correlation'.
+             * @description 'heston', 'bates', 'merton', 'kou', 'rough_bergomi', 'hull_white', 'flat_vol' or 'correlation'.
              */
             model: string;
             /** Name */
@@ -8305,11 +8474,11 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); prices on the CPU or the GPU (device), greeks_method='aad' on the CPU, first order only.
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'bates': Heston plus log-normal jumps, 'merton': a constant vol plus log-normal jumps, 'kou': a constant vol plus double-exponential jumps, each calibrated to the implied vols of that surface; the response's calibration gives every parameter and how the fit changes with the jump intensity held elsewhere, which vanillas hardly settle. They run on the CPU. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); prices on the CPU or the GPU (device), greeks_method='aad' on the CPU, first order only.
              * @default auto
              * @enum {string}
              */
-            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
+            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "bates" | "merton" | "kou" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
             model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
@@ -8359,7 +8528,7 @@ export interface components {
             spot?: number | null;
             /**
              * Steps Per Year
-             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
+             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, merton and kou, simulated exactly). None, the default: 64 for heston and bates, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
             steps_per_year?: number | null;
             /**
@@ -8664,11 +8833,11 @@ export interface components {
             mlmc_rel_eps: number;
             /**
              * Model
-             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); prices on the CPU or the GPU (device), greeks_method='aad' on the CPU, first order only.
+             * @description 'auto': the model the script needs, among those the inputs allow (a ticker for the market models, else spot and vol for flat Black-Scholes); announced in the response's model_choice. 'black_scholes': flat vol (spot and vol, or a ticker: then the at-the-money implied vol of its stored smile at the script's last date). 'local_vol': Dupire surface calibrated from the ticker's stored option-chain snapshot. 'heston': Heston calibrated to that surface. 'slv': stochastic-local vol, the calibrated Heston times a leverage that reprices the surface. 'bates': Heston plus log-normal jumps, 'merton': a constant vol plus log-normal jumps, 'kou': a constant vol plus double-exponential jumps, each calibrated to the implied vols of that surface; the response's calibration gives every parameter and how the fit changes with the jump intensity held elsewhere, which vanillas hardly settle. They run on the CPU. 'rough_bergomi': rough Bergomi (H, eta, rho) calibrated to the short end of that surface, on its variance-swap forward variance curve. The market models need a ticker; spot and dividend then come from the database. 'hull_white': the equity at a flat vol (as black_scholes) under stochastic Hull-White rates fitted to the government curve of `hull_white.currency`; df() in the script reads the simulated curve (equity-rates hybrids, rates products). On a ticker both hybrids carry the equity on an implied carry curve (repo and dividend) that puts its forward on the option market's at every expiry, held flat past the last one (a warning says so). 'heston_hull_white': Heston under those Hull-White rates, its five parameters fitted to the ticker's surface given the rates and the correlations hull_white.rho and hull_white.rho_variance (the model's own characteristic function); prices on the CPU or the GPU (device), greeks_method='aad' on the CPU, first order only.
              * @default auto
              * @enum {string}
              */
-            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "rough_bergomi" | "hull_white" | "heston_hull_white";
+            model: "auto" | "black_scholes" | "local_vol" | "heston" | "slv" | "bates" | "merton" | "kou" | "rough_bergomi" | "hull_white" | "heston_hull_white";
             /** @description A model scenario: calibrated parameters replaced by hand (issue 402). The price is then no longer market-consistent, and the response says so (model_choice.scenario). */
             model_overrides?: components["schemas"]["ModelOverrides"] | null;
             /**
@@ -8733,7 +8902,7 @@ export interface components {
             start?: string | null;
             /**
              * Steps Per Year
-             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, which is simulated exactly). None, the default: 64 for heston, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
+             * @description Time steps per year for local_vol, heston and slv (ignored by black_scholes, merton and kou, simulated exactly). None, the default: 64 for heston and bates, whose price runs step the variance by QE, nearly exact over a long step (WP 26 §20), and 504 for its greeks, whose run steps it by Euler (a value given here holds for both); 252 for slv, whose leverage is held over each step (on SPY's fit of 2026-11-19, 64 a year put a 1y put 2 % above 504 a year, 252 within its noise), and for local vol (on SPY's grid a one-year ATM call, about 54, is 0.57 above its fine-step limit at 52 steps a year, 0.13 at 252, 0.02 at 2016, blueprint WP 26 §9.3). The standard error does not include this discretisation bias; discretisation_bias estimates it, mlmc_eps controls it.
              */
             steps_per_year?: number | null;
             /**

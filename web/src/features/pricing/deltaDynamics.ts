@@ -52,7 +52,7 @@ const STICKY_MONEYNESS: SmileDynamics = {
  *   typed inputs, at the one typed vol (see FLAT);
  * - black_scholes on the PDE or Monte Carlo tab: flat vol (see FLAT);
  * - local_vol: the surface is a function of absolute spot and time;
- * - heston, rough_bergomi: homogeneous of degree one in the spot, so the
+ * - heston, rough_bergomi, bates, merton, kou: homogeneous of degree one in the spot, so the
  *   smile in K/S does not move: sticky moneyness;
  * - slv: the Heston part is homogeneous, but the leverage function is held
  *   on an absolute spot grid, so its dynamics lie between local vol and
@@ -83,6 +83,9 @@ export function smileDynamics({
 		case "heston":
 		case "slv":
 		case "rough_bergomi":
+		case "bates":
+		case "merton":
+		case "kou":
 			return STICKY_MONEYNESS;
 		default:
 			return null;

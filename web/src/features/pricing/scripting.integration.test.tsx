@@ -108,10 +108,10 @@ describe("scripting page — greeks", () => {
 			within(greeks).getByRole("row", { name: /Heston κ/ }),
 		).toHaveTextContent("not significant");
 		expect(
-			within(greeks).queryByRole("row", { name: /jump_vol/ }),
+			within(greeks).queryByRole("row", { name: /log jump/ }),
 		).not.toBeInTheDocument();
 		expect(within(greeks).getByText(/Exactly zero/)).toHaveTextContent(
-			"jump_vol",
+			"Spread of a log jump δ",
 		);
 		// the grid's nodes summed as the vega to a parallel shift of the surface
 		expect(

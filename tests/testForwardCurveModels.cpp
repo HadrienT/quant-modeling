@@ -70,6 +70,10 @@ namespace quantModeling
             s.vol = 0.2;
             s.max_dt = 1.0 / 52.0;
             s.heston = HestonParams{0.04, 1.5, 0.04, 0.5, -0.7};
+            s.jumps = LogNormalJumps{0.6, -0.1, 0.12};
+            s.kou_prob_up = 0.3;
+            s.kou_eta_up = 20.0;
+            s.kou_eta_down = 8.0;
             if (model == "local_vol" || model == "slv")
             {
                 s.K_grid = {40.0, 80.0, 100.0, 120.0, 250.0};
@@ -92,7 +96,8 @@ namespace quantModeling
             return s;
         }
 
-        const std::vector<std::string> kModels{"black_scholes", "local_vol", "heston", "slv", "rough_bergomi"};
+        const std::vector<std::string> kModels{"black_scholes", "local_vol", "heston", "slv", "rough_bergomi",
+                                               "bates", "merton", "kou"};
 
         // Event dates on rough Bergomi's daily grid, on both sides of the
         // pillars and the dividend; each asks for discounts and forwards,
@@ -185,9 +190,9 @@ namespace quantModeling
             s.forward_curve = c;
             Paths p(s, kDates);
             // F4: the device carries the curve and the model's carry per step
-            // (rough Bergomi has no device description).
+            // (rough Bergomi and the models with jumps have no device description).
             DeviceModel d;
-            if (name != "rough_bergomi")
+            if (name != "rough_bergomi" && name != "bates" && name != "merton" && name != "kou")
             {
                 ASSERT_TRUE(p.model->describe_device(d)) << name;
                 ASSERT_TRUE(d.curve.has_value()) << name;

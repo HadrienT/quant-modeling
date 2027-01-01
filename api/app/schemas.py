@@ -129,6 +129,52 @@ class HestonOverrides(BaseModel):
     )
 
 
+class JumpSizeOverrides(BaseModel):
+    """The log-normal jumps of Bates and Merton."""
+
+    jump_intensity: Optional[float] = Field(
+        None, ge=0.0, le=50.0, description="Jumps a year."
+    )
+    jump_mean: Optional[float] = Field(
+        None, ge=-1.5, le=1.5, description="Mean of a jump's log-return."
+    )
+    jump_vol: Optional[float] = Field(
+        None, ge=0.0, le=1.5, description="Standard deviation of that log-return."
+    )
+
+
+class BatesOverrides(HestonOverrides, JumpSizeOverrides):
+    """Hand-edited Bates parameters: Heston's and the jumps'."""
+
+
+class MertonOverrides(JumpSizeOverrides):
+    """Hand-edited Merton parameters."""
+
+    sigma: Optional[float] = Field(
+        None, gt=0.0, le=5.0, description="Vol between the jumps."
+    )
+
+
+class KouOverrides(BaseModel):
+    """Hand-edited Kou parameters."""
+
+    sigma: Optional[float] = Field(
+        None, gt=0.0, le=5.0, description="Vol between the jumps."
+    )
+    jump_intensity: Optional[float] = Field(
+        None, ge=0.0, le=50.0, description="Jumps a year."
+    )
+    jump_prob_up: Optional[float] = Field(
+        None, ge=0.0, le=1.0, description="Share of the jumps that go up."
+    )
+    jump_eta_up: Optional[float] = Field(
+        None, gt=1.0, le=1000.0, description="Inverse of an up-jump's mean log size."
+    )
+    jump_eta_down: Optional[float] = Field(
+        None, gt=0.0, le=1000.0, description="Inverse of a down-jump's mean log size."
+    )
+
+
 class RoughBergomiOverrides(BaseModel):
     """Hand-edited rough Bergomi parameters; the forward variance curve
     stays the market's."""
@@ -162,6 +208,9 @@ class ModelOverrides(BaseModel):
     Nothing given (or every block empty) is today's pricing, unchanged."""
 
     heston: Optional[HestonOverrides] = None
+    bates: Optional[BatesOverrides] = None
+    merton: Optional[MertonOverrides] = None
+    kou: Optional[KouOverrides] = None
     rough_bergomi: Optional[RoughBergomiOverrides] = None
     hull_white: Optional[HullWhiteOverrides] = None
     flat_vol: Optional[float] = Field(
@@ -181,7 +230,14 @@ class ModelOverrides(BaseModel):
     def given(self) -> Dict[str, Dict[str, float]]:
         """The parameters actually set, per block."""
         out: Dict[str, Dict[str, float]] = {}
-        for name in ("heston", "rough_bergomi", "hull_white"):
+        for name in (
+            "heston",
+            "bates",
+            "merton",
+            "kou",
+            "rough_bergomi",
+            "hull_white",
+        ):
             block = getattr(self, name)
             if block is not None:
                 values = block.model_dump(exclude_none=True)
@@ -257,6 +313,9 @@ class ScriptPricingInputs(BaseModel):
         "local_vol",
         "heston",
         "slv",
+        "bates",
+        "merton",
+        "kou",
         "rough_bergomi",
         "hull_white",
         "heston_hull_white",
@@ -272,7 +331,13 @@ class ScriptPricingInputs(BaseModel):
             "Dupire surface calibrated from the ticker's stored option-chain "
             "snapshot. 'heston': Heston calibrated to that surface. 'slv': "
             "stochastic-local vol, the calibrated Heston times a leverage that "
-            "reprices the surface. 'rough_bergomi': rough Bergomi (H, eta, rho) "
+            "reprices the surface. 'bates': Heston plus log-normal jumps, "
+            "'merton': a constant vol plus log-normal jumps, 'kou': a constant "
+            "vol plus double-exponential jumps, each calibrated to the implied "
+            "vols of that surface; the response's calibration gives every "
+            "parameter and how the fit changes with the jump intensity held "
+            "elsewhere, which vanillas hardly settle. They run on the CPU. "
+            "'rough_bergomi': rough Bergomi (H, eta, rho) "
             "calibrated to the short end of that surface, on its variance-swap "
             "forward variance curve. The market models need a ticker; spot and "
             "dividend then come from the database. 'hull_white': the equity at a "
@@ -340,8 +405,8 @@ class ScriptPricingInputs(BaseModel):
         ge=12,
         le=504,
         description="Time steps per year for local_vol, heston and slv "
-        "(ignored by black_scholes, which is simulated exactly). None, the "
-        "default: 64 for heston, whose price runs step the variance by QE, "
+        "(ignored by black_scholes, merton and kou, simulated exactly). None, the "
+        "default: 64 for heston and bates, whose price runs step the variance by QE, "
         "nearly exact over a long step (WP 26 §20), and 504 for its greeks, "
         "whose run steps it by Euler (a value given here holds for both); 252 for slv, whose "
         "leverage is held over each step (on SPY's fit of 2026-11-19, 64 a "
@@ -946,6 +1011,52 @@ class HestonFit(BaseModel):
     )
 
 
+class JumpParameter(BaseModel):
+    """One parameter of a model with jumps."""
+
+    name: str
+    value: float
+
+
+class JumpProfilePoint(BaseModel):
+    """The fit with the jump intensity held at one value."""
+
+    parameters: List[JumpParameter]
+    iv_rmse: float
+
+
+class JumpFit(BaseModel):
+    """Bates, Merton or Kou calibrated to the stored surface
+    (market/jump_calibration.hpp). iv_rmse / iv_worst: exact implied-vol
+    errors over the fitted points, in vol."""
+
+    parameters: List[JumpParameter] = Field(
+        ...,
+        description="bates: v0, kappa, theta, xi, rho, jump_intensity, jump_mean, "
+        "jump_vol; merton: sigma, jump_intensity, jump_mean, jump_vol; kou: sigma, "
+        "jump_intensity, jump_prob_up, jump_eta_up, jump_eta_down. Intensities "
+        "are jumps a year, jump sizes log-returns, Kou's etas the inverses of "
+        "mean log sizes.",
+    )
+    iv_rmse: float
+    iv_worst: float
+    n_quotes: int
+    n_maturities: int
+    heston_iv_rmse: Optional[float] = Field(
+        None, description="bates: Heston's RMSE on the same points, without jumps."
+    )
+    feller: Optional[bool] = Field(None, description="bates: 2 kappa theta > xi^2.")
+    horizon: Optional[float] = Field(
+        None, description="As HestonFit.horizon: the last maturity the fit sees."
+    )
+    profile: List[JumpProfilePoint] = Field(
+        ...,
+        description="The other parameters refitted with the intensity held at "
+        "several values: where iv_rmse barely moves, the vanillas do not settle "
+        "the jumps, and a product that reads them has that much model risk.",
+    )
+
+
 class LeverageFit(BaseModel):
     """The SLV leverage L(K, T) (market/slv_calibration.hpp)."""
 
@@ -1094,6 +1205,9 @@ class ModelCalibration(BaseModel):
     heston_hull_white: Optional[HestonHullWhiteFit] = None
     leverage: Optional[LeverageFit] = None
     rough_bergomi: Optional[RoughBergomiFit] = None
+    jumps: Optional[JumpFit] = Field(
+        None, description="model='bates', 'merton' or 'kou'."
+    )
     flat_vol: Optional[float] = Field(
         None,
         description="Flat Black-Scholes on a ticker: the implied vol of the "
@@ -1173,7 +1287,8 @@ class HullWhiteRatesFit(BaseModel):
 class ScenarioParameter(BaseModel):
     model: str = Field(
         ...,
-        description="'heston', 'rough_bergomi', 'hull_white', 'flat_vol' or "
+        description="'heston', 'bates', 'merton', 'kou', 'rough_bergomi', "
+        "'hull_white', 'flat_vol' or "
         "'correlation'.",
     )
     name: str
@@ -1191,7 +1306,7 @@ class ScenarioFit(BaseModel):
     unit: Literal["vol", "bp"] = Field(
         ...,
         description="'vol': implied-vol errors in vol (0.01 = one vol point), "
-        "on the surface points Heston, rough Bergomi or the flat vol are "
+        "on the surface points Heston, a model with jumps, rough Bergomi or the flat vol are "
         "judged on; 'bp': ATM swaption normal-vol errors in basis points.",
     )
     calibrated_rmse: float
@@ -1215,7 +1330,7 @@ class ModelScenario(BaseModel):
         "market quote pins down.",
     )
     feller: Optional[bool] = Field(
-        None, description="Heston: 2 kappa theta > xi^2 under the scenario."
+        None, description="Heston, Bates: 2 kappa theta > xi^2 under the scenario."
     )
 
 
@@ -1229,6 +1344,9 @@ class ModelChoice(BaseModel):
         "local_vol",
         "heston",
         "slv",
+        "bates",
+        "merton",
+        "kou",
         "rough_bergomi",
         "hull_white",
         "heston_hull_white",
@@ -1238,6 +1356,9 @@ class ModelChoice(BaseModel):
         "local_vol",
         "heston",
         "slv",
+        "bates",
+        "merton",
+        "kou",
         "rough_bergomi",
         "hull_white",
         "heston_hull_white",
