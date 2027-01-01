@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { useNavPages } from "@/shared/session";
 import type {
 	Portfolio,
 	PortfolioXvaRequest,
@@ -17,6 +15,8 @@ import {
 	XvaResultHeader,
 	XvaResultTabs,
 } from "@/shared/xva";
+import { XvaEmpty } from "./XvaEmpty";
+
 /** The return required on the capital, a year: the KVA's. */
 const COST_OF_CAPITAL = 0.1;
 const FUNDING_BP = [0, 25, 50, 100];
@@ -29,8 +29,16 @@ const PATHS = [2000, 10000, 30000];
  * (its rating, its funding spread) is chosen here. A run takes a few
  * seconds and is started by the reader.
  */
-export function XvaTab({ pf }: { pf: Portfolio }) {
-	const { isShown } = useNavPages();
+export function XvaTab({
+	pf,
+	readOnly,
+	onOpenCounterparties,
+}: {
+	pf: Portfolio;
+	/** a demo: its trades cannot be put under a netting set here */
+	readOnly: boolean;
+	onOpenCounterparties: () => void;
+}) {
 	const held = netQuantities(pf.transactions ?? []);
 	const sets = (pf.counterparties ?? []).flatMap((c) =>
 		(c.netting_sets ?? []).map((n) => ({
@@ -68,21 +76,11 @@ export function XvaTab({ pf }: { pf: Portfolio }) {
 
 	if (traded.length === 0)
 		return (
-			<p className="max-w-3xl text-sm leading-relaxed text-ink-secondary">
-				No open trade is under a netting set yet. Create a counterparty in the
-				Counterparties tab, then book a rate or FX trade under one of its
-				netting sets — or attach an existing derivative to one.
-				{isShown("/xva") && (
-					<>
-						{" "}
-						To see the adjustments first on preset netting sets, open the{" "}
-						<Link to="/xva" className="text-accent hover:underline">
-							xVA page
-						</Link>
-						.
-					</>
-				)}
-			</p>
+			<XvaEmpty
+				pf={pf}
+				readOnly={readOnly}
+				onOpenCounterparties={onOpenCounterparties}
+			/>
 		);
 
 	return (

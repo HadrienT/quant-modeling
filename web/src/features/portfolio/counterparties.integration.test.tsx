@@ -1,8 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Portfolio } from "@/shared/api";
 import * as fx from "@/shared/test/fixtures";
+import { server } from "@/shared/test/msw-server";
 import { renderPortfolioPage } from "./portfolio.test-utils";
 
 /**
@@ -210,12 +212,72 @@ describe("counterparties of a portfolio", () => {
 		).toBeVisible();
 	});
 
-	it("says what to do when no trade is under a netting set", async () => {
+	it("says what is missing when no trade is under a netting set, and opens the tab to fix it", async () => {
 		const user = userEvent.setup();
 		renderPortfolioPage();
 		await user.click(await screen.findByRole("tab", { name: "xVA" }));
 		expect(
-			screen.getByText(/No open trade is under a netting set yet/),
+			screen.getByText(/holds 1 open derivative, but none faces/),
 		).toBeVisible();
+		await user.click(
+			screen.getByRole("button", { name: "Open Counterparties" }),
+		);
+		expect(screen.getByText("No counterparty yet.")).toBeVisible();
+	});
+
+	it("says that shares alone have no xVA", async () => {
+		const pf = fx.portfolio("Shares");
+		localStorage.setItem(
+			KEY,
+			JSON.stringify([
+				{
+					...pf,
+					instruments: pf.instruments.filter((i) => i.spec.kind === "equity"),
+					transactions: pf.transactions.filter(
+						(t) => t.instrument_id !== "cac-call",
+					),
+				},
+			]),
+		);
+		const user = userEvent.setup();
+		renderPortfolioPage();
+		await user.click(await screen.findByRole("tab", { name: "xVA" }));
+		expect(screen.getByText(/this portfolio holds none/)).toBeVisible();
+	});
+
+	it("computes the xVA of a demo without copying it", async () => {
+		const [demo] = fx.portfolioDemos();
+		server.use(
+			http.get("*/api/portfolio-valuation/demos", () =>
+				HttpResponse.json([
+					{
+						...demo,
+						portfolio: {
+							...demo!.portfolio,
+							instruments: demo!.portfolio.instruments.map((i) =>
+								i.id === "cac-call"
+									? { ...i, netting_set_id: "example-dealer-vm" }
+									: i,
+							),
+							counterparties: fx.counterpartyExamples(),
+						},
+					},
+				]),
+			),
+		);
+		const user = userEvent.setup();
+		renderPortfolioPage();
+		await user.click(await screen.findByRole("tab", { name: "Demos" }));
+		await user.click(
+			await screen.findByRole("button", { name: /Euro blue chips/ }),
+		);
+		await screen.findByText(/Demo portfolio · read-only/);
+		await user.click(await screen.findByRole("tab", { name: "xVA" }));
+		await user.click(screen.getByRole("button", { name: "Compute xVA" }));
+		expect(
+			await screen.findByRole("tab", { name: "Exposure" }),
+		).toBeInTheDocument();
+		// Nothing was copied into the visitor's own portfolios.
+		expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1);
 	});
 });
