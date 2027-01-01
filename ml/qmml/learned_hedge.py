@@ -113,6 +113,17 @@ class BandPolicy(NetworkPolicy):
         return torch.minimum(torch.maximum(held, low), high)
 
 
+def batch_mix(low: float, high: float, weight: float) -> Measure:
+    """(1 - weight) CVaR(low) + weight CVaR(high): a spectral measure of risk,
+    hence coherent (Acerbi & Simonetti 2002), that counts the far tail more."""
+    first, second = batch_cvar(low), batch_cvar(high)
+
+    def measure(pnl: torch.Tensor) -> torch.Tensor:
+        return (1.0 - weight) * first(pnl) + weight * second(pnl)
+
+    return measure
+
+
 def batch_cvar(alpha: float) -> Measure:
     """Rockafellar & Uryasev's objective at the VaR of the batch, where it is
     lowest: the threshold needs no training."""
@@ -132,6 +143,8 @@ class TrainingSettings:
     lr: float = 5e-3
     final_lr: float = 1e-4
     seed: int = 0
+    warmup: int = 0  # iterations over which the rate rises from 0 to `lr`
+    clip: float = math.inf  # largest norm of the gradient of one iteration
 
 
 def train(
@@ -142,18 +155,24 @@ def train(
     measure: Measure,
     settings: TrainingSettings = TrainingSettings(),
     device: str = "cpu",
+    late: Measure | None = None,
 ) -> list[float]:
     """Minimise the risk of the P&L; returns the loss at every iteration.
 
     `draw(paths, seed)` gives new paths at each iteration: there is no
     training set to overfit. Adam, with the learning rate falling along a
-    cosine from `lr` to `final_lr`. The draws and the initial weights come
+    cosine from `lr` to `final_lr`. The first steps of Adam have a direction
+    but no measured scale: `warmup` keeps them small (Liu et al. 2020). `clip`
+    bounds a batch with an extreme gradient (Pascanu et al. 2013). With `late`,
+    the risk moves linearly from `measure` to it over the second third of the
+    iterations: an objective made of few paths is met once the hedge is formed.
+    The draws and the initial weights come
     from the CPU's generator on every device: a GPU sees the same paths.
     """
     policy.start(settings.seed)
     policy.to(device)
     optimiser = torch.optim.Adam(policy.parameters(), lr=settings.lr)
-    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(
+    cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimiser, settings.iterations, settings.final_lr
     )
     losses = []
@@ -161,10 +180,20 @@ def train(
         seed = 1_000_003 * (settings.seed + 1) + i
         market = draw(settings.batch_paths, seed).to(device)
         pnl = replay(market, payoff(market.spots), policy.plan(market), cost).pnl
-        loss = measure(pnl)
+        share = min(max(3.0 * (i + 1) / settings.iterations - 1.0, 0.0), 1.0)
+        if late is None or share == 0.0:
+            loss = measure(pnl)
+        else:
+            loss = (1.0 - share) * measure(pnl) + share * late(pnl)
         optimiser.zero_grad()
         loss.backward()
+        if math.isfinite(settings.clip):
+            torch.nn.utils.clip_grad_norm_(policy.parameters(), settings.clip)
+        rate = optimiser.param_groups[0]["lr"]
+        if i < settings.warmup:
+            optimiser.param_groups[0]["lr"] = rate * (i + 1) / (settings.warmup + 1)
         optimiser.step()
-        schedule.step()
+        optimiser.param_groups[0]["lr"] = rate
+        cosine.step()
         losses.append(loss.detach())
     return torch.stack(losses).tolist()

@@ -5,9 +5,12 @@ import { CSA_FIELDS } from "./csaTerms";
 /** The terms of a netting set's collateral agreement. */
 export function CsaFields({
 	csa,
+	fixedMargin = false,
 	onChange,
 }: {
 	csa: CsaTerms;
+	/** the agreement chosen already says whether initial margin is posted */
+	fixedMargin?: boolean;
 	onChange: (csa: CsaTerms) => void;
 }) {
 	return (
@@ -24,16 +27,18 @@ export function CsaFields({
 					/>
 				</label>
 			))}
-			<label className="flex items-center gap-2 text-sm text-ink">
-				<input
-					type="checkbox"
-					checked={csa.initial_margin}
-					onChange={(e) =>
-						onChange({ ...csa, initial_margin: e.target.checked })
-					}
-				/>
-				Initial margin, both ways
-			</label>
+			{!fixedMargin && (
+				<label className="flex items-center gap-2 text-sm text-ink">
+					<input
+						type="checkbox"
+						checked={csa.initial_margin}
+						onChange={(e) =>
+							onChange({ ...csa, initial_margin: e.target.checked })
+						}
+					/>
+					Initial margin, both ways
+				</label>
+			)}
 			{csa.initial_margin && (
 				<label className="flex flex-col gap-1">
 					<Label>Margin model</Label>
@@ -59,6 +64,11 @@ export function CsaFields({
 					sensitivities need the regression: with SIMM they are refused.
 				</p>
 			)}
+			<p className="col-span-full max-w-3xl text-xs leading-relaxed text-ink-secondary">
+				Threshold: the amount owed before any collateral is posted. Minimum
+				transfer: smaller payments are not made. Margin period of risk: the days
+				between the last payment of a defaulting side and the close-out.
+			</p>
 		</div>
 	);
 }

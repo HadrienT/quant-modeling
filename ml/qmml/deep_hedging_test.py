@@ -44,8 +44,11 @@ def hedge(market: paths.Paths, policy: Policy, cost: float, stride: int = 1) -> 
 def terms(pnl: torch.Tensor, measure: str) -> tuple[float, torch.Tensor]:
     """A risk and each path's part in it: the part's spread, paired between two
     hedges, is the Monte-Carlo error of their difference."""
+    if measure == "mix":
+        (a, x), (b, y) = terms(pnl, "cvar95"), terms(pnl, "cvar99")
+        return 0.5 * (a + b), 0.5 * (x + y)
     if measure.startswith("cvar"):
-        alpha = int(measure[4:]) / 100
+        alpha = float(measure[4:]) / 100
         tail = risk.cvar(pnl, alpha)
         return tail.value, tail.var + torch.clamp(-pnl - tail.var, min=0) / (1 - alpha)
     aversion = float(measure.removeprefix("entropic"))
