@@ -191,9 +191,6 @@ services:
     # deploy.sh adds `--profile tunnel` once CLOUDFLARE_TUNNEL_TOKEN is set.
     profiles: ["tunnel"]
     command: tunnel --no-autoupdate run
-    # It only opens connections to Cloudflare and to the app: no capability.
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
