@@ -30,7 +30,7 @@ esac
 FAKE_CURL = """#!/usr/bin/env bash
 case "$*" in
   *127.0.0.1*) echo '{"status":"ok"}'; exit 0 ;;
-  *https://site.test/health*) ;;
+  *https://site.test/health*) echo >> "$STATE/asked" ;;
   *) exit 99 ;;
 esac
 tunnel="$(cat "$STATE/tunnel")"
@@ -154,6 +154,8 @@ def test_what_was_down_before_does_not_fail_a_deployment(prod, down):
     code, note, _, out = deploy(prod, codes)
     assert code == 0 and "as before this deployment" in note, out
     assert restored(prod) is None
+    # three tries before the swap, five after: nothing depends on the answer
+    assert len((prod.parent / "asked").read_text().splitlines()) == 8
 
 
 @pytest.mark.parametrize("down", ["000", "403"])

@@ -141,8 +141,11 @@ restore_tunnel() {
 # not reach the site. No answer (000) is the network; any other code, Cloudflare.
 check_public() {
   if [[ " ${COMPOSE[*]} " != *" --profile tunnel "* ]]; then return 0; fi
+  # Already down: what it answers now fails nothing, so do not wait long for it.
+  local tries=30
+  if [[ "$public_before" == no ]]; then tries=5; fi
   echo "→ waiting for $public"
-  if public_answers 30; then
+  if public_answers "$tries"; then
     note "public address ok"
     return 0
   fi

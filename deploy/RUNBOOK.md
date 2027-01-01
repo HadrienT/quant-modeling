@@ -78,7 +78,7 @@ base: push to it, so that its CI runs again, before merging it.
 
 **The public address is checked too** (#1062). Once the site answers on
 `127.0.0.1`, `deploy.sh` waits up to about a minute and a half (longer when each
-try times out) for `QM_PUBLIC_URL/health` through the tunnel, and compares with what
+try times out; five tries only when it was already down before) for `QM_PUBLIC_URL/health` through the tunnel, and compares with what
 it answered before the swap:
 
 | Public address after the swap | What `deploy.sh` does |
