@@ -14,9 +14,7 @@ export function OptionsOutcome({ run }: { run: OptionsRun }) {
 		<>
 			{start.error && <ErrorState error={start.error} />}
 			{task.error && <ErrorState error={task.error} />}
-			{task.data && busy && (
-				<TaskProgress task={task.data} />
-			)}
+			{task.data && busy && <TaskProgress task={task.data} />}
 			{status === "failed" && (
 				<ErrorState error={new Error(task.data?.error ?? "The run failed")} />
 			)}
