@@ -261,6 +261,9 @@ once (canvas artboards "A · Pricing" and "A · Engine panel").
   (`useChartTheme`), and lightweight-charts is pushed them on theme change.
 - A chart sits in a panel with a header row (title left, table and download
   icons right), the same as any other panel.
+- A chart of several series through time is read with `CursorReadout`
+  (`shared/viz`): a bar follows the pointer or the finger, and the value of
+  every series at that date stands in the top corner away from it.
 - A marker the user placed or the current spot may use the accent; data never.
 - Holes are drawn as absence, never interpolated (WP 05).
 - A small decorative-free model plot (the home page's SSVI surface) is an SVG
