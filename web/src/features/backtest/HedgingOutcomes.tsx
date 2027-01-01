@@ -91,7 +91,7 @@ export function HedgingOutcomes({ data }: { data: BacktestHedging }) {
 					<tbody className="text-right font-mono whitespace-nowrap">
 						{curves.map(({ label, result: h }) => (
 							<tr key={label} className="border-b border-hairline/60">
-								<td className="py-1.5 pr-3 min-w-36 text-left font-sans whitespace-normal text-ink-secondary">
+								<td className="min-w-36 py-1.5 pr-3 text-left font-sans whitespace-normal text-ink-secondary">
 									{label}
 								</td>
 								<td className="px-2" title={h.mean.convention}>
