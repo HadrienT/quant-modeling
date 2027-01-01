@@ -22,7 +22,7 @@ from api.app.assistant.strategy.agent import (
 )
 from api.app.assistant.advice import NO_ADVICE
 from api.app.assistant.strategy.prompt import EXAMPLES, build_system_prompt
-from api.app.assistant.strategy.schemas import StrategyChatEvent
+from api.app.assistant.strategy.schemas import BacktestPeriod, StrategyChatEvent
 from api.app.audit.sinks import (
     InMemorySink,
     reset_sink_for_testing,
@@ -293,6 +293,79 @@ def test_every_event_fits_the_documented_wire_schema():
     events = run(FakeModel(fenced(BAD), fenced(GOOD))) + run(FakeModel(reply))
     for e in events:
         StrategyChatEvent.model_validate(e)
+
+
+# --- the period -------------------------------------------------------------
+
+PAGE = BacktestPeriod(
+    start="2008-01-02", end="2026-12-15", first="1993-01-29", last="2026-12-15"
+)
+SINCE_2020 = '```period\nstart 2020-01-01  # user: start="since 2020"\n```'
+
+
+def ask_period(model, sentence, period=PAGE):
+    return list(
+        run_strategy_assistant(
+            model=model,
+            history=[{"role": "user", "content": sentence}],
+            current_script=GOOD,
+            period=period,
+        )
+    )
+
+
+def test_the_prompt_tells_the_page_s_period_and_that_it_can_be_chosen():
+    prompt = build_system_prompt(current_script=None, period=PAGE)
+    assert "start 2008-01-02, end 2026-12-15" in prompt
+    assert "from 1993-01-29 to 2026-12-15" in prompt
+    assert "Never say that the period cannot be" in prompt
+
+
+def test_a_period_alone_is_sent_to_the_page_without_a_script():
+    events = ask_period(FakeModel(SINCE_2020), "Show me since 2020")
+    assert set(types(events)[:-2]) == {"delta"}
+    assert types(events)[-2:] == ["period", "done"]
+    assert (events[-2]["start"], events[-2]["end"]) == ("2020-01-01", None)
+    for e in events:
+        StrategyChatEvent.model_validate(e)
+
+
+@pytest.mark.parametrize("other", ["script", "question"])
+def test_a_period_comes_with_the_script_or_the_question_of_its_reply(other):
+    block = fenced(GOOD) if other == "script" else "```question\nWhich?\n- a\n```"
+    events = ask_period(
+        FakeModel(f"{SINCE_2020}\n{block}"), f"{SENTENCE} Only since 2020."
+    )
+    assert types(events)[-3:] == ["period", other, "done"]
+
+
+@pytest.mark.parametrize(
+    "block, reason",
+    [
+        ("start 2020-01-01", "has no `# user: start"),
+        ('start 2020-01-01  # user: start="since 2021"', "has no `# user: start"),
+        ('start 2020-02-30  # user: start="since 2020"', "not a day"),
+        ('start 1980-01-01  # user: start="since 2020"', "outside the data"),
+        ('end 2007-12-31  # user: end="since 2020"', "is not before the end"),
+        ("from 2020", "is not `start"),
+        ("# nothing", "is not `start"),
+    ],
+)
+def test_a_period_the_page_cannot_hold_is_refused(block, reason):
+    check = agent.check_period(block, "Show me since 2020", PAGE)
+    assert any(reason in e for e in check.errors), check.errors
+
+
+def test_a_refused_period_is_retried_then_given_up_without_losing_the_script():
+    bad = "```period\nstart 2020-01-01\n```"
+    model = FakeModel(bad, SINCE_2020)
+    events = ask_period(model, "Show me since 2020")
+    assert [t for t in types(events) if t != "delta"] == ["retry", "period", "done"]
+    assert "```period" in model.calls[1][-1]["content"]
+
+    events = ask_period(FakeModel(*[f"{bad}\n{fenced(GOOD)}"] * MAX_ATTEMPTS), SENTENCE)
+    assert "period" not in types(events)
+    assert types(events)[-3:] == ["error", "script", "done"] and events[-2]["valid"]
 
 
 # --- the route --------------------------------------------------------------

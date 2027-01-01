@@ -20,6 +20,12 @@ A rejected script goes back to the model with every error, up to
 MAX_ATTEMPTS drafts in all; the last one is then shown with its errors. A
 script that passes carries the engine's read-back (`describe_strategy`), which
 the user reads and confirms before anything runs.
+
+The period is not in the script (the language has no date): it is two fields
+of the page. When the user asks for other dates, the model answers with a
+```period block, alone or beside a script, checked like a script
+(`check_period`: real days, inside the data, each quoting the user's words)
+and sent to the page, which fills its fields with it.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from functools import lru_cache
 from typing import Callable, Iterator, Sequence
 
@@ -35,12 +42,15 @@ import quantbacktest as qb
 from ...backtest import script as page
 from ..llm import ChatModel, LLMError, Message
 from .prompt import build_system_prompt
+from .schemas import BacktestPeriod
 
 #: Drafts in all, the first included: two corrections.
 MAX_ATTEMPTS = 3
 
 _STRATEGY = re.compile(r"```strategy[ \t]*\n(.*?)```", re.DOTALL)
 _QUESTION = re.compile(r"```question[ \t]*\n(.*?)```", re.DOTALL)
+_PERIOD = re.compile(r"```period[ \t]*\n(.*?)```", re.DOTALL)
+_PERIOD_LINE = re.compile(r"^(start|end)\s+(\S+)$")
 _QUOTE = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
 _USER_COMMENT = re.compile(r"^#\s*user\s*:(.*)$")
 
@@ -151,6 +161,54 @@ def provenance_errors(script: str, user_text: str) -> list[dict]:
     return errors
 
 
+@dataclass(frozen=True)
+class PeriodCheck:
+    """`start` and `end`: the days asked for, None when left unchanged."""
+
+    start: date | None = None
+    end: date | None = None
+    errors: list[str] = field(default_factory=list)
+
+
+def check_period(block: str, said: str, page: BacktestPeriod | None) -> PeriodCheck:
+    """The dates of a ```period block: real days, inside the page's data, in
+    order with the date left unchanged, each quoting the user's words."""
+    days: dict[str, date] = {}
+    errors: list[str] = []
+    for line in filter(str.strip, block.splitlines()):
+        code, comment = _split_comment(line)
+        match = _PERIOD_LINE.match(code.strip())
+        if match is None:
+            errors.append(f'"{code.strip()}" is not `start YYYY-MM-DD` or `end ...`')
+            continue
+        name, text = match.groups()
+        try:
+            days[name] = date.fromisoformat(text)
+        except ValueError:
+            errors.append(f'"{text}" is not a day written YYYY-MM-DD')
+            continue
+        user = _USER_COMMENT.match(comment.strip())
+        quote = dict(_QUOTE.findall(user.group(1))).get(name) if user else None
+        if not quote or not _normal(quote) or _normal(quote) not in _normal(said):
+            errors.append(
+                f'the {name} date has no `# user: {name}="..."` quote found in '
+                "what the user wrote: quote their exact words, leave the line "
+                "out if they did not ask for that date, or ask"
+            )
+        if page is not None and not page.first <= days[name] <= page.last:
+            errors.append(
+                f"the {name} date {text} is outside the data, which run from "
+                f"{page.first} to {page.last}: say so to the user"
+            )
+    if not days and not errors:
+        errors.append("the block names no date")
+    start = days.get("start", page.start if page else None)
+    end = days.get("end", page.end if page else None)
+    if start is not None and end is not None and start >= end:
+        errors.append(f"the start {start} is not before the end {end}")
+    return PeriodCheck(days.get("start"), days.get("end"), errors)
+
+
 def _first_line_of(script: str, words: Sequence[str]) -> int:
     for number, line in enumerate(script.splitlines(), start=1):
         code, _ = _split_comment(line)
@@ -204,6 +262,19 @@ def _located(errors: Sequence[dict]) -> str:
     )
 
 
+def _period_repair_message(errors: Sequence[str]) -> Message:
+    return {
+        "role": "user",
+        "content": (
+            "The page rejected the ```period block you just wrote:\n\n"
+            + "\n".join(f"- {e}" for e in errors)
+            + "\n\nAnswer again in full, with the corrected ```period block and, "
+            "if you wrote one, the same ```strategy or ```question block. If the "
+            "dates cannot be had, leave the ```period block out and explain why."
+        ),
+    }
+
+
 def _repair_message(errors: Sequence[dict]) -> Message:
     return {
         "role": "user",
@@ -225,15 +296,15 @@ def run_strategy_assistant(
     history: Sequence[Message],
     current_script: str | None,
     checker: Checker = check_strategy,
+    period: BacktestPeriod | None = None,
 ) -> Iterator[dict]:
-    """Yield wire events (see schemas.py): delta / retry / question / script /
-    error / done."""
-    system = build_system_prompt(current_script=current_script)
+    """Yield wire events (see schemas.py): delta / retry / question / period /
+    script / error / done."""
+    system = build_system_prompt(current_script=current_script, period=period)
     # What the user wrote, the script they hold included: where a quote of
     # theirs may come from.
-    user_text = "\n".join(
-        [m["content"] for m in history if m["role"] == "user"] + [current_script or ""]
-    )
+    said = "\n".join(m["content"] for m in history if m["role"] == "user")
+    user_text = f"{said}\n{current_script or ''}"
     messages: list[Message] = list(history)
     try:
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -241,6 +312,35 @@ def run_strategy_assistant(
             for delta in model.stream(system, messages):
                 reply += delta
                 yield {"type": "delta", "text": delta}
+
+            block = extract(_PERIOD, reply)
+            if block is not None:
+                asked = check_period(block, said, period)
+                if not asked.errors:
+                    yield {
+                        "type": "period",
+                        "start": asked.start and asked.start.isoformat(),
+                        "end": asked.end and asked.end.isoformat(),
+                    }
+                elif attempt < MAX_ATTEMPTS:
+                    yield {
+                        "type": "retry",
+                        "attempt": attempt,
+                        "errors": [
+                            {"line": 1, "column": 1, "message": e} for e in asked.errors
+                        ],
+                    }
+                    messages += [
+                        {"role": "assistant", "content": reply},
+                        _period_repair_message(asked.errors),
+                    ]
+                    continue
+                else:
+                    yield {
+                        "type": "error",
+                        "message": "The period was not changed: set it in the "
+                        "Start and End fields.",
+                    }
 
             question = extract(_QUESTION, reply)
             if question is not None:

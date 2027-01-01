@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from ..schemas import ChatMessage
+
+
+class BacktestPeriod(BaseModel):
+    """The dates the page holds, and the days its database covers."""
+
+    start: date
+    end: date
+    first: date = Field(..., description="First day with prices.")
+    last: date = Field(..., description="Last day with prices.")
 
 
 class StrategyChatRequest(BaseModel):
@@ -14,6 +24,9 @@ class StrategyChatRequest(BaseModel):
 
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=30)
     current_script: str | None = Field(None, max_length=20_000)
+    period: BacktestPeriod | None = Field(
+        None, description="The period the page would run a script on now."
+    )
 
     @field_validator("messages")
     @classmethod
@@ -40,6 +53,8 @@ class StrategyChatEvent(BaseModel):
                 follows, the client discards the text streamed so far
     - question: the assistant needs an answer before it writes a script
                 (`question`, and up to four `options`); nothing was defaulted
+    - period:   the user asked for other dates: `start` and `end` (ISO days,
+                null when left as they are), for the page's fields
     - script:   the script of the reply, `valid` or not. Valid: `read_back`
                 (written by the engine, never by the model), `fingerprint`,
                 `warm_up` and `universe` (`sp500_members` or `all`). Not
@@ -48,12 +63,16 @@ class StrategyChatEvent(BaseModel):
     - done:     end of stream
     """
 
-    type: Literal["quota", "delta", "retry", "question", "script", "error", "done"]
+    type: Literal[
+        "quota", "delta", "retry", "question", "period", "script", "error", "done"
+    ]
     remaining: int | None = None
     text: str | None = None
     attempt: int | None = None
     question: str | None = None
     options: list[str] | None = None
+    start: date | None = None
+    end: date | None = None
     script: str | None = None
     valid: bool | None = None
     errors: list[StrategyScriptError] | None = None

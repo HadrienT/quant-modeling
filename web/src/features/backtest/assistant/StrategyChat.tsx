@@ -5,6 +5,8 @@ import { AiNotice, Button, cn } from "@/shared/ui";
 import { StrategyBubble } from "./StrategyBubble";
 import { type ProposedScript, useStrategyChat } from "./useStrategyChat";
 
+type ChatPage = Parameters<typeof useStrategyChat>[0];
+
 const STARTERS = [
 	"Each month, buy the 10% of S&P 500 members with the best 12-month return, skipping the last month.",
 	"Minimum variance of the tickers I choose, on 252 daily returns, no asset above 30%, rebalanced monthly.",
@@ -52,11 +54,15 @@ function StatusLine() {
 export function StrategyChat({
 	onRun,
 	running,
+	blocked,
+	...page
 }: {
 	onRun: (proposal: ProposedScript) => void;
 	running: boolean;
-}) {
-	const chat = useStrategyChat();
+	/** The page's period cannot be run: a script waits for it. */
+	blocked: boolean;
+} & ChatPage) {
+	const chat = useStrategyChat(page);
 	const { setDialogOpen } = useSessionActions();
 	const [draft, setDraft] = useState("");
 	const bottom = useRef<HTMLDivElement>(null);
@@ -91,9 +97,9 @@ export function StrategyChat({
 						<p className="text-2xs text-ink-secondary">
 							Describe a strategy in a sentence. I write it in quant-backtest's
 							strategy language; the engine checks it and reads it back. When
-							your sentence leaves a choice open, I ask rather than choose. I
-							compute nothing: you run the script once you agree with its
-							read-back.
+							your sentence leaves a choice open, I ask rather than choose. Name
+							the dates you want ("since 2020") and I set the period. I compute
+							nothing: you run the script once you agree with its read-back.
 						</p>
 						{STARTERS.map((s) => (
 							<button
@@ -115,6 +121,7 @@ export function StrategyChat({
 							onRun={onRun}
 							onSignIn={() => setDialogOpen(true)}
 							running={running}
+							blocked={blocked}
 							busy={chat.busy}
 						/>
 					))

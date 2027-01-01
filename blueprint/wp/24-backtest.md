@@ -453,6 +453,15 @@ tells it to ask instead. Comments do not move the fingerprint (B11 §5).
 paper's choices for a named signal), answered with one tap. The read-back
 shown under the script is `describe_strategy`'s, never the model's.
 
+**The period is the page's, not the script's.** The language has no date, so the
+fingerprint says nothing of the days a script ran on. The Script section has its
+own Start and End fields, kept in the URL with the Strategy section's. The
+assistant may fill them when the user asks for other dates, with a ```` ```period ````
+block checked by `check_period` (inside the data, in order, each date quoting
+the user's words) and sent as a `period` event; a market episode named without
+dates is a question. Nothing runs by itself: **Run again on this period** reruns
+the script on screen, and in a research family that is one more trial.
+
 **Equivalence measured.** The Strategy section's default-shaped request
 (minimum variance, 120 days, monthly, cap 50%, 5 bp) written as a script gives
 the same book, comparison points and weights to the bit

@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { ApiError, streamStrategyChat } from "@/shared/api";
 import type { StrategyEvent } from "@/shared/api";
+import { type Period, periodProblem } from "../state";
 
 export type ProposedScript = Extract<StrategyEvent, { type: "script" }>;
 export type AskedQuestion = Extract<StrategyEvent, { type: "question" }>;
@@ -13,6 +14,8 @@ export type StrategyMessage = {
 	script?: ProposedScript;
 	/** Assistant only: what it needs to know before writing a script. */
 	question?: AskedQuestion;
+	/** Assistant only: the period it set, as the page's fields now show it. */
+	period?: Period;
 	/** Assistant only: set while a rejected draft is being rewritten. */
 	repairing?: boolean;
 	/** Assistant only: the request failed. */
@@ -28,9 +31,19 @@ const QUOTA_EXHAUSTED = "anonymous_quota_exhausted";
 /**
  * One conversation with the strategy assistant (api/app/assistant/strategy).
  * `currentScript` is the last valid script of the conversation: sent with each
- * turn, so a follow-up ("make it quarterly") changes it.
+ * turn, so a follow-up ("make it quarterly") changes it. `period` is what the
+ * page's date fields hold; when the user asks for other dates, `onPeriod`
+ * receives them.
  */
-export function useStrategyChat() {
+export function useStrategyChat({
+	period,
+	bounds,
+	onPeriod,
+}: {
+	period: Period;
+	bounds: { first: string; last: string };
+	onPeriod: (next: Period) => void;
+}) {
 	const [messages, setMessages] = useState<StrategyMessage[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [remaining, setRemaining] = useState<number | null>(null);
@@ -38,6 +51,8 @@ export function useStrategyChat() {
 	const nextId = useRef(1);
 	const transcript = useRef<StrategyMessage[]>([]);
 	transcript.current = messages;
+	const page = useRef({ period, bounds, onPeriod });
+	page.current = { period, bounds, onPeriod };
 
 	const patchLast = useCallback(
 		(patch: (m: StrategyMessage) => StrategyMessage) =>
@@ -78,7 +93,15 @@ export function useStrategyChat() {
 				else if (ev.type === "retry")
 					patchLast((m) => ({ ...m, content: "", repairing: true }));
 				else if (ev.type === "script") patchLast((m) => ({ ...m, script: ev }));
-				else if (ev.type === "question")
+				else if (ev.type === "period") {
+					const held = page.current.period;
+					const next = {
+						start: ev.start ?? held.start,
+						end: ev.end ?? held.end,
+					};
+					page.current.onPeriod(next);
+					patchLast((m) => ({ ...m, period: next }));
+				} else if (ev.type === "question")
 					patchLast((m) => ({ ...m, question: ev }));
 				else if (ev.type === "error")
 					patchLast((m) => ({ ...m, error: ev.message }));
@@ -90,6 +113,10 @@ export function useStrategyChat() {
 						content: c,
 					})),
 					current_script: current ?? null,
+					// Dates being typed are not sent: the API would refuse them.
+					period: periodProblem(page.current.period, page.current.bounds)
+						? null
+						: { ...page.current.period, ...page.current.bounds },
 				};
 				for await (const ev of streamStrategyChat(request, ctrl.signal))
 					apply(ev);
