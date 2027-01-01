@@ -13,7 +13,7 @@ world can be the one fitted to a ticker's stored option chain
 `quantmodeling` wheel crosses into the engine: it receives a dictionary.
 
 As everywhere in `backtest/`, every computation is the wheel's
-(`hedging_backtest`, `fit_minimum_variance_delta`). What this module does to
+(`hedging_backtests`, several hedges on one set of paths and prices). What this module does to
 the numbers: the strike as a multiple of the spot into currency, and the paths'
 P&L into a histogram on common bins for the chart (a change of shape: 20 000
 numbers per hedge do not travel to a browser).
@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 import time
 from datetime import date
-from typing import Any, Callable, Literal, Optional
+from typing import Any, Literal, Optional
 
 import numpy as np
 import quantbacktest as qb
@@ -51,14 +51,15 @@ LABELS: dict[str, str] = {
     "true_model": "The world's own delta",
 }
 
-#: Paths at most per world: a Heston world prices the option on every path at
-#: every date (about 60 s for 20 000 paths and the true model's delta on four
-#: threads of the development server, twice that on production's two CPUs).
+#: Paths at most per world: what the longest request takes on two cores, those of
+#: production (six hedges at 252 dates, then the frequency study): about 30 s in
+#: an ordinary Heston world, 50 s with jumps, 70 s far from the Feller condition
+#: or in Merton's world. The page's default form takes 6 to 15 s at the cap.
 MAX_PATHS = {
     "black_scholes": 50_000,
-    "merton": 10_000,
-    "heston": 10_000,
-    "bates": 10_000,
+    "merton": 50_000,
+    "heston": 20_000,
+    "bates": 20_000,
 }
 HISTOGRAM_BINS = 60
 #: Rebalancings of the frequency study. Each divides the last one, whose dates
@@ -406,91 +407,81 @@ def run_hedging(req: HedgingRequest, task: Optional[Task] = None) -> HedgingResp
     strike = req.strike * world["spot"]
     focus = req.focus or req.hedges[0]
     fits = "minimum_variance" in req.hedges
-    steps = (
-        int(fits)
-        + len(req.hedges)
-        + (len(FREQUENCIES) if req.frequency_study else 0)
-        + (1 if req.vega_hedge else 0)
-    )
-    done = {"i": 0}
     common = dict(
         strike=strike,
         maturity=req.maturity,
         paths=req.paths,
         is_call=req.is_call,
+        seed=req.seed,  # every hedge on the same paths
+        cost_rate=req.cost_rate,
+        confidence=req.confidence,
+        side=req.side,
+        loss_probability=req.loss_probability,
         threads=engine.THREADS,
     )
-    coefficients: Optional[dict] = None
+    # Each batch is one call: the engine draws its paths and prices the option
+    # on them once, whatever the number of hedges (quant-backtest, ADR-033).
+    batches = 2 if req.frequency_study else 1
 
-    def call(function: Callable[..., dict], label: str, **kwargs: Any) -> dict:
-        i = done["i"]
-        result = function(
+    def batch(i: int, label: str, runs: list[dict], **kwargs: Any) -> dict:
+        return qb.hedging_backtests(
             _engine_world(world),
-            progress=lambda fraction: report((i + float(fraction)) / steps, label),
+            runs=runs,
+            progress=lambda fraction: report((i + float(fraction)) / batches, label),
             cancel=lambda: bool(task and task.cancel_requested),
             **common,
             **kwargs,
         )
-        done["i"] += 1
-        return result
 
-    def hedged(name: str, label: str, **kwargs: Any) -> dict:
+    def hedge(name: str, rebalances: int = req.rebalances, **kwargs: Any) -> dict:
         if name == "black_scholes_fixed":
             kwargs["hedge_volatility"] = req.hedge_volatility or (
                 world["volatility"] if "volatility" in world else math.sqrt(world["v0"])
             )
-        if name == "minimum_variance":
-            kwargs["coefficients"] = coefficients
-        return call(
-            qb.hedging_backtest,
-            label,
-            hedge=name,
-            seed=req.seed,  # every hedge on the same paths
-            cost_rate=req.cost_rate,
-            confidence=req.confidence,
-            side=req.side,
-            loss_probability=req.loss_probability,
-            **{"rebalances": req.rebalances, **kwargs},
-        )
+        return {"hedge": name, "rebalances": rebalances, **kwargs}
 
-    raws: dict[str, dict] = {}
-    frequency: dict[int, dict] = {}
-    with_option: Optional[dict] = None
-    try:
-        if fits:
-            # Fitted on another seed than the hedges are measured on
-            # (contract §5): in-sample it would flatter itself.
-            coefficients = call(
-                qb.fit_minimum_variance_delta,
-                "Fitting the minimum-variance delta on another seed",
-                seed=req.seed + 1_000_003,
-                rebalances=req.rebalances,
-            )
-        for name in req.hedges:
-            raws[name] = hedged(name, f"Hedging with: {LABELS[name].lower()}")
-        if req.vega_hedge:
-            v = req.vega_hedge
-            second = {
-                "strike": v.strike * world["spot"],
-                "maturity": v.maturity,
-                "is_call": req.is_call,
-            }
-            with_option = hedged(
+    runs = [hedge(name) for name in req.hedges]
+    if req.vega_hedge:
+        v = req.vega_hedge
+        second = {
+            "strike": v.strike * world["spot"],
+            "maturity": v.maturity,
+            "is_call": req.is_call,
+        }
+        runs.append(
+            hedge(
                 focus,
-                "Hedging the vega with a second option",
                 hedging_options=[second],
                 neutralize=["vega"],
                 max_option_position=MAX_OPTION_POSITION,
                 option_cost_rate=v.cost_rate,
             )
+        )
+    frequency: dict[int, dict] = {}
+    try:
+        # Fitted on another seed than the hedges are measured on (contract §5):
+        # in-sample it would flatter itself.
+        fit = (
+            {"seed": req.seed + 1_000_003, "rebalances": req.rebalances}
+            if fits
+            else None
+        )
+        hedged = batch(0, "Hedging on the simulated paths", runs, fit=fit)
+        coefficients = hedged["coefficients"]
+        raws = dict(zip(req.hedges, hedged["results"]))
+        with_option = hedged["results"][-1] if req.vega_hedge else None
         if req.frequency_study:
-            for n in FREQUENCIES:
-                frequency[n] = hedged(
-                    focus,
-                    f"Rebalancing {n} times",
-                    rebalances=n,
-                    path_steps=FREQUENCIES[-1],
-                )
+            studied = [hedge(focus, n) for n in FREQUENCIES]
+            if focus == "minimum_variance":
+                for run in studied:
+                    run["coefficients"] = coefficients
+            results = batch(
+                1,
+                "Hedging at several frequencies",
+                studied,
+                path_steps=FREQUENCIES[-1],
+            )["results"]
+            frequency = dict(zip(FREQUENCIES, results))
     except qb.Cancelled as exc:
         raise Cancelled() from exc
     except qb.Error as exc:

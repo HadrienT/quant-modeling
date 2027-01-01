@@ -134,10 +134,9 @@ export const DEFAULT_FORM: HedgingForm = {
 	costBps: "5",
 };
 
-/** Paths at most per world (the API's bound: a Heston world prices the option
- * on every path at every date). */
+/** Paths at most per world (the API's bound, MAX_PATHS of its hedging.py). */
 export const maxPaths = (world: WorldKind) =>
-	world === "black_scholes" ? 50_000 : 10_000;
+	world === "heston" || world === "bates" ? 20_000 : 50_000;
 
 /** The method studied in detail: the one chosen while it is ticked. */
 export const studied = (f: HedgingForm): HedgeId =>

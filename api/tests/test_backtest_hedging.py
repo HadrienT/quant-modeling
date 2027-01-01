@@ -106,7 +106,7 @@ def test_a_recorded_hedging_run_replays_to_the_bit(client, sink):
 
 def test_a_task_can_be_cancelled(client):
     slow = dict(
-        world=dict(model="heston"), hedges=["true_model"], paths=10_000, rebalances=252
+        world=dict(model="heston"), hedges=["true_model"], paths=20_000, rebalances=252
     )
     task_id = client.post("/api/backtest/hedging", json=slow).json()["id"]
     assert client.delete(f"/api/backtest/tasks/{task_id}").status_code == 200
@@ -178,13 +178,31 @@ def test_a_second_option_takes_the_risk_of_volatility_away():
     assert after < 0.8 * r.hedges[0].standard_deviation.value
 
 
+def test_the_minimum_variance_delta_is_studied_with_its_one_fit():
+    response = hedging.run_hedging(
+        hedging.HedgingRequest(
+            world=BS_WORLD,
+            paths=1000,
+            rebalances=50,
+            hedges=["black_scholes_implied", "minimum_variance"],
+            focus="minimum_variance",
+            frequency_study=True,
+        )
+    )
+    assert set(response.coefficients) == {"a", "b", "c"}
+    assert response.frequency.hedge == "minimum_variance"
+    assert [p.rebalances for p in response.frequency.points] == list(
+        hedging.FREQUENCIES
+    )
+
+
 def test_requests_are_checked():
     with pytest.raises(ValidationError, match="one of the hedges"):
         hedging.HedgingRequest(hedges=["true_model"], focus="skew_adjusted")
     with pytest.raises(ValidationError, match="must not expire before"):
         hedging.HedgingRequest(maturity=1.0, vega_hedge=dict(maturity=0.5))
-    with pytest.raises(ValidationError, match="at most 10,000 paths"):
-        hedging.HedgingRequest(world=dict(model="heston"), paths=20_000)
+    with pytest.raises(ValidationError, match="at most 20,000 paths"):
+        hedging.HedgingRequest(world=dict(model="heston"), paths=20_001)
     with pytest.raises(ValidationError, match="each hedge at most once"):
         hedging.HedgingRequest(hedges=["true_model", "true_model"])
     with pytest.raises(ValidationError, match="Heston world"):
