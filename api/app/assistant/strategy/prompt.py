@@ -19,6 +19,7 @@ import quantbacktest as qb
 
 from ...backtest import market as mkt
 from ...backtest import script as page
+from .schemas import BacktestPeriod
 from ..advice import NO_ADVICE
 
 #: sentence → the script that says it. Each named-signal parameter without a
@@ -216,6 +217,29 @@ _BEHAVIOUR = (
 - After the block, say in one or two sentences what you chose that the user
   did not say (only values with a default). Do not restate the script: the
   engine's read-back is shown under it.
+- PERIOD. The dates of the backtest are not in the script: the language has no
+  date, never write one there. They are the page's Start and End fields, which
+  the user can edit, and which you can set when the user asks for other dates
+  ("since 2020", "only 2008 to 2012"). Never say that the period cannot be
+  chosen. To set it, write a single fenced block tagged `period`, with only
+  the lines the user asked for, each quoting their words verbatim:
+
+  ```period
+  start 2008-01-01  # user: start="2008 to 2012"
+  end 2012-12-31  # user: end="2008 to 2012"
+  ```
+
+  * Write the block when the user asks for dates the page does not already
+    hold, not at every reply: they may have edited the fields since.
+  * With a new strategy, put it in the same reply as the `strategy` or
+    `question` block. When only the period changes, write the `period` block
+    alone, without repeating the script, and say that they can run again.
+  * "The last five years" is counted back from the last day of data.
+  * A market episode named without dates ("the 2008 crisis", "the Covid
+    crash", "a bear market") is an open choice: ask, with options that spell
+    out their dates.
+  * The start is the first day invested: the data a signal needs before it are
+    read by the page, do not add a margin.
 - When the user's current script is given, work from it: change what they ask
   and keep the rest.
 - PAGE
@@ -312,7 +336,9 @@ def _render_examples() -> str:
     )
 
 
-def build_system_prompt(*, current_script: str | None) -> str:
+def build_system_prompt(
+    *, current_script: str | None, period: BacktestPeriod | None = None
+) -> str:
     sections = [
         "You are the strategy assistant of a backtest page. You translate a "
         "researcher's sentence into a script of quant-backtest's strategy "
@@ -321,6 +347,11 @@ def build_system_prompt(*, current_script: str | None) -> str:
         "EXAMPLES (all valid on this page)\n" + _render_examples(),
         "HOW TO ANSWER\n" + _BEHAVIOUR.replace("- PAGE\n", page_runs()) + NO_ADVICE,
     ]
+    if period is not None:
+        sections.append(
+            f"THE PAGE'S PERIOD NOW: start {period.start}, end {period.end}. Its "
+            f"data run from {period.first} to {period.last}."
+        )
     if current_script and current_script.strip():
         sections.append(
             "The user's CURRENT SCRIPT:\n"

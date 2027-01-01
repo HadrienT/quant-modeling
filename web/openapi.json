@@ -531,6 +531,41 @@
         "title": "BacktestEngine",
         "type": "object"
       },
+      "BacktestPeriod": {
+        "description": "The dates the page holds, and the days its database covers.",
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "first": {
+            "description": "First day with prices.",
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "description": "Last day with prices.",
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "first",
+          "last"
+        ],
+        "title": "BacktestPeriod",
+        "type": "object"
+      },
       "BacktestReplayResponse": {
         "properties": {
           "current_code": {
@@ -17016,6 +17051,17 @@
             "minItems": 1,
             "title": "Messages",
             "type": "array"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestPeriod"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period the page would run a script on now."
           }
         },
         "required": [
