@@ -1,8 +1,8 @@
-import { lazy } from "react";
 import {
 	createRootRoute,
 	createRoute,
 	createRouter,
+	lazyRouteComponent,
 	redirect,
 } from "@tanstack/react-router";
 import { z } from "zod";
@@ -16,6 +16,10 @@ import { NotFound } from "./layout/NotFound";
  * Search params are validated by zod and typed end to end — a pricing session,
  * a ticker + surface tab, a backtest config all become shareable URLs.
  *
+ * `lazyRouteComponent`, not React's `lazy`: a deployment renames the page
+ * modules, so a tab opened before it asks for one that is gone. The router then
+ * reloads the page once, where `lazy` left the whole site on an error.
+ *
  * ADR-004 guard rail: until a page is migrated, its legacy component is mounted
  * here unchanged, so the app is never broken.
  */
@@ -27,7 +31,7 @@ const rootRoute = createRootRoute({
 });
 
 // ── Home ─────────────────────────────────────────────────────────────────
-const HomePage = lazy(() => import("@/features/home/HomePage"));
+const HomePage = lazyRouteComponent(() => import("@/features/home/HomePage"));
 const indexRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/",
@@ -35,7 +39,7 @@ const indexRoute = createRoute({
 });
 
 // ── Strategies ───────────────────────────────────────────────────────────
-const StrategiesPage = lazy(
+const StrategiesPage = lazyRouteComponent(
 	() => import("@/features/strategies/StrategiesPage"),
 );
 const visualizeRoute = createRoute({
@@ -46,7 +50,9 @@ const visualizeRoute = createRoute({
 });
 
 // ── Market ───────────────────────────────────────────────────────────────
-const MarketPage = lazy(() => import("@/features/market/MarketPage"));
+const MarketPage = lazyRouteComponent(
+	() => import("@/features/market/MarketPage"),
+);
 const marketRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/market",
@@ -79,7 +85,9 @@ const ratesRoute = createRoute({
 // ── Credit ───────────────────────────────────────────────────────────────
 // Page at /credit; its API lives under /api/credit/*, so the dev proxy and
 // nginx need no new prefix and never shadow the page.
-const CreditPage = lazy(() => import("@/features/credit/CreditPage"));
+const CreditPage = lazyRouteComponent(
+	() => import("@/features/credit/CreditPage"),
+);
 const creditRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/credit",
@@ -94,7 +102,7 @@ const creditRoute = createRoute({
 
 // ── FRTB ─────────────────────────────────────────────────────────────────
 // Page at /frtb; its API lives under /api/frtb/*.
-const FrtbPage = lazy(() => import("@/features/frtb/FrtbPage"));
+const FrtbPage = lazyRouteComponent(() => import("@/features/frtb/FrtbPage"));
 const frtbRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/frtb",
@@ -107,7 +115,7 @@ const frtbRoute = createRoute({
 
 // ── xVA ──────────────────────────────────────────────────────────────────
 // Page at /xva; its API lives under /api/xva/*, like the credit page's.
-const XvaPage = lazy(() => import("@/features/xva/XvaPage"));
+const XvaPage = lazyRouteComponent(() => import("@/features/xva/XvaPage"));
 const XVA_RATING = z.enum(["AAA", "AA", "A", "BBB", "BB", "B", "CCC"]);
 const xvaRoute = createRoute({
 	getParentRoute: () => rootRoute,
@@ -153,7 +161,9 @@ const xvaRoute = createRoute({
 });
 
 // ── Pricing ──────────────────────────────────────────────────────────────
-const PricingPage = lazy(() => import("@/features/pricing/PricingPage"));
+const PricingPage = lazyRouteComponent(
+	() => import("@/features/pricing/PricingPage"),
+);
 const priceRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/price",
@@ -174,7 +184,7 @@ const priceRoute = createRoute({
 });
 
 // ── Simulation ───────────────────────────────────────────────────────────
-const SimulationPage = lazy(
+const SimulationPage = lazyRouteComponent(
 	() => import("@/features/simulation/SimulationPage"),
 );
 const simulationRoute = createRoute({
@@ -185,7 +195,7 @@ const simulationRoute = createRoute({
 
 // ── Payoff scripting (preview of the WP 16 language) ──────────────────────
 // Not under /price/* — same dev-proxy reason as the Dated Asian route above.
-const ScriptingPreview = lazy(
+const ScriptingPreview = lazyRouteComponent(
 	() => import("@/features/pricing/ScriptingPreview"),
 );
 const scriptingRoute = createRoute({
@@ -195,7 +205,9 @@ const scriptingRoute = createRoute({
 });
 
 // ── Products (reference) ─────────────────────────────────────────────────
-const ProductsPage = lazy(() => import("@/features/products/ProductsPage"));
+const ProductsPage = lazyRouteComponent(
+	() => import("@/features/products/ProductsPage"),
+);
 const productsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/products",
@@ -204,7 +216,9 @@ const productsRoute = createRoute({
 });
 
 // ── Portfolio ────────────────────────────────────────────────────────────
-const PortfolioPage = lazy(() => import("@/features/portfolio/PortfolioPage"));
+const PortfolioPage = lazyRouteComponent(
+	() => import("@/features/portfolio/PortfolioPage"),
+);
 const portfolioRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/portfolio",
@@ -218,7 +232,7 @@ const portfolioRoute = createRoute({
 });
 
 // ── Market making: the paper market maker (issue 1051) ─────────────────
-const MarketMakingPage = lazy(
+const MarketMakingPage = lazyRouteComponent(
 	() => import("@/features/market-making/MarketMakingPage"),
 );
 const marketMakingRoute = createRoute({
@@ -232,7 +246,9 @@ const marketMakingRoute = createRoute({
 
 // ── Backtest ─────────────────────────────────────────────────────────────
 // The configuration is one base64 parameter: a backtest is a link.
-const BacktestPage = lazy(() => import("@/features/backtest/BacktestPage"));
+const BacktestPage = lazyRouteComponent(
+	() => import("@/features/backtest/BacktestPage"),
+);
 const backtestRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/backtest",
@@ -245,7 +261,9 @@ const backtestRoute = createRoute({
 });
 
 // ── About ────────────────────────────────────────────────────────────────
-const AboutPage = lazy(() => import("@/features/about/AboutPage"));
+const AboutPage = lazyRouteComponent(
+	() => import("@/features/about/AboutPage"),
+);
 const aboutRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/about",
@@ -253,7 +271,7 @@ const aboutRoute = createRoute({
 });
 
 // ── Infrastructure (issue 404): the system behind the site ──────────────
-const InfrastructurePage = lazy(
+const InfrastructurePage = lazyRouteComponent(
 	() => import("@/features/infrastructure/InfrastructurePage"),
 );
 const infrastructureRoute = createRoute({
@@ -263,10 +281,18 @@ const infrastructureRoute = createRoute({
 });
 
 // ── Legal pages (from the footer, not in the nav) ────────────────────────
-const LegalNoticePage = lazy(() => import("@/features/legal/LegalNoticePage"));
-const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
-const TermsPage = lazy(() => import("@/features/legal/TermsPage"));
-const SecurityPage = lazy(() => import("@/features/legal/SecurityPage"));
+const LegalNoticePage = lazyRouteComponent(
+	() => import("@/features/legal/LegalNoticePage"),
+);
+const PrivacyPage = lazyRouteComponent(
+	() => import("@/features/legal/PrivacyPage"),
+);
+const TermsPage = lazyRouteComponent(
+	() => import("@/features/legal/TermsPage"),
+);
+const SecurityPage = lazyRouteComponent(
+	() => import("@/features/legal/SecurityPage"),
+);
 const legalRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/legal",
@@ -289,7 +315,9 @@ const securityRoute = createRoute({
 });
 
 // ── Profile (from the avatar menu, not in the nav) ───────────────────────
-const ProfilePage = lazy(() => import("@/features/auth/ProfilePage"));
+const ProfilePage = lazyRouteComponent(
+	() => import("@/features/auth/ProfilePage"),
+);
 const profileRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/profile",
@@ -297,7 +325,9 @@ const profileRoute = createRoute({
 });
 
 // ── Admin panel (from the avatar menu, administrators only) ──────────────
-const AdminPage = lazy(() => import("@/features/admin/AdminPage"));
+const AdminPage = lazyRouteComponent(
+	() => import("@/features/admin/AdminPage"),
+);
 const adminRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/admin",
