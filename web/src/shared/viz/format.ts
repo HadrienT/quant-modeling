@@ -228,3 +228,15 @@ export function logTicks([lo, hi]: [number, number]): number[] {
 	// A domain narrower than one 1-2-5 step: label its two ends instead.
 	return out.length >= 2 ? out : [lo, hi];
 }
+
+/** The index of the point of an ascending `x` nearest to `v`. */
+export function nearestIndex(x: number[], v: number): number {
+	let lo = 0;
+	let hi = x.length - 1;
+	while (hi - lo > 1) {
+		const mid = (lo + hi) >> 1;
+		if (x[mid]! <= v) lo = mid;
+		else hi = mid;
+	}
+	return hi > lo && x[hi]! - v < v - x[lo]! ? hi : lo;
+}

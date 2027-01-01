@@ -1,7 +1,9 @@
 import { LinePath } from "@visx/shape";
 import { curveLinear } from "@visx/curve";
+import { formatNumber } from "@/shared/format";
 import { Cartesian } from "../Cartesian";
 import { ChartFrame } from "../ChartFrame";
+import { CursorReadout } from "../CursorReadout";
 import { compactTick, dateTicks, niceDomain, yearFraction } from "../format";
 import { useChartTheme } from "../theme";
 
@@ -18,7 +20,8 @@ export type GrowthSeries = {
  * comparison points, on a linear scale. `marks` are dates drawn as a rug
  * under the curves (the days a decision was taken). The table lists the
  * values at the marks when there are any, otherwise at every date;
- * `tableAtMarks={false}` lists every date whatever the marks.
+ * `tableAtMarks={false}` lists every date whatever the marks. A bar follows
+ * the pointer and every series is read at its date in a corner of the plot.
  */
 export function GrowthChart({
 	dates,
@@ -88,7 +91,7 @@ export function GrowthChart({
 				xFormat={ticks.format}
 				yFormat={compactTick}
 			>
-				{({ xScale, yScale, innerHeight }) => (
+				{({ xScale, yScale, innerWidth, innerHeight }) => (
 					<>
 						{marks?.map((d) => (
 							<line
@@ -113,6 +116,19 @@ export function GrowthChart({
 								curve={curveLinear}
 							/>
 						))}
+						<CursorReadout
+							x={x}
+							heading={(i) => dates[i]!}
+							rows={series.map((s, k) => ({
+								...s,
+								color: t.series[k % t.series.length]!,
+							}))}
+							format={(v) => formatNumber(v, "integer")}
+							xScale={xScale}
+							yScale={yScale}
+							innerWidth={innerWidth}
+							innerHeight={innerHeight}
+						/>
 					</>
 				)}
 			</Cartesian>
