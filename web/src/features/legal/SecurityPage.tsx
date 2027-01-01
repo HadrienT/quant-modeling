@@ -36,13 +36,17 @@ export default function SecurityPage() {
 						Overloading the site: no denial of service, no automated scans, no
 						bulk requests to the pricing engines or the assistants.
 					</li>
+					<li>
+						Getting around the rate limits. If you find a way, report it without
+						using it further.
+					</li>
 					<li>Phishing, or anything aimed at a person.</li>
 					<li>
 						Testing Cloudflare, Google or Anthropic, which have their own rules.
 					</li>
 					<li>
-						Publishing the problem before it is fixed, or before 90 days have
-						passed since your report.
+						Publishing the problem before it is fixed. If it is still not fixed
+						90 days after your report, you may publish.
 					</li>
 				</ul>
 			</Section>

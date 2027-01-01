@@ -12,9 +12,9 @@ each message).
 The audit trail is append-only by design, so it outlives the account: it keeps
 the username, and its `backtest.run` events hold the username beside the family
 and the ledger rows, which is a link to those rows for as long as the event is
-kept. That is until its monthly partition expires: 12 months after the month
-ends (quant-platform `AUDIT_RETENTION_MONTHS`), or 60 when the month holds a
-`trading.*` event of quant-trading (its migration `0007_retention_policy.sql`).
+kept. That is until its month expires: 12 months after the month ends
+(quant-platform `AUDIT_RETENTION_MONTHS`). Only the `trading.*` events of
+quant-trading stay 60 months (its migration `0009_retention_split.sql`).
 The privacy policy says so (issue #835; `api/tests/test_privacy_claims.py`).
 """
 
@@ -54,9 +54,8 @@ _NOT_INCLUDED = [
     "its trades in the audit trail.",
     "The audit trail (sign-ins, API requests, pricings, xVA runs, backtests, "
     "assistant conversations without their text) is not part of this export. "
-    "It is deleted by whole months, normally 12 months after the month ends; "
-    "a month that also holds records of the publisher's paper-trading service "
-    "is kept for 60 months. Most backtest entries hold your username with the "
+    "It is deleted by whole months, 12 months after the month ends, then stays "
+    "in the nightly backups, normally for up to 14 days. Most backtest entries hold your username with the "
     "research family and the ledger entries of the run, also after the account "
     "is deleted.",
     "Web server logs (30 days) and request traces (3 days) are not part of "

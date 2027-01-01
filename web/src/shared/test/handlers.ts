@@ -3,6 +3,7 @@ import * as fx from "./fixtures";
 import backtest from "./backtest.fixtures.json";
 import rates from "./rates.fixtures.json";
 import frtb from "./frtb.fixtures.json";
+import maker from "./market-making.fixtures.json";
 import xva from "./xva.fixtures.json";
 
 /**
@@ -109,6 +110,15 @@ export const handlers = [
 
 	// Rates: real responses of the API (dumped once), keyed by what the
 	// request asks for. Before the catch-all pricing handler.
+	http.get("*/api/market-making/status", () => HttpResponse.json(maker.status)),
+	http.get("*/api/market-making/days", () => HttpResponse.json(maker.days)),
+	http.get("*/api/market-making/minutes", () =>
+		HttpResponse.json(maker.minutes),
+	),
+	http.get("*/api/market-making/fills", () => HttpResponse.json(maker.fills)),
+	http.get("*/api/market-making/calibration", () =>
+		HttpResponse.json(maker.calibration),
+	),
 	http.get("*/api/frtb/portfolios", () => HttpResponse.json(frtb.portfolios)),
 	http.post("*/api/frtb/capital", async ({ request }) => {
 		const body = (await request.json()) as { portfolio?: string };

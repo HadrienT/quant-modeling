@@ -3,7 +3,10 @@
 nginx (web/nginx.conf.template) forwards only a few path prefixes to the API;
 a route outside them works in tests (which call the API directly) and 404s on
 the live site. The forwarded prefixes are read from the template itself, so
-this test follows it."""
+this test follows it.
+
+The reverse for the pages: none may fall under the rules that drop scanners
+(`return 444`), or opening its address fails (the admin panel did)."""
 
 import os
 import re
@@ -17,6 +20,7 @@ from app.logging_utils import SIGN_IN_PATHS  # noqa: E402
 from app.main import app  # noqa: E402
 
 NGINX = Path(__file__).resolve().parents[2] / "web/nginx.conf.template"
+ROUTER = Path(__file__).resolve().parents[2] / "web/src/app/router.tsx"
 #: FastAPI's own documentation routes, not served in production on purpose.
 NOT_PUBLIC = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -78,3 +82,19 @@ def test_the_sign_in_block_logs_no_query():
         "referer",
     ):
         assert name not in line
+
+
+def test_no_page_is_dropped_as_a_scanner():
+    blocked = [
+        re.compile(path, re.I if kind == "~*" else 0)
+        for kind, path in re.findall(
+            r"location\s+(~\*?)\s*(\S+)\s*\{\s*return 444;",
+            NGINX.read_text(encoding="utf-8"),
+        )
+    ]
+    assert len(blocked) >= 2
+    assert any(rule.search("/wp-admin") for rule in blocked)
+    pages = re.findall(r'\bpath: "(/[^"]*)"', ROUTER.read_text(encoding="utf-8"))
+    assert "/admin" in pages
+    dropped = [p for p in pages if any(rule.search(p) for rule in blocked)]
+    assert not dropped, f"web/nginx.conf.template closes the connection on {dropped}"

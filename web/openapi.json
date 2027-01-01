@@ -7874,6 +7874,679 @@
         "title": "LocalVolSurfaceResponse",
         "type": "object"
       },
+      "MakerAccount": {
+        "description": "The account at the end of a minute; money, in whole dollars, and counts run\nfrom midnight UTC.",
+        "properties": {
+          "fees": {
+            "description": "Maker fees by the volume of the last 30 days, dollars.",
+            "title": "Fees",
+            "type": "number"
+          },
+          "fills": {
+            "title": "Fills",
+            "type": "integer"
+          },
+          "gross": {
+            "description": "spread + inventory, dollars.",
+            "title": "Gross",
+            "type": "number"
+          },
+          "inventory": {
+            "description": "Change in value of what was held, dollars.",
+            "title": "Inventory",
+            "type": "number"
+          },
+          "net": {
+            "description": "gross - fees, dollars.",
+            "title": "Net",
+            "type": "number"
+          },
+          "position": {
+            "description": "Coins held; negative when short.",
+            "title": "Position",
+            "type": "number"
+          },
+          "spread": {
+            "description": "Spread captured by the fills, dollars.",
+            "title": "Spread",
+            "type": "number"
+          },
+          "ts": {
+            "description": "Start of the minute, UTC.",
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts",
+          "position",
+          "gross",
+          "net",
+          "spread",
+          "inventory",
+          "fees",
+          "fills"
+        ],
+        "title": "MakerAccount",
+        "type": "object"
+      },
+      "MakerCalibration": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "decay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "k, per dollar.",
+            "title": "Decay"
+          },
+          "decay_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decay High"
+          },
+          "decay_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decay Low"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/MakerRate"
+            },
+            "title": "Rates",
+            "type": "array"
+          },
+          "volatility": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the mid at one minute, dollars per root minute.",
+            "title": "Volatility"
+          }
+        },
+        "required": [
+          "date",
+          "rates"
+        ],
+        "title": "MakerCalibration",
+        "type": "object"
+      },
+      "MakerDay": {
+        "description": "The account at the last minute written of a day.",
+        "properties": {
+          "complete": {
+            "description": "False for a day still in progress.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "fees": {
+            "description": "Maker fees by the volume of the last 30 days, dollars.",
+            "title": "Fees",
+            "type": "number"
+          },
+          "fills": {
+            "title": "Fills",
+            "type": "integer"
+          },
+          "gross": {
+            "description": "spread + inventory, dollars.",
+            "title": "Gross",
+            "type": "number"
+          },
+          "holes": {
+            "description": "Interruptions of the feed.",
+            "title": "Holes",
+            "type": "integer"
+          },
+          "inventory": {
+            "description": "Change in value of what was held, dollars.",
+            "title": "Inventory",
+            "type": "number"
+          },
+          "net": {
+            "description": "gross - fees, dollars.",
+            "title": "Net",
+            "type": "number"
+          },
+          "position": {
+            "description": "Coins held; negative when short.",
+            "title": "Position",
+            "type": "number"
+          },
+          "spread": {
+            "description": "Spread captured by the fills, dollars.",
+            "title": "Spread",
+            "type": "number"
+          },
+          "ts": {
+            "description": "Start of the minute, UTC.",
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          },
+          "unknown_seconds": {
+            "description": "Their total length.",
+            "title": "Unknown Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ts",
+          "position",
+          "gross",
+          "net",
+          "spread",
+          "inventory",
+          "fees",
+          "fills",
+          "date",
+          "complete",
+          "holes",
+          "unknown_seconds"
+        ],
+        "title": "MakerDay",
+        "type": "object"
+      },
+      "MakerDays": {
+        "properties": {
+          "days": {
+            "description": "The latest first.",
+            "items": {
+              "$ref": "#/components/schemas/MakerDay"
+            },
+            "title": "Days",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "MakerDays",
+        "type": "object"
+      },
+      "MakerFill": {
+        "properties": {
+          "edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Distance to the mid at the fill, dollars per coin.",
+            "title": "Edge"
+          },
+          "markout_10s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markout 10S"
+          },
+          "markout_1s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markout 1S"
+          },
+          "markout_60s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markout 60S"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "ts": {
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts",
+          "side",
+          "quantity"
+        ],
+        "title": "MakerFill",
+        "type": "object"
+      },
+      "MakerFills": {
+        "properties": {
+          "fills": {
+            "description": "The most recent of them.",
+            "items": {
+              "$ref": "#/components/schemas/MakerFill"
+            },
+            "title": "Fills",
+            "type": "array"
+          },
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "markouts": {
+            "items": {
+              "$ref": "#/components/schemas/MakerMarkout"
+            },
+            "title": "Markouts",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "total",
+          "markouts",
+          "fills"
+        ],
+        "title": "MakerFills",
+        "type": "object"
+      },
+      "MakerMarkout": {
+        "properties": {
+          "half_width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the 95 % interval, clustered by hour; None with fewer than 5 hours.",
+            "title": "Half Width"
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dollars per coin, weighted by the size of the fills.",
+            "title": "Mean"
+          },
+          "n": {
+            "description": "Fills whose markout is known.",
+            "title": "N",
+            "type": "integer"
+          },
+          "seconds": {
+            "description": "Time after the fill; 0 is the fill itself.",
+            "title": "Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds",
+          "n"
+        ],
+        "title": "MakerMarkout",
+        "type": "object"
+      },
+      "MakerMinutes": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "minutes": {
+            "description": "Without those of an interruption of the recording.",
+            "items": {
+              "$ref": "#/components/schemas/MakerAccount"
+            },
+            "title": "Minutes",
+            "type": "array"
+          },
+          "parameters": {
+            "description": "What the quotes used, or why there were none.",
+            "items": {
+              "$ref": "#/components/schemas/MakerQuoting"
+            },
+            "title": "Parameters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "parameters",
+          "minutes"
+        ],
+        "title": "MakerMinutes",
+        "type": "object"
+      },
+      "MakerQuoting": {
+        "properties": {
+          "calibration_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibration Date"
+          },
+          "quoting": {
+            "title": "Quoting",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "quoting"
+        ],
+        "title": "MakerQuoting",
+        "type": "object"
+      },
+      "MakerRate": {
+        "properties": {
+          "distance": {
+            "description": "Dollars from the mid.",
+            "title": "Distance",
+            "type": "number"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Orders per hour and per side that reach that far.",
+            "title": "Measured"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A exp(-k d), same unit.",
+            "title": "Model"
+          }
+        },
+        "required": [
+          "distance"
+        ],
+        "title": "MakerRate",
+        "type": "object"
+      },
+      "MakerSettings": {
+        "properties": {
+          "gamma": {
+            "description": "Risk aversion, per tick and per order.",
+            "title": "Gamma",
+            "type": "number"
+          },
+          "inventory_limit": {
+            "description": "Coins, on each side.",
+            "title": "Inventory Limit",
+            "type": "number"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "order_size": {
+            "description": "Coins per order.",
+            "title": "Order Size",
+            "type": "number"
+          },
+          "skew": {
+            "description": "Whether the quotes lean on the inventory.",
+            "title": "Skew",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "gamma",
+          "order_size",
+          "inventory_limit",
+          "latency_ms",
+          "skew"
+        ],
+        "title": "MakerSettings",
+        "type": "object"
+      },
+      "MakerStatus": {
+        "properties": {
+          "calibration_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day whose measures the quotes use.",
+            "title": "Calibration Date"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "fee_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maker fee it pays now, a fraction of the amount traded.",
+            "title": "Fee Rate"
+          },
+          "last_minute": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MakerAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "methodology": {
+            "items": {
+              "$ref": "#/components/schemas/MethodologySection"
+            },
+            "title": "Methodology",
+            "type": "array"
+          },
+          "quoted_sides": {
+            "default": 0,
+            "description": "0, 1 or 2.",
+            "title": "Quoted Sides",
+            "type": "integer"
+          },
+          "quoted_width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ask less bid of its own quotes, dollars; None unless both are there.",
+            "title": "Quoted Width"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing is quoted.",
+            "title": "Reason"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MakerSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "running",
+              "late",
+              "not_quoting"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "volume_30d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Traded over 30 days, today included, which sets the fee.",
+            "title": "Volume 30D"
+          }
+        },
+        "required": [
+          "state",
+          "checked_at",
+          "methodology"
+        ],
+        "title": "MakerStatus",
+        "type": "object"
+      },
       "MarketHistoryPoint": {
         "properties": {
           "close": {
@@ -23396,6 +24069,243 @@
         "summary": "Local Vol Surface",
         "tags": [
           "local-vol"
+        ]
+      }
+    },
+    "/api/market-making/calibration": {
+      "get": {
+        "description": "The measures of a day, or the latest before it.",
+        "operationId": "maker_calibration",
+        "parameters": [
+          {
+            "description": "UTC.",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC.",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakerCalibration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Maker Calibration",
+        "tags": [
+          "market-making"
+        ]
+      }
+    },
+    "/api/market-making/days": {
+      "get": {
+        "operationId": "maker_days",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Count",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakerDays"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Maker Days",
+        "tags": [
+          "market-making"
+        ]
+      }
+    },
+    "/api/market-making/fills": {
+      "get": {
+        "operationId": "maker_fills",
+        "parameters": [
+          {
+            "description": "How many days, up to it.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "How many days, up to it.",
+              "maximum": 14,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UTC.",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC.",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakerFills"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Maker Fills",
+        "tags": [
+          "market-making"
+        ]
+      }
+    },
+    "/api/market-making/minutes": {
+      "get": {
+        "operationId": "maker_minutes",
+        "parameters": [
+          {
+            "description": "UTC.",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC.",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakerMinutes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Maker Minutes",
+        "tags": [
+          "market-making"
+        ]
+      }
+    },
+    "/api/market-making/status": {
+      "get": {
+        "operationId": "maker_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakerStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Maker Status",
+        "tags": [
+          "market-making"
         ]
       }
     },
