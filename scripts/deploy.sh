@@ -92,6 +92,92 @@ if [[ "${QM_PREWARM:-1}" == "1" && "$running" == "true "* && "$running" != "true
     || echo "⚠ the kernel pass did not finish: a missing kernel compiles on its first request"
 fi
 
+# ── The public address (issue #1062) ─────────────────────────────────────────
+# A tunnel that does not reconnect cuts the site off while the local gate below
+# stays green. Asked before the swap too: what was already down is not this
+# deployment's doing.
+public="$(grep -E '^QM_PUBLIC_URL=' .env | tail -1 | cut -d= -f2- | tr -d "[:space:]\"'" || true)"
+public="${public:-https://quant.tramonihadrien.com}"
+public="${public%/}/health"
+public_code=000
+public_answers() { # public_answers TRIES: a 2xx within that many, 3 s apart
+  local try
+  for ((try = 1; try <= $1; try++)); do
+    public_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "$public" || true)"
+    [[ "$public_code" == 2* ]] && return 0
+    ((try == $1)) || sleep 3
+  done
+  return 1
+}
+tunnel_id() { docker inspect -f '{{.Id}}' quant-modeling-tunnel 2>/dev/null || true; }
+tunnel_before=""
+public_before=no
+if [[ " ${COMPOSE[*]} " == *" --profile tunnel "* ]]; then
+  tunnel_before="$(tunnel_id)"
+  if public_answers 3; then public_before=yes; fi
+fi
+
+# One line on the public address, for the caller (auto-deploy.sh) and the log.
+note() {
+  echo "$1"
+  if [[ -n "${DEPLOY_NOTE:-}" ]]; then echo "$1" >"$DEPLOY_NOTE"; fi
+}
+
+# The tunnel alone, as the commit deployed before this one defines it.
+restore_tunnel() {
+  local before status=1
+  [[ -n "$previous" && "$previous" != "$COMMIT_SHA" ]] || return 1
+  before="$(mktemp)"
+  if git show "$previous:docker-compose.prod.yml" >"$before" 2>/dev/null; then
+    docker compose --project-directory "$PWD" -f "$before" --profile tunnel \
+      up -d --no-deps --force-recreate cloudflared && status=0
+  fi
+  rm -f "$before"
+  return "$status"
+}
+
+# Fails when this deployment cut the public site off. Cloudflare answers 530
+# while no tunnel is connected, and passes on the tunnel's own 502 when it does
+# not reach the site. No answer (000) is the network; any other code, Cloudflare.
+check_public() {
+  if [[ " ${COMPOSE[*]} " != *" --profile tunnel "* ]]; then return 0; fi
+  # Already down: what it answers now fails nothing, so do not wait long for it.
+  local tries=30
+  if [[ "$public_before" == no ]]; then tries=5; fi
+  echo "→ waiting for $public"
+  if public_answers "$tries"; then
+    note "public address ok"
+    return 0
+  fi
+  if [[ "$public_before" == no ]]; then
+    note "⚠ public address down (HTTP $public_code), as before this deployment"
+    return 0
+  fi
+  if [[ "$public_code" != 5* ]]; then
+    note "⚠ no answer from the site (HTTP $public_code): the network or Cloudflare, not this deployment"
+    return 0
+  fi
+  if [[ "$(tunnel_id)" != "$tunnel_before" ]]; then
+    echo "✗ the tunnel was recreated and the public address answers HTTP $public_code" >&2
+    docker logs --tail 20 quant-modeling-tunnel >&2 || true
+    if ! restore_tunnel; then
+      note "✗ public address down (HTTP $public_code) since the tunnel was recreated"
+      return 1
+    fi
+    echo "→ previous tunnel back, waiting for $public"
+    if public_answers 30; then
+      note "✗ the new tunnel did not connect, the previous one is back"
+      return 1
+    fi
+  fi
+  if [[ "$public_code" != 502 ]]; then
+    note "⚠ public address down (HTTP $public_code) with the tunnel from before: Cloudflare or the network"
+    return 0
+  fi
+  note "✗ the tunnel does not reach the site (HTTP $public_code)"
+  return 1
+}
+
 "${COMPOSE[@]}" up -d --remove-orphans
 
 # Persist the tag so `docker compose up -d` (systemd unit, or a bare call) runs
@@ -109,6 +195,7 @@ for _ in $(seq 1 60); do
   if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
     echo "ok"
     curl -s "http://127.0.0.1:${port}/health"; echo
+    check_public || exit 1
     docker image prune -f >/dev/null
     remove_old_images
     echo "✓ deployed $COMMIT_SHA"

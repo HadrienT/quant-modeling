@@ -308,3 +308,31 @@ def test_a_direct_push_waits_for_its_ci(server):
     assert server.tick() == ""
     server.checks[pushed] = GREEN
     assert server.tick() == pushed
+
+
+def test_what_the_deploy_command_says_goes_to_github(server):
+    gh = server.root / "bin/gh"
+    log = server.root / "statuses"
+    gh.write_text(
+        gh.read_text().replace(
+            'if "/check-runs" not in url:\n',
+            'if url.endswith("/deployments"):\n    print(7)\n'
+            'if "/statuses" in url:\n'
+            f'    print(*sys.argv[2:], file=open("{log}", "a"))\n'
+            'if "/check-runs" not in url:\n',
+        )
+    )
+    command = server.root / "deploy"
+    says = 'echo "public address ok" > "$DEPLOY_NOTE"\n'
+    command.write_text(command.read_text() + says)
+    pushed = server.commit("first")
+    server.checks = {pushed: GREEN}
+    assert server.tick() == pushed
+    assert "(public address ok)" in log.read_text()
+    # a command that says nothing leaves no trace of the one before
+    command.write_text(command.read_text().replace(says, ""))
+    log.unlink()
+    pushed = server.commit("second")
+    server.checks = {pushed: GREEN}
+    assert server.tick() == pushed
+    assert "state=success" in log.read_text() and "public" not in log.read_text()
