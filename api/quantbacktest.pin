@@ -12,5 +12,5 @@
 # Bumping it is step 3 of the contract's section 2: quant-backtest first pins
 # the quantModeling commit it prices with, then this file moves.
 QUANTBACKTEST_REPO=https://github.com/HadrienT/quant-backtest.git
-QUANTBACKTEST_SHA=df47f6804f92dc08377b910a148bbbaa6fda3b8a
+QUANTBACKTEST_SHA=a8f750e7b61bfac1f8081b7cfb8cb09663976817
 QUANTBACKTEST_VERSION=0.1.0

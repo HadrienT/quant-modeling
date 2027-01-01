@@ -51,7 +51,10 @@ THREADS = 2
 
 class OptionHistoryError(db.StoreUnavailable):
     """The option history cannot be read as it is configured: 503, as for the
-    database, with a message that can be shown."""
+    database, with a message that can be shown, and a cause to look at."""
+
+    user_facing = True
+    logged = True
 
 
 @dataclass(frozen=True)

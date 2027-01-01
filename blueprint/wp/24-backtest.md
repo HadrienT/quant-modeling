@@ -406,6 +406,7 @@ assets, and answered a script over options that `the universe "None"` was not re
   takes the S&P 500 to its total return. On a stock or an ETF the options are American and settled by
   delivery (quant-backtest ADR-034), and only covered calls run.
 - **A split since the start refuses the run**: stored closes are restated for it and the strikes are not.
+- **Monthly options dated on a Saturday** (until February 2015) end on their last session, as they traded.
 - **The assistant** asks all it misses in one message (up to four questions), and each can be handed back
   ("You choose"). The half-spread of a fill is a value the user must give, like a paper's parameter. What
   the page said of a draft or of a run goes back to it in the conversation, so that it can explain or sum up

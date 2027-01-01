@@ -8,6 +8,7 @@ import os
 import time
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -481,6 +482,40 @@ def test_a_stock_that_split_since_is_refused(stock):
     stock.split_dates = [("MSFT", date(2025, 6, 2), 2.0)]
     with pytest.raises(market.MissingData, match="split on 2025-06-02"):
         options.run_option_strategy(_covered(stock))
+
+
+def test_expiries_dated_on_a_saturday_end_on_their_last_session(stock, monkeypatch):
+    """As the monthly options were until 2015: the run is the one of the Fridays."""
+    stock.days = [d for d in stock.days if d.weekday() < 5]
+    fridays = [date(2024, 2, 2), date(2024, 3, 1), date(2024, 3, 29)]
+    stock.expiries = fridays
+    plain = options.run_option_strategy(_covered(stock))
+    assert "assigned" in plain.journal.event or "settled" in plain.journal.event
+
+    def dated_saturday(read):
+        return lambda *a: [(r[0], r[1] + timedelta(days=1), *r[2:]) for r in read(*a)]
+
+    monkeypatch.setattr(db, "option_history_terms", dated_saturday(stock.terms))
+    monkeypatch.setattr(db, "option_history_quotes", dated_saturday(stock.quotes))
+    moved = options.run_option_strategy(_covered(stock))
+    assert moved.journal == plain.journal
+    assert moved.equity == pytest.approx(plain.equity)
+
+
+def test_the_last_trading_day_of_an_expiry():
+    day = lambda *texts: np.array(texts, dtype="datetime64[D]")  # noqa: E731
+    sessions = day("2014-04-15", "2014-04-16", "2014-04-17", "2014-04-21")
+    # Good Friday, April 18: the Saturday expiry last trades on the Thursday,
+    # which has one of its own on the second day.
+    moved, kept = options._last_trading_day(
+        day("2014-04-19", "2014-04-17", "2014-04-19", "2014-04-19", "2014-05-17"),
+        day("2014-04-15", "2014-04-16", "2014-04-16", "2014-04-17", "2014-04-17"),
+        sessions,
+    )
+    assert list(moved) == list(
+        day("2014-04-17", "2014-04-17", "2014-04-17", "2014-04-17", "2014-05-16")
+    )
+    assert list(kept) == [True, True, False, False, True]
 
 
 def test_a_put_on_a_stock_is_refused_by_the_engine(stock):

@@ -95,3 +95,21 @@ def test_a_run_does_not_leave_its_context_to_the_next_one(sink):
     )
     assert done.wait(WAIT_S)
     assert seen == ["alice", None]
+
+
+def test_an_internal_failure_is_told_in_general_words_only():
+    """The page shows the text and the assistant is given it."""
+
+    class ForTheUser(ValueError):
+        user_facing = True
+
+    def ends_with(exc):
+        def run(_task):
+            raise exc
+
+        task = tasks.submit("test", run)
+        tasks._executor.submit(int).result(timeout=WAIT_S)
+        return tasks.get(task.id).error
+
+    assert ends_with(ForTheUser("no such root")) == "no such root"
+    assert ends_with(RuntimeError("host=10.0.0.1")) == tasks.INTERNAL_FAILURE

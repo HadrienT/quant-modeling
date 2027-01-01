@@ -82,6 +82,20 @@ def _pending() -> int:
     return sum(t.status in ("queued", "running") for t in _tasks.values())
 
 
+#: What the page is told of a failure that is not about the request.
+INTERNAL_FAILURE = (
+    "The run stopped on a problem of the server, not of what you asked. "
+    "Try again later."
+)
+
+
+def told(exc: Exception) -> str:
+    """The text of a failure for whoever asked for the run: the exception's own
+    when it was written for them (`user_facing`), else a general one. The cause
+    stays in the logs."""
+    return str(exc) if getattr(exc, "user_facing", False) else INTERNAL_FAILURE
+
+
 def submit(
     kind: str,
     run: Callable[[Task], Any],
@@ -114,8 +128,8 @@ def submit(
         except Cancelled:
             task.status = "cancelled"
         except Exception as exc:  # noqa: BLE001 -- reported to the page, logged
-            task.status, task.error = "failed", str(exc)
-            if not getattr(exc, "user_facing", False):
+            task.status, task.error = "failed", told(exc)
+            if getattr(exc, "logged", not getattr(exc, "user_facing", False)):
                 _log.exception("task %s failed", task.id)
         else:
             task.result, task.status, task.progress = result, "done", 1.0
