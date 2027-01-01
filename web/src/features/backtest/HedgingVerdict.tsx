@@ -1,7 +1,13 @@
 import type { BacktestHedging } from "@/shared/api";
 import { Card, PanelHeader } from "@/shared/ui";
 import { hedgeLabel, num, withInterval } from "./hedging";
-import { focusOf, oneIn, quote } from "./hedgingReading";
+import {
+	atHedgeVolatility,
+	focusOf,
+	oneIn,
+	premiumName,
+	quote,
+} from "./hedgingReading";
 
 /**
  * The answer first: what the hedge leaves on average, how bad it gets, and the
@@ -15,6 +21,7 @@ export function HedgingVerdict({ data }: { data: BacktestHedging }) {
 	const nearZero = (h.mean.lower ?? 0) <= 0 && (h.mean.upper ?? 0) >= 0;
 	const margin = h.margins.loss_probability.value ?? 0;
 	const q = quote(data, h, margin);
+	const reference = premiumName(h.hedge);
 	const possible = q.price > 0;
 	const worst = h.quantiles["0.05"];
 	const rows = [
@@ -47,24 +54,33 @@ export function HedgingVerdict({ data }: { data: BacktestHedging }) {
 					<p className="text-sm text-ink-secondary">
 						{possible ? (
 							<>
-								{seller ? "instead of" : "rather than"} the fair price of{" "}
+								{seller ? "instead of" : "rather than"} the {reference} of{" "}
 								<span className="font-mono text-ink">{num(data.premium)}</span>:
 								a margin of{" "}
-								<span className="font-mono text-ink">{num(margin)}</span>, or
-								about {num(100 * q.volatility, 1)}% volatility against{" "}
-								{num(100 * h.inception_volatility, 1)}%.
+								<span className="font-mono text-ink">{num(margin)}</span>
+								{q.volatility != null &&
+									`, or about ${num(100 * q.volatility, 1)}% volatility against ${num(100 * h.inception_volatility, 1)}%`}
+								.
 							</>
 						) : (
 							<>
-								The margin needed, {num(margin)}, is more than the option is
-								worth ({num(data.premium)}).
+								The margin needed, {num(margin)}, is more than the {reference} (
+								{num(data.premium)}).
 							</>
 						)}
 					</p>
+					{atHedgeVolatility(h.hedge) && (
+						<p className="text-xs text-ink-muted">
+							This method values the option at your own fixed volatility,{" "}
+							{num(100 * h.inception_volatility, 1)}%, which can differ from the
+							simulated market's price. The gap is counted in the average result
+							and in the margin.
+						</p>
+					)}
 					<ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-ink-secondary">
 						<li>
 							You {seller ? "sell" : "buy"} this {data.is_call ? "call" : "put"}{" "}
-							at its fair price and hedge it until it expires.{" "}
+							at the {reference} and hedge it until it expires.{" "}
 							{nearZero
 								? "On average you end close to zero."
 								: `On average you ${mean < 0 ? "lose" : "gain"} ${num(Math.abs(mean))}.`}{" "}
@@ -87,8 +103,8 @@ export function HedgingVerdict({ data }: { data: BacktestHedging }) {
 					<table className="w-full text-sm">
 						<caption className="mb-2 text-left text-xs text-ink-muted">
 							{seller
-								? "Margin to add to the fair price, depending on what you want"
-								: "Margin to take off the fair price, depending on what you want"}
+								? `Margin to add to the ${reference}, depending on what you want`
+								: `Margin to take off the ${reference}, depending on what you want`}
 						</caption>
 						<thead className="text-xs text-ink-muted">
 							<tr className="border-b border-hairline">

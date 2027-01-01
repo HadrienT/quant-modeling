@@ -8,7 +8,14 @@ import fixture from "@/shared/test/hedging.fixture.json";
 import { server } from "@/shared/test/msw-server";
 import { HedgingSection } from "./HedgingSection";
 import { DEFAULT_FORM, hedgingRequest, withInterval } from "./hedging";
-import { bestFrequency, type FrequencyPoint, oneIn } from "./hedgingReading";
+import {
+	bestFrequency,
+	type FrequencyPoint,
+	focusOf,
+	oneIn,
+	quote,
+} from "./hedgingReading";
+import { HedgingVerdict } from "./HedgingVerdict";
 
 /**
  * The hedging tab against an answer recorded from the real API
@@ -24,6 +31,43 @@ function wrap(ui: React.ReactNode) {
 		<QueryClientProvider client={makeQueryClient()}>{ui}</QueryClientProvider>,
 	);
 }
+
+describe("the price a margin is added to", () => {
+	const data = done.hedging!;
+	const h = focusOf(data);
+
+	it("is named after the hedge volatility for the fixed volatility method", () => {
+		const fixed = { ...h, hedge: "black_scholes_fixed" as const };
+		const { unmount } = render(
+			<HedgingVerdict
+				data={{ ...data, focus: fixed.hedge, hedges: [fixed] }}
+			/>,
+		);
+		expect(document.body.textContent).toContain(
+			"price at the hedge volatility",
+		);
+		expect(document.body.textContent).not.toContain("fair price");
+		unmount();
+		const implied = { ...h, hedge: "black_scholes_implied" as const };
+		render(
+			<HedgingVerdict
+				data={{ ...data, focus: implied.hedge, hedges: [implied] }}
+			/>,
+		);
+		expect(document.body.textContent).toContain("fair price");
+		expect(document.body.textContent).not.toContain("hedge volatility");
+	});
+
+	it("gives no volatility when the vega is too small to convert the margin", () => {
+		const margin = 0.5;
+		const normal = { ...h, inception_volatility: 0.2, inception_vega: 20 };
+		expect(quote(data, normal, margin).volatility).toBeCloseTo(0.225);
+		for (const inception_vega of [0, 1e-6])
+			expect(
+				quote(data, { ...normal, inception_vega }, margin).volatility,
+			).toBeNull();
+	});
+});
 
 describe("hedging request", () => {
 	it("sends fractions, the world's model and its ticker only when calibrated", () => {
