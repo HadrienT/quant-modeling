@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Portfolio } from "@/shared/api";
+import type { Counterparty, Portfolio } from "@/shared/api";
 import * as fx from "@/shared/test/fixtures";
 import { server } from "@/shared/test/msw-server";
 import { renderPortfolioPage } from "./portfolio.test-utils";
@@ -60,11 +60,16 @@ describe("counterparties of a portfolio", () => {
 		expect(save).toBeDisabled(); // no name yet
 		await user.type(screen.getByLabelText("Name"), "Acme Corp");
 		await user.selectOptions(screen.getByLabelText("Rating"), "BB");
-		await user.click(screen.getByLabelText("Collateralised (CSA)"));
+		await user.selectOptions(
+			screen.getByLabelText("Agreement"),
+			"ISDA with CSA: variation margin",
+		);
 		await user.click(save);
 
 		const [c] = stored().counterparties!;
 		expect(c).toMatchObject({ name: "Acme Corp", rating: "BB", recovery: 0.4 });
+		// The choice sets the label and the collateral together.
+		expect(c!.netting_sets![0]!.name).toBe("ISDA with CSA: variation margin");
 		expect(c!.netting_sets![0]!.csa).toMatchObject({
 			minimum_transfer_amount: 500_000,
 			margin_period_of_risk_days: 10,
@@ -75,6 +80,12 @@ describe("counterparties of a portfolio", () => {
 		const user = await openTab();
 		await user.click(screen.getByRole("button", { name: "New counterparty" }));
 		await user.type(screen.getByLabelText("Name"), "Acme Corp");
+		await user.selectOptions(screen.getByLabelText("Agreement"), "other");
+		// Another agreement needs a name.
+		expect(
+			screen.getByRole("button", { name: "Save counterparty" }),
+		).toBeDisabled();
+		await user.type(screen.getByLabelText("Agreement name"), "House CSA");
 		await user.click(screen.getByLabelText("Collateralised (CSA)"));
 		expect(screen.queryByLabelText("Margin model")).not.toBeInTheDocument();
 		await user.click(screen.getByLabelText("Initial margin, both ways"));
@@ -89,6 +100,34 @@ describe("counterparties of a portfolio", () => {
 			initial_margin: true,
 			initial_margin_model: "regression",
 		});
+	});
+
+	it("keeps a saved agreement of one's own, and one its collateral contradicts", async () => {
+		const [dealer] = fx.counterpartyExamples() as Counterparty[];
+		const set = dealer!.netting_sets![0]!;
+		const saved = [
+			{ ...set, id: "own", name: "GMRA 2011" },
+			// Saved before the menu: the default name, then the box ticked.
+			{ ...set, id: "odd", name: "ISDA, uncollateralised" },
+		];
+		localStorage.setItem(
+			KEY,
+			JSON.stringify([
+				{
+					...fx.portfolio("OTC book"),
+					counterparties: [{ ...dealer, netting_sets: saved }],
+				},
+			]),
+		);
+		const user = await openTab();
+		await user.click(screen.getByRole("button", { name: /Edit/ }));
+		expect(
+			screen
+				.getAllByLabelText("Agreement name")
+				.map((e) => (e as HTMLInputElement).value),
+		).toEqual(["GMRA 2011", "ISDA, uncollateralised"]);
+		await user.click(screen.getByRole("button", { name: "Save counterparty" }));
+		expect(stored().counterparties![0]!.netting_sets).toEqual(saved);
 	});
 
 	it("trades a derivative under a netting set, which then keeps its counterparty", async () => {

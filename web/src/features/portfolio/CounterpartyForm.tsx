@@ -1,13 +1,10 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Counterparty, NettingSet } from "@/shared/api";
-import {
-	DEFAULT_CSA,
-	RATINGS,
-	SECTORS,
-	newNettingSet,
-} from "@/shared/portfolio";
+import { RATINGS, SECTORS, newNettingSet } from "@/shared/portfolio";
 import { Button, Input, Label, Select } from "@/shared/ui";
+import { AgreementFields } from "./AgreementFields";
+import { agreementOf } from "./agreements";
 import { CsaFields } from "./CsaFields";
 import { CSA_FIELDS } from "./csaTerms";
 
@@ -104,35 +101,24 @@ export function CounterpartyForm({
 				</label>
 			</div>
 
+			<p className="max-w-3xl text-xs leading-relaxed text-ink-secondary">
+				A master agreement (ISDA) lets all the trades under it close out as one
+				net amount if a side defaults. Its collateral annex (CSA) says what each
+				side posts in the meantime.
+			</p>
 			{sets.map((n, i) => (
 				<fieldset
 					key={n.id}
-					className="flex flex-col gap-3 rounded-sm border border-hairline p-3"
+					className="flex min-w-0 flex-col gap-3 rounded-sm border border-hairline p-3"
 				>
 					<legend className="px-1 text-xs text-ink-secondary">
 						Netting set {i + 1}
 					</legend>
 					<div className="flex flex-wrap items-end gap-3">
-						<label className="flex min-w-60 flex-1 flex-col gap-1">
-							<Label>Agreement</Label>
-							<Input
-								value={n.name}
-								maxLength={80}
-								onChange={(e) => setNettingSet(n.id, { name: e.target.value })}
-							/>
-						</label>
-						<label className="flex h-9 items-center gap-2 text-sm text-ink">
-							<input
-								type="checkbox"
-								checked={!!n.csa}
-								onChange={(e) =>
-									setNettingSet(n.id, {
-										csa: e.target.checked ? DEFAULT_CSA : null,
-									})
-								}
-							/>
-							Collateralised (CSA)
-						</label>
+						<AgreementFields
+							nettingSet={n}
+							onChange={(change) => setNettingSet(n.id, change)}
+						/>
 						<Button
 							type="button"
 							size="sm"
@@ -153,6 +139,7 @@ export function CounterpartyForm({
 					{n.csa && (
 						<CsaFields
 							csa={n.csa}
+							fixedMargin={!!agreementOf(n)}
 							onChange={(csa) => setNettingSet(n.id, { csa })}
 						/>
 					)}
