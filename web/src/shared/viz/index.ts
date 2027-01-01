@@ -50,6 +50,11 @@ export {
 	type DensityCurve,
 	type DensityHistogram,
 } from "./charts/DensityChart";
+export {
+	PointLinesChart,
+	type PointLine,
+	type PointValue,
+} from "./charts/PointLinesChart";
 export { SmileFitChart, type SmileFitSeries } from "./charts/SmileFitChart";
 export {
 	SurfaceView,

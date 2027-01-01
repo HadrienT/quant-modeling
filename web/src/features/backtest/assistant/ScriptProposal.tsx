@@ -1,6 +1,12 @@
 import { useState } from "react";
-import { Button } from "@/shared/ui";
+import { Button, cn } from "@/shared/ui";
 import type { ProposedScript } from "./useStrategyChat";
+
+/** Where a script would run when that is not the page's own period and prices:
+ * a line to show, or why it cannot. Null when there is nothing to add. */
+export type RunsOn = (
+	proposal: ProposedScript,
+) => { text: string; blocked: boolean } | null;
 
 /**
  * A script the assistant wrote, and what the engine says it means. The
@@ -12,16 +18,19 @@ import type { ProposedScript } from "./useStrategyChat";
 export function ScriptProposal({
 	proposal,
 	onRun,
+	runsOn,
 	running,
 	blocked,
 }: {
 	proposal: ProposedScript;
 	onRun: (proposal: ProposedScript) => void;
+	runsOn: RunsOn;
 	running: boolean;
 	/** The period above cannot be run. */
 	blocked: boolean;
 }) {
 	const [confirmed, setConfirmed] = useState(false);
+	const where = proposal.valid ? runsOn(proposal) : null;
 	return (
 		<div className="flex min-w-0 flex-col gap-2 rounded-md border border-hairline bg-surface-raised p-3">
 			<p className="font-mono text-2xs tracking-wide text-ink-muted uppercase">
@@ -44,6 +53,16 @@ export function ScriptProposal({
 					<p className="text-xs whitespace-pre-wrap text-ink">
 						{proposal.read_back}
 					</p>
+					{where && (
+						<p
+							className={cn(
+								"text-xs",
+								where.blocked ? "text-critical" : "text-ink-secondary",
+							)}
+						>
+							{where.text}
+						</p>
+					)}
 					<label className="flex items-start gap-2 text-xs text-ink-secondary">
 						<input
 							type="checkbox"
@@ -56,7 +75,7 @@ export function ScriptProposal({
 					<Button
 						size="sm"
 						className="self-start"
-						disabled={!confirmed || running || blocked}
+						disabled={!confirmed || running || blocked || where?.blocked}
 						onClick={() => onRun(proposal)}
 					>
 						{running ? "Running…" : "Run"}

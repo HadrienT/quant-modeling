@@ -1474,6 +1474,70 @@
         "title": "CodeBuild",
         "type": "object"
       },
+      "CommonJumpsOverrides": {
+        "description": "model='bates' on several underlyings: how many of their jumps strike\ntogether. Not a calibrated parameter: options on single names say nothing\nof it.",
+        "properties": {
+          "share": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the rarest jumps (the smallest of the underlyings' intensities) that strike every underlying at once: 0, each jumps alone; 1, as often together as their calibrations allow. 0.5 when not given.",
+            "title": "Share"
+          }
+        },
+        "title": "CommonJumpsOverrides",
+        "type": "object"
+      },
+      "CommonJumpsUsed": {
+        "description": "model='bates' on several underlyings: the jumps that strike together,\nan assumption, and what the price would be at its two ends.",
+        "properties": {
+          "intensity": {
+            "description": "Common jumps a year.",
+            "title": "Intensity",
+            "type": "number"
+          },
+          "npv_all": {
+            "description": "The price with share = 1.",
+            "title": "Npv All",
+            "type": "number"
+          },
+          "npv_all_std_error": {
+            "title": "Npv All Std Error",
+            "type": "number"
+          },
+          "npv_none": {
+            "description": "The price with no common jump.",
+            "title": "Npv None",
+            "type": "number"
+          },
+          "npv_none_std_error": {
+            "title": "Npv None Std Error",
+            "type": "number"
+          },
+          "share": {
+            "description": "CommonJumpsOverrides.share, as priced.",
+            "title": "Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "share",
+          "intensity",
+          "npv_none",
+          "npv_none_std_error",
+          "npv_all",
+          "npv_all_std_error"
+        ],
+        "title": "CommonJumpsUsed",
+        "type": "object"
+      },
       "CompaniesResponse": {
         "properties": {
           "companies": {
@@ -4270,6 +4334,52 @@
         "title": "FraInput",
         "type": "object"
       },
+      "FrequencyPoint": {
+        "properties": {
+          "costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "margins": {
+            "$ref": "#/components/schemas/Margins"
+          },
+          "rebalances": {
+            "title": "Rebalances",
+            "type": "integer"
+          },
+          "standard_deviation": {
+            "$ref": "#/components/schemas/Metric"
+          }
+        },
+        "required": [
+          "rebalances",
+          "standard_deviation",
+          "costs",
+          "margins"
+        ],
+        "title": "FrequencyPoint",
+        "type": "object"
+      },
+      "FrequencyStudy": {
+        "properties": {
+          "hedge": {
+            "title": "Hedge",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/FrequencyPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hedge",
+          "points"
+        ],
+        "title": "FrequencyStudy",
+        "type": "object"
+      },
       "FrtbCapital": {
         "description": "The capital of the portfolio under one rule set, in USD.",
         "properties": {
@@ -5583,6 +5693,9 @@
             "title": "Convention",
             "type": "string"
           },
+          "costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
           "discretisation_noise": {
             "anyOf": [
               {
@@ -5625,6 +5738,15 @@
             "title": "Histogram",
             "type": "array"
           },
+          "inception_vega": {
+            "description": "Per unit of volatility.",
+            "title": "Inception Vega",
+            "type": "number"
+          },
+          "inception_volatility": {
+            "title": "Inception Volatility",
+            "type": "number"
+          },
           "kurtosis": {
             "anyOf": [
               {
@@ -5639,6 +5761,9 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "margins": {
+            "$ref": "#/components/schemas/Margins"
           },
           "mean": {
             "$ref": "#/components/schemas/Metric"
@@ -5724,7 +5849,11 @@
           "option_step_deviation",
           "uncalibrated_steps",
           "convention",
-          "histogram"
+          "histogram",
+          "costs",
+          "margins",
+          "inception_volatility",
+          "inception_vega"
         ],
         "title": "HedgeResult",
         "type": "object"
@@ -5779,6 +5908,31 @@
             "title": "Cost Rate",
             "type": "number"
           },
+          "focus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "black_scholes_fixed",
+                  "black_scholes_implied",
+                  "skew_adjusted",
+                  "minimum_variance",
+                  "true_model"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The hedge of `frequency_study` and `vega_hedge`, one of `hedges`. Default: the first.",
+            "title": "Focus"
+          },
+          "frequency_study": {
+            "default": false,
+            "description": "Run the focus at several rebalancing frequencies too.",
+            "title": "Frequency Study",
+            "type": "boolean"
+          },
           "hedge_volatility": {
             "anyOf": [
               {
@@ -5814,6 +5968,14 @@
             "title": "Is Call",
             "type": "boolean"
           },
+          "loss_probability": {
+            "default": 0.05,
+            "description": "The tail the margins are set on.",
+            "maximum": 0.5,
+            "minimum": 0.01,
+            "title": "Loss Probability",
+            "type": "number"
+          },
           "maturity": {
             "default": 0.5,
             "description": "Years.",
@@ -5842,6 +6004,16 @@
             "title": "Seed",
             "type": "integer"
           },
+          "side": {
+            "default": "buyer",
+            "description": "Who holds the option and hedges it.",
+            "enum": [
+              "buyer",
+              "seller"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
           "strike": {
             "default": 1.0,
             "description": "As a multiple of the spot.",
@@ -5849,6 +6021,16 @@
             "minimum": 0.5,
             "title": "Strike",
             "type": "number"
+          },
+          "vega_hedge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VegaHedge"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "world": {
             "$ref": "#/components/schemas/HedgingWorld"
@@ -5892,6 +6074,21 @@
           "engine": {
             "$ref": "#/components/schemas/EngineBuild"
           },
+          "focus": {
+            "description": "The hedge studied further.",
+            "title": "Focus",
+            "type": "string"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrequencyStudy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hedges": {
             "items": {
               "$ref": "#/components/schemas/HedgeResult"
@@ -5903,6 +6100,11 @@
             "title": "Is Call",
             "type": "boolean"
           },
+          "loss_probability": {
+            "default": 0.05,
+            "title": "Loss Probability",
+            "type": "number"
+          },
           "maturity": {
             "title": "Maturity",
             "type": "number"
@@ -5911,10 +6113,29 @@
             "title": "Premium",
             "type": "number"
           },
+          "side": {
+            "default": "buyer",
+            "enum": [
+              "buyer",
+              "seller"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
           "strike": {
             "description": "In currency.",
             "title": "Strike",
             "type": "number"
+          },
+          "vega_hedge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VegaHedgeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "world": {
             "additionalProperties": true,
@@ -5931,6 +6152,7 @@
           "premium",
           "hedges",
           "bins",
+          "focus",
           "data",
           "engine",
           "compute_ms"
@@ -5948,6 +6170,30 @@
             "title": "Dividend Yield",
             "type": "number"
           },
+          "jump_intensity": {
+            "default": 1.0,
+            "description": "Jumps per year (merton and bates).",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Jump Intensity",
+            "type": "number"
+          },
+          "jump_mean": {
+            "default": -0.1,
+            "description": "Mean log jump.",
+            "maximum": 1.5,
+            "minimum": -1.5,
+            "title": "Jump Mean",
+            "type": "number"
+          },
+          "jump_vol": {
+            "default": 0.1,
+            "description": "Standard deviation of a log jump.",
+            "maximum": 1.5,
+            "minimum": 0.0,
+            "title": "Jump Vol",
+            "type": "number"
+          },
           "kappa": {
             "default": 2.0,
             "exclusiveMinimum": 0.0,
@@ -5959,7 +6205,9 @@
             "default": "heston",
             "enum": [
               "black_scholes",
-              "heston"
+              "merton",
+              "heston",
+              "bates"
             ],
             "title": "Model",
             "type": "string"
@@ -6014,7 +6262,7 @@
           },
           "volatility": {
             "default": 0.2,
-            "description": "Black-Scholes world.",
+            "description": "Between jumps, in a world without Heston's variance.",
             "exclusiveMinimum": 0.0,
             "maximum": 2.0,
             "title": "Volatility",
@@ -8902,6 +9150,27 @@
         "title": "MakerStatus",
         "type": "object"
       },
+      "Margins": {
+        "description": "To add to the price of an option sold, or to take off that of an option\nbought: currency, at inception.",
+        "properties": {
+          "break_even": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "expected_shortfall": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "loss_probability": {
+            "$ref": "#/components/schemas/Metric"
+          }
+        },
+        "required": [
+          "break_even",
+          "loss_probability",
+          "expected_shortfall"
+        ],
+        "title": "Margins",
+        "type": "object"
+      },
       "MarketHistoryPoint": {
         "properties": {
           "close": {
@@ -9564,6 +9833,16 @@
             "title": "Code",
             "type": "string"
           },
+          "common_jumps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommonJumpsUsed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "correlation": {
             "anyOf": [
               {
@@ -9683,6 +9962,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BatesOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "common_jumps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommonJumpsOverrides"
               },
               {
                 "type": "null"
@@ -10098,6 +10387,49 @@
         "title": "NettingSet",
         "type": "object"
       },
+      "OptionHistory": {
+        "description": "The days one source has a root's option chains for, with forwards.",
+        "properties": {
+          "european": {
+            "description": "Cash-settled index options; otherwise American options on a stock or an ETF, on which only covered calls run.",
+            "title": "European",
+            "type": "boolean"
+          },
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "max_years": {
+            "description": "The longest run on this root.",
+            "title": "Max Years",
+            "type": "integer"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "source",
+          "first",
+          "last",
+          "european",
+          "max_years"
+        ],
+        "title": "OptionHistory",
+        "type": "object"
+      },
       "OptionJournal": {
         "properties": {
           "cost": {
@@ -10130,6 +10462,7 @@
             "type": "array"
           },
           "event": {
+            "description": "opened, closed, settled, rejected_no_quote, underlying_traded, assigned (exercised at expiry), assigned_early (before an ex-date).",
             "items": {
               "type": "string"
             },
@@ -10137,9 +10470,17 @@
             "type": "array"
           },
           "expiry": {
+            "description": "None on a trade of the underlying, as the strike.",
             "items": {
-              "format": "date",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Expiry",
             "type": "array"
@@ -10159,7 +10500,7 @@
             "type": "array"
           },
           "price": {
-            "description": "None on a refused order: there was no usable quote.",
+            "description": "None on a refused order: there was no usable quote. On the line of shares delivered, the strike.",
             "items": {
               "anyOf": [
                 {
@@ -10182,12 +10523,20 @@
           },
           "strike": {
             "items": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Strike",
             "type": "array"
           },
           "type": {
+            "description": "call, put or underlying.",
             "items": {
               "type": "string"
             },
@@ -10208,6 +10557,51 @@
           "event"
         ],
         "title": "OptionJournal",
+        "type": "object"
+      },
+      "OptionPosition": {
+        "description": "What the second option did.",
+        "properties": {
+          "initial_price": {
+            "title": "Initial Price",
+            "type": "number"
+          },
+          "initial_quantity": {
+            "description": "Per option hedged; negative: sold.",
+            "title": "Initial Quantity",
+            "type": "number"
+          },
+          "kept_fraction": {
+            "description": "Share of the dates on which the vega could not be brought to zero within the largest quantity allowed.",
+            "title": "Kept Fraction",
+            "type": "number"
+          },
+          "maturity": {
+            "title": "Maturity",
+            "type": "number"
+          },
+          "option_costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "share_costs": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "strike": {
+            "description": "In currency.",
+            "title": "Strike",
+            "type": "number"
+          }
+        },
+        "required": [
+          "strike",
+          "maturity",
+          "initial_quantity",
+          "initial_price",
+          "share_costs",
+          "option_costs",
+          "kept_fraction"
+        ],
+        "title": "OptionPosition",
         "type": "object"
       },
       "OptionSmileOut": {
@@ -10322,11 +10716,8 @@
           },
           "root": {
             "default": "SPX",
-            "description": "SPX: AM-settled monthlies; SPXW: PM-settled weeklies.",
-            "enum": [
-              "SPX",
-              "SPXW"
-            ],
+            "description": "SPX: AM-settled monthlies; SPXW: PM-settled weeklies; else the ticker of a stock or an ETF, for covered calls. What is stored: `GET /api/backtest/options/history`.",
+            "pattern": "^[A-Z][A-Z.]{0,5}$",
             "title": "Root",
             "type": "string"
           },
@@ -10338,10 +10729,11 @@
           },
           "source": {
             "default": "thetadata",
-            "description": "Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.",
+            "description": "Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.",
             "enum": [
               "optionsdx",
-              "thetadata"
+              "thetadata",
+              "github-mirror"
             ],
             "title": "Source",
             "type": "string"
@@ -10456,9 +10848,24 @@
             "additionalProperties": {
               "type": "number"
             },
-            "description": "equity - initial equity = premiums + settlements + interest + open_value - costs.",
+            "description": "equity - initial equity = premiums + settlements + interest + open_value + underlying_moves + dividends - costs.",
             "title": "Pnl Parts",
             "type": "object"
+          },
+          "underlying_close": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Underlying Close",
+            "type": "array"
+          },
+          "underlying_value": {
+            "description": "The shares held against written calls, at their close.",
+            "items": {
+              "type": "number"
+            },
+            "title": "Underlying Value",
+            "type": "array"
           },
           "unusable_days": {
             "$ref": "#/components/schemas/UnusableDays",
@@ -10471,6 +10878,8 @@
           "cash",
           "options_value",
           "collateral",
+          "underlying_value",
+          "underlying_close",
           "journal",
           "pnl_parts",
           "marks",
@@ -10548,6 +10957,264 @@
           "mean_out_of_sample_sharpe"
         ],
         "title": "Overfitting",
+        "type": "object"
+      },
+      "PaperBacktest": {
+        "properties": {
+          "checked_on": {
+            "format": "date",
+            "title": "Checked On",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "gap": {
+            "enum": [
+              "none",
+              "explained",
+              "unexplained",
+              "not_compared"
+            ],
+            "title": "Gap",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checked_on",
+          "gap",
+          "detail"
+        ],
+        "title": "PaperBacktest",
+        "type": "object"
+      },
+      "PaperClose": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "value"
+        ],
+        "title": "PaperClose",
+        "type": "object"
+      },
+      "PaperPortfolio": {
+        "properties": {
+          "backtest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaperBacktest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capital": {
+            "title": "Capital",
+            "type": "number"
+          },
+          "closes": {
+            "items": {
+              "$ref": "#/components/schemas/PaperClose"
+            },
+            "title": "Closes",
+            "type": "array"
+          },
+          "day_start": {
+            "title": "Day Start",
+            "type": "number"
+          },
+          "max_daily_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Daily Loss"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "peak": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PaperPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "suspended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it does not trade, or None.",
+            "title": "Suspended"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: a position has no mark.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "capital",
+          "value",
+          "day_start",
+          "peak",
+          "max_daily_loss",
+          "max_drawdown",
+          "positions",
+          "suspended",
+          "backtest",
+          "closes"
+        ],
+        "title": "PaperPortfolio",
+        "type": "object"
+      },
+      "PaperPortfolios": {
+        "properties": {
+          "by_hand": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Hand",
+            "type": "object"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "format": {
+            "const": "quant-trading.portfolios.v1",
+            "title": "Format",
+            "type": "string"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "marked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked At"
+          },
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/PaperPortfolio"
+            },
+            "title": "Portfolios",
+            "type": "array"
+          },
+          "trading_stopped": {
+            "title": "Trading Stopped",
+            "type": "boolean"
+          },
+          "written_at": {
+            "format": "date-time",
+            "title": "Written At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "written_at",
+          "marked_at",
+          "currency",
+          "trading_stopped",
+          "gaps",
+          "by_hand",
+          "portfolios"
+        ],
+        "title": "PaperPortfolios",
+        "type": "object"
+      },
+      "PaperPosition": {
+        "properties": {
+          "contract": {
+            "title": "Contract",
+            "type": "string"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contract",
+          "quantity",
+          "mark"
+        ],
+        "title": "PaperPosition",
         "type": "object"
       },
       "ParameterSource": {
@@ -20074,6 +20741,17 @@
             "description": "An exchange-rate underlying's currency.",
             "title": "Fx"
           },
+          "jumps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JumpFit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bates: this underlying's own calibration."
+          },
           "spot": {
             "title": "Spot",
             "type": "number"
@@ -20716,6 +21394,54 @@
           "ahead"
         ],
         "title": "VarTask",
+        "type": "object"
+      },
+      "VegaHedge": {
+        "description": "A second option, of the same type, held against the vega of the first.",
+        "properties": {
+          "cost_rate": {
+            "default": 0.01,
+            "description": "Cost of a trade, as a fraction of the option's price.",
+            "maximum": 0.1,
+            "minimum": 0.0,
+            "title": "Cost Rate",
+            "type": "number"
+          },
+          "maturity": {
+            "default": 1.0,
+            "description": "Years; not before the hedged option's.",
+            "maximum": 4.0,
+            "minimum": 0.05,
+            "title": "Maturity",
+            "type": "number"
+          },
+          "strike": {
+            "default": 1.0,
+            "description": "As a multiple of the spot.",
+            "maximum": 1.5,
+            "minimum": 0.5,
+            "title": "Strike",
+            "type": "number"
+          }
+        },
+        "title": "VegaHedge",
+        "type": "object"
+      },
+      "VegaHedgeResult": {
+        "properties": {
+          "option": {
+            "$ref": "#/components/schemas/OptionPosition"
+          },
+          "result": {
+            "$ref": "#/components/schemas/HedgeResult",
+            "description": "The focus with the second option."
+          }
+        },
+        "required": [
+          "option",
+          "result"
+        ],
+        "title": "VegaHedgeResult",
         "type": "object"
       },
       "WalkForward": {
@@ -22429,6 +23155,65 @@
         ]
       }
     },
+    "/api/admin/paper": {
+      "get": {
+        "description": "The paper portfolios of quant-trading, one per strategy, as it last\nwrote them.",
+        "operationId": "get_paper",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperPortfolios"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Not an administrator."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "No portfolio file, or not one this build reads."
+          }
+        },
+        "summary": "Get Paper",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/replay/{event_id}": {
       "post": {
         "description": "Re-runs the valuation, the xVA, the capital or the backtest recorded under `event_id`\nand compares: `reproduced`, `drifted_inputs` (which datum), `drifted_code`\n(from which build to which) or `not_reproduced`.",
@@ -23417,7 +24202,7 @@
     },
     "/api/backtest/options": {
       "post": {
-        "description": "A strategy script over SPX options on the end-of-day history\n(quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its\ntrial is recorded when the task ends (issue 1045).",
+        "description": "A strategy script over SPX options, or covered calls on a stock, on the\nend-of-day history (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its\ntrial is recorded when the task ends (issue 1045).",
         "operationId": "backtest_options",
         "parameters": [
           {
@@ -23501,6 +24286,32 @@
           }
         },
         "summary": "Backtest Options",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtest/options/history": {
+      "get": {
+        "description": "The option roots an option strategy can run on, with the days each source\nhas.",
+        "operationId": "backtest_options_history",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OptionHistory"
+                  },
+                  "title": "Response Backtest Options History",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Backtest Options History",
         "tags": [
           "backtest"
         ]

@@ -484,7 +484,7 @@ namespace quantModeling
             if (settings.mc_brownian_bridge)
             {
                 const BrownianLayout layout = model.brownian_layout();
-                if (layout.covers(dim))
+                if (layout.bridges(dim))
                 {
                     bridged = true;
                     for (Worker &w : workers)

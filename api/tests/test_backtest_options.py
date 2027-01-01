@@ -8,6 +8,7 @@ import os
 import time
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -311,12 +312,9 @@ def test_the_fingerprint_follows_the_data(store):
     assert a.fingerprint != b.fingerprint
 
 
-@pytest.mark.parametrize(
-    "root, source", [("XSP", "thetadata"), ("SPX", "github-mirror")]
-)
-def test_a_root_or_source_out_of_scope_is_refused(store, root, source):
-    with pytest.raises(ValueError):
-        options.option_inputs(root, source, START, store.days[-1], 1e6)
+def test_a_source_without_forwards_is_refused(store):
+    with pytest.raises(ValueError, match="one of thetadata"):
+        options.option_inputs("SPX", "yfinance", START, store.days[-1], 1e6)
 
 
 def test_no_forward_is_missing_data(store, monkeypatch):
@@ -382,5 +380,220 @@ def test_requests_are_checked():
         options.OptionStrategyRequest(
             **{**REQUEST, "start": "2020-01-02", "end": "2023-01-02"}
         )
+    # A stock lists far fewer contracts: its runs may be longer.
+    options.OptionStrategyRequest(
+        **{**REQUEST, "root": "MSFT", "start": "2020-01-02", "end": "2023-01-02"}
+    )
     with pytest.raises(ValidationError, match="end must be after start"):
         options.OptionStrategyRequest(**{**REQUEST, "end": "2024-01-01"})
+
+
+# ── Covered calls: on the index, and on a stock whose shares are delivered ──
+
+COVERED = """strategy "Covered call"
+underlying MSFT
+schedule roll at_expiry
+options short call(expiry=nearest, days=30, strike=moneyness, value=101%)
+size covered(100%)
+costs fill(half_spread=50%)
+"""
+
+
+class StockStore(Store):
+    """The same market a tenth of the size, with the tables a stock is read from."""
+
+    TICKER = "MSFT"
+
+    def __init__(self):
+        super().__init__()
+        self.level = {d: v / 10 for d, v in self.level.items()}
+        self.ex_dates = [(self.TICKER, self.days[20], 0.75)]
+        self.split_dates: list = []
+
+    def closes(self, ticker, start, end):
+        return [(d, self.level[d]) for d in self.days if start <= d <= end]
+
+    def bars(self, tickers, start, end):
+        assert tickers == [self.TICKER]
+        return [
+            (d, self.TICKER, None, None, None, v, None)
+            for d, v in self.closes(None, start, end)
+        ]
+
+    def quotes(self, source, ticker, root, start, end, horizon, band, closes):
+        rows = []
+        for d, e, forward, discount, ttm in self._terms(start, end, horizon):
+            for strike in range(300, 501, 5):
+                if abs(math.log(strike / forward)) > band:
+                    continue
+                call = _call(forward, strike, ttm, discount)
+                for is_call, price in (
+                    (True, call),
+                    (False, call - discount * (forward - strike)),
+                ):
+                    price = max(price, 1e-9)
+                    half = min(0.05, 0.4 * price)
+                    rows.append(
+                        (d, e, is_call, float(strike), price - half, price + half)
+                    )
+        return sorted(rows, key=lambda r: (r[0], r[1], not r[2], r[3]))
+
+
+@pytest.fixture
+def stock(store, monkeypatch):
+    fake = StockStore()
+    monkeypatch.setattr(db, "raw_daily_bars", fake.bars)
+    monkeypatch.setattr(db, "dividends", lambda *a: fake.ex_dates)
+    monkeypatch.setattr(db, "splits", lambda *a: fake.split_dates)
+    monkeypatch.setattr(db, "option_history_terms", fake.terms)
+    monkeypatch.setattr(db, "option_history_quotes", fake.quotes)
+    return fake
+
+
+def _covered(stock, **changes):
+    return options.OptionStrategyRequest(
+        **{
+            **dict(script=COVERED, root="MSFT", start=START, end=stock.days[-1]),
+            **changes,
+        }
+    )
+
+
+def test_a_covered_call_on_a_stock_holds_the_shares_and_delivers_them(stock):
+    result = options.run_option_strategy(_covered(stock))
+    assert stock.asked["terms"] == ("thetadata", "MSFT", "MSFT")
+    parts = result.pnl_parts
+    assert parts["dividends"] > 0 and parts["premiums"] > 0
+    assert result.equity[-1] - 1e6 == pytest.approx(
+        sum(v for k, v in parts.items() if k != "costs") - parts["costs"], abs=1e-6
+    )
+    events = result.journal.event
+    assert "underlying_traded" in events and "assigned" in events
+    shares = events.index("underlying_traded")
+    assert result.journal.expiry[shares] is None
+    assert result.journal.strike[shares] is None
+    assert max(result.underlying_value) > 0.9e6
+    assert result.underlying_close[0] == stock.level[START]
+    json.dumps(result.model_dump(mode="json"), allow_nan=False)
+
+
+def test_a_stock_that_split_since_is_refused(stock):
+    """Its stored closes are restated, the strikes of its chain are not."""
+    stock.split_dates = [("MSFT", date(2025, 6, 2), 2.0)]
+    with pytest.raises(market.MissingData, match="split on 2025-06-02"):
+        options.run_option_strategy(_covered(stock))
+
+
+def test_expiries_dated_on_a_saturday_end_on_their_last_session(stock, monkeypatch):
+    """As the monthly options were until 2015: the run is the one of the Fridays."""
+    stock.days = [d for d in stock.days if d.weekday() < 5]
+    fridays = [date(2024, 2, 2), date(2024, 3, 1), date(2024, 3, 29)]
+    stock.expiries = fridays
+    plain = options.run_option_strategy(_covered(stock))
+    assert "assigned" in plain.journal.event or "settled" in plain.journal.event
+
+    def dated_saturday(read):
+        return lambda *a: [(r[0], r[1] + timedelta(days=1), *r[2:]) for r in read(*a)]
+
+    monkeypatch.setattr(db, "option_history_terms", dated_saturday(stock.terms))
+    monkeypatch.setattr(db, "option_history_quotes", dated_saturday(stock.quotes))
+    moved = options.run_option_strategy(_covered(stock))
+    assert moved.journal == plain.journal
+    assert moved.equity == pytest.approx(plain.equity)
+
+
+def test_the_last_trading_day_of_an_expiry():
+    day = lambda *texts: np.array(texts, dtype="datetime64[D]")  # noqa: E731
+    sessions = day("2014-04-15", "2014-04-16", "2014-04-17", "2014-04-21")
+    # Good Friday, April 18: the Saturday expiry last trades on the Thursday,
+    # which has one of its own on the second day.
+    moved, kept = options._last_trading_day(
+        day("2014-04-19", "2014-04-17", "2014-04-19", "2014-04-19", "2014-05-17"),
+        day("2014-04-15", "2014-04-16", "2014-04-16", "2014-04-17", "2014-04-17"),
+        sessions,
+    )
+    assert list(moved) == list(
+        day("2014-04-17", "2014-04-17", "2014-04-17", "2014-04-17", "2014-05-16")
+    )
+    assert list(kept) == [True, True, False, False, True]
+
+
+def test_a_put_on_a_stock_is_refused_by_the_engine(stock):
+    script = SCRIPT.replace("underlying SPX", "underlying MSFT")
+    with pytest.raises(options.UserError, match="covered by the shares"):
+        options.run_option_strategy(_covered(stock, script=script))
+
+
+def test_a_script_and_a_run_on_two_roots_are_refused_before_any_read():
+    request = options.OptionStrategyRequest(**{**REQUEST, "script": COVERED})
+    with pytest.raises(options.UserError, match="written on MSFT .* asked on SPX"):
+        options.run_option_strategy(request)
+    over_assets = 'strategy "x"\nuniverse all\nschedule rebalance monthly\n'
+    over_assets += "portfolio equal_weight()\n"
+    with pytest.raises(options.UserError, match="not over options"):
+        options.run_option_strategy(
+            options.OptionStrategyRequest(**{**REQUEST, "script": over_assets})
+        )
+
+
+def test_a_covered_call_on_the_index_collects_its_dividends(store, monkeypatch):
+    """Read from the total return: 1 bp a day here."""
+
+    def total_return(tickers, start, end):
+        assert tickers == [options.TOTAL_RETURN]
+        return [
+            (d, tickers[0], None, None, None, store.level[d] * 1.0001**k, None)
+            for k, d in enumerate(store.days)
+            if start <= d <= end
+        ]
+
+    monkeypatch.setattr(db, "raw_daily_bars", total_return)
+    script = COVERED.replace("underlying MSFT", "underlying SPX")
+    result = options.run_option_strategy(
+        options.OptionStrategyRequest(script=script, start=START, end=store.days[-1])
+    )
+    held = sum(result.underlying_value[:-1])
+    assert result.pnl_parts["dividends"] == pytest.approx(1e-4 * held, rel=0.02)
+
+    monkeypatch.setattr(db, "raw_daily_bars", lambda *a: total_return(*a)[:-3])
+    with pytest.raises(market.MissingData, match="and 2 other days"):
+        options.option_inputs(
+            "SPX", "thetadata", START, store.days[-1], 1e6, covered=True
+        )
+
+
+COVERAGE = [
+    ("optionsdx", "^SPX", date(2010, 1, 4), date(2023, 12, 29)),
+    ("thetadata", "^SPX", date(2023, 6, 1), date(2026, 12, 30)),
+    ("thetadata", "MSFT", date(2023, 6, 1), date(2026, 12, 30)),
+    ("yfinance", "SPY", date(2024, 1, 2), date(2024, 1, 3)),
+]
+
+
+def test_the_route_lists_what_an_option_strategy_can_run_on(monkeypatch):
+    monkeypatch.setattr(db, "option_history_coverage", lambda: COVERAGE)
+    body = TestClient(app).get("/api/backtest/options/history").json()
+    assert [(h["root"], h["source"]) for h in body] == [
+        ("SPX", "thetadata"),
+        ("SPX", "optionsdx"),
+        ("SPXW", "thetadata"),
+        ("SPXW", "optionsdx"),
+        ("MSFT", "thetadata"),
+    ]
+    assert body[0]["european"] and body[0]["max_years"] == 2
+    assert not body[-1]["european"] and body[-1]["max_years"] == 5
+    assert (body[-1]["first"], body[-1]["last"]) == ("2023-06-01", "2026-12-30")
+
+
+def test_what_the_page_cannot_run_is_said(monkeypatch):
+    monkeypatch.setattr(db, "option_history_coverage", lambda: COVERAGE)
+    available = options.histories()
+    covered, collateral = {"call": "covered"}, {"call": "collateral"}
+    say = lambda root, size: options.support(  # noqa: E731
+        {"underlying": root, "size": size}, available
+    )
+    assert say("MSFT", covered) == [] and say("SPX", collateral) == []
+    assert "covered" in say("MSFT", collateral)[0]
+    assert "TSLA has no option history here" in say("TSLA", covered)[0]
+    assert "SPX, SPXW, MSFT" in say("TSLA", covered)[0]
+    assert "cannot be read" in options.support({"underlying": "SPX"}, None)[0]

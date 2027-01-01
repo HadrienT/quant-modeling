@@ -76,7 +76,9 @@ function FieldInput({
 				onChange={(e) => onChange(e.target.value)}
 			/>
 			<span className="text-ink-muted">
-				{edited ? `calibrated ${show(field.calibrated)}` : " "}
+				{edited
+					? `${field.origin ?? "calibrated"} ${show(field.calibrated)}`
+					: " "}
 			</span>
 		</label>
 	);

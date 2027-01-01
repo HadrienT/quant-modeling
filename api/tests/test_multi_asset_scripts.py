@@ -196,3 +196,140 @@ def test_local_vol_asked_without_surfaces_is_refused(store):
         pricing_service.price_script(
             _req(underlyings=[{"ticker": "AAA"}, {"ticker": "BBB"}], model="local_vol")
         )
+
+
+# ── Bates on several underlyings (WP 43 lot 2) ───────────────────────────────
+
+CRASH = "2027-09-10\n    if spot(0) < 70 and spot(1) < 35 then pays 1000 endIf\n"
+
+
+@pytest.fixture
+def bates(surfaces, monkeypatch):
+    """Each asset's Bates fit given, not calibrated (test_jump_models.py does)."""
+    from app import jump_models
+
+    def fit(market, model):
+        first = market.ticker == "AAA"
+        params = dict(v0=0.04, kappa=2.0, theta=0.04, xi=0.3, rho=-0.6)
+        params |= dict(
+            jump_intensity=1.0 if first else 0.5, jump_mean=-0.15, jump_vol=0.1
+        )
+        return jump_models.JumpFit(
+            ticker=market.ticker,
+            snapshot=market.valuation_date,
+            model=model,
+            params=params,
+            iv_rmse=0.004,
+            iv_worst=0.01,
+            n_quotes=80,
+            n_maturities=6,
+            heston_iv_rmse=0.005,
+            profile=(),
+            seconds=0.1,
+        )
+
+    monkeypatch.setattr(jump_models, "calibrate", fit)
+
+
+def _bates(**kw):
+    tickers = [dict(ticker="AAA"), dict(ticker="BBB")]
+    return _req(**{**dict(model="bates", underlyings=tickers, script=CRASH), **kw})
+
+
+def test_bates_prices_several_underlyings_and_both_ends_of_the_common_jumps(bates):
+    req = _bates(n_paths=20_000)
+    priced = valuation.price("script", req)
+    r, c = priced.response, priced.response.model_choice
+    assert c.model == "bates" and "one Bates each" in r.diagnostics
+    assert [u.jumps.iv_rmse for u in c.underlyings] == [0.004, 0.004]
+    # half of the rarest jumps, BBB's 0.5 a year
+    assert (c.common_jumps.share, c.common_jumps.intensity) == (0.5, 0.25)
+    ends = c.common_jumps
+    noise = 4 * (ends.npv_none_std_error + ends.npv_all_std_error)
+    assert ends.npv_none + noise < ends.npv_all  # crashing together
+    assert ends.npv_none < r.npv < ends.npv_all
+    params = valuation.payload("script", req, priced, ip_hash=None).model.params
+    assert params["jump_intensity[1]"] == 0.5
+    assert params["common_jump_share"] == 0.5
+
+
+def test_the_common_share_is_an_edit_and_an_end_is_not_priced_twice(bates):
+    r = pricing_service.price_script(
+        _bates(model_overrides=dict(common_jumps=dict(share=1.0)))
+    )
+    used = r.model_choice.common_jumps
+    assert used.share == 1.0 and used.npv_all == r.npv
+    # an assumption edited, not a calibrated value: still the market's fits
+    assert r.model_choice.scenario is None
+
+
+@pytest.mark.parametrize("share, runs", [(0.5, 3), (1.0, 2)])
+def test_the_ends_of_the_common_jumps_run_on_capped_paths(
+    bates, monkeypatch, share, runs
+):
+    """On many paths the two ends may not cost the answer its time (408)."""
+    monkeypatch.setattr(pricing_service, "HHW_ADJOINT_PATH_STEPS", 400_000)
+    import quantmodeling as qm
+
+    paths, price = [], qm.price_script
+
+    def spy(*args, **kw):
+        paths.append(args[9])
+        return price(*args, **kw)
+
+    monkeypatch.setattr(qm, "price_script", spy)
+    r = pricing_service.price_script(
+        _bates(n_paths=16_384, model_overrides=dict(common_jumps=dict(share=share)))
+    )
+    assert paths[0] == 16_384 and len(paths) == runs
+    assert all(0 < n < 16_384 for n in paths[1:])
+    ends = r.model_choice.common_jumps
+    assert ends.npv_none < ends.npv_all
+
+
+@pytest.mark.parametrize("steps, remedy", [(None, "takes 252"), (504, None)])
+def test_the_greeks_time_step_warning_gives_its_remedy(
+    bates, monkeypatch, steps, remedy
+):
+    monkeypatch.setattr(pricing_service, "_SCHEMES_PART_ERRORS", -1.0)
+    monkeypatch.setattr(pricing_service, "_SCHEMES_PART_SHARE", -1.0)
+    r = pricing_service.price_script(
+        _bates(greeks_method="aad", n_paths=1024, steps_per_year=steps)
+    )
+    (message,) = [w.message for w in r.warnings if w.code == "heston_greeks_time_step"]
+    assert (remedy in message) if remedy else ("More steps" not in message)
+
+
+@pytest.mark.parametrize("model", ["bates", "local_vol"])
+def test_one_underlying_in_the_list_is_told_where_it_goes(bates, model):
+    with pytest.raises(ValueError, match=f"'{model}' on one underlying takes `ticker`"):
+        pricing_service.price_script(
+            _bates(
+                model=model,
+                script="2027-09-11\n    pays spot()\n",
+                underlyings=[dict(ticker="AAA")],
+            )
+        )
+
+
+def test_bates_greeks_come_from_an_adjoint_run_on_each_asset(bates):
+    r = pricing_service.price_script(
+        _bates(script=WORST_OF, greeks_method="aad", n_paths=4000)
+    )
+    names = {x.label for x in r.risks}
+    assert {"spot[0]", "spot[1]", "jump_intensity[1]", "v0[0]"} <= names
+    assert "greeks from a second, adjoint run" in r.diagnostics
+
+
+def test_bates_on_several_underlyings_refuses_what_it_cannot_price(bates, surfaces):
+    with pytest.raises(ValidationError, match="give tickers"):
+        _req(underlyings=TYPED, correlation=[[1, 0], [0, 1]], model="bates")
+    with pytest.raises(ValueError, match="applies to model='bates'"):
+        pricing_service.price_script(
+            _bates(
+                model="local_vol", model_overrides=dict(common_jumps=dict(share=1.0))
+            )
+        )
+    surfaces["BBB"] = D - timedelta(days=1)
+    with pytest.raises(ValueError, match="different dates"):
+        pricing_service.price_script(_bates())

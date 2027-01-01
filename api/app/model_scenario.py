@@ -101,6 +101,11 @@ def apply_single(
     rough Bergomi and jump (jump_models.JumpFit) calibrations when the model
     needs them."""
     given = overrides.given()
+    if overrides.common_jump_share() is not None:
+        raise ValueError(
+            "model_overrides.common_jumps applies to model='bates' on several "
+            "`underlyings`; this one prices a single ticker"
+        )
     if overrides.correlation is not None:
         raise ValueError(
             "model_overrides.correlation applies to a script on several "
@@ -347,7 +352,7 @@ def apply_correlation(
         raise ValueError(
             f"model_overrides.{next(iter(given))} applies to a single-ticker "
             "pricing; a script on several underlyings takes only "
-            "model_overrides.correlation"
+            "model_overrides.correlation and model_overrides.common_jumps"
         )
     n = len(historical)
     c = check_correlation(overrides.correlation, n)

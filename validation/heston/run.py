@@ -28,6 +28,7 @@ from api.app import rough_vol
 from api.app import stochastic_vol as sv
 
 from .. import common as co
+from .. import jumps
 from ..autocall_slv import run as slv
 from ..common import Market
 from . import challenger as ch
@@ -540,6 +541,29 @@ def _rough_fit(m: Market) -> Dict:
         n_paths=rough_vol.N_PATHS,
         steps_per_year=rough_vol.STEPS_PER_YEAR,
     )
+
+
+def _jumps_job(job) -> Dict:
+    params, name = job
+    m = market()
+    lines = site.scripts(name)[0].splitlines()
+    script = "\n".join(x for x in lines if not x.startswith("#"))
+    unit = 1.0 if name == "cliquet" else 1000 / m.spot
+    return jumps.pooled(
+        lambda engine, seed: unit
+        * co.price(m, script, paths=2**16, seed=seed, **engine)["npv"],
+        params,
+    )
+
+
+def section_jumps() -> Dict:
+    """Jumps in the spot (Bates) against none, both fitted to this surface."""
+    rows = jumps.fits(MARKET)
+    found = iter(
+        run_all(_jumps_job, [(r["params"], n) for r in rows for n in PRODUCTS])
+    )
+    rows = [{**r, **{n: next(found) for n in PRODUCTS}} for r in rows]
+    return {"rows": rows, "summary": jumps.summary(rows, PRODUCTS)}
 
 
 # --------------------------------------------------------------------------

@@ -1,5 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { Briefcase, LogOut, ShieldCheck, UserRound } from "lucide-react";
+import {
+	Briefcase,
+	ChartLine,
+	LogOut,
+	ShieldCheck,
+	UserRound,
+} from "lucide-react";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -70,6 +76,14 @@ export default function AccountMenu({
 						<Link to="/portfolio">
 							<Briefcase />
 							My portfolios
+						</Link>
+					</DropdownMenuItem>
+				)}
+				{user.is_admin && (
+					<DropdownMenuItem asChild>
+						<Link to="/paper">
+							<ChartLine />
+							Paper trading
 						</Link>
 					</DropdownMenuItem>
 				)}

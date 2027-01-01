@@ -150,7 +150,13 @@ def named_tables(canonical: dict) -> tuple[set[str], set[str]]:
 def page_support(canonical: dict) -> list[str]:
     """Why this page cannot run a valid script, one sentence a reason; empty
     when it can. Read from the canonical form, not the text: comments and
-    layout cannot hide a call."""
+    layout cannot hide a call. A script over options has no universe: what it can
+    run on is `options.support`, and it runs with `options.run_option_strategy`."""
+    if "underlying" in canonical:
+        return [
+            "it is over options (an `underlying` line): it runs on the option "
+            "history, not on a universe of assets"
+        ]
     reasons: list[str] = []
     universe = canonical.get("universe")
     if universe not in UNIVERSES:
@@ -241,7 +247,7 @@ class StrategyScriptResponse(s.StrategyResponse):
     first_decision: Optional[date]
 
 
-def _located(errors: list[dict]) -> str:
+def located(errors: list[dict]) -> str:
     return "The script is not valid: " + "; ".join(
         f"line {e['line']}, column {e['column']}: {e['message']}" for e in errors
     )
@@ -404,7 +410,7 @@ def run_script(req: StrategyScriptRequest) -> StrategyScriptResponse:
     began = time.perf_counter()
     checked = validate(req.script)
     if not checked["ok"]:
-        raise engine.Error(_located(checked["errors"]))
+        raise engine.Error(located(checked["errors"]))
     canonical = json.loads(checked["canonical"])
     reasons = page_support(canonical)
     if reasons:

@@ -189,10 +189,11 @@ def test_products_that_jump_take_their_greeks_from_a_smoothed_run(model, product
     assert "greeks_hard_threshold" not in {w.code for w in r.warnings}
 
 
-def test_several_underlyings_are_refused():
+@pytest.mark.parametrize("model", ["merton", "kou"])
+def test_several_underlyings_are_bates_alone(model):
     with pytest.raises(ValueError, match="single-underlying"):
         _script(
-            "bates",
+            model,
             ticker=None,
             script="2027-03-11\n    pays max(spot(0) - spot(1), 0)\n",
             underlyings=[{"ticker": "A"}, {"ticker": "B"}],

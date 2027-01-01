@@ -18,13 +18,32 @@ export type StrategyMessage = {
 	period?: Period;
 	/** Assistant only: set while a rejected draft is being rewritten. */
 	repairing?: boolean;
+	/** Assistant only: why the last run of its script failed. */
+	failure?: string;
 	/** Assistant only: the request failed. */
 	error?: string;
 	/** Assistant only: lifted by signing in (free questions used up). */
 	signIn?: boolean;
 };
 
+/** What the assistant is told of a turn: its own reply, and what the page said
+ * of it, so that it can answer "why was it refused?" or sum up a failure. */
+function told({ content, script, failure }: StrategyMessage): string {
+	const notes: string[] = [];
+	if (script && !script.valid)
+		notes.push(
+			"[The page refused this draft]",
+			...script.errors.map(
+				(e) => `line ${e.line}, column ${e.column}: ${e.message}`,
+			),
+		);
+	if (failure) notes.push("[The run of this script failed]", failure);
+	return [content, ...notes].join("\n").slice(0, MAX_CONTENT);
+}
+
 const MAX_HISTORY = 20;
+/** The longest message the API takes. */
+const MAX_CONTENT = 8_000;
 /** Error code of the 429 that ends a visitor's free questions. */
 const QUOTA_EXHAUSTED = "anonymous_quota_exhausted";
 
@@ -33,15 +52,18 @@ const QUOTA_EXHAUSTED = "anonymous_quota_exhausted";
  * `currentScript` is the last valid script of the conversation: sent with each
  * turn, so a follow-up ("make it quarterly") changes it. `period` is what the
  * page's date fields hold; when the user asks for other dates, `onPeriod`
- * receives them.
+ * receives them. `failure` is why the last run failed, told to the assistant
+ * with the script it gave.
  */
 export function useStrategyChat({
 	period,
 	bounds,
+	failure,
 	onPeriod,
 }: {
 	period: Period;
 	bounds: { first: string; last: string };
+	failure: string | null;
 	onPeriod: (next: Period) => void;
 }) {
 	const [messages, setMessages] = useState<StrategyMessage[]>([]);
@@ -51,8 +73,8 @@ export function useStrategyChat({
 	const nextId = useRef(1);
 	const transcript = useRef<StrategyMessage[]>([]);
 	transcript.current = messages;
-	const page = useRef({ period, bounds, onPeriod });
-	page.current = { period, bounds, onPeriod };
+	const page = useRef({ period, bounds, failure, onPeriod });
+	page.current = { period, bounds, failure, onPeriod };
 
 	const patchLast = useCallback(
 		(patch: (m: StrategyMessage) => StrategyMessage) =>
@@ -68,9 +90,13 @@ export function useStrategyChat({
 			const content = text.trim();
 			if (!content || abort.current) return;
 			const before = transcript.current.filter((m) => !m.error);
-			const current = [...before].reverse().find((m) => m.script?.valid)
-				?.script?.script;
-			const history = [...before, { role: "user" as const, content }].slice(
+			const holder = [...before].reverse().find((m) => m.script?.valid);
+			const current = holder?.script?.script;
+			const failed = page.current.failure;
+			const turns = before.map((m) =>
+				m === holder && failed ? { ...m, failure: failed } : m,
+			);
+			const history = [...turns, { role: "user" as const, content }].slice(
 				-MAX_HISTORY,
 			);
 			setMessages((all) => [
@@ -108,9 +134,9 @@ export function useStrategyChat({
 			};
 			try {
 				const request = {
-					messages: history.map(({ role, content: c }) => ({
-						role,
-						content: c,
+					messages: history.map((m) => ({
+						role: m.role,
+						content: told(m as StrategyMessage),
 					})),
 					current_script: current ?? null,
 					// Dates being typed are not sent: the API would refuse them.

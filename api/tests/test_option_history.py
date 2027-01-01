@@ -375,7 +375,14 @@ def test_the_page_is_told_and_replay_answers_503(files, store, monkeypatch):
     remove_a_file(files, store)
     monkeypatch.setattr(db, "index_closes", lambda *_: [(START, 4800.0), (END, 4800.0)])
     monkeypatch.setattr(market, "annual_cash_rate", lambda d: np.full(len(d), 0.03))
-    request = dict(script="x", root=ROOT, source=SOURCE, start=str(START), end=str(END))
+    script = (
+        'strategy "Put-write"\nunderlying SPX\nschedule roll at_expiry\n'
+        "options short put(expiry=nearest, days=30, strike=atm_below)\n"
+        "size collateral(100%)\ncosts fill(half_spread=50%)\n"
+    )
+    request = dict(
+        script=script, root=ROOT, source=SOURCE, start=str(START), end=str(END)
+    )
     client = TestClient(app)
     task_id = client.post("/api/backtest/options", json=request).json()["id"]
     tasks._executor.submit(int).result(timeout=60)

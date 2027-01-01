@@ -1,5 +1,11 @@
-"""The hedging tab (blueprint/wp/24-backtest.md, lot B8): an option bought
-and delta-hedged in a simulated world, each hedge on the same paths.
+"""The hedging tab (blueprint/wp/24-backtest.md, lot B8): an option bought or
+sold and delta-hedged in a simulated world, each hedge on the same paths.
+
+One of the hedges, the `focus`, is studied further on demand: the same hedge at
+several rebalancing frequencies on one set of paths (what it leaves against
+what it costs), and with a second option that takes the vega away. Every result
+carries the margin to add to the price of an option sold, or to take off that
+of an option bought.
 
 The world is named and given by its parameters, typed or calibrated: a Heston
 world can be the one fitted to a ticker's stored option chain
@@ -7,7 +13,7 @@ world can be the one fitted to a ticker's stored option chain
 `quantmodeling` wheel crosses into the engine: it receives a dictionary.
 
 As everywhere in `backtest/`, every computation is the wheel's
-(`hedging_backtest`, `fit_minimum_variance_delta`). What this module does to
+(`hedging_backtests`, several hedges on one set of paths and prices). What this module does to
 the numbers: the strike as a multiple of the spot into currency, and the paths'
 P&L into a histogram on common bins for the chart (a change of shape: 20 000
 numbers per hedge do not travel to a browser).
@@ -45,11 +51,38 @@ LABELS: dict[str, str] = {
     "true_model": "The world's own delta",
 }
 
-#: Paths at most per world: a Heston world prices the option on every path at
-#: every date (about 60 s for 20 000 paths and the true model's delta on four
-#: threads of the development server, twice that on production's two CPUs).
-MAX_PATHS = {"black_scholes": 50_000, "heston": 10_000}
+#: Paths at most per world: what the longest request takes on two cores, those of
+#: production (six hedges at 252 dates, then the frequency study): about 30 s in
+#: an ordinary Heston world, 50 s with jumps, 70 s far from the Feller condition
+#: or in Merton's world. The page's default form takes 6 to 15 s at the cap.
+MAX_PATHS = {
+    "black_scholes": 50_000,
+    "merton": 50_000,
+    "heston": 20_000,
+    "bates": 20_000,
+}
 HISTOGRAM_BINS = 60
+#: Rebalancings of the frequency study. Each divides the last one, whose dates
+#: the paths are drawn on: every frequency sees the same market.
+FREQUENCIES = (10, 25, 50, 100, 200)
+#: Largest quantity of the vega-hedging option per option hedged: near expiry
+#: the ratio of two vegas has no bound. The engine counts the dates it binds.
+MAX_OPTION_POSITION = 10.0
+_JUMPS = ("jump_intensity", "jump_mean", "jump_vol")
+_HESTON = ("v0", "kappa", "theta", "xi", "rho")
+#: What the engine is given for each world, besides spot, rate and dividend.
+WORLD_PARAMETERS = {
+    "black_scholes": ("volatility",),
+    "merton": ("volatility", *_JUMPS),
+    "heston": _HESTON,
+    "bates": (*_HESTON, *_JUMPS),
+}
+WORLD_NAMES = {
+    "black_scholes": "Black-Scholes",
+    "merton": "Merton",
+    "heston": "Heston",
+    "bates": "Bates",
+}
 
 
 class HedgingWorld(BaseModel):
@@ -57,23 +90,50 @@ class HedgingWorld(BaseModel):
     the stored chain of that ticker (spot, dividend and the five parameters
     from the database); otherwise the parameters typed."""
 
-    model: Literal["black_scholes", "heston"] = "heston"
+    model: Literal["black_scholes", "merton", "heston", "bates"] = "heston"
     ticker: Optional[str] = Field(None, min_length=1, max_length=12)
     spot: float = Field(100.0, gt=0)
     rate: float = Field(0.04, ge=-0.05, le=0.25, description="Continuous, per year.")
     dividend_yield: float = Field(0.0, ge=0, le=0.25)
-    volatility: float = Field(0.2, gt=0, le=2, description="Black-Scholes world.")
+    volatility: float = Field(
+        0.2,
+        gt=0,
+        le=2,
+        description="Between jumps, in a world without Heston's variance.",
+    )
     v0: float = Field(0.04, gt=0, le=4)
     kappa: float = Field(2.0, gt=0, le=50)
     theta: float = Field(0.04, gt=0, le=4)
     xi: float = Field(0.5, gt=0, le=5)
     rho: float = Field(-0.7, ge=-1, le=1)
+    jump_intensity: float = Field(
+        1.0, ge=0, le=50, description="Jumps per year (merton and bates)."
+    )
+    jump_mean: float = Field(-0.1, ge=-1.5, le=1.5, description="Mean log jump.")
+    jump_vol: float = Field(
+        0.1, ge=0, le=1.5, description="Standard deviation of a log jump."
+    )
 
     @model_validator(mode="after")
     def _ticker_is_heston(self) -> "HedgingWorld":
         if self.ticker and self.model != "heston":
             raise ValueError("a world calibrated on a ticker is a Heston world")
         return self
+
+
+class VegaHedge(BaseModel):
+    """A second option, of the same type, held against the vega of the first."""
+
+    strike: float = Field(1.0, ge=0.5, le=1.5, description="As a multiple of the spot.")
+    maturity: float = Field(
+        1.0, ge=0.05, le=4.0, description="Years; not before the hedged option's."
+    )
+    cost_rate: float = Field(
+        0.01,
+        ge=0,
+        le=0.1,
+        description="Cost of a trade, as a fraction of the option's price.",
+    )
 
 
 class HedgingRequest(BaseModel):
@@ -104,6 +164,21 @@ class HedgingRequest(BaseModel):
         0.0, ge=0, le=0.01, description="Proportional cost of each rebalancing trade."
     )
     confidence: float = Field(0.95, gt=0.5, lt=1)
+    side: Literal["buyer", "seller"] = Field(
+        "buyer", description="Who holds the option and hedges it."
+    )
+    loss_probability: float = Field(
+        0.05, ge=0.01, le=0.5, description="The tail the margins are set on."
+    )
+    focus: Optional[HedgeName] = Field(
+        None,
+        description="The hedge of `frequency_study` and `vega_hedge`, one of "
+        "`hedges`. Default: the first.",
+    )
+    frequency_study: bool = Field(
+        False, description="Run the focus at several rebalancing frequencies too."
+    )
+    vega_hedge: Optional[VegaHedge] = None
 
     @model_validator(mode="after")
     def _check(self) -> "HedgingRequest":
@@ -112,7 +187,38 @@ class HedgingRequest(BaseModel):
         cap = MAX_PATHS[self.world.model]
         if self.paths > cap:
             raise ValueError(f"at most {cap:,} paths in a {self.world.model} world")
+        if self.focus is not None and self.focus not in self.hedges:
+            raise ValueError("the hedge studied must be one of the hedges")
+        if self.vega_hedge and self.vega_hedge.maturity < self.maturity:
+            raise ValueError("the second option must not expire before the first")
         return self
+
+
+class Margins(BaseModel):
+    """To add to the price of an option sold, or to take off that of an option
+    bought: currency, at inception."""
+
+    break_even: s.Metric
+    loss_probability: s.Metric
+    expected_shortfall: s.Metric
+
+
+class OptionPosition(BaseModel):
+    """What the second option did."""
+
+    strike: float = Field(..., description="In currency.")
+    maturity: float
+    initial_quantity: float = Field(
+        ..., description="Per option hedged; negative: sold."
+    )
+    initial_price: float
+    share_costs: s.Metric
+    option_costs: s.Metric
+    kept_fraction: float = Field(
+        ...,
+        description="Share of the dates on which the vega could not be brought to "
+        "zero within the largest quantity allowed.",
+    )
 
 
 class HedgeResult(BaseModel):
@@ -143,6 +249,27 @@ class HedgeResult(BaseModel):
     histogram: list[int] = Field(
         ..., description="Paths per bin of HedgingResponse.bins."
     )
+    costs: s.Metric
+    margins: Margins
+    inception_volatility: float
+    inception_vega: float = Field(..., description="Per unit of volatility.")
+
+
+class FrequencyPoint(BaseModel):
+    rebalances: int
+    standard_deviation: s.Metric
+    costs: s.Metric
+    margins: Margins
+
+
+class FrequencyStudy(BaseModel):
+    hedge: str
+    points: list[FrequencyPoint]
+
+
+class VegaHedgeResult(BaseModel):
+    option: OptionPosition
+    result: HedgeResult = Field(..., description="The focus with the second option.")
 
 
 class HedgingData(BaseModel):
@@ -165,6 +292,11 @@ class HedgingResponse(BaseModel):
         None,
         description="The minimum-variance delta's a, b, c, fitted on another seed.",
     )
+    side: Literal["buyer", "seller"] = "buyer"
+    loss_probability: float = 0.05
+    focus: str = Field(..., description="The hedge studied further.")
+    frequency: Optional[FrequencyStudy] = None
+    vega_hedge: Optional[VegaHedgeResult] = None
     data: HedgingData
     engine: s.EngineBuild
     compute_ms: float
@@ -192,28 +324,10 @@ def _world(req: HedgingRequest, today: date) -> tuple[dict[str, Any], HedgingDat
         }
         source = f"Heston calibrated on the stored option chain of {m.ticker}"
         snapshot = m.valuation_date
-    elif w.model == "heston":
-        world = {
-            k: getattr(w, k)
-            for k in (
-                "model",
-                "spot",
-                "rate",
-                "dividend_yield",
-                "v0",
-                "kappa",
-                "theta",
-                "xi",
-                "rho",
-            )
-        }
-        source, snapshot = "Heston, parameters typed", None
     else:
-        world = {
-            k: getattr(w, k)
-            for k in ("model", "spot", "rate", "dividend_yield", "volatility")
-        }
-        source, snapshot = "Black-Scholes, parameters typed", None
+        names = ("spot", "rate", "dividend_yield", *WORLD_PARAMETERS[w.model])
+        world = {"model": w.model, **{k: getattr(w, k) for k in names}}
+        source, snapshot = f"{WORLD_NAMES[w.model]}, parameters typed", None
     return world, HedgingData(
         source=source, snapshot=snapshot, fingerprints={"world": value_hash(world)}
     )
@@ -223,6 +337,15 @@ class UserError(ValueError):
     """A refusal to show as it is (missing data, a calibration that failed)."""
 
     user_facing = True
+
+
+def _engine_world(world: dict[str, Any]) -> dict[str, Any]:
+    """The same world in the engine's names."""
+    return {("jump_deviation" if k == "jump_vol" else k): v for k, v in world.items()}
+
+
+def _margins(raw: dict) -> Margins:
+    return Margins(**{k: engine._metric(raw[k]) for k in Margins.model_fields})
 
 
 def _hedge_result(name: str, raw: dict, edges: np.ndarray) -> HedgeResult:
@@ -249,6 +372,28 @@ def _hedge_result(name: str, raw: dict, edges: np.ndarray) -> HedgeResult:
         uncalibrated_steps=int(raw["uncalibrated_steps"]),
         convention=raw["convention"],
         histogram=[int(c) for c in counts],
+        costs=engine._metric(raw["costs"]),
+        margins=_margins(raw["margins"]),
+        inception_volatility=float(raw["inception_volatility"]),
+        inception_vega=float(raw["inception_vega"]),
+    )
+
+
+def _vega_hedge(
+    focus: str, second: dict, raw: dict, edges: np.ndarray
+) -> VegaHedgeResult:
+    held = raw["option_hedge"]
+    return VegaHedgeResult(
+        option=OptionPosition(
+            strike=second["strike"],
+            maturity=second["maturity"],
+            initial_quantity=float(held["initial_quantities"][0]),
+            initial_price=float(held["initial_prices"][0]),
+            share_costs=engine._metric(held["share_costs"]),
+            option_costs=engine._metric(held["option_costs"]),
+            kept_fraction=float(held["kept_fraction"]),
+        ),
+        result=_hedge_result(focus, raw, edges),
     )
 
 
@@ -260,84 +405,102 @@ def run_hedging(req: HedgingRequest, task: Optional[Task] = None) -> HedgingResp
     report(0.0, "Reading the world")
     world, data = _world(req, date.today())
     strike = req.strike * world["spot"]
-    steps = (["fit"] if "minimum_variance" in req.hedges else []) + list(req.hedges)
-    done = {"i": 0}
-
-    def callbacks(label: str):
-        i = done["i"]
-
-        def progress(fraction: float) -> None:
-            report((i + float(fraction)) / len(steps), label)
-
-        return progress, (lambda: bool(task and task.cancel_requested))
-
+    focus = req.focus or req.hedges[0]
+    fits = "minimum_variance" in req.hedges
     common = dict(
         strike=strike,
         maturity=req.maturity,
-        rebalances=req.rebalances,
         paths=req.paths,
         is_call=req.is_call,
+        seed=req.seed,  # every hedge on the same paths
+        cost_rate=req.cost_rate,
+        confidence=req.confidence,
+        side=req.side,
+        loss_probability=req.loss_probability,
         threads=engine.THREADS,
     )
-    coefficients = None
-    raws: dict[str, dict] = {}
+    # Each batch is one call: the engine draws its paths and prices the option
+    # on them once, whatever the number of hedges (quant-backtest, ADR-033).
+    batches = 2 if req.frequency_study else 1
+
+    def batch(i: int, label: str, runs: list[dict], **kwargs: Any) -> dict:
+        return qb.hedging_backtests(
+            _engine_world(world),
+            runs=runs,
+            progress=lambda fraction: report((i + float(fraction)) / batches, label),
+            cancel=lambda: bool(task and task.cancel_requested),
+            **common,
+            **kwargs,
+        )
+
+    def hedge(name: str, rebalances: int = req.rebalances, **kwargs: Any) -> dict:
+        if name == "black_scholes_fixed":
+            kwargs["hedge_volatility"] = req.hedge_volatility or (
+                world["volatility"] if "volatility" in world else math.sqrt(world["v0"])
+            )
+        return {"hedge": name, "rebalances": rebalances, **kwargs}
+
+    runs = [hedge(name) for name in req.hedges]
+    if req.vega_hedge:
+        v = req.vega_hedge
+        second = {
+            "strike": v.strike * world["spot"],
+            "maturity": v.maturity,
+            "is_call": req.is_call,
+        }
+        runs.append(
+            hedge(
+                focus,
+                hedging_options=[second],
+                neutralize=["vega"],
+                max_option_position=MAX_OPTION_POSITION,
+                option_cost_rate=v.cost_rate,
+            )
+        )
+    frequency: dict[int, dict] = {}
     try:
-        if "minimum_variance" in req.hedges:
-            progress, cancel = callbacks(
-                "Fitting the minimum-variance delta on another seed"
-            )
-            # Fitted on another seed than the hedges are measured on
-            # (contract §5): in-sample it would flatter itself.
-            coefficients = qb.fit_minimum_variance_delta(
-                world,
-                seed=req.seed + 1_000_003,
-                progress=progress,
-                cancel=cancel,
-                **common,
-            )
-            done["i"] += 1
-        for name in req.hedges:
-            progress, cancel = callbacks(f"Hedging with: {LABELS[name].lower()}")
-            extra: dict[str, Any] = {}
-            if name == "black_scholes_fixed":
-                extra["hedge_volatility"] = req.hedge_volatility or (
-                    world["volatility"]
-                    if world["model"] == "black_scholes"
-                    else math.sqrt(world["v0"])
-                )
-            if name == "minimum_variance":
-                extra["coefficients"] = coefficients
-            raws[name] = qb.hedging_backtest(
-                world,
-                hedge=name,
-                seed=req.seed,  # every hedge on the same paths
-                cost_rate=req.cost_rate,
-                confidence=req.confidence,
-                progress=progress,
-                cancel=cancel,
-                **common,
-                **extra,
-            )
-            done["i"] += 1
+        # Fitted on another seed than the hedges are measured on (contract §5):
+        # in-sample it would flatter itself.
+        fit = (
+            {"seed": req.seed + 1_000_003, "rebalances": req.rebalances}
+            if fits
+            else None
+        )
+        hedged = batch(0, "Hedging on the simulated paths", runs, fit=fit)
+        coefficients = hedged["coefficients"]
+        raws = dict(zip(req.hedges, hedged["results"]))
+        with_option = hedged["results"][-1] if req.vega_hedge else None
+        if req.frequency_study:
+            studied = [hedge(focus, n) for n in FREQUENCIES]
+            if focus == "minimum_variance":
+                for run in studied:
+                    run["coefficients"] = coefficients
+            results = batch(
+                1,
+                "Hedging at several frequencies",
+                studied,
+                path_steps=FREQUENCIES[-1],
+            )["results"]
+            frequency = dict(zip(FREQUENCIES, results))
     except qb.Cancelled as exc:
         raise Cancelled() from exc
     except qb.Error as exc:
         raise UserError(str(exc)) from exc
 
     # Common bins: from the lowest 0.5 % to the highest 99.5 % point of the hedges.
-    lows = [float(np.percentile(r["pnl"], 0.5)) for r in raws.values()]
-    highs = [float(np.percentile(r["pnl"], 99.5)) for r in raws.values()]
+    drawn = [*raws.values(), *([with_option] if with_option else [])]
+    lows = [float(np.percentile(r["pnl"], 0.5)) for r in drawn]
+    highs = [float(np.percentile(r["pnl"], 99.5)) for r in drawn]
     lo, hi = min(lows), max(highs)
     if not hi > lo:
         lo, hi = lo - 1.0, hi + 1.0
     edges = np.linspace(lo, hi, HISTOGRAM_BINS + 1)
-    first = next(iter(raws.values()))
     return HedgingResponse(
         world=world,
         strike=strike,
         maturity=req.maturity,
         is_call=req.is_call,
-        premium=float(first["premium"]),
+        premium=float(raws[focus]["premium"]),
         hedges=[_hedge_result(n, raws[n], edges) for n in req.hedges],
         bins=[float(e) for e in edges],
         coefficients=(
@@ -346,6 +509,28 @@ def run_hedging(req: HedgingRequest, task: Optional[Task] = None) -> HedgingResp
             {k: float(coefficients[k]) for k in ("a", "b", "c")}
             if coefficients
             else None
+        ),
+        side=req.side,
+        loss_probability=req.loss_probability,
+        focus=focus,
+        frequency=(
+            FrequencyStudy(
+                hedge=focus,
+                points=[
+                    FrequencyPoint(
+                        rebalances=n,
+                        standard_deviation=engine._metric(raw["standard_deviation"]),
+                        costs=engine._metric(raw["costs"]),
+                        margins=_margins(raw["margins"]),
+                    )
+                    for n, raw in frequency.items()
+                ],
+            )
+            if frequency
+            else None
+        ),
+        vega_hedge=(
+            _vega_hedge(focus, second, with_option, edges) if with_option else None
         ),
         data=data,
         engine=engine.build(),

@@ -242,6 +242,10 @@ def _model_spec(product: Product, req: BaseModel, resp: PricingResponse) -> Mode
         params[f"vol[{i}]"] = u.vol
         if u.ticker:
             params[f"ticker[{i}]"] = u.ticker
+        for p in u.jumps.parameters if u.jumps else []:
+            params[f"{p.name}[{i}]"] = p.value
+    if choice.common_jumps is not None:
+        params["common_jump_share"] = choice.common_jumps.share
     cal = choice.calibration
     if cal is not None:
         calibration_id = f"{cal.ticker}:{cal.snapshot.isoformat()}"

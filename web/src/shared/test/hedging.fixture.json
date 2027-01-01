@@ -23,33 +23,33 @@
 				"hedge": "black_scholes_fixed",
 				"label": "Black-Scholes delta, one fixed volatility",
 				"mean": {
-					"value": 0.0019574979650141995,
-					"standard_error": 0.02372798363817342,
-					"lower": -0.04454849539156136,
-					"upper": 0.048463491321589766,
+					"value": -0.17387893949294767,
+					"standard_error": 0.015643946201330226,
+					"lower": -0.2045405106236371,
+					"upper": -0.14321736836225823,
 					"confidence": 0.95,
 					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
-					"convention": "mean of the P&L in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "mean of the P&L in currency, at maturity, for one option sold and delta-hedged"
 				},
 				"standard_deviation": {
-					"value": 1.061147687679171,
-					"standard_error": 0.022324656355869544,
-					"lower": 1.0173921652544335,
-					"upper": 1.1049032101039085,
+					"value": 0.69961854285048,
+					"standard_error": 0.014916389698294303,
+					"lower": 0.6703829562624589,
+					"upper": 0.728854129438501,
 					"confidence": 0.95,
 					"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
-					"convention": "standard deviation of the P&L in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
 				},
-				"skewness": 0.3439086025443613,
-				"kurtosis": 4.5408529241307605,
+				"skewness": -0.22822960629055863,
+				"kurtosis": 4.636593899044171,
 				"quantiles": {
-					"0.01": -2.5511756039147597,
-					"0.05": -1.6466539749616576,
-					"0.95": 1.7862589502357333,
-					"0.99": 2.9062438865900635
+					"0.01": -2.030622813782734,
+					"0.05": -1.3233419935024082,
+					"0.95": 0.959411070606376,
+					"0.99": 1.5622710299274196
 				},
-				"step_error_autocorrelation": 0.012981535872195617,
-				"discretisation_noise": 1.0931591157244103,
+				"step_error_autocorrelation": 0.0019549486601644563,
+				"discretisation_noise": 0.6913745301329445,
 				"gamma_integral": {
 					"value": 0.0,
 					"standard_error": 0.0,
@@ -57,32 +57,32 @@
 					"upper": 0.0,
 					"confidence": 0.95,
 					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
-					"convention": "mean of the sum of e^{r(T-t)} (1/2) gamma S^2 (realised variance - hedging variance) dt in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "minus the mean of the sum of e^{r(T-t)} (1/2) gamma S^2 (realised variance - hedging variance) dt in currency, at maturity, for one option sold and delta-hedged"
 				},
 				"explanation": {
 					"delta": {
-						"value": 0.9010020444071759,
-						"standard_error": 0.2222235942657373,
-						"lower": 0.46545180313128937,
-						"upper": 1.3365522856830625,
+						"value": 1.361402384760018,
+						"standard_error": 0.2332988669677699,
+						"lower": 0.9041450078691879,
+						"upper": 1.8186597616508482,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "delta x change of the spot, summed over the life of the option, in currency"
 					},
 					"gamma": {
-						"value": 2.785269663942942,
-						"standard_error": 0.02752101726516065,
-						"lower": 2.731329461285322,
-						"upper": 2.839209866600562,
+						"value": 2.793779517754802,
+						"standard_error": 0.02494963200123319,
+						"lower": 2.744879137604857,
+						"upper": 2.842679897904747,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "(1/2) gamma x squared change of the spot, summed over the life of the option, in currency"
 					},
 					"theta": {
-						"value": -3.811699365900231,
-						"standard_error": 0.023482775312171515,
-						"lower": -3.8577247597691335,
-						"upper": -3.7656739720313284,
+						"value": -3.8267234462534887,
+						"standard_error": 0.024328030353959237,
+						"lower": -3.874405509562046,
+						"upper": -3.779041382944931,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "theta x time elapsed, summed over the life of the option, in currency"
@@ -97,82 +97,122 @@
 						"convention": "vega x change of the marking volatility, summed over the life of the option, in currency"
 					},
 					"unexplained": {
-						"value": -0.011007451171334972,
-						"standard_error": 0.00600810774181961,
-						"lower": -0.022783125960537675,
-						"upper": 0.0007682236178677311,
+						"value": -0.0018529368117093125,
+						"standard_error": 0.0031393628343649345,
+						"lower": -0.008005974901468165,
+						"upper": 0.004300101278049539,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "change of the option's value not explained by the four terms, summed over the life of the option, in currency"
 					}
 				},
-				"unexplained_step_deviation": 0.061818515273107257,
-				"option_step_deviation": 2.165108772903903,
+				"unexplained_step_deviation": 0.019280848778827308,
+				"option_step_deviation": 1.3716994600451853,
 				"uncalibrated_steps": 0,
-				"convention": "simulated Black-Scholes world; hedge: Black-Scholes delta at a fixed volatility, the option bought and marked at that volatility; 20 equally spaced rebalancings; the option is priced by the quantModeling library",
+				"convention": "simulated Black-Scholes world; hedge: Black-Scholes delta at a fixed volatility, the option bought and marked at that volatility; 50 equally spaced rebalancings; the option is priced by the quantModeling library",
 				"histogram": [
-					3, 4, 1, 5, 3, 4, 7, 4, 10, 16, 13, 13, 22, 27, 27, 36, 33, 44, 46,
-					51, 64, 68, 73, 76, 87, 87, 93, 102, 88, 96, 81, 72, 88, 51, 63, 61,
-					50, 48, 38, 24, 28, 19, 22, 17, 17, 20, 6, 11, 6, 15, 6, 2, 11, 4, 4,
-					2, 2, 2, 4, 3
-				]
+					1, 0, 0, 2, 1, 5, 2, 7, 7, 3, 6, 6, 6, 13, 12, 10, 12, 25, 21, 29, 28,
+					26, 36, 42, 55, 50, 59, 75, 80, 86, 98, 100, 104, 91, 102, 91, 73,
+					104, 75, 66, 51, 48, 32, 34, 24, 34, 22, 25, 19, 10, 18, 12, 9, 5, 9,
+					5, 3, 4, 4, 3
+				],
+				"costs": {
+					"value": 0.17132616130864542,
+					"standard_error": 0.0010342574291149498,
+					"lower": 0.16929905399683712,
+					"upper": 0.17335326862045372,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+				},
+				"margins": {
+					"break_even": {
+						"value": 0.17043590580697288,
+						"standard_error": 0.015334175311826142,
+						"lower": 0.1403814744631704,
+						"upper": 0.20049033715077536,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"loss_probability": {
+						"value": 1.2971380663621772,
+						"standard_error": 0.05304901061199837,
+						"lower": 1.2130760426916076,
+						"upper": 1.4210243431216074,
+						"confidence": 0.95,
+						"method": "quantile of the simulated P&L, interval of the order statistics",
+						"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"expected_shortfall": {
+						"value": 1.7645878080475093,
+						"standard_error": 0.0648275670811716,
+						"lower": 1.6375281113630586,
+						"upper": 1.8916475047319599,
+						"confidence": 0.95,
+						"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+						"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					}
+				},
+				"inception_volatility": 0.2,
+				"inception_vega": 27.581853166270594
 			},
 			{
 				"hedge": "black_scholes_implied",
 				"label": "Black-Scholes delta at each date's implied volatility",
 				"mean": {
-					"value": 0.0019574979650141995,
-					"standard_error": 0.02372798363817342,
-					"lower": -0.04454849539156136,
-					"upper": 0.048463491321589766,
+					"value": -0.17387893949294767,
+					"standard_error": 0.015643946201330226,
+					"lower": -0.2045405106236371,
+					"upper": -0.14321736836225823,
 					"confidence": 0.95,
 					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
-					"convention": "mean of the P&L in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "mean of the P&L in currency, at maturity, for one option sold and delta-hedged"
 				},
 				"standard_deviation": {
-					"value": 1.061147687679171,
-					"standard_error": 0.022324656355869544,
-					"lower": 1.0173921652544335,
-					"upper": 1.1049032101039085,
+					"value": 0.69961854285048,
+					"standard_error": 0.014916389698294303,
+					"lower": 0.6703829562624589,
+					"upper": 0.728854129438501,
 					"confidence": 0.95,
 					"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
-					"convention": "standard deviation of the P&L in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
 				},
-				"skewness": 0.3439086025443613,
-				"kurtosis": 4.5408529241307605,
+				"skewness": -0.22822960629055863,
+				"kurtosis": 4.636593899044171,
 				"quantiles": {
-					"0.01": -2.5511756039147597,
-					"0.05": -1.6466539749616576,
-					"0.95": 1.7862589502357333,
-					"0.99": 2.9062438865900635
+					"0.01": -2.030622813782734,
+					"0.05": -1.3233419935024082,
+					"0.95": 0.959411070606376,
+					"0.99": 1.5622710299274196
 				},
-				"step_error_autocorrelation": 0.012981535872195617,
-				"discretisation_noise": 1.0931591157244103,
+				"step_error_autocorrelation": 0.0019549486601644563,
+				"discretisation_noise": 0.6913745301329445,
 				"gamma_integral": null,
 				"explanation": {
 					"delta": {
-						"value": 0.9010020444071759,
-						"standard_error": 0.2222235942657373,
-						"lower": 0.46545180313128937,
-						"upper": 1.3365522856830625,
+						"value": 1.361402384760018,
+						"standard_error": 0.2332988669677699,
+						"lower": 0.9041450078691879,
+						"upper": 1.8186597616508482,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "delta x change of the spot, summed over the life of the option, in currency"
 					},
 					"gamma": {
-						"value": 2.785269663942942,
-						"standard_error": 0.02752101726516065,
-						"lower": 2.731329461285322,
-						"upper": 2.839209866600562,
+						"value": 2.793779517754802,
+						"standard_error": 0.02494963200123319,
+						"lower": 2.744879137604857,
+						"upper": 2.842679897904747,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "(1/2) gamma x squared change of the spot, summed over the life of the option, in currency"
 					},
 					"theta": {
-						"value": -3.811699365900231,
-						"standard_error": 0.023482775312171515,
-						"lower": -3.8577247597691335,
-						"upper": -3.7656739720313284,
+						"value": -3.8267234462534887,
+						"standard_error": 0.024328030353959237,
+						"lower": -3.874405509562046,
+						"upper": -3.779041382944931,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "theta x time elapsed, summed over the life of the option, in currency"
@@ -187,82 +227,122 @@
 						"convention": "vega x change of the marking volatility, summed over the life of the option, in currency"
 					},
 					"unexplained": {
-						"value": -0.011007451171334972,
-						"standard_error": 0.00600810774181961,
-						"lower": -0.022783125960537675,
-						"upper": 0.0007682236178677311,
+						"value": -0.0018529368117093125,
+						"standard_error": 0.0031393628343649345,
+						"lower": -0.008005974901468165,
+						"upper": 0.004300101278049539,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "change of the option's value not explained by the four terms, summed over the life of the option, in currency"
 					}
 				},
-				"unexplained_step_deviation": 0.061818515273107257,
-				"option_step_deviation": 2.165108772903903,
+				"unexplained_step_deviation": 0.019280848778827308,
+				"option_step_deviation": 1.3716994600451853,
 				"uncalibrated_steps": 0,
-				"convention": "simulated Black-Scholes world; hedge: Black-Scholes delta at the implied volatility of each date; 20 equally spaced rebalancings; the option is priced by the quantModeling library",
+				"convention": "simulated Black-Scholes world; hedge: Black-Scholes delta at the implied volatility of each date; 50 equally spaced rebalancings; the option is priced by the quantModeling library",
 				"histogram": [
-					3, 4, 1, 5, 3, 4, 7, 4, 10, 16, 13, 13, 22, 27, 27, 36, 33, 44, 46,
-					51, 64, 68, 73, 76, 87, 87, 93, 102, 88, 96, 81, 72, 88, 51, 63, 61,
-					50, 48, 38, 24, 28, 19, 22, 17, 17, 20, 6, 11, 6, 15, 6, 2, 11, 4, 4,
-					2, 2, 2, 4, 3
-				]
+					1, 0, 0, 2, 1, 5, 2, 7, 7, 3, 6, 6, 6, 13, 12, 10, 12, 25, 21, 29, 28,
+					26, 36, 42, 55, 50, 59, 75, 80, 86, 98, 100, 104, 91, 102, 91, 73,
+					104, 75, 66, 51, 48, 32, 34, 24, 34, 22, 25, 19, 10, 18, 12, 9, 5, 9,
+					5, 3, 4, 4, 3
+				],
+				"costs": {
+					"value": 0.17132616130864542,
+					"standard_error": 0.0010342574291149498,
+					"lower": 0.16929905399683712,
+					"upper": 0.17335326862045372,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+				},
+				"margins": {
+					"break_even": {
+						"value": 0.17043590580697288,
+						"standard_error": 0.015334175311826142,
+						"lower": 0.1403814744631704,
+						"upper": 0.20049033715077536,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"loss_probability": {
+						"value": 1.2971380663621772,
+						"standard_error": 0.05304901061199837,
+						"lower": 1.2130760426916076,
+						"upper": 1.4210243431216074,
+						"confidence": 0.95,
+						"method": "quantile of the simulated P&L, interval of the order statistics",
+						"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"expected_shortfall": {
+						"value": 1.7645878080475093,
+						"standard_error": 0.0648275670811716,
+						"lower": 1.6375281113630586,
+						"upper": 1.8916475047319599,
+						"confidence": 0.95,
+						"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+						"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					}
+				},
+				"inception_volatility": 0.2,
+				"inception_vega": 27.581853166270594
 			},
 			{
 				"hedge": "minimum_variance",
 				"label": "Minimum-variance delta (Hull & White, 2017)",
 				"mean": {
-					"value": 0.0020442213108185624,
-					"standard_error": 0.023729184368540032,
-					"lower": -0.0444641254340307,
-					"upper": 0.04855256805566783,
+					"value": -0.17294399287533266,
+					"standard_error": 0.015630299398738175,
+					"lower": -0.20357881676443754,
+					"upper": -0.14230916898622778,
 					"confidence": 0.95,
 					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
-					"convention": "mean of the P&L in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "mean of the P&L in currency, at maturity, for one option sold and delta-hedged"
 				},
 				"standard_deviation": {
-					"value": 1.0612013859736187,
-					"standard_error": 0.022356545510613755,
-					"lower": 1.017383361954085,
-					"upper": 1.1050194099931523,
+					"value": 0.6990082392850531,
+					"standard_error": 0.014840354347110729,
+					"lower": 0.6699216792469036,
+					"upper": 0.7280947993232025,
 					"confidence": 0.95,
 					"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
-					"convention": "standard deviation of the P&L in currency, at maturity, for one option bought and delta-hedged"
+					"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
 				},
-				"skewness": 0.35844052285888606,
-				"kurtosis": 4.550616493087174,
+				"skewness": -0.1903070967514596,
+				"kurtosis": 4.6059021620497855,
 				"quantiles": {
-					"0.01": -2.528344629991924,
-					"0.05": -1.636360052253512,
-					"0.95": 1.7913819916923162,
-					"0.99": 2.9337198042906243
+					"0.01": -1.9990920193501767,
+					"0.05": -1.3113304359555924,
+					"0.95": 0.9649359390450493,
+					"0.99": 1.5811523240465921
 				},
-				"step_error_autocorrelation": 0.012923917346408756,
-				"discretisation_noise": 1.0931591157244103,
+				"step_error_autocorrelation": 0.0019962598595042506,
+				"discretisation_noise": 0.6913745301329445,
 				"gamma_integral": null,
 				"explanation": {
 					"delta": {
-						"value": 0.9010020444071759,
-						"standard_error": 0.2222235942657373,
-						"lower": 0.46545180313128937,
-						"upper": 1.3365522856830625,
+						"value": 1.361402384760018,
+						"standard_error": 0.2332988669677699,
+						"lower": 0.9041450078691879,
+						"upper": 1.8186597616508482,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "delta x change of the spot, summed over the life of the option, in currency"
 					},
 					"gamma": {
-						"value": 2.785269663942942,
-						"standard_error": 0.02752101726516065,
-						"lower": 2.731329461285322,
-						"upper": 2.839209866600562,
+						"value": 2.793779517754802,
+						"standard_error": 0.02494963200123319,
+						"lower": 2.744879137604857,
+						"upper": 2.842679897904747,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "(1/2) gamma x squared change of the spot, summed over the life of the option, in currency"
 					},
 					"theta": {
-						"value": -3.811699365900231,
-						"standard_error": 0.023482775312171515,
-						"lower": -3.8577247597691335,
-						"upper": -3.7656739720313284,
+						"value": -3.8267234462534887,
+						"standard_error": 0.024328030353959237,
+						"lower": -3.874405509562046,
+						"upper": -3.779041382944931,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "theta x time elapsed, summed over the life of the option, in currency"
@@ -277,54 +357,509 @@
 						"convention": "vega x change of the marking volatility, summed over the life of the option, in currency"
 					},
 					"unexplained": {
-						"value": -0.011007451171334972,
-						"standard_error": 0.00600810774181961,
-						"lower": -0.022783125960537675,
-						"upper": 0.0007682236178677311,
+						"value": -0.0018529368117093125,
+						"standard_error": 0.0031393628343649345,
+						"lower": -0.008005974901468165,
+						"upper": 0.004300101278049539,
 						"confidence": 0.95,
 						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
 						"convention": "change of the option's value not explained by the four terms, summed over the life of the option, in currency"
 					}
 				},
-				"unexplained_step_deviation": 0.061818515273107257,
-				"option_step_deviation": 2.165108772903903,
+				"unexplained_step_deviation": 0.019280848778827308,
+				"option_step_deviation": 1.3716994600451853,
 				"uncalibrated_steps": 0,
-				"convention": "simulated Black-Scholes world; hedge: minimum-variance delta of Hull and White (2017) with the given coefficients; 20 equally spaced rebalancings; the option is priced by the quantModeling library",
+				"convention": "simulated Black-Scholes world; hedge: minimum-variance delta of Hull and White (2017) with the given coefficients; 50 equally spaced rebalancings; the option is priced by the quantModeling library",
 				"histogram": [
-					2, 3, 3, 3, 5, 4, 6, 5, 11, 14, 12, 14, 21, 27, 25, 39, 29, 48, 44,
-					54, 65, 68, 73, 85, 80, 86, 98, 99, 82, 98, 86, 71, 84, 50, 63, 63,
-					47, 49, 37, 27, 23, 27, 16, 18, 17, 19, 10, 8, 7, 13, 8, 2, 10, 6, 3,
-					1, 3, 2, 4, 3
-				]
+					1, 0, 0, 2, 1, 4, 2, 6, 7, 5, 4, 6, 8, 12, 11, 12, 11, 21, 22, 28, 31,
+					28, 36, 39, 56, 57, 60, 74, 73, 85, 101, 103, 101, 92, 103, 93, 78,
+					96, 78, 58, 49, 53, 30, 32, 26, 36, 22, 25, 17, 11, 19, 13, 9, 5, 9,
+					5, 3, 4, 4, 3
+				],
+				"costs": {
+					"value": 0.17099788964882123,
+					"standard_error": 0.0010299468129085169,
+					"lower": 0.16897923098952872,
+					"upper": 0.17301654830811375,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+				},
+				"margins": {
+					"break_even": {
+						"value": 0.169519472372774,
+						"standard_error": 0.015320798734030533,
+						"lower": 0.1394912586396873,
+						"upper": 0.1995476861058607,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"loss_probability": {
+						"value": 1.2853643535904407,
+						"standard_error": 0.052051206964685154,
+						"lower": 1.2057355393795903,
+						"upper": 1.4097725213848369,
+						"confidence": 0.95,
+						"method": "quantile of the simulated P&L, interval of the order statistics",
+						"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"expected_shortfall": {
+						"value": 1.749318009768229,
+						"standard_error": 0.06428566843411347,
+						"lower": 1.6233204149152833,
+						"upper": 1.8753156046211747,
+						"confidence": 0.95,
+						"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+						"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					}
+				},
+				"inception_volatility": 0.2,
+				"inception_vega": 27.581853166270594
 			}
 		],
 		"bins": [
-			-2.915782904503007, -2.8118743461366447, -2.707965787770283,
-			-2.604057229403921, -2.500148671037559, -2.396240112671197,
-			-2.292331554304835, -2.188422995938473, -2.084514437572111,
-			-1.9806058792057493, -1.8766973208393871, -1.7727887624730252,
-			-1.6688802041066633, -1.5649716457403013, -1.4610630873739392,
-			-1.3571545290075773, -1.2532459706412153, -1.1493374122748534,
-			-1.0454288539084915, -0.9415202955421293, -0.8376117371757674,
-			-0.7337031788094057, -0.6297946204430436, -0.5258860620766814,
-			-0.4219775037103197, -0.3180689453439576, -0.21416038697759587,
-			-0.11025182861123373, -0.006343270244871579, 0.09756528812149012,
-			0.20147384648785227, 0.305382404854214, 0.4092909632205761,
-			0.5131995215869383, 0.6171080799533, 0.7210166383196621,
-			0.8249251966860238, 0.928833755052386, 1.0327423134187481,
-			1.1366508717851103, 1.240559430151472, 1.3444679885178337,
-			1.4483765468841954, 1.552285105250558, 1.6561936636169197,
-			1.7601022219832814, 1.864010780349644, 1.9679193387160057,
-			2.0718278970823674, 2.17573645544873, 2.2796450138150917,
-			2.3835535721814534, 2.487462130547815, 2.5913706889141777,
-			2.6952792472805394, 2.799187805646901, 2.9030963640132637,
-			3.0070049223796254, 3.110913480745987, 3.2148220391123496,
-			3.318730597478712
+			-2.509439906825964, -2.438074415101763, -2.3667089233775616,
+			-2.2953434316533605, -2.2239779399291595, -2.1526124482049585,
+			-2.081246956480757, -2.009881464756556, -1.938515973032355,
+			-1.8671504813081536, -1.7957849895839524, -1.7244194978597513,
+			-1.65305400613555, -1.5816885144113488, -1.5103230226871478,
+			-1.4389575309629468, -1.3675920392387455, -1.2962265475145442,
+			-1.2248610557903432, -1.153495564066142, -1.082130072341941,
+			-1.0107645806177397, -0.9393990888935386, -0.8680335971693374,
+			-0.7966681054451361, -0.7253026137209351, -0.6539371219967338,
+			-0.5825716302725328, -0.5112061385483315, -0.4398406468241305,
+			-0.36847515509992945, -0.297109663375728, -0.22574417165152694,
+			-0.1543786799273259, -0.08301318820312442, -0.011647696478923386,
+			0.05971779524527765, 0.13108328696947869, 0.20244877869368016,
+			0.2738142704178812, 0.34517976214208224, 0.4165452538662837,
+			0.48791074559048475, 0.5592762373146858, 0.6306417290388868,
+			0.7020072207630883, 0.7733727124872893, 0.8447382042114904,
+			0.9161036959356919, 0.9874691876598929, 1.058834679384094,
+			1.130200171108295, 1.2015656628324964, 1.2729311545566975,
+			1.3442966462808985, 1.4156621380050995, 1.487027629729301,
+			1.558393121453502, 1.629758613177703, 1.7011241049019041,
+			1.772489596626105
 		],
 		"coefficients": {
-			"a": 0.020624442357374703,
-			"b": -0.09294879280155711,
-			"c": 0.09695881165835123
+			"a": 0.019213321405516376,
+			"b": -0.05618839330339234,
+			"c": 0.037492237059437314
+		},
+		"side": "seller",
+		"loss_probability": 0.05,
+		"focus": "black_scholes_implied",
+		"frequency": {
+			"hedge": "black_scholes_implied",
+			"points": [
+				{
+					"rebalances": 10,
+					"standard_deviation": {
+						"value": 1.5179759613485453,
+						"standard_error": 0.03388695650075575,
+						"lower": 1.4515587470613887,
+						"upper": 1.584393175635702,
+						"confidence": 0.95,
+						"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
+						"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"costs": {
+						"value": 0.10636173751519284,
+						"standard_error": 0.0006289199358877643,
+						"lower": 0.10512907709169358,
+						"upper": 0.1075943979386921,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"margins": {
+						"break_even": {
+							"value": 0.13277087628530784,
+							"standard_error": 0.033270858453262976,
+							"lower": 0.06756119198218243,
+							"upper": 0.19798056058843325,
+							"confidence": 0.95,
+							"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+							"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"loss_probability": {
+							"value": 2.6210090375143573,
+							"standard_error": 0.09954328225910634,
+							"lower": 2.464238901795551,
+							"upper": 2.8544413980570575,
+							"confidence": 0.95,
+							"method": "quantile of the simulated P&L, interval of the order statistics",
+							"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"expected_shortfall": {
+							"value": 3.748560183221394,
+							"standard_error": 0.16308966889056217,
+							"lower": 3.4289103059453296,
+							"upper": 4.068210060497458,
+							"confidence": 0.95,
+							"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+							"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						}
+					}
+				},
+				{
+					"rebalances": 25,
+					"standard_deviation": {
+						"value": 0.9691268232690123,
+						"standard_error": 0.024639708997360652,
+						"lower": 0.9208338810446379,
+						"upper": 1.0174197654933868,
+						"confidence": 0.95,
+						"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
+						"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"costs": {
+						"value": 0.13700659755646313,
+						"standard_error": 0.0008031141749616564,
+						"lower": 0.1354325226980647,
+						"upper": 0.13858067241486158,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"margins": {
+						"break_even": {
+							"value": 0.12462230988809461,
+							"standard_error": 0.021241233182374607,
+							"lower": 0.08299025786342328,
+							"upper": 0.16625436191276594,
+							"confidence": 0.95,
+							"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+							"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"loss_probability": {
+							"value": 1.6535046664552582,
+							"standard_error": 0.06301820527274836,
+							"lower": 1.5497996699094865,
+							"upper": 1.7968264953193642,
+							"confidence": 0.95,
+							"method": "quantile of the simulated P&L, interval of the order statistics",
+							"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"expected_shortfall": {
+							"value": 2.388970873163268,
+							"standard_error": 0.11332737343869712,
+							"lower": 2.1668533027609005,
+							"upper": 2.6110884435656354,
+							"confidence": 0.95,
+							"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+							"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						}
+					}
+				},
+				{
+					"rebalances": 50,
+					"standard_deviation": {
+						"value": 0.7162686111496543,
+						"standard_error": 0.018537788526145908,
+						"lower": 0.6799352132853885,
+						"upper": 0.7526020090139202,
+						"confidence": 0.95,
+						"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
+						"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"costs": {
+						"value": 0.17025945673429593,
+						"standard_error": 0.001024508376429739,
+						"lower": 0.16825145721463405,
+						"upper": 0.1722674562539578,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"margins": {
+						"break_even": {
+							"value": 0.14780284262411988,
+							"standard_error": 0.01569910998781855,
+							"lower": 0.1170331524586625,
+							"upper": 0.17857253278957727,
+							"confidence": 0.95,
+							"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+							"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"loss_probability": {
+							"value": 1.3068599940520103,
+							"standard_error": 0.05709272911517118,
+							"lower": 1.1866315802304075,
+							"upper": 1.410430965920081,
+							"confidence": 0.95,
+							"method": "quantile of the simulated P&L, interval of the order statistics",
+							"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"expected_shortfall": {
+							"value": 1.859622668783122,
+							"standard_error": 0.08366811186941615,
+							"lower": 1.6956361828645983,
+							"upper": 2.0236091547016457,
+							"confidence": 0.95,
+							"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+							"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						}
+					}
+				},
+				{
+					"rebalances": 100,
+					"standard_deviation": {
+						"value": 0.5184098858948891,
+						"standard_error": 0.01241385458287407,
+						"lower": 0.49407917800313844,
+						"upper": 0.5427405937866397,
+						"confidence": 0.95,
+						"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
+						"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"costs": {
+						"value": 0.21632276873912437,
+						"standard_error": 0.0013638827545384854,
+						"lower": 0.21364960766109367,
+						"upper": 0.21899592981715507,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"margins": {
+						"break_even": {
+							"value": 0.1924909311997045,
+							"standard_error": 0.011362460522140464,
+							"lower": 0.170220917800551,
+							"upper": 0.21476094459885797,
+							"confidence": 0.95,
+							"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+							"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"loss_probability": {
+							"value": 1.0554413911196627,
+							"standard_error": 0.04194559838070203,
+							"lower": 0.9825066372680066,
+							"upper": 1.1469303615403217,
+							"confidence": 0.95,
+							"method": "quantile of the simulated P&L, interval of the order statistics",
+							"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"expected_shortfall": {
+							"value": 1.4302970299523527,
+							"standard_error": 0.05509941617586579,
+							"lower": 1.322304158678472,
+							"upper": 1.5382899012262334,
+							"confidence": 0.95,
+							"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+							"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						}
+					}
+				},
+				{
+					"rebalances": 200,
+					"standard_deviation": {
+						"value": 0.3626857716051973,
+						"standard_error": 0.008253714584882133,
+						"lower": 0.3465087882801554,
+						"upper": 0.37886275493023924,
+						"confidence": 0.95,
+						"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
+						"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"costs": {
+						"value": 0.28245613936340325,
+						"standard_error": 0.0019008145297272452,
+						"lower": 0.2787306113438474,
+						"upper": 0.2861816673829591,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged"
+					},
+					"margins": {
+						"break_even": {
+							"value": 0.26980302142539736,
+							"standard_error": 0.007949313610585094,
+							"lower": 0.25422265304683656,
+							"upper": 0.2853833898039582,
+							"confidence": 0.95,
+							"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+							"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"loss_probability": {
+							"value": 0.8755734026069685,
+							"standard_error": 0.02177339003279534,
+							"lower": 0.8369503959440134,
+							"upper": 0.9223005165152579,
+							"confidence": 0.95,
+							"method": "quantile of the simulated P&L, interval of the order statistics",
+							"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						},
+						"expected_shortfall": {
+							"value": 1.15360182730602,
+							"standard_error": 0.03917453065115299,
+							"lower": 1.0768211581184997,
+							"upper": 1.2303824964935404,
+							"confidence": 0.95,
+							"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+							"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+						}
+					}
+				}
+			]
+		},
+		"vega_hedge": {
+			"option": {
+				"strike": 100.0,
+				"maturity": 1.0,
+				"initial_quantity": 0.7231970201503588,
+				"initial_price": 9.925053717274428,
+				"share_costs": {
+					"value": 0.12777573355352395,
+					"standard_error": 0.0013629614663603197,
+					"lower": 0.12510437816714182,
+					"upper": 0.1304470889399061,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "costs of the trades in the underlying, summed over the life of the option at the dates they are paid, in currency"
+				},
+				"option_costs": {
+					"value": 0.20041121972722736,
+					"standard_error": 0.0017128256413807216,
+					"lower": 0.19705414315832442,
+					"upper": 0.2037682962961303,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "costs of the trades in the hedging options, summed over the life of the option at the dates they are paid, in currency"
+				},
+				"kept_fraction": 0.0
+			},
+			"result": {
+				"hedge": "black_scholes_implied",
+				"label": "Black-Scholes delta at each date's implied volatility",
+				"mean": {
+					"value": -0.3335824703641147,
+					"standard_error": 0.012605257882276913,
+					"lower": -0.35828832182921705,
+					"upper": -0.30887661889901236,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "mean of the P&L in currency, at maturity, for one option sold and delta-hedged, the vega neutralised with options"
+				},
+				"standard_deviation": {
+					"value": 0.5637242699737244,
+					"standard_error": 0.013595726632027544,
+					"lower": 0.5370771354312983,
+					"upper": 0.5903714045161504,
+					"confidence": 0.95,
+					"method": "standard deviation over the simulated paths, asymptotic standard error with the sample kurtosis, normal interval",
+					"convention": "standard deviation of the P&L in currency, at maturity, for one option sold and delta-hedged, the vega neutralised with options"
+				},
+				"skewness": -0.31233823065188665,
+				"kurtosis": 5.653303386431132,
+				"quantiles": {
+					"0.01": -1.8529754095944746,
+					"0.05": -1.2258611011076381,
+					"0.95": 0.5581940460410266,
+					"0.99": 1.1219167467007884
+				},
+				"step_error_autocorrelation": 0.006245009444742885,
+				"discretisation_noise": 0.6913745301329445,
+				"gamma_integral": null,
+				"explanation": {
+					"delta": {
+						"value": 1.361402384760018,
+						"standard_error": 0.2332988669677699,
+						"lower": 0.9041450078691879,
+						"upper": 1.8186597616508482,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "delta x change of the spot, summed over the life of the option, in currency"
+					},
+					"gamma": {
+						"value": 2.793779517754802,
+						"standard_error": 0.02494963200123319,
+						"lower": 2.744879137604857,
+						"upper": 2.842679897904747,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "(1/2) gamma x squared change of the spot, summed over the life of the option, in currency"
+					},
+					"theta": {
+						"value": -3.8267234462534887,
+						"standard_error": 0.024328030353959237,
+						"lower": -3.874405509562046,
+						"upper": -3.779041382944931,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "theta x time elapsed, summed over the life of the option, in currency"
+					},
+					"vega": {
+						"value": 0.0,
+						"standard_error": 0.0,
+						"lower": 0.0,
+						"upper": 0.0,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "vega x change of the marking volatility, summed over the life of the option, in currency"
+					},
+					"unexplained": {
+						"value": -0.0018529368117093125,
+						"standard_error": 0.0031393628343649345,
+						"lower": -0.008005974901468165,
+						"upper": 0.004300101278049539,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "change of the option's value not explained by the four terms, summed over the life of the option, in currency"
+					}
+				},
+				"unexplained_step_deviation": 0.019280848778827308,
+				"option_step_deviation": 1.3716994600451853,
+				"uncalibrated_steps": 0,
+				"convention": "simulated Black-Scholes world; hedge: Black-Scholes delta at the implied volatility of each date; 50 equally spaced rebalancings; the option is priced by the quantModeling library; at each rebalancing where it can be, the vega of the book is brought to zero with the call of strike 100 and maturity 1 years, at the Greeks of the hedge above, then the delta with the underlying; when that takes more than 10 of a hedging option per option hedged, or has no solution, the quantities of the day before are kept, the vega is left open and only the delta is brought to zero (kept_fraction of the dates); the hedging options trade at the price of the simulated world, at a cost of 0.01 of that price, and are held to the maturity of the hedged option",
+				"histogram": [
+					0, 1, 1, 1, 4, 1, 3, 1, 1, 9, 1, 3, 10, 10, 10, 5, 13, 20, 18, 34, 31,
+					36, 44, 59, 64, 69, 105, 138, 106, 131, 139, 114, 123, 118, 83, 95,
+					60, 54, 43, 38, 41, 29, 27, 12, 15, 16, 13, 5, 6, 7, 7, 4, 2, 3, 3, 1,
+					2, 0, 2, 0
+				],
+				"costs": {
+					"value": 0.33172745341715415,
+					"standard_error": 0.002893818886996847,
+					"lower": 0.32605567262085855,
+					"upper": 0.33739923421344975,
+					"confidence": 0.95,
+					"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+					"convention": "costs of all the trades, carried to maturity at the risk-free rate, in currency, at maturity, for one option sold and delta-hedged, the vega neutralised with options"
+				},
+				"margins": {
+					"break_even": {
+						"value": 0.3269770948892952,
+						"standard_error": 0.012355657052897349,
+						"lower": 0.3027604520602882,
+						"upper": 0.3511937377183023,
+						"confidence": 0.95,
+						"method": "mean over the simulated paths, Monte-Carlo standard error, normal interval",
+						"convention": "margin that brings the mean P&L to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"loss_probability": {
+						"value": 1.201587424964065,
+						"standard_error": 0.03835531298996948,
+						"lower": 1.126871614122545,
+						"upper": 1.2772216782747479,
+						"confidence": 0.95,
+						"method": "quantile of the simulated P&L, interval of the order statistics",
+						"convention": "margin that leaves a loss on 5 % of the paths, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					},
+					"expected_shortfall": {
+						"value": 1.6352778480471155,
+						"standard_error": 0.06284158014957548,
+						"lower": 1.5121106142223604,
+						"upper": 1.7584450818718707,
+						"confidence": 0.95,
+						"method": "mean of the worst simulated P&L, asymptotic standard error, normal interval",
+						"convention": "margin that brings the mean of the worst 5 % of the paths to zero, in currency at inception, for one option, to add to the price of an option sold and hedged, placed at the risk-free rate"
+					}
+				},
+				"inception_volatility": 0.2,
+				"inception_vega": 27.581853166270594
+			}
 		},
 		"data": {
 			"source": "Black-Scholes, parameters typed",
@@ -335,9 +870,11 @@
 		},
 		"engine": {
 			"version": "0.1.0",
-			"git_sha": "2fa334e8993c91aa3b841ecbc266edee8b8f4202",
-			"quantmodeling_sha": "fdc1a10433c4a24564e563e64b8fc1829c1f2213"
+			"git_sha": "0000000000000000000000000000000000000000",
+			"quantmodeling_sha": "5143f5008217be8c31af0c7449c347d4760e53dd"
 		},
-		"compute_ms": 67.54565192386508
-	}
+		"compute_ms": 6170.435648999955
+	},
+	"risk_model": null,
+	"options": null
 }

@@ -138,6 +138,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # The folder where quant-trading writes its paper portfolios, for the /paper
+      # page (issue #1075): read only, and never created here either.
+      - type: bind
+        source: ${QM_PAPER_DIR:-./deploy/no-paper-portfolios}
+        target: /data/paper
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
       interval: 30s

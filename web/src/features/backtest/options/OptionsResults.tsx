@@ -17,6 +17,7 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 		(sum, [k, v]) => sum + (k === "costs" ? -v : v),
 		0,
 	);
+	const shares = data.underlying_value.some((v) => v !== 0);
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -34,7 +35,10 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 					</div>
 					<table className="w-full text-sm">
 						<tbody>
-							{PNL_PARTS.map(([key, label, help]) => (
+							{PNL_PARTS.filter(
+								([key]) =>
+									shares || !["underlying_moves", "dividends"].includes(key),
+							).map(([key, label, help]) => (
 								<tr key={key} className="border-t border-hairline" title={help}>
 									<td className="px-4 py-1.5 text-ink-secondary">{label}</td>
 									<td className="px-4 py-1.5 text-right font-mono text-ink">
@@ -52,7 +56,7 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 				</div>
 				<GrowthChart
 					title="Equity"
-					subtitle="Cash plus the options at their mark: the mid, else Black-76 at the last implied vol."
+					subtitle={`Cash plus ${shares ? "the shares at their close and " : ""}the options at their mark: the mid, else Black-76 at the last implied vol.`}
 					dates={data.dates}
 					series={[{ label: "Equity", values: data.equity }]}
 					marks={unusableDates(data)}
@@ -69,9 +73,9 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 				<dd className="font-mono text-ink">
 					{formatNumber(data.marks.mid ?? 0, "integer")} at the mid,{" "}
 					{formatNumber(data.marks.model ?? 0, "integer")} by the model,{" "}
-					{formatNumber(data.marks.index ?? 0, "integer")} on the index close,{" "}
-					{formatNumber(data.marks.carried ?? 0, "integer")} kept from the day
-					before
+					{formatNumber(data.marks.index ?? 0, "integer")} on the underlying's
+					close, {formatNumber(data.marks.carried ?? 0, "integer")} kept from
+					the day before
 				</dd>
 				<dt className="text-ink-muted">Crossed quotes</dt>
 				<dd className="font-mono text-ink">

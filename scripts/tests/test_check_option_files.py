@@ -39,7 +39,8 @@ def site(tmp_path):
     for name in ("check_option_files.sh", "deploy.sh", "restore_data.sh"):
         shutil.copy(ROOT / "scripts" / name, prod / "scripts")
     shutil.copy(ROOT / "docker-compose.prod.yml", prod)
-    shutil.copytree(ROOT / "deploy/no-option-files", prod / "deploy/no-option-files")
+    for folder in ("deploy/no-option-files", "deploy/no-paper-portfolios"):
+        shutil.copytree(ROOT / folder, prod / folder)
     (tmp_path / "data-ingest/my files/chain_history").mkdir(parents=True)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/docker").write_text(FAKE_DOCKER)
@@ -97,6 +98,7 @@ def test_what_can_start_is_accepted(site, settings):
     [
         ("QM_OPTION_FILES_DIR=../nowhere", "not a folder"),
         ("QM_OPTION_HISTORY=files\nQM_OPTION_FILES_DIR=../nowhere", "not a folder"),
+        ("QM_PAPER_DIR=../nowhere", "correct QM_PAPER_DIR"),
         ("QM_OPTION_HISTORY=files", "holds no chain_history"),
         ('QM_OPTION_HISTORY="Files" # x', "holds no chain_history"),
         ("QM_OPTION_HISTORY=parquet", "postgres or files"),

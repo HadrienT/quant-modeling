@@ -817,6 +817,15 @@ idle". During a burst of pricings the production API may therefore hold up to
 size their launches smaller and run slower, but they do not fail. A pause of
 30 s gives the memory back.
 
+## Paper portfolios of quant-trading
+
+The `/paper` page (administrators only, issue #1075) shows one file that quant-trading
+writes, `portfolios.json` (`api/app/paper.py`). `QM_PAPER_DIR` in `.env` is its folder on
+the host: the one of `[service] portfolios_file` in quant-trading's `paper.toml`, which
+must hold nothing else, since the container sees all of it, read only. Empty, the mount
+is `deploy/no-paper-portfolios` and the page says that nothing was written. As below, a
+folder that is set must exist, and be readable by others (755, the file 644).
+
 ## Option history: Postgres tables or Parquet files
 
 The backtests of option strategies (`POST /api/backtest/options`) and

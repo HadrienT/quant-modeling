@@ -42,6 +42,11 @@ class StrategyScriptError(BaseModel):
     message: str
 
 
+class StrategyQuestion(BaseModel):
+    question: str
+    options: list[str]
+
+
 class StrategyChatEvent(BaseModel):
     """Documentation of the SSE payloads (`data: <json>` lines) of the
     strategy assistant; FastAPI cannot type a stream.
@@ -51,13 +56,14 @@ class StrategyChatEvent(BaseModel):
     - delta:    `text`, a chunk of the reply
     - retry:    the draft was rejected (`errors`, located); a new draft
                 follows, the client discards the text streamed so far
-    - question: the assistant needs an answer before it writes a script
-                (`question`, and up to four `options`); nothing was defaulted
+    - question: the assistant needs answers before it writes a script: up to
+                four `questions`, each with its `options`; nothing was defaulted
     - period:   the user asked for other dates: `start` and `end` (ISO days,
                 null when left as they are), for the page's fields
     - script:   the script of the reply, `valid` or not. Valid: `read_back`
                 (written by the engine, never by the model), `fingerprint`,
-                `warm_up` and `universe` (`sp500_members` or `all`). Not
+                `warm_up`, and `universe` (`sp500_members` or `all`) or, for
+                a script over options, `underlying` (the option root). Not
                 valid: `errors`, each with its line and column
     - error:    the model failed to answer (`message`)
     - done:     end of stream
@@ -69,8 +75,7 @@ class StrategyChatEvent(BaseModel):
     remaining: int | None = None
     text: str | None = None
     attempt: int | None = None
-    question: str | None = None
-    options: list[str] | None = None
+    questions: list[StrategyQuestion] | None = None
     start: date | None = None
     end: date | None = None
     script: str | None = None
@@ -80,4 +85,5 @@ class StrategyChatEvent(BaseModel):
     fingerprint: str | None = None
     warm_up: str | None = None
     universe: str | None = None
+    underlying: str | None = None
     message: str | None = None

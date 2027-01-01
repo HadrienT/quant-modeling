@@ -4,17 +4,19 @@ import math
 import re
 import time
 from datetime import date, timedelta
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Dict, List, Optional, Tuple
 
 import quantmodeling as qm
 
 from .compute_timing import phase
 from .schemas import (
+    CommonJumpsUsed,
     Greeks,
     RiskEntry,
     HullWhiteInputs,
     HullWhiteRatesFit,
+    JumpFit,
     ModelChoice,
     ModelWarning,
     PricingResponse,
@@ -112,6 +114,10 @@ HESTON_BUMP_REFINEMENT = 2
 #: 5 s on two CPU cores, issue #749), with a margin for a last date a few days
 #: past the year.
 HHW_ADJOINT_PATHS = 65_536
+#: Bates on several underlyings: its risk run's Euler steps, fewer than one
+#: underlying's (HESTON_ADJOINT_STEPS_PER_YEAR), whose path count would leave
+#: the greeks of five assets on a thousand paths.
+MULTI_BATES_ADJOINT_STEPS_PER_YEAR = 252
 HHW_ADJOINT_PATH_STEPS = 11_500_000
 SOBOL_REPLICATES = 16  # SimulationSettings::rqmc_replicates
 
@@ -539,9 +545,9 @@ def _price_multi_asset(
             f"the script reads {n} underlying(s) (spot(0) to spot({n - 1})) "
             f"but {given} are given"
         )
-    if n == 1 and req.model == "local_vol":
+    if n == 1 and req.model in ("local_vol", "bates"):
         raise ValueError(
-            "model='local_vol' on one underlying takes `ticker`; `underlyings` "
+            f"model='{req.model}' on one underlying takes `ticker`; `underlyings` "
             "with one entry is a quanto, priced under Black-Scholes"
         )
     horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
@@ -564,7 +570,7 @@ def _price_multi_asset(
                 horizon,
                 req.currency,
             )
-            if req.model in ("auto", "local_vol") and n > 1:
+            if req.model in ("auto", "local_vol", "bates") and n > 1:
                 surfaces, no_surface = _local_vol_markets(req, m)
         used = [
             UnderlyingUsed(
@@ -589,10 +595,19 @@ def _price_multi_asset(
             for u in req.underlyings
         ]
         corr, corr_source = req.correlation, "typed"
-    scenario = None
+    scenario, share = None, None
     if req.model_overrides is not None and not req.model_overrides.is_empty():
         from . import model_scenario
 
+        share = req.model_overrides.common_jump_share()
+        if share is not None and req.model != "bates":
+            raise ValueError(
+                "model_overrides.common_jumps applies to model='bates'; this "
+                f"pricing asks for '{req.model}'"
+            )
+    if req.model_overrides is not None and (
+        req.model_overrides.correlation is not None or req.model_overrides.given()
+    ):
         if req.underlyings[0].spot is not None:
             raise ValueError(
                 "model_overrides edits what was calibrated or read from the "
@@ -605,8 +620,8 @@ def _price_multi_asset(
         )
         corr_source = f"model scenario (historical: {corr_source})"
         warnings = list(warnings) + [model_scenario.WARNING]
-    if req.model == "local_vol" and surfaces is None:
-        raise ValueError(f"model='local_vol' on several underlyings: {no_surface}")
+    if req.model in ("local_vol", "bates") and surfaces is None:
+        raise ValueError(f"model='{req.model}' on several underlyings: {no_surface}")
 
     rec = qm.recommend_script_model(
         req.script,
@@ -622,7 +637,8 @@ def _price_multi_asset(
     if choice["code"] == "multi_asset" and n > 1 and no_surface:
         choice["reason"] += f" Here: {no_surface}."
     grids: Dict[str, list] = {}
-    if model == "local_vol":
+    fits: list = []
+    if model in ("local_vol", "bates"):
         # Each asset on its own surface, priced on the chains' market date
         # with the closes the surfaces were calibrated on.
         valuation_date = surfaces[0].valuation_date
@@ -639,12 +655,33 @@ def _price_multi_asset(
             )
         for u, lv in zip(used, surfaces):
             u.spot, u.dividend = lv.spot, lv.dividend
+            warnings.extend(lv.warnings)
+    if model == "bates":
+        from . import jump_models
+
+        share = jump_models.COMMON_SHARE if share is None else share
+        for u, lv in zip(used, surfaces):
+            try:
+                with phase("calibration"):
+                    fit = jump_models.calibrate(lv, model)
+            except jump_models.JumpCalibrationUnavailable as exc:
+                raise ValueError(
+                    f"model='bates' cannot be calibrated on {u.ticker}: {exc}"
+                ) from exc
+            fits.append(fit)
+            u.jumps = JumpFit(**_jumps_of(lv, fit))
+            u.vol_source = (
+                f"Bates fitted to the {lv.valuation_date.isoformat()} chain; the vol "
+                "shown is the at-the-money implied vol"
+            )
+        grids = dict(asset_params=[f.params for f in fits])
+    if model == "local_vol":
+        for u, lv in zip(used, surfaces):
             u.vol_source = (
                 f"local vol: Dupire surface of the {lv.valuation_date.isoformat()} "
                 f"chain ({len(lv.K_grid)}x{len(lv.T_grid)}); the vol shown is the "
                 "at-the-money implied vol"
             )
-            warnings.extend(lv.warnings)
         grids = dict(
             K_grids=[lv.K_grid for lv in surfaces],
             T_grids=[lv.T_grid for lv in surfaces],
@@ -665,48 +702,62 @@ def _price_multi_asset(
         ),
     ):
         cancellation.check()  # after the market reads and calibrations
-        result = cancellation.stoppable(
-            qm.price_script,
-            script,
-            used[0].spot,
-            _required_rate(req),
-            used[0].dividend + used[0].drift_adjustment,
-            used[0].vol,
-            valuation_date.isoformat(),
-            req.day_count,
-            req.fuzzy,
-            req.default_eps,
-            req.n_paths,
-            req.seed,
-            req.sampler,
-            req.greeks_method,
-            model if n > 1 else "black_scholes",
-            [],
-            [],
-            [],
-            _steps_per_year(req, model),
-            spots=[u.spot for u in used],
-            dividends=[u.dividend + u.drift_adjustment for u in used],
-            vols=[u.vol for u in used],
-            correlation=[x for row in corr for x in row],
-            device=_device(req, model if n > 1 else "black_scholes"),
-            rng=req.rng.value,
-            control_variate=req.control_variate,
-            antithetic=req.antithetic,
-            importance_sampling=req.importance_sampling,
-            milstein=req.milstein,
-            second_order=req.second_order and req.greeks_method == "aad",
-            second_order_jumps_measured=jumps_measured,
-            terms_as_parameters=library,
-            historical_fixings=fixings,
-            # a seasoned product: a past exercise date is a right not used
-            # (an exercise would have closed the position, WP 36)
-            past_rights_unexercised=getattr(req, "historical_fixings", None)
-            is not None,
-            knock_outs_as_thresholds=req.knock_outs_as_thresholds,
-            **_multilevel(req, model if n > 1 else "black_scholes"),
-            **grids,
-        )
+        price_steps = _steps_per_year(req, model, script, valuation_date)
+
+        def run(greeks_method: str, second_order: bool, scheme: str, **over):
+            cancellation.check()
+            return cancellation.stoppable(
+                qm.price_script,
+                script,
+                used[0].spot,
+                _required_rate(req),
+                used[0].dividend + used[0].drift_adjustment,
+                used[0].vol,
+                valuation_date.isoformat(),
+                req.day_count,
+                req.fuzzy,
+                req.default_eps,
+                over.pop("n_paths", req.n_paths),
+                req.seed,
+                req.sampler,
+                greeks_method,
+                model if n > 1 else "black_scholes",
+                [],
+                [],
+                [],
+                over.pop("steps_per_year", price_steps),
+                spots=[u.spot for u in used],
+                dividends=[u.dividend + u.drift_adjustment for u in used],
+                vols=[u.vol for u in used],
+                correlation=[x for row in corr for x in row],
+                device=_device(req, model if n > 1 else "black_scholes"),
+                rng=req.rng.value,
+                control_variate=req.control_variate,
+                antithetic=req.antithetic,
+                importance_sampling=req.importance_sampling,
+                milstein=req.milstein,
+                second_order=second_order,
+                variance_scheme=scheme,
+                second_order_jumps_measured=jumps_measured,
+                terms_as_parameters=library,
+                historical_fixings=fixings,
+                # a seasoned product: a past exercise date is a right not used
+                # (an exercise would have closed the position, WP 36)
+                past_rights_unexercised=getattr(req, "historical_fixings", None)
+                is not None,
+                knock_outs_as_thresholds=req.knock_outs_as_thresholds,
+                **grids,
+                **{**_multilevel(req, model if n > 1 else "black_scholes"), **over},
+            )
+
+        second = req.second_order and req.greeks_method == "aad"
+        common = None
+        if model == "bates":
+            result, common = _multi_asset_bates(
+                req, run, script, valuation_date, fixings, second, share, fits
+            )
+        else:
+            result = run(req.greeks_method, second, "euler")
     result["warnings"] = (
         _hard_threshold_greeks(req, valuation_date, model, script, fixings)
         + _fuzzy_self_referencing_flags(req, valuation_date, script, fixings)
@@ -721,10 +772,60 @@ def _price_multi_asset(
                 underlyings=used,
                 correlation=corr,
                 correlation_source=corr_source,
+                common_jumps=common,
                 scenario=scenario,
             ),
             **({"script": script} if start_today else {}),
         }
+    )
+
+
+def _multi_asset_bates(
+    req, run, script: str, valuation_date, fixings, second: bool, share: float, fits
+) -> Tuple[Dict, CommonJumpsUsed]:
+    """Bates on several underlyings: the price at the common share asked with its
+    greeks (_qe_price_euler_risks), then the price at both ends of the share:
+    what an assumption no quote settles is worth. The ends are two runs more,
+    so their paths are capped as the risk run's are: on many paths they may not
+    cost the answer its time. Under the cap they are the price's own paths."""
+    from . import jump_models
+
+    risk_steps: Dict = {
+        "steps_per_year": req.steps_per_year or MULTI_BATES_ADJOINT_STEPS_PER_YEAR,
+        "exercise_steps_per_year": _steps_per_year(
+            req, "bates", script, valuation_date
+        ),
+    }
+    if req.greeks_method == "aad":
+        steps = _script_steps(
+            req, script, valuation_date, fixings, risk_steps["steps_per_year"]
+        )
+        risk_steps["n_paths"] = _hhw_adjoint_paths(req, steps * len(fits))
+    at = lambda s: partial(run, common_jump_share=s)
+    result = _qe_price_euler_risks(
+        at(share),
+        req.greeks_method,
+        second,
+        risk_steps=risk_steps,
+        default_risk_steps=MULTI_BATES_ADJOINT_STEPS_PER_YEAR,
+    )
+    price_steps = _script_steps(
+        req, script, valuation_date, fixings, risk_steps["exercise_steps_per_year"]
+    )
+    paths = {}
+    if (cap := _hhw_adjoint_paths(req, price_steps * len(fits))) < req.n_paths:
+        paths["n_paths"] = cap
+    ends = [
+        result if share == s else at(s)("none", False, "qe", **paths)
+        for s in (0.0, 1.0)
+    ]
+    return result, CommonJumpsUsed(
+        share=share,
+        intensity=jump_models.common_intensity(fits, share),
+        npv_none=ends[0]["npv"],
+        npv_none_std_error=ends[0]["mc_std_error"],
+        npv_all=ends[1]["npv"],
+        npv_all_std_error=ends[1]["mc_std_error"],
     )
 
 
@@ -3127,11 +3228,17 @@ def _coarse_step_note(steps_per_year: Optional[int]) -> List[Dict]:
     ]
 
 
-def _schemes_part_warning(priced: Dict, risks: Dict, finest: bool) -> List[Dict]:
+def _schemes_part_warning(
+    priced: Dict,
+    risks: Dict,
+    finest: bool,
+    default_steps: int = HESTON_ADJOINT_STEPS_PER_YEAR,
+) -> List[Dict]:
     """The adjoint run differentiates its own price. When that price is away
     from the one shown by more than the two runs' noise, its time step is too
     long for Euler and the greeks carry the same bias (issue #888). `finest`:
-    that run already takes the most steps a request may ask for."""
+    that run already takes the most steps a request may ask for.
+    `default_steps`: those it takes when the request names none."""
     gap = risks["npv"] - priced["npv"]
     noise = math.hypot(priced["mc_std_error"], risks["mc_std_error"])
     if not (
@@ -3152,7 +3259,7 @@ def _schemes_part_warning(priced: Dict, risks: Dict, finest: bool) -> List[Dict]
                     ""
                     if finest
                     else " More steps a year bring the two together; left empty, "
-                    f"the second run takes {HESTON_ADJOINT_STEPS_PER_YEAR}."
+                    f"the second run takes {default_steps}."
                 )
             ),
         }
@@ -3166,6 +3273,7 @@ def _qe_price_euler_risks(
     greeks_only: bool = False,
     risk_steps: Optional[Dict] = None,
     warn_of_the_step: bool = True,
+    default_risk_steps: int = HESTON_ADJOINT_STEPS_PER_YEAR,
 ) -> Dict:
     """Heston, Bates and SLV (#317): the price run steps the variance by Andersen's
     QE, nearly unbiased at the page's steps where full-truncation Euler is
@@ -3184,7 +3292,9 @@ def _qe_price_euler_risks(
     `risk_steps` (_risk_run_steps): the adjoint run's own steps (Heston), and
     how the bumped prices behind its variance risks step; its paths, when fewer
     than the price's (Bates). `warn_of_the_step`:
-    say when the two runs' prices part (_schemes_part_warning, Heston)."""
+    say when the two runs' prices part (_schemes_part_warning, Heston).
+    `default_risk_steps`: the adjoint run's steps a year when the request names
+    none."""
     risk_steps = risk_steps or {}
     if greeks_method != "aad":
         return run(greeks_method, second_order, "qe")
@@ -3216,7 +3326,10 @@ def _qe_price_euler_risks(
     ]
     if risk_steps and warn_of_the_step:
         merged["warnings"] += _schemes_part_warning(
-            priced, risks, finest="steps_per_year" in risk_steps
+            priced,
+            risks,
+            finest=risk_steps.get("steps_per_year", 0) >= HESTON_ADJOINT_STEPS_PER_YEAR,
+            default_steps=default_risk_steps,
         )
     steps = risk_steps.get("steps_per_year")
     merged["diagnostics"] = (

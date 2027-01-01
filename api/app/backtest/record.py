@@ -65,6 +65,12 @@ def _hedging_headline(r: Any) -> dict[str, float | None]:
     for h in r.hedges:
         out[f"{h.hedge}.mean"] = h.mean.value
         out[f"{h.hedge}.standard_deviation"] = h.standard_deviation.value
+    if r.vega_hedge is not None:
+        result = r.vega_hedge.result
+        out["vega_hedge.standard_deviation"] = result.standard_deviation.value
+    for point in r.frequency.points if r.frequency is not None else []:
+        margin = point.margins.loss_probability
+        out[f"frequency.{point.rebalances}.margin"] = margin.value
     return out
 
 

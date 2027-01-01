@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BacktestStrategy, makeQueryClient } from "@/shared/api";
 import { SessionProvider } from "@/shared/session";
 import fixtures from "@/shared/test/backtest.fixtures.json";
@@ -10,6 +10,8 @@ import { server } from "@/shared/test/msw-server";
 import { TooltipProvider } from "@/shared/ui";
 import { DEFAULT_VIEW } from "../state";
 import { OUTSIDE_FAMILY, type RunFamily } from "../family/useResearchFamily";
+import { optionHistory } from "../options/optionHistory.test-utils";
+import { useOptionsRun } from "../options/useOptionsRun";
 import { ScriptSection } from "./ScriptSection";
 
 /**
@@ -18,6 +20,7 @@ import { ScriptSection } from "./ScriptSection";
  * user confirms that read-back.
  */
 
+beforeEach(() => server.use(optionHistory()));
 afterEach(() => server.resetHandlers());
 
 const SCRIPT =
@@ -35,17 +38,21 @@ function sse(events: object[]) {
 function wrap(first: RunFamily = OUTSIDE_FAMILY) {
 	const client = makeQueryClient();
 	const onPeriod = vi.fn();
+	const Section = ({ family }: { family: RunFamily }) => (
+		<ScriptSection
+			view={DEFAULT_VIEW}
+			first="1993-01-29"
+			onPeriod={onPeriod}
+			last="2026-12-15"
+			family={family}
+			options={useOptionsRun()}
+		/>
+	);
 	const page = (family: RunFamily) => (
 		<QueryClientProvider client={client}>
 			<SessionProvider>
 				<TooltipProvider delayDuration={0}>
-					<ScriptSection
-						view={DEFAULT_VIEW}
-						first="1993-01-29"
-						onPeriod={onPeriod}
-						last="2026-12-15"
-						family={family}
-					/>
+					<Section family={family} />
 				</TooltipProvider>
 			</SessionProvider>
 		</QueryClientProvider>
@@ -69,8 +76,12 @@ describe("strategy assistant", () => {
 							{ type: "delta", text: "```question\nWhich universe?\n```" },
 							{
 								type: "question",
-								question: "Which universe?",
-								options: ["The S&P 500 members", "Tickers I choose"],
+								questions: [
+									{
+										question: "Which universe?",
+										options: ["The S&P 500 members", "Tickers I choose"],
+									},
+								],
 							},
 							{ type: "done" },
 						])

@@ -28,6 +28,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Paper
+         * @description The paper portfolios of quant-trading, one per strategy, as it last
+         *     wrote them.
+         */
+        get: operations["get_paper"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/replay/{event_id}": {
         parameters: {
             query?: never;
@@ -350,11 +371,32 @@ export interface paths {
         put?: never;
         /**
          * Backtest Options
-         * @description A strategy script over SPX options on the end-of-day history
-         *     (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
+         * @description A strategy script over SPX options, or covered calls on a stock, on the
+         *     end-of-day history (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
          *     trial is recorded when the task ends (issue 1045).
          */
         post: operations["backtest_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/options/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Backtest Options History
+         * @description The option roots an option strategy can run on, with the days each source
+         *     has.
+         */
+        get: operations["backtest_options_history"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2342,6 +2384,50 @@ export interface components {
             /** Lib Build */
             lib_build: string;
         };
+        /**
+         * CommonJumpsOverrides
+         * @description model='bates' on several underlyings: how many of their jumps strike
+         *     together. Not a calibrated parameter: options on single names say nothing
+         *     of it.
+         */
+        CommonJumpsOverrides: {
+            /**
+             * Share
+             * @description Share of the rarest jumps (the smallest of the underlyings' intensities) that strike every underlying at once: 0, each jumps alone; 1, as often together as their calibrations allow. 0.5 when not given.
+             */
+            share?: number | null;
+        };
+        /**
+         * CommonJumpsUsed
+         * @description model='bates' on several underlyings: the jumps that strike together,
+         *     an assumption, and what the price would be at its two ends.
+         */
+        CommonJumpsUsed: {
+            /**
+             * Intensity
+             * @description Common jumps a year.
+             */
+            intensity: number;
+            /**
+             * Npv All
+             * @description The price with share = 1.
+             */
+            npv_all: number;
+            /** Npv All Std Error */
+            npv_all_std_error: number;
+            /**
+             * Npv None
+             * @description The price with no common jump.
+             */
+            npv_none: number;
+            /** Npv None Std Error */
+            npv_none_std_error: number;
+            /**
+             * Share
+             * @description CommonJumpsOverrides.share, as priced.
+             */
+            share: number;
+        };
         /** CompaniesResponse */
         CompaniesResponse: {
             /** Companies */
@@ -3582,6 +3668,21 @@ export interface components {
             /** Start */
             start: number;
         };
+        /** FrequencyPoint */
+        FrequencyPoint: {
+            costs: components["schemas"]["Metric"];
+            margins: components["schemas"]["Margins"];
+            /** Rebalances */
+            rebalances: number;
+            standard_deviation: components["schemas"]["Metric"];
+        };
+        /** FrequencyStudy */
+        FrequencyStudy: {
+            /** Hedge */
+            hedge: string;
+            /** Points */
+            points: components["schemas"]["FrequencyPoint"][];
+        };
         /**
          * FrtbCapital
          * @description The capital of the portfolio under one rule set, in USD.
@@ -4103,6 +4204,7 @@ export interface components {
         HedgeResult: {
             /** Convention */
             convention: string;
+            costs: components["schemas"]["Metric"];
             /**
              * Discretisation Noise
              * @description Derman and Kamal's floor for this number of rebalancings.
@@ -4121,10 +4223,18 @@ export interface components {
              * @description Paths per bin of HedgingResponse.bins.
              */
             histogram: number[];
+            /**
+             * Inception Vega
+             * @description Per unit of volatility.
+             */
+            inception_vega: number;
+            /** Inception Volatility */
+            inception_volatility: number;
             /** Kurtosis */
             kurtosis: number | null;
             /** Label */
             label: string;
+            margins: components["schemas"]["Margins"];
             mean: components["schemas"]["Metric"];
             /** Option Step Deviation */
             option_step_deviation: number | null;
@@ -4170,6 +4280,17 @@ export interface components {
              */
             cost_rate: number;
             /**
+             * Focus
+             * @description The hedge of `frequency_study` and `vega_hedge`, one of `hedges`. Default: the first.
+             */
+            focus?: ("black_scholes_fixed" | "black_scholes_implied" | "skew_adjusted" | "minimum_variance" | "true_model") | null;
+            /**
+             * Frequency Study
+             * @description Run the focus at several rebalancing frequencies too.
+             * @default false
+             */
+            frequency_study: boolean;
+            /**
              * Hedge Volatility
              * @description The fixed volatility of black_scholes_fixed. Default: the world's volatility today (sqrt(v0) in a Heston world).
              */
@@ -4181,6 +4302,12 @@ export interface components {
              * @default true
              */
             is_call: boolean;
+            /**
+             * Loss Probability
+             * @description The tail the margins are set on.
+             * @default 0.05
+             */
+            loss_probability: number;
             /**
              * Maturity
              * @description Years.
@@ -4203,11 +4330,19 @@ export interface components {
              */
             seed: number;
             /**
+             * Side
+             * @description Who holds the option and hedges it.
+             * @default buyer
+             * @enum {string}
+             */
+            side: "buyer" | "seller";
+            /**
              * Strike
              * @description As a multiple of the spot.
              * @default 1
              */
             strike: number;
+            vega_hedge?: components["schemas"]["VegaHedge"] | null;
             world?: components["schemas"]["HedgingWorld"];
         };
         /** HedgingResponse */
@@ -4228,19 +4363,37 @@ export interface components {
             compute_ms: number;
             data: components["schemas"]["HedgingData"];
             engine: components["schemas"]["EngineBuild"];
+            /**
+             * Focus
+             * @description The hedge studied further.
+             */
+            focus: string;
+            frequency?: components["schemas"]["FrequencyStudy"] | null;
             /** Hedges */
             hedges: components["schemas"]["HedgeResult"][];
             /** Is Call */
             is_call: boolean;
+            /**
+             * Loss Probability
+             * @default 0.05
+             */
+            loss_probability: number;
             /** Maturity */
             maturity: number;
             /** Premium */
             premium: number;
             /**
+             * Side
+             * @default buyer
+             * @enum {string}
+             */
+            side: "buyer" | "seller";
+            /**
              * Strike
              * @description In currency.
              */
             strike: number;
+            vega_hedge?: components["schemas"]["VegaHedgeResult"] | null;
             /**
              * World
              * @description The world handed to the engine.
@@ -4262,6 +4415,24 @@ export interface components {
              */
             dividend_yield: number;
             /**
+             * Jump Intensity
+             * @description Jumps per year (merton and bates).
+             * @default 1
+             */
+            jump_intensity: number;
+            /**
+             * Jump Mean
+             * @description Mean log jump.
+             * @default -0.1
+             */
+            jump_mean: number;
+            /**
+             * Jump Vol
+             * @description Standard deviation of a log jump.
+             * @default 0.1
+             */
+            jump_vol: number;
+            /**
              * Kappa
              * @default 2
              */
@@ -4271,7 +4442,7 @@ export interface components {
              * @default heston
              * @enum {string}
              */
-            model: "black_scholes" | "heston";
+            model: "black_scholes" | "merton" | "heston" | "bates";
             /**
              * Rate
              * @description Continuous, per year.
@@ -4302,7 +4473,7 @@ export interface components {
             v0: number;
             /**
              * Volatility
-             * @description Black-Scholes world.
+             * @description Between jumps, in a world without Heston's variance.
              * @default 0.2
              */
             volatility: number;
@@ -5620,6 +5791,16 @@ export interface components {
              */
             volume_30d?: number | null;
         };
+        /**
+         * Margins
+         * @description To add to the price of an option sold, or to take off that of an option
+         *     bought: currency, at inception.
+         */
+        Margins: {
+            break_even: components["schemas"]["Metric"];
+            expected_shortfall: components["schemas"]["Metric"];
+            loss_probability: components["schemas"]["Metric"];
+        };
         /** MarketHistoryPoint */
         MarketHistoryPoint: {
             /** Close */
@@ -5900,6 +6081,7 @@ export interface components {
              * @description Stable key of the reason ('user' when chosen by hand).
              */
             code: string;
+            common_jumps?: components["schemas"]["CommonJumpsUsed"] | null;
             /** Correlation */
             correlation?: number[][] | null;
             /** Correlation Source */
@@ -5938,6 +6120,7 @@ export interface components {
          */
         ModelOverrides: {
             bates?: components["schemas"]["BatesOverrides"] | null;
+            common_jumps?: components["schemas"]["CommonJumpsOverrides"] | null;
             /**
              * Correlation
              * @description Multi-asset scripts on tickers: the n x n correlation replacing the historical one. Symmetric, unit diagonal, positive semi-definite: a matrix that is not is rejected, never projected.
@@ -6102,6 +6285,36 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * OptionHistory
+         * @description The days one source has a root's option chains for, with forwards.
+         */
+        OptionHistory: {
+            /**
+             * European
+             * @description Cash-settled index options; otherwise American options on a stock or an ETF, on which only covered calls run.
+             */
+            european: boolean;
+            /**
+             * First
+             * Format: date
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             */
+            last: string;
+            /**
+             * Max Years
+             * @description The longest run on this root.
+             */
+            max_years: number;
+            /** Root */
+            root: string;
+            /** Source */
+            source: string;
+        };
         /** OptionJournal */
         OptionJournal: {
             /** Cost */
@@ -6110,23 +6323,59 @@ export interface components {
             date: string[];
             /** Delta */
             delta: (number | null)[];
-            /** Event */
+            /**
+             * Event
+             * @description opened, closed, settled, rejected_no_quote, underlying_traded, assigned (exercised at expiry), assigned_early (before an ex-date).
+             */
             event: string[];
-            /** Expiry */
-            expiry: string[];
+            /**
+             * Expiry
+             * @description None on a trade of the underlying, as the strike.
+             */
+            expiry: (string | null)[];
             /** Mid */
             mid: (number | null)[];
             /**
              * Price
-             * @description None on a refused order: there was no usable quote.
+             * @description None on a refused order: there was no usable quote. On the line of shares delivered, the strike.
              */
             price: (number | null)[];
             /** Quantity */
             quantity: number[];
             /** Strike */
-            strike: number[];
-            /** Type */
+            strike: (number | null)[];
+            /**
+             * Type
+             * @description call, put or underlying.
+             */
             type: string[];
+        };
+        /**
+         * OptionPosition
+         * @description What the second option did.
+         */
+        OptionPosition: {
+            /** Initial Price */
+            initial_price: number;
+            /**
+             * Initial Quantity
+             * @description Per option hedged; negative: sold.
+             */
+            initial_quantity: number;
+            /**
+             * Kept Fraction
+             * @description Share of the dates on which the vega could not be brought to zero within the largest quantity allowed.
+             */
+            kept_fraction: number;
+            /** Maturity */
+            maturity: number;
+            option_costs: components["schemas"]["Metric"];
+            share_costs: components["schemas"]["Metric"];
+            /**
+             * Strike
+             * @description In currency.
+             */
+            strike: number;
         };
         /**
          * OptionSmileOut
@@ -6201,11 +6450,10 @@ export interface components {
             max_expiry_days: number;
             /**
              * Root
-             * @description SPX: AM-settled monthlies; SPXW: PM-settled weeklies.
+             * @description SPX: AM-settled monthlies; SPXW: PM-settled weeklies; else the ticker of a stock or an ETF, for covered calls. What is stored: `GET /api/backtest/options/history`.
              * @default SPX
-             * @enum {string}
              */
-            root: "SPX" | "SPXW";
+            root: string;
             /**
              * Script
              * @description A strategy script over options (underlying, schedule, options, size, costs): the grammar of `GET /api/backtest/grammar`.
@@ -6213,11 +6461,11 @@ export interface components {
             script: string;
             /**
              * Source
-             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06. One source per run.
+             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.
              * @default thetadata
              * @enum {string}
              */
-            source: "optionsdx" | "thetadata";
+            source: "optionsdx" | "thetadata" | "github-mirror";
             /**
              * Start
              * Format: date
@@ -6259,11 +6507,18 @@ export interface components {
             parity_checks: number;
             /**
              * Pnl Parts
-             * @description equity - initial equity = premiums + settlements + interest + open_value - costs.
+             * @description equity - initial equity = premiums + settlements + interest + open_value + underlying_moves + dividends - costs.
              */
             pnl_parts: {
                 [key: string]: number;
             };
+            /** Underlying Close */
+            underlying_close: number[];
+            /**
+             * Underlying Value
+             * @description The shares held against written calls, at their close.
+             */
+            underlying_value: number[];
             /** @description Days whose data could not be used, and what the run did: to show beside the equity, never to hide. */
             unusable_days: components["schemas"]["UnusableDays"];
         };
@@ -6279,6 +6534,97 @@ export interface components {
             probability: number | null;
             /** Splits */
             splits: number;
+        };
+        /** PaperBacktest */
+        PaperBacktest: {
+            /**
+             * Checked On
+             * Format: date
+             */
+            checked_on: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Gap
+             * @enum {string}
+             */
+            gap: "none" | "explained" | "unexplained" | "not_compared";
+        };
+        /** PaperClose */
+        PaperClose: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Value */
+            value: number;
+        };
+        /** PaperPortfolio */
+        PaperPortfolio: {
+            backtest: components["schemas"]["PaperBacktest"] | null;
+            /** Capital */
+            capital: number;
+            /** Closes */
+            closes: components["schemas"]["PaperClose"][];
+            /** Day Start */
+            day_start: number;
+            /** Max Daily Loss */
+            max_daily_loss: number | null;
+            /** Max Drawdown */
+            max_drawdown: number | null;
+            /** Name */
+            name: string;
+            /** Peak */
+            peak: number | null;
+            /** Positions */
+            positions: components["schemas"]["PaperPosition"][];
+            /**
+             * Suspended
+             * @description Why it does not trade, or None.
+             */
+            suspended: string | null;
+            /**
+             * Value
+             * @description None: a position has no mark.
+             */
+            value: number | null;
+        };
+        /** PaperPortfolios */
+        PaperPortfolios: {
+            /** By Hand */
+            by_hand: {
+                [key: string]: number;
+            };
+            /** Currency */
+            currency: string;
+            /**
+             * Format
+             * @constant
+             */
+            format: "quant-trading.portfolios.v1";
+            /** Gaps */
+            gaps: string[];
+            /** Marked At */
+            marked_at: string | null;
+            /** Portfolios */
+            portfolios: components["schemas"]["PaperPortfolio"][];
+            /** Trading Stopped */
+            trading_stopped: boolean;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            written_at: string;
+        };
+        /** PaperPosition */
+        PaperPosition: {
+            /** Contract */
+            contract: string;
+            /** Mark */
+            mark: number | null;
+            /** Quantity */
+            quantity: number;
         };
         /**
          * ParameterSource
@@ -10395,6 +10741,8 @@ export interface components {
              * @description An exchange-rate underlying's currency.
              */
             fx?: string | null;
+            /** @description bates: this underlying's own calibration. */
+            jumps?: components["schemas"]["JumpFit"] | null;
             /** Spot */
             spot: number;
             /** Ticker */
@@ -10648,6 +10996,36 @@ export interface components {
             /** Step */
             step: string;
             var?: components["schemas"]["VarResponse"] | null;
+        };
+        /**
+         * VegaHedge
+         * @description A second option, of the same type, held against the vega of the first.
+         */
+        VegaHedge: {
+            /**
+             * Cost Rate
+             * @description Cost of a trade, as a fraction of the option's price.
+             * @default 0.01
+             */
+            cost_rate: number;
+            /**
+             * Maturity
+             * @description Years; not before the hedged option's.
+             * @default 1
+             */
+            maturity: number;
+            /**
+             * Strike
+             * @description As a multiple of the spot.
+             * @default 1
+             */
+            strike: number;
+        };
+        /** VegaHedgeResult */
+        VegaHedgeResult: {
+            option: components["schemas"]["OptionPosition"];
+            /** @description The focus with the second option. */
+            result: components["schemas"]["HedgeResult"];
         };
         /** WalkForward */
         WalkForward: {
@@ -11408,6 +11786,58 @@ export interface operations {
             };
             /** @description An unknown page. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_paper: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperPortfolios"];
+                };
+            };
+            /** @description Not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an administrator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description No portfolio file, or not one this build reads. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12198,6 +12628,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    backtest_options_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionHistory"][];
+                };
             };
         };
     };

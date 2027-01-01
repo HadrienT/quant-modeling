@@ -113,7 +113,7 @@ The implied vol of the Athena's last date is 21.0% at the money and
 | Rates that move, correlated with equity | 0.3 at most, not distinguishable from the noise (0.2) | measured below, on Heston without leverage |
 | The issuer's own default and funding | **not measured** | the prices here discount at the option-implied rate; a holder must subtract the issuer's credit spread |
 | Bid-offer on the hedge, cost of the digital risk at each date | **not measured** | needs option quotes with their spreads |
-| Jumps in the spot | **not measured** | the rough model of §7 has none either |
+| Jumps in the spot | 0.2 at most, not distinguishable from the noise (0.6) | §7.1, on Heston without leverage |
 | Dividends paid in cash | **not measured** | the forward carries them as a yield; they matter more on a single stock |
 
 | Rates (Hull-White on Heston) | Athena | Phoenix | Standard error of the move |
@@ -357,6 +357,32 @@ the smile with time: a call at 120 % is worth nearly the vol of the money. SLV k
 have not been seen to flatten because a year went by, which is the argument for SLV over local vol, and it is an
 argument, not a measurement.
 
+### 7.1 With jumps in the spot
+
+Bates (1996) is Heston plus jumps of log-normal size at random times. Every line is fitted again to the vols of this
+surface, from one week to the last expiry the site fits; neither model has a leverage, so the move is what the jumps do
+to the note, and not what they would do to the SLV. In the last two lines the jumps are imposed and only Heston's five
+parameters are fitted: the jumps Bakshi, Cao and Chen (1997) found in S&P 500 options, and a crash that is our own
+choice. The put struck at 60 % is the one the phoenix holds at its last date; the surface gives it 11.94.
+
+| Model | Jumps a year | Log-size of one, %: mean ± spread | Misfit, vol points | Athena | Phoenix | Put at 60 % |
+|---|---:|---:|---:|---:|---:|---:|
+| Heston, no jump | 0 |  | 0.37 | 969.72 ± 0.16 | 1011.04 ± 0.15 | 11.53 ± 0.03 |
+| **Bates, the site's fit** | 0.75 | +1.3 ± 3.2 | 0.36 | +0.08 ± 0.22 | −0.09 ± 0.21 | +0.13 ± 0.04 |
+| Bates, number of jumps held | 0.10 | −2.8 ± 6.2 | 0.37 | +0.03 ± 0.23 | −0.07 ± 0.20 | +0.08 ± 0.05 |
+| Bates, number of jumps held | 0.30 | +0.2 ± 4.7 | 0.37 | −0.04 ± 0.22 | −0.02 ± 0.21 | +0.10 ± 0.05 |
+| Bates, number of jumps held | 1.00 | +1.2 ± 3.1 | 0.36 | +0.01 ± 0.20 | −0.12 ± 0.22 | +0.17 ± 0.04 |
+| Bates, number of jumps held | 3.00 | +0.9 ± 2.2 | 0.35 | +0.10 ± 0.22 | −0.11 ± 0.24 | +0.30 ± 0.04 |
+| Bates, jumps of Bakshi, Cao and Chen (1997) held | 0.59 | −5.0 ± 7.0 | 0.40 | −0.25 ± 0.22 | −0.02 ± 0.18 | +0.76 ± 0.04 |
+| Bates, a 20 % crash every ten years held | 0.10 | −20.0 ± 10.0 | 0.39 | +0.21 ± 0.28 | −0.13 ± 0.19 | +0.01 ± 0.05 |
+
+- **Neither note moves beyond the noise.** They are watched once or twice a year: what counts is the law of the spot over
+  six months or a year, which the vanillas hold, and not how the spot got there. This measure would not see a move under
+  0.6.
+- **The put far from the money does move**, by up to 0.8, and that is misfit as much as jumps: its expiry is at the
+  end of what the fit reads. The phoenix's own move is no larger than its noise all the same.
+- **A note watched every day is another matter.** The Heston file (its §7.1) measures a put knocked in on daily closes.
+
 ## 8. Greeks
 
 | Per 1,000, for +1 % of spot or +1 vol point | Athena | Phoenix |
@@ -575,6 +601,10 @@ its results, or if a short run of either note no longer gives the price recorded
 
 - L. Andersen, "Simple and efficient simulation of the Heston stochastic volatility model", *Journal of
   Computational Finance* 11(3), 2008.
+- D. Bates, "Jumps and stochastic volatility: exchange rate processes implicit in Deutsche Mark options", *Review of
+  Financial Studies* 9(1), 1996.
+- G. Bakshi, C. Cao and Z. Chen, "Empirical performance of alternative option pricing models", *Journal of Finance* 52(5),
+  1997, table III.
 - J. Gatheral, *The Volatility Surface*, Wiley, 2006, equation 1.10.
 - J. Guyon and P. Henry-Labordère, "Being particular about calibration", *Risk*, January 2012.
 - K. in 't Hout and S. Foulon, "ADI finite difference schemes for option pricing in the Heston model with

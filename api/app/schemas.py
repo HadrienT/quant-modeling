@@ -198,6 +198,21 @@ class HullWhiteOverrides(BaseModel):
     )
 
 
+class CommonJumpsOverrides(BaseModel):
+    """model='bates' on several underlyings: how many of their jumps strike
+    together. Not a calibrated parameter: options on single names say nothing
+    of it."""
+
+    share: Optional[float] = Field(
+        None,
+        ge=0.0,
+        le=1.0,
+        description="Share of the rarest jumps (the smallest of the underlyings' "
+        "intensities) that strike every underlying at once: 0, each jumps alone; "
+        "1, as often together as their calibrations allow. 0.5 when not given.",
+    )
+
+
 class ModelOverrides(BaseModel):
     """A model scenario (issue 402): calibrated parameters edited by hand.
     The calibration still runs, then the given parameters replace the
@@ -226,6 +241,7 @@ class ModelOverrides(BaseModel):
         "replacing the historical one. Symmetric, unit diagonal, positive "
         "semi-definite: a matrix that is not is rejected, never projected.",
     )
+    common_jumps: Optional[CommonJumpsOverrides] = None
 
     def given(self) -> Dict[str, Dict[str, float]]:
         """The parameters actually set, per block."""
@@ -248,7 +264,14 @@ class ModelOverrides(BaseModel):
         return out
 
     def is_empty(self) -> bool:
-        return not self.given() and self.correlation is None
+        return (
+            not self.given()
+            and self.correlation is None
+            and self.common_jump_share() is None
+        )
+
+    def common_jump_share(self) -> Optional[float]:
+        return self.common_jumps.share if self.common_jumps is not None else None
 
 
 class PrecisionTarget(BaseModel):
@@ -610,11 +633,11 @@ class ScriptPricingInputs(BaseModel):
 
     def _multi_asset_inputs(self) -> "ScriptPricingInputs":
         u = self.underlyings or []
-        if self.model not in ("auto", "black_scholes", "local_vol"):
+        if self.model not in ("auto", "black_scholes", "local_vol", "bates"):
             raise ValueError(
                 f"model='{self.model}' is single-underlying; several "
-                "underlyings are priced under correlated Black-Scholes or local "
-                "vol (model='auto', 'black_scholes' or 'local_vol')"
+                "underlyings are priced under correlated Black-Scholes, local vol or "
+                "Bates (model='auto', 'black_scholes', 'local_vol' or 'bates')"
             )
         if any(x.ticker is not None and x.fx is not None for x in u):
             raise ValueError(
@@ -627,6 +650,10 @@ class ScriptPricingInputs(BaseModel):
             raise ValueError(
                 "underlyings: give every entry a ticker (or an fx currency), or "
                 "every entry a spot and a vol"
+            )
+        if self.model == "bates":
+            raise ValueError(
+                "model='bates' is calibrated to stored option chains: give tickers"
             )
         if self.currency is not None:
             raise ValueError(
@@ -1249,6 +1276,21 @@ class UnderlyingUsed(BaseModel):
         "another currency than the payment one (quanto), 0 otherwise.",
     )
     drift_source: Optional[str] = None
+    jumps: Optional[JumpFit] = Field(
+        None, description="bates: this underlying's own calibration."
+    )
+
+
+class CommonJumpsUsed(BaseModel):
+    """model='bates' on several underlyings: the jumps that strike together,
+    an assumption, and what the price would be at its two ends."""
+
+    share: float = Field(..., description="CommonJumpsOverrides.share, as priced.")
+    intensity: float = Field(..., description="Common jumps a year.")
+    npv_none: float = Field(..., description="The price with no common jump.")
+    npv_none_std_error: float
+    npv_all: float = Field(..., description="The price with share = 1.")
+    npv_all_std_error: float
 
 
 class SwaptionVolFit(BaseModel):
@@ -1373,6 +1415,7 @@ class ModelChoice(BaseModel):
     )
     correlation: Optional[List[List[float]]] = None
     correlation_source: Optional[str] = None
+    common_jumps: Optional[CommonJumpsUsed] = None
     rates_calibration: Optional[HullWhiteRatesFit] = Field(
         None,
         description="hull_white.curve = 'sofr': the SOFR curve and Hull-White "

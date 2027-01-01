@@ -1,13 +1,15 @@
 """What an option strategy reads, in the shape `qb.option_strategy` takes
-(quant-backtest B18, lots 1 and 2; ~/quant-backtest/docs/contract.md).
+(quant-backtest B18, lots 1 to 3, and its ADR-034;
+~/quant-backtest/docs/contract.md).
 
-Reads and reshapes only, as `market.py` does: the chain of one root of the
-^SPX options from one source of `options.chain_history` (`..option_history`: the
+Reads and reshapes only, as `market.py` does: the chain of one root, of the
+^SPX options or of a stock or an ETF, from one source of `options.chain_history` (`..option_history`: the
 table, or its Parquet files under QM_OPTION_HISTORY=files), the forwards and
 discounts data-ingest computed on that same chain
 (`options.chain_history_iv_expiries`: the accepted expiries, and those rejected
 for the dispersion of their quotes, whose use is reported), the final settlement
-values, the index level and the cash rate. The quotes of the other expiries are
+values, the level of the index or the close as quoted of the stock, its
+dividends and the cash rate. The quotes of the other expiries are
 handed over too, and the engine lists the days they mattered. The marks, fills,
 collateral and settlement are the engine's.
 
@@ -22,10 +24,12 @@ Missing data is an error (`MissingData`), never a fallback.
 
 from __future__ import annotations
 
+import json
 import time
+from bisect import bisect_left
 from dataclasses import dataclass, fields
 from datetime import date, timedelta
-from typing import Literal, Optional
+from typing import Any, Literal, Optional, Sequence
 
 import numpy as np
 import quantbacktest as qb
@@ -35,23 +39,163 @@ from .. import db, option_history
 from ..tasks import Cancelled, Task
 from . import market as mkt
 from . import schemas as s
+from . import script
 from .hedging import UserError
 
-#: The European, cash-settled roots lots 1 to 4 trade (B18 §5.10, decision
-#: 3), with their ticker in `options.chain_history`, their settlement and the
-#: trading class of their final settlement values.
+#: The European, cash-settled roots (B18 §5.10, decision 3), with their ticker in
+#: `options.chain_history`, their settlement and the trading class of their
+#: final settlement values. Any other root is a stock's or an ETF's: its own
+#: ticker, American, settled by delivery of the shares, and the engine writes
+#: covered calls on it (quant-backtest ADR-034).
 ROOTS = {
     "SPX": ("^SPX", "cash_am", "SPX"),
     "SPXW": ("^SPX", "cash_pm", None),
 }
-#: The sources whose ^SPX chains are computed (data-ingest #51).
-SOURCES = ("optionsdx", "thetadata")
-#: The index the options settle on, and its multiplier.
+DELIVERY = "physical"
+#: The sources whose chains have forwards (data-ingest #51), the preferred
+#: first: ThetaData's quotes are the tighter.
+SOURCES = ("thetadata", "optionsdx", "github-mirror")
+#: The index the options settle on, its total return, which gives the
+#: dividends of a covered call on it, and the contracts' multiplier.
 INDEX = "^GSPC"
+TOTAL_RETURN = "^SP500TR"
 MULTIPLIER = 100.0
 #: The filter of the chain read, unless the run asks for another.
 MAX_EXPIRY_DAYS = 70
 MAX_ABS_LOG_MONEYNESS = 0.25
+
+
+class OptionHistory(BaseModel):
+    """The days one source has a root's option chains for, with forwards."""
+
+    root: str
+    source: str
+    first: date
+    last: date
+    european: bool = Field(
+        ...,
+        description="Cash-settled index options; otherwise American options on a "
+        "stock or an ETF, on which only covered calls run.",
+    )
+    max_years: int = Field(..., description="The longest run on this root.")
+
+
+def max_years(root: str) -> int:
+    return MAX_YEARS if root in DENSE_ROOTS else MAX_YEARS_STOCK
+
+
+def histories() -> list[OptionHistory]:
+    """What can be run, read from data-ingest's registry: a ticker it starts to
+    collect is offered without a change here."""
+    roots: dict[str, list[str]] = {}
+    for root, (ticker, _, _) in ROOTS.items():
+        roots.setdefault(ticker, []).append(root)
+    found = [
+        OptionHistory(
+            root=root,
+            source=source,
+            first=first,
+            last=last,
+            european=root in ROOTS,
+            max_years=max_years(root),
+        )
+        for source, ticker, first, last in db.option_history_coverage()
+        if source in SOURCES
+        for root in roots.get(ticker, [ticker])
+    ]
+    return sorted(
+        found, key=lambda h: (not h.european, h.root, SOURCES.index(h.source))
+    )
+
+
+def support(canonical: dict, available: Optional[Sequence[OptionHistory]]) -> list[str]:
+    """Why this page cannot run a valid script over options, one sentence a
+    reason; empty when it can. `available` None: the registry was not read."""
+    if available is None:
+        return ["the option history cannot be read at the moment: try again later"]
+    root = str(canonical.get("underlying"))
+    held = [h for h in available if h.root == root]
+    if not held:
+        roots = ", ".join(dict.fromkeys(h.root for h in available)) or "none"
+        return [
+            f"the underlying {root} has no option history here: the roots that "
+            f"have one are {roots}"
+        ]
+    size = canonical.get("size", {}).get("call")
+    if not held[0].european and size != "covered":
+        return [
+            f"the underlying {root} is a stock or an ETF, whose options are American: "
+            "only calls written on shares held run there (options short call, "
+            "size covered)"
+        ]
+    return []
+
+
+def _last_trading_day(
+    expiry: np.ndarray, days: np.ndarray, sessions: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The expiry of each row as the day its option last trades, and the rows to
+    keep. Until February 2015 the monthly options were dated on the Saturday
+    after their last session, and the chains of those years keep that date: it is
+    brought back to the last session before. A row left with no day to trade
+    goes, and so does one whose day already has an expiry of its own."""
+    weekend = ~np.is_busday(expiry)
+    if not weekend.any():
+        return expiry, np.ones(len(expiry), dtype=bool)
+    moved = expiry.copy()
+    at = np.searchsorted(sessions, expiry[weekend], side="right") - 1
+    friday = np.busday_offset(expiry[weekend], 0, roll="preceding")
+    # Past the sessions read, the calendar's Friday: nothing expires there.
+    moved[weekend] = np.where(
+        expiry[weekend] > sessions[-1], friday, sessions[np.maximum(at, 0)]
+    ).astype("datetime64[D]")
+    row = days.astype(np.int64) * 1_000_000 + moved.astype(np.int64)
+    taken = np.isin(row, row[~weekend])
+    return moved, ~(weekend & (taken | (moved <= days)))
+
+
+def _index_dividends(closes: Sequence[tuple[date, float]], start: date, end: date):
+    """The dividends in index points that take the S&P 500 to its total return.
+    Published levels are rounded, so a day without one may give a small
+    negative number: it is taken off the next ones, which keeps their sum."""
+    total = {b[0]: float(b[5]) for b in db.raw_daily_bars([TOTAL_RETURN], start, end)}
+    missing = [d for d, _ in closes if d not in total]
+    if missing:
+        raise mkt.MissingData(
+            f"No {TOTAL_RETURN} close on {missing[0]}"
+            + (f" and {len(missing) - 1} other days" if len(missing) > 1 else "")
+            + ": a covered call on the index needs its dividends."
+        )
+    out, owed = np.zeros(len(closes)), 0.0
+    for t in range(1, len(closes)):
+        (before, held), (day, close) = closes[t - 1], closes[t]
+        value = held * total[day] / total[before] - close + owed
+        out[t], owed = max(value, 0.0), min(value, 0.0)
+    return out
+
+
+def _stock_closes(ticker: str, start: date, end: date) -> list[tuple[date, float]]:
+    """The closes as quoted. Stored bars are restated for the splits since, and
+    a chain is not: a run that a split follows would hold its strikes against
+    a close in other units."""
+    splits = db.splits([ticker], start, date.today())
+    if splits:
+        raise mkt.MissingData(
+            f"{ticker} split on {splits[-1][1]}: its stored closes are restated for "
+            "it and the strikes of its options are not, so a run must start after."
+        )
+    bars = db.raw_daily_bars([ticker], start, end)
+    return [(b[0], float(b[5])) for b in bars if b[5] is not None]
+
+
+def _stock_dividends(ticker: str, days: Sequence[date]) -> np.ndarray:
+    """What goes ex after the previous day and up to each one."""
+    out = np.zeros(len(days))
+    for _, ex_date, amount in db.dividends([ticker], days[0], days[-1]):
+        t = bisect_left(days, ex_date)
+        if t > 0:
+            out[t] += float(amount)
+    return out
 
 
 @dataclass(frozen=True)
@@ -75,16 +219,23 @@ def option_inputs(
     initial_equity: float,
     max_expiry_days: int = MAX_EXPIRY_DAYS,
     max_abs_log_moneyness: float = MAX_ABS_LOG_MONEYNESS,
+    covered: bool = False,
 ) -> OptionInputs:
-    if root not in ROOTS:
-        raise ValueError(f"root {root!r}: one of {', '.join(ROOTS)}")
+    """`covered`: the run holds the underlying, so its dividends are read."""
     if source not in SOURCES:
         raise ValueError(f"source {source!r}: one of {', '.join(SOURCES)}")
-    ticker, settlement, trading_class = ROOTS[root]
+    ticker, settlement, trading_class = ROOTS.get(root, (root, DELIVERY, None))
+    index = root in ROOTS
 
-    closes = db.index_closes(INDEX, start, end)
+    closes = (
+        db.index_closes(INDEX, start, end)
+        if index
+        else _stock_closes(ticker, start, end)
+    )
     if not closes:
-        raise mkt.MissingData(f"No {INDEX} close between {start} and {end}.")
+        raise mkt.MissingData(
+            f"No {INDEX if index else ticker} close between {start} and {end}."
+        )
     dates = np.array([d for d, _ in closes], dtype="datetime64[D]")
     close = np.array([c for _, c in closes])
     cash_rate = qb.period_rates(
@@ -112,6 +263,17 @@ def option_inputs(
         forward=np.array([t[2] for t in terms], dtype=np.float64),
         discount=np.array([t[3] for t in terms], dtype=np.float64),
     )
+    noisy = np.array([bool(t[4]) for t in terms])
+    if not index:
+        # A day with quotes and no close is a session all the same: its expiry
+        # must not slide to the day before.
+        sessions = np.union1d(dates, chain["date"])
+        for table in (chain, term_table):
+            moved, kept = _last_trading_day(table["expiry"], table["date"], sessions)
+            table["expiry"] = moved
+            table.update({k: v[kept] for k, v in table.items()})
+            if table is term_table:
+                noisy = noisy[kept]
     settlements = None
     if trading_class is not None:
         # Every expiry up to a quarter past the window: a position opened
@@ -132,28 +294,37 @@ def option_inputs(
         max_abs_log_moneyness=max_abs_log_moneyness,
         initial_equity=initial_equity,
     )
-    arrays = [dates, close, cash_rate, *chain.values(), *term_table.values()]
+    underlying = dict(dates=dates, close=close, cash_rate=cash_rate)
+    if covered:
+        underlying["dividend"] = (
+            _index_dividends(closes, start, end)
+            if index
+            else _stock_dividends(ticker, [d for d, _ in closes])
+        )
+    arrays = [*underlying.values(), *chain.values(), *term_table.values()]
     if settlements is not None:
         arrays += list(settlements.values())
     return OptionInputs(
-        underlying=dict(dates=dates, close=close, cash_rate=cash_rate),
+        underlying=underlying,
         chain=chain,
         terms=term_table,
         settlements=settlements,
         facts=facts,
         fingerprint=qb.fingerprint(*arrays),
-        dispersed=frozenset((t[0], t[1]) for t in terms if t[4]),
+        dispersed=frozenset(
+            zip(_dates(term_table["date"][noisy]), _dates(term_table["expiry"][noisy]))
+        ),
     )
 
 
-def run_option_script(script: str, inputs: OptionInputs, **callbacks) -> dict:
+def run_option_script(text: str, inputs: OptionInputs, **callbacks) -> dict:
     """The engine's run of a strategy script over options on these inputs."""
     return qb.option_strategy(
         inputs.underlying,
         inputs.chain,
         inputs.terms,
         inputs.settlements,
-        script=script,
+        script=text,
         facts=inputs.facts,
         **callbacks,
     )
@@ -163,8 +334,11 @@ def run_option_script(script: str, inputs: OptionInputs, **callbacks) -> dict:
 
 #: The longest window a run reads. The filtered SPXW chain is about two
 #: million quotes a year, read from Postgres as Python rows before they become
-#: arrays; two years keep a run under a gigabyte of memory.
+#: arrays; two years keep a run under a gigabyte of memory. A stock lists far
+#: fewer contracts than the index and the large ETFs.
 MAX_YEARS = 2
+MAX_YEARS_STOCK = 5
+DENSE_ROOTS = (*ROOTS, "SPY", "QQQ", "IWM")
 
 
 class OptionStrategyRequest(BaseModel):
@@ -174,13 +348,17 @@ class OptionStrategyRequest(BaseModel):
         description="A strategy script over options (underlying, schedule, "
         "options, size, costs): the grammar of `GET /api/backtest/grammar`.",
     )
-    root: Literal["SPX", "SPXW"] = Field(
-        "SPX", description="SPX: AM-settled monthlies; SPXW: PM-settled weeklies."
+    root: str = Field(
+        "SPX",
+        pattern=r"^[A-Z][A-Z.]{0,5}$",
+        description="SPX: AM-settled monthlies; SPXW: PM-settled weeklies; else the "
+        "ticker of a stock or an ETF, for covered calls. What is stored: "
+        "`GET /api/backtest/options/history`.",
     )
-    source: Literal["optionsdx", "thetadata"] = Field(
+    source: Literal["optionsdx", "thetadata", "github-mirror"] = Field(
         "thetadata",
         description="Whose end-of-day chains: OptionsDX 2010-2023, ThetaData "
-        "from 2023-06. One source per run.",
+        "from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.",
     )
     start: date
     end: date
@@ -200,24 +378,34 @@ class OptionStrategyRequest(BaseModel):
     def _window(self) -> "OptionStrategyRequest":
         if self.end <= self.start:
             raise ValueError("end must be after start")
-        if (self.end - self.start).days > 366 * MAX_YEARS:
-            raise ValueError(f"a run covers at most {MAX_YEARS} years")
+        if (self.end - self.start).days > 366 * max_years(self.root):
+            raise ValueError(
+                f"a run on {self.root} covers at most {max_years(self.root)} years"
+            )
         return self
 
 
 class OptionJournal(BaseModel):
     date: list[date]
-    expiry: list[date]
-    type: list[str]
-    strike: list[float]
+    expiry: list[Optional[date]] = Field(
+        ..., description="None on a trade of the underlying, as the strike."
+    )
+    type: list[str] = Field(..., description="call, put or underlying.")
+    strike: list[Optional[float]]
     quantity: list[float]
     price: list[Optional[float]] = Field(
-        ..., description="None on a refused order: there was no usable quote."
+        ...,
+        description="None on a refused order: there was no usable quote. On the line "
+        "of shares delivered, the strike.",
     )
     mid: list[Optional[float]]
     cost: list[float]
     delta: list[Optional[float]]
-    event: list[str]
+    event: list[str] = Field(
+        ...,
+        description="opened, closed, settled, rejected_no_quote, underlying_traded, "
+        "assigned (exercised at expiry), assigned_early (before an ex-date).",
+    )
 
 
 class UnusableDays(BaseModel):
@@ -259,11 +447,15 @@ class OptionStrategyResponse(BaseModel):
     cash: list[float]
     options_value: list[float]
     collateral: list[float]
+    underlying_value: list[float] = Field(
+        ..., description="The shares held against written calls, at their close."
+    )
+    underlying_close: list[float]
     journal: OptionJournal
     pnl_parts: dict[str, float] = Field(
         ...,
         description="equity - initial equity = premiums + settlements + "
-        "interest + open_value - costs.",
+        "interest + open_value + underlying_moves + dividends - costs.",
     )
     marks: dict[str, Optional[float]]
     parity_checks: int
@@ -296,8 +488,34 @@ def _floats(values) -> list[Optional[float]]:
     ]
 
 
-def _dates(values) -> list[date]:
+def _dates(values) -> list[Any]:
+    """Days, None for a missing one."""
     return [d.astype(object) for d in np.asarray(values, dtype="datetime64[D]")]
+
+
+def _checked(req: OptionStrategyRequest) -> bool:
+    """Whether the script holds the underlying. Raises, before anything is read,
+    when the engine refuses the script or this request cannot run it."""
+    checked = script.validate(req.script)
+    if not checked["ok"]:
+        raise UserError(script.located(checked["errors"]))
+    canonical = json.loads(checked["canonical"])
+    if "underlying" not in canonical:
+        raise UserError(
+            "The script is over a universe of assets, not over options: run it in "
+            "the Script section."
+        )
+    named = str(canonical["underlying"])
+    if named != req.root and not (named in ROOTS and req.root in ROOTS):
+        raise UserError(
+            f"The script is written on {named} and the run is asked on {req.root}: "
+            "choose the same root."
+        )
+    return canonical["size"]["call"] == "covered"
+
+
+#: The events that end a contract.
+ENDS = ("closed", "settled", "assigned", "assigned_early")
 
 
 def _dispersed_used(inputs: OptionInputs, raw: dict) -> DispersedForwards:
@@ -309,7 +527,7 @@ def _dispersed_used(inputs: OptionInputs, raw: dict) -> DispersedForwards:
     for day, expiry, event in zip(_dates(j["date"]), _dates(j["expiry"]), j["event"]):
         if event == "opened":
             opened = (day, expiry)
-        elif event in ("closed", "settled") and opened is not None:
+        elif event in ENDS and opened is not None:
             spans.append((opened[0], day, opened[1]))
             opened = None
     if opened is not None:
@@ -338,6 +556,7 @@ def run_option_strategy(
 
     started = time.perf_counter()
     report = task.report if task is not None else (lambda *_a, **_k: False)
+    covered = _checked(req)
     report(0.0, f"Reading the {req.root} chains of {req.source}")
     inputs = option_inputs(
         req.root,
@@ -347,6 +566,7 @@ def run_option_strategy(
         req.initial_equity,
         req.max_expiry_days,
         req.max_abs_log_moneyness,
+        covered,
     )
     report(0.1, "Running the option book")
     try:
@@ -368,11 +588,13 @@ def run_option_strategy(
         cash=[float(v) for v in raw["cash"]],
         options_value=[float(v) for v in raw["options_value"]],
         collateral=[float(v) for v in raw["collateral"]],
+        underlying_value=[float(v) for v in raw["underlying_value"]],
+        underlying_close=[float(v) for v in inputs.underlying["close"]],
         journal=OptionJournal(
             date=_dates(j["date"]),
             expiry=_dates(j["expiry"]),
             type=list(j["type"]),
-            strike=[float(v) for v in j["strike"]],
+            strike=_floats(j["strike"]),
             quantity=[float(v) for v in j["quantity"]],
             price=_floats(j["price"]),
             mid=_floats(j["mid"]),

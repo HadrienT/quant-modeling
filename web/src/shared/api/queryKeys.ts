@@ -127,6 +127,7 @@ export const queryKeys = {
 			["backtest", "report", request, family] as const,
 		script: (request: unknown, family: string | null = null) =>
 			["backtest", "script", request, family] as const,
+		optionHistory: () => ["backtest", "options", "history"] as const,
 		task: (id: string | null) => ["backtest", "task", id] as const,
 		validation: (request: unknown, family: string | null = null) =>
 			["backtest", "validation", request, family] as const,
@@ -143,5 +144,7 @@ export const queryKeys = {
 		pages: () => ["site", "pages"] as const,
 		/** the same, with who changed them last (administrators only) */
 		adminPages: () => ["site", "pages", "admin"] as const,
+		/** quant-trading's paper portfolios (administrators only) */
+		paper: () => ["site", "paper"] as const,
 	},
 } as const;

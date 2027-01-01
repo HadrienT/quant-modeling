@@ -23,6 +23,7 @@ from api.app.assistant.strategy.agent import (
 from api.app.assistant.advice import NO_ADVICE
 from api.app.assistant.strategy.prompt import EXAMPLES, build_system_prompt
 from api.app.assistant.strategy.schemas import BacktestPeriod, StrategyChatEvent
+from api.app.backtest.options import OptionHistory
 from api.app.audit.sinks import (
     InMemorySink,
     reset_sink_for_testing,
@@ -48,6 +49,23 @@ GOOD = (
 BAD = GOOD.replace("rebalance monthly", "rebalance montly")
 
 
+HISTORIES = [
+    OptionHistory(
+        root=root,
+        source="thetadata",
+        first="2023-06-01",
+        last="2026-12-30",
+        european=european,
+        max_years=years,
+    )
+    for root, european, years in (
+        ("SPX", True, 2),
+        ("SPY", False, 2),
+        ("MSFT", False, 5),
+    )
+]
+
+
 def fenced(script: str) -> str:
     return f"Here it is:\n```strategy\n{script}```\nI kept the defaults."
 
@@ -67,7 +85,7 @@ def run(model, sentence=SENTENCE, current_script=None):
 
 @pytest.mark.parametrize("sentence", list(EXAMPLES))
 def test_every_prompt_example_is_valid_runnable_and_quotes_its_sentence(sentence):
-    result = check_strategy(EXAMPLES[sentence], sentence)
+    result = check_strategy(EXAMPLES[sentence], sentence, HISTORIES)
     assert result.ok, result.errors
     assert result.read_back == qb.describe_strategy(EXAMPLES[sentence])
 
@@ -264,11 +282,12 @@ def test_an_ambiguous_sentence_gets_a_question_not_a_script():
             checker=checker,
         )
     )
-    question = next(e for e in events if e["type"] == "question")
-    assert question["question"] == "Which universe?"
-    assert question["options"] == [
-        "The S&P 500 members of each day",
-        "Tickers you choose",
+    asked = next(e for e in events if e["type"] == "question")
+    assert asked["questions"] == [
+        {
+            "question": "Which universe?",
+            "options": ["The S&P 500 members of each day", "Tickers you choose"],
+        }
     ]
     assert "script" not in types(events) and checked == []
 
@@ -280,7 +299,8 @@ def test_a_draft_that_defaults_a_paper_value_is_sent_back_to_ask():
     events = run(model, sentence=sentence)
     assert types(events).count("retry") == 1
     assert "ask with a ```question block" in model.calls[1][-1]["content"]
-    assert next(e for e in events if e["type"] == "question")["options"] == ["12-1"]
+    (asked,) = next(e for e in events if e["type"] == "question")["questions"]
+    assert asked["options"] == ["12-1"]
 
 
 def test_model_failure_is_reported_and_the_stream_still_ends():
@@ -293,6 +313,111 @@ def test_every_event_fits_the_documented_wire_schema():
     events = run(FakeModel(fenced(BAD), fenced(GOOD))) + run(FakeModel(reply))
     for e in events:
         StrategyChatEvent.model_validate(e)
+
+
+# --- options ----------------------------------------------------------------
+
+#: The conversation of a user who could not run a covered call on MSFT, in
+#: short: what they said over several turns, and the script it makes.
+SAID = (
+    "I want to own MSFT and sell a call on it each month, one at a time.\n"
+    "ATM + 1%\n1. 100% of my shares\n2. halfway between the mid and the bid"
+)
+COVERED_CALL = (
+    'strategy "MSFT covered call"\n'
+    'underlying MSFT  # user: underlying="MSFT"\n'
+    "schedule roll at_expiry\n"
+    "options short call(expiry=nearest, days=30, strike=moneyness, value=101%)\n"
+    "size covered(100%)\n"
+    "costs fill(half_spread=50%)"
+    '  # user: half_spread="halfway between the mid and the bid"\n'
+)
+
+
+def ask_options(model, sentence=SAID, histories=HISTORIES, history=None):
+    return list(
+        run_strategy_assistant(
+            model=model,
+            history=history or [{"role": "user", "content": sentence}],
+            current_script=None,
+            histories=histories,
+        )
+    )
+
+
+def test_a_script_over_options_is_offered_with_its_root_and_no_universe():
+    events = ask_options(FakeModel(fenced(COVERED_CALL)))
+    script = events[-2]
+    assert script["type"] == "script" and script["valid"], script["errors"]
+    assert script["underlying"] == "MSFT" and script["universe"] is None
+    assert 'the root "MSFT"' in script["read_back"]
+    StrategyChatEvent.model_validate(script)
+
+
+def test_an_option_root_not_stored_is_said_and_never_asks_for_a_universe():
+    """The page used to answer `the universe "None" is not one this page reads`."""
+    result = check_strategy(COVERED_CALL, SAID, HISTORIES[:2])
+    (error,) = result.errors
+    assert error["line"] == 2
+    assert "MSFT has no option history here" in error["message"]
+    assert "SPX, SPY" in error["message"]
+    assert "universe" not in error["message"]
+
+
+def test_the_half_spread_is_the_user_s_choice():
+    script = COVERED_CALL.replace(
+        '  # user: half_spread="halfway between the mid and the bid"', ""
+    )
+    (error,) = check_strategy(script, SAID, HISTORIES).errors
+    assert error["line"] == 6 and "fill's half_spread" in error["message"]
+
+
+def test_everything_missing_is_asked_at_once():
+    reply = (
+        "```question\nWhich strike?\n- At the money\n- 1% above the price\n"
+        "At which price does each sale go through?\n- The middle\n- The bid\n```"
+    )
+    events = ask_options(FakeModel(reply), "A covered call on MSFT")
+    asked = next(e for e in events if e["type"] == "question")["questions"]
+    assert [q["question"] for q in asked] == [
+        "Which strike?",
+        "At which price does each sale go through?",
+    ]
+    assert asked[1]["options"] == ["The middle", "The bid"]
+    block = "\n".join(f"Question {k}?\n- a" for k in range(6))
+    assert len(agent.parse_questions(block)) == agent.MAX_QUESTIONS
+    assert agent.parse_questions("A question\non two lines")[0] == {
+        "question": "A question on two lines",
+        "options": [],
+    }
+
+
+def test_a_summary_is_answered_in_text_from_what_the_page_refused():
+    """The page's refusal is in the conversation the client sends."""
+    history = [
+        {"role": "user", "content": SAID},
+        {
+            "role": "assistant",
+            "content": fenced(COVERED_CALL)
+            + "\n[The page refused this draft]\nline 2, column 1: no history",
+        },
+        {"role": "user", "content": "Write a summary of what we chose and the issue"},
+    ]
+    summary = "You hold MSFT.\n```text\n" + COVERED_CALL + "```\nRefused: no history"
+    model = FakeModel(summary)
+    events = ask_options(model, history=history)
+    assert set(types(events)) == {"delta", "done"}
+    assert "[The page refused this draft]" in model.calls[0][1]["content"]
+
+
+def test_the_prompt_says_which_options_are_stored_and_what_it_must_not_do():
+    prompt = build_system_prompt(current_script=None, histories=HISTORIES)
+    assert "* MSFT: 2023-06-01 to 2026-12-30; stock or ETF, covered calls" in prompt
+    assert "[The page refused this draft]" in prompt
+    assert "ASK EVERYTHING" in prompt and "one thing at a time" not in prompt
+    assert "NOT a\n    percentage of the option's price" in prompt
+    unread = build_system_prompt(current_script=None, histories=None)
+    assert "cannot be read at the moment" in unread and "* MSFT:" not in unread
 
 
 # --- the period -------------------------------------------------------------

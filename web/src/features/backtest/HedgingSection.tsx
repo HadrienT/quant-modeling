@@ -27,9 +27,10 @@ export function HedgingSection() {
 	return (
 		<div className="flex flex-col gap-4">
 			<p className="text-sm text-ink-secondary">
-				A bought option delta-hedged until maturity in a market whose model is
-				known: what is left of the P&L under each hedge, on the same paths. The
-				world is simulated, so this measures the hedges, not a history.
+				When you sell an option, you hedge it: you hold some of the underlying
+				and adjust it as the price moves. The hedge is never perfect. This page
+				simulates thousands of markets, hedges the option in each, and shows
+				what you are left with and what to charge for it.
 			</p>
 			<HedgingControls
 				running={busy}

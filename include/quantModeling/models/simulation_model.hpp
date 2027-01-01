@@ -55,12 +55,21 @@ namespace quantModeling
         std::vector<Time> times; ///< end of each drawing step, strictly increasing, > 0
         std::size_t factors = 0;
         std::size_t stride = 0;
+        /// Draws after the blocks that belong to no step (jumps drawn once per
+        /// date): only the Brownian bridge reads past them (bridges()).
+        std::size_t tail = 0;
 
         bool empty() const { return factors == 0 || times.empty(); }
         /// The layout describes exactly `dim` gaussians.
         bool covers(std::size_t dim) const
         {
-            return !empty() && stride >= factors && times.size() * stride == dim;
+            return tail == 0 && bridges(dim);
+        }
+        /// The same with the tail: what a bridge over the blocks needs, which
+        /// leaves the tail's coordinates as they are.
+        bool bridges(std::size_t dim) const
+        {
+            return !empty() && stride >= factors && times.size() * stride + tail == dim;
         }
     };
 
