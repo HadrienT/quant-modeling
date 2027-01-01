@@ -391,8 +391,8 @@ export interface paths {
         };
         /**
          * Backtest Options History
-         * @description The option roots an option strategy can run on, with the days each source
-         *     has.
+         * @description The option roots an option strategy can run on, with the days stored and
+         *     whose chains they come from.
          */
         get: operations["backtest_options_history"];
         put?: never;
@@ -6287,7 +6287,7 @@ export interface components {
         };
         /**
          * OptionHistory
-         * @description The days one source has a root's option chains for, with forwards.
+         * @description The days a root has option chains for, with forwards.
          */
         OptionHistory: {
             /**
@@ -6312,8 +6312,11 @@ export interface components {
             max_years: number;
             /** Root */
             root: string;
-            /** Source */
-            source: string;
+            /**
+             * Sources
+             * @description Whose chains each part of these days comes from.
+             */
+            sources: components["schemas"]["SourceSpan"][];
         };
         /** OptionJournal */
         OptionJournal: {
@@ -6421,8 +6424,11 @@ export interface components {
             };
             /** Root */
             root: string;
-            /** Source */
-            source: string;
+            /**
+             * Sources
+             * @description Whose chains were read, in the order of the days.
+             */
+            sources: components["schemas"]["SourceUsed"][];
         };
         /** OptionStrategyRequest */
         OptionStrategyRequest: {
@@ -6461,11 +6467,9 @@ export interface components {
             script: string;
             /**
              * Source
-             * @description Whose end-of-day chains: OptionsDX 2010-2023, ThetaData from 2023-06, the GitHub mirror (ETFs) 2008-2025. One source per run.
-             * @default thetadata
-             * @enum {string}
+             * @description Whose end-of-day chains. None, the default: the sources as one history, each day from the preferred one that has it (the response says which). One name: that source alone, to compare two of them.
              */
-            source: "optionsdx" | "thetadata" | "github-mirror";
+            source?: ("thetadata" | "github-mirror" | "optionsdx") | null;
             /**
              * Start
              * Format: date
@@ -9654,6 +9658,50 @@ export interface components {
             unrealised: number;
             /** Warnings */
             warnings: string[];
+        };
+        /**
+         * SourceSpan
+         * @description Consecutive days whose chains come from one source.
+         */
+        SourceSpan: {
+            /**
+             * First
+             * Format: date
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             */
+            last: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "thetadata" | "github-mirror" | "optionsdx";
+        };
+        /** SourceUsed */
+        SourceUsed: {
+            /**
+             * First
+             * Format: date
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             */
+            last: string;
+            /**
+             * Mark Change
+             * @description On the first day, what the contract held was worth on this source's quotes less what it was worth on those of the source before, which has that day too. None: the first source, no contract held, or no quote of it on both.
+             */
+            mark_change?: number | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "thetadata" | "github-mirror" | "optionsdx";
         };
         /**
          * SpotVolatilityPoint

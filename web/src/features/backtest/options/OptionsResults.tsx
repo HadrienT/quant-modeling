@@ -3,6 +3,7 @@ import { formatDuration, formatNumber, formatSigned } from "@/shared/format";
 import { PanelHeader } from "@/shared/ui";
 import { GrowthChart } from "@/shared/viz";
 import { PNL_PARTS, unusableDates } from "./form";
+import { DataSources } from "./DataSources";
 import { OptionsJournal } from "./OptionsJournal";
 import { UnusableDays } from "./UnusableDays";
 
@@ -86,9 +87,8 @@ export function OptionsResults({ data }: { data: BacktestOptions }) {
 					{formatNumber(data.parity_checks, "integer")}
 				</dd>
 				<dt className="text-ink-muted">Data</dt>
-				<dd className="font-mono break-all text-ink">
-					{data.data.root} · {data.data.source} ·{" "}
-					{data.data.fingerprints.options?.slice(0, 12)}
+				<dd className="text-ink">
+					<DataSources data={data.data} />
 				</dd>
 				<dt className="text-ink-muted">Engine</dt>
 				<dd className="font-mono text-ink">

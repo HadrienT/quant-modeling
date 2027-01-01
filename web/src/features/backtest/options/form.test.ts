@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+	DEFAULT_FORM,
 	DEFAULT_SCRIPT,
 	optionsRequest,
 	planRun,
 	rootOf,
+	runProblem,
 	withRoot,
 } from "./form";
 import { HISTORIES } from "./optionHistory.test-utils";
@@ -14,7 +16,7 @@ options short call(expiry=nearest, days=30, strike=moneyness, value=101%)
 `;
 const plan = (script: string, start: string, end: string) => {
 	const run = planRun(script, { start, end }, HISTORIES, 1e6);
-	return run && [run.source, run.start, run.end];
+	return run && [run.start, run.end];
 };
 
 describe("the run of an option script on the page's period", () => {
@@ -26,18 +28,17 @@ describe("the run of an option script on the page's period", () => {
 
 	it("keeps the days stored", () => {
 		expect(plan(COVERED, "2008-01-02", "2026-12-31")).toEqual([
-			"thetadata",
 			"2023-06-01",
 			"2026-12-30",
 		]);
 	});
 
-	it("takes the source that covers most of it, the last years of a long one", () => {
-		expect(plan(DEFAULT_SCRIPT, "2012-01-02", "2013-01-02")?.[0]).toBe(
-			"optionsdx",
-		);
+	it("crosses a change of source, and keeps the last years of a long one", () => {
+		expect(plan(DEFAULT_SCRIPT, "2022-06-01", "2024-05-31")).toEqual([
+			"2022-06-01",
+			"2024-05-31",
+		]);
 		expect(plan(DEFAULT_SCRIPT, "2010-01-04", "2026-12-30")).toEqual([
-			"thetadata",
 			"2024-12-30",
 			"2026-12-30",
 		]);
@@ -62,5 +63,19 @@ describe("the run of an option script on the page's period", () => {
 			root: "MSFT",
 			max_expiry_days: 135,
 		});
+	});
+
+	it("says why a run cannot start", () => {
+		const problem = (start: string, end: string, script = DEFAULT_SCRIPT) =>
+			runProblem({ ...DEFAULT_FORM, script, start, end }, HISTORIES);
+		expect(problem("2022-06-01", "2024-05-31")).toBeNull();
+		expect(problem("2022-06-01", "2024-07-31")).toMatch(/at most 2 years/);
+		expect(problem("2009-06-01", "2010-07-31")).toMatch(
+			/stored from 2010-01-04 to 2026-12-30/,
+		);
+		expect(problem("2024-06-01", "2024-05-31")).toMatch(/before the end date/);
+		expect(problem("2024-01-02", "2025-01-02", "underlying TSLA\n")).toMatch(
+			/No option history is stored for TSLA/,
+		);
 	});
 });

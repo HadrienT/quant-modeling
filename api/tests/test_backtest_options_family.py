@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import numpy as np
@@ -284,6 +284,11 @@ def test_an_option_trial_is_not_promotable(store, client):  # noqa: F811
 
 def _patch_options(patch, fake) -> None:
     patch.setattr(db, "index_closes", fake.closes)
+    patch.setattr(
+        db,
+        "option_history_coverage",
+        lambda: [("thetadata", "^SPX", date(2023, 6, 1), date(2026, 12, 30))],
+    )
     patch.setattr(db, "option_history_terms", fake.terms)
     patch.setattr(db, "option_history_quotes", fake.quotes)
     patch.setattr(db, "final_settlements", fake.settlements)

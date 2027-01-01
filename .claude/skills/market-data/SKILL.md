@@ -64,7 +64,9 @@ through `api/app/option_history.py`:
 
 Both give the same arrays, so the same fingerprint and the same replay
 (`api/tests/test_option_history.py`). The registries, `chain_history_iv_expiries`
-and the settlements are always read from Postgres. A new reader of the two tables
+and the settlements are always read from Postgres. `/api/backtest/options` reads the
+sources as one history, one source a day (`options.joined`, WP 24 "One option
+history"): never ask a user to pick one. A new reader of the two tables
 goes through this module: they are to be dropped from Postgres.
 `api/app/option_files.py` is data-ingest's reader copied byte for byte: change it
 there, then copy it.

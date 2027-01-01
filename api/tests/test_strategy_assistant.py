@@ -52,9 +52,9 @@ BAD = GOOD.replace("rebalance monthly", "rebalance montly")
 HISTORIES = [
     OptionHistory(
         root=root,
-        source="thetadata",
         first="2023-06-01",
         last="2026-12-30",
+        sources=[dict(source="thetadata", first="2023-06-01", last="2026-12-30")],
         european=european,
         max_years=years,
     )

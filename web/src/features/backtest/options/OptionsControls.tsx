@@ -5,16 +5,16 @@ import {
 	type OptionsForm,
 	ROOT_TITLES,
 	rootOf,
-	type Source,
-	SOURCES,
+	runProblem,
 	withRoot,
 } from "./form";
 
 /**
  * The option strategy's inputs: the script (quant-backtest B18's grammar),
  * then the chain it runs on: the root, which is the script's own `underlying`
- * line, a source that has it, the window, and the filter of the chain read,
- * which the engine prints in its conventions.
+ * line, the window, and the filter of the chain read, which the engine prints
+ * in its conventions. Whose chains are read is not asked: the server joins the
+ * sources into one history, and the result says which.
  */
 export function OptionsControls({
 	initial,
@@ -23,7 +23,7 @@ export function OptionsControls({
 	onRun,
 }: {
 	initial: OptionsForm;
-	/** The roots stored, with the days each source has. */
+	/** The roots stored, with their days. */
 	histories: OptionHistory[];
 	running: boolean;
 	onRun: (form: OptionsForm) => void;
@@ -31,20 +31,9 @@ export function OptionsControls({
 	const [f, setF] = useState<OptionsForm>(initial);
 	const set = (key: keyof OptionsForm) => (e: { target: { value: string } }) =>
 		setF((prev) => ({ ...prev, [key]: e.target.value }));
-	const years =
-		(Date.parse(f.end) - Date.parse(f.start)) / (365.25 * 86_400_000);
 	const root = rootOf(f.script);
-	const held = histories.filter((h) => h.root === root);
-	const chain = held.find((h) => h.source === f.source) ?? held[0];
-	const problem = !chain
-		? root
-			? `No option history is stored for ${root}.`
-			: "The script names no underlying."
-		: !(years > 0)
-			? "The start date must be before the end date."
-			: years > chain.max_years + 0.01
-				? `A run on ${root} covers at most ${chain.max_years} years.`
-				: null;
+	const held = histories.find((h) => h.root === root);
+	const problem = runProblem(f, histories);
 
 	return (
 		<div className="flex flex-col gap-4 rounded-md border border-hairline bg-surface p-4">
@@ -65,7 +54,7 @@ export function OptionsControls({
 			<div className="flex flex-wrap items-end gap-3">
 				<Segmented
 					label="Root"
-					options={[...new Set(histories.map((h) => h.root))].map((r) => ({
+					options={histories.map(({ root: r }) => ({
 						value: r,
 						label: r,
 						title: ROOT_TITLES[r] ?? "Covered calls only",
@@ -75,20 +64,11 @@ export function OptionsControls({
 						setF((p) => ({ ...p, script: withRoot(p.script, r) }))
 					}
 				/>
-				<Segmented
-					label="Source"
-					options={held.map((h) => ({
-						value: h.source as Source,
-						...SOURCES[h.source as Source],
-					}))}
-					value={chain?.source as Source | undefined}
-					onChange={(source) => setF((p) => ({ ...p, source }))}
-				/>
-				{chain && (
+				{held && (
 					<span className="text-xs text-ink-muted">
 						Stored from{" "}
 						<span className="font-mono">
-							{chain.first} to {chain.last}
+							{held.first} to {held.last}
 						</span>
 					</span>
 				)}
@@ -124,9 +104,7 @@ export function OptionsControls({
 				<Button
 					size="lg"
 					className="max-sm:w-full"
-					onClick={() =>
-						chain && onRun({ ...f, source: chain.source as Source })
-					}
+					onClick={() => onRun(f)}
 					disabled={running || problem !== null}
 				>
 					{running ? "Running…" : "Run the option strategy"}
