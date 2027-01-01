@@ -73,13 +73,15 @@ def settings(name: str) -> list[Setting]:
 RULES = ("delta", "Leland", "Whalley-Wilmott", "Hodges-Neuberger")
 
 
-def validated(count: int, args: tuple[str, float, Setting]) -> float:
-    """The CVaR of a rule on the validation paths."""
+def validated(
+    count: int, args: tuple[str, float, Setting], measure: str = "cvar95"
+) -> float:
+    """The risk of a rule on the validation paths."""
     torch.set_num_threads(1)
     name, cost, setting = args
     market = draw(STEPS, count, VALIDATION[1])
     pnl, _ = outcome(market, stopped(rule(name, cost, setting)), cost)
-    return risk.cvar(pnl, 0.95).value
+    return terms(pnl, measure)[0]
 
 
 def finer(aversion: float) -> list[Setting]:

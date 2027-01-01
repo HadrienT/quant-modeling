@@ -9,11 +9,12 @@ import torch
 
 from qmml import paths, risk
 from qmml.barrier import EveryOther, TableBand, UntilKnockOut, UpAndOutCall, table
+from qmml.barrier_tail_bench import two_groups
 from qmml.classical_hedges import Call
 from qmml.deep_hedging_test import compare, terms
 from qmml.hedging import replay
 from qmml.learned_barrier_hedge import BarrierBandPolicy
-from qmml.learned_hedge import TrainingSettings, batch_cvar, train
+from qmml.learned_hedge import TrainingSettings, batch_cvar, batch_mix, train
 from qmml.optimal_barrier_hedge import knocked_out, solve_barrier
 from qmml.optimal_hedge import solve
 
@@ -291,3 +292,92 @@ def test_aware_policy_without_its_weight_on_the_gains_is_the_blind_one(market):
             for p in (blind, aware)
         )
     assert torch.allclose(a, b, atol=1e-12)
+
+
+def losses_with(settings, late=None, aware=False):
+    policy = BarrierBandPolicy(OPTION, 8, aware, 124.0)
+    found = train(
+        lambda count, seed: paths.black_scholes(count, 16, seed, 100.0, 0.2, 0.25),
+        OPTION.payoff,
+        policy,
+        0.01,
+        batch_cvar(0.95),
+        settings,
+        late=late,
+    )
+    return found, policy
+
+
+def test_warm_up_makes_the_first_steps_small():
+    plain, fast = losses_with(TrainingSettings(1, 256, 0.02))
+    _, slow = losses_with(TrainingSettings(1, 256, 0.02, warmup=9))
+    start = BarrierBandPolicy(OPTION, 8, False, 124.0)
+    start.start(0)
+    for a, b, c in zip(start.parameters(), fast.parameters(), slow.parameters()):
+        assert torch.allclose(c - a, 0.1 * (b - a), rtol=1e-6, atol=1e-12)
+
+
+def test_warm_up_leaves_the_schedule_as_it_was_afterwards(monkeypatch):
+    rates = []
+    step = torch.optim.Adam.step
+
+    def spy(self, *args, **kwargs):
+        rates.append(self.param_groups[0]["lr"])
+        return step(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.Adam, "step", spy)
+    losses_with(TrainingSettings(8, 64, 0.02))
+    losses_with(TrainingSettings(8, 64, 0.02, warmup=3))
+    plain, warm = rates[:8], rates[8:]
+    assert warm[3:] == pytest.approx(plain[3:], rel=1e-12)
+    assert warm[:3] == pytest.approx([r * k / 4 for k, r in enumerate(plain[:3], 1)])
+
+
+def test_clip_bounds_the_gradient_adam_sees(monkeypatch):
+    norms = []
+    step = torch.optim.Adam.step
+
+    def spy(self, *args, **kwargs):
+        grads = [p.grad for g in self.param_groups for p in g["params"]]
+        norms.append(torch.cat([g.flatten() for g in grads]).norm().item())
+        return step(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.Adam, "step", spy)
+    losses_with(TrainingSettings(3, 256, 0.02))
+    assert min(norms) > 0.5
+    norms.clear()
+    losses_with(TrainingSettings(3, 256, 0.02, clip=0.5))
+    assert norms == pytest.approx([0.5] * 3, rel=1e-4)
+
+
+def test_late_risk_comes_in_over_the_second_third():
+    # With nothing learned, the loss is the blend of the two risks.
+    settings = TrainingSettings(9, 256, 0.0, final_lr=0.0)
+    first, _ = losses_with(settings)
+    blended, _ = losses_with(settings, late=lambda pnl: batch_cvar(0.95)(pnl) + 6.0)
+    extra = [b - a for a, b in zip(first, blended)]
+    assert extra == pytest.approx([0, 0, 0, 2, 4, 6, 6, 6, 6], abs=1e-9)
+
+
+def test_mixed_risk_is_the_same_in_training_and_in_the_test(market):
+    pnl = -OPTION.payoff(market.spots)[:10_000]
+    by_hand = 0.5 * (risk.cvar(pnl, 0.95).value + risk.cvar(pnl, 0.99).value)
+    value, parts = terms(pnl, "mix")
+    assert value == pytest.approx(by_hand, rel=1e-12)
+    assert parts.mean().item() == pytest.approx(by_hand, rel=1e-12)
+    assert batch_mix(0.95, 0.99, 0.5)(pnl).item() == pytest.approx(by_hand, rel=1e-12)
+    # A tail of a thousandth is read from its name.
+    assert terms(pnl, "cvar99.9")[0] == pytest.approx(risk.cvar(pnl, 0.999).value)
+
+
+def test_two_groups_of_networks_count_the_spread_of_both():
+    noise = torch.zeros(1000, dtype=torch.float64)
+    steady = [(1.0 + d, noise) for d in (-0.02, -0.01, 0.0, 0.01, 0.02)]
+    spread = [(2.0 + d, noise) for d in (-0.2, -0.1, 0.0, 0.1, 0.2)]
+    a, b = two_groups(steady, spread), two_groups(spread, steady)
+    assert a["mean"] == pytest.approx(-1.0) and b["mean"] == pytest.approx(1.0)
+    assert a["half_width"] == pytest.approx(b["half_width"], rel=1e-9)
+    assert a["half_width"] == pytest.approx(
+        2.7764451 * math.sqrt(0.02525 / 5), rel=1e-5
+    )
+    assert a["p_not_better"] < 0.001 < 0.999 < b["p_not_better"]
