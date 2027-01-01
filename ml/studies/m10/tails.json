@@ -1,0 +1,744 @@
+{
+ "test": {
+  "0.0005": {
+   "Hodges-Neuberger": {
+    "cvar95": 1.6838494923089433,
+    "cvar99": 2.2024837824714045,
+    "worst": -5.459956133675856,
+    "lowest_position": -2.917625782985244,
+    "worst_paths_gains_long": 5.658930484268082,
+    "worst_paths_gains_short": 0.5005715528240758,
+    "worst_paths_payoff": 11.79414584466374,
+    "worst_path_gain_short": 3.6371321176428317,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 1": {
+    "cvar95": 1.4756162085345905,
+    "cvar99": 2.0718145442781553,
+    "worst": -12.409122203497782,
+    "lowest_position": -4.309581710040208,
+    "worst_paths_gains_long": 7.6110304262078445,
+    "worst_paths_gains_short": -2.033974856808875,
+    "worst_paths_payoff": 12.50233911390303,
+    "worst_path_gain_short": -1.9094183741009134,
+    "worst_path_payoff": 19.721929120134504
+   },
+   "network, seed 1": {
+    "cvar95": 1.5748317458345915,
+    "cvar99": 2.128551000946246,
+    "worst": -7.064667949237135,
+    "lowest_position": -3.0205590235791897,
+    "worst_paths_gains_long": 8.456129105122614,
+    "worst_paths_gains_short": -0.7446998350151942,
+    "worst_paths_payoff": 13.81777336728203,
+    "worst_path_gain_short": 2.9435508132911687,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 2": {
+    "cvar95": 1.4493487325604326,
+    "cvar99": 2.0831339376997087,
+    "worst": -14.713630729219338,
+    "lowest_position": -4.316007123107433,
+    "worst_paths_gains_long": 7.142149418822576,
+    "worst_paths_gains_short": -1.7394520138157,
+    "worst_paths_payoff": 12.466366684168452,
+    "worst_path_gain_short": -4.2052887949262,
+    "worst_path_payoff": 19.721929120134504
+   },
+   "network, seed 2": {
+    "cvar95": 1.5695143202011328,
+    "cvar99": 2.1240472266527046,
+    "worst": -7.105224111882196,
+    "lowest_position": -2.976668195587653,
+    "worst_paths_gains_long": 8.534545632623757,
+    "worst_paths_gains_short": -0.9836110444821686,
+    "worst_paths_payoff": 13.699325083744045,
+    "worst_path_gain_short": 3.0527145909962914,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 3": {
+    "cvar95": 1.4623129837176039,
+    "cvar99": 2.0589545707674515,
+    "worst": -14.142900585865961,
+    "lowest_position": -4.279283782042959,
+    "worst_paths_gains_long": 6.459817493536864,
+    "worst_paths_gains_short": -1.6670332576868065,
+    "worst_paths_payoff": 11.68357771828338,
+    "worst_path_gain_short": -3.7391844991687373,
+    "worst_path_payoff": 19.721929120134504
+   },
+   "network, seed 3": {
+    "cvar95": 1.5693236695718003,
+    "cvar99": 2.1264301040938443,
+    "worst": -7.034049643836871,
+    "lowest_position": -4.043571364401137,
+    "worst_paths_gains_long": 8.722761743637912,
+    "worst_paths_gains_short": -0.7713032235033596,
+    "worst_paths_payoff": 14.056271408561061,
+    "worst_path_gain_short": -2.0888462800269894,
+    "worst_path_payoff": 19.694489535210778
+   },
+   "aware, seed 4": {
+    "cvar95": 1.4319632863883096,
+    "cvar99": 2.0855414529602814,
+    "worst": -16.228577753644785,
+    "lowest_position": -4.508230137400381,
+    "worst_paths_gains_long": 6.93922848618934,
+    "worst_paths_gains_short": -1.886051238151022,
+    "worst_paths_payoff": 12.324075746727104,
+    "worst_path_gain_short": -2.8356716465378935,
+    "worst_path_payoff": 19.709294512411773
+   },
+   "network, seed 4": {
+    "cvar95": 1.574382118394396,
+    "cvar99": 2.1420640778495907,
+    "worst": -7.148527097179448,
+    "lowest_position": -3.031052319333031,
+    "worst_paths_gains_long": 8.508036831674008,
+    "worst_paths_gains_short": -0.8822643189860186,
+    "worst_paths_payoff": 13.806153331053343,
+    "worst_path_gain_short": 2.985265948619147,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 5": {
+    "cvar95": 1.4532045135339524,
+    "cvar99": 2.0499773703509434,
+    "worst": -13.870899931148765,
+    "lowest_position": -4.307768836012895,
+    "worst_paths_gains_long": 5.602921329440951,
+    "worst_paths_gains_short": -2.6106835302470315,
+    "worst_paths_payoff": 9.75961975131652,
+    "worst_path_gain_short": -3.5174581748897142,
+    "worst_path_payoff": 19.721929120134504
+   },
+   "network, seed 5": {
+    "cvar95": 1.5732925243598863,
+    "cvar99": 2.12646928945124,
+    "worst": -7.017843074206931,
+    "lowest_position": -3.1328575181410954,
+    "worst_paths_gains_long": 8.422626306331436,
+    "worst_paths_gains_short": -1.2186587407305955,
+    "worst_paths_payoff": 13.329248396262724,
+    "worst_path_gain_short": 3.0071293579259195,
+    "worst_path_payoff": 19.131447096267323
+   }
+  },
+  "0.002": {
+   "Hodges-Neuberger": {
+    "cvar95": 2.1116079249951802,
+    "cvar99": 2.585314334414998,
+    "worst": -5.101313418297655,
+    "lowest_position": -2.4990741941894976,
+    "worst_paths_gains_long": 5.193683857063754,
+    "worst_paths_gains_short": 0.4343338479439869,
+    "worst_paths_payoff": 11.029233055259033,
+    "worst_path_gain_short": 3.1452377710481816,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 1": {
+    "cvar95": 2.3274700644208135,
+    "cvar99": 2.7698707380977314,
+    "worst": -5.360786986086149,
+    "lowest_position": -0.20421624612715766,
+    "worst_paths_gains_long": 5.319960277033093,
+    "worst_paths_gains_short": -0.007877463555477299,
+    "worst_paths_payoff": 11.365262827576496,
+    "worst_path_gain_short": 0.0,
+    "worst_path_payoff": 18.730610713585122
+   },
+   "network, seed 1": {
+    "cvar95": 1.988157120697273,
+    "cvar99": 2.5538530798892687,
+    "worst": -8.203026673221803,
+    "lowest_position": -2.845357216173383,
+    "worst_paths_gains_long": 8.672396390637,
+    "worst_paths_gains_short": 0.5403889026318321,
+    "worst_paths_payoff": 14.72716652592776,
+    "worst_path_gain_short": 2.946069095320899,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 2": {
+    "cvar95": 1.8972261266576493,
+    "cvar99": 2.542665333708689,
+    "worst": -16.077262017402745,
+    "lowest_position": -3.8678004823989474,
+    "worst_paths_gains_long": 8.295261426694925,
+    "worst_paths_gains_short": -0.08294894307607077,
+    "worst_paths_payoff": 14.616269579904674,
+    "worst_path_gain_short": -2.970096075589115,
+    "worst_path_payoff": 19.709294512411773
+   },
+   "network, seed 2": {
+    "cvar95": 1.9799500259971974,
+    "cvar99": 2.5520311935204996,
+    "worst": -7.953816386759923,
+    "lowest_position": -2.908474081318876,
+    "worst_paths_gains_long": 8.653447623744512,
+    "worst_paths_gains_short": 0.7683059683722354,
+    "worst_paths_payoff": 14.906605629053958,
+    "worst_path_gain_short": 3.2676725433138056,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 3": {
+    "cvar95": 1.9141539548842388,
+    "cvar99": 2.5180435891155706,
+    "worst": -14.972269936404105,
+    "lowest_position": -3.4401213572070724,
+    "worst_paths_gains_long": 8.407242194588248,
+    "worst_paths_gains_short": -0.36010663233277723,
+    "worst_paths_payoff": 14.241228530835635,
+    "worst_path_gain_short": -1.7469911337233994,
+    "worst_path_payoff": 19.709294512411773
+   },
+   "network, seed 3": {
+    "cvar95": 1.9803896126704332,
+    "cvar99": 2.5368704433329747,
+    "worst": -7.978068999785981,
+    "lowest_position": -2.9643189208041405,
+    "worst_paths_gains_long": 8.540540040921096,
+    "worst_paths_gains_short": 0.5483196423014524,
+    "worst_paths_payoff": 14.552946780235343,
+    "worst_path_gain_short": 3.127407772144909,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 4": {
+    "cvar95": 1.909821559558029,
+    "cvar99": 2.580923936617316,
+    "worst": -17.71980268396264,
+    "lowest_position": -3.246245434384585,
+    "worst_paths_gains_long": 8.19170032116338,
+    "worst_paths_gains_short": -0.8684650054869641,
+    "worst_paths_payoff": 13.975960689445017,
+    "worst_path_gain_short": -5.22871862526922,
+    "worst_path_payoff": 19.709294512411773
+   },
+   "network, seed 4": {
+    "cvar95": 1.9853463885790648,
+    "cvar99": 2.5607666165976184,
+    "worst": -8.023553330224837,
+    "lowest_position": -2.8959261878703084,
+    "worst_paths_gains_long": 8.776911883858842,
+    "worst_paths_gains_short": 0.34732501364292,
+    "worst_paths_payoff": 14.632853629720584,
+    "worst_path_gain_short": 3.0831602309637702,
+    "worst_path_payoff": 19.131447096267323
+   },
+   "aware, seed 5": {
+    "cvar95": 1.8908598748420804,
+    "cvar99": 2.5177079742990784,
+    "worst": -15.266429562756384,
+    "lowest_position": -3.9343046823572436,
+    "worst_paths_gains_long": 7.099155977770963,
+    "worst_paths_gains_short": -1.1465406074621973,
+    "worst_paths_payoff": 12.309809295307423,
+    "worst_path_gain_short": -2.353463882681122,
+    "worst_path_payoff": 19.709294512411773
+   },
+   "network, seed 5": {
+    "cvar95": 1.9836990232222032,
+    "cvar99": 2.5504338773529884,
+    "worst": -8.038674108443802,
+    "lowest_position": -2.8779469375014894,
+    "worst_paths_gains_long": 8.63000697905732,
+    "worst_paths_gains_short": -0.14765623563252042,
+    "worst_paths_payoff": 13.938370324576436,
+    "worst_path_gain_short": 3.2290610520695986,
+    "worst_path_payoff": 19.131447096267323
+   }
+  },
+  "0.01": {
+   "Hodges-Neuberger": {
+    "cvar95": 3.59284757003475,
+    "cvar99": 4.078505808214971,
+    "worst": -6.3440866744602715,
+    "lowest_position": -1.7378978704020698,
+    "worst_paths_gains_long": 5.33119935555273,
+    "worst_paths_gains_short": 0.08785427100684329,
+    "worst_paths_payoff": 11.317808463294048,
+    "worst_path_gain_short": 0.0,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "aware, seed 1": {
+    "cvar95": 3.471214014362454,
+    "cvar99": 4.21182040412976,
+    "worst": -15.37186488039327,
+    "lowest_position": -2.183285328851761,
+    "worst_paths_gains_long": 10.058698130388125,
+    "worst_paths_gains_short": 0.5209058014037484,
+    "worst_paths_payoff": 17.402891363582068,
+    "worst_path_gain_short": -1.9612222665291337,
+    "worst_path_payoff": 19.709294512411773
+   },
+   "network, seed 1": {
+    "cvar95": 3.5053752869549317,
+    "cvar99": 4.157966314598936,
+    "worst": -11.940037314207602,
+    "lowest_position": -1.9136089759384165,
+    "worst_paths_gains_long": 10.29017848165011,
+    "worst_paths_gains_short": 1.4239938368963476,
+    "worst_paths_payoff": 17.297712476146895,
+    "worst_path_gain_short": -0.8556749024494297,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "aware, seed 2": {
+    "cvar95": 3.4975948779990302,
+    "cvar99": 4.227550482597675,
+    "worst": -13.248017861710126,
+    "lowest_position": -2.197246281285011,
+    "worst_paths_gains_long": 10.480506221400091,
+    "worst_paths_gains_short": 0.9706707648639743,
+    "worst_paths_payoff": 17.91220685163413,
+    "worst_path_gain_short": -1.7972499222107847,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "network, seed 2": {
+    "cvar95": 3.5131115862737574,
+    "cvar99": 4.195288244854182,
+    "worst": -11.414279951086018,
+    "lowest_position": -1.7809080044849124,
+    "worst_paths_gains_long": 10.833956961392948,
+    "worst_paths_gains_short": 1.253955883914591,
+    "worst_paths_payoff": 18.071564483406068,
+    "worst_path_gain_short": -0.9276068452003274,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "aware, seed 3": {
+    "cvar95": 3.491882705842849,
+    "cvar99": 4.198320723839728,
+    "worst": -13.233444456741887,
+    "lowest_position": -2.4250999183875304,
+    "worst_paths_gains_long": 10.45245512481164,
+    "worst_paths_gains_short": 0.8917414587677037,
+    "worst_paths_payoff": 17.662352960818158,
+    "worst_path_gain_short": -1.61481015400168,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "network, seed 3": {
+    "cvar95": 3.515191979283242,
+    "cvar99": 4.189491846412317,
+    "worst": -11.542820835031957,
+    "lowest_position": -1.9071418178080581,
+    "worst_paths_gains_long": 10.74342324162115,
+    "worst_paths_gains_short": 1.2837629184101118,
+    "worst_paths_payoff": 17.92288716965658,
+    "worst_path_gain_short": -0.8979232645471769,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "aware, seed 4": {
+    "cvar95": 3.4554530197898026,
+    "cvar99": 4.275124517534132,
+    "worst": -12.52666933648608,
+    "lowest_position": -2.2241139952156725,
+    "worst_paths_gains_long": 7.785720049456797,
+    "worst_paths_gains_short": 0.547427072010466,
+    "worst_paths_payoff": 15.427787245098843,
+    "worst_path_gain_short": -1.343889951428371,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "network, seed 4": {
+    "cvar95": 3.5068814679828355,
+    "cvar99": 4.180274245308452,
+    "worst": -12.059908326112794,
+    "lowest_position": -2.1369268350464257,
+    "worst_paths_gains_long": 10.65810522871287,
+    "worst_paths_gains_short": 1.2368488716191883,
+    "worst_paths_payoff": 17.618107900954065,
+    "worst_path_gain_short": -0.8497380563722299,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "aware, seed 5": {
+    "cvar95": 3.467454289586589,
+    "cvar99": 4.228929212622531,
+    "worst": -13.573385315836754,
+    "lowest_position": -2.1274949056237404,
+    "worst_paths_gains_long": 9.434826431996415,
+    "worst_paths_gains_short": 1.0135357086303076,
+    "worst_paths_payoff": 16.946793953472447,
+    "worst_path_gain_short": -1.9619050876384065,
+    "worst_path_payoff": 19.813742797694545
+   },
+   "network, seed 5": {
+    "cvar95": 3.5190433858865977,
+    "cvar99": 4.205879845637973,
+    "worst": -11.419751848927678,
+    "lowest_position": -1.760330088199435,
+    "worst_paths_gains_long": 10.652235946992636,
+    "worst_paths_gains_short": 1.2645822644495563,
+    "worst_paths_payoff": 17.950931305808005,
+    "worst_path_gain_short": -0.6306134769091043,
+    "worst_path_payoff": 19.813742797694545
+   }
+  }
+ },
+ "fresh": {
+  "0.0005": {
+   "Hodges-Neuberger": {
+    "cvar95": 1.6850932269583596,
+    "cvar99": 2.2082431142042056,
+    "worst": -6.336791784158338,
+    "lowest_position": -2.9118459012333364,
+    "worst_paths_gains_long": 6.078396267462218,
+    "worst_paths_gains_short": 0.7716947998507893,
+    "worst_paths_payoff": 12.529222104103901,
+    "worst_path_gain_short": 0.2328959781534672,
+    "worst_path_payoff": 16.308200756947272
+   },
+   "aware, seed 1": {
+    "cvar95": 1.4751404173669915,
+    "cvar99": 2.0640135941487467,
+    "worst": -12.285783120509075,
+    "lowest_position": -4.295802124285857,
+    "worst_paths_gains_long": 8.16324457132571,
+    "worst_paths_gains_short": -1.2626756586053391,
+    "worst_paths_payoff": 13.792339882497386,
+    "worst_path_gain_short": -0.3734022167783575,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 1": {
+    "cvar95": 1.5802598815256375,
+    "cvar99": 2.1553758656422155,
+    "worst": -8.666509553533656,
+    "lowest_position": -3.0203828930045082,
+    "worst_paths_gains_long": 9.17618809390691,
+    "worst_paths_gains_short": -0.34133110644385395,
+    "worst_paths_payoff": 15.0688692664963,
+    "worst_path_gain_short": -19.520273954269545,
+    "worst_path_payoff": 0.0
+   },
+   "aware, seed 2": {
+    "cvar95": 1.4500020893202457,
+    "cvar99": 2.0777749967972023,
+    "worst": -14.173708149090485,
+    "lowest_position": -4.326803924983889,
+    "worst_paths_gains_long": 7.557459356588644,
+    "worst_paths_gains_short": -1.3091057844732288,
+    "worst_paths_payoff": 13.312197803178384,
+    "worst_path_gain_short": -2.0592800561845235,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 2": {
+    "cvar95": 1.574448386834294,
+    "cvar99": 2.1519984037726947,
+    "worst": -8.7654342063864,
+    "lowest_position": -2.9765562136438914,
+    "worst_paths_gains_long": 9.019281205987221,
+    "worst_paths_gains_short": -0.3991547606497494,
+    "worst_paths_payoff": 14.890472674411763,
+    "worst_path_gain_short": -1.681774997217374,
+    "worst_path_payoff": 19.928926939127606
+   },
+   "aware, seed 3": {
+    "cvar95": 1.4597091495785477,
+    "cvar99": 2.0448198255668593,
+    "worst": -13.135274405266808,
+    "lowest_position": -4.231903909947546,
+    "worst_paths_gains_long": 7.246629228486922,
+    "worst_paths_gains_short": -1.0504063764224751,
+    "worst_paths_payoff": 13.062729606610148,
+    "worst_path_gain_short": -1.1082099447367657,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 3": {
+    "cvar95": 1.575173866074707,
+    "cvar99": 2.1585388884257353,
+    "worst": -9.932530273630197,
+    "lowest_position": -4.0408373430087945,
+    "worst_paths_gains_long": 9.357988522893422,
+    "worst_paths_gains_short": -1.1093973551516354,
+    "worst_paths_payoff": 14.526416517754317,
+    "worst_path_gain_short": -20.71267477033371,
+    "worst_path_payoff": 0.0
+   },
+   "aware, seed 4": {
+    "cvar95": 1.4302154699436866,
+    "cvar99": 2.072390695928959,
+    "worst": -15.04620754211018,
+    "lowest_position": -4.514980598341154,
+    "worst_paths_gains_long": 7.304246522343619,
+    "worst_paths_gains_short": -1.202989566717885,
+    "worst_paths_payoff": 13.379755133997428,
+    "worst_path_gain_short": -4.626135932498929,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "network, seed 4": {
+    "cvar95": 1.57985246886935,
+    "cvar99": 2.172653549876924,
+    "worst": -8.696288075887056,
+    "lowest_position": -3.0308613511680145,
+    "worst_paths_gains_long": 9.150740044983383,
+    "worst_paths_gains_short": -0.40192596095002914,
+    "worst_paths_payoff": 15.066303862180419,
+    "worst_path_gain_short": -19.509909097790857,
+    "worst_path_payoff": 0.0
+   },
+   "aware, seed 5": {
+    "cvar95": 1.4516888806759973,
+    "cvar99": 2.033791892283203,
+    "worst": -13.728237061218357,
+    "lowest_position": -4.396837841272561,
+    "worst_paths_gains_long": 5.936059904651585,
+    "worst_paths_gains_short": -1.5457928121226343,
+    "worst_paths_payoff": 11.083741279854193,
+    "worst_path_gain_short": -3.7918590201889764,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "network, seed 5": {
+    "cvar95": 1.5791895427653897,
+    "cvar99": 2.1524505544579036,
+    "worst": -9.137409110399929,
+    "lowest_position": -3.132668862269738,
+    "worst_paths_gains_long": 9.172310316276537,
+    "worst_paths_gains_short": -0.7136584974561333,
+    "worst_paths_payoff": 14.694490035015884,
+    "worst_path_gain_short": -19.98263907621938,
+    "worst_path_payoff": 0.0
+   }
+  },
+  "0.002": {
+   "Hodges-Neuberger": {
+    "cvar95": 2.112777676336992,
+    "cvar99": 2.584021686833637,
+    "worst": -5.8870528319981705,
+    "lowest_position": -2.502676035573297,
+    "worst_paths_gains_long": 5.2938231939996765,
+    "worst_paths_gains_short": 0.5782752522571226,
+    "worst_paths_payoff": 11.23840199851079,
+    "worst_path_gain_short": 0.9446460748796164,
+    "worst_path_payoff": 16.308200756947272
+   },
+   "aware, seed 1": {
+    "cvar95": 2.3255368229544007,
+    "cvar99": 2.753840398654991,
+    "worst": -5.044737191477466,
+    "lowest_position": -0.2513345246598372,
+    "worst_paths_gains_long": 5.344529791685083,
+    "worst_paths_gains_short": -0.0059383084210463365,
+    "worst_paths_payoff": 11.337746359901798,
+    "worst_path_gain_short": 0.0,
+    "worst_path_payoff": 18.43553146149766
+   },
+   "network, seed 1": {
+    "cvar95": 1.9913784092741296,
+    "cvar99": 2.569416156337607,
+    "worst": -9.822110066879512,
+    "lowest_position": -2.8456596392255142,
+    "worst_paths_gains_long": 9.62357860840672,
+    "worst_paths_gains_short": 0.696542382807699,
+    "worst_paths_payoff": 16.015065448793877,
+    "worst_path_gain_short": 0.5913007455111612,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "aware, seed 2": {
+    "cvar95": 1.896098344690986,
+    "cvar99": 2.540133731429051,
+    "worst": -14.044950168089189,
+    "lowest_position": -3.8517680833219257,
+    "worst_paths_gains_long": 8.489953789708354,
+    "worst_paths_gains_short": 0.14374854893084582,
+    "worst_paths_payoff": 15.099312272423253,
+    "worst_path_gain_short": -3.8751372870584238,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "network, seed 2": {
+    "cvar95": 1.981384598060564,
+    "cvar99": 2.5596933911790725,
+    "worst": -10.38334065195326,
+    "lowest_position": -2.9083417128741536,
+    "worst_paths_gains_long": 9.431072198922514,
+    "worst_paths_gains_short": 0.6206026705269562,
+    "worst_paths_payoff": 15.725786099441217,
+    "worst_path_gain_short": 0.1371057711249275,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "aware, seed 3": {
+    "cvar95": 1.9132249469283218,
+    "cvar99": 2.5148061906147183,
+    "worst": -13.81819929152597,
+    "lowest_position": -3.418341548704179,
+    "worst_paths_gains_long": 8.851172224409343,
+    "worst_paths_gains_short": -0.03982813828594912,
+    "worst_paths_payoff": 15.02001859789213,
+    "worst_path_gain_short": -3.5467373486410803,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "network, seed 3": {
+    "cvar95": 1.9842762713643733,
+    "cvar99": 2.552315315615475,
+    "worst": -10.37660820975485,
+    "lowest_position": -2.9641089539605945,
+    "worst_paths_gains_long": 9.490797597130761,
+    "worst_paths_gains_short": 0.44004661467176653,
+    "worst_paths_payoff": 15.565480827074918,
+    "worst_path_gain_short": 0.06296107182413246,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "aware, seed 4": {
+    "cvar95": 1.9077095293130426,
+    "cvar99": 2.571382661251436,
+    "worst": -15.634428654831007,
+    "lowest_position": -3.2423832328861426,
+    "worst_paths_gains_long": 8.876104663347117,
+    "worst_paths_gains_short": -0.2768818228653194,
+    "worst_paths_payoff": 15.256492477185148,
+    "worst_path_gain_short": -4.766069065640551,
+    "worst_path_payoff": 19.242706827758568
+   },
+   "network, seed 4": {
+    "cvar95": 1.9884618106594705,
+    "cvar99": 2.574772983014015,
+    "worst": -10.011769425022942,
+    "lowest_position": -2.8956842442021857,
+    "worst_paths_gains_long": 9.54402635201971,
+    "worst_paths_gains_short": 0.4410279906897425,
+    "worst_paths_payoff": 15.717549598982213,
+    "worst_path_gain_short": 0.503003351070376,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "aware, seed 5": {
+    "cvar95": 1.8879777148350496,
+    "cvar99": 2.501724798849235,
+    "worst": -13.821145692263167,
+    "lowest_position": -3.928734139792854,
+    "worst_paths_gains_long": 7.21773215688982,
+    "worst_paths_gains_short": -0.19376433716808264,
+    "worst_paths_payoff": 13.395514748283942,
+    "worst_path_gain_short": -3.8399005650570723,
+    "worst_path_payoff": 19.98809467486491
+   },
+   "network, seed 5": {
+    "cvar95": 1.9857792974861759,
+    "cvar99": 2.5609318269064962,
+    "worst": -9.836446748213646,
+    "lowest_position": -2.8778095036768923,
+    "worst_paths_gains_long": 9.437267514002732,
+    "worst_paths_gains_short": 0.28865746472817533,
+    "worst_paths_payoff": 15.362731712097082,
+    "worst_path_gain_short": 0.7763356712718341,
+    "worst_path_payoff": 19.98809467486491
+   }
+  },
+  "0.01": {
+   "Hodges-Neuberger": {
+    "cvar95": 3.5986387099236867,
+    "cvar99": 4.100081034501278,
+    "worst": -6.360574801271833,
+    "lowest_position": -1.7422858739943778,
+    "worst_paths_gains_long": 5.0129888715082,
+    "worst_paths_gains_short": 0.09719398459031313,
+    "worst_paths_payoff": 11.009066129335627,
+    "worst_path_gain_short": 0.3412245715145888,
+    "worst_path_payoff": 17.98785725294303
+   },
+   "aware, seed 1": {
+    "cvar95": 3.4684256477640245,
+    "cvar99": 4.20620960492264,
+    "worst": -13.02634458602603,
+    "lowest_position": -2.1894635605990196,
+    "worst_paths_gains_long": 9.850635548850041,
+    "worst_paths_gains_short": 0.8349763365300801,
+    "worst_paths_payoff": 17.493992405487315,
+    "worst_path_gain_short": -1.5361240996111047,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 1": {
+    "cvar95": 3.5124984242643627,
+    "cvar99": 4.181608110082063,
+    "worst": -10.409139233543513,
+    "lowest_position": -1.914976688610273,
+    "worst_paths_gains_long": 10.181445480116286,
+    "worst_paths_gains_short": 1.2955008061967634,
+    "worst_paths_payoff": 17.257262757601005,
+    "worst_path_gain_short": -0.45420132361248866,
+    "worst_path_payoff": 17.98785725294303
+   },
+   "aware, seed 2": {
+    "cvar95": 3.497664967149893,
+    "cvar99": 4.229548454247296,
+    "worst": -10.467044529115968,
+    "lowest_position": -2.2721062408172625,
+    "worst_paths_gains_long": 10.298026556345825,
+    "worst_paths_gains_short": 1.028084146255579,
+    "worst_paths_payoff": 17.94107757983404,
+    "worst_path_gain_short": 0.7752309921832308,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 2": {
+    "cvar95": 3.5222012543508514,
+    "cvar99": 4.229762276178782,
+    "worst": -9.828175579294376,
+    "lowest_position": -1.7807880191251075,
+    "worst_paths_gains_long": 10.700012297559391,
+    "worst_paths_gains_short": 1.137302800745927,
+    "worst_paths_payoff": 18.004305135384488,
+    "worst_path_gain_short": -0.162669435924097,
+    "worst_path_payoff": 17.98785725294303
+   },
+   "aware, seed 3": {
+    "cvar95": 3.4929015695091663,
+    "cvar99": 4.209454685254628,
+    "worst": -10.290352025404832,
+    "lowest_position": -2.4489179816619235,
+    "worst_paths_gains_long": 10.403789954635927,
+    "worst_paths_gains_short": 1.0487301775913387,
+    "worst_paths_payoff": 17.805244946529868,
+    "worst_path_gain_short": 0.26709770536625155,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 3": {
+    "cvar95": 3.523396745932918,
+    "cvar99": 4.223944565820072,
+    "worst": -9.827823067547481,
+    "lowest_position": -1.9091766940365842,
+    "worst_paths_gains_long": 10.575223632128587,
+    "worst_paths_gains_short": 1.0656497105848353,
+    "worst_paths_payoff": 17.820707668418343,
+    "worst_path_gain_short": -0.16487336621662907,
+    "worst_path_payoff": 17.98785725294303
+   },
+   "aware, seed 4": {
+    "cvar95": 3.4489578629736077,
+    "cvar99": 4.253650423182808,
+    "worst": -11.145965522352904,
+    "lowest_position": -2.2424372887925914,
+    "worst_paths_gains_long": 8.750397638960596,
+    "worst_paths_gains_short": 0.7340670951347806,
+    "worst_paths_payoff": 16.528880023493834,
+    "worst_path_gain_short": 0.0,
+    "worst_path_payoff": 13.300988282863656
+   },
+   "network, seed 4": {
+    "cvar95": 3.51460239880749,
+    "cvar99": 4.20967379853951,
+    "worst": -10.12700791640044,
+    "lowest_position": -2.139166368622922,
+    "worst_paths_gains_long": 10.350689335598549,
+    "worst_paths_gains_short": 1.1938556360987795,
+    "worst_paths_payoff": 17.550890448983186,
+    "worst_path_gain_short": -0.18222407149786068,
+    "worst_path_payoff": 17.98785725294303
+   },
+   "aware, seed 5": {
+    "cvar95": 3.4682505121378018,
+    "cvar99": 4.227802868123246,
+    "worst": -11.124228000262399,
+    "lowest_position": -2.1355294363054402,
+    "worst_paths_gains_long": 10.208136077284722,
+    "worst_paths_gains_short": 1.0065977372138384,
+    "worst_paths_payoff": 17.760669253394106,
+    "worst_path_gain_short": -0.0069748150056594405,
+    "worst_path_payoff": 19.717517500546904
+   },
+   "network, seed 5": {
+    "cvar95": 3.5270357243927544,
+    "cvar99": 4.2373673654537445,
+    "worst": -10.169076758540397,
+    "lowest_position": -1.760317608544942,
+    "worst_paths_gains_long": 10.432766408276493,
+    "worst_paths_gains_short": 1.1560332498613013,
+    "worst_paths_payoff": 17.766591984137584,
+    "worst_path_gain_short": -0.39102827255566197,
+    "worst_path_payoff": 17.98785725294303
+   }
+  }
+ }
+}

@@ -8,6 +8,14 @@ import torch
 from qmml import paths, risk
 from qmml.classical_hedges import Call, Delta, WhalleyWilmott, leland, leland_vol
 from qmml.hedging import replay
+from qmml.learned_hedge import (
+    BandPolicy,
+    DirectPolicy,
+    TrainingSettings,
+    batch_cvar,
+    train,
+)
+from qmml.optimal_hedge import solve
 
 SPOT, VOL, EXPIRY = 100.0, 0.2, 0.25
 CALL = Call(strike=100.0, expiry=EXPIRY, vol=VOL)
@@ -281,3 +289,75 @@ def test_whalley_wilmott_wins_on_its_own_criterion(market):
     assert best < risk_of(Delta(CALL))
     assert best < risk_of(WhalleyWilmott(CALL, c, aversion * 27))
     assert best < risk_of(WhalleyWilmott(CALL, c, aversion / 27))
+
+
+# -- The exact optimum and the learned policies -----------------------------
+
+
+def test_dynamic_programme_is_the_optimum_replay_simulates():
+    """Its price is the entropic risk its own policy realises on paths, and
+    no classical rule does better."""
+    m = paths.black_scholes(40_000, 16, 9, SPOT, VOL, EXPIRY)
+    for c in (0.0, 0.01):
+        best = solve(CALL, SPOT, 16, c, 1.0, 301, 201)
+        pnl = run(m, best, c).pnl
+        weights = torch.exp(-(pnl - pnl.mean()))
+        error = standard_error(weights) / weights.mean().item()
+        assert abs(risk.entropic(pnl, 1.0).item() - best.price) < 4 * error + 1e-3
+        for rule in (Delta(CALL), WhalleyWilmott(CALL, c, 1.0)):
+            assert risk.entropic(run(m, rule, c).pnl, 1.0).item() > best.price - error
+
+
+def test_dynamic_programme_converges_and_grows_with_the_cost():
+    prices = [solve(CALL, SPOT, 16, c, 1.0, 301, 201).price for c in (0, 0.002, 0.01)]
+    assert CALL.price(ZERO, S0).item() < prices[0] < prices[1] < prices[2]
+    fine = solve(CALL, SPOT, 16, 0.002, 1.0, 601, 401, 32).price
+    assert prices[1] == pytest.approx(fine, abs=1e-3)
+
+
+def test_band_policy_is_its_plan():
+    """Training computes the band of all dates at once: same positions."""
+    m = paths.black_scholes(200, 8, 5, SPOT, VOL, EXPIRY)
+    policy = BandPolicy(100.0, EXPIRY, 0.1, 8)
+    policy.start(3)
+    with torch.no_grad():
+        a = run(m, policy, 0.002).positions
+        b = run(m, policy.plan(m), 0.002).positions
+    assert torch.allclose(a, b, rtol=0, atol=1e-13)
+
+
+@pytest.mark.parametrize("kind", [BandPolicy, DirectPolicy])
+def test_training_is_deterministic_and_learns(kind):
+    def fitted():
+        policy = kind(100.0, EXPIRY, 0.1, 8)
+        losses = train(
+            lambda n, s: paths.black_scholes(n, 8, s, SPOT, VOL, EXPIRY),
+            CALL.payoff,
+            policy,
+            0.002,
+            batch_cvar(0.5),
+            TrainingSettings(iterations=150, batch_paths=256, lr=2e-2),
+        )
+        return policy, losses
+
+    policy, losses = fitted()
+    assert losses == fitted()[1]
+    m = paths.black_scholes(20_000, 8, 6, SPOT, VOL, EXPIRY)
+    with torch.no_grad():
+        learned = risk.cvar(run(m, policy, 0.002).pnl, 0.5).value
+    naked = risk.cvar(-CALL.payoff(m.spots), 0.5).value
+    assert learned < 0.75 * naked
+
+
+def test_training_draws_new_paths_at_every_iteration():
+    seeds = []
+
+    def draw(count, seed):
+        seeds.append(seed)
+        return paths.black_scholes(count, 4, seed, SPOT, VOL, EXPIRY)
+
+    for seed in (0, 1):
+        policy = BandPolicy(100.0, 0.25, 0.1, 4)
+        settings = TrainingSettings(iterations=3, batch_paths=64, seed=seed)
+        train(draw, CALL.payoff, policy, 0.0, batch_cvar(0.5), settings)
+    assert len(set(seeds)) == 6

@@ -57,7 +57,7 @@ def replay(
         raise ValueError("payoff needs one value per path")
     if not (math.isfinite(cost) and cost >= 0):
         raise ValueError("cost must be a non-negative fraction")
-    held = torch.zeros(count, dtype=spots.dtype)
+    held = torch.zeros(count, dtype=spots.dtype, device=spots.device)
     gains = torch.zeros_like(held)
     costs = torch.zeros_like(held)
     positions = []

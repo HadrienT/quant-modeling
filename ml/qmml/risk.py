@@ -26,6 +26,15 @@ def objective(pnl: torch.Tensor, w: torch.Tensor, alpha: float) -> torch.Tensor:
     return w + torch.clamp(-pnl - w, min=0.0).mean() / (1.0 - alpha)
 
 
+def entropic(pnl: torch.Tensor, aversion: float) -> torch.Tensor:
+    """1/a log E exp(-a X): the certainty equivalent of exponential utility
+    (Buehler et al. 2018, eq. 3.4). Differentiable."""
+    if not aversion > 0:
+        raise ValueError("aversion must be positive")
+    total = torch.logsumexp(-aversion * pnl, 0) - math.log(pnl.shape[0])
+    return total / aversion
+
+
 def cvar(pnl: torch.Tensor, alpha: float) -> Cvar:
     """Empirical CVaR at level alpha (0.95: the worst 5 %).
 
