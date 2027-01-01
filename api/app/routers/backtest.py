@@ -67,8 +67,10 @@ from ..backtest import (
     universe,
 )
 from ..backtest import ledger as lg
+from ..backtest import options
 from ..backtest.hedging import HedgingRequest, HedgingResponse, run_hedging
 from ..backtest.options import (
+    OptionHistory,
     OptionStrategyRequest,
     OptionStrategyResponse,
 )
@@ -330,6 +332,13 @@ async def backtest_risk_model(req: RiskModelRequest) -> TaskStatus:
     return _status(task)
 
 
+@router.get("/options/history", response_model=list[OptionHistory])
+async def backtest_options_history() -> list[OptionHistory]:
+    """The option roots an option strategy can run on, with the days each source
+    has."""
+    return await run_in_threadpool(options.histories)
+
+
 @router.post(
     "/options",
     response_model=TaskStatus,
@@ -344,8 +353,8 @@ async def backtest_options(
     family_id: Optional[str] = FamilyQuery,
     user: Optional[str] = Depends(optional_user),
 ) -> TaskStatus:
-    """A strategy script over SPX options on the end-of-day history
-    (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
+    """A strategy script over SPX options, or covered calls on a stock, on the
+    end-of-day history (quant-backtest B18): a task, polled at `/tasks/{id}`. In a family its
     trial is recorded when the task ends (issue 1045)."""
     found = _family(family_id, user)
 

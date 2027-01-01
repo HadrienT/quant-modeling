@@ -14,11 +14,13 @@ dead idiom.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Sequence
 
 import quantbacktest as qb
 
 from ...backtest import market as mkt
 from ...backtest import script as page
+from ...backtest.options import OptionHistory
 from .schemas import BacktestPeriod
 from ..advice import NO_ADVICE
 
@@ -155,6 +157,30 @@ EXAMPLES: dict[str, str] = {
         "signal gp = profitability()\n"
         "portfolio long_short(gp, long=top 30%)\n"
     ),
+    (
+        "I hold SPY and each month I sell a one-month call 2% above its price, "
+        "kept to expiry, then the next one. Fill halfway between the mid and "
+        "the bid."
+    ): (
+        'strategy "Covered call, 2% out of the money"\n'
+        'underlying SPY  # user: underlying="SPY"\n'
+        "schedule roll at_expiry\n"
+        "options short call(expiry=nearest, days=30, strike=moneyness, value=102%)\n"
+        "size covered(100%)\n"
+        "costs fill(half_spread=50%)"
+        '  # user: half_spread="halfway between the mid and the bid"\n'
+    ),
+    (
+        "Sell a cash-secured put on the S&P 500 at the money every month, and "
+        "assume I always sell at the bid."
+    ): (
+        'strategy "Put-write at the money"\n'
+        'underlying SPX  # user: underlying="S&P 500"\n'
+        "schedule roll at_expiry\n"
+        "options short put(expiry=nearest, days=30, strike=atm_below)\n"
+        "size collateral(100%)\n"
+        'costs fill(half_spread=100%)  # user: half_spread="always sell at the bid"\n'
+    ),
 }
 
 #: A reply that asks instead of writing a script: its shape, shown to the model.
@@ -164,6 +190,9 @@ QUESTION_EXAMPLE = (
     "- 12 months, skipping the last month (the Fama-French UMD factor)\n"
     "- 6 months, skipping the last week (Jegadeesh and Titman)\n"
     "- 12 months, skipping nothing\n"
+    "Which universe?\n"
+    "- The S&P 500 members of each day\n"
+    "- The tickers chosen on the page\n"
     "```"
 )
 
@@ -176,7 +205,7 @@ _BEHAVIOUR = (
 - AMBIGUITY IS ASKED, NEVER DEFAULTED. Ask instead of writing a script when:
   * the universe is not said: the S&P 500 members of each day
     (`universe sp500_members`), or tickers the user chooses on the page
-    (`universe all`);
+    (`universe all`). A strategy on options has no universe: see OPTIONS;
   * a parameter WITHOUT DEFAULT of a named signal, portfolio or overlay (marked
     "required, the paper:" in the catalogue) is not given by the user: the
     lookback and the skip of momentum, the horizon of reversal, the window of
@@ -187,16 +216,38 @@ _BEHAVIOUR = (
     only or long-short, the share held, the rebalancing calendar).
   A parameter WITH a default (written "= value") may be left out: the
   read-back shows its value to the user, who can change it.
-- To ask, answer with a single fenced block tagged `question`: the question on
-  its first line, then up to four options, one per line starting with "- ".
-  Ask about one thing at a time, the most important first. Example:
+- NEVER ASK WHAT THE USER ALREADY SAID, in any message and in any words: read
+  the whole conversation first. "ATM + 1%" is a strike at 101% of the price,
+  "every month, one at a time" is a one-month option held to its expiry.
+- If the user leaves a choice to you ("you choose", "whatever is standard"),
+  that is their answer: take the usual value, quote those words for it, and
+  say in the reply what you took.
+- To ask, answer with a single fenced block tagged `question`. ASK EVERYTHING
+  YOU MISS AT ONCE, up to four questions, so that one answer is enough to
+  write the script: each question on its own line, followed by its options (up
+  to four), one per line starting with "- ". A question says in plain words
+  what the value does; an option is an answer that can be written in the
+  language. Example:
 
 """
     + QUESTION_EXAMPLE
     + """
 
-- PROVENANCE. The `universe` line, and every line that calls an operator with
-  a parameter marked "required, the paper:", end with a comment that quotes the
+- WHEN THE USER ASKS FOR SOMETHING ELSE THAN A SCRIPT, ANSWER IT, in plain
+  text and with no question block: a summary of what was decided, why a draft
+  was refused, what a word means, what this page can do. A summary for a bug
+  report holds: the strategy in one sentence, each choice made, the last draft
+  in a block tagged `text`, the page's messages about it copied word for word,
+  and what blocks. The page's check of a draft is given to you in the
+  conversation, under "[The page refused this draft]", and the failure of a run under
+  "[The run of this script failed]": use them, never say you
+  cannot see it, and never ask the user to send it.
+- NEVER LOOP. When the page cannot run what the user asks, say so once, with
+  the reason and the nearest thing it can run, and stop. Do not ask the user
+  to choose how to debug the page.
+- PROVENANCE. The `universe` line, the `underlying` line, the `costs fill(...)`
+  line, and every line that calls an operator with a parameter marked
+  "required, the paper:", end with a comment that quotes the
   user's own words for each such value:
   `signal mom = momentum(lookback=12m, skip=1m)  # user: lookback="12-month return", skip="skipping the last month"`
   `universe sp500_members  # user: universe="S&P 500"`
@@ -245,6 +296,57 @@ _BEHAVIOUR = (
 - PAGE
 """
 )
+
+
+def options_run(histories: Sequence[OptionHistory] | None) -> str:
+    """What this page runs over options, from the histories stored."""
+    if not histories:
+        stored = (
+            "  The option history cannot be read at the moment: say so if the user\n"
+            "  asks for a strategy on options, and write no script for it.\n"
+        )
+    else:
+        by_root: dict[str, list[OptionHistory]] = {}
+        for h in histories:
+            by_root.setdefault(h.root, []).append(h)
+        stored = (
+            "  The roots stored, and their days (the page picks the source and\n"
+            "  cuts its period to them, you need not ask):\n"
+        )
+        for root, held in by_root.items():
+            days = ", ".join(f"{h.first} to {h.last}" for h in held)
+            kind = (
+                "index, any option strategy below"
+                if held[0].european
+                else "stock or ETF, covered calls only"
+            )
+            stored += (
+                f"  * {root}: {days}; {kind}; at most {held[0].max_years} years a run\n"
+            )
+        stored += (
+            "  No other root. If the user names another stock, say at once that its\n"
+            "  options are not stored, and which roots are, before asking anything.\n"
+        )
+    return (
+        "- OPTIONS. This page also runs a strategy on listed options: a script with\n"
+        "  an `underlying` line in place of `universe`, and the lines schedule,\n"
+        "  options, size, costs. One contract is held at a time.\n"
+        + stored
+        + "  * Usual readings, which you take without asking: one month is\n"
+        "    `expiry=nearest, days=30`; held to expiry then renewed is `schedule\n"
+        "    roll at_expiry`; a strike x% above the price is `strike=moneyness,\n"
+        "    value=(100+x)%`; a covered call is `size covered(100%)`, the shares\n"
+        "    being bought by the run; everything trades at the day's close.\n"
+        "  * `costs fill(half_spread=x%)` has no default. x is a share of the gap\n"
+        "    between the middle of the quoted prices and the price one trades at:\n"
+        "    0% sells at the middle, 50% halfway, 100% at the bid. It is NOT a\n"
+        "    percentage of the option's price: never offer or accept one as such.\n"
+        "    The real spread of each day is in the data. If the user gives a cost\n"
+        "    in percent of the price, explain this and ask with those three\n"
+        "    options.\n"
+        "  * Not here: straddles and spreads of several contracts, a delta hedge,\n"
+        "    a strategy that mixes options and a universe.\n"
+    )
 
 
 def page_runs() -> str:
@@ -337,7 +439,10 @@ def _render_examples() -> str:
 
 
 def build_system_prompt(
-    *, current_script: str | None, period: BacktestPeriod | None = None
+    *,
+    current_script: str | None,
+    period: BacktestPeriod | None = None,
+    histories: Sequence[OptionHistory] | None = None,
 ) -> str:
     sections = [
         "You are the strategy assistant of a backtest page. You translate a "
@@ -345,7 +450,9 @@ def build_system_prompt(
         "language, which the engine parses, checks, describes and runs.",
         "THE LANGUAGE\n" + _language(),
         "EXAMPLES (all valid on this page)\n" + _render_examples(),
-        "HOW TO ANSWER\n" + _BEHAVIOUR.replace("- PAGE\n", page_runs()) + NO_ADVICE,
+        "HOW TO ANSWER\n"
+        + _BEHAVIOUR.replace("- PAGE\n", page_runs() + options_run(histories))
+        + NO_ADVICE,
     ]
     if period is not None:
         sections.append(

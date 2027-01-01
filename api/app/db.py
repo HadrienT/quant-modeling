@@ -1268,6 +1268,20 @@ _USABLE_FORWARD = (
 )
 
 
+def option_history_coverage() -> List[Tuple[str, str, date, date]]:
+    """(source, ticker, first day, last day) of the option history whose forwards
+    are computed: what an option strategy can run on."""
+    with _cursor() as cur:
+        cur.execute("SELECT to_regclass('options.chain_history_iv_loads')")
+        if cur.fetchone()[0] is None:
+            return []
+        cur.execute(
+            "SELECT source, ticker, min(date), max(date) "
+            "FROM options.chain_history_iv_loads GROUP BY source, ticker"
+        )
+        return cur.fetchall()
+
+
 def option_history_terms(
     source: str, ticker: str, root: str, start: date, end: date, max_expiry_days: int
 ) -> List[Tuple[date, date, float, float, bool]]:

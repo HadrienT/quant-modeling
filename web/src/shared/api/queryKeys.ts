@@ -127,6 +127,7 @@ export const queryKeys = {
 			["backtest", "report", request, family] as const,
 		script: (request: unknown, family: string | null = null) =>
 			["backtest", "script", request, family] as const,
+		optionHistory: () => ["backtest", "options", "history"] as const,
 		task: (id: string | null) => ["backtest", "task", id] as const,
 		validation: (request: unknown, family: string | null = null) =>
 			["backtest", "validation", request, family] as const,

@@ -23,6 +23,7 @@ import type {
 	BacktestUniverse,
 	BacktestValidation,
 	BacktestValidationRequest,
+	OptionHistory,
 } from "./types";
 
 /**
@@ -233,7 +234,21 @@ export function useStartHedging() {
 	});
 }
 
-/** Starts a strategy over SPX options on the history (B18): a task, like
+/** What an option strategy can run on: the roots whose chains are stored, and
+ * the days each source has. */
+export function useOptionHistory() {
+	return useQuery<OptionHistory[], ApiError>({
+		queryKey: queryKeys.backtest.optionHistory(),
+		staleTime: 3_600_000,
+		retry: false,
+		queryFn: ({ signal }) =>
+			call<OptionHistory[]>(signal, (s) =>
+				api.GET("/api/backtest/options/history", { signal: s }),
+			),
+	});
+}
+
+/** Starts a strategy over listed options on their history (B18): a task, like
  * the hedging tab's. In a family it is a trial, recorded when the task ends
  * (issue 1045): follow it with the same family. */
 export function useStartOptions() {

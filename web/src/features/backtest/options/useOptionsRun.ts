@@ -24,7 +24,17 @@ export function useOptionsRun() {
 			{ onSuccess: (t) => setStarted({ id: t.id, family }) },
 		);
 	};
-	return { start, asked, started, task, run };
+	const status = task.data?.status;
+	const busy =
+		start.isPending ||
+		task.isLoading || // accepted, not read yet: a second click is a second trial
+		status === "queued" ||
+		status === "running";
+	const failure =
+		start.error?.message ??
+		task.error?.message ??
+		(status === "failed" ? (task.data?.error ?? "The run failed") : null);
+	return { start, asked, started, task, run, busy, failure };
 }
 
 export type OptionsRun = ReturnType<typeof useOptionsRun>;
