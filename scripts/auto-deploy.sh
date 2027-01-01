@@ -147,21 +147,27 @@ report() {
     -f state="$1" -f description="$2" >/dev/null 2>&1 || true
 }
 
+# A line the deploy command may leave about its result, added to the status.
+export DEPLOY_NOTE="$STATE/autodeploy-note"
+rm -f "$DEPLOY_NOTE"
+noted() { if [[ -s "$DEPLOY_NOTE" ]]; then printf ' (%.90s)' "$(head -1 "$DEPLOY_NOTE")"; fi; }
+
 log "deploying $(short "$current") → $(short "$target")"
 report in_progress "deploying"
 git merge --quiet --ff-only "$target"
 if DEPLOY_NO_PULL=1 "$DEPLOY"; then
   rm -f "$FAILED_FILE"
-  report success "deployed $(short "$target")"
+  report success "deployed $(short "$target")$(noted)"
   log "✓ deployed $(short "$target")"
   exit 0
 fi
 
 echo "$target" >"$FAILED_FILE"
 log "✗ deploy of $(short "$target") failed, rolling back to $(short "$current")"
+why="$(noted)"
 git reset --quiet --keep "$current"
 if DEPLOY_NO_PULL=1 "$DEPLOY"; then
-  report failure "deploy failed, rolled back to $(short "$current")"
+  report failure "deploy failed$why, rolled back to $(short "$current")"
   log "rolled back to $(short "$current")"
   exit 1
 fi

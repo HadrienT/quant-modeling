@@ -76,6 +76,31 @@ pull request, which must have passed every check that the previous commit lists.
 A pull request retargeted to `main` from another branch keeps the checks of its old
 base: push to it, so that its CI runs again, before merging it.
 
+**The public address is checked too** (#1062). Once the site answers on
+`127.0.0.1`, `deploy.sh` waits up to about a minute and a half (longer when each
+try times out) for `QM_PUBLIC_URL/health` through the tunnel, and compares with what
+it answered before the swap:
+
+| Public address after the swap | What `deploy.sh` does |
+|---|---|
+| it answers | success |
+| it was already down before | success, with a warning |
+| no answer, or a refusal (4xx): the network or Cloudflare | success, with a warning |
+| down, and this deployment recreated the tunnel | puts back the tunnel of the commit before, alone. If the address answers again, the deployment **fails** |
+| down with the earlier tunnel too, HTTP 530 (no tunnel connects) or another error of Cloudflare | success, with a warning |
+| HTTP 502: the tunnel does not reach the site | the deployment **fails** |
+
+A failure makes `auto-deploy.sh` go back to the previous commit, as for the local
+check; after a `deploy.sh` run by hand, it is yours to do. The result is in the
+GitHub deployment's status. To put back a tunnel by hand, from
+`~/quant-modeling-prod`:
+
+```bash
+git show <previous commit>:docker-compose.prod.yml > /tmp/compose-before.yml
+docker compose --project-directory "$PWD" -f /tmp/compose-before.yml --profile tunnel \
+  up -d --no-deps --force-recreate cloudflared
+```
+
 After a healthy deploy, `deploy.sh` removes the older commit-tagged images and keeps
 only the deployed one and the previous one (the rollback target), so they no longer
 pile up at ~1 GB per deploy.
