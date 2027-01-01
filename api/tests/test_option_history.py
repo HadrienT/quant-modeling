@@ -260,10 +260,11 @@ def test_a_run_has_the_same_fingerprint_on_both(
     )
     monkeypatch.setattr(db, "final_settlements", lambda _: [(START, 4800.0)])
     monkeypatch.setenv("QM_OPTION_FILES", str(tmp_path))
+    whole = [options.SourceSpan(source=SOURCE, first=START, last=END)]
     prints = {}
     for where in option_history.OPTION_HISTORY:
         monkeypatch.setenv("QM_OPTION_HISTORY", where)
-        inputs = options.option_inputs(ROOT, SOURCE, START, END, 1e6)
+        inputs = options.option_inputs(ROOT, whole, START, END, 1e6)
         assert len(inputs.chain["date"]) > 200
         prints[where] = inputs.fingerprint
     assert prints["files"] == prints["postgres"]
