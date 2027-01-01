@@ -523,4 +523,28 @@ namespace quantModeling
             }
         }
     }
+
+    TEST(TreeGreeks, BbsrWithOneStepIsBlackScholes)
+    {
+        // BBSR puts the Black-Scholes price of the last step at the last but
+        // one date: with one step, that is the root. A call without dividends
+        // is never exercised early, so the American price is the closed form,
+        // to rounding (issue 1072). At many steps the Richardson extrapolation
+        // hides an error of this formula.
+        for (const Real vol : {0.1, 0.3, 0.8})
+            for (const Real S : {80.0, 100.0, 130.0})
+            {
+                Case c;
+                c.S = S;
+                c.K = 100.0;
+                c.T = 2.0;
+                c.r = 0.05;
+                c.q = 0.0;
+                c.vol = vol;
+                c.call = true;
+                EXPECT_NEAR(run(EngineKind::BinomialTree, c, true, 1, TreeMethod::BBSR).npv,
+                            run(EngineKind::Analytic, c, false).npv, 1e-11)
+                    << c.tag();
+            }
+    }
 } // namespace quantModeling

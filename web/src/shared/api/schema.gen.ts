@@ -1953,6 +1953,34 @@ export interface components {
             /** Version */
             version: string;
         };
+        /**
+         * BacktestPeriod
+         * @description The dates the page holds, and the days its database covers.
+         */
+        BacktestPeriod: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * First
+             * Format: date
+             * @description First day with prices.
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             * @description Last day with prices.
+             */
+            last: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
         /** BacktestReplayResponse */
         BacktestReplayResponse: {
             current_code: components["schemas"]["CodeBuild"];
@@ -9415,6 +9443,8 @@ export interface components {
             current_script?: string | null;
             /** Messages */
             messages: components["schemas"]["ChatMessage"][];
+            /** @description The period the page would run a script on now. */
+            period?: components["schemas"]["BacktestPeriod"] | null;
         };
         /**
          * StrategyReportResponse

@@ -1,8 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type BacktestStrategy, makeQueryClient } from "@/shared/api";
 import { SessionProvider } from "@/shared/session";
 import fixtures from "@/shared/test/backtest.fixtures.json";
@@ -34,12 +34,15 @@ function sse(events: object[]) {
 
 function wrap(first: RunFamily = OUTSIDE_FAMILY) {
 	const client = makeQueryClient();
+	const onPeriod = vi.fn();
 	const page = (family: RunFamily) => (
 		<QueryClientProvider client={client}>
 			<SessionProvider>
 				<TooltipProvider delayDuration={0}>
 					<ScriptSection
 						view={DEFAULT_VIEW}
+						first="1993-01-29"
+						onPeriod={onPeriod}
 						last="2026-12-15"
 						family={family}
 					/>
@@ -48,7 +51,10 @@ function wrap(first: RunFamily = OUTSIDE_FAMILY) {
 		</QueryClientProvider>
 	);
 	const { rerender } = render(page(first));
-	return { switchTo: (family: RunFamily) => rerender(page(family)) };
+	return {
+		onPeriod,
+		switchTo: (family: RunFamily) => rerender(page(family)),
+	};
 }
 
 describe("strategy assistant", () => {
@@ -180,6 +186,84 @@ describe("strategy assistant", () => {
 		// Still the run made in the first family, and said so.
 		expect(screen.getByText(/Recorded as trial/)).toHaveTextContent("Momentum");
 		expect(runs).toEqual(["f1"]);
+	});
+
+	it("runs the same script again on another period, typed or asked for", async () => {
+		const runs: { start: string; end: string }[] = [];
+		const chats: { period: unknown }[] = [];
+		server.use(
+			http.post("*/api/assistant/strategy/chat", async ({ request }) => {
+				chats.push((await request.json()) as (typeof chats)[number]);
+				return chats.length === 1
+					? sse([
+							{
+								type: "script",
+								script: SCRIPT,
+								valid: true,
+								errors: [],
+								read_back: READ_BACK,
+								fingerprint: "a".repeat(64),
+								warm_up: "12 months",
+								universe: "sp500_members",
+							},
+							{ type: "done" },
+						])
+					: sse([
+							{ type: "period", start: "2020-01-01", end: null },
+							{ type: "done" },
+						]);
+			}),
+			http.post("*/api/backtest/script", async ({ request }) => {
+				runs.push((await request.json()) as (typeof runs)[number]);
+				return HttpResponse.json({
+					...fixtures.strategy,
+					script: SCRIPT,
+					fingerprint: "a".repeat(64),
+					canonical: "{}",
+					read_back: READ_BACK,
+					warm_up: "12 months",
+					first_decision: null,
+				});
+			}),
+		);
+		const user = userEvent.setup();
+		const { onPeriod } = wrap();
+		const box = screen.getByLabelText("Message to the strategy assistant");
+		await user.type(box, "Buy momentum stocks{Enter}");
+		await user.click(
+			await screen.findByLabelText("The read-back says what I mean"),
+		);
+
+		// A period that cannot be run blocks the run and is not kept.
+		const start = screen.getByLabelText("Start");
+		fireEvent.change(start, { target: { value: "1980-01-01" } });
+		expect(screen.getByRole("alert")).toHaveTextContent("1993-01-29");
+		expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+		expect(onPeriod).not.toHaveBeenCalled();
+
+		fireEvent.change(start, { target: { value: "2015-01-02" } });
+		await user.click(screen.getByRole("button", { name: "Run" }));
+		expect(await screen.findByText(/2015-01-02 → 2026-12-15/)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: /Run again/ })).toBeNull();
+
+		await user.type(box, "Only since 2020{Enter}");
+		expect(await screen.findByText("2020-01-01 → 2026-12-15")).toBeTruthy();
+		expect(start).toHaveValue("2020-01-01");
+		expect(chats[1]!.period).toEqual({
+			start: "2015-01-02",
+			end: "2026-12-15",
+			first: "1993-01-29",
+			last: "2026-12-15",
+		});
+		// Nothing runs by itself: the run on screen is still the first one.
+		expect(runs).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: /Run again/ }));
+		await waitFor(() => expect(runs).toHaveLength(2));
+		expect(runs.map((r) => r.start)).toEqual(["2015-01-02", "2020-01-01"]);
+		expect(onPeriod).toHaveBeenLastCalledWith({
+			start: "2020-01-01",
+			end: "2026-12-15",
+		});
 	});
 
 	it("shows an invalid last draft with its located errors and no Run", async () => {

@@ -318,6 +318,7 @@ def strategy_chat_endpoint(
             model=ClaudeClient.from_env(),
             history=[m.model_dump() for m in req.messages],
             current_script=req.current_script,
+            period=req.period,
         )
 
     return _respond(

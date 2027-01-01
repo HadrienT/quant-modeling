@@ -49,6 +49,28 @@ export const DEFAULT_VIEW: BacktestView = {
 	factors: "ff3",
 };
 
+/** First and last day of a backtest, both filled. */
+export type Period = { start: string; end: string };
+
+/** Why a period cannot be run, or null. ISO days compare as text; a date
+ * field being typed in is empty or has a year such as 0002. */
+export function periodProblem(
+	{ start, end }: Period,
+	{ first, last }: { first: string; last: string },
+): string | null {
+	if (!start || !end) return "Both dates are needed.";
+	if (start < first || end > last)
+		return `The prices run from ${first} to ${last}.`;
+	return start >= end ? "The start date must be before the end date." : null;
+}
+
+/** The view on another period; an end on the last day stays "the last day". */
+export const withPeriod = (
+	view: BacktestView,
+	{ start, end }: Period,
+	last: string,
+): BacktestView => ({ ...view, start, end: end === last ? "" : end });
+
 export const INITIAL_CAPITAL = 1_000_000;
 
 export const METHODS: { value: BacktestView["method"]; label: string }[] = [

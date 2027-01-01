@@ -34,6 +34,7 @@ import {
 	encodeView,
 	strategyRequest,
 	validationRequest,
+	withPeriod,
 } from "./state";
 
 const TABS = [
@@ -128,7 +129,19 @@ export default function BacktestPage() {
 				universe.data ? (
 					<>
 						<FamilyPanel choice={family} />
-						<ScriptSection view={view} last={last} family={family} />
+						<ScriptSection
+							view={view}
+							first={universe.data.first}
+							last={last}
+							family={family}
+							onPeriod={(period) => {
+								const c = encodeView(withPeriod(view, period, last));
+								void navigate({
+									replace: true,
+									search: (prev) => ({ ...prev, c }),
+								});
+							}}
+						/>
 					</>
 				) : (
 					<ChartSkeleton />

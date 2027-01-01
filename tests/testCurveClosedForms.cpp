@@ -360,4 +360,68 @@ namespace quantModeling
         }
     }
 
+    // The next two tests come from issue 1072: mistakes planted in the closed
+    // forms that every other test let through.
+
+    TEST(CurveClosedForms, EquityForwardAtANegativeRate)
+    {
+        // Without dividends the forward contract is S - K P(0, T), and P > 1
+        // at a negative rate: no discount factor is capped at 1.
+        const double strike = 95.0;
+        for (const double r : {-0.03, -0.005, 0.0, 0.03})
+        {
+            const std::vector<Time> T{0.5, 1.0, 2.0};
+            std::vector<Real> F, DF;
+            for (const Time t : T)
+            {
+                F.push_back(S0 * std::exp(r * t));
+                DF.push_back(std::exp(-r * t));
+            }
+            const ForwardCurve c = ForwardCurve::from_pillars(S0, T, F, DF);
+            for (const Time t : {0.5, 1.3, 2.0})
+            {
+                const double df = std::exp(-r * t);
+                EXPECT_NEAR(equity_forward(c, strike, t).price, S0 - strike * df, 1e-12 * S0) << "r=" << r << " T=" << t;
+                // A put at the same rate: parity holds with the same factor.
+                const double call = black_scholes_vanilla(c, kVol, strike, t, true).price;
+                const double put = black_scholes_vanilla(c, kVol, strike, t, false).price;
+                EXPECT_NEAR(call - put, S0 - strike * df, 1e-12 * S0) << "r=" << r << " T=" << t;
+            }
+        }
+    }
+
+    TEST(CurveClosedForms, LevyAsianMatchesTheTwoMomentsAtAnyVol)
+    {
+        // Levy (1992): a lognormal of the average's first two moments, the
+        // moments summed here over the pairs of fixings. One fixing on the
+        // payment date is the vanilla, exactly. The Monte Carlo above runs at
+        // 20 % over a few months, where a covariance cut at its first order in
+        // vol^2 t cannot be told from the exponential.
+        const ForwardCurve c = market_curve();
+        const double strike = 100.0;
+        const auto N = [](double x)
+        { return 0.5 * std::erfc(-x / std::sqrt(2.0)); };
+        for (const double vol : {0.1, 0.3, 0.6, 1.0})
+            for (const bool is_call : {true, false})
+            {
+                EXPECT_NEAR(arithmetic_asian_levy(c, vol, strike, is_call, {2.0}, 2.0).price,
+                            black_scholes_vanilla(c, vol, strike, 2.0, is_call).price, 1e-11)
+                    << "vol=" << vol << " call=" << is_call;
+
+                const std::vector<Time> t{0.4, 0.9, 1.5, 2.0};
+                const double n = static_cast<double>(t.size());
+                double m1 = 0.0, m2 = 0.0;
+                for (const Time a : t)
+                {
+                    m1 += c.forward(a) / n;
+                    for (const Time b : t)
+                        m2 += c.forward(a) * c.forward(b) * std::exp(vol * vol * std::min(a, b)) / (n * n);
+                }
+                const double sd = std::sqrt(std::log(m2 / (m1 * m1)));
+                const double d1 = std::log(m1 / strike) / sd + 0.5 * sd, w = is_call ? 1.0 : -1.0;
+                const double expected = c.discount(2.0) * w * (m1 * N(w * d1) - strike * N(w * (d1 - sd)));
+                EXPECT_NEAR(arithmetic_asian_levy(c, vol, strike, is_call, t, 2.0).price, expected, 1e-11)
+                    << "vol=" << vol << " call=" << is_call;
+            }
+    }
 } // namespace quantModeling

@@ -589,4 +589,27 @@ namespace quantModeling
         }
     }
 
+    TEST(HestonHullWhiteH1, LinearRatesVarianceAroundASmallMeanReversion)
+    {
+        // Without vol of vol, without correlation and with v0 = theta, ln F_T
+        // is normal with variance theta T + sigma_r^2 int_0^T B(s)^2 ds,
+        // B(s) = (1 - e^{-a s}) / a: Black's formula, the integral done here
+        // by Simpson's rule. The mean reversions go through a T = 0.1, where
+        // the limit T^3 / 3 is still 7 % too high (issue 1072).
+        const double T = 3.0, sigma_r = 0.03, theta = 0.01, P = 0.95;
+        const HestonParams h{theta, 1.0, theta, 1e-4, 0.0};
+        for (const double a : {0.01, 0.03, 0.033, 0.034, 0.1, 0.5})
+        {
+            const int n = 200;
+            double integral = 0.0;
+            for (int i = 0; i <= n; ++i)
+            {
+                const double s = T * i / n, b = -std::expm1(-a * s) / a;
+                integral += (i == 0 || i == n ? 1.0 : (i % 2 ? 4.0 : 2.0)) * b * b * T / (3.0 * n);
+            }
+            const double vol = std::sqrt((theta * T + sigma_r * sigma_r * integral) / T);
+            const double price = h1linear_hw_cos_prices(100.0, {100.0}, T, P, h, {a, sigma_r, 0.0, 0.0}, true)[0];
+            EXPECT_NEAR(black76_implied_vol(price, 100.0, 100.0, T, P), vol, 1e-7) << "a=" << a;
+        }
+    }
 } // namespace quantModeling
