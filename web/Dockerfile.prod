@@ -27,16 +27,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # script are copied, so this stage is rebuilt when the pin moves and at no
 # other time. Its CMake fetches quantModeling at the commit quant-backtest
 # pins, which is not this checkout: the hedging backtest prices with that one.
+# Its jobs add to those of stage 1b, which BuildKit runs at the same time.
 FROM build-base AS backtest-builder
 
+ARG QM_BACKTEST_BUILD_JOBS=8
 COPY api/quantbacktest.pin ./api/quantbacktest.pin
 COPY scripts/install_quantbacktest.sh ./scripts/install_quantbacktest.sh
-RUN scripts/install_quantbacktest.sh --wheel-only
+RUN NPROC="$QM_BACKTEST_BUILD_JOBS" scripts/install_quantbacktest.sh --wheel-only
 
 ### ── Stage 1b: Build the C++ quantModeling Python wheel ────────
+# QM_BUILD_JOBS bounds the parallel compilations (quant-platform#45). Without it
+# ninja runs one per core plus two, 58 on the server, at 0.6 GiB each (median
+# RSS, up to 1.7): with the backtest's, they pushed the machine into swap and
+# stalled Kafka on 2027-01-01. The bounds of pyproject.toml (#680) are those of
+# the editable install only. Never more than the cores: the CI's runner has four.
 FROM build-base AS cpp-builder
 
 ARG QM_CUDA=ON
+ARG QM_BUILD_JOBS=16
 COPY pyproject.toml CMakeLists.txt README.md ./
 # cmake/: build scripts CMakeLists.txt runs (embed_binary.cmake embeds the
 # compiled-script kernel's LTO-IR, WP 26 P1b).
@@ -50,6 +58,8 @@ RUN python -m pip install --upgrade pip --root-user-action=ignore \
     && if [ "$QM_CUDA" = "ON" ]; then \
          export CMAKE_ARGS="-DQM_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=70 -DCMAKE_CUDA_HOST_COMPILER=g++-13" ; \
        fi \
+    && cores="$(nproc)" \
+    && export CMAKE_BUILD_PARALLEL_LEVEL="$((QM_BUILD_JOBS < cores ? QM_BUILD_JOBS : cores))" \
     && python -m build --wheel
 
 ### ── Stage 1c: The Pricing page's GPU kernels, compiled on the CPU ──

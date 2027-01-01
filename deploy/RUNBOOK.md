@@ -630,6 +630,16 @@ Depuis `~/quant-modeling-prod`. `dc` = `docker compose -f docker-compose.prod.ym
 
 ---
 
+## Parallel compilations of the image
+
+The image build runs next to the site, Kafka and the databases. `QM_BUILD_JOBS`
+(the `quantmodeling` wheel, default 16) and `QM_BACKTEST_BUILD_JOBS` (the
+`quantbacktest` wheel, default 8) are build args of `web/Dockerfile.prod`; the two
+wheels can compile at the same time, so their jobs add up. Before 2027-01-02
+the first ran 58, one compiler taking 0.6 GiB (median) to 1.7 GiB: memory
+pressure stalled Kafka (HadrienT/quant-platform#45). Changing either value
+recompiles that wheel once.
+
 ## GPU script kernels: compiled with the image, cached on the data volume
 
 (New content, in English as the repository's convention now asks.)
