@@ -170,3 +170,31 @@ def test_an_unreadable_store_does_not_stop_the_start(monkeypatch):
 
     monkeypatch.setattr(owner_files, "_load_users", broken)
     owner_files.move_all()
+
+
+def test_a_newer_file_wins_and_the_log_says_so(old_files, monkeypatch):
+    store = old_files("ann.lee")
+    store.write_json(f"{family._OWNERS}/ann%Dlee", {"key": "newer"})
+    counted = []
+    monkeypatch.setattr(owner_files.logger, "warning", lambda m, n: counted.append(n))
+    owner_files.move_all()
+    assert counted == [1]
+    assert family.owner_key("ann.lee", create=False) == "newer"
+
+
+def test_an_unreadable_portfolio_does_not_keep_the_others(old_files, tmp_path):
+    old_files("john/doe")
+    (tmp_path / "portfolios/john_doe/broken.json").write_text("{")
+    owner_files.move_all()
+    assert len(portfolio_storage.list_portfolios("john/doe")) == 1
+
+
+def test_a_contested_key_goes_with_the_last_account(old_files, tmp_path, monkeypatch):
+    old_files("ann.lee", "ann.ray")
+    owner_files.move_all()
+    file = tmp_path / family._OWNERS / "ann.json"
+    for left in (["ann.ray"], []):
+        assert file.exists()
+        monkeypatch.setattr(owner_files, "_load_users", lambda: dict.fromkeys(left))
+        owner_files.forget("ann.lee" if left else "ann.ray")
+    assert not file.exists()

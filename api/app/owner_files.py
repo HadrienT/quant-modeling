@@ -30,16 +30,19 @@ def _old_file(username: str) -> str:
     return PurePosixPath(_old_directory(username)).with_suffix("").name
 
 
-def _move(store: Storage, old: str, new: str) -> None:
+def _move(store: Storage, old: str, new: str) -> int:
     """Written first: an interruption leaves the file in both places, and the
-    next start removes the old one."""
+    next start removes the old one. 1 when both exist and differ (an older
+    version ran meanwhile): the new one is read, and the old one stays."""
     value = store.read_json(old)
     if value is None:
-        return
+        return 0
     if store.read_json(new) is None:
         store.write_json(new, value)
-    if store.read_json(new) == value:
-        store.delete(old)
+    if store.read_json(new) != value:
+        return 1
+    store.delete(old)
+    return 0
 
 
 def _move_owner_key(store: Storage, name: str, names: list[str]) -> int:
@@ -50,8 +53,7 @@ def _move_owner_key(store: Storage, name: str, names: list[str]) -> int:
     held = _old_file(name)
     if any(n != name and _old_file(n) == held for n in names):
         return 1
-    _move(store, f"{_OWNERS}/{old}", f"{_OWNERS}/{new}")
-    return 0
+    return _move(store, f"{_OWNERS}/{old}", f"{_OWNERS}/{new}")
 
 
 def _move_portfolios(store: Storage, name: str, names: list[str]) -> int:
@@ -61,12 +63,28 @@ def _move_portfolios(store: Storage, name: str, names: list[str]) -> int:
     alone = not any(n != name and _old_directory(n) == old for n in names)
     left = 0
     for key in store.list_keys(f"{_BASE_PREFIX}/{old}/"):
-        owner = (store.read_json(key) or {}).get("owner")
-        if owner == name or (not owner and alone):
-            _move(store, key, f"{_BASE_PREFIX}/{new}/{key.rsplit('/', 1)[1]}")
-        elif not owner:
-            left += 1
+        try:
+            owner = (store.read_json(key) or {}).get("owner")
+            if owner == name or (not owner and alone):
+                left += _move(
+                    store, key, f"{_BASE_PREFIX}/{new}/{key.rsplit('/', 1)[1]}"
+                )
+            elif not owner:
+                left += 1
+        except Exception:  # one unreadable file does not keep the others
+            logger.exception("account files: a portfolio cannot be moved")
     return left
+
+
+def forget(username: str) -> None:
+    """After the account is deleted: the owner key it left under its old name
+    goes with the last account that could claim it, so that no later one of
+    that name finds it."""
+    old = _old_directory(username)
+    if old != file_stem(username) and not any(
+        _old_file(n) == _old_file(username) for n in _load_users()
+    ):
+        get_storage().delete(f"{_OWNERS}/{old}")
 
 
 def move_all() -> None:
@@ -84,5 +102,7 @@ def move_all() -> None:
                 logger.exception("account files: a move failed")
     if left:
         logger.warning(
-            "account files: %d left in place, two accounts may claim them", left
+            "account files: %d left in place: two accounts may claim them, or a "
+            "newer one is there",
+            left,
         )

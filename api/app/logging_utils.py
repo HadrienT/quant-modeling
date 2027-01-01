@@ -8,6 +8,20 @@ from .request_context import current_trace_id
 
 LOGGER_NAME = "quantmodeling.api"
 LOG_RETENTION_DAYS = 30
+#: Routes whose query string is written in no log and no trace: a sign-in's
+#: values. nginx.conf.template does the same.
+SIGN_IN_PATHS = "/api/auth/google/"
+
+
+def without_sign_in_query(record: logging.LogRecord) -> bool:
+    """A filter of uvicorn's access log, whose arguments are the client, the
+    method, the path with its query, the HTTP version and the status."""
+    args = record.args
+    if isinstance(args, tuple) and len(args) == 5:
+        path = str(args[2])
+        if path.startswith(SIGN_IN_PATHS):
+            record.args = (*args[:2], path.partition("?")[0], *args[3:])
+    return True
 
 
 class JsonFormatter(logging.Formatter):
@@ -97,6 +111,8 @@ def configure_logging() -> logging.Logger:
     api_logger.addHandler(console)
 
     api_logger.propagate = False
+    # once: adding the same filter again does nothing
+    logging.getLogger("uvicorn.access").addFilter(without_sign_in_query)
     return api_logger
 
 

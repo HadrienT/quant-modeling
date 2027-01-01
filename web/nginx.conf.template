@@ -1,3 +1,9 @@
+# The combined format without the query string nor the referer: a sign-in's
+# values are written in no log (api/app/logging_utils.py does the same).
+log_format no_query '$remote_addr - $remote_user [$time_local] '
+                    '"$request_method $uri $server_protocol" $status '
+                    '$body_bytes_sent "-" "$http_user_agent"';
+
 limit_req_zone $binary_remote_addr zone=per_ip:10m rate=10r/s;
 
 # gzip everything text-ish (the stock `gzip on;` is stripped in the Dockerfile so
@@ -68,6 +74,16 @@ server {
     location /api/ {
         limit_req          zone=per_ip burst=20 nodelay;
         proxy_pass         ${API_URL}/api/;
+        proxy_read_timeout 180s;
+    }
+    location /api/auth/google/ {
+        access_log         /var/log/nginx/access.log no_query;
+        # An error line quotes the whole request. Lost here: the reason of a 502
+        # or a 503, whose status stays in the access log; the other API routes
+        # still log theirs.
+        error_log          /var/log/nginx/error.log crit;
+        limit_req          zone=per_ip burst=20 nodelay;
+        proxy_pass         ${API_URL}/api/auth/google/;
         proxy_read_timeout 180s;
     }
     location ~ ^/(market|price)/ {
