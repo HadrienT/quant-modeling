@@ -83,10 +83,16 @@ def test_the_shipped_demos_are_well_formed():
         assert all(abs(t.quantity) == 1 for t in d.trades if t.what in rate_fx)
         for r in d.rate_fx:
             assert (r.product == "swaption") == (r.expiry_years > 0)
-    # Several demos face counterparties, on more than one netting set each.
-    faced = [d for d in demos.DEMOS if d.rate_fx]
-    assert len(faced) >= 3
-    assert all(len({r.netting_set_id for r in d.rate_fx}) >= 1 for d in faced)
+
+
+@pytest.mark.parametrize("demo", demos.DEMOS, ids=lambda d: d.id)
+def test_every_shipped_demo_has_an_open_trade_facing_a_counterparty(demo):
+    """What the xVA tab needs: it then works on the demo itself, no copy."""
+    held: dict = {}
+    for t in demo.trades:
+        held[t.what] = held.get(t.what, 0.0) + t.quantity
+    faced = [c.key for c in demo.options + demo.rate_fx if c.netting_set_id]
+    assert any(held[key] != 0.0 for key in faced)
 
 
 def test_the_endpoint_serves_the_demos_that_could_be_built(monkeypatch):

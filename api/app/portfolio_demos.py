@@ -17,8 +17,10 @@ A rate or FX trade (a swap, a swaption, an FX forward, a cross-currency swap)
 is struck at the market of its trade date — par rate, at-the-money strike,
 forward exchange rate (portfolio_rates.at_market) — and faces one of the
 example counterparties, under one of its netting sets
-(portfolio_counterparties.py): the demos that hold some are the examples of
-the Counterparties and xVA tabs.
+(portfolio_counterparties.py). Every demo holds at least one over-the-counter
+trade, so that the Counterparties and xVA tabs have something to show on each
+of them without copying it: a book of shares alone faces no one and has no xVA.
+The books of shares are of a size at which one hedges over the counter.
 """
 
 from __future__ import annotations
@@ -104,17 +106,22 @@ DEMOS: Tuple[Demo, ...] = (
         name="Euro blue chips",
         description=(
             "Five large euro-area names bought in January, SAP trimmed in May "
-            "(realised P&L at the average cost), BNP added in June."
+            "(realised P&L at the average cost), BNP added in June. Part of the "
+            "purchase is financed at a floating rate, fixed by a swap with a dealer."
         ),
         base_currency="EUR",
+        rate_fx=(
+            RateFx("dealer-payer-5y", "swap", "EUR", 3e6, True, 5, "example-dealer-vm"),
+        ),
         trades=(
-            Buy(date(2026, 1, 5), "MC.PA", 20, 5.0, "Initial allocation"),
-            Buy(date(2026, 1, 5), "TTE.PA", 60, 5.0, "Initial allocation"),
-            Buy(date(2026, 1, 5), "AIR.PA", 25, 5.0, "Initial allocation"),
-            Buy(date(2026, 1, 5), "SAP.DE", 30, 5.0, "Initial allocation"),
-            Buy(date(2026, 1, 5), "SIE.DE", 25, 5.0, "Initial allocation"),
-            Buy(date(2026, 5, 4), "SAP.DE", -10, 5.0, "Trim a third"),
-            Buy(date(2026, 6, 1), "BNP.PA", 80, 5.0, "Add a bank"),
+            Buy(date(2026, 1, 5), "MC.PA", 2_000, 500.0, "Initial allocation"),
+            Buy(date(2026, 1, 5), "TTE.PA", 6_000, 500.0, "Initial allocation"),
+            Buy(date(2026, 1, 5), "AIR.PA", 2_500, 500.0, "Initial allocation"),
+            Buy(date(2026, 1, 5), "SAP.DE", 3_000, 500.0, "Initial allocation"),
+            Buy(date(2026, 1, 5), "SIE.DE", 2_500, 500.0, "Initial allocation"),
+            Buy(date(2026, 5, 4), "SAP.DE", -1_000, 500.0, "Trim a third"),
+            Buy(date(2026, 6, 1), "BNP.PA", 8_000, 500.0, "Add a bank"),
+            Buy(date(2026, 1, 5), "dealer-payer-5y", 1, 0.0, "Fixes the financing"),
         ),
     ),
     Demo(
@@ -122,44 +129,82 @@ DEMOS: Tuple[Demo, ...] = (
         name="US long/short",
         description=(
             "Long three large-cap tech names against a short in Exxon (sold "
-            "without holding it), half of the short bought back in July."
+            "without holding it), half of the short bought back in July. Each side "
+            "is insured with options bought from a dealer under one netting set: "
+            "puts on Nvidia, calls on Exxon."
         ),
         base_currency="USD",
+        options=(
+            Option(
+                "nvda-put",
+                "NVDA",
+                False,
+                0.90,
+                date(2027, 12, 17),
+                "USD",
+                netting_set_id="example-dealer-vm",
+            ),
+            Option(
+                "xom-call",
+                "XOM",
+                True,
+                1.10,
+                date(2027, 12, 17),
+                "USD",
+                netting_set_id="example-dealer-vm",
+            ),
+        ),
         trades=(
-            Buy(date(2026, 2, 2), "NVDA", 40, 1.0, "Long leg"),
-            Buy(date(2026, 2, 2), "MSFT", 25, 1.0, "Long leg"),
-            Buy(date(2026, 2, 2), "AAPL", 40, 1.0, "Long leg"),
-            Buy(date(2026, 2, 2), "XOM", -60, 1.0, "Short leg: sold, not held"),
-            Buy(date(2026, 7, 9), "XOM", 30, 1.0, "Cover half the short"),
+            Buy(date(2026, 2, 2), "NVDA", 4_000, 100.0, "Long leg"),
+            Buy(date(2026, 2, 2), "MSFT", 2_500, 100.0, "Long leg"),
+            Buy(date(2026, 2, 2), "AAPL", 4_000, 100.0, "Long leg"),
+            Buy(date(2026, 2, 2), "XOM", -6_000, 100.0, "Short leg: sold, not held"),
+            Buy(date(2026, 7, 9), "XOM", 3_000, 100.0, "Cover half the short"),
+            Buy(date(2026, 2, 2), "nvda-put", 4_000, 0.0, "Insures the Nvidia shares"),
+            Buy(date(2026, 2, 2), "xom-call", 6_000, 0.0, "Insures the short"),
+            Buy(date(2026, 7, 9), "xom-call", -3_000, 0.0, "Half sold, as the short"),
         ),
     ),
     Demo(
         id="demo-options-overlay",
         name="Options overlay",
         description=(
-            "A covered call (100 AAPL, 100 calls sold 10 % out of the money) and "
-            "a protective put (100 SPY, 100 puts bought 10 % out of the money). "
+            "A covered call (10,000 AAPL, as many calls sold 10 % out of the money) "
+            "and a protective put (10,000 SPY, as many puts bought 10 % out of the "
+            "money). "
             "The put is bought over the counter from a dealer, under a "
             "collateralised netting set."
         ),
         base_currency="USD",
         options=(
-            Option("aapl-call", "AAPL", True, 1.10, date(2026, 12, 18), "USD"),
+            Option("aapl-call", "AAPL", True, 1.10, date(2027, 12, 17), "USD"),
             Option(
                 "spy-put",
                 "SPY",
                 False,
                 0.90,
-                date(2027, 3, 19),
+                date(2027, 12, 17),
                 "USD",
                 netting_set_id="example-dealer-vm",
             ),
         ),
         trades=(
-            Buy(date(2026, 3, 2), "AAPL", 100, 1.0, "Covered call: the stock"),
-            Buy(date(2026, 3, 2), "aapl-call", -100, 1.0, "Covered call: calls sold"),
-            Buy(date(2026, 3, 2), "SPY", 100, 1.0, "Protective put: the ETF"),
-            Buy(date(2026, 3, 2), "spy-put", 100, 1.0, "Protective put: puts bought"),
+            Buy(date(2026, 3, 2), "AAPL", 10_000, 100.0, "Covered call: the stock"),
+            Buy(
+                date(2026, 3, 2),
+                "aapl-call",
+                -10_000,
+                100.0,
+                "Covered call: calls sold",
+            ),
+            Buy(date(2026, 3, 2), "SPY", 10_000, 100.0, "Protective put: the ETF"),
+            Buy(
+                date(2026, 3, 2),
+                "spy-put",
+                10_000,
+                100.0,
+                "Protective put: puts bought",
+            ),
         ),
     ),
     Demo(
@@ -167,14 +212,21 @@ DEMOS: Tuple[Demo, ...] = (
         name="Global multi-currency",
         description=(
             "Stocks quoted in USD, GBP, JPY and EUR, reported in euros: the P&L "
-            "includes the currency moves since each purchase (ECB rates)."
+            "includes the currency moves since each purchase (ECB rates). The dollars "
+            "are sold forward to a dealer."
         ),
         base_currency="EUR",
+        rate_fx=(
+            RateFx(
+                "dealer-forward", "fx_forward", "EUR", 7e5, True, 3, "example-dealer-vm"
+            ),
+        ),
         trades=(
-            Buy(date(2026, 1, 5), "AAPL", 30, 1.0, "USD"),
-            Buy(date(2026, 1, 5), "AZN.L", 80, 5.0, "GBP"),
-            Buy(date(2026, 1, 5), "7203.T", 400, 500.0, "JPY"),
-            Buy(date(2026, 1, 5), "SAP.DE", 20, 5.0, "EUR"),
+            Buy(date(2026, 1, 5), "AAPL", 3_000, 100.0, "USD"),
+            Buy(date(2026, 1, 5), "AZN.L", 8_000, 500.0, "GBP"),
+            Buy(date(2026, 1, 5), "7203.T", 40_000, 50000.0, "JPY"),
+            Buy(date(2026, 1, 5), "SAP.DE", 2_000, 500.0, "EUR"),
+            Buy(date(2026, 1, 5), "dealer-forward", 1, 0.0, "Buys euros forward"),
         ),
     ),
     Demo(

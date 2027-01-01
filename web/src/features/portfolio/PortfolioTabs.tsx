@@ -37,6 +37,7 @@ export function PortfolioTabs({
 	/** absent for a read-only portfolio */
 	onSave?: (ledger: Ledger) => void;
 }) {
+	const [tab, setTab] = useState("positions");
 	const [deleting, setDeleting] = useState<PositionMark | null>(null);
 	const positions = useMemo(() => snap?.positions ?? [], [snap]);
 	const instruments = useMemo(() => pf.instruments ?? [], [pf]);
@@ -54,7 +55,7 @@ export function PortfolioTabs({
 		(pf.transactions ?? []).filter((t) => t.instrument_id === id).length;
 
 	return (
-		<Tabs defaultValue="positions">
+		<Tabs value={tab} onValueChange={setTab}>
 			<DeletePositionDialog
 				position={deleting}
 				trades={tradesOf(deleting?.instrument_id)}
@@ -127,7 +128,11 @@ export function PortfolioTabs({
 				<CounterpartiesTab pf={pf} onSave={onSave} />
 			</TabsContent>
 			<TabsContent value="xva">
-				<XvaTab pf={pf} />
+				<XvaTab
+					pf={pf}
+					readOnly={readOnly}
+					onOpenCounterparties={() => setTab("counterparties")}
+				/>
 			</TabsContent>
 		</Tabs>
 	);
