@@ -3582,6 +3582,21 @@ export interface components {
             /** Start */
             start: number;
         };
+        /** FrequencyPoint */
+        FrequencyPoint: {
+            costs: components["schemas"]["Metric"];
+            margins: components["schemas"]["Margins"];
+            /** Rebalances */
+            rebalances: number;
+            standard_deviation: components["schemas"]["Metric"];
+        };
+        /** FrequencyStudy */
+        FrequencyStudy: {
+            /** Hedge */
+            hedge: string;
+            /** Points */
+            points: components["schemas"]["FrequencyPoint"][];
+        };
         /**
          * FrtbCapital
          * @description The capital of the portfolio under one rule set, in USD.
@@ -4103,6 +4118,7 @@ export interface components {
         HedgeResult: {
             /** Convention */
             convention: string;
+            costs: components["schemas"]["Metric"];
             /**
              * Discretisation Noise
              * @description Derman and Kamal's floor for this number of rebalancings.
@@ -4121,10 +4137,18 @@ export interface components {
              * @description Paths per bin of HedgingResponse.bins.
              */
             histogram: number[];
+            /**
+             * Inception Vega
+             * @description Per unit of volatility.
+             */
+            inception_vega: number;
+            /** Inception Volatility */
+            inception_volatility: number;
             /** Kurtosis */
             kurtosis: number | null;
             /** Label */
             label: string;
+            margins: components["schemas"]["Margins"];
             mean: components["schemas"]["Metric"];
             /** Option Step Deviation */
             option_step_deviation: number | null;
@@ -4170,6 +4194,17 @@ export interface components {
              */
             cost_rate: number;
             /**
+             * Focus
+             * @description The hedge of `frequency_study` and `vega_hedge`, one of `hedges`. Default: the first.
+             */
+            focus?: ("black_scholes_fixed" | "black_scholes_implied" | "skew_adjusted" | "minimum_variance" | "true_model") | null;
+            /**
+             * Frequency Study
+             * @description Run the focus at several rebalancing frequencies too.
+             * @default false
+             */
+            frequency_study: boolean;
+            /**
              * Hedge Volatility
              * @description The fixed volatility of black_scholes_fixed. Default: the world's volatility today (sqrt(v0) in a Heston world).
              */
@@ -4181,6 +4216,12 @@ export interface components {
              * @default true
              */
             is_call: boolean;
+            /**
+             * Loss Probability
+             * @description The tail the margins are set on.
+             * @default 0.05
+             */
+            loss_probability: number;
             /**
              * Maturity
              * @description Years.
@@ -4203,11 +4244,19 @@ export interface components {
              */
             seed: number;
             /**
+             * Side
+             * @description Who holds the option and hedges it.
+             * @default buyer
+             * @enum {string}
+             */
+            side: "buyer" | "seller";
+            /**
              * Strike
              * @description As a multiple of the spot.
              * @default 1
              */
             strike: number;
+            vega_hedge?: components["schemas"]["VegaHedge"] | null;
             world?: components["schemas"]["HedgingWorld"];
         };
         /** HedgingResponse */
@@ -4228,19 +4277,37 @@ export interface components {
             compute_ms: number;
             data: components["schemas"]["HedgingData"];
             engine: components["schemas"]["EngineBuild"];
+            /**
+             * Focus
+             * @description The hedge studied further.
+             */
+            focus: string;
+            frequency?: components["schemas"]["FrequencyStudy"] | null;
             /** Hedges */
             hedges: components["schemas"]["HedgeResult"][];
             /** Is Call */
             is_call: boolean;
+            /**
+             * Loss Probability
+             * @default 0.05
+             */
+            loss_probability: number;
             /** Maturity */
             maturity: number;
             /** Premium */
             premium: number;
             /**
+             * Side
+             * @default buyer
+             * @enum {string}
+             */
+            side: "buyer" | "seller";
+            /**
              * Strike
              * @description In currency.
              */
             strike: number;
+            vega_hedge?: components["schemas"]["VegaHedgeResult"] | null;
             /**
              * World
              * @description The world handed to the engine.
@@ -4262,6 +4329,24 @@ export interface components {
              */
             dividend_yield: number;
             /**
+             * Jump Intensity
+             * @description Jumps per year (merton and bates).
+             * @default 1
+             */
+            jump_intensity: number;
+            /**
+             * Jump Mean
+             * @description Mean log jump.
+             * @default -0.1
+             */
+            jump_mean: number;
+            /**
+             * Jump Vol
+             * @description Standard deviation of a log jump.
+             * @default 0.1
+             */
+            jump_vol: number;
+            /**
              * Kappa
              * @default 2
              */
@@ -4271,7 +4356,7 @@ export interface components {
              * @default heston
              * @enum {string}
              */
-            model: "black_scholes" | "heston";
+            model: "black_scholes" | "merton" | "heston" | "bates";
             /**
              * Rate
              * @description Continuous, per year.
@@ -4302,7 +4387,7 @@ export interface components {
             v0: number;
             /**
              * Volatility
-             * @description Black-Scholes world.
+             * @description Between jumps, in a world without Heston's variance.
              * @default 0.2
              */
             volatility: number;
@@ -5620,6 +5705,16 @@ export interface components {
              */
             volume_30d?: number | null;
         };
+        /**
+         * Margins
+         * @description To add to the price of an option sold, or to take off that of an option
+         *     bought: currency, at inception.
+         */
+        Margins: {
+            break_even: components["schemas"]["Metric"];
+            expected_shortfall: components["schemas"]["Metric"];
+            loss_probability: components["schemas"]["Metric"];
+        };
         /** MarketHistoryPoint */
         MarketHistoryPoint: {
             /** Close */
@@ -6127,6 +6222,33 @@ export interface components {
             strike: number[];
             /** Type */
             type: string[];
+        };
+        /**
+         * OptionPosition
+         * @description What the second option did.
+         */
+        OptionPosition: {
+            /** Initial Price */
+            initial_price: number;
+            /**
+             * Initial Quantity
+             * @description Per option hedged; negative: sold.
+             */
+            initial_quantity: number;
+            /**
+             * Kept Fraction
+             * @description Share of the dates on which the vega could not be brought to zero within the largest quantity allowed.
+             */
+            kept_fraction: number;
+            /** Maturity */
+            maturity: number;
+            option_costs: components["schemas"]["Metric"];
+            share_costs: components["schemas"]["Metric"];
+            /**
+             * Strike
+             * @description In currency.
+             */
+            strike: number;
         };
         /**
          * OptionSmileOut
@@ -10648,6 +10770,36 @@ export interface components {
             /** Step */
             step: string;
             var?: components["schemas"]["VarResponse"] | null;
+        };
+        /**
+         * VegaHedge
+         * @description A second option, of the same type, held against the vega of the first.
+         */
+        VegaHedge: {
+            /**
+             * Cost Rate
+             * @description Cost of a trade, as a fraction of the option's price.
+             * @default 0.01
+             */
+            cost_rate: number;
+            /**
+             * Maturity
+             * @description Years; not before the hedged option's.
+             * @default 1
+             */
+            maturity: number;
+            /**
+             * Strike
+             * @description As a multiple of the spot.
+             * @default 1
+             */
+            strike: number;
+        };
+        /** VegaHedgeResult */
+        VegaHedgeResult: {
+            option: components["schemas"]["OptionPosition"];
+            /** @description The focus with the second option. */
+            result: components["schemas"]["HedgeResult"];
         };
         /** WalkForward */
         WalkForward: {

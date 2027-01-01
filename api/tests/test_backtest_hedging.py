@@ -123,7 +123,66 @@ def test_an_unknown_task_is_a_404(client):
     assert client.get("/api/backtest/tasks/nope").status_code == 404
 
 
+def test_the_seller_and_the_buyer_share_the_costs_and_read_their_margins():
+    costly = {**REQUEST, "hedges": ["true_model"], "cost_rate": 0.001}
+    buyer, seller = (
+        hedging.run_hedging(hedging.HedgingRequest(**costly, side=side)).hedges[0]
+        for side in ("buyer", "seller")
+    )
+    assert buyer.costs.value == seller.costs.value > 0
+    assert buyer.mean.value + seller.mean.value == pytest.approx(
+        -2 * seller.costs.value
+    )
+    m = seller.margins
+    assert m.break_even.value < m.loss_probability.value < m.expected_shortfall.value
+
+
+def test_more_rebalancings_cost_more_and_leave_less():
+    r = hedging.run_hedging(
+        hedging.HedgingRequest(
+            **{**REQUEST, "focus": "true_model", "cost_rate": 0.0005},
+            frequency_study=True,
+        )
+    )
+    points = r.frequency.points
+    assert r.frequency.hedge == r.focus == "true_model"
+    assert [p.rebalances for p in points] == list(hedging.FREQUENCIES)
+    costs = [p.costs.value for p in points]
+    risks = [p.standard_deviation.value for p in points]
+    assert costs == sorted(costs) and risks == sorted(risks, reverse=True)
+
+
+@pytest.mark.parametrize("model", ["merton", "bates"])
+def test_a_world_with_jumps_runs(model):
+    r = hedging.run_hedging(
+        hedging.HedgingRequest(
+            world=dict(model=model), paths=1000, rebalances=4, hedges=["true_model"]
+        )
+    )
+    assert r.world["jump_vol"] == 0.1 and "jump" in r.hedges[0].convention
+
+
+def test_a_second_option_takes_the_risk_of_volatility_away():
+    r = hedging.run_hedging(
+        hedging.HedgingRequest(
+            world=dict(model="heston"),
+            hedges=["black_scholes_implied"],
+            paths=1000,
+            rebalances=12,
+            vega_hedge=dict(maturity=1.0, cost_rate=0.0),
+            side="seller",
+        )
+    )
+    assert r.vega_hedge.option.initial_quantity > 0  # bought against the one sold
+    after = r.vega_hedge.result.standard_deviation.value
+    assert after < 0.8 * r.hedges[0].standard_deviation.value
+
+
 def test_requests_are_checked():
+    with pytest.raises(ValidationError, match="one of the hedges"):
+        hedging.HedgingRequest(hedges=["true_model"], focus="skew_adjusted")
+    with pytest.raises(ValidationError, match="must not expire before"):
+        hedging.HedgingRequest(maturity=1.0, vega_hedge=dict(maturity=0.5))
     with pytest.raises(ValidationError, match="at most 10,000 paths"):
         hedging.HedgingRequest(world=dict(model="heston"), paths=20_000)
     with pytest.raises(ValidationError, match="each hedge at most once"):
