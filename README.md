@@ -137,8 +137,10 @@ read to the audit trail.
   (delta, Leland, Whalley-Wilmott, barrier shift) and with Hodges and
   Neuberger's dynamic programme, exact for exponential utility, under a protocol
   written before the results. On the call the network only equals that programme;
-  on the barrier its CVaR 95 % is lower, with heavier extreme losses. Two
-  trainings out of 45 failed, and with them two of the twelve tests
+  on the barrier its CVaR 95 % is lower, with heavier extreme losses. A second
+  study made the training reliable at its start and cut those losses by a fifth
+  to a quarter; they stay above the programme's, and at a cost of 1 % the lead is
+  not established
   ([results](blueprint/wp/25-ml.md), [figure](ml/studies/m10/pnl_distributions.png)).
 - **Property-based tests over exact-number tests**: call-put parity,
   `in + out = vanilla`, monotonicity bounds, measured log-log convergence

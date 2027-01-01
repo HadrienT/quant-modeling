@@ -13,7 +13,7 @@ import argparse
 import itertools
 import json
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Callable
 
@@ -24,7 +24,7 @@ from .deep_hedging_study import VALIDATION, Job, draw, measure_of, run_all
 from .hedging import Policy, replay
 from .hedging_table import EXPIRY, STRIKE, VOL
 from .learned_barrier_hedge import BarrierBandPolicy
-from .learned_hedge import TrainingSettings, train
+from .learned_hedge import TrainingSettings, batch_cvar, batch_mix, train
 from .paths import Paths
 
 OPTION = UpAndOutCall(STRIKE, 120.0, EXPIRY, VOL)
@@ -33,6 +33,7 @@ TUNING_ITERATIONS, ITERATIONS = 2000, 6000
 COSTS = (0.0005, 0.002, 0.01)
 EXACT_COSTS = (0.0, 0.002, 0.01)
 AVERSION = 0.3
+WARMUP, CLIP = 100, 1.0
 CHUNK = 20_000  # paths evaluated at once, to bound the memory
 
 
@@ -78,20 +79,29 @@ def outcome(
     return torch.cat(pnl), torch.cat(costs)
 
 
-def run(job: Job, out: Path, device: str = "cpu") -> dict[str, object]:
+def run(
+    job: Job, out: Path, device: str = "cpu", stable: bool = False
+) -> dict[str, object]:
+    """`stable` is lot M10b's training; its risk "mix" starts as the CVaR 95 %."""
     torch.set_num_threads(1)
     lr = float(job.config.split("-")[1])
     settings = TrainingSettings(job.iterations, BATCH, lr, seed=job.seed)
-    policy, measure = new_policy(job.config), measure_of(job.measure)
+    if stable:
+        settings = replace(settings, warmup=WARMUP, clip=CLIP)
+    mixed = job.measure == "mix"
+    measure = batch_mix(0.95, 0.99, 0.5) if mixed else measure_of(job.measure)
+    first = batch_cvar(0.95) if mixed else measure
+    policy = new_policy(job.config)
     start = time.perf_counter()
     losses = train(
         lambda count, seed: draw(job.steps, count, seed),
         OPTION.payoff,
         policy,
         job.cost,
-        measure,
+        first,
         settings,
         device,
+        measure if mixed else None,
     )
     policy.to("cpu")
     seconds = time.perf_counter() - start

@@ -74,7 +74,7 @@ def final_jobs(config: str) -> list[Job]:
 
 def measure_of(name: str) -> Measure:
     if name.startswith("cvar"):
-        return batch_cvar(int(name[4:]) / 100)
+        return batch_cvar(float(name[4:]) / 100)
     aversion = float(name.removeprefix("entropic"))
     return lambda pnl: risk.entropic(pnl, aversion)
 
