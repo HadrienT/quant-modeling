@@ -263,6 +263,55 @@ def test_the_common_share_is_an_edit_and_an_end_is_not_priced_twice(bates):
     assert r.model_choice.scenario is None
 
 
+@pytest.mark.parametrize("share, runs", [(0.5, 3), (1.0, 2)])
+def test_the_ends_of_the_common_jumps_run_on_capped_paths(
+    bates, monkeypatch, share, runs
+):
+    """On many paths the two ends may not cost the answer its time (408)."""
+    monkeypatch.setattr(pricing_service, "HHW_ADJOINT_PATH_STEPS", 400_000)
+    import quantmodeling as qm
+
+    paths, price = [], qm.price_script
+
+    def spy(*args, **kw):
+        paths.append(args[9])
+        return price(*args, **kw)
+
+    monkeypatch.setattr(qm, "price_script", spy)
+    r = pricing_service.price_script(
+        _bates(n_paths=16_384, model_overrides=dict(common_jumps=dict(share=share)))
+    )
+    assert paths[0] == 16_384 and len(paths) == runs
+    assert all(0 < n < 16_384 for n in paths[1:])
+    ends = r.model_choice.common_jumps
+    assert ends.npv_none < ends.npv_all
+
+
+@pytest.mark.parametrize("steps, remedy", [(None, "takes 252"), (504, None)])
+def test_the_greeks_time_step_warning_gives_its_remedy(
+    bates, monkeypatch, steps, remedy
+):
+    monkeypatch.setattr(pricing_service, "_SCHEMES_PART_ERRORS", -1.0)
+    monkeypatch.setattr(pricing_service, "_SCHEMES_PART_SHARE", -1.0)
+    r = pricing_service.price_script(
+        _bates(greeks_method="aad", n_paths=1024, steps_per_year=steps)
+    )
+    (message,) = [w.message for w in r.warnings if w.code == "heston_greeks_time_step"]
+    assert (remedy in message) if remedy else ("More steps" not in message)
+
+
+@pytest.mark.parametrize("model", ["bates", "local_vol"])
+def test_one_underlying_in_the_list_is_told_where_it_goes(bates, model):
+    with pytest.raises(ValueError, match=f"'{model}' on one underlying takes `ticker`"):
+        pricing_service.price_script(
+            _bates(
+                model=model,
+                script="2027-09-11\n    pays spot()\n",
+                underlyings=[dict(ticker="AAA")],
+            )
+        )
+
+
 def test_bates_greeks_come_from_an_adjoint_run_on_each_asset(bates):
     r = pricing_service.price_script(
         _bates(script=WORST_OF, greeks_method="aad", n_paths=4000)

@@ -545,9 +545,9 @@ def _price_multi_asset(
             f"the script reads {n} underlying(s) (spot(0) to spot({n - 1})) "
             f"but {given} are given"
         )
-    if n == 1 and req.model == "local_vol":
+    if n == 1 and req.model in ("local_vol", "bates"):
         raise ValueError(
-            "model='local_vol' on one underlying takes `ticker`; `underlyings` "
+            f"model='{req.model}' on one underlying takes `ticker`; `underlyings` "
             "with one entry is a quanto, priced under Black-Scholes"
         )
     horizon = parsed["events"][-1]["t"] if parsed["events"] else 0.0
@@ -784,8 +784,10 @@ def _multi_asset_bates(
     req, run, script: str, valuation_date, fixings, second: bool, share: float, fits
 ) -> Tuple[Dict, CommonJumpsUsed]:
     """Bates on several underlyings: the price at the common share asked with its
-    greeks (_qe_price_euler_risks), then the price at both ends of the share, on
-    the same paths: what an assumption no quote settles is worth."""
+    greeks (_qe_price_euler_risks), then the price at both ends of the share:
+    what an assumption no quote settles is worth. The ends are two runs more,
+    so their paths are capped as the risk run's are: on many paths they may not
+    cost the answer its time. Under the cap they are the price's own paths."""
     from . import jump_models
 
     risk_steps: Dict = {
@@ -801,9 +803,22 @@ def _multi_asset_bates(
         risk_steps["n_paths"] = _hhw_adjoint_paths(req, steps * len(fits))
     at = lambda s: partial(run, common_jump_share=s)
     result = _qe_price_euler_risks(
-        at(share), req.greeks_method, second, risk_steps=risk_steps
+        at(share),
+        req.greeks_method,
+        second,
+        risk_steps=risk_steps,
+        default_risk_steps=MULTI_BATES_ADJOINT_STEPS_PER_YEAR,
     )
-    ends = [result if share == s else at(s)("none", False, "qe") for s in (0.0, 1.0)]
+    price_steps = _script_steps(
+        req, script, valuation_date, fixings, risk_steps["exercise_steps_per_year"]
+    )
+    paths = {}
+    if (cap := _hhw_adjoint_paths(req, price_steps * len(fits))) < req.n_paths:
+        paths["n_paths"] = cap
+    ends = [
+        result if share == s else at(s)("none", False, "qe", **paths)
+        for s in (0.0, 1.0)
+    ]
     return result, CommonJumpsUsed(
         share=share,
         intensity=jump_models.common_intensity(fits, share),
@@ -3213,11 +3228,17 @@ def _coarse_step_note(steps_per_year: Optional[int]) -> List[Dict]:
     ]
 
 
-def _schemes_part_warning(priced: Dict, risks: Dict, finest: bool) -> List[Dict]:
+def _schemes_part_warning(
+    priced: Dict,
+    risks: Dict,
+    finest: bool,
+    default_steps: int = HESTON_ADJOINT_STEPS_PER_YEAR,
+) -> List[Dict]:
     """The adjoint run differentiates its own price. When that price is away
     from the one shown by more than the two runs' noise, its time step is too
     long for Euler and the greeks carry the same bias (issue #888). `finest`:
-    that run already takes the most steps a request may ask for."""
+    that run already takes the most steps a request may ask for.
+    `default_steps`: those it takes when the request names none."""
     gap = risks["npv"] - priced["npv"]
     noise = math.hypot(priced["mc_std_error"], risks["mc_std_error"])
     if not (
@@ -3238,7 +3259,7 @@ def _schemes_part_warning(priced: Dict, risks: Dict, finest: bool) -> List[Dict]
                     ""
                     if finest
                     else " More steps a year bring the two together; left empty, "
-                    f"the second run takes {HESTON_ADJOINT_STEPS_PER_YEAR}."
+                    f"the second run takes {default_steps}."
                 )
             ),
         }
@@ -3252,6 +3273,7 @@ def _qe_price_euler_risks(
     greeks_only: bool = False,
     risk_steps: Optional[Dict] = None,
     warn_of_the_step: bool = True,
+    default_risk_steps: int = HESTON_ADJOINT_STEPS_PER_YEAR,
 ) -> Dict:
     """Heston, Bates and SLV (#317): the price run steps the variance by Andersen's
     QE, nearly unbiased at the page's steps where full-truncation Euler is
@@ -3270,7 +3292,9 @@ def _qe_price_euler_risks(
     `risk_steps` (_risk_run_steps): the adjoint run's own steps (Heston), and
     how the bumped prices behind its variance risks step; its paths, when fewer
     than the price's (Bates). `warn_of_the_step`:
-    say when the two runs' prices part (_schemes_part_warning, Heston)."""
+    say when the two runs' prices part (_schemes_part_warning, Heston).
+    `default_risk_steps`: the adjoint run's steps a year when the request names
+    none."""
     risk_steps = risk_steps or {}
     if greeks_method != "aad":
         return run(greeks_method, second_order, "qe")
@@ -3302,7 +3326,10 @@ def _qe_price_euler_risks(
     ]
     if risk_steps and warn_of_the_step:
         merged["warnings"] += _schemes_part_warning(
-            priced, risks, finest="steps_per_year" in risk_steps
+            priced,
+            risks,
+            finest=risk_steps.get("steps_per_year", 0) >= HESTON_ADJOINT_STEPS_PER_YEAR,
+            default_steps=default_risk_steps,
         )
     steps = risk_steps.get("steps_per_year")
     merged["diagnostics"] = (
