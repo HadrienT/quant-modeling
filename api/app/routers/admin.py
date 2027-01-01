@@ -16,7 +16,7 @@ from ..audit.payloads import SitePagesPayload
 from ..audit.store import AuditStoreUnavailable, get_store
 from ..auth import require_admin
 from ..backtest import record as backtest_record
-from .. import db, frtb_record, site_pages, xva, xva_record
+from .. import db, frtb_record, paper, site_pages, xva, xva_record
 from ..frtb_market import FrtbUnavailable
 from ..replay import NotAValuation, ReplayResponse, replay
 
@@ -101,3 +101,20 @@ async def put_pages(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     emit("admin.site_pages", SitePagesPayload(hidden=pages.hidden))
     return pages
+
+
+@router.get(
+    "/paper",
+    response_model=paper.PaperPortfolios,
+    responses={
+        **_ADMIN_ONLY,
+        503: {"description": "No portfolio file, or not one this build reads."},
+    },
+)
+async def get_paper(_admin: str = Depends(require_admin)) -> paper.PaperPortfolios:
+    """The paper portfolios of quant-trading, one per strategy, as it last
+    wrote them."""
+    try:
+        return await run_in_threadpool(paper.load)
+    except paper.PaperUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

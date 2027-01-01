@@ -324,6 +324,16 @@ const profileRoute = createRoute({
 	component: ProfilePage,
 });
 
+// ── Paper portfolios (from the avatar menu, administrators only) ─────────
+const PaperPage = lazyRouteComponent(
+	() => import("@/features/paper/PaperPage"),
+);
+const paperRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/paper",
+	component: PaperPage,
+});
+
 // ── Admin panel (from the avatar menu, administrators only) ──────────────
 const AdminPage = lazyRouteComponent(
 	() => import("@/features/admin/AdminPage"),
@@ -357,6 +367,7 @@ const routeTree = rootRoute.addChildren([
 	securityRoute,
 	profileRoute,
 	adminRoute,
+	paperRoute,
 ]);
 
 export const router = createRouter({
@@ -384,4 +395,5 @@ export const PAGE_TITLES: Record<string, string> = {
 	"/security": "Reporting a vulnerability",
 	"/profile": "Profile",
 	"/admin": "Admin",
+	"/paper": "Paper trading",
 };
