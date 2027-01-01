@@ -71,6 +71,7 @@ def test_the_sign_in_block_logs_no_query():
     text = NGINX.read_text(encoding="utf-8")
     [block] = re.findall(rf"location {SIGN_IN_PATHS} \{{(.*?)\n    \}}", text, re.S)
     assert re.search(r"access_log\s+\S+ no_query;", block)
+    assert re.search(r"error_log\s+\S+ crit;", block)
     [line] = re.findall(r"log_format no_query (.*?);", text, re.S)
     assert "$uri" in line
     for name in (

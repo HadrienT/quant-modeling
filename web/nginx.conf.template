@@ -78,6 +78,10 @@ server {
     }
     location /api/auth/google/ {
         access_log         /var/log/nginx/access.log no_query;
+        # An error line quotes the whole request. Lost here: the reason of a 502
+        # or a 503, whose status stays in the access log; the other API routes
+        # still log theirs.
+        error_log          /var/log/nginx/error.log crit;
         limit_req          zone=per_ip burst=20 nodelay;
         proxy_pass         ${API_URL}/api/auth/google/;
         proxy_read_timeout 180s;
