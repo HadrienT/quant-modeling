@@ -97,6 +97,9 @@ export const SINGLE_MODELS = [
 	"local_vol",
 	"heston",
 	"slv",
+	"bates",
+	"merton",
+	"kou",
 ] as const;
 export const MULTI_MODELS = ["auto", "black_scholes"] as const;
 
@@ -107,6 +110,9 @@ const MODEL_LABELS: Record<string, string> = {
 	local_vol: "Local volatility (Dupire)",
 	heston: "Heston (calibrated to the smile)",
 	slv: "Stochastic-local volatility",
+	bates: "Bates (Heston + jumps)",
+	merton: "Merton (flat vol + jumps)",
+	kou: "Kou (flat vol + two-sided jumps)",
 };
 
 /** Swap and swaption products: their dates are their coupons' (the API
@@ -443,7 +449,7 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 				label: "Dynamics (model)",
 				group: "market",
 				optionLabels: MODEL_LABELS,
-				hint: "Auto takes the simplest model the product needs. Black-Scholes reads the ticker's at-the-money vol, local vol the day's smile.",
+				hint: "Auto takes the simplest model the product needs. Black-Scholes reads the ticker's at-the-money vol, local vol the day's smile. Bates, Merton and Kou add jumps, on the CPU; Auto never picks them.",
 			},
 			tickers: {
 				label: multi ? "Underlyings" : "Underlying",

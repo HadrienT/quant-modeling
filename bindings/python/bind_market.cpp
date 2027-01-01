@@ -10,6 +10,7 @@
 #include "quantModeling/models/equity/sabr_sim_model.hpp"
 #include "quantModeling/market/fx_conventions.hpp"
 #include "quantModeling/market/heston_calibration.hpp"
+#include "quantModeling/market/jump_calibration.hpp"
 #include "quantModeling/market/sabr_calibration.hpp"
 #include "quantModeling/models/equity/sabr.hpp"
 #include "quantModeling/engines/pde/sabr_pde_2d.hpp"
@@ -351,6 +352,124 @@ static py::dict calibrate_heston_impl(const std::vector<double> &strikes,
     out["feller"] = res.feller;
     out["wall_time_seconds"] = res.report.wall_time_seconds;
     out["iv_errors"] = res.iv_errors; // per quote, input order; NaN: unpriced
+    return out;
+}
+
+static quantModeling::JumpModel jump_model_from_py(const std::string &model)
+{
+    if (model == "bates")
+        return quantModeling::JumpModel::Bates;
+    if (model == "merton")
+        return quantModeling::JumpModel::Merton;
+    if (model == "kou")
+        return quantModeling::JumpModel::Kou;
+    throw std::invalid_argument("jump model '" + model + "': expected 'bates', 'merton' or 'kou'");
+}
+
+static std::vector<quantModeling::HestonCalibrationQuote> surface_quotes(const std::vector<double> &strikes,
+                                                                         const std::vector<double> &ttms,
+                                                                         const std::vector<double> &implied_vols)
+{
+    if (strikes.size() != ttms.size() || strikes.size() != implied_vols.size())
+        throw std::invalid_argument("strikes, ttms and implied_vols must have the same length");
+    std::vector<quantModeling::HestonCalibrationQuote> quotes;
+    quotes.reserve(strikes.size());
+    for (std::size_t i = 0; i < strikes.size(); ++i)
+        quotes.push_back({strikes[i], ttms[i], implied_vols[i], 1.0});
+    return quotes;
+}
+
+static py::dict jump_params_to_py(quantModeling::JumpModel model, const std::vector<double> &params)
+{
+    py::dict out;
+    const std::vector<std::string> &names = quantModeling::jump_parameter_names(model);
+    for (std::size_t j = 0; j < names.size(); ++j)
+        out[py::str(names[j])] = params[j];
+    return out;
+}
+
+static std::vector<double> jump_params_from_py(quantModeling::JumpModel model,
+                                               const std::map<std::string, double> &params)
+{
+    std::vector<double> out;
+    for (const std::string &name : quantModeling::jump_parameter_names(model))
+    {
+        const auto it = params.find(name);
+        if (it == params.end())
+            throw std::invalid_argument("jump model: missing '" + name + "'");
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+// Bates, Merton or Kou fitted to a surface (market/jump_calibration.hpp).
+static py::dict calibrate_jumps_impl(const std::string &model, const std::vector<double> &strikes,
+                                     const std::vector<double> &ttms, const std::vector<double> &implied_vols,
+                                     double spot, double rate, double dividend,
+                                     const std::map<std::string, double> &heston,
+                                     const std::vector<double> &profile_intensities, double prior_weight,
+                                     const py::object &cancel)
+{
+    using namespace quantModeling;
+    const JumpModel m = jump_model_from_py(model);
+    const auto quotes = surface_quotes(strikes, ttms, implied_vols);
+    std::optional<HestonParams> start;
+    if (!heston.empty())
+        start = heston_from_py(heston);
+    calibration::LevenbergMarquardtSettings settings = heston_lm_settings();
+    settings.stop = stop_test(cancel);
+    JumpCalibration res;
+    {
+        py::gil_scoped_release release;
+        res = calibrate_jumps(m, quotes, spot, rate, dividend, profile_intensities, start, settings, prior_weight);
+    }
+    py::dict out;
+    out["params"] = jump_params_to_py(m, res.params);
+    out["iv_rmse"] = res.iv_rmse;
+    out["iv_worst"] = res.iv_worst;
+    out["n_quotes"] = res.n_quotes;
+    out["n_unpriced"] = res.n_unpriced;
+    out["n_maturities"] = res.n_maturities;
+    out["n_starts"] = res.n_starts;
+    out["iterations"] = res.report.iterations;
+    out["converged"] = res.report.converged;
+    out["iv_errors"] = res.iv_errors;
+    py::list profile;
+    for (const JumpProfilePoint &p : res.profile)
+    {
+        py::dict point;
+        point["params"] = jump_params_to_py(m, p.params);
+        point["iv_rmse"] = p.iv_rmse;
+        profile.append(point);
+    }
+    out["profile"] = profile;
+    return out;
+}
+
+static py::dict jump_iv_errors_impl(const std::string &model, const std::vector<double> &strikes,
+                                    const std::vector<double> &ttms, const std::vector<double> &implied_vols,
+                                    double spot, double rate, double dividend,
+                                    const std::map<std::string, double> &params)
+{
+    using namespace quantModeling;
+    const JumpModel m = jump_model_from_py(model);
+    const JumpSurfaceObjective objective(m, surface_quotes(strikes, ttms, implied_vols), spot, rate, dividend);
+    const std::vector<Real> errors = objective.implied_vol_errors(jump_params_from_py(m, params));
+    double sq = 0.0, worst = 0.0;
+    std::size_t n = 0;
+    for (const Real e : errors)
+        if (std::isfinite(e))
+        {
+            sq += e * e;
+            worst = std::max(worst, std::fabs(e));
+            ++n;
+        }
+    py::dict out;
+    out["iv_rmse"] = n > 0 ? std::sqrt(sq / static_cast<double>(n)) : std::numeric_limits<double>::quiet_NaN();
+    out["iv_worst"] = worst;
+    out["n_quotes"] = n;
+    out["n_unpriced"] = errors.size() - n;
+    out["iv_errors"] = errors;
     return out;
 }
 
@@ -856,6 +975,21 @@ void register_market(py::module_ &m)
           "and an InvalidInput names the regime when it has nowhere else to end. "
           "cancel: a callable without argument, read once per iteration; when it returns True the fit "
           "stops with CalibrationStopped. It never changes the result of a fit that is not stopped.");
+    m.def("calibrate_jumps", &calibrate_jumps_impl, py::arg("model"), py::arg("strikes"), py::arg("ttms"),
+          py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"),
+          py::arg("heston") = std::map<std::string, double>{},
+          py::arg("profile_intensities") = std::vector<double>{},
+          py::arg("prior_weight") = quantModeling::kJumpPriorWeight, py::arg("cancel") = py::none(),
+          "Fit a model with jumps to an implied-vol surface (market/jump_calibration.hpp): 'bates' (params v0, "
+          "kappa, theta, xi, rho, jump_intensity, jump_mean, jump_vol), 'merton' (sigma, jump_intensity, "
+          "jump_mean, jump_vol) or 'kou' (sigma, jump_intensity, jump_prob_up, jump_eta_up, jump_eta_down). "
+          "heston: Bates's starting point, fitted here when empty. profile_intensities: refits of the other "
+          "parameters with the intensity held at each, `profile` = [{params, iv_rmse}]: settings that reprice "
+          "the surface about as well are the calibration's uncertainty. cancel: as calibrate_heston's.");
+    m.def("jump_iv_errors", &jump_iv_errors_impl, py::arg("model"), py::arg("strikes"), py::arg("ttms"),
+          py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("params"),
+          "Implied-vol errors (model - market) of given parameters of a calibrate_jumps model: iv_rmse, iv_worst, "
+          "n_quotes, n_unpriced, iv_errors.");
     m.def("heston_iv_errors", &heston_iv_errors_impl, py::arg("strikes"), py::arg("ttms"),
           py::arg("implied_vols"), py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("heston"),
           py::arg("hull_white") = std::map<std::string, double>{}, py::arg("hull_white_approximation") = "exact",

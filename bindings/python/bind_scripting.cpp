@@ -270,7 +270,8 @@ static py::dict price_script(const std::string &script, double spot, double rate
                              bool return_exercise_rule, const std::string &exercise_variance_scheme,
                              bool exercise_rule_error, const std::string &variance_bump_scheme,
                              int variance_bump_steps_per_year, int exercise_steps_per_year,
-                             const py::object &cancel, bool preintegration)
+                             const py::object &cancel, bool preintegration,
+                             const std::map<std::string, double> &jumps)
 {
     using namespace quantModeling;
     // When the route gives up (issue #383): a multilevel run stops there.
@@ -452,6 +453,41 @@ static py::dict price_script(const std::string &script, double spot, double rate
                      std::to_string(spec.hw_mean_reversion) + " sigma=" + std::to_string(spec.hw_sigma) +
                      " rho_S_r=" + std::to_string(spec.hw_rho) + " rho_v_r=" + std::to_string(spec.hw_rho_variance) +
                      (curve_times.empty() ? ", flat curve)" : ", fitted to the discount curve)");
+    }
+    else if (model == "bates" || model == "merton" || model == "kou")
+    {
+        const auto at = [&](const char *k)
+        {
+            const auto it = jumps.find(k);
+            if (it == jumps.end())
+                throw InvalidInput("price_script: model '" + model + "' needs jumps['" + k + "']");
+            return it->second;
+        };
+        spec.jumps.intensity = at("jump_intensity");
+        if (model == "kou")
+        {
+            spec.kou_prob_up = at("jump_prob_up");
+            spec.kou_eta_up = at("jump_eta_up");
+            spec.kou_eta_down = at("jump_eta_down");
+        }
+        else
+        {
+            spec.jumps.mean = at("jump_mean");
+            spec.jumps.vol = at("jump_vol");
+        }
+        const std::string frequency = std::to_string(spec.jumps.intensity) + " jumps a year";
+        if (model == "bates")
+        {
+            spec.heston = heston_from_py(heston);
+            kind = scripting::ModelKind::Bates;
+            model_note = " | model bates (Heston plus " + frequency + ", " + steps +
+                         (variance_scheme == "qe" ? ", variance by QE)" : ", variance by Euler)");
+        }
+        else
+        {
+            kind = scripting::ModelKind::JumpDiffusion;
+            model_note = " | model " + model + " (flat diffusion vol plus " + frequency + ", exact steps)";
+        }
     }
     else if (model == "heston" || model == "slv")
     {
@@ -706,7 +742,9 @@ static py::dict price_script(const std::string &script, double spot, double rate
             const bool euler_adjoint = model != "heston_hull_white" && model != "rough_bergomi";
             std::optional<scripting::Advice> withheld;
             if (euler_adjoint && !preintegration) // whose greeks divide by no volatility
-                withheld = scripting::withhold_last_step_digital_greeks(*res.risks, aad_analysis, spec.heston, kind);
+                withheld = scripting::withhold_last_step_digital_greeks(
+                    *res.risks, aad_analysis, spec.heston,
+                    kind == scripting::ModelKind::Bates && spec.jumps.intensity == 0.0 ? scripting::ModelKind::Heston : kind);
             if (withheld)
             {
                 res.greeks = Greeks{};
@@ -786,7 +824,7 @@ static py::dict price_script(const std::string &script, double spot, double rate
                                    : multilevel_note;
         if (bias_estimate && !multilevel_done)
             res.diagnostics += " | discretisation bias not estimated under AAD";
-        if (spec.variance_scheme == mc::VarianceScheme::QE && (model == "heston" || model == "slv"))
+        if (spec.variance_scheme == mc::VarianceScheme::QE && (model == "heston" || model == "bates" || model == "slv"))
             res.diagnostics += " | the adjoint run (its price and risks) steps the variance by Euler: QE's "
                                "branches have no pathwise derivative";
         py::dict out = pricing_result_to_dict(res);
@@ -1127,7 +1165,7 @@ void register_scripting(py::module_ &m)
           py::arg("exercise_variance_scheme") = "", py::arg("exercise_rule_error") = false,
           py::arg("variance_bump_scheme") = "euler", py::arg("variance_bump_steps_per_year") = 0,
           py::arg("exercise_steps_per_year") = 0, py::arg("cancel") = py::none(),
-          py::arg("preintegration") = false,
+          py::arg("preintegration") = false, py::arg("jumps") = std::map<std::string, double>{},
           "Price a payoff script (blueprint/wp/16-scripting.md) via the "
           "timeline simulation engine. cancel: a callable without argument, true to stop; a simulation "
           "on the CPU reads it about every 50 ms and ends with SimulationStopped (a run on the GPU does not). "
@@ -1184,12 +1222,16 @@ void register_scripting(py::module_ &m)
           "curve_factor_mean_reversion / curve_factor_sigma: each factor's move of a and sigma "
           "(a calibration followed: the risk to a swaption vol, or to a swap rate with a and sigma "
           "recalibrated); given, the risks add 'mean_reversion' (a itself), last. "
+          "model 'bates': heston plus jumps = {jump_intensity (a year), jump_mean, jump_vol} (log-normal jumps, "
+          "calibrate_jumps); 'merton': the flat `vol` plus the same jumps; 'kou': `vol` plus jumps = "
+          "{jump_intensity, jump_prob_up, jump_eta_up, jump_eta_down} (double exponential). On the CPU, without "
+          "knockOut*() and lastStep*() conditioning. "
           "model 'heston_hull_white': Heston (heston = {v0, kappa, theta, xi, rho}, the variance by QE "
           "whatever variance_scheme) under the same Hull-White rates, hull_white = {mean_reversion, sigma, "
           "rho (equity-rates), rho_variance (variance-rates)}; prices on the CPU or the GPU, AAD risks (spot, "
           "div, v0, kappa, theta, xi, rho, rate_vol, rho_spot_rate, rho_variance_rate and the curve factors) on the CPU. "
           "forward_times / forwards / forward_dfs: the market's forward curve (blueprint/wp/32-forward-curve.md): "
-          "black_scholes, local_vol, heston, slv and rough_bergomi on one underlying step on its carry and "
+          "black_scholes, local_vol, heston, slv, bates, merton, kou and rough_bergomi on one underlying step on its carry and "
           "discount on its DF(t) (forward_dfs empty: on the flat `rate`), and `rate` and `dividend` are then "
           "not read; the AAD risks add zero[t] and div_yield[t] per pillar (t its time in years), summing to `rate` and `div`. "
           "carry_times / carry_dfs (hull_white, heston_hull_white; issue 635): the equity's carry term structure "

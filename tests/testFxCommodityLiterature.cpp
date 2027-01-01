@@ -559,6 +559,31 @@ namespace quantModeling
         }
     }
 
+    TEST(CommodityIdentities, ForwardAtANegativeRate)
+    {
+        // The value of a forward contract is e^{-rT} (F - K) with
+        // F = S e^{(r + u - y) T}, and e^{-rT} > 1 at a negative rate: the
+        // discount factor is not capped at 1 (issue 1072).
+        const double S = 100.0, K = 95.0, u = 0.01, y = 0.03, notional = 3.0;
+        for (const double r : {-0.03, -0.005, 0.0, 0.04})
+            for (const double T : {0.25, 2.0, 10.0})
+            {
+                CommodityForwardInput in{};
+                in.spot = S;
+                in.rate = r;
+                in.storage_cost = u;
+                in.convenience_yield = y;
+                in.vol = 0.2;
+                in.strike = K;
+                in.maturity = T;
+                in.notional = notional;
+                const PricingResult res = default_registry().price(PricingRequest{
+                    InstrumentKind::CommodityForward, ModelKind::CommodityBlack, EngineKind::Analytic, PricingInput{in}});
+                EXPECT_NEAR(res.npv, notional * (S * std::exp((u - y) * T) - K * std::exp(-r * T)), 1e-11)
+                    << "r=" << r << " T=" << T;
+            }
+    }
+
     // ── Commodity: Schwartz-Smith ────────────────────────────────────────────
 
     namespace

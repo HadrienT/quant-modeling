@@ -40,6 +40,9 @@ _MULTILEVEL = "multilevel QMC ("
 #: What Heston-Hull-White's greeks add to a run's diagnostics
 #: (pricing_service._price_then_adjoint).
 ADJOINT_RUN = " | greeks from an adjoint run of the same scheme"
+#: What a Bates adjoint run on fewer paths than its price run adds
+#: (pricing_service._qe_price_euler_risks).
+CAPPED_ADJOINT = ", its paths capped at "
 #: Requests remembered, least recently used dropped first.
 MAX_KEYS = 512
 
@@ -130,7 +133,7 @@ def record(product_id: str, req: BaseModel, priced) -> None:
     if engine_s is None or engine_s < MIN_OBSERVED_S:
         return
     diagnostics = priced.response.diagnostics or ""
-    if _MULTILEVEL in diagnostics or ADJOINT_RUN in diagnostics:
+    if any(s in diagnostics for s in (_MULTILEVEL, ADJOINT_RUN, CAPPED_ADJOINT)):
         return
     key = _key(product_id, req)
     if key is None:

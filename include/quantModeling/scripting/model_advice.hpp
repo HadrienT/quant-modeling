@@ -20,8 +20,16 @@ namespace quantModeling::scripting
         BlackScholesFlatVol, ///< one constant vol: no smile, no skew dynamics
         LocalVolSurface,     ///< Dupire surface: today's vanilla smile, exact
         Heston,              ///< calibrated stochastic vol: its own forward smile, today's smile up to the fit error
-        StochasticLocalVol   ///< Heston dynamics x leverage: today's smile exact, Heston's forward smile
+        StochasticLocalVol,  ///< Heston dynamics x leverage: today's smile exact, Heston's forward smile
+        Bates,               ///< Heston plus jumps: its own forward smile, today's smile up to the fit error
+        JumpDiffusion        ///< Merton or Kou: a constant vol plus jumps, a smile that flattens with maturity
     };
+
+    /// The models whose variance is a CIR process, with a Feller condition.
+    inline bool has_cir_variance(ModelKind m) noexcept
+    {
+        return m == ModelKind::Heston || m == ModelKind::StochasticLocalVol || m == ModelKind::Bates;
+    }
 
     /// The name price_script and make_script_model use for each model.
     inline const char *model_name(ModelKind m) noexcept
@@ -36,6 +44,10 @@ namespace quantModeling::scripting
                 return "heston";
             case ModelKind::StochasticLocalVol:
                 return "slv";
+            case ModelKind::Bates:
+                return "bates";
+            case ModelKind::JumpDiffusion:
+                return "merton"; // or "kou": one kind for the advice
         }
         return "black_scholes";
     }
@@ -111,6 +123,21 @@ namespace quantModeling::scripting
                  "exactly."});
         }
 
+        if ((model == ModelKind::Bates || model == ModelKind::JumpDiffusion) && smile_sensitive)
+        {
+            out.push_back(
+                {"jump_fit", "info",
+                 model == ModelKind::Bates
+                     ? "Bates reprices today's vanillas only up to its calibration error (reported with the "
+                       "model). Vanillas barely separate how often the spot jumps from how far: the "
+                       "calibration's profile shows the other jump frequencies that fit about as well, and a "
+                       "barrier or a digital may price differently under them."
+                     : "One constant vol plus jumps, for the whole surface: the smile comes from the jumps "
+                       "alone and flattens with maturity faster than the market's, so today's vanillas are "
+                       "repriced only up to the calibration error (reported with the model), larger than "
+                       "Bates's on an index."});
+        }
+
         if (a.path_dependent)
         {
             const char *msg = nullptr;
@@ -150,6 +177,20 @@ namespace quantModeling::scripting
                           "needs exotic quotes (barriers, forward-starts) that "
                           "are not stored. Forward-skew risk rests on that "
                           "choice.";
+                    break;
+                case ModelKind::Bates:
+                    msg = "The payoff depends on spot at several dates jointly, "
+                          "so on the forward smile. Bates carries one, from its "
+                          "calibrated vol of vol and from its jumps, which keep "
+                          "short forward smiles steep; its marginals match "
+                          "today's surface only up to the calibration error.";
+                    break;
+                case ModelKind::JumpDiffusion:
+                    msg = "The payoff depends on spot at several dates jointly, "
+                          "so on the forward smile. Returns are independent from "
+                          "one period to the next in this model: its forward "
+                          "smile is today's smile of the same length, never "
+                          "higher or lower with the market's volatility.";
                     break;
                 case ModelKind::BlackScholesFlatVol:
                     msg = "The payoff depends on spot at several dates jointly "
@@ -303,7 +344,7 @@ namespace quantModeling::scripting
      * estimator fails. The spot, rate, dividend and leverage risks do not
      * pass through 1 / sqrt(v) and are kept.
      *
-     * Heston and SLV only (rough Bergomi's rho is another parameter). Since
+     * Heston, Bates and SLV only (rough Bergomi's rho is another parameter). Since
      * issue #311 the scripted route replaces them by bumps with common random
      * numbers (replace_variance_parameter_risks); this stays its fallback
      * when the bumped runs cannot be paired.
@@ -311,7 +352,7 @@ namespace quantModeling::scripting
     inline std::optional<Advice> withhold_variance_parameter_risks(RiskReport &risks, const HestonParams &h,
                                                                    ModelKind model)
     {
-        if (model != ModelKind::Heston && model != ModelKind::StochasticLocalVol)
+        if (!has_cir_variance(model))
             return std::nullopt;
         const double feller = h.xi > 0.0 ? 2.0 * h.kappa * h.theta / (h.xi * h.xi) : 1e300;
         if (feller >= 1.0)
@@ -342,8 +383,8 @@ namespace quantModeling::scripting
         return Advice{"variance_parameter_risks_withheld", "info", buf};
     }
 
-    /// Whether withhold_variance_parameter_risks would remove risks: Heston
-    /// or SLV below Feller, with at least one of v0, kappa, theta, xi, rho
+    /// Whether withhold_variance_parameter_risks would remove risks: Heston,
+    /// Bates or SLV below Feller, with at least one of v0, kappa, theta, xi, rho
     /// among the labels.
     inline bool variance_parameter_risks_unreliable(const RiskReport &risks, const HestonParams &h,
                                                     ModelKind model)
@@ -403,7 +444,9 @@ namespace quantModeling::scripting
     {
         if (!a.last_step_digital && !a.knock_out)
             return std::nullopt;
-        if (model != ModelKind::Heston && model != ModelKind::StochasticLocalVol)
+        // Bates: its jumps leave no closed form over the last step, so there is
+        // no such division (the digital is the simulated spot's threshold).
+        if (!has_cir_variance(model) || model == ModelKind::Bates)
             return std::nullopt;
         const double feller = h.xi > 0.0 ? 2.0 * h.kappa * h.theta / (h.xi * h.xi) : 1e300;
         if (feller >= 1.0 || risks.labels.empty())

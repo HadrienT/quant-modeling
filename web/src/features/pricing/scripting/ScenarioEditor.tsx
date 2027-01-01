@@ -54,7 +54,8 @@ function FieldInput({
 	onChange: (v: string) => void;
 }) {
 	const n = Number(value);
-	const edited = value !== "" && Number.isFinite(n) && n !== field.calibrated;
+	const edited =
+		value !== "" && Number.isFinite(n) && value !== show(field.calibrated);
 	const invalid = !Number.isFinite(n) || n < field.min || n > field.max;
 	return (
 		<label className="flex flex-col gap-0.5 text-2xs">
@@ -110,10 +111,14 @@ export function ScenarioEditor({
 	if (!fields.length) return null;
 
 	const numbers = Object.fromEntries(
-		fields.map((f) => [
-			fieldKey(f),
-			Number(draft[fieldKey(f)] ?? f.calibrated),
-		]),
+		fields.map((f) => {
+			// a value as first shown, rounded, is the value it stands for
+			const text = draft[fieldKey(f)] ?? show(f.calibrated);
+			const same = [f.calibrated, applied[fieldKey(f)]!].find(
+				(v) => show(v) === text,
+			);
+			return [fieldKey(f), same ?? Number(text)];
+		}),
 	);
 	const invalid = fields.some((f) => {
 		const v = numbers[fieldKey(f)]!;

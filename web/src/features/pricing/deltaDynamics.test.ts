@@ -28,7 +28,14 @@ describe("smileDynamics", () => {
 	});
 
 	it("labels the homogeneous stochastic-vol models sticky moneyness", () => {
-		for (const m of ["heston", "slv", "rough_bergomi"])
+		for (const m of [
+			"heston",
+			"slv",
+			"rough_bergomi",
+			"bates",
+			"merton",
+			"kou",
+		])
 			expect(label("mc", m)).toBe("sticky moneyness");
 	});
 

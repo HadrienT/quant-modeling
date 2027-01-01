@@ -13,7 +13,7 @@ namespace quantModeling
                                                              const PricingSettings &settings, ThreadPool *pool,
                                                              std::string &why, const VarianceBumpSizes &bumps)
     {
-        if (spec.model != "heston" && spec.model != "slv")
+        if (spec.model != "heston" && spec.model != "bates" && spec.model != "slv")
         {
             why = "variance-parameter risks by bumping cover Heston and SLV only";
             return std::nullopt;

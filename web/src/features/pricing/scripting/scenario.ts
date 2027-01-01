@@ -1,4 +1,10 @@
 import type { ModelChoice, Schemas } from "@/shared/api";
+import {
+	HESTON_ROWS,
+	JUMP_ROWS,
+	type JumpModel,
+	isJumpModel,
+} from "./jumpParameters";
 
 /**
  * A model scenario (issue 402): calibrated parameters edited by hand. The
@@ -14,7 +20,12 @@ export type ModelScenario = Schemas["ModelScenario"];
 export const OVERRIDES_KEY = "__model_overrides";
 
 type Block =
-	"heston" | "rough_bergomi" | "hull_white" | "flat_vol" | "correlation";
+	| "heston"
+	| JumpModel
+	| "rough_bergomi"
+	| "hull_white"
+	| "flat_vol"
+	| "correlation";
 
 export type ScenarioField = {
 	block: Block;
@@ -26,13 +37,6 @@ export type ScenarioField = {
 	max: number;
 };
 
-const HESTON: [string, string, number, number][] = [
-	["v0", "v₀ initial variance", 1e-6, 4],
-	["kappa", "κ mean reversion", 1e-4, 50],
-	["theta", "θ long-run variance", 1e-6, 4],
-	["xi", "ξ vol of vol", 1e-4, 10],
-	["rho", "ρ spot / vol correlation", -0.999, 0.999],
-];
 const ROUGH: [string, string, number, number][] = [
 	["H", "H Hurst exponent", 0.001, 0.499],
 	["eta", "η vol of vol", 1e-4, 10],
@@ -76,7 +80,13 @@ export function scenarioFields(choice: ModelChoice): ScenarioField[] {
 			}),
 		);
 	if (choice.model === "heston" && cal?.heston)
-		add("heston", HESTON, cal.heston);
+		add("heston", HESTON_ROWS, cal.heston);
+	if (isJumpModel(choice.model) && cal?.jumps)
+		add(
+			choice.model,
+			JUMP_ROWS[choice.model],
+			Object.fromEntries(cal.jumps.parameters.map((p) => [p.name, p.value])),
+		);
 	if (choice.model === "rough_bergomi" && cal?.rough_bergomi)
 		add("rough_bergomi", ROUGH, cal.rough_bergomi);
 	const rates = choice.rates_calibration;

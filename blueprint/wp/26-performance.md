@@ -5140,7 +5140,7 @@ Outputs: `benchmarks/results/2026-12-27-747-preintegration-site.txt`. Run again:
 
 ### Bates' jumps (2026-12-27)
 
-The jumps are independent of W_⊥: their log sum goes into A(t), and the intensity's likelihood-ratio score multiplies the integral. Daily knock-outs and `lastStepDigital`, which the model refuses with jumps because its last step is then a mixture, are priced: the preintegration reads the thresholds they stand for.
+The jumps are independent of W_⊥: their log sum goes into A(t), and the intensity's likelihood-ratio score multiplies the integral. Daily knock-outs, which the model refuses with jumps because its last step is then a mixture, are priced, and so is `lastStepDigital` (refused too until WP 43, which writes it as the simulated threshold): the preintegration reads the thresholds they stand for.
 
 SPY's fit with λ = 0.5 a year, jump mean −0.1, jump vol 0.15; daily monitoring, one year. Delta: 2 seeds × 400,000 paths. Time: the adjoint, one thread. Container, Intel Xeon, 4 cores, no GPU.
 

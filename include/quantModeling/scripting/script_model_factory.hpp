@@ -10,7 +10,10 @@
 #include "quantModeling/models/equity/bates_sim_model.hpp"
 #include "quantModeling/models/equity/bs_sim_model.hpp"
 #include "quantModeling/models/equity/heston.hpp"
+#include "quantModeling/models/equity/jump_diffusion.hpp"
+#include "quantModeling/models/equity/kou_jump_diffusion_sim_model.hpp"
 #include "quantModeling/models/equity/local_vol_sim_model.hpp"
+#include "quantModeling/models/equity/merton_jump_diffusion_sim_model.hpp"
 #include "quantModeling/models/equity/multi_asset_bs_sim_model.hpp"
 #include "quantModeling/models/equity/multi_asset_local_vol_sim_model.hpp"
 #include "quantModeling/models/equity/slv_sim_model.hpp"
@@ -61,14 +64,19 @@ namespace quantModeling::scripting
         std::vector<double> K_grid;
         std::vector<double> T_grid;
         std::vector<double> sigma_loc_flat; ///< local_vol, K-major
-        HestonParams heston;                ///< heston, slv
-        std::vector<double> leverage_flat;  ///< slv, K-major on (K_grid, T_grid)
+        HestonParams heston;                ///< heston, slv, bates
+        LogNormalJumps jumps;               ///< bates, merton (its diffusion is `vol`)
+        /// kou: the diffusion is `vol`, the intensity jumps.intensity, and a
+        /// log-jump is up with probability kou_prob_up, of mean 1 / kou_eta_up,
+        /// else down, of mean 1 / kou_eta_down.
+        double kou_prob_up = 0.0, kou_eta_up = 10.0, kou_eta_down = 5.0;
+        std::vector<double> leverage_flat; ///< slv, K-major on (K_grid, T_grid)
         /// local_vol on several underlyings: one Dupire grid per asset, in
         /// spots order (with spots, dividends and correlation above).
         std::vector<std::vector<double>> K_grids;
         std::vector<std::vector<double>> T_grids;
         std::vector<std::vector<double>> sigma_loc_flats;
-        double max_dt = 1.0 / 52.0; ///< Euler step bound (every model but black_scholes)
+        double max_dt = 1.0 / 52.0; ///< Euler step bound (every model but black_scholes, merton and kou, exact)
         /// local_vol (one underlying): the Milstein step instead of log-Euler
         /// (WP 26 P4b), CPU only.
         bool milstein = false;
@@ -138,6 +146,11 @@ namespace quantModeling::scripting
      *                   parameters (market/heston_calibration.hpp): the
      *                   Bates simulation model with no jumps, full-truncation
      *                   Euler.
+     *  "bates":         Heston plus compound-Poisson log-normal jumps
+     *                   (market/jump_calibration.hpp).
+     *  "merton", "kou": one constant vol plus log-normal (Merton 1976) or
+     *                   double-exponential (Kou 2002) jumps, simulated
+     *                   exactly between the script's dates.
      *  "rough_bergomi": rough Bergomi (H, eta, rho) on the market's forward
      *                   variance curve, daily grid, the kernel as six
      *                   exponentials (issue #949)
@@ -200,7 +213,7 @@ namespace quantModeling::scripting
             if (s.spots.size() > 1 || s.model == "hull_white" || s.model == "heston_hull_white" ||
                 s.model == "short_rate")
                 throw InvalidInput("price_script: a forward curve is read by the single-underlying equity models "
-                                   "(black_scholes, local_vol, heston, slv, rough_bergomi), not by '" +
+                                   "(black_scholes, local_vol, heston, slv, bates, merton, kou, rough_bergomi), not by '" +
                                    s.model + (s.spots.size() > 1 ? "' on several underlyings" : "'"));
             if (s.forward_curve->is_flat())
             {
@@ -259,11 +272,23 @@ namespace quantModeling::scripting
             m->set_milstein_before_dates(s.milstein_before_dates);
             return on_curve(std::move(m));
         }
-        if (s.model == "heston")
+        if (s.model == "merton" || s.model == "kou")
         {
+            if (!(s.vol > 0.0))
+                throw InvalidInput("price_script: " + s.model + " needs vol > 0");
+            if (s.model == "merton")
+                return on_curve(std::make_unique<MertonJumpDiffusionSimModel<T>>(
+                    T(s.spot), T(rate), T(dividend), T(s.vol), T(s.jumps.intensity), T(s.jumps.mean), T(s.jumps.vol)));
+            return on_curve(std::make_unique<KouJumpDiffusionSimModel<T>>(
+                T(s.spot), T(rate), T(dividend), T(s.vol), T(s.jumps.intensity), T(s.kou_prob_up), T(s.kou_eta_up),
+                T(s.kou_eta_down)));
+        }
+        if (s.model == "heston" || s.model == "bates")
+        {
+            const LogNormalJumps j = s.model == "bates" ? s.jumps : LogNormalJumps{};
             auto m = std::make_unique<BatesSimModel<T>>(T(s.spot), T(rate), T(dividend), T(h.v0), T(h.kappa),
-                                                        T(h.theta), T(h.xi), T(h.rho), T(0.0), T(0.0), T(0.0),
-                                                        s.max_dt);
+                                                        T(h.theta), T(h.xi), T(h.rho), T(j.intensity), T(j.mean),
+                                                        T(j.vol), s.max_dt);
             m->set_variance_scheme(s.variance_scheme);
             return on_curve(std::move(m));
         }
@@ -353,8 +378,8 @@ namespace quantModeling::scripting
         }
         throw std::invalid_argument(
             "price_script: unknown model '" + s.model +
-            "' (expected 'black_scholes', 'local_vol', 'heston', 'slv', 'rough_bergomi', 'hull_white', "
-            "'heston_hull_white' or 'short_rate')");
+            "' (expected 'black_scholes', 'local_vol', 'heston', 'slv', 'bates', 'merton', 'kou', 'rough_bergomi', "
+            "'hull_white', 'heston_hull_white' or 'short_rate')");
     }
 
 } // namespace quantModeling::scripting

@@ -7,6 +7,9 @@ const MODEL_NAMES: Record<string, string> = {
 	local_vol: "Local vol (Dupire)",
 	heston: "Heston",
 	slv: "Stochastic-local vol",
+	bates: "Bates (Heston with jumps)",
+	merton: "Merton (flat vol with jumps)",
+	kou: "Kou (flat vol with two-sided jumps)",
 };
 
 /** The day before the script's first date: every event is then in the

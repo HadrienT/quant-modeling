@@ -129,4 +129,45 @@ describe("ModelDecision", () => {
 			screen.getByText("USD government curve of 2026-09-24"),
 		).toBeInTheDocument();
 	});
+
+	it("shows a Kou fit: its parameters, its error and its profile", () => {
+		const at = (intensity: number, down: number) => [
+			{ name: "sigma", value: 0.19 },
+			{ name: "jump_intensity", value: intensity },
+			{ name: "jump_prob_up", value: 0.25 },
+			{ name: "jump_eta_up", value: 20 },
+			{ name: "jump_eta_down", value: down },
+		];
+		render(
+			<ModelDecision
+				choice={{
+					requested: "kou",
+					model: "kou",
+					code: "user",
+					reason: "Chosen by hand.",
+					calibration: {
+						ticker: "SPY",
+						snapshot: "2026-09-24",
+						seconds: 0.6,
+						jumps: {
+							parameters: at(0.7, 5),
+							iv_rmse: 0.0169,
+							iv_worst: 0.05,
+							n_quotes: 107,
+							n_maturities: 14,
+							profile: [
+								{ parameters: at(0.1, 3), iv_rmse: 0.018 },
+								{ parameters: at(3, 9), iv_rmse: 0.0171 },
+							],
+						},
+					},
+				}}
+			/>,
+		);
+		expect(screen.getByText("σ vol between jumps")).toBeInTheDocument();
+		expect(screen.getByText(/mean −20\.00%/)).toBeInTheDocument();
+		expect(screen.getByText(/RMSE 1\.69%, worst 5\.00%/)).toBeInTheDocument();
+		expect(screen.queryByText(/Feller/)).not.toBeInTheDocument();
+		expect(screen.getAllByRole("row")).toHaveLength(3);
+	});
 });

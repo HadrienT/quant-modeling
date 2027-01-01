@@ -878,4 +878,54 @@ namespace quantModeling
             EXPECT_NEAR(*r.greeks.gamma, cf.gamma, 1e-15);
         }
     }
+
+    TEST(DiscreteBarrierEngines, InPlusOutAtANegativeRateAndASmallDeviation)
+    {
+        // in + out = vanilla + rebate e^{-rT}, the vanilla written out here,
+        // on the price and on the vega. Two corners that no other test
+        // reaches (issue 1072): a discount factor above 1, and a deviation
+        // vol sqrt(T) below 1 %, where the option at the money still has all
+        // its time value and the zero-vol limit does not apply.
+        struct Case
+        {
+            double barrier, rebate, r, vol, T;
+            int dates;
+        };
+        const Case cases[] = {
+            {90.0, 5.0, -0.02, 0.2, 2.0, 12},
+            {90.0, 5.0, 0.0, 0.2, 2.0, 12},
+            {90.0, 0.0, 0.03, 0.05, 0.01, 5},
+            {99.9, 2.0, 0.03, 0.05, 0.01, 5},
+            {99.9, 2.0, -0.02, 0.01, 0.04, 4},
+        };
+        const double S = 100.0, K = 100.0;
+        const auto N = [](double x)
+        { return 0.5 * std::erfc(-x / std::sqrt(2.0)); };
+        for (const Case &c : cases)
+            for (const bool is_call : {true, false})
+            {
+                BarrierClosedFormTerms t;
+                t.type = BarrierType::DownAndIn;
+                t.is_call = is_call;
+                t.spot = S;
+                t.strike = K;
+                t.barrier = c.barrier;
+                t.rebate = c.rebate;
+                t.rate = c.r;
+                t.vol = c.vol;
+                t.maturity = c.T;
+                const PricingResult in = discrete_barrier_quadrature(t, c.dates);
+                t.type = BarrierType::DownAndOut;
+                const PricingResult out = discrete_barrier_quadrature(t, c.dates);
+
+                const double sd = c.vol * std::sqrt(c.T), df = std::exp(-c.r * c.T), w = is_call ? 1.0 : -1.0;
+                const double d1 = (std::log(S / K) + c.r * c.T) / sd + 0.5 * sd;
+                const double vanilla = w * (S * N(w * d1) - K * df * N(w * (d1 - sd)));
+                const double vega = S * std::sqrt(c.T) * std::exp(-0.5 * d1 * d1) / std::sqrt(2.0 * std::acos(-1.0));
+                const std::string tag = "H=" + std::to_string(c.barrier) + " r=" + std::to_string(c.r) +
+                                        " vol=" + std::to_string(c.vol) + (is_call ? " call" : " put");
+                EXPECT_NEAR(in.npv + out.npv, vanilla + c.rebate * df, 1e-10) << tag;
+                EXPECT_NEAR(*in.greeks.vega + *out.greeks.vega, vega, 1e-10) << tag;
+            }
+    }
 } // namespace quantModeling
