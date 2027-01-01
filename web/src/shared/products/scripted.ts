@@ -101,7 +101,9 @@ export const SINGLE_MODELS = [
 	"merton",
 	"kou",
 ] as const;
-export const MULTI_MODELS = ["auto", "black_scholes"] as const;
+export const QUANTO_MODELS = ["auto", "black_scholes"] as const;
+/** Several underlyings: Bates on each, calibrated to its own chain (WP 43). */
+export const MULTI_MODELS = [...QUANTO_MODELS, "bates"] as const;
 
 /** The dynamics as the page names them. */
 const MODEL_LABELS: Record<string, string> = {
@@ -411,8 +413,9 @@ function descriptor(p: ScriptedProduct): ProductDescriptor {
 	} else if (!rates) {
 		// A quanto prices on `underlyings` (one, in its listing currency),
 		// which only correlated Black-Scholes simulates.
-		const joint = multi || !!p.quanto;
-		shape.model = z.enum(joint ? MULTI_MODELS : SINGLE_MODELS);
+		shape.model = z.enum(
+			p.quanto ? QUANTO_MODELS : multi ? MULTI_MODELS : SINGLE_MODELS,
+		);
 		shape.tickers = z
 			.string()
 			.min(1, "A ticker per underlying")

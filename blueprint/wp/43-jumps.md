@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress*: lot 1 delivers Bates, Merton and Kou on one underlying, calibrated to the stored surface, in the API and on the pages. Lot 2 (several underlyings, common and individual jumps) and lot 3 (the effect measured in the validation files) remain |
+| **Status** | *In progress*: lot 1 delivers Bates, Merton and Kou on one underlying, calibrated to the stored surface, in the API and on the pages. Lot 2 delivers Bates on several underlyings, with common and individual jumps. Lot 3 (the effect measured in the validation files) remains |
 | **Depends on** | WP 16 (scripts), WP 17 (adjoint), WP 32 (forward curve), WP 33 (surface) |
 
 ## 1. What was missing
@@ -67,21 +67,64 @@ which a fit is refused. Kou's fit asks for no up-jumps on SPY ($p = 0$, its boun
   American put, the slowest product tried, 16 s under Bates against a 20 s limit.
 - `auto` never picks them: what they change is a choice to look at, not the simplest model that fits.
 
-## 5. Later lots
+## 5. Several underlyings (`MultiAssetBatesSimModel`, model `bates`)
 
-2. **Several underlyings.** Each name keeps its own fit; a common Poisson clock of intensity at most
-   the smallest of theirs, plus each name's own. The split between common and individual jumps is not
-   in single-name options: it is an input, to be shown at both ends.
+Each underlying is fitted to its own chain and keeps that law whatever follows: a vanilla on one of them
+has its single-name price (tested against COS). Merton and Kou stay on one underlying.
+
+**Spots.** Brownians correlated by the historical correlation $R$. Each variance's is
+$Z^v_i = \rho_i Z^S_i + \sqrt{1 - \rho_i^2}\,\varepsilon_i$ with independent $\varepsilon_i$, so the joint matrix is
+always a correlation matrix, and two variances are correlated through their spots only
+(Kebaier and Lelong, arXiv 1510.03590, § 5.5; arXiv 2309.14784, eq. 3.1).
+
+**Jumps.** A Poisson clock common to all, of intensity $\lambda_c = s \min_i \lambda_i$, and one of their own
+each, of intensity $\lambda_i - \lambda_c$: the systematic and individual jumps of Bae, Kang and Kim (2011,
+§ 2.1.1), here of one size law per underlying so that its own fit is kept. At a common jump the log-sizes
+are jointly normal, as theirs and as Boen and in 't Hout's (arXiv 1901.03839, § 2); their correlation is a
+parameter of its own there, and is $R$ here for want of data.
+
+**The common share $s$ is an assumption.** Options on single names say nothing of it, nor of the sizes'
+correlation. It is 0.5 when the request does not say, it is editable
+(`model_overrides.common_jumps.share`), and the response gives the price at both ends, on the same paths.
+Library products at their default terms, synthetic fits (jump intensities 1, 0.5 and 0.8 a year, mean
+-10 %), correlation 0.6, 20,000 paths:
+
+| | $s = 0$ | $s = 0.5$ | $s = 1$ |
+|---|---|---|---|
+| Worst-of call | 26.3 | 30.0 | 33.6 |
+| Worst-of autocall | 940.8 | 944.5 | 947.4 |
+| Best-of call | 205.3 | 200.2 | 194.4 |
+| Dispersion swap | 188.0 | 155.6 | 124.3 |
+
+Part of that is correlation: $R$ is that of the diffusions, and common jumps add to the correlation of the
+returns. The historical matrix is measured on returns that hold jumps, so it is not split between the
+two; the page names it "of the diffusions".
+
+**Simulation.** The variance does not see the jumps and only the dates' spots are read, so the jumps are
+drawn once per date (`BrownianLayout::tail`), not once per step. The variance steps by QE for the price at
+64 steps a year, by Euler for the adjoint at 252 (504 on one underlying), on paths capped in proportion to
+the number of underlyings. The risks to an asset's variance parameters are withheld where its fit breaks
+Feller: bumping them would take ten pricings each.
+
+**Time.** On two cores, 20,000 paths, three or four underlyings, with greeks: 2 to 10 s for the twelve
+products of the library. The first pricing of a day also calibrates each underlying, several seconds each:
+it can end in a 408, and the next one starts from the fits already stored.
+
+Needed: a stored chain for every underlying, in the payment currency and on one date, as local vol.
+
+## 6. Later lot
+
 3. **Measured effect** in `docs/validation/heston.md` and `autocall-slv.md`, which say "not
    measured", priced along the profile.
 
 Not planned: jumps under local or stochastic-local vol (the Dupire equation gains an integral term),
 and a GPU kernel, until someone needs the speed.
 
-## 6. Sources
+## 7. Sources
 
 In the knowledge base: Bates (1996), Merton (1976), Kou (2002), Kou and Wang (2004), Bakshi, Cao and
-Chen (1997), Lewis (2001), Andersen (2008), Broadie, Chernov and Johannes (2009). Missing from it, and
+Chen (1997), Lewis (2001), Andersen (2008), Broadie, Chernov and Johannes (2009), Bae, Kang and
+Kim (2011), Boen and in 't Hout (2019), Kebaier and Lelong (2015). Missing from it, and
 wanted: Cont and Tankov, "Non-parametric calibration of jump-diffusion option pricing models" (2004)
 and *Financial Modelling with Jump Processes*; Dimitroff, Lorenz and Szimayer, "A parsimonious
 multi-asset Heston model" (2011); Lindskog and McNeil, "Common Poisson shock models" (2003); Xu and

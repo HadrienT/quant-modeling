@@ -1439,6 +1439,70 @@
         "title": "CodeBuild",
         "type": "object"
       },
+      "CommonJumpsOverrides": {
+        "description": "model='bates' on several underlyings: how many of their jumps strike\ntogether. Not a calibrated parameter: options on single names say nothing\nof it.",
+        "properties": {
+          "share": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the rarest jumps (the smallest of the underlyings' intensities) that strike every underlying at once: 0, each jumps alone; 1, as often together as their calibrations allow. 0.5 when not given.",
+            "title": "Share"
+          }
+        },
+        "title": "CommonJumpsOverrides",
+        "type": "object"
+      },
+      "CommonJumpsUsed": {
+        "description": "model='bates' on several underlyings: the jumps that strike together,\nan assumption, and what the price would be at its two ends.",
+        "properties": {
+          "intensity": {
+            "description": "Common jumps a year.",
+            "title": "Intensity",
+            "type": "number"
+          },
+          "npv_all": {
+            "description": "The price with share = 1.",
+            "title": "Npv All",
+            "type": "number"
+          },
+          "npv_all_std_error": {
+            "title": "Npv All Std Error",
+            "type": "number"
+          },
+          "npv_none": {
+            "description": "The price with no common jump.",
+            "title": "Npv None",
+            "type": "number"
+          },
+          "npv_none_std_error": {
+            "title": "Npv None Std Error",
+            "type": "number"
+          },
+          "share": {
+            "description": "CommonJumpsOverrides.share, as priced.",
+            "title": "Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "share",
+          "intensity",
+          "npv_none",
+          "npv_none_std_error",
+          "npv_all",
+          "npv_all_std_error"
+        ],
+        "title": "CommonJumpsUsed",
+        "type": "object"
+      },
       "CompaniesResponse": {
         "properties": {
           "companies": {
@@ -9529,6 +9593,16 @@
             "title": "Code",
             "type": "string"
           },
+          "common_jumps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommonJumpsUsed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "correlation": {
             "anyOf": [
               {
@@ -9648,6 +9722,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BatesOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "common_jumps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommonJumpsOverrides"
               },
               {
                 "type": "null"
@@ -20027,6 +20111,17 @@
             ],
             "description": "An exchange-rate underlying's currency.",
             "title": "Fx"
+          },
+          "jumps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JumpFit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bates: this underlying's own calibration."
           },
           "spot": {
             "title": "Spot",

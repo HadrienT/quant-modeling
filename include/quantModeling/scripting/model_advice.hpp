@@ -383,6 +383,43 @@ namespace quantModeling::scripting
         return Advice{"variance_parameter_risks_withheld", "info", buf};
     }
 
+    /// The same for Bates on several underlyings, whose variance parameters
+    /// carry their asset's index ("v0[1]"): those of the assets below Feller.
+    /// They are not bumped instead: ten pricings an asset would not fit.
+    inline std::optional<Advice> withhold_asset_variance_risks(RiskReport &risks,
+                                                               const std::vector<HestonParams> &assets)
+    {
+        std::vector<std::string> dropped;
+        std::string which;
+        for (std::size_t i = 0; i < assets.size(); ++i)
+        {
+            const HestonParams &h = assets[i];
+            if (2.0 * h.kappa * h.theta >= h.xi * h.xi)
+                continue;
+            const std::string index = "[" + std::to_string(i) + "]";
+            for (const char *name : {"v0", "kappa", "theta", "xi", "rho"})
+                dropped.push_back(name + index);
+            which += (which.empty() ? "" : ", ") + std::to_string(i);
+        }
+        RiskReport kept;
+        for (std::size_t i = 0; i < risks.labels.size(); ++i)
+        {
+            if (std::find(dropped.begin(), dropped.end(), risks.labels[i]) != dropped.end())
+                continue;
+            kept.labels.push_back(risks.labels[i]);
+            kept.values.push_back(risks.values[i]);
+            kept.std_errors.push_back(risks.std_errors[i]);
+        }
+        if (kept.labels.size() == risks.labels.size())
+            return std::nullopt;
+        risks = std::move(kept);
+        return Advice{"variance_parameter_risks_withheld", "info",
+                      "No risk to the variance parameters (v0, kappa, theta, xi, rho) of underlying " + which +
+                          ": its calibrated variance breaks the Feller condition, so it spends time near zero, where "
+                          "the pathwise derivative of its square root has infinite variance. The spot, rate, "
+                          "dividend and jump risks are unaffected."};
+    }
+
     /// Whether withhold_variance_parameter_risks would remove risks: Heston,
     /// Bates or SLV below Feller, with at least one of v0, kappa, theta, xi, rho
     /// among the labels.

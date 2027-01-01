@@ -55,6 +55,10 @@ NAMES = {"bates": "Bates", "merton": "Merton", "kou": "Kou"}
 MIN_TTM = 0.02
 #: Jumps a year held for the profile: one in ten years to three a year.
 PROFILE_INTENSITIES = (0.1, 0.3, 1.0, 3.0)
+#: Several underlyings: the share of the rarest jumps that strike all at once
+#: when the request does not say. Nothing in the market sets it: the middle, and
+#: the response gives the price at both ends.
+COMMON_SHARE = 0.5
 METHOD = 1
 PREFIX = "calibrations/jumps"
 
@@ -233,7 +237,13 @@ def scaled(params: Dict[str, float], scale: float) -> Dict[str, float]:
     return {k: v * scale ** powers.get(k, 0) for k, v in params.items()}
 
 
+def common_intensity(fits: List[JumpFit], share: float) -> float:
+    """The common jumps a year, as MultiAssetBatesSimModel draws them."""
+    return share * min(f.params["jump_intensity"] for f in fits)
+
+
 __all__ = [
+    "COMMON_SHARE",
     "JumpCalibrationRefused",
     "JumpCalibrationUnavailable",
     "JumpFit",
@@ -242,6 +252,7 @@ __all__ = [
     "PARAMETERS",
     "PROFILE_INTENSITIES",
     "calibrate",
+    "common_intensity",
     "engine_inputs",
     "feller",
     "scaled",

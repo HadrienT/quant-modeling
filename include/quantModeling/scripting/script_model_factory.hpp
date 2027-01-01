@@ -14,6 +14,7 @@
 #include "quantModeling/models/equity/kou_jump_diffusion_sim_model.hpp"
 #include "quantModeling/models/equity/local_vol_sim_model.hpp"
 #include "quantModeling/models/equity/merton_jump_diffusion_sim_model.hpp"
+#include "quantModeling/models/equity/multi_asset_bates_sim_model.hpp"
 #include "quantModeling/models/equity/multi_asset_bs_sim_model.hpp"
 #include "quantModeling/models/equity/multi_asset_local_vol_sim_model.hpp"
 #include "quantModeling/models/equity/slv_sim_model.hpp"
@@ -70,6 +71,12 @@ namespace quantModeling::scripting
         /// log-jump is up with probability kou_prob_up, of mean 1 / kou_eta_up,
         /// else down, of mean 1 / kou_eta_down.
         double kou_prob_up = 0.0, kou_eta_up = 10.0, kou_eta_down = 5.0;
+        /// bates on several underlyings: each one's parameters, in spots
+        /// order, and the share of the slowest one's jumps that strike every
+        /// underlying at once (MultiAssetBatesSimModel).
+        std::vector<HestonParams> hestons;
+        std::vector<LogNormalJumps> asset_jumps;
+        double common_jump_share = 0.0;
         std::vector<double> leverage_flat; ///< slv, K-major on (K_grid, T_grid)
         /// local_vol on several underlyings: one Dupire grid per asset, in
         /// spots order (with spots, dividends and correlation above).
@@ -147,7 +154,10 @@ namespace quantModeling::scripting
      *                   Bates simulation model with no jumps, full-truncation
      *                   Euler.
      *  "bates":         Heston plus compound-Poisson log-normal jumps
-     *                   (market/jump_calibration.hpp).
+     *                   (market/jump_calibration.hpp); with `spots`, one
+     *                   Bates per asset (hestons, asset_jumps), spots
+     *                   correlated, jumps common for common_jump_share
+     *                   (MultiAssetBatesSimModel).
      *  "merton", "kou": one constant vol plus log-normal (Merton 1976) or
      *                   double-exponential (Kou 2002) jumps, simulated
      *                   exactly between the script's dates.
@@ -257,6 +267,25 @@ namespace quantModeling::scripting
             return std::make_unique<MultiAssetLocalVolSimModel<T>>(to_T(s.spots), T(s.rate), to_T(s.dividends),
                                                                    std::move(surfaces), correlation_matrix(s, n),
                                                                    s.max_dt);
+        }
+        if (s.model == "bates" && s.spots.size() > 1)
+        {
+            const std::size_t n = s.spots.size();
+            if (s.dividends.size() != n || s.hestons.size() != n || s.asset_jumps.size() != n)
+                throw InvalidInput("price_script: bates on several underlyings needs one dividend and one set of "
+                                   "parameters per underlying");
+            std::vector<typename MultiAssetBatesSimModel<T>::Asset> assets;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const HestonParams &a = s.hestons[i];
+                const LogNormalJumps &j = s.asset_jumps[i];
+                assets.push_back({T(s.spots[i]), T(s.dividends[i]), T(a.v0), T(a.kappa), T(a.theta), T(a.xi),
+                                  T(a.rho), T(j.intensity), T(j.mean), T(j.vol)});
+            }
+            auto m = std::make_unique<MultiAssetBatesSimModel<T>>(std::move(assets), T(s.rate), correlation_matrix(s, n),
+                                                                  s.common_jump_share, s.max_dt);
+            m->set_variance_scheme(s.variance_scheme);
+            return m;
         }
         if (s.model == "black_scholes")
         {

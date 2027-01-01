@@ -188,7 +188,8 @@ namespace quantModeling
         const std::vector<Real> &pca() const { return pca_; }
         const std::vector<Real> &inv_sqrt_dt() const { return inv_sqrt_dt_; }
 
-        /// point (dim() coordinates, importance order) → out (time order).
+        /// point (dim() coordinates, importance order) → out (time order);
+        /// coordinates past dim() are copied (BrownianLayout::tail).
         void map(std::span<const double> point, std::span<double> out)
         {
             const std::size_t extra = stride_ - factors_;
@@ -216,6 +217,8 @@ namespace quantModeling
             for (std::size_t s = 0; s < n_; ++s)
                 for (std::size_t e = 0; e < extra; ++e)
                     out[s * stride_ + factors_ + e] = point[n_ * factors_ + s * extra + e];
+            for (std::size_t i = dim(); i < point.size(); ++i)
+                out[i] = point[i];
         }
 
       private:
