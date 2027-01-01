@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Counterparty, NettingSet } from "@/shared/api";
-import {
-	RATINGS,
-	SECTORS,
-	newNettingSet,
-} from "@/shared/portfolio";
+import { RATINGS, SECTORS, newNettingSet } from "@/shared/portfolio";
 import { Button, Input, Label, Select } from "@/shared/ui";
 import { AgreementFields } from "./AgreementFields";
 import { agreementOf } from "./agreements";
