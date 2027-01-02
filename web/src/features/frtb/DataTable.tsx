@@ -15,9 +15,12 @@ export function DataTable({
 	rows,
 	total,
 	text = 1,
+	intro,
 	note,
 }: {
 	label: string;
+	/** What the table shows, in plain words, above it. */
+	intro?: ReactNode;
 	summary?: ReactNode;
 	head: string[];
 	rows: Row[];
@@ -45,6 +48,11 @@ export function DataTable({
 	return (
 		<Card className="flex min-w-0 flex-col p-0">
 			<PanelHeader label={label}>{summary}</PanelHeader>
+			{intro && (
+				<p className="px-4 pt-3 pb-1 text-sm leading-relaxed text-ink-secondary">
+					{intro}
+				</p>
+			)}
 			<div className="overflow-x-auto">
 				<table aria-label={label} className="w-full text-sm text-ink">
 					<thead className="text-xs text-ink-secondary">

@@ -103,6 +103,14 @@ def test_the_charges(three_months):
             assert figure == pytest.approx(published, abs=0.5), p
 
 
+#: Of 30 portfolios on the public data and 35 with the local file.
+AGREE = {"public": 22, "local": 24}
+
+
+def test_how_many_agree(data):
+    assert sum(agrees(ours(p), BANKS[p]) for p in compared()) == AGREE[data]
+
+
 def test_the_zeros():
     # Fewer than five banks have a charge, or it is explained.
     found = {p for p in drc.portfolios() if ours(p) == 0.0 and p in BANKS}
