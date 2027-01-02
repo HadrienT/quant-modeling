@@ -14,5 +14,6 @@ export * from "./rates";
 export * from "./backtest";
 export * from "./researchFamilies";
 export * from "./paper";
+export * from "./desk";
 export * from "./site";
 export type * from "./types";

@@ -54,7 +54,8 @@ flat rate stays `-ln DF / T`; a rate **shown** to a user is
 ## End-of-day option history: `QM_OPTION_HISTORY`
 
 `options.chain_history` and `options.chain_history_iv`, the chains since 2008,
-are read by `/api/backtest/options` and `scripts/pnl_explain_real.py` only,
+are read by `/api/backtest/options`, `scripts/pnl_explain_real.py` and
+`scripts/desk_report.py` (the daily report of the `/desk` page) only,
 through `api/app/option_history.py`:
 
 - `postgres`, the default: the tables;

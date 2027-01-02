@@ -39,6 +39,8 @@ def volume(tmp_path):
     (root / "users" / "ada.tmp").write_text("half a wri")
     (root / "kernels").mkdir()
     (root / "kernels" / "k.qmk").write_text("cache")
+    (root / "desk").mkdir()
+    (root / "desk" / "report.json").write_text("{}")
     (root / "backtest").mkdir()
     (root / "backtest" / "trial_ledger.stated.json").write_text("{}")
     live = sqlite3.connect(root / "backtest" / "trial_ledger.sqlite3")

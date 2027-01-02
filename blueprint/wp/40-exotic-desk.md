@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-29): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. The ladder of autocallables is designed (section 13) and coded, the note, its explain and the replay under five hedges tested on a simulated market; its first run on the real closes was not usable, some hedges having been sized on wrong vegas (section 14). The third (section 15) tells no hedge with options apart from the forward alone once the costs are paid (#929) |
+| **Status** | *In progress* (2026-12-29): lot 1 delivered, the daily P&L explain of a book of vanilla options, tested on a simulated market, then **on the real closes of S&P 500 options** (section 8): the criterion fixed beforehand is met in 17 years of 17 for the delta-hedged book. The vega-hedged one, which was not judged, meets it in 3. Its unexplained is quote errors and moves of the surface both, mostly between the strikes (section 10). Seven vols a maturity instead of three factors take that book from 3 years of 17 to 14, one short of the rule fixed beforehand (section 12); the maintainer chose to go on with them, and they are in the library. The ladder of autocallables is designed (section 13) and coded, the note, its explain and the replay under five hedges tested on a simulated market; its first run on the real closes was not usable, some hedges having been sized on wrong vegas (section 14). The third (section 15) tells no hedge with options apart from the forward alone once the costs are paid (#929). The daily report on the site is written (2027-01-02, section 16); it waits for its timer on the server, and no report on real closes was read yet |
 | **Depends on** | [`docs/book_valuation.md`](../../docs/book_valuation.md) (`value_book`, #566) for every price and greek; `quant-backtest` (B7, `pla_test`) for the two metrics |
 | **Unlocks** | lot 2: a ladder of autocallables sold, hedged and marked every day |
 | **Reference** | Basel Framework, MAR32, "Internal models approach: backtesting and P&L attribution test requirements". The metrics and thresholds are those `quant-backtest` checked against that text (its companion, §12.3) |
@@ -186,10 +186,13 @@ to three numbers per pillar. More greeks would not help; better marks would.
 3. ~~Follow the shape of the smile with a few more factors.~~ Done on 2026-12-28: a large gain, the rule missed by one
    year, section 12. The maintainer chose the same day to start the ladder on them, the unexplained always
    shown (about 43 % of the actual P&L's sd on the vega-hedged book); they are in the library (section 2).
-4. **In progress, designed in section 13.** The ladder of autocallables: their events (coupon, recall, expiry) as lines
+4. ~~The ladder of autocallables~~ Done on 2026-12-29 (sections 13 to 15): their events (coupon, recall, expiry) as lines
    of the explain, the same marking model for every hedge, and each hedge
    judged on the cash paid by the end.
-5. The report on the site every evening, with the unexplained in full view.
+5. The report on the site after every session, with the unexplained in full view: written, section 16. Left: install the timer, read the
+   first report on real closes, then decide whether visitors see the page.
+6. Not started: an 18-month ladder, and the claim that the hedged book loses 1 to 3 bp a day in carry while the index sits between
+   80 % and 105 % of the recall level.
 
 ## 7. The test on real closes: what is fixed before the run
 
@@ -743,3 +746,36 @@ Section 12 left about 43 % on vega-hedged vanillas. The year missed with the che
 - 104 of the 180 notes were issued on quotes shorter than their two years: their last part is priced on extrapolated vols.
 - The notes overlap: 173 of them, but some 8 stretches of two years that do not. The intervals are wide for that reason.
 - The checks, the fix and the correction of the checks came after results were read. The hedges, the measure, the interval and the rule of the verdict did not change since section 13.
+
+## 16. The report after every session
+
+`scripts/desk_report.py` replays the ladder of section 13 up to the last stored close and writes the report the `/desk` page shows
+(`api/app/desk.py`, `GET /api/desk/report`). Rules, marks and checks are those of the replay, imported from it.
+
+| Choice | Why |
+|---|---|
+| The ladder starts in January 2024 | ThetaData's first whole year: one source marks it throughout. It is full from January 2026 |
+| Two hedges: the forward alone, the forward with one option | section 15 tells no hedge with options apart from the forward alone. The one with an option is shown first, because it leaves the larger share unexplained |
+| Notes of $1,000,000, in whole dollars | readable, and no quote can be worked out of them. The lines are rounded first, then added: a day adds up exactly |
+| The last 250 sessions | the sample of MAR32, whose two figures are beside the unexplained share |
+| A session without a P&L stays empty, with its reason | the checks of section 14 leave out days and notes, often the harder ones: the page counts them next to the share |
+| Costs beside the P&L | the explain holds the position still: no trade is in it |
+
+**"Every evening" is the morning after.** ThetaData's quotes of a session reach the database at 06:30 New York the next day, and the
+report follows. Yahoo's quotes of the evening are another series; mixing the two would make a P&L out of the change of source.
+
+**Two things changed in the replay**, neither of which moves a result of section 15 except on its very last day:
+
+- The last close now passes the check of a fit that jumps. It had been left out of it, so a day could be shown one evening and
+  taken out the next.
+- With a calendar, an observation to come is set at its session's close, where the replay used the calendar date: otherwise
+  the terms of a note would change when the session comes, and its past P&L with them. The stored calendar goes a year ahead and a
+  note two: past it, a weekday is taken for a session, and a holiday among them still moves the terms once.
+- Of two ways through the closes that keep as many, the one that ends later is taken.
+
+**What is kept between runs.** Explaining a day for a full ladder takes 20 s of one core (25 notes, made-up closes, measured here), so each day is kept under a
+fingerprint of what it was computed from. A reloaded close is computed again. Every run also computes the last day kept again, and the last
+one with an observation: if the library no longer gives the same figures, all the days are done again.
+
+**Not seen yet**: the report on real closes. The tests run on made-up ones (`api/tests/test_desk_report.py`), with notes of six months on
+three pillars.

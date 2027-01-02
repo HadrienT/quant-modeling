@@ -631,6 +631,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/desk/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Desk Report
+         * @description The daily P&L of a simulated ladder of autocallables, by cause, with what
+         *     the explain leaves unexplained.
+         */
+        get: operations["desk_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/frtb/capital": {
         parameters: {
             query?: never;
@@ -3100,6 +3121,281 @@ export interface components {
             product: string;
             /** Underlying */
             underlying?: string | null;
+        };
+        /**
+         * DeskBook
+         * @description The ladder under one hedge.
+         */
+        DeskBook: {
+            /**
+             * Costs
+             * @description Over the sessions shown, holes included.
+             */
+            costs: number;
+            /** Days */
+            days: components["schemas"]["DeskDay"][];
+            /** Holes */
+            holes: components["schemas"]["DeskHole"][];
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "vega" | "spot";
+            /** @description None: too few days. */
+            test: components["schemas"]["DeskTest"] | null;
+        };
+        /** DeskDay */
+        DeskDay: {
+            /** Actual */
+            actual: number;
+            /**
+             * Costs
+             * @description Of the trades that set the day's hedge, and of those that close the hedge of a note that ends. Not in the P&L above.
+             */
+            costs: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Explained */
+            explained: number;
+            /**
+             * Hedge Lines Left Out
+             * @description Hedge lines without a quote at both closes: not in the P&L.
+             */
+            hedge_lines_left_out: number;
+            /**
+             * Notes
+             * @description Alive over the day.
+             */
+            notes: number;
+            /**
+             * Notes Left Out
+             * @description Of them, those the model cannot mark that day: not in the P&L.
+             */
+            notes_left_out: number;
+            /**
+             * One Session
+             * @description False: it spans closes that are missing.
+             */
+            one_session: boolean;
+            /**
+             * Since
+             * Format: date
+             * @description The close the P&L starts from.
+             */
+            since: string;
+            terms: components["schemas"]["DeskTerms"];
+            /**
+             * Unexplained
+             * @description actual - explained
+             */
+            unexplained: number;
+        };
+        /**
+         * DeskEnded
+         * @description A note that ended over the sessions shown.
+         */
+        DeskEnded: {
+            /**
+             * Ended
+             * Format: date
+             */
+            ended: string;
+            /**
+             * Final Cash
+             * @description What the desk is left with, costs included, under each hedge.
+             */
+            final_cash: {
+                [key: string]: number;
+            };
+            /**
+             * Issued
+             * Format: date
+             */
+            issued: string;
+            /**
+             * Paid
+             * @description % of the notional.
+             */
+            paid: number;
+            /** Recalled */
+            recalled: boolean;
+        };
+        /**
+         * DeskHole
+         * @description A session without a P&L.
+         */
+        DeskHole: {
+            /**
+             * Costs
+             * @description The hedge is traded all the same.
+             */
+            costs: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_quotes" | "model_refused" | "poor_fit" | "unstable_fit";
+        };
+        /**
+         * DeskNote
+         * @description A note alive at the last close.
+         */
+        DeskNote: {
+            /**
+             * Coupon
+             * @description % of the notional, per half-year.
+             */
+            coupon: number;
+            /**
+             * Ends
+             * Format: date
+             */
+            ends: string;
+            /**
+             * Issued
+             * Format: date
+             */
+            issued: string;
+            /**
+             * Level
+             * @description The index, % of its level at issue, to 0.1. Recalled at 100.
+             */
+            level: number;
+            /**
+             * Next Observation
+             * Format: date
+             */
+            next_observation: string;
+            /** Observations Left */
+            observations_left: number;
+        };
+        /** DeskReportResponse */
+        DeskReportResponse: {
+            /** Books */
+            books: components["schemas"]["DeskBook"][];
+            /** Ended */
+            ended: components["schemas"]["DeskEnded"][];
+            /**
+             * First
+             * Format: date
+             */
+            first: string;
+            /**
+             * Format
+             * @constant
+             */
+            format: "quant-modeling.desk.v1";
+            /**
+             * Last
+             * Format: date
+             * @description The last close.
+             */
+            last: string;
+            /**
+             * Late
+             * @description Why the report is not the latest, or None.
+             */
+            late: string | null;
+            /** Methodology */
+            methodology: components["schemas"]["MethodologySection"][];
+            /**
+             * Not Sold
+             * @description Since the start: months where no coupon made the note worth its notional.
+             */
+            not_sold: number;
+            /** Note Notional */
+            note_notional: number;
+            /** Notes */
+            notes: components["schemas"]["DeskNote"][];
+            /**
+             * Protection
+             * @description % of the level at issue.
+             */
+            protection: number;
+            /**
+             * Started
+             * Format: date
+             * @description The first note was sold after this close.
+             */
+            started: string;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            written_at: string;
+        };
+        /**
+         * DeskTerms
+         * @description The explained P&L by cause, dollars.
+         */
+        DeskTerms: {
+            /** Delta */
+            delta: number;
+            /** Dividend */
+            dividend: number;
+            /**
+             * Event
+             * @description What an observation date moved beyond the greeks of the day before.
+             */
+            event: number;
+            /** Gamma */
+            gamma: number;
+            /** Rate */
+            rate: number;
+            /** Theta */
+            theta: number;
+            /** Vanna */
+            vanna: number;
+            /** Vega Curvature */
+            vega_curvature: number;
+            /** Vega Level */
+            vega_level: number;
+            /** Vega Roll */
+            vega_roll: number;
+            /** Vega Skew */
+            vega_skew: number;
+            /** Volga */
+            volga: number;
+        };
+        /**
+         * DeskTest
+         * @description The P&L attribution test of MAR32 over the sessions shown.
+         */
+        DeskTest: {
+            /**
+             * Correlation
+             * @description Spearman's.
+             */
+            correlation: number;
+            /**
+             * Days
+             * @description Those of one session, out of the ones shown.
+             */
+            days: number;
+            /**
+             * Distance
+             * @description Kolmogorov-Smirnov's.
+             */
+            distance: number;
+            /** Max Distance */
+            max_distance: number;
+            /** Min Correlation */
+            min_correlation: number;
+            /** Passed */
+            passed: boolean;
+            /**
+             * Unexplained Share
+             * @description sd of the unexplained over sd of the actual P&L.
+             */
+            unexplained_share: number;
         };
         /**
          * DispersedForwards
@@ -13419,6 +13715,33 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    desk_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskReportResponse"];
+                };
+            };
+            /** @description No report yet, or not one this build reads. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

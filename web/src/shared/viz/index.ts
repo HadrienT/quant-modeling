@@ -40,6 +40,7 @@ export {
 } from "./charts/lightweight";
 export { PnlHistoryChart, type PnlPoint } from "./charts/PnlHistoryChart";
 export { GrowthChart, type GrowthSeries } from "./charts/GrowthChart";
+export { DailyGapChart } from "./charts/DailyGapChart";
 export { WeightsChart } from "./charts/WeightsChart";
 export { IntervalChart, type IntervalRow } from "./charts/IntervalChart";
 export { DayLinesChart, type DayLine } from "./charts/DayLinesChart";
