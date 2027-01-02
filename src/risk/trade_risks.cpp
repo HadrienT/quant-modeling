@@ -6,6 +6,7 @@
 #include "quantModeling/engines/analytic/american_alo.hpp"
 #include "quantModeling/market/credit_bootstrap.hpp"
 #include "quantModeling/market/discount_curve.hpp"
+#include "quantModeling/utils/gauss_legendre.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +48,12 @@ namespace quantModeling
                 throw InvalidInput("trade: the " + std::string(what) + " is before the valuation date");
         }
 
+        void require_positive(Real x, const std::string &what)
+        {
+            if (!(x > 0.0) || !std::isfinite(x))
+                throw InvalidInput("trade: the " + what + " must be positive");
+        }
+
         template <class M>
         const typename M::mapped_type &find(const M &inputs, const std::string &name, const char *what)
         {
@@ -66,6 +73,55 @@ namespace quantModeling
             if (p.size() != times.size() || p.size() != x.size())
                 throw InvalidInput("trade: a curve needs one rate per pillar");
             return DiscountCurve(times, p, CurveExtrapolation::FlatZeroRate);
+        }
+
+        /// The hazards of par CDS quotes when a shock has taken a spread below
+        /// zero. The standard allows no floor there (MAR21.8 FAQ7), so the
+        /// hazards are negative where the spreads are: bootstrap_credit_curve
+        /// refuses such quotes, as no market shows them. Secant, pillar by
+        /// pillar, on the same legs.
+        std::vector<Real> unfloored_hazards(const std::vector<CdsQuote> &quotes, const DiscountCurve &discount,
+                                            Real recovery)
+        {
+            std::vector<Real> h, integrals{0.0}; // at the pillars
+            std::vector<Time> times{0.0};
+            for (const CdsQuote &q : quotes)
+            {
+                const CreditDefaultSwap cds = make_cds(q.maturity, 1.0, 4);
+                std::vector<Time> knots = times;
+                knots.insert(knots.end(), discount.pillar_times().begin(), discount.pillar_times().end());
+                std::sort(knots.begin(), knots.end());
+                knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
+                const auto excess = [&](Real last)
+                {
+                    const auto segment = [&](Time t)
+                    { return static_cast<std::size_t>(std::lower_bound(times.begin() + 1, times.end(), t) - times.begin()) - 1; };
+                    const auto hazard = [&](Time t)
+                    { return segment(t) < h.size() ? h[segment(t)] : last; };
+                    const auto legs = linear_legs::credit_legs<Real>(
+                        cds, knots, [&](Time t)
+                        { return discount.discount(t); },
+                        [&](Time t)
+                        { return std::exp(-(integrals[segment(t)] + hazard(t) * (t - times[segment(t)]))); },
+                        hazard);
+                    return (1.0 - recovery) * legs.protection - q.spread * (legs.coupons + legs.accrued_on_default);
+                };
+                Real a = q.spread / (1.0 - recovery), b = a + 1e-4, fa = excess(a), fb = excess(b);
+                for (int i = 0; i < 50 && std::fabs(b - a) > 1e-15 && fb != fa; ++i)
+                {
+                    const Real next = b - fb * (b - a) / (fb - fa);
+                    a = b;
+                    fa = fb;
+                    b = next;
+                    fb = excess(b);
+                }
+                if (!std::isfinite(b) || !(std::fabs(fb) < 1e-12))
+                    throw InvalidInput("trade: the shocked spreads have no hazard rates");
+                integrals.push_back(integrals.back() + b * (q.maturity - times.back()));
+                times.push_back(q.maturity);
+                h.push_back(b);
+            }
+            return h;
         }
 
         /// The inputs a value reads, in T: each becomes a leaf of the tape the
@@ -104,7 +160,7 @@ namespace quantModeling
             };
             struct Hazards
             {
-                CreditCurve curve;
+                std::vector<Time> times;
                 std::vector<T> hazards;
                 std::vector<Leaf *> spreads;
                 const IssuerQuote *quote;
@@ -117,7 +173,7 @@ namespace quantModeling
                     Time from = 0.0;
                     for (std::size_t i = 0; i < hazards.size() && from < t; ++i)
                     {
-                        const Time to = i + 1 < hazards.size() ? std::min(t, curve.times()[i]) : t;
+                        const Time to = i + 1 < hazards.size() ? std::min(t, times[i]) : t;
                         sum += (to - from) * hazards[i];
                         from = to;
                     }
@@ -125,9 +181,8 @@ namespace quantModeling
                 }
                 std::size_t segment(Time t) const
                 {
-                    const auto &ts = curve.times();
-                    const auto it = std::lower_bound(ts.begin(), ts.end(), t);
-                    return std::min(static_cast<std::size_t>(it - ts.begin()), hazards.size() - 1);
+                    const auto it = std::lower_bound(times.begin(), times.end(), t);
+                    return std::min(static_cast<std::size_t>(it - times.begin()), hazards.size() - 1);
                 }
             };
 
@@ -142,6 +197,56 @@ namespace quantModeling
                                          pillars(MarketFactor::ZeroRate, name, q.currency, q.times, q.rates),
                                          {}});
                 return *slot;
+            }
+            /// Breakeven rates of a price index: the growth to t is 1 / discount(t).
+            Curve &inflation(const std::string &name, const std::string &currency)
+            {
+                auto &slot = inflation_[name];
+                const ZeroRates &q = find(market_.inflation, name, "price index");
+                if (q.currency != currency)
+                    throw InvalidInput("trade: price index '" + name + "' is in " + q.currency + ", not in " + currency);
+                if (!slot)
+                    slot.reset(new Curve{interpolator(q.times, q.rates),
+                                         pillars(MarketFactor::InflationRate, name, q.currency, q.times, q.rates),
+                                         {}});
+                return *slot;
+            }
+            /// The basis of a currency over `over`, as a spread curve.
+            Curve &basis(const std::string &name, const std::string &over)
+            {
+                auto &slot = basis_[name];
+                const BasisQuote &q = find(market_.basis, name, "cross-currency basis");
+                if (q.over != over || q.spreads.currency == over)
+                    throw InvalidInput("trade: basis '" + name + "' is not of another currency over " + over);
+                if (!slot)
+                    slot.reset(new Curve{interpolator(q.spreads.times, q.spreads.rates),
+                                         pillars(MarketFactor::CrossCurrencyBasis, name, q.spreads.currency + "_" + over,
+                                                 q.spreads.times, q.spreads.rates),
+                                         {}});
+                return *slot;
+            }
+            /// The forward price of a commodity at t.
+            T commodity(const std::string &name, Time t)
+            {
+                const CommodityQuote &q = find(market_.commodities, name, "commodity");
+                if (q.times.empty() || q.times.size() != q.prices.size() ||
+                    std::adjacent_find(q.times.begin(), q.times.end(), [](Time a, Time b)
+                                       { return !(a < b); }) != q.times.end())
+                    throw InvalidInput("trade: commodity '" + name + "' needs one price per increasing pillar");
+                for (Real price : q.prices)
+                    if (!std::isfinite(price))
+                        throw InvalidInput("trade: commodity '" + name + "' has a price that is not finite");
+                auto &leaves = commodities_[name];
+                if (leaves.empty())
+                    leaves = pillars(MarketFactor::CommodityForward, name, "", q.times, q.prices);
+                const auto above = std::lower_bound(q.times.begin(), q.times.end(), t);
+                if (above == q.times.begin())
+                    return leaves.front()->value;
+                if (above == q.times.end())
+                    return leaves.back()->value;
+                const auto i = static_cast<std::size_t>(above - q.times.begin());
+                const Real w = (t - q.times[i - 1]) / (q.times[i] - q.times[i - 1]);
+                return T((1.0 - w) * leaves[i - 1]->value + w * leaves[i]->value);
             }
             /// The issuer's spread over the curve, as a second curve.
             Curve &bond_spread(const std::string &issuer)
@@ -172,11 +277,14 @@ namespace quantModeling
                         throw InvalidInput("trade: issuer '" + issuer + "' needs one spread per tenor");
                     for (std::size_t i = 0; i < q.tenors.size(); ++i)
                         quotes.push_back({q.tenors[i], q.spreads[i] * q.premium_year});
-                    const CreditCurve c = bootstrap_credit_curve(quotes, interpolator(r.times, r.rates), q.recovery);
+                    const DiscountCurve discount = interpolator(r.times, r.rates);
+                    // A shock may take the spreads below zero or steepen an
+                    // inverted curve; a quote may not.
                     std::vector<T> h;
-                    for (Real x : c.hazards())
+                    for (Real x : q.shocked ? unfloored_hazards(quotes, discount, q.recovery)
+                                            : bootstrap_credit_curve(quotes, discount, q.recovery).hazards())
                         h.push_back(T(x));
-                    slot.reset(new Hazards{c, h,
+                    slot.reset(new Hazards{q.tenors, h,
                                            pillars(MarketFactor::CreditSpread, issuer, "", q.tenors, q.spreads), &q});
                 }
                 return *slot;
@@ -257,7 +365,8 @@ namespace quantModeling
 
             const TradeMarket &market_;
             std::vector<std::unique_ptr<Leaf>> leaves_;
-            std::map<std::string, std::unique_ptr<Curve>> curves_, bond_spreads_;
+            std::map<std::string, std::unique_ptr<Curve>> curves_, bond_spreads_, inflation_, basis_;
+            std::map<std::string, std::vector<Leaf *>> commodities_;
             std::map<std::string, std::unique_ptr<Hazards>> hazards_;
             std::map<std::pair<MarketFactor, std::string>, Leaf *> scalars_;
         };
@@ -292,7 +401,7 @@ namespace quantModeling
         {
             auto &curve = in.curve(curve_name, find(in.market().curves, curve_name, "curve").currency);
             auto &credit = in.hazards(issuer);
-            std::vector<Time> knots = credit.curve.times();
+            std::vector<Time> knots = credit.times;
             const auto &pillars = curve.shape.pillar_times();
             knots.insert(knots.end(), pillars.begin(), pillars.end());
             std::sort(knots.begin(), knots.end());
@@ -316,6 +425,109 @@ namespace quantModeling
             for (const auto &[t, amount] : flows)
                 sum += amount * in.curve(curve, currency).discount(t);
             return sum;
+        }
+
+        /// The issuer's discount factor at t; no issuer: the curve's alone.
+        template <class T>
+        T risky_discount(Inputs<T> &in, const std::string &curve, const std::string &currency,
+                         const std::string &issuer, Time t)
+        {
+            using std::exp;
+            auto &rates = in.curve(curve, currency); // read first: the order of the risks
+            if (issuer.empty())
+                return rates.discount(t);
+            return T(exp(rates.log_discount(t) + in.bond_spread(issuer).log_discount(t)));
+        }
+
+        /// Gauss-Legendre on [low, high], fine enough for a normal density of
+        /// deviation `sd`: nodes closer than 0.8 of it.
+        struct Nodes
+        {
+            std::vector<Real> x, weight;
+            Nodes(Real low, Real high, Real sd)
+            {
+                if (!(high > low))
+                    return;
+                const Real wanted = std::max(32.0, std::ceil(2.0 * (high - low) / sd));
+                if (!(wanted < 5000.0))
+                    throw InvalidInput("autocallable: two observations are too close to each other");
+                const int n = static_cast<int>(wanted);
+                x.resize(static_cast<std::size_t>(n));
+                weight.resize(x.size());
+                gauss_legendre_rule(n, x.data(), weight.data());
+                for (std::size_t i = 0; i < x.size(); ++i)
+                {
+                    x[i] = low + 0.5 * (high - low) * (1.0 + x[i]);
+                    weight[i] *= 0.5 * (high - low);
+                }
+            }
+        };
+
+        /**
+         * Value per unit of notional of an autocallable. x = ln(S / initial);
+         * C_k(x) is the value of what is paid after date k if the note is still
+         * alive, in money of today. Over the next date the paid amounts jump at
+         * the barriers and are normal probabilities; C_{k+1} is smooth where
+         * the note lives on, x < ln(autocall), and is integrated by
+         * Gauss-Legendre, from 8 deviations under the spot to 8 over it at
+         * most. The nodes do not move with the inputs: the tape differentiates
+         * at fixed nodes.
+         *
+         * `paid[k]`: discount factor at the payment of date k; `log_forward[k]`:
+         * ln of the forward over the spot.
+         */
+        template <class T>
+        T autocall_value(const AutocallTrade &t, const T &log_moneyness, const T &sigma, const std::vector<T> &paid,
+                         const std::vector<T> &log_forward)
+        {
+            using linear_legs::cdf;
+            using linear_legs::pdf;
+            using std::exp;
+            const std::size_t last = t.dates.size() - 1;
+            const Real autocall = std::log(t.autocall), coupon = std::log(t.coupon_barrier),
+                       protection = std::log(t.protection);
+            const Real spot = to_double(log_moneyness);
+            const Real reach = 8.0 * to_double(sigma) * std::sqrt(t.dates[last].first) +
+                               std::fabs(to_double(log_forward[last]));
+            const Real bottom = std::min(spot, autocall) - reach, top = std::min(autocall, spot + reach);
+            const auto step = [&](std::size_t k)
+            { return t.dates[k].first - (k ? t.dates[k - 1].first : 0.0); };
+
+            std::vector<Nodes> nodes; // where C_{k+1} is known, for the step to date k
+            for (std::size_t k = 0; k < last; ++k)
+            {
+                // The next step is the scale of what is integrated.
+                const Real sd = to_double(sigma) * std::sqrt(step(k));
+                const Real finest = to_double(sigma) * std::sqrt(std::min(step(k), step(k + 1)));
+                const Real from = spot + to_double(log_forward[0]), around = k ? reach + top - bottom : 9.0 * sd;
+                nodes.emplace_back(std::max(bottom, from - around), std::min(top, from + around), finest);
+            }
+            std::vector<T> after;                                     // C_{k+1} there
+            const auto before = [&](std::size_t k, const T &x) -> T { // what date k and the next ones are worth, from x at date k - 1
+                const T sd = sigma * std::sqrt(step(k));
+                const T mean = x + log_forward[k] - (k ? log_forward[k - 1] : T(0.0)) - 0.5 * sd * sd;
+                const auto above = [&](Real level) -> T
+                { return cdf(T((mean - level) / sd)); };
+                T v = t.coupon * paid[k] * above(coupon);
+                if (k == last)
+                {
+                    const T below = cdf(T((protection - mean) / sd - sd));
+                    return T(v + paid[k] * (above(protection) + exp(mean + 0.5 * sd * sd) * below));
+                }
+                v += paid[k] * above(autocall);
+                for (std::size_t i = 0; i < after.size(); ++i)
+                    v += nodes[k].weight[i] * after[i] * pdf(T((nodes[k].x[i] - mean) / sd)) / sd;
+                return v;
+            };
+            for (std::size_t k = last; k > 0; --k)
+            {
+                std::vector<T> now;
+                now.reserve(nodes[k - 1].x.size());
+                for (const Real x : nodes[k - 1].x)
+                    now.push_back(before(k, T(x)));
+                after = std::move(now);
+            }
+            return before(0, log_moneyness);
         }
 
         /// The value in the trade's own currency, and that currency.
@@ -349,6 +561,66 @@ namespace quantModeling
                 const T carry = in.repo(t.equity) + q.dividend_yield;
                 const T v = american(t.is_call, in.spot(t.equity), t.strike, t.expiry, r, carry, sigma);
                 return in.converted(T(t.quantity * v), q.currency);
+            }
+
+            T operator()(const EuropeanOptionTrade &t) const
+            {
+                using std::exp;
+                const EquityQuote &q = find(in.market().equities, t.equity, "equity");
+                require_positive(q.spot, "spot of '" + t.equity + "'");
+                require_positive(t.strike, "strike");
+                const T sd = in.volatility(t.volatility, VolatilityOf::Equity, t.equity, t.expiry) * std::sqrt(t.expiry);
+                const T &spot = in.spot(t.equity); // read first: the order of the risks
+                const T share = spot * exp(-(in.repo(t.equity) + q.dividend_yield) * t.expiry);
+                const T strike = t.strike * in.curve(t.curve, q.currency).discount(t.expiry);
+                const T v = t.is_call ? linear_legs::exchange_option<T>(share, strike, sd)
+                                      : linear_legs::exchange_option<T>(strike, share, sd);
+                return in.converted(T(t.quantity * v), q.currency);
+            }
+
+            T operator()(const AutocallTrade &t) const
+            {
+                using std::log;
+                if (t.dates.empty() || !(t.initial > 0.0) || !(t.protection > 0.0) ||
+                    !(t.coupon_barrier >= t.protection) || !(t.autocall >= t.coupon_barrier))
+                    throw InvalidInput("autocallable: needs dates, and 0 < protection <= coupon barrier <= autocall");
+                require_positive(find(in.market().equities, t.equity, "equity").spot, "spot of '" + t.equity + "'");
+                for (std::size_t k = 0; k < t.dates.size(); ++k)
+                {
+                    refuse_past(t.dates[k].first, "observation of the autocallable");
+                    if (!(t.dates[k].second >= t.dates[k].first) ||
+                        !(t.dates[k].first > (k ? t.dates[k - 1].first : 0.0)))
+                        throw InvalidInput("autocallable: the observations must increase, and be paid after");
+                }
+                const EquityQuote &q = find(in.market().equities, t.equity, "equity");
+                const T &sigma = in.volatility(t.volatility, VolatilityOf::Equity, t.equity, t.dates.back().first);
+                auto &curve = in.curve(t.curve, q.currency);
+                const T carry = in.repo(t.equity) + q.dividend_yield;
+                std::vector<T> paid, log_forward;
+                for (const auto &[observed, payment] : t.dates)
+                {
+                    paid.push_back(curve.discount(payment));
+                    log_forward.push_back(T(-curve.log_discount(observed) - carry * observed));
+                }
+                const T v = autocall_value<T>(t, T(log(in.spot(t.equity) / t.initial)), sigma, paid, log_forward);
+                return in.converted(T(t.notional * v), q.currency);
+            }
+
+            T operator()(const CommodityForwardTrade &t) const
+            {
+                refuse_past(t.expiry, "settlement");
+                const std::string &currency = find(in.market().commodities, t.commodity, "commodity").currency;
+                const T gain = in.commodity(t.commodity, t.expiry) - t.strike;
+                return in.converted(T(t.quantity * gain * in.curve(t.curve, currency).discount(t.expiry)), currency);
+            }
+
+            T operator()(const CommodityOptionTrade &t) const
+            {
+                const std::string &currency = find(in.market().commodities, t.commodity, "commodity").currency;
+                const T &sigma = in.volatility(t.volatility, VolatilityOf::Commodity, t.commodity, t.expiry);
+                const T r = -in.curve(t.curve, currency).log_discount(t.expiry) / t.expiry;
+                const T v = american(t.is_call, in.commodity(t.commodity, t.expiry), t.strike, t.expiry, r, r, sigma);
+                return in.converted(T(t.quantity * v), currency);
             }
 
             T operator()(const FxTrade &t) const
@@ -391,17 +663,104 @@ namespace quantModeling
 
             T operator()(const BondTrade &t) const
             {
-                using std::exp;
-                if (t.issuer.empty())
-                    return in.converted(flows_value(in, t.flows, t.curve, t.currency), t.currency);
                 for (const auto &[time, amount] : t.flows)
                     refuse_past(time, "flow");
                 T sum = T(0.0);
-                auto &curve = in.curve(t.curve, t.currency); // read first: the order of the risks
-                auto &spread = in.bond_spread(t.issuer);
                 for (const auto &[time, amount] : t.flows)
-                    sum += amount * exp(curve.log_discount(time) + spread.log_discount(time));
+                    sum += amount * risky_discount(in, t.curve, t.currency, t.issuer, time);
                 return in.converted(sum, t.currency);
+            }
+
+            T operator()(const InflationTrade &t) const
+            {
+                T sum = T(0.0);
+                in.curve(t.curve, t.currency);
+                auto &breakeven = in.inflation(t.inflation, t.currency);
+                for (const InflationTrade::Flow &f : t.indexed)
+                {
+                    refuse_past(f.payment, "indexed flow");
+                    refuse_past(f.growth, "fixing of an indexed flow");
+                    sum += f.amount * risky_discount(in, t.curve, t.currency, t.issuer, f.payment) /
+                           breakeven.discount(f.growth);
+                }
+                for (const auto &[time, amount] : t.fixed)
+                {
+                    refuse_past(time, "flow");
+                    sum += amount * risky_discount(in, t.curve, t.currency, t.issuer, time);
+                }
+                return in.converted(sum, t.currency);
+            }
+
+            T operator()(const CollaredNoteTrade &t) const
+            {
+                if (t.volatilities.size() != t.coupons.size() || !(t.cap > t.floor))
+                    throw InvalidInput("collared note: needs one volatility per coupon, and a cap above its floor");
+                T sum = T(0.0);
+                const auto discount = [&](Time time)
+                { return risky_discount(in, t.discount, t.currency, t.issuer, time); };
+                auto &projection = in.curve(t.projection, t.currency);
+                for (std::size_t i = 0; i < t.coupons.size(); ++i)
+                {
+                    const CouponPeriod &c = t.coupons[i];
+                    refuse_past(c.start, "floating coupon to fix");
+                    if (!(c.end > c.start) || !(c.payment >= c.end) || !(c.accrual > 0.0))
+                        throw InvalidInput("collared note: a coupon needs start < end <= payment and an accrual");
+                    const T forward = (projection.discount(c.start) / projection.discount(c.end) - 1.0) / c.accrual;
+                    const T &sigma = in.volatility(t.volatilities[i], VolatilityOf::Rate, t.currency, c.start,
+                                                   c.end - c.start);
+                    const T one = T(1.0);
+                    const T rate =
+                        forward + t.margin +
+                        linear_legs::bachelier<T>(false, forward, t.floor - t.margin, c.start, sigma, one) -
+                        linear_legs::bachelier<T>(true, forward, t.cap - t.margin, c.start, sigma, one);
+                    sum += t.notional * c.accrual * rate * discount(c.payment);
+                }
+                for (const auto &[time, amount] : t.known)
+                {
+                    refuse_past(time, "flow");
+                    sum += amount * discount(time);
+                }
+                return in.converted(sum, t.currency);
+            }
+
+            T operator()(const ResettingSwapTrade &t) const
+            {
+                T sum = T(0.0);
+                auto &curve = in.curve(t.curve, t.currency);
+                auto &basis = in.basis(t.basis, t.currency);
+                for (const auto &[start, end] : t.periods)
+                {
+                    refuse_past(start, "start of a resetting period");
+                    if (!(end > start))
+                        throw InvalidInput("resetting swap: a period ends after its start");
+                    sum += curve.discount(start) *
+                           linear_legs::expm1_of(T(basis.log_discount(end) - basis.log_discount(start)));
+                }
+                return in.converted(T((t.receive_foreign ? t.notional : -t.notional) * sum), t.currency);
+            }
+
+            T operator()(const CdsOptionTrade &t) const
+            {
+                using std::log;
+                const Time expiry = t.cds.protection_start;
+                if (!(expiry > 0.0) || t.cds.accrual_start != expiry)
+                    throw InvalidInput("option on a CDS: the contract must start at the expiry, and after today");
+                auto &curve = in.curve(t.curve, t.currency);
+                const auto [protection, annuity] = cds_legs_of(in, t.cds, t.curve, t.issuer);
+                T forward = protection / annuity;
+                if (t.front_end_protection)
+                {
+                    const auto &credit = in.hazards(t.issuer);
+                    forward += (1.0 - credit.quote->recovery) * (1.0 - credit.survival(expiry)) *
+                               curve.discount(expiry) / annuity;
+                }
+                const T sd = in.volatility(t.volatility, VolatilityOf::Credit, t.issuer, expiry) * std::sqrt(expiry);
+                const T strike = T(t.cds.spread);
+                if (!(to_double(forward) > 0.0)) // no lognormal law: the option will, or will not, be exercised
+                    return in.converted(t.cds.protection_buyer ? T(0.0) : T(t.quantity * t.cds.notional * annuity * (strike - forward)), t.currency);
+                const T v = t.cds.protection_buyer ? linear_legs::exchange_option<T>(forward, strike, sd)
+                                                   : linear_legs::exchange_option<T>(strike, forward, sd);
+                return in.converted(T(t.quantity * t.cds.notional * annuity * v), t.currency);
             }
 
             T operator()(const CdsTrade &t) const
@@ -516,6 +875,12 @@ namespace quantModeling
                     return m.fx.at(r.name);
                 case MarketFactor::ImpliedVolatility:
                     return m.volatilities.at(r.name).level;
+                case MarketFactor::InflationRate:
+                    return at(m.inflation.at(r.name).times, m.inflation.at(r.name).rates);
+                case MarketFactor::CrossCurrencyBasis:
+                    return at(m.basis.at(r.name).spreads.times, m.basis.at(r.name).spreads.rates);
+                case MarketFactor::CommodityForward:
+                    return at(m.commodities.at(r.name).times, m.commodities.at(r.name).prices);
             }
             throw InvalidInput("trade: unknown market factor");
         }
@@ -555,7 +920,8 @@ namespace quantModeling
         {
             FactorRisk r = leaf->description;
             const bool absolute = r.factor == MarketFactor::ZeroRate || r.factor == MarketFactor::CreditSpread ||
-                                  r.factor == MarketFactor::RepoRate;
+                                  r.factor == MarketFactor::RepoRate || r.factor == MarketFactor::InflationRate ||
+                                  r.factor == MarketFactor::CrossCurrencyBasis;
             const Real h = absolute ? step : step * r.level;
             TradeMarket m = market;
             Real &x = input(m, r);
@@ -572,7 +938,10 @@ namespace quantModeling
     {
         if (const auto *fx = std::get_if<FxTrade>(&trade))
             return !fx->volatility.empty();
-        return std::holds_alternative<AmericanOptionTrade>(trade) || std::holds_alternative<SwaptionTrade>(trade);
+        return std::holds_alternative<AmericanOptionTrade>(trade) || std::holds_alternative<SwaptionTrade>(trade) ||
+               std::holds_alternative<EuropeanOptionTrade>(trade) || std::holds_alternative<AutocallTrade>(trade) ||
+               std::holds_alternative<CommodityOptionTrade>(trade) ||
+               std::holds_alternative<CollaredNoteTrade>(trade) || std::holds_alternative<CdsOptionTrade>(trade);
     }
 
     TradeMarket shocked(const TradeMarket &market, const MarketShock &shock)
@@ -601,6 +970,7 @@ namespace quantModeling
                     throw missing();
                 for (Real &s : m.issuers.at(shock.name).spreads)
                     s += shock.size;
+                m.issuers.at(shock.name).shocked = true;
                 return m;
             case MarketShock::Kind::Equity:
                 if (!m.equities.count(shock.name))
@@ -611,6 +981,12 @@ namespace quantModeling
                 if (!m.fx.count(shock.name))
                     throw missing();
                 m.fx.at(shock.name) *= 1.0 + shock.size;
+                return m;
+            case MarketShock::Kind::Commodity:
+                if (!m.commodities.count(shock.name))
+                    throw missing();
+                for (Real &price : m.commodities.at(shock.name).prices)
+                    price *= 1.0 + shock.size;
                 return m;
         }
         throw InvalidInput("shock: unknown kind");

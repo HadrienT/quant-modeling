@@ -38,8 +38,13 @@ its source as its terms ask:
   gilt par yields: Bank of England, Open Government Licence v3.0. SONIA data
   licensed under the Open Government Licence v3.0 and copyright the Governor
   and Company of the Bank of England;
-  TONA: Bank of Japan; government bond yields: Ministry of Finance Japan.
-No closing price of a share and no average of DTCC trades is in this
+  TONA: Bank of Japan; government bond yields: Ministry of Finance Japan;
+  spot price of Brent: U.S. Energy Information Administration (work of the U.S.
+  government), read from https://github.com/datasets/oil-prices.
+"price_index": HICP excluding tobacco, euro area, 2025 = 100: © European Union,
+  Eurostat, reuse authorised with the source acknowledged; read from FRED,
+  Federal Reserve Bank of St. Louis.
+No closing price of a share, an index or gold and no average of DTCC trades is in this
 repository: the tests that need them read a file ignored by git.
 The trades of tests/frtb_eba_trades.py are those of Annex V of the benchmarking
 standards for 2025, Annex II of Commission Implementing Regulation (EU) 2025/379

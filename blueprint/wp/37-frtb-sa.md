@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2026-12-28). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Lot 4 delivered in the library and its binding, for the five texts: securitisations, with the banking book's weights they need, and the look-through of indices and funds (§14); read a second time from the texts by an agent that had not seen the checks of the first, with no published figure to compare. No route or page uses it; the issue is #816. |
+| **Status** | *In progress* (2027-01-02). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Lot 4 delivered in the library and its binding, for the five texts: securitisations, with the banking book's weights they need, and the look-through of indices and funds (§14); read a second time from the texts by an agent that had not seen the checks of the first, with no published figure to compare. No route or page uses it. Lot 6 delivered: 40 more of the EBA's instruments, their combinations and the aggregated portfolios; 122 of 151 portfolios agree with the banks, each of the others has its cause, whole or in part, or is said to be unexplained (§15). What remains of #816: the page seen on the production data. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -167,6 +167,8 @@ What this does not show: the medium and low scenarios (not published), any sensi
 4. **Securitisations**: the two sensitivity classes and their default risk, with the banking book's weights; look-through of indices and funds. Delivered, §14.
 5. **UK and US rule sets**, as data: delivered, §12. **The route, the audit event and the page**: delivered, §13.
 
+6. **The EBA's other instruments**: inflation, basis, commodities, callable bonds, notes and index options. Delivered, §15.
+
 ## 9. Acceptance criteria
 
 | Lot 1 | |
@@ -203,6 +205,13 @@ What this does not show: the medium and low scenarios (not published), any sensi
 | Independent reading of the texts | met: an agent started again from the texts, then compared the code; what it found and what it did not verify are in §14 |
 | The figures of the other classes do not change | met: their tests, the second implementations and the EBA's comparison pass unchanged |
 | A published figure to compare with | none (§14) |
+
+| Lot 6 | |
+|---|---|
+| Every instrument with enough banks is priced, or its absence has a reason | met: 94 of 105; the ten tranches and the call on the VIX are left out (§15) |
+| Protocol and figures committed before the charges are read | met (the first commit of #1087), one reading corrected since and said so |
+| Every portfolio in the banks' central half, 1 % beyond included, or the gap explained in writing | 122 of 151; the causes of 3009 and 5027 are not found, those of 3010 and 5030 in part |
+| The adjoint equals central differences on every new trade | met (`tests/testTradeRisks.cpp`) |
 
 | Lot 5, rule sets | |
 |---|---|
@@ -250,6 +259,8 @@ MAR21.16 FAQ 1 accepts a formulation very close to the prescribed one; the two d
 
 ### Which of the 105 instruments
 
+As of lot 2; lot 6 (§15) covers 94.
+
 | | Instruments | What is missing |
 |---|---|---|
 | **Compared (54)** | shares, futures, American options 102 to 110, 112 to 114, 117; swaps and swaptions 201 to 204, 218, 219, 224; bonds 207, 212, 213, 215; foreign exchange 301 to 308, 310; CDS 501 to 516, 518, 524, 526, 528, 529 | |
@@ -273,6 +284,8 @@ The trades are booked on 30 January 2025, the banks' charges are of 13 June 2025
 Some inputs were corrected after a first comparison, each on evidence other than the charge, though two of them rest on a published sensitivity: Stellantis is a consumer goods issuer (bucket 5), as Volkswagen among the credit buckets; a CDS quote accrues ACT/360; spreads are quoted on eleven tenors, not on the five prescribed ones (it matters beyond ten years); the options in the money (109, 114, 305, 306) take the volatility of the same underlying's other option, because 13,000 EUR of difference on the forward 301 is worth 1.2 points of volatility on 306; the future on Barclays counts from its booked price, since the FX sensitivity the banks publish is that gain (2,817 EUR, ours to the unit), as its expiry follows from the published repo sensitivity.
 
 ### Results
+
+As of lot 2. Since lot 6 the euro swaps read the curves of €STR and EURIBOR with the local data: §15 has what changed.
 
 **One convention for every portfolio**: the charge in the portfolio's currency, without the foreign exchange risk of its value against the bank's own currency. It is the annex's (section 1, point jj: risk measures "calculated in the same currency of the portfolio currency, not including any FX Risk, also related to the reporting currency"). A charge agrees when it falls in the central half of the banks, 1 % beyond its ends included: a margin of ours, which nothing in the EBA's reports sets. The stricter counts are beside it.
 
@@ -337,7 +350,7 @@ The 14 gaps under the annex's convention:
 | 1012 | not published | 20,841 | Put one week from expiry and close to its strike. A strike rounded to the listed one takes most of the gap away |
 | 1104 | not published | 42,496 | Difference of two positions, 2 % of either; both are in the central half |
 | 2004 | 126,100 | 163,000 | The annex says pounds; the banks' present value and charge are ours in euros (164,031) |
-| 2207 | 448,999 | 476,895 | The government curve gives the wrong forward: the two swaptions 202 and 224 share an expiry and an underlying, yet their solved volatilities are 66 and 83 bp. It agreed by accident with 201 maturing in January 2030 (477,392). One volatility for both asks for a June curve 11 bp higher: 2207 is then 475,022, but 2204 and 2205 leave the range (374,125 and 34,287), so the change is not made; the cure is a Euribor curve (data-ingest#123) |
+| 2207 | 448,999 | 476,895 | The government curve gives the wrong forward: the two swaptions 202 and 224 share an expiry and an underlying, yet their solved volatilities are 66 and 83 bp. It agreed by accident with 201 maturing in January 2030 (477,392). One volatility for both asks for a June curve 11 bp higher: 2207 is then 475,022, but 2204 and 2205 leave the range (374,125 and 34,287), so the change is not made; the cure was expected from a Euribor curve (data-ingest#123); lot 6 tried it, and it is not (§15) |
 | 3007 | 593,630 | 528,765 | A volatility 0.7 point lower gives the upper quartile; ours is solved over a window in which the pound was 0.6 % higher |
 | 3008 | 1,201,614 | 1,232,562 | 1.2 % under the lower quartile; government yields for the yen, one volatility for an option 6 % in the money |
 | 3010 | 238,374 | 250,069 | No krone curve. With the interest rate weights of the CRR before CRR3 for the krone (§7): 242,192, still short |
@@ -454,7 +467,7 @@ The adjoint is 2 to 6 times faster on the closed forms and 37 times on a CDS, wh
 
 - The two readings of a value in a foreign currency need a choice per bank; ours is the caller's, through `reporting_currency`.
 - One spread per issuer and one volatility per option: no smile in the curvature.
-- The inflation and basis curves stay out. The look-through of indices and funds came with lot 4 (§14), from given constituents: no trade of this lot calls it.
+- The look-through of indices and funds came with lot 4 (§14), from given constituents: no trade of this lot calls it.
 
 ## 11. Lot 3: default risk and residual risks
 
@@ -891,3 +904,235 @@ The corrections were then read against the texts by the same agent, which confir
 ### Open
 
 - The constituents of indices and the look-through of funds in the trial portfolios of the page, which need data the database does not have.
+
+## 15. Lot 6: the EBA's other instruments
+
+### The protocol
+
+**Committed before any charge of the sensitivities-based method of these portfolios was read.** What was known: their present and initial values (inputs, as in §10), the number of banks behind each charge, the default risk charges of §11, and the 77 charges of §10.
+
+**Scope.** 94 of the 105 instruments: the 54 of §10 and 40 more, in 40 single portfolios, 28 combinations and 6 aggregated portfolios (10000 to 15000). Left out:
+
+| Instruments | Why |
+|---|---|
+| 601 to 610 (tranches) and their portfolios, 16000 included | three to five banks and no present value published: nothing to compare with |
+| 121 (call on the VIX) | no price of the VIX futures: the underlying is the June future, the strike its level in January or the spot's, and the eight values published spread from 51,662 to 263,134 |
+
+**Convention and agreement**: those of §10, unchanged. The portfolio's currency without the exchange risk of the value, apart from it the same in euros; agreement in the central half of the banks, 1 % beyond its ends included. The strict count and the distance to the median beside it.
+
+**Readings**
+
+1. **Linkers (206, 208, 222) and the inflation swap (223).** One flat breakeven rate per currency (Art. 325l(5)), solved on 223 and used for the three bonds, whose issuer spread is solved on their own value. Indices lag by three months, interpolated. Deflation floor ignored: the ratios are between 1.21 and 1.27. Fixed rate of 223: 1.9 %, assumed.
+2. **Resetting currency swap (220).** Each leg at par at every reset but for the basis, one flat spread solved on the value. The risk factor is the dollar's basis over the euro. No exchange rate risk: the notional resets before any flow.
+3. **EURIBOR against €STR (221).** Two swaps with two projection curves; the spread it pays is solved. The charge comes from the 99.90 % correlation of two curves of one currency.
+4. **Bonds with a call.** 216, 217, 532, 533 and 534 are callable at a make-whole price: a call worth nothing, so a bullet. 531 steps up after May 2029: a bullet to that date. One spread per bond, solved.
+5. **Option on the iTraxx (530).** "Short put": a receiver, sold, on 529's index, at the spread that 529's initial value implies. Black on the spread; no knock-out, a default before the expiry is settled at it. The curvature shock of 1.5 % exceeds the spread of 50 bp, and MAR21.8 FAQ7 allows no floor: spreads and hazard rates go below zero.
+6. **Collared note (205).** Caplets and floorlets at one normal volatility of 100 bp, assumed; the spread of UBS solved. Each coupon has its own vega.
+7. **Autocallable (118).** Black-Scholes with one volatility, solved on the value; 3 % of dividends, assumed; initial level of 28 February. Vega at the last date.
+8. **Indices** are one name in bucket 12, without look-through, as the Nikkei in §10. No daily level of the STOXX 600 was found: 120 takes the volatility of 119.
+9. **Gold** is carried at the dollar rate, without a lease rate. **Brent**: the July forward is the spot price times 0.977, the front future (74.23, as the press reported the settlement) over the spot on 13 June; the strike follows from the published call and put (72.11 dollars, the twelve-month forward in January being about 72). American options on the forward.
+10. **Australian dollar and real**: flat curves at the policy rate. The forward 311 is struck at the spot rate, as 310: our value is then 560,856, the banks' median 552,060.
+11. **Euro swaps and swaptions** read, with the local data, the curves of €STR and EURIBOR in place of the government curve, for every portfolio, those of §10 included: what §10 announced for 2207. It moves 77 figures already compared. Known when this was written: 2207 stays a gap (453,122) and 2205 becomes one (37,532), the cure is not one, and the change is kept because the annex asks for the overnight rate as discount curve.
+
+**Where agreement proves little**: 1001, 1108 and 1109 (index level times weight), 4001 and 4002 (gold price times weight), 1011 (worth nothing a week before expiry). The combinations and the aggregates hold the same instruments.
+
+**Values not used to solve anything, against the banks' median**: 101 and 401 are within 0.5 %, 402 within 1.5 % (the figures would give an index level and a gold price back); 311 above. The solved spreads are plausible (Austria 37 bp, the Netherlands 7, Belgium 82, Italy 24, Spain 30, France 39, AXA 121, AT&T 151, over the curve of each currency).
+
+**An error of this protocol.** Its first version, in git, added to reading 5 that the published value excludes a payer. It does not: a payer needs a volatility of 24 %, a receiver 41 %. The results below come back to it.
+
+**Our figures.** Without / with the exchange risk of the value when they differ. Those on shares, indices and gold would give a licensed price back: they are in `frtb_protocol_lot6.json`, beside the local data, whose SHA-256 is `25661bd2eac6f8019844f2d22ad1740ef5e3627d87dad3fe3fcf6ea65e4d84f1`.
+
+| Portfolio | Public data | With the local data |
+|---|---|---|
+| 2005 | 410,656 / 518,626 | 401,011 / 508,984 |
+| 2006 | 146,022 | 146,022 |
+| 2008 | 141,357 | 141,357 |
+| 2009 | 44,487 | 44,487 |
+| 2010 | 61,382 | 61,382 |
+| 2011 | 67,800 | 67,800 |
+| 2014 | 49,634 | 49,634 |
+| 2016 | 69,081 / 176,413 | 69,080 / 176,416 |
+| 2017 | 77,477 / 176,569 | 77,575 / 176,681 |
+| 2020 | 538,748 | 538,748 |
+| 2022 | 96,979 | 96,979 |
+| 2023 | 497,512 | 497,512 |
+| 3009 | 1,293,845 | 1,293,845 |
+| 3011 | 1,020,940 | 1,020,940 |
+| 4003 | 579,036 / 593,051 | 579,244 / 593,263 |
+| 4004 | 740,694 / 747,892 | 740,650 / 747,847 |
+| 5017 | 96,939 / 207,990 | 97,273 / 208,386 |
+| 5019 | 70,406 | 70,406 |
+| 5020 | 114,482 | 114,482 |
+| 5021 | 155,087 | 155,087 |
+| 5022 | 240,147 | 240,147 |
+| 5023 | 135,407 | 135,407 |
+| 5025 | 127,060 | 127,060 |
+| 5027 | 165,080 | 165,080 |
+| 5030 | 594,716 | 594,716 |
+| 5031 | 209,979 | 209,979 |
+| 5032 | 237,643 / 339,557 | 238,696 / 340,777 |
+| 5033 | 92,312 | 92,312 |
+| 5034 | 75,433 | 75,433 |
+| 2201 | 124,383 | 124,383 |
+| 2202 | 249,348 | 249,348 |
+| 2203 | 256,890 | 256,890 |
+| 2208 | 95,061 / 211,649 | 95,140 / 211,696 |
+| 2210 | 231,827 | 231,827 |
+| 2211 | 333,066 | 330,782 |
+| 2212 | 504,959 | 499,195 |
+| 4402 | 779,991 / 786,807 | 779,959 / 786,782 |
+| 5507 | 59,397 / 177,864 | 59,939 / 178,470 |
+| 5508 | 351,632 | 351,632 |
+| 5509 | 84,806 | 84,806 |
+| 5510 | 24,527 | 24,527 |
+| 5511 | 155,802 | 155,802 |
+| 5512 | 183,255 | 183,255 |
+| 5514 | 39,264 | 39,310 |
+| 5515 | 61,965 / 160,967 | 62,028 / 161,044 |
+| 5516 | 74,685 / 183,565 | 75,074 / 183,959 |
+| 5517 | 120,336 / 328,218 | 120,854 / 328,755 |
+| 5518 | 329,666 | 327,100 |
+| 5519 | 392,461 | 392,461 |
+| 5521 | 290,405 | 295,998 |
+| 5522 | 1,158,541 | 1,158,541 |
+| 12000 | 1,286,921 | 1,292,315 |
+| 13000 | 1,723,602 | 1,729,218 |
+| 15000 | 690,583 | 687,350 |
+
+### The results
+
+The protocol is the first commit of the pull request (#1087); the charges were read after it. That commit was rewritten once, to take three of our values out (101, 401, 402): they gave licensed prices back. Its charges are unchanged.
+
+| | Portfolios | Agree | Central half, strict | Within 1 % of the median |
+|---|---|---|---|---|
+| **As committed in advance** | 74 | **59** | | |
+| After the correction of 530 | 74 | 60 | 42 | 27 |
+| of which single instruments | 40 | 29 | 20 | 17 |
+| of which combinations | 28 | 25 | 18 | 9 |
+| of which the aggregated portfolios | 6 | 6 | 4 | 1 |
+| **With those of §10** | **151** | **122** | 79 | 64 |
+| the same in euros, with the exchange risk of the value | 151 | 122 | 87 | 70 |
+| On the public data alone, as in CI | 112 | 88 | 58 | 47 |
+
+Half of the 151 are within 1.7 % of the median, three quarters within 6.7 %, nine in ten within 19.9 %. As in §10 the combinations and the aggregates are not independent evidence, and the comparison does not see signs: every delta and vega reversed, 122 agree again. 5 % too much leaves 50, 5 % too little 22, no vega 105.
+
+**One correction after reading the charges, 530.** Alone the sold receiver was over the upper quartile, and with the index bought (5522) it gave 1,158,541, two and a half times the median: the banks' option offsets the index, ours added to it. A put on the index sells its credit risk, so it is a payer. 5522 becomes 578,709 and agrees; 5030 becomes 692,513 and stays a gap. The protection bought by the combination decides it, not the volatility solved.
+
+**The swap curves** (reading 11): of the 77 portfolios of §10, 62 agree instead of 63. 2205 leaves the range (37,532), 2207 does not enter it (453,122) and the two swaptions still ask for two volatilities, 68 and 82 bp: EURIBOR was not the cause.
+
+**Published sensitivities.** 16 more rows with ten banks or more (119, 216, 217, 401, 402): all agree, the delta, vega, repo and both curvature losses of the index option among them.
+
+The gaps of this lot, in the portfolio's currency:
+
+| Portfolio | Ours | Central half | Cause |
+|---|---|---|---|
+| 1011 | not published | 1 to 178 | An option 20 % out of the money a week before expiry: worth nothing |
+| 1015 | not published | 24,422 to 25,189 | Aviva's interim dividend of September is left out. With it (13.1p) the charge falls under the lower quartile: the two treatments enclose the banks |
+| 1018 | not published | 115,694 to 167,586 | **Over the whole range of the banks.** One volatility, quoted at the last date and solved on the value: no smile, no term structure. Its vega is two thirds of our charge. Dividends of 2 or 4 % change little. A model with a local volatility would be needed |
+| 1019, 1020 | not published | 522,848 to 605,958; 688,569 to 895,158 | Look-through: the EBA's report (paragraph 55) says that some banks decompose the index into its shares. On the index alone (1001) the median is 19 % of the value, not the 15 % of bucket 12. The sensitivities of the banks that do not are ours |
+| 1105 | not published | 19,152 to 22,869 | The put of 1012, a gap of §10 for the same reason |
+| 2005 | 401,011 | 442,777 to 549,498 | Dollars: in the central half with the exchange risk counted (508,984) |
+| 4002, 4005, 4403 | not published | | The same |
+| 3009 | 1,293,845 | 1,403,430 to 1,483,629 | **Not explained.** No volatility from 8 to 12 % gives more than 1,308,000, an Australian rate 0.45 point lower 1,319,000 |
+| 4402 | 779,959 | 737,952 to 765,449 | Proportional to the forward of Brent in July, which the database does not have: 766,400 with 0.96 of the spot price in place of 0.977 |
+| 5027 | 165,080 | 157,961 to 162,613 | **Not explained**, 1.5 % over. The same method is within 0.4 % of the median on the bonds of 2037 and 2040 |
+| 5030 | 692,513 | 357,390 to 575,647 | The downward shock of 1.5 % is three times the spread: the payer only loses its small value, so almost the whole delta counts as a loss beyond the delta. The upward loss alone gives 534,957, inside. **Explained in part**: a floor on the shocked spread alone changes nothing, the payer being worth nothing either way; only a bank that also cuts the shock of its delta term to the spread would use the upward loss, and nothing published says that some do |
+| 2205 | 37,532 | 34,713 to 35,928 | Above |
+
+In euros, 2016, 2208, 5032, 5507, 5515 and 5516 are 1 to 7 % over the upper quartile, itself among the banks that count the exchange risk; 1103 as 1015.
+
+<details><summary>The charges of this lot</summary>
+
+With the local data. Without / with the exchange risk of the value.
+
+| Portfolio | Ours | Lower quartile | Median | Upper quartile | |
+|---|---|---|---|---|---|
+| 2005 | 401,011 / 508,984 | 442,777 | 525,778 | 549,498 | gap |
+| 2006 | 146,022 | 143,798 | 144,908 | 146,064 |  |
+| 2008 | 141,357 | 138,126 | 140,170 | 140,472 |  |
+| 2009 | 44,487 | 43,759 | 44,373 | 44,679 |  |
+| 2010 | 61,382 | 60,048 | 60,862 | 61,238 |  |
+| 2011 | 67,800 | 66,015 | 67,399 | 67,752 |  |
+| 2014 | 49,634 | 48,805 | 49,296 | 49,877 |  |
+| 2016 | 69,080 / 176,416 | 68,521 | 72,206 | 172,927 |  |
+| 2017 | 77,575 / 176,681 | 77,312 | 86,202 | 175,898 |  |
+| 2020 | 538,748 | 537,863 | 547,073 | 547,505 |  |
+| 2022 | 96,979 | 95,157 | 96,345 | 97,922 |  |
+| 2023 | 497,512 | 479,413 | 494,754 | 502,531 |  |
+| 3009 | 1,293,845 | 1,403,430 | 1,429,675 | 1,483,629 | gap |
+| 3011 | 1,020,940 | 1,021,014 | 1,022,422 | 1,024,447 |  |
+| 4003 | 579,244 / 593,263 | 519,918 | 570,371 | 607,014 |  |
+| 4004 | 740,650 / 747,847 | 739,598 | 799,030 | 818,877 |  |
+| 5017 | 97,273 / 208,386 | 96,555 | 121,933 | 207,967 |  |
+| 5019 | 70,406 | 69,939 | 70,528 | 71,191 |  |
+| 5020 | 114,482 | 113,135 | 114,449 | 115,109 |  |
+| 5021 | 155,087 | 153,314 | 154,665 | 156,337 |  |
+| 5022 | 240,147 | 220,359 | 239,370 | 241,830 |  |
+| 5023 | 135,407 | 133,590 | 134,881 | 135,377 |  |
+| 5025 | 127,060 | 125,484 | 126,717 | 127,481 |  |
+| 5027 | 165,080 | 157,961 | 161,175 | 162,613 | gap |
+| 5030 | 692,513 | 357,390 | 460,146 | 575,647 | gap |
+| 5031 | 209,979 | 210,325 | 212,419 | 219,749 |  |
+| 5032 | 238,696 / 340,777 | 232,240 | 245,373 | 333,788 |  |
+| 5033 | 92,312 | 88,136 | 92,149 | 93,570 |  |
+| 5034 | 75,433 | 68,943 | 74,795 | 75,617 |  |
+| 2201 | 124,383 | 121,291 | 122,714 | 128,218 |  |
+| 2202 | 249,348 | 242,615 | 246,479 | 248,355 |  |
+| 2203 | 256,890 | 250,191 | 254,593 | 256,253 |  |
+| 2208 | 95,140 / 211,696 | 95,428 | 105,895 | 206,858 |  |
+| 2210 | 231,827 | 226,040 | 229,613 | 231,143 |  |
+| 2211 | 330,782 | 327,366 | 329,477 | 335,171 |  |
+| 2212 | 499,195 | 491,522 | 504,122 | 512,933 |  |
+| 4402 | 779,959 / 786,782 | 737,952 | 760,156 | 765,449 | gap |
+| 5507 | 59,939 / 178,470 | 56,736 | 60,042 | 167,560 |  |
+| 5508 | 351,632 | 334,791 | 351,150 | 355,656 |  |
+| 5509 | 84,806 | 84,204 | 87,759 | 90,233 |  |
+| 5510 | 24,527 | 24,428 | 25,610 | 66,296 |  |
+| 5511 | 155,802 | 154,006 | 216,987 | 237,424 |  |
+| 5512 | 183,255 | 158,711 | 183,559 | 190,322 |  |
+| 5514 | 39,310 | 37,703 | 39,459 | 39,993 |  |
+| 5515 | 62,028 / 161,044 | 61,785 | 67,355 | 157,565 |  |
+| 5516 | 75,074 / 183,959 | 74,536 | 77,589 | 181,409 |  |
+| 5517 | 120,854 / 328,755 | 119,682 | 127,253 | 326,013 |  |
+| 5518 | 327,100 | 323,858 | 328,673 | 333,727 |  |
+| 5519 | 392,461 | 382,136 | 387,512 | 390,126 |  |
+| 5521 | 295,998 | 272,969 | 290,596 | 297,107 |  |
+| 5522 | 578,709 | 334,066 | 461,969 | 652,462 |  |
+| 12000 | 1,292,315 | 1,266,491 | 1,274,602 | 1,299,649 |  |
+| 13000 | 1,729,218 | 1,734,452 | 1,753,384 | 1,793,358 |  |
+| 15000 | 687,350 | 661,665 | 708,663 | 739,614 |  |
+| 1001 | not published | 794,934 | 1,003,702 | 1,069,272 |  |
+| 1011 | not published | 1 | 40 | 178 | gap |
+| 1015 | not published | 24,422 | 24,930 | 25,189 | gap |
+| 1016 | not published | 2,526 | 2,843 | 3,270 |  |
+| 1018 | not published | 115,694 | 137,350 | 167,586 | gap |
+| 1019 | not published | 522,848 | 581,988 | 605,958 | gap |
+| 1020 | not published | 688,569 | 775,287 | 895,158 | gap |
+| 2021 | not published | 41,772 | 42,883 | 44,262 |  |
+| 4001 | not published | 2,412,869 | 2,596,010 | 2,637,585 |  |
+| 4002 | not published | 2,475,875 | 2,629,406 | 2,661,581 | gap |
+| 4005 | not published | 4,039,404 | 4,090,381 | 4,182,981 | gap |
+| 1103 | not published | 23,672 | 24,328 | 24,777 |  |
+| 1105 | not published | 19,152 | 21,435 | 22,869 | gap |
+| 1108 | not published | 770,902 | 1,023,667 | 1,036,253 |  |
+| 1109 | not published | 762,848 | 1,013,116 | 1,025,849 |  |
+| 4401 | not published | 367,556 | 403,418 | 425,471 |  |
+| 4403 | not published | 3,044,886 | 3,130,961 | 3,161,846 | gap |
+| 11000 | not published | 1,573,540 | 1,583,436 | 1,673,786 |  |
+| 14000 | not published | 843,678 | 866,120 | 884,077 |  |
+| 10000 | not published | 5,102,455 | 5,161,183 | 5,314,820 |  |
+
+</details>
+
+### What was added to the library
+
+| Piece | Where |
+|---|---|
+| Factors: breakeven inflation, cross-currency basis, commodity forwards, volatilities of a commodity and of a CDS spread | `risk/market_factors.hpp` |
+| European option, autocallable, commodity forward and American option on it, inflation-linked flows, note with a cap and a floor, resetting currency swap, option on a CDS | `risk/trade_risks.hpp`, `src/risk/trade_risks.cpp` |
+| Their regulatory classes | `risk/regulatory/frtb_sensitivities.hpp` |
+| The instruments and the comparison | `api/tests/frtb_eba_trades.py`, `api/tests/test_frtb_trades.py` |
+
+The adjoint of each is checked against central differences, the autocallable against a Monte Carlo and its one-date formula, the options by parity, the note without its collar against par, the resetting swap by its value of zero without a basis (`tests/testTradeRisks.cpp`). No route nor page uses the new trades.
+
+**Sources of the terms** not in the annex: coupons of the bonds from public listings and the SEC's filing for Mexico 2033; they are consistent with the published values, through solved spreads that are plausible, and that is the only check made on them. Consumer prices: Eurostat's HICP excluding tobacco (2025 = 100). Brent: U.S. Energy Information Administration. Exchange rates of the real and the Australian dollar: European Central Bank.
