@@ -12,7 +12,7 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException
 
-from .. import compute_slots, db, frtb_book, frtb_capital, frtb_record
+from .. import compute_slots, db, frtb_book, frtb_capital, frtb_record, frtb_text
 from ..audit import emit
 from ..frtb_market import FrtbUnavailable
 from ..frtb_schemas import (
@@ -32,7 +32,10 @@ def frtb_portfolios() -> FrtbPortfoliosResponse:
         portfolios=[
             FrtbPortfolioInfo(id=i, label=p.label, lesson=p.lesson)
             for i, p in frtb_book.PORTFOLIOS.items()
-        ]
+        ],
+        verdict=frtb_text.VERDICT,
+        checks=frtb_text.CHECKS,
+        sources=frtb_text.SOURCES,
     )
 
 

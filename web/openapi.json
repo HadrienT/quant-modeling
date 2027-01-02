@@ -4996,6 +4996,41 @@
         "title": "FrtbCharges",
         "type": "object"
       },
+      "FrtbCheck": {
+        "description": "One check of the computation, and what it leaves open.",
+        "properties": {
+          "against": {
+            "title": "Against",
+            "type": "string"
+          },
+          "covers": {
+            "description": "The rule sets the check bears on.",
+            "title": "Covers",
+            "type": "string"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "against",
+          "covers",
+          "result",
+          "limit"
+        ],
+        "title": "FrtbCheck",
+        "type": "object"
+      },
       "FrtbClassCharge": {
         "description": "The charges of one risk class in the binding scenario.",
         "properties": {
@@ -5144,17 +5179,39 @@
         "type": "object"
       },
       "FrtbPortfoliosResponse": {
+        "description": "What the page says before, and without, any computation.",
         "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
           "portfolios": {
             "items": {
               "$ref": "#/components/schemas/FrtbPortfolioInfo"
             },
             "title": "Portfolios",
             "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
           }
         },
         "required": [
-          "portfolios"
+          "portfolios",
+          "verdict",
+          "checks",
+          "sources"
         ],
         "title": "FrtbPortfoliosResponse",
         "type": "object"
@@ -5355,6 +5412,24 @@
           "total"
         ],
         "title": "FrtbScenarioTotal",
+        "type": "object"
+      },
+      "FrtbSource": {
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "FrtbSource",
         "type": "object"
       },
       "FrtbTrade": {

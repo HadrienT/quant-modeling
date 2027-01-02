@@ -81,12 +81,31 @@ describe("the FRTB page", () => {
 		const router = openAt("/frtb");
 		const group = await screen.findByRole("group", { name: "Rule set" });
 		await user.click(within(group).getByRole("button", { name: "US" }));
+		expect(
+			await screen.findByText(/were not compared with the figures of banks/),
+		).toBeInTheDocument();
 		expect(await screen.findByText(/From 01\/01\/2028/)).toBeInTheDocument();
 		expect(row("Default risk", "Corporate")).toHaveTextContent(
 			usd(under("US").default_risk),
 		);
 		expect(router.state.location.search).toEqual({ rules: "US" });
 		expect(runs).toBe(1);
+	});
+
+	it("says which text was compared with banks", async () => {
+		openAt("/frtb?rules=EU");
+		expect(
+			await screen.findByText(/were compared with the figures of real banks/),
+		).toBeInTheDocument();
+		// The panel says the same of every comparison with banks.
+		const withBanks = fixtures.portfolios.checks.filter(
+			(c) =>
+				c.against.toLowerCase().includes("banks,") ||
+				c.against.startsWith("The banks"),
+		);
+		expect(withBanks.map((c) => c.covers)).toEqual(
+			Array(3).fill("EU, without the relief"),
+		);
 	});
 
 	it("says the relief's multiplier where it applies", async () => {
@@ -107,6 +126,26 @@ describe("the FRTB page", () => {
 		).toBeInTheDocument();
 	});
 
+	it("says how far its figures were checked, and by whom they are published", async () => {
+		openAt("/frtb");
+		const trust = await screen.findByRole("region", {
+			name: "How far to trust these figures",
+		});
+		for (const c of fixtures.portfolios.checks) {
+			expect(within(trust).getByText(c.result)).toBeInTheDocument();
+			expect(within(trust).getByText(c.limit)).toBeInTheDocument();
+		}
+		expect(within(trust).getAllByRole("link")).toHaveLength(
+			fixtures.portfolios.sources.length,
+		);
+		await screen.findByRole("table", { name: "Market data read" });
+		for (const m of desk.market)
+			expect(row("Market data read", m.label)).not.toHaveTextContent(
+				m.source.replace("db:", ""),
+			);
+		expect(row("Market data read", "MSFT, close")).toHaveTextContent("Yahoo");
+	});
+
 	it("says why a capital cannot be computed", async () => {
 		server.use(
 			http.post("*/api/frtb/capital", () =>
@@ -119,6 +158,7 @@ describe("the FRTB page", () => {
 		openAt("/frtb");
 		expect(await screen.findByRole("alert")).toBeInTheDocument();
 		expect(screen.queryByRole("table")).toBeNull();
+		expect(screen.getByText(fixtures.portfolios.verdict)).toBeVisible();
 		// The others may work: the choice of portfolio stays.
 		expect(screen.getByRole("group", { name: "Portfolio" })).toBeVisible();
 	});

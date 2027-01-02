@@ -342,6 +342,35 @@ def test_the_portfolios_are_listed(client):
     assert [p["id"] for p in listed] == ["desk", "rates", "credit", "equity"]
 
 
+def test_the_page_says_what_the_comparisons_found(client):
+    """Its counts are those the comparison tests hold the library to."""
+    import test_frtb_default_risk as default_risk
+    import test_frtb_eba as aggregation
+    import test_frtb_trades as trades
+
+    body = client.get("/api/frtb/portfolios").json()
+    rules, sensitivities, default, _, ours = body["checks"]
+    rows, gaps = len(aggregation.DATA["rows"]), len(aggregation.GAPS)
+    assert f"{rows - gaps} of {rows} figures" in rules["result"]
+    portfolios, gaps = len(trades.SBM), len(trades.GAPS["local", "own"])
+    assert f"{portfolios - gaps} of {portfolios} portfolios" in sensitivities["result"]
+    assert sensitivities["limit"].startswith(f"{gaps} disagree")
+    unexplained = [
+        p
+        for p in trades.GAPS["local", "own"]
+        if trades.CAUSES[p].replace("\n", " ").startswith("Not explained")
+        or ". Not explained" in trades.CAUSES[p]
+    ]
+    assert sorted(unexplained) == ["3009", "5027"]
+    assert "two have none that we found" in sensitivities["limit"]
+    agree = default_risk.AGREE["local"]
+    assert (
+        f"{agree} of {agree + len(default_risk.GAPS)} portfolios" in default["result"]
+    )
+    assert ours["covers"] == "None"
+    assert all(s["url"].startswith("https://") for s in body["sources"])
+
+
 @pytest.mark.parametrize("field, bad", [("smile", 0.0), ("spread", 0.0), ("swap", 9.0)])
 def test_a_stored_value_the_library_refuses_is_an_error(client, store, field, bad):
     if field == "smile":
