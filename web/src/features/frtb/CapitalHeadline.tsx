@@ -23,6 +23,7 @@ export function CapitalHeadline({
 				<dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
 					<Charge
 						name="Sensitivities-based method"
+						meaning="what large market moves, set by the text, would cost"
 						note={
 							c.multiplier === 1
 								? undefined
@@ -30,8 +31,16 @@ export function CapitalHeadline({
 						}
 						value={c.sensitivities}
 					/>
-					<Charge name="Default risk charge" value={c.default_risk} />
-					<Charge name="Residual risk add-on" value={c.residual_risk} />
+					<Charge
+						name="Default risk charge"
+						meaning="what sudden defaults of the issuers would cost"
+						value={c.default_risk}
+					/>
+					<Charge
+						name="Residual risk add-on"
+						meaning="for exotic trades; these portfolios hold none"
+						value={c.residual_risk}
+					/>
 				</dl>
 				<p className="text-xs leading-relaxed text-ink-muted">
 					{c.text}.{inForce(c)}
@@ -43,10 +52,12 @@ export function CapitalHeadline({
 
 function Charge({
 	name,
+	meaning,
 	note,
 	value,
 }: {
 	name: string;
+	meaning: string;
 	note?: string;
 	value: number;
 }) {
@@ -55,6 +66,7 @@ function Charge({
 			<dt className="text-ink-secondary">
 				{name}
 				{note && <span className="text-xs text-ink-muted"> {note}</span>}
+				<span className="block text-xs text-ink-muted">{meaning}</span>
 			</dt>
 			<dd className="text-right font-mono text-ink">{usd(value)}</dd>
 		</>

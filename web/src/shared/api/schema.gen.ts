@@ -4059,6 +4059,25 @@ export interface components {
             total: number;
         };
         /**
+         * FrtbCheck
+         * @description One check of the computation, and what it leaves open.
+         */
+        FrtbCheck: {
+            /** Against */
+            against: string;
+            /**
+             * Covers
+             * @description The rule sets the check bears on.
+             */
+            covers: string;
+            /** Limit */
+            limit: string;
+            /** Result */
+            result: string;
+            /** What */
+            what: string;
+        };
+        /**
          * FrtbClassCharge
          * @description The charges of one risk class in the binding scenario.
          */
@@ -4124,10 +4143,19 @@ export interface components {
             /** Lesson */
             lesson: string;
         };
-        /** FrtbPortfoliosResponse */
+        /**
+         * FrtbPortfoliosResponse
+         * @description What the page says before, and without, any computation.
+         */
         FrtbPortfoliosResponse: {
+            /** Checks */
+            checks: components["schemas"]["FrtbCheck"][];
             /** Portfolios */
             portfolios: components["schemas"]["FrtbPortfolioInfo"][];
+            /** Sources */
+            sources: components["schemas"]["FrtbSource"][];
+            /** Verdict */
+            verdict: string;
         };
         /** FrtbReplayResponse */
         FrtbReplayResponse: {
@@ -4206,6 +4234,13 @@ export interface components {
             scenario: "LOW" | "MEDIUM" | "HIGH";
             /** Total */
             total: number;
+        };
+        /** FrtbSource */
+        FrtbSource: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
         };
         /** FrtbTrade */
         FrtbTrade: {

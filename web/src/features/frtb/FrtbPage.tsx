@@ -17,6 +17,7 @@ import { CapitalHeadline } from "./CapitalHeadline";
 import { ClassTable, DefaultRiskTable } from "./ChargeTables";
 import { MarketTable, TradesTable } from "./InputTables";
 import { RuleSetTable } from "./RuleSetTable";
+import { TRUST_ID, TrustPanel } from "./TrustPanel";
 
 /**
  * FRTB: the capital a bank would hold for the market risk of a small
@@ -41,9 +42,18 @@ export default function FrtbPage() {
 				<h1 className="text-xl font-semibold text-ink">
 					Market risk capital, FRTB
 				</h1>
-				<p className="text-sm text-ink-secondary">
-					What a bank would hold against the market risk of a portfolio, under
-					the standardised approach of five texts.
+				<p className="max-w-prose text-sm leading-relaxed text-ink-secondary">
+					A bank must keep own funds to absorb what it could lose on its trades.
+					The FRTB (Fundamental Review of the Trading Book) is the international
+					standard that says how much, and each jurisdiction adapted it. This
+					page applies five versions of it to four small portfolios written for
+					the purpose. The result is a regulatory amount, not a price nor a
+					forecast of loss.{" "}
+					{options.data && (
+						<a className="text-accent hover:underline" href={`#${TRUST_ID}`}>
+							How far to trust these figures
+						</a>
+					)}
 				</p>
 			</div>
 			<Card className="flex flex-col gap-3">
@@ -100,6 +110,10 @@ export default function FrtbPage() {
 				// not be read under this one's name.
 				<ChartSkeleton />
 			)}
+			{options.data && <TrustPanel info={options.data} />}
+			{result.data?.portfolio === portfolio && (
+				<Methodology id="frtb-methodology" sections={result.data.methodology} />
+			)}
 		</div>
 	);
 }
@@ -124,7 +138,6 @@ function FrtbResult({
 			</div>
 			<TradesTable trades={data.trades} />
 			<MarketTable market={data.market} />
-			<Methodology id="frtb-methodology" sections={data.methodology} />
 		</>
 	);
 }

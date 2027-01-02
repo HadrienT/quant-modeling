@@ -29,3 +29,21 @@ export function inForce(c: FrtbCapital): string {
 		? ` ${from} to ${formatDate(c.applies_to)}.`
 		: ` ${from}.`;
 }
+
+/** Who publishes what a table of the database holds. */
+const PROVIDERS: Record<string, string> = {
+	"db:rates.dtcc_swap_rates": "DTCC, swap trades",
+	"db:rates.dtcc_swaptions": "DTCC, swaption trades",
+	"db:macro.fred_series_latest": "FRED, St. Louis Fed",
+	"db:macro.intl_rates": "ECB",
+	"db:fx.ecb_reference_rates": "ECB",
+	"db:prices.sp500_daily": "Yahoo Finance",
+	"db:prices.dividend_yields": "Yahoo Finance",
+	"db:options.chain_snapshot": "Yahoo Finance, option chain",
+	"db:options.chain_iv": "Computed from the option chain",
+};
+
+/** The publisher of an input; the table itself where no name is known. */
+export function provider(source: string): string {
+	return PROVIDERS[source] ?? source.replace(/^db:/, "");
+}

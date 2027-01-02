@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | *In progress* (2027-01-02). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Lot 4 delivered in the library and its binding, for the five texts: securitisations, with the banking book's weights they need, and the look-through of indices and funds (§14); read a second time from the texts by an agent that had not seen the checks of the first, with no published figure to compare. No route or page uses it. Lot 6 delivered: 40 more of the EBA's instruments, their combinations and the aggregated portfolios; 122 of 151 portfolios agree with the banks, each of the others has its cause, whole or in part, or is said to be unexplained (§15). What remains of #816: the page seen on the production data. |
+| **Status** | *Done* (2027-01-02; #816 closed). Lot 1 delivered: the sensitivities-based method (delta, vega, curvature) from given sensitivities, for interest rates, non-securitisation credit spreads, equities, commodities and foreign exchange, under Basel and the CRR, with its Python binding, a second implementation and the comparison with the EBA's 2025 exercise. Lot 2 delivered: sensitivities and curvature losses from the trades, by the adjoint, compared with the banks on 54 of the EBA's 105 instruments (§10). Lot 3 delivered: the default risk charge of non-securitisations and the residual risk add-on (§11). These three lots were reviewed independently. The UK and US rule sets of lot 5 delivered, for all of the above, read twice from the official texts (§12), then the route, the audit event with its replay, and the page, hidden from visitors (§13). Lot 4 delivered in the library and its binding, for the five texts: securitisations, with the banking book's weights they need, and the look-through of indices and funds (§14); read a second time from the texts by an agent that had not seen the checks of the first, with no published figure to compare. No route or page uses it. Lot 6 delivered: 40 more of the EBA's instruments, their combinations and the aggregated portfolios; 122 of 151 portfolios agree with the banks, each of the others has its cause, whole or in part, or is said to be unexplained (§15). The maintainer saw the page work on the production data on 2 January 2027; it now says what it computes, where its inputs come from and how far it was checked (§13). Left open, without an issue: the two gaps without a cause. |
 | **Depends on** | nothing in this repository for lot 1; WP 17 (AAD) and the pricers for lot 2 |
 | **Unlocks** | a capital figure for a portfolio of the site; the cost of capital of a hedge; the UK and US variants as data |
 
@@ -222,7 +222,7 @@ What this does not show: the medium and low scenarios (not published), any sensi
 
 | Lot 5, route and page | |
 |---|---|
-| The capital of a trial portfolio is shown under the five texts | met on a synthetic store (`frtb.integration.test.tsx`, and the page looked at in both themes at 1440 and 390 px); **not yet seen on the production data** |
+| The capital of a trial portfolio is shown under the five texts | met on a synthetic store (`frtb.integration.test.tsx`, and the page looked at in both themes at 1440 and 390 px), then on the production data by the maintainer on 2 January 2027: it works, which says nothing of whether the figures are right |
 | It is replayed to the same figures, after newer data has arrived | met (`test_frtb_page.py`), on that store and an in-memory audit trail |
 | The page is hidden from visitors until the admin panel shows it | met (`test_site_pages.py`); presentation only, the API routes stay open |
 
@@ -757,6 +757,10 @@ This proves that the figures are those of the texts, not that the readings are t
 4. **Without an option chain within four days**, the realised volatility stands for the implied one; it is a warning, and the input is marked as a proxy. A chain that is there but cannot be read or calibrated is an error, not a reason to take the proxy.
 5. **Age of the data**: an input older than 7 days is a warning, older than 10 days a refusal. No fallback to another source, and a stored value the library refuses is an error too.
 6. **The EU relief is computed whatever the day**, and the page says when it applies. Its options on the maturities of the default risk charge (Art. 495q) are not taken.
+
+### What the page says of itself
+
+The maintainer could not follow the first version, which took the subject as known. Each table now opens with what it shows, each input names its publisher, and a panel says how far the figures can be trusted: five checks, each with its result and **what it leaves open**, then the texts. The panel comes with the list of portfolios (`frtb_text.py`), so it is there when a capital is not, and reading it runs nothing. Its counts (378 of 393, 122 of 151, 24 of 35) are held to those of the comparison tests by `test_the_page_says_what_the_comparisons_found`: a comparison that moves fails that test until the page says so.
 
 ### The event and its replay
 

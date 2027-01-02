@@ -33,8 +33,28 @@ class FrtbPortfolioInfo(BaseModel):
     lesson: str
 
 
+class FrtbCheck(BaseModel):
+    """One check of the computation, and what it leaves open."""
+
+    what: str
+    against: str
+    covers: str = Field(..., description="The rule sets the check bears on.")
+    result: str
+    limit: str
+
+
+class FrtbSource(BaseModel):
+    title: str
+    url: str
+
+
 class FrtbPortfoliosResponse(BaseModel):
+    """What the page says before, and without, any computation."""
+
     portfolios: List[FrtbPortfolioInfo]
+    verdict: str
+    checks: List[FrtbCheck]
+    sources: List[FrtbSource]
 
 
 class FrtbTrade(BaseModel):

@@ -1,7 +1,10 @@
-"""The methodology shown on the FRTB page, next to the code it describes."""
+"""The methodology of the FRTB page, next to the code it describes, and how far
+its figures were checked: the counts are those of the tests, which hold them to
+this text (`test_frtb_page.py`)."""
 
 from __future__ import annotations
 
+from .frtb_schemas import FrtbCheck, FrtbSource
 from .schemas import MethodologySection
 
 
@@ -61,11 +64,106 @@ METHODOLOGY = [
         "Limits",
         "Securitisations, and indices or funds looked through, are not covered. The "
         "US rule has other components of market risk, which are not here.",
-        "No bank publishes its capital under the UK and US texts: their figures "
-        "were checked against a second, independent implementation, not against a "
-        "supervisor. The aggregation under the EU text was compared with the "
-        "results of the 2025 benchmarking exercise of the EBA. Where a text is "
-        "unclear, the reading taken is written in the project's work package 37.",
+        "Where a text is unclear, the reading taken is written in the project's "
+        "work package 37.",
         "A teaching tool, not a regulatory calculation.",
+    ),
+]
+
+VERDICT = (
+    "Good enough to learn from and to compare the texts, not to report a bank's "
+    "capital. The EU text is the best tested: its figures were compared with those of "
+    "real banks. Basel, the UK and the US rest on a second reading of the texts, "
+    "because no bank publishes figures we could compare with."
+)
+
+CHECKS = [
+    FrtbCheck(
+        what="The rules, from sensitivities given in advance",
+        against="Up to 10 banks, 2025 exercise of the European Banking Authority",
+        covers="EU",
+        result="378 of 393 figures equal the banks' median to the unit, and all 393 "
+        "are between the lowest and the highest bank.",
+        limit="Only one of the three correlation scenarios is published. 158 of the "
+        "figures hold a single instrument and test little more than a weight.",
+    ),
+    FrtbCheck(
+        what="The sensitivities charge, from the trades",
+        against="The banks of the same exercise, on real shares, bonds, swaps and "
+        "options",
+        covers="EU",
+        result="122 of 151 portfolios fall in the central half of the banks, or within "
+        "1 % of it. Half of the 151 are within 1.7 % of the median.",
+        limit="29 disagree: most gaps have a cause, two have none that we found. Prices "
+        "missing from our data were solved from the banks' own values, so this tests "
+        "the capital and not the prices. It would not notice every sign reversed.",
+    ),
+    FrtbCheck(
+        what="The default risk charge",
+        against="The banks of the same exercise",
+        covers="EU",
+        result="24 of 35 portfolios fall in the central half of the banks, or within "
+        "1 % of it.",
+        limit="It was 23 of 34 before two corrections made once the banks' figures were "
+        "read. They hardly test how a short position offsets a long one, which the "
+        "Credit portfolio shows: that rests on cases worked by hand and on the second "
+        "implementation.",
+    ),
+    FrtbCheck(
+        what="The rules, written twice",
+        against="A second implementation, made from the texts without seeing the first",
+        covers="All five",
+        result="The same figures on thousands of random portfolios.",
+        limit="Both can misread a passage in the same way. It happened once, and a "
+        "review found it.",
+    ),
+    FrtbCheck(
+        what="The four portfolios of this page",
+        against="Nothing: they are ours, and no bank reports them",
+        covers="None",
+        result="Not checked directly. They go through the code that the EBA's "
+        "portfolios test.",
+        limit="The issuers of the bond and of the CDS are not real companies but "
+        "averages by rating, and each option has one volatility.",
+    ),
+]
+
+_REPOSITORY = "https://github.com/HadrienT/quant-modeling/blob/main/"
+
+SOURCES = [
+    FrtbSource(
+        title="Basel framework, market risk (MAR)",
+        url="https://www.bis.org/basel_framework/standard/MAR.htm",
+    ),
+    FrtbSource(
+        title="EU: Regulation (EU) No 575/2013",
+        url="https://eur-lex.europa.eu/eli/reg/2013/575/oj/eng",
+    ),
+    FrtbSource(
+        title="EU, relief: Delegated Regulation (EU) 2026/1221",
+        url="https://eur-lex.europa.eu/eli/reg_del/2026/1221/oj/eng",
+    ),
+    FrtbSource(
+        title="UK: PRA Rulebook, in force on 1 January 2027",
+        url="https://www.prarulebook.co.uk/pra-rules/"
+        "market-risk-advanced-standardised-approach-crr/01-01-2027",
+    ),
+    FrtbSource(
+        title="US: final rule of 10 December 2026",
+        url="https://www.occ.gov/news-issuances/news-releases/2026/nr-ia-2026-112a.pdf",
+    ),
+    FrtbSource(
+        title="EBA: report on the 2025 benchmarking exercise",
+        url="https://www.eba.europa.eu/sites/default/files/2026-06/"
+        "15f27c99-5c42-429b-bbac-d64cce671672/EBA%20Report%20results%20from%20the%20"
+        "2025%20Market%20Risk%20Benchmarking%20Exercise%20-%20ASA.pdf",
+    ),
+    FrtbSource(
+        title="Every comparison, gap and reading (work package 37)",
+        url=_REPOSITORY + "blueprint/wp/37-frtb-sa.md",
+    ),
+    FrtbSource(
+        title="The code of the rules",
+        url=_REPOSITORY + "src/risk/regulatory/frtb_sbm.cpp",
     ),
 ]
