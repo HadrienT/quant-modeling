@@ -405,6 +405,10 @@ if(QM_BUILD_CLI)
   add_executable(qm_bermudan_regression_bench benchmarks/bermudan_regression.cpp)
   target_link_libraries(qm_bermudan_regression_bench PRIVATE quantModeling)
   target_include_directories(qm_bermudan_regression_bench PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+  # WP 39 §8: one Bermudan under Hull-White and under Cheyette with a smile,
+  # both fitted to the same Europeans.
+  add_executable(qm_bermudan_two_models benchmarks/bermudan_two_models.cpp)
+  target_link_libraries(qm_bermudan_two_models PRIVATE quantModeling)
   # Issue #154 C2: the CVA under a hazard that follows the level of rates.
   add_executable(qm_wrong_way_rates_study benchmarks/wrong_way_rates_study.cpp)
   target_link_libraries(qm_wrong_way_rates_study PRIVATE quantModeling)
