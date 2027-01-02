@@ -73,6 +73,9 @@ namespace quantModeling
         /// Years of premium a CDS quote accrues over a calendar year: ACT/360,
         /// as the standard contract.
         Real premium_year = 365.0 / 360.0;
+        /// Set by shocked(): its spreads may then be zero or negative, which a
+        /// quote's are refused.
+        bool shocked = false;
     };
 
     struct VolatilityQuote

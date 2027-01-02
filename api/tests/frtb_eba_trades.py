@@ -54,7 +54,7 @@ POLICY_RATE = {"AUD": 0.0385, "BRL": log(1.1475)}
 ESTR = [("2025-01-30", 2.92), ("2025-02-05", 2.67), ("2025-03-12", 2.42), ("2025-04-23", 2.17),
         ("2025-06-11", 1.92)]  # fmt: skip
 #: The forward of Brent in July over the dated spot price: front future over
-#: spot on 13 June, 74.23 / 76.00.
+#: spot on 13 June, 74.23 / 76.00 (the settlement as the press reported it).
 BRENT_FORWARD = 0.977
 #: Fixed rate of the inflation swap 223: the five-year breakeven of January.
 INFLATION_RATE = 0.019
@@ -780,7 +780,9 @@ def trade(instrument, day=REFERENCE, booked=False):
             "maturity": CDS["529"][2],
             "strike": strike_of_530(),
             "notional": 1e7,
-            "payer": False,
+            # A put on the index sells its credit risk: it buys protection.
+            # Corrected after the charges were read (WP 37, §15).
+            "payer": True,
             "quantity": -1.0,
         }
     if instrument in OPTIONS:
@@ -1033,7 +1035,7 @@ def solved_inputs():
                 )
     guess = {**{n: 0.3 for n in OPTIONS if LOCAL}, **{n: 0.007 for n in SWAPTIONS}, **{n: 0.07 for n in FX_OPTIONS},
              **{n: 0.0 for n in BONDS}, **{n: 0.005 for n in CDS}, "223": 0.019, **{n: 0.0 for n in LINKERS},
-             "205": 0.005, "220": 0.0005, "403": 0.35, "404": 0.35, "530": 0.45}  # fmt: skip
+             "205": 0.005, "220": 0.0005, "403": 0.35, "404": 0.35, "530": 0.25}  # fmt: skip
     if LOCAL:
         guess.update({"118": 0.18, "119": 0.18, "221": 0.0, "405": 0.17})
     for n, start in guess.items():

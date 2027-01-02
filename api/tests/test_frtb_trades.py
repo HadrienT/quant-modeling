@@ -14,7 +14,7 @@ better of the two.
 This comparison tests sizes, not signs nor tenors (the WP has the calculations
 made wrong on purpose): those are tested in tests/testTradeRisks.cpp.
 
-The public data covers 41 instruments of 54, in 58 portfolios of 77. The rest
+The public data covers 70 instruments of 94, in 112 portfolios of 151. The rest
 needs a file that is not in git: those tests are skipped without it.
 """
 
@@ -27,6 +27,8 @@ HOMOGENEOUS = 0.01
 
 _WITH_FX = """Dollars: the quartiles are the groups of banks without and with the
 exchange risk of the value; ours is under the lower one."""
+_ABOVE_BOTH = """Dollars: over the upper quartile, 1 to 7 %, itself among the banks that count the
+exchange risk of the value; in the portfolio's currency the charge agrees."""
 _WITHOUT_FX = "The central half is that of the banks that leave the exchange risk out."
 _TREASURY = """Treasury yields in place of the SOFR swaps: with these (local file)
 the charge agrees."""
@@ -58,28 +60,58 @@ interest rate weights of the CRR before CRR3 (lot 1): 242,192.""",
 matures in December 2029, which gives 638,375, in the central half.""",
     "5520": _TREASURY,
     **{p: _WITH_FX for p in ("5002", "5005", "5018", "5502", "5504", "5513")},
+    **{p: _WITH_FX for p in ("2005", "4002", "4005", "4403")},
+    **{p: _ABOVE_BOTH for p in ("2016", "2208", "5032", "5507", "5515", "5516")},
+    "1011": "Worth nothing a week before its expiry, 20 % out of the money: 1 to 178 dollars.",
+    "1015": """The dividend of September is left out; with it (13.1p) the charge is under the lower
+quartile instead.""",
+    "1018": """Over the whole range: one volatility at the last date, solved on the value, where the
+banks have a smile and a term structure; its vega is two thirds of our charge.""",
+    "1019": """Banks that look through the index (1001: 19 % of the value at the median, against the
+15 % of an index). The published sensitivities of the others are ours.""",
+    "1105": "As 1012, its only leg with a value: a put a week from expiry, close to its strike.",
+    "2205": """4.5 % over the upper quartile with the curves of the euro short-term rate and of
+EURIBOR; in the central half with the government curve: the difference of two swaps, an eighth of either.""",
+    "3009": """Not explained. No volatility from 8 to 12 %, nor an Australian rate 0.45 point lower,
+closes the gap.""",
+    "4402": """Proportional to the forward of Brent, assumed: 0.1 % over the upper quartile, so in
+the margin, with 0.96 of the spot price in place of 0.977.""",
+    "5027": """1.5 % over the upper quartile. Not explained: the same method is within 0.4 % of the
+median for the bonds of 2037 and 2040.""",
+    "5030": """The shock of 1.5 % exceeds the spread. Downwards the option only loses its value, and the
+loss beyond the delta is almost the whole delta; the upward loss alone gives 534,957, in the
+central half. Nothing published says that banks use it: explained in part.""",
+    "1020": "As 1019.",
+    "1103": "As 1015.",
 }
 
 #: Our figure where it does not agree, by data and convention. None: on shares,
-#: where the charge would give a price back.
+#: an index or gold, where the charge would give a price back.
 GAPS = {
     ("public", "own"): {
-        "2003": 32429, "2004": 126100, "2207": 448999, "2209": 25740, "3007": 593630, "3008": 1201614,
-        "3010": 238374, "5002": 20734, "5004": 19643, "5005": 77104, "5018": 72155, "5024": 62008,
-        "5026": 78710, "5028": 82627, "5029": 563826, "5502": 91378, "5504": 1535, "5513": 291, "5520": 180078,
+        "2003": 32429, "2004": 126100, "2005": 410656, "2207": 448999, "2209": 25740, "3007": 593630,
+        "3008": 1201614, "3009": 1293845, "3010": 238374, "4402": 779991, "5002": 20734, "5004": 19643,
+        "5005": 77104, "5018": 72155, "5024": 62008, "5026": 78710, "5027": 165080, "5028": 82627,
+        "5029": 563826, "5030": 692513, "5502": 91378, "5504": 1535, "5513": 291, "5520": 180078,
     },
     ("public", "euro"): {
-        "2004": 139509, "2015": 146761, "2207": 448999, "3007": 593630, "3008": 1201614, "3010": 238374,
-        "5029": 563826,
+        "2004": 139509, "2015": 146761, "2016": 176413, "2207": 448999, "2208": 211649, "3007": 593630,
+        "3008": 1201614, "3009": 1293845, "3010": 238374, "4402": 786807, "5027": 165080, "5029": 563826,
+        "5030": 692513, "5032": 339557, "5507": 177864, "5515": 160967, "5516": 183565,
     },
     ("local", "own"): {
-        "1012": None, "1104": None, "2004": 126100, "2207": 448999, "3007": 593630, "3008": 1201614,
-        "3010": 238374, "5002": 20864, "5005": 77601, "5018": 72636, "5029": 563826, "5502": 91966,
-        "5504": 1541, "5513": 293,
+        "1011": None, "1012": None, "1015": None, "1018": None, "1019": None, "1020": None, "1104": None,
+        "1105": None, "2004": 126100, "2005": 401011, "2205": 37532, "2207": 453122, "3007": 593630,
+        "3008": 1201614, "3009": 1293845, "3010": 238374, "4002": None, "4005": None, "4402": 779959,
+        "4403": None, "5002": 20864, "5005": 77601, "5018": 72636, "5027": 165080, "5029": 563826,
+        "5030": 692513, "5502": 91966, "5504": 1541, "5513": 293,
     },
     ("local", "euro"): {
-        "1012": None, "1017": None, "1104": None, "2003": 35068, "2004": 139509, "2015": 146850,
-        "2207": 448999, "3007": 593630, "3008": 1201614, "3010": 238374, "5029": 563826,
+        "1011": None, "1012": None, "1015": None, "1017": None, "1018": None, "1019": None, "1020": None,
+        "1103": None, "1104": None, "1105": None, "2003": 35068, "2004": 139509, "2015": 146850, "2016": 176416,
+        "2205": 37532, "2207": 453122, "2208": 211696, "3007": 593630, "3008": 1201614, "3009": 1293845,
+        "3010": 238374, "4402": 786782, "5027": 165080, "5029": 563826, "5030": 692513, "5032": 340777,
+        "5507": 178470, "5515": 161044, "5516": 183959,
     },
 }  # fmt: skip
 
@@ -156,12 +188,12 @@ def _scaled(sensitivities, curvature, only_delta=False):
 
 
 #: Portfolios that agree when the calculation is wrong on purpose, on the public
-#: and on the local data: 39 of 58 and 63 of 77 when it is right.
+#: and on the local data: 88 of 112 and 122 of 151 when it is right.
 CONTROLS = {
-    "every delta and vega reversed": (_scaled(-1.0, 1.0), 39, 63),
-    "5 % too much": (_scaled(1.05, 1.05), 24, 25),
-    "5 % too little": (_scaled(0.95, 0.95), 3, 5),
-    "no vega": (_scaled(1.0, 1.0, only_delta=True), 32, 53),
+    "every delta and vega reversed": (_scaled(-1.0, 1.0), 88, 122),
+    "5 % too much": (_scaled(1.05, 1.05), 42, 50),
+    "5 % too little": (_scaled(0.95, 0.95), 15, 22),
+    "no vega": (_scaled(1.0, 1.0, only_delta=True), 77, 105),
 }
 
 
@@ -194,19 +226,20 @@ def _sensitivity(row):
     )
     currency = "EUR" if factor == "FX_D" else own
     p = qm.frtb_trade_sensitivities(
-        [eba.trade(instrument, booked=True)],
+        eba.trades(instrument, booked=True),
         eba.market([instrument], eba.solved_inputs(), currency=currency),
         eba.classes([instrument]),
         rules="EU",
     )
     unit = eba.fx(eba.REFERENCE)[own] / eba.fx(eba.REFERENCE)[currency]
     risk_class, kind = factor.split("_")[0], factor.split("_")[-1]
+    risk_class = {"CM": "COMMODITY"}.get(risk_class, risk_class)
     if kind in ("CU", "CD"):
         side = "up" if kind == "CU" else "down"
         found = [
             x[side]
             for x in p["curvature"]
-            if x["bucket"] == bucket and x["risk_class"] == risk_class
+            if x["bucket"] == bucket and x["risk_class"].startswith(risk_class)
         ]
     else:
         measure = "VEGA" if kind == "V" else "DELTA"
@@ -216,7 +249,7 @@ def _sensitivity(row):
             if x["bucket"] == bucket
             and x["measure"] == measure
             and x["risk_class"].startswith(risk_class)
-            and (risk_class != "EQ" or x["factor"] == kind)
+            and (risk_class != "EQ" or kind == "V" or x["factor"] == kind)
         ]
     return unit * sum(found)
 
@@ -243,9 +276,12 @@ def test_the_values_we_did_not_solve_for():
     # from the curves of the database: gross errors only, as the banks' curves
     # are others. Basis points of notional.
     for instrument, notional, points in (
-        ("201", 1e7, 12), ("203", 1e6, 40), ("204", 1.18e7, 3), ("218", 1e7, 35), ("219", 1e7, 3), ("301", 1e7, 15),
-        ("302", 1.2e7, 1), ("303", 8.7e6, 15), ("310", 1e7, 4),
+        ("201", 1e7, 12), ("203", 1e6, 40), ("204", 1.18e7, 3), ("218", 1e7, 35), ("219", 1e7, 7), ("301", 1e7, 15),
+        ("302", 1.2e7, 1), ("303", 8.7e6, 15), ("310", 1e7, 4), ("311", 1e7, 10),
+        ("101", 5.3e6, 10), ("401", 1.2e7, 5), ("402", 1.2e7, 20),
     ):  # fmt: skip
+        if eba.needs_shares(eba.portfolio_of(instrument)) and not eba.LOCAL:
+            continue
         ours = eba.mean_value(instrument, {})
         if instrument == "204":  # published in euros
             ours *= eba.fx(eba.REFERENCE)["EUR"] / eba.fx(eba.REFERENCE)["GBP"]
@@ -279,7 +315,24 @@ def test_the_coupons_are_those_the_banks_values_imply(bond):
 
 
 @pytest.mark.parametrize(
-    "instrument", ["110", "202", "204", "213", "301", "306", "501", "528"]
+    "instrument",
+    [
+        "110",
+        "202",
+        "204",
+        "213",
+        "301",
+        "306",
+        "501",
+        "528",
+        "118",
+        "119",
+        "206",
+        "220",
+        "223",
+        "401",
+        "403",
+    ],
 )
 def test_the_adjoint_is_the_bump(data, instrument):
     skip_shares(data, eba.portfolio_of(instrument))

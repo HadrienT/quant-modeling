@@ -623,6 +623,18 @@ namespace quantModeling
         knocked_out.front_end_protection = false;
         EXPECT_NEAR(trade_value(knocked_out, m), trade_value(CdsTrade{"USD", "USD", "CORP", cds_option(true).cds}, m), 1e-4);
         EXPECT_LT(receiver, -4e5); // sold, 2 % away on four years
+        // An inverted curve, as quoted, whose long end a shock takes lower
+        // than positive hazard rates allow: the capital still needs a figure.
+        m = market();
+        m.issuers.at("CORP").tenors = {1.0, 5.0};
+        m.issuers.at("CORP").spreads = {0.03, 0.02};
+        EXPECT_TRUE(std::isfinite(trade_value(cds_option(false), m)));
+        m = shocked(m, {MarketShock::Kind::Spreads, "CORP", -0.019});
+        EXPECT_NEAR(trade_value(CdsTrade{"USD", "USD", "CORP", make_cds(5.0, 0.001 * act360, 4)}, m), 0.0, 1e-11);
+        // Without a shock a zero spread is an error of the data.
+        m = market();
+        m.issuers.at("CORP").spreads.back() = 0.0;
+        EXPECT_ANY_THROW(trade_value(cds_option(false), m));
     }
 
     TEST(TradeValues, CommoditiesAreForwards)
@@ -676,6 +688,37 @@ namespace quantModeling
         const Real mean = sum / paths, error = std::sqrt((squares / paths - mean * mean) / paths);
         EXPECT_NEAR(trade_value(t, m) / 0.87e6, mean, 4.0 * error);
         EXPECT_LT(error, 1e-3);
+    }
+
+    TEST(TradeValues, AnAutocallableWithTwoCloseDates)
+    {
+        // Two dates two days apart, by a fine trapezoid over the first: what is
+        // integrated there varies on the scale of the two days.
+        const TradeMarket m = market();
+        AutocallTrade t = autocall();
+        t.dates = {{4.595, 4.6}, {4.6, 4.63}};
+        const DiscountCurve usd = curve(m, "USD");
+        const auto log_forward = [&](Time s)
+        { return std::log(50.0 / 52.0) - 0.024 * s - std::log(usd.discount(s)); };
+        const Real s1 = 0.21 * std::sqrt(4.595), s2 = 0.21 * std::sqrt(0.005);
+        const Real m1 = log_forward(4.595) - 0.5 * s1 * s1, jump = log_forward(4.6) - log_forward(4.595) - 0.5 * s2 * s2;
+        const auto above = [](Real mean, Real level, Real sd)
+        { return norm_cdf((mean - std::log(level)) / sd); };
+        const auto last = [&](Real x)
+        {
+            const Real mean = x + jump;
+            return usd.discount(4.63) * (0.06 * above(mean, 0.6, s2) + above(mean, 0.55, s2) +
+                                         std::exp(mean + 0.5 * s2 * s2) * norm_cdf((std::log(0.55) - mean) / s2 - s2));
+        };
+        Real expected = usd.discount(4.6) * (0.06 * above(m1, 0.6, s1) + above(m1, 1.0, s1));
+        const int n = 400000;
+        const Real low = m1 - 9.0 * s1, h = -low / n;
+        for (int i = 0; i <= n; ++i)
+        {
+            const Real x = low + i * h, z = (x - m1) / s1;
+            expected += (i == 0 || i == n ? 0.5 : 1.0) * h * last(x) * std::exp(-0.5 * z * z) / (s1 * std::sqrt(2.0 * M_PI));
+        }
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * expected, 0.01);
     }
 
     TEST(TradeValues, AnAutocallableOfOneDateIsAFormula)
@@ -856,6 +899,21 @@ namespace quantModeling
         option.cds.accrual_start = 0.0;
         refused(option);
         EXPECT_THROW(shocked(m, {MarketShock::Kind::Commodity, "BRENT", 0.1}), InvalidInput);
+        auto put = std::get<EuropeanOptionTrade>(trades().at("european put"));
+        put.strike = -50.0;
+        refused(put);
+        const auto refused_on = [](const char *name, const TradeMarket &wrong)
+        { EXPECT_THROW(trade_risks(trades().at(name), wrong), InvalidInput) << name; };
+        TradeMarket wrong = m;
+        wrong.equities.at("X").spot = -50.0;
+        refused_on("european put", wrong);
+        refused_on("autocall", wrong);
+        wrong = m;
+        wrong.commodities.at("GOLD").prices[1] = std::nan("");
+        refused_on("gold forward", wrong);
+        wrong = m;
+        wrong.commodities.at("GOLD").times = {0.25, 0.25, 2.0};
+        refused_on("gold forward", wrong);
         for (const char *name : {"european put", "autocall", "gold call", "collared note", "cds payer option"})
             EXPECT_TRUE(has_optionality(trades().at(name))) << name;
         for (const char *name : {"gold forward", "linker", "inflation swap", "resetting swap"})

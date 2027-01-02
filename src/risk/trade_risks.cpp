@@ -48,6 +48,12 @@ namespace quantModeling
                 throw InvalidInput("trade: the " + std::string(what) + " is before the valuation date");
         }
 
+        void require_positive(Real x, const std::string &what)
+        {
+            if (!(x > 0.0) || !std::isfinite(x))
+                throw InvalidInput("trade: the " + what + " must be positive");
+        }
+
         template <class M>
         const typename M::mapped_type &find(const M &inputs, const std::string &name, const char *what)
         {
@@ -223,8 +229,13 @@ namespace quantModeling
             T commodity(const std::string &name, Time t)
             {
                 const CommodityQuote &q = find(market_.commodities, name, "commodity");
-                if (q.times.empty() || q.times.size() != q.prices.size() || !std::is_sorted(q.times.begin(), q.times.end()))
+                if (q.times.empty() || q.times.size() != q.prices.size() ||
+                    std::adjacent_find(q.times.begin(), q.times.end(), [](Time a, Time b)
+                                       { return !(a < b); }) != q.times.end())
                     throw InvalidInput("trade: commodity '" + name + "' needs one price per increasing pillar");
+                for (Real price : q.prices)
+                    if (!std::isfinite(price))
+                        throw InvalidInput("trade: commodity '" + name + "' has a price that is not finite");
                 auto &leaves = commodities_[name];
                 if (leaves.empty())
                     leaves = pillars(MarketFactor::CommodityForward, name, "", q.times, q.prices);
@@ -267,11 +278,11 @@ namespace quantModeling
                     for (std::size_t i = 0; i < q.tenors.size(); ++i)
                         quotes.push_back({q.tenors[i], q.spreads[i] * q.premium_year});
                     const DiscountCurve discount = interpolator(r.times, r.rates);
-                    const bool positive = std::all_of(quotes.begin(), quotes.end(), [](const CdsQuote &x)
-                                                      { return x.spread > 0.0; });
+                    // A shock may take the spreads below zero or steepen an
+                    // inverted curve; a quote may not.
                     std::vector<T> h;
-                    for (Real x : positive ? bootstrap_credit_curve(quotes, discount, q.recovery).hazards()
-                                           : unfloored_hazards(quotes, discount, q.recovery))
+                    for (Real x : q.shocked ? unfloored_hazards(quotes, discount, q.recovery)
+                                            : bootstrap_credit_curve(quotes, discount, q.recovery).hazards())
                         h.push_back(T(x));
                     slot.reset(new Hazards{q.tenors, h,
                                            pillars(MarketFactor::CreditSpread, issuer, "", q.tenors, q.spreads), &q});
@@ -485,9 +496,11 @@ namespace quantModeling
             std::vector<Nodes> nodes; // where C_{k+1} is known, for the step to date k
             for (std::size_t k = 0; k < last; ++k)
             {
+                // The next step is the scale of what is integrated.
                 const Real sd = to_double(sigma) * std::sqrt(step(k));
+                const Real finest = to_double(sigma) * std::sqrt(std::min(step(k), step(k + 1)));
                 const Real from = spot + to_double(log_forward[0]), around = k ? reach + top - bottom : 9.0 * sd;
-                nodes.emplace_back(std::max(bottom, from - around), std::min(top, from + around), sd);
+                nodes.emplace_back(std::max(bottom, from - around), std::min(top, from + around), finest);
             }
             std::vector<T> after;                                     // C_{k+1} there
             const auto before = [&](std::size_t k, const T &x) -> T { // what date k and the next ones are worth, from x at date k - 1
@@ -554,8 +567,11 @@ namespace quantModeling
             {
                 using std::exp;
                 const EquityQuote &q = find(in.market().equities, t.equity, "equity");
+                require_positive(q.spot, "spot of '" + t.equity + "'");
+                require_positive(t.strike, "strike");
                 const T sd = in.volatility(t.volatility, VolatilityOf::Equity, t.equity, t.expiry) * std::sqrt(t.expiry);
-                const T share = in.spot(t.equity) * exp(-(in.repo(t.equity) + q.dividend_yield) * t.expiry);
+                const T &spot = in.spot(t.equity); // read first: the order of the risks
+                const T share = spot * exp(-(in.repo(t.equity) + q.dividend_yield) * t.expiry);
                 const T strike = t.strike * in.curve(t.curve, q.currency).discount(t.expiry);
                 const T v = t.is_call ? linear_legs::exchange_option<T>(share, strike, sd)
                                       : linear_legs::exchange_option<T>(strike, share, sd);
@@ -568,6 +584,7 @@ namespace quantModeling
                 if (t.dates.empty() || !(t.initial > 0.0) || !(t.protection > 0.0) ||
                     !(t.coupon_barrier >= t.protection) || !(t.autocall >= t.coupon_barrier))
                     throw InvalidInput("autocallable: needs dates, and 0 < protection <= coupon barrier <= autocall");
+                require_positive(find(in.market().equities, t.equity, "equity").spot, "spot of '" + t.equity + "'");
                 for (std::size_t k = 0; k < t.dates.size(); ++k)
                 {
                     refuse_past(t.dates[k].first, "observation of the autocallable");
@@ -953,6 +970,7 @@ namespace quantModeling
                     throw missing();
                 for (Real &s : m.issuers.at(shock.name).spreads)
                     s += shock.size;
+                m.issuers.at(shock.name).shocked = true;
                 return m;
             case MarketShock::Kind::Equity:
                 if (!m.equities.count(shock.name))
