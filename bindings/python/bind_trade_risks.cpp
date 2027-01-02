@@ -38,7 +38,7 @@ namespace
     }
 
     const std::map<std::string, qm_::VolatilityOf> volatility_of{
-        {"EQUITY", qm_::VolatilityOf::Equity}, {"FX", qm_::VolatilityOf::Fx}, {"RATE", qm_::VolatilityOf::Rate}};
+        {"EQUITY", qm_::VolatilityOf::Equity}, {"FX", qm_::VolatilityOf::Fx}, {"RATE", qm_::VolatilityOf::Rate}, {"COMMODITY", qm_::VolatilityOf::Commodity}, {"CREDIT", qm_::VolatilityOf::Credit}};
 
     template <class F>
     void each(const py::dict &d, const char *key, F f)
@@ -50,15 +50,34 @@ namespace
 
     qm_::TradeMarket market_of(const py::dict &d)
     {
-        check_keys(d, {"currency", "curves", "equities", "fx", "issuers", "volatilities"});
+        check_keys(d, {"currency", "curves", "equities", "fx", "issuers", "volatilities", "inflation", "basis",
+                       "commodities"});
         qm_::TradeMarket m;
         m.currency = get<std::string>(d, "currency");
+        const auto zeros = [](const py::dict &x) -> qm_::ZeroRates
+        { return {get<std::string>(x, "currency"), get<std::vector<Time>>(x, "times"),
+                  get<std::vector<Real>>(x, "rates")}; };
         each(d, "curves", [&](const std::string &name, const py::handle &h)
              {
             const auto x = py::cast<py::dict>(h);
             check_keys(x, {"currency", "times", "rates"});
-            m.curves[name] = {get<std::string>(x, "currency"), get<std::vector<Time>>(x, "times"),
-                              get<std::vector<Real>>(x, "rates")}; });
+            m.curves[name] = zeros(x); });
+        each(d, "inflation", [&](const std::string &name, const py::handle &h)
+             {
+            const auto x = py::cast<py::dict>(h);
+            check_keys(x, {"currency", "times", "rates"});
+            m.inflation[name] = zeros(x); });
+        each(d, "basis", [&](const std::string &name, const py::handle &h)
+             {
+            const auto x = py::cast<py::dict>(h);
+            check_keys(x, {"currency", "over", "times", "rates"});
+            m.basis[name] = {zeros(x), get<std::string>(x, "over")}; });
+        each(d, "commodities", [&](const std::string &name, const py::handle &h)
+             {
+            const auto x = py::cast<py::dict>(h);
+            check_keys(x, {"currency", "times", "prices"});
+            m.commodities[name] = {get<std::string>(x, "currency"), get<std::vector<Time>>(x, "times"),
+                                   get<std::vector<Real>>(x, "prices")}; });
         each(d, "equities", [&](const std::string &name, const py::handle &h)
              {
             const auto x = py::cast<py::dict>(h);
@@ -114,6 +133,30 @@ namespace
         return s;
     }
 
+    qm_::AmericanOptionTrade option_of(const py::dict &d)
+    {
+        check_keys(d, {"type", "equity", "curve", "volatility", "quantity", "strike", "expiry", "is_call"});
+        return {get<std::string>(d, "equity"), get<std::string>(d, "curve"), get<std::string>(d, "volatility"),
+                get<Real>(d, "quantity"), get<Real>(d, "strike"), get<Time>(d, "expiry"), get<bool>(d, "is_call")};
+    }
+
+    /// The ISDA standard contract entered on `expiry`, on the time axis of
+    /// `valuation`; its first coupon accrues from the expiry, what the clean
+    /// price of the exercise pays for.
+    qm_::CreditDefaultSwap forward_cds(const qm_::Date &valuation, const qm_::Date &expiry, const qm_::Date &maturity,
+                                       Real strike, Real notional, bool payer)
+    {
+        qm_::CreditDefaultSwap cds = qm_::to_time_axis(
+            qm_::make_standard_cds(expiry, maturity, strike, qm_::NullCalendar::instance(), notional, payer));
+        const Time shift = (expiry.serial() - valuation.serial()) / 365.0;
+        for (std::vector<Time> *times : {&cds.payment_times, &cds.period_ends})
+            for (Time &t : *times)
+                t += shift;
+        cds.accruals.front() *= (cds.period_end(0) - shift) / (cds.period_end(0) - shift - cds.accrual_start);
+        cds.accrual_start = cds.protection_start = shift;
+        return cds;
+    }
+
     qm_::Trade trade_of(const py::dict &d)
     {
         const auto str = [&](const char *key)
@@ -137,11 +180,7 @@ namespace
                  return qm_::EquityFutureTrade{str("equity"), str("curve"), num("quantity"), num("strike"), num("expiry")};
              }},
             {"AMERICAN_OPTION", [&]() -> qm_::Trade
-             {
-                 check_keys(d, {"type", "equity", "curve", "volatility", "quantity", "strike", "expiry", "is_call"});
-                 return qm_::AmericanOptionTrade{str("equity"), str("curve"), str("volatility"), num("quantity"),
-                                                 num("strike"), num("expiry"), get<bool>(d, "is_call")};
-             }},
+             { return option_of(d); }},
             {"FX", [&]() -> qm_::Trade
              {
                  check_keys(d, {"type", "receive_currency", "receive_curve", "receive", "pay_currency", "pay_curve",
@@ -170,6 +209,64 @@ namespace
                  return qm_::BondTrade{str("currency"), str("curve"), optional<std::string>(d, "issuer", ""),
                                        get<qm_::CashFlows>(d, "flows")};
              }},
+            {"EUROPEAN_OPTION", [&]() -> qm_::Trade
+             { return qm_::EuropeanOptionTrade{option_of(d)}; }},
+            {"AUTOCALL", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "equity", "curve", "volatility", "notional", "initial", "coupon", "autocall",
+                                "coupon_barrier", "protection", "dates"});
+                 return qm_::AutocallTrade{str("equity"), str("curve"), str("volatility"), num("notional"),
+                                           num("initial"), num("coupon"), num("autocall"), num("coupon_barrier"),
+                                           num("protection"), get<std::vector<std::pair<Time, Time>>>(d, "dates")};
+             }},
+            {"COMMODITY_FORWARD", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "commodity", "curve", "quantity", "strike", "expiry"});
+                 return qm_::CommodityForwardTrade{str("commodity"), str("curve"), num("quantity"), num("strike"),
+                                                   num("expiry")};
+             }},
+            {"COMMODITY_OPTION", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "commodity", "curve", "volatility", "quantity", "strike", "expiry", "is_call"});
+                 return qm_::CommodityOptionTrade{str("commodity"), str("curve"), str("volatility"), num("quantity"),
+                                                  num("strike"), num("expiry"), get<bool>(d, "is_call")};
+             }},
+            {"INFLATION", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "currency", "curve", "inflation", "issuer", "indexed", "fixed"});
+                 qm_::InflationTrade t{str("currency"), str("curve"), str("inflation"), optional<std::string>(d, "issuer", ""), {}, optional<qm_::CashFlows>(d, "fixed", {})};
+                 for (const auto &[growth, payment, amount] : get<std::vector<std::tuple<Time, Time, Real>>>(d, "indexed"))
+                     t.indexed.push_back({growth, payment, amount});
+                 return t;
+             }},
+            {"COLLARED_NOTE", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "currency", "discount", "projection", "issuer", "notional", "margin", "cap",
+                                "floor", "coupons", "volatilities", "known"});
+                 return qm_::CollaredNoteTrade{str("currency"), str("discount"), str("projection"),
+                                               optional<std::string>(d, "issuer", ""), num("notional"), num("margin"),
+                                               num("cap"), num("floor"), leg(d, "coupons"),
+                                               get<std::vector<std::string>>(d, "volatilities"),
+                                               optional<qm_::CashFlows>(d, "known", {})};
+             }},
+            {"RESETTING_SWAP", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "currency", "curve", "basis", "notional", "receive_foreign", "periods"});
+                 return qm_::ResettingSwapTrade{str("currency"), str("curve"), str("basis"), num("notional"),
+                                                get<bool>(d, "receive_foreign"),
+                                                get<std::vector<std::pair<Time, Time>>>(d, "periods")};
+             }},
+            {"CDS_OPTION", [&]() -> qm_::Trade
+             {
+                 check_keys(d, {"type", "currency", "curve", "issuer", "volatility", "valuation", "expiry", "maturity",
+                                "strike", "notional", "payer", "quantity", "front_end_protection"});
+                 return qm_::CdsOptionTrade{
+                     str("currency"), str("curve"), str("issuer"), str("volatility"),
+                     forward_cds(qm_::Date::from_iso(str("valuation")), qm_::Date::from_iso(str("expiry")),
+                                 qm_::Date::from_iso(str("maturity")), num("strike"), num("notional"),
+                                 get<bool>(d, "payer")),
+                     num("quantity"), optional<bool>(d, "front_end_protection", true)};
+             }},
             {"CDS", [&]() -> qm_::Trade
              {
                  // The ISDA standard contract as it stands on `valuation`.
@@ -186,7 +283,7 @@ namespace
     py::dict risks_dict(const qm_::TradeRisks &r)
     {
         static const std::map<qm_::MarketFactor, const char *> names{
-            {qm_::MarketFactor::ZeroRate, "ZERO_RATE"}, {qm_::MarketFactor::CreditSpread, "CREDIT_SPREAD"}, {qm_::MarketFactor::EquitySpot, "EQUITY_SPOT"}, {qm_::MarketFactor::RepoRate, "REPO_RATE"}, {qm_::MarketFactor::FxSpot, "FX_SPOT"}, {qm_::MarketFactor::ImpliedVolatility, "VOLATILITY"}};
+            {qm_::MarketFactor::ZeroRate, "ZERO_RATE"}, {qm_::MarketFactor::CreditSpread, "CREDIT_SPREAD"}, {qm_::MarketFactor::EquitySpot, "EQUITY_SPOT"}, {qm_::MarketFactor::RepoRate, "REPO_RATE"}, {qm_::MarketFactor::FxSpot, "FX_SPOT"}, {qm_::MarketFactor::ImpliedVolatility, "VOLATILITY"}, {qm_::MarketFactor::InflationRate, "INFLATION_RATE"}, {qm_::MarketFactor::CrossCurrencyBasis, "CROSS_CURRENCY_BASIS"}, {qm_::MarketFactor::CommodityForward, "COMMODITY_FORWARD"}};
         py::list risks;
         for (const qm_::FactorRisk &x : r.risks)
         {
@@ -206,10 +303,12 @@ namespace
 
     frtb::FactorClasses classes_of(const py::dict &d)
     {
-        check_keys(d, {"equities", "issuers"});
+        check_keys(d, {"equities", "issuers", "commodities"});
         frtb::FactorClasses c;
         each(d, "equities", [&](const std::string &name, const py::handle &h)
              { c.equity_buckets[name] = text(h); });
+        each(d, "commodities", [&](const std::string &name, const py::handle &h)
+             { c.commodity_buckets[name] = text(h); });
         each(d, "issuers", [&](const std::string &name, const py::handle &h)
              {
             const auto x = py::cast<py::dict>(h);
@@ -231,7 +330,8 @@ namespace
         d["bucket"] = s.bucket;
         d["factor"] = factors.at(s.factor);
         d["name"] = s.name;
-        if (s.tenor > 0.0)
+        // A commodity has a spot tenor, 0; elsewhere it means none.
+        if (s.tenor > 0.0 || (s.risk_class == frtb::RiskClass::Commodity && s.measure == frtb::Measure::Delta))
             d["tenor"] = s.tenor;
         if (s.underlying_tenor > 0.0)
             d["underlying_tenor"] = s.underlying_tenor;
@@ -292,13 +392,16 @@ void register_trade_risks(py::module_ &m)
         py::arg("trade"), py::arg("market"), py::arg("bumped") = false,
         "Value of a vanilla trade in the market's currency and its derivatives in every input it reads, by one "
         "backward sweep of the tape (bumped: by central differences, the check of the former).\n\n"
-        "trade: a dict with a type: CASH, EQUITY, EQUITY_FUTURE, AMERICAN_OPTION, FX, SWAP, SWAPTION, BOND, CDS.\n"
+        "trade: a dict with a type: CASH, EQUITY, EQUITY_FUTURE, AMERICAN_OPTION, EUROPEAN_OPTION, AUTOCALL, FX, SWAP, "
+        "SWAPTION, COLLARED_NOTE, BOND, INFLATION, RESETTING_SWAP, CDS, CDS_OPTION, COMMODITY_FORWARD, COMMODITY_OPTION.\n"
         "market: currency, curves {name: currency, times, rates}, equities {name: currency, spot, repo, "
         "dividend_yield}, fx {currency: value of one unit}, issuers {name: kind (CDS, BOND), curve, tenors, spreads, "
-        "recovery}, volatilities {name: of (EQUITY, FX, RATE), underlying, expiry, underlying_tenor, level}.");
+        "recovery}, volatilities {name: of (EQUITY, FX, RATE, COMMODITY, CREDIT), underlying, expiry, underlying_tenor, "
+        "level}, inflation {name: currency, times, rates}, basis {name: currency, over, times, rates}, commodities "
+        "{name: currency, times, prices}.");
     m.def("frtb_trade_sensitivities", &frtb_trade_sensitivities, py::arg("trades"), py::arg("market"),
           py::arg("classes"), py::kw_only(), py::arg("rules"),
           "The FRTB delta, vega and curvature positions of a list of trades, in the format of frtb_sbm_capital; the "
           "market's currency is the reporting currency. The trades and the market are those of trade_risks.\n\n"
-          "classes: equities {name: bucket}, issuers {name: bucket, name, factor (BOND, CDS)}.");
+          "classes: equities {name: bucket}, issuers {name: bucket, name, factor (BOND, CDS)}, commodities {name: bucket}.");
 }

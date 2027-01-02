@@ -891,3 +891,95 @@ The corrections were then read against the texts by the same agent, which confir
 ### Open
 
 - The constituents of indices and the look-through of funds in the trial portfolios of the page, which need data the database does not have.
+
+## 15. Lot 6: the EBA's other instruments
+
+### The protocol
+
+**Committed before any charge of the sensitivities-based method of these portfolios was read.** What was known: their present and initial values (inputs, as in §10), the number of banks behind each charge, the default risk charges of §11, and the 77 charges of §10.
+
+**Scope.** 94 of the 105 instruments: the 54 of §10 and 40 more, in 40 single portfolios, 27 combinations and 6 aggregated portfolios (10000 to 15000). Left out:
+
+| Instruments | Why |
+|---|---|
+| 601 to 610 (tranches) and their portfolios, 16000 included | three to five banks and no present value published: nothing to compare with |
+| 121 (call on the VIX) | no price of the VIX futures: the underlying is the June future, the strike its level in January or the spot's, and the eight values published spread from 51,662 to 263,134 |
+
+**Convention and agreement**: those of §10, unchanged. The portfolio's currency without the exchange risk of the value, apart from it the same in euros; agreement in the central half of the banks, 1 % beyond its ends included. The strict count and the distance to the median beside it.
+
+**Readings**
+
+1. **Linkers (206, 208, 222) and the inflation swap (223).** One flat breakeven rate per currency (Art. 325l(5)), solved on 223 and used for the three bonds, whose issuer spread is solved on their own value. Indices lag by three months, interpolated. Deflation floor ignored: the ratios are between 1.21 and 1.27. Fixed rate of 223: 1.9 %, assumed.
+2. **Resetting currency swap (220).** Each leg at par at every reset but for the basis, one flat spread solved on the value. The risk factor is the dollar's basis over the euro. No exchange rate risk: the notional resets before any flow.
+3. **EURIBOR against €STR (221).** Two swaps with two projection curves; the spread it pays is solved. The charge comes from the 99.90 % correlation of two curves of one currency.
+4. **Bonds with a call.** 216, 217, 532, 533 and 534 are callable at a make-whole price: a call worth nothing, so a bullet. 531 steps up after May 2029: a bullet to that date. One spread per bond, solved.
+5. **Option on the iTraxx (530).** "Short put": a receiver, sold, on 529's index, at the spread that 529's initial value implies. Its value confirms the reading: a receiver needs a volatility of 41 %, a payer would be worth more than the published value at any volatility above its intrinsic value. Black on the spread; no knock-out, a default before the expiry is settled at it. The curvature shock of 1.5 % exceeds the spread of 50 bp, and MAR21.8 FAQ7 allows no floor: spreads and hazard rates go below zero.
+6. **Collared note (205).** Caplets and floorlets at one normal volatility of 100 bp, assumed; the spread of UBS solved. Each coupon has its own vega.
+7. **Autocallable (118).** Black-Scholes with one volatility, solved on the value; 3 % of dividends, assumed; initial level of 28 February. Vega at the last date.
+8. **Indices** are one name in bucket 12, without look-through, as the Nikkei in §10. No daily level of the STOXX 600 was found: 120 takes the volatility of 119.
+9. **Gold** is carried at the dollar rate, without a lease rate. **Brent**: the July forward is the spot price times 0.977, the front future over the spot on 13 June; the strike follows from the published call and put (72.11 dollars, the twelve-month forward in January being about 72). American options on the forward.
+10. **Australian dollar and real**: flat curves at the policy rate. The forward 311 is struck at the spot rate, as 310: our value is then 560,856, the banks' median 552,060.
+11. **Euro swaps and swaptions** read, with the local data, the curves of €STR and EURIBOR in place of the government curve, for every portfolio, those of §10 included: what §10 announced for 2207. It moves 77 figures already compared. Known when this was written: 2207 stays a gap (453,122) and 2205 becomes one (37,532), the cure is not one, and the change is kept because the annex asks for the overnight rate as discount curve.
+
+**Where agreement proves little**: 1001, 1108 and 1109 (index level times weight), 4001 and 4002 (gold price times weight), 1011 (worth nothing a week before expiry). The combinations and the aggregates hold the same instruments.
+
+**Values not used to solve anything, against the banks' median**: 101 and 401 are within 0.5 %, 402 within 1.5 % (the figures would give an index level and a gold price back); 311 above. The solved spreads are plausible (Austria 37 bp, the Netherlands 7, Belgium 82, Italy 24, Spain 30, France 39, AXA 121, AT&T 151, over the curve of each currency).
+
+**Our figures.** Without / with the exchange risk of the value when they differ. Those on shares, indices and gold would give a licensed price back: they are in a file whose SHA-256 is `25661bd2eac6f8019844f2d22ad1740ef5e3627d87dad3fe3fcf6ea65e4d84f1`.
+
+| Portfolio | Public data | With the local data |
+|---|---|---|
+| 2005 | 410,656 / 518,626 | 401,011 / 508,984 |
+| 2006 | 146,022 | 146,022 |
+| 2008 | 141,357 | 141,357 |
+| 2009 | 44,487 | 44,487 |
+| 2010 | 61,382 | 61,382 |
+| 2011 | 67,800 | 67,800 |
+| 2014 | 49,634 | 49,634 |
+| 2016 | 69,081 / 176,413 | 69,080 / 176,416 |
+| 2017 | 77,477 / 176,569 | 77,575 / 176,681 |
+| 2020 | 538,748 | 538,748 |
+| 2022 | 96,979 | 96,979 |
+| 2023 | 497,512 | 497,512 |
+| 3009 | 1,293,845 | 1,293,845 |
+| 3011 | 1,020,940 | 1,020,940 |
+| 4003 | 579,036 / 593,051 | 579,244 / 593,263 |
+| 4004 | 740,694 / 747,892 | 740,650 / 747,847 |
+| 5017 | 96,939 / 207,990 | 97,273 / 208,386 |
+| 5019 | 70,406 | 70,406 |
+| 5020 | 114,482 | 114,482 |
+| 5021 | 155,087 | 155,087 |
+| 5022 | 240,147 | 240,147 |
+| 5023 | 135,407 | 135,407 |
+| 5025 | 127,060 | 127,060 |
+| 5027 | 165,080 | 165,080 |
+| 5030 | 594,716 | 594,716 |
+| 5031 | 209,979 | 209,979 |
+| 5032 | 237,643 / 339,557 | 238,696 / 340,777 |
+| 5033 | 92,312 | 92,312 |
+| 5034 | 75,433 | 75,433 |
+| 2201 | 124,383 | 124,383 |
+| 2202 | 249,348 | 249,348 |
+| 2203 | 256,890 | 256,890 |
+| 2208 | 95,061 / 211,649 | 95,140 / 211,696 |
+| 2210 | 231,827 | 231,827 |
+| 2211 | 333,066 | 330,782 |
+| 2212 | 504,959 | 499,195 |
+| 4402 | 779,991 / 786,807 | 779,959 / 786,782 |
+| 5507 | 59,397 / 177,864 | 59,939 / 178,470 |
+| 5508 | 351,632 | 351,632 |
+| 5509 | 84,806 | 84,806 |
+| 5510 | 24,527 | 24,527 |
+| 5511 | 155,802 | 155,802 |
+| 5512 | 183,255 | 183,255 |
+| 5514 | 39,264 | 39,310 |
+| 5515 | 61,965 / 160,967 | 62,028 / 161,044 |
+| 5516 | 74,685 / 183,565 | 75,074 / 183,959 |
+| 5517 | 120,336 / 328,218 | 120,854 / 328,755 |
+| 5518 | 329,666 | 327,100 |
+| 5519 | 392,461 | 392,461 |
+| 5521 | 290,405 | 295,998 |
+| 5522 | 1,158,541 | 1,158,541 |
+| 12000 | 1,286,921 | 1,292,315 |
+| 13000 | 1,723,602 | 1,729,218 |
+| 15000 | 690,583 | 687,350 |
