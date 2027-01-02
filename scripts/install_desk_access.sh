@@ -30,7 +30,8 @@ if [[ "$(basename "$REPO")" != "quant-modeling-prod" ]]; then
 fi
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+draft=""
+trap 'rm -rf "$work" ${draft:+"$draft"}' EXIT
 
 ssh-keygen -q -t ed25519 -N "" -C "$TAG" -f "$work/key"
 host_key="$(cut -d' ' -f1,2 "$HOST_KEY")"
@@ -39,9 +40,14 @@ extra="$(python3 -c 'import json,sys; print(json.dumps({"private_key": open(sys.
 
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 touch "$KEYS" && chmod 600 "$KEYS"
-grep -v " $TAG\$" "$KEYS" > "$work/keys" || true
-echo "restrict,from=\"$FROM_NETS\",command=\"/bin/bash $REPO/scripts/desk_report.sh\" $(cat "$work/key.pub")" >> "$work/keys"
-cat "$work/keys" > "$KEYS"
+# Written beside the file, then renamed over it: a full disk or a stop leaves the other
+# keys as they were. `readlink`: the file may be a link. The former one is kept as .bak.
+KEYS="$(readlink -f "$KEYS")"
+draft="$(mktemp "$KEYS.XXXXXX")"
+grep -v " $TAG\$" "$KEYS" > "$draft" || [[ $? -eq 1 ]]  # 1: no other key; 2: an error
+echo "restrict,from=\"$FROM_NETS\",command=\"/bin/bash $REPO/scripts/desk_report.sh\" $(cat "$work/key.pub")" >> "$draft"
+cp -p "$KEYS" "$KEYS.bak"
+mv "$draft" "$KEYS"
 echo "→ authorized_keys: forced command for $TAG"
 
 docker exec "$SCHEDULER" airflow connections delete "$CONN_ID" >/dev/null 2>&1 || true
