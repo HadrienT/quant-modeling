@@ -840,34 +840,26 @@ folder that is set must exist, and be readable by others (755, the file 644).
 
 The `/desk` page shows one file, `desk/report.json` on the volume `qm_data`, written by
 `scripts/desk_report.py` (WP 40 section 16). It runs as the Compose service `desk`, in the
-image the site runs but outside its container, twice each morning that follows a session: 08:30 and
-12:30 New York (`deploy/quant-modeling-desk.timer`).
+image the site runs but outside its container. Airflow starts it when the implied vols of a session are stored, the
+morning after: data-ingest's DAG `exotic_desk_report` runs `scripts/desk_report.sh` on the host over SSH,
+with a key that can start that script and nothing else.
 
-**Before**: data-ingest must compute the vols of each session by itself (its source
-`options-chain-history-iv`, which was run by hand until then), or the report stops at the last
-session computed. It must also have computed every session since January 2024. Its DAG starts paused:
-
-```bash
-cd ~/data-ingest
-docker compose exec airflow-scheduler airflow dags unpause ingest_options_chain_history_iv
-```
-
-Installing (once, needs root), after the deployment that brings the service. Each step
-runs only if the one before succeeded, so the timer starts only after a first good report.
-That first run computes every day since January 2024: allow up to an hour. It can be stopped, and
-resumes where it was.
+Installing (once, without sudo), when both repositories are deployed:
 
 ```bash
-cd ~/quant-modeling-prod &&
-  sudo cp deploy/quant-modeling-desk.{service,timer} /etc/systemd/system/ &&
-  sudo systemctl daemon-reload &&
-  sudo systemctl start quant-modeling-desk.service &&
-  sudo systemctl enable --now quant-modeling-desk.timer
+cd ~/quant-modeling-prod && scripts/install_desk_access.sh &&
+  cd ~/data-ingest &&
+  docker compose exec airflow-scheduler airflow dags unpause exotic_desk_report &&
+  docker compose exec airflow-scheduler airflow dags unpause ingest_options_chain_history_iv
 ```
 
-Then check: `sudo journalctl -u quant-modeling-desk.service -n 20` ends with "report of <date> written",
-and an administrator sees the page. Visitors do not until it is shown from the admin panel.
-To undo: `sudo systemctl disable --now quant-modeling-desk.timer`.
+The first report comes after the next load of option quotes. It needs the vols of every session since
+January 2024, and computes every day since: allow up to an hour. It can be stopped, and resumes where it was.
+To run one at once: trigger `exotic_desk_report` in Airflow, or `scripts/desk_report.sh` from the production directory.
+
+Then check: the task's log ends with "report of <date> written", and an administrator sees the page.
+Visitors do not until it is shown from the admin panel. To undo: pause the DAG and remove the line that ends
+with `exotic-desk-report` from `~/.ssh/authorized_keys`.
 
 | It takes | |
 |---|---|

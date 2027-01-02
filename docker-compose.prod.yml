@@ -189,8 +189,8 @@ services:
 
   # The exotic desk's daily report (WP 40 section 16, the /desk page): a run that
   # ends, outside the site's container so that it takes nothing of its two cores.
-  # Started by deploy/quant-modeling-desk.timer, in the image the site runs; no
-  # `up` starts it. It reads the market database and writes only qm_data's `desk`.
+  # Started by Airflow through scripts/desk_report.sh, in the image the site runs;
+  # no `up` starts it. It reads the market database and writes only qm_data's `desk`.
   desk:
     image: ghcr.io/hadrient/quant-modeling:${COMMIT_SHA:-latest}
     profiles: ["desk"]
