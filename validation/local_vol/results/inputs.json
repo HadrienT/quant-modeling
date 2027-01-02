@@ -1,0 +1,79 @@
+{
+ "spot": 728.0800170898438,
+ "expiries": 16,
+ "first": 0.052054794520547946,
+ "last": 4.045833333333333,
+ "strikes": 162,
+ "columns": 50,
+ "k_low": 0.29459880125155574,
+ "k_high": 1.836510734816053,
+ "lowest_density": 0.2640769054918291,
+ "lowest_growth": 0.007100519573649852,
+ "vols": {
+  "0.7": 0.30357170879038736,
+  "0.8": 0.26686730960303456,
+  "0.9": 0.23046377647682073,
+  "1": 0.1941548245453476,
+  "1.1": 0.1603005160872703,
+  "1.2": 0.13786254765174688
+ },
+ "chosen": {
+  "slv": [
+   "accumulator",
+   "american-call",
+   "american-put",
+   "asian-call",
+   "asian-in-call",
+   "athena-autocall",
+   "barrier-reverse-convertible",
+   "bonus-certificate",
+   "chooser",
+   "cliquet",
+   "compound",
+   "corridor-variance-swap",
+   "double-barrier-call",
+   "double-no-touch",
+   "down-and-in-put",
+   "fixed-lookback-call",
+   "floating-lookback-call",
+   "forward-start-call",
+   "globally-floored-cliquet",
+   "ladder-call",
+   "napoleon",
+   "one-touch",
+   "phoenix-autocall",
+   "range-accrual",
+   "reverse-cliquet",
+   "shark-fin",
+   "twin-win",
+   "up-and-out-call",
+   "variance-swap",
+   "volatility-swap"
+  ],
+  "local_vol": [
+   "call-spread",
+   "capital-protected-note",
+   "digital-call",
+   "digital-put",
+   "discount-certificate",
+   "equity-forward",
+   "european-call",
+   "european-put",
+   "quanto-call",
+   "reverse-convertible"
+  ]
+ },
+ "chosen_count": {
+  "slv": 30,
+  "local_vol": 10
+ },
+ "closes": 246,
+ "forward": 756.4426947146966,
+ "discount": 0.9507457574169278,
+ "cells": 800,
+ "steps_per_date": 32,
+ "run": {
+  "commit": "1c635320a3",
+  "seconds": 0
+ }
+}

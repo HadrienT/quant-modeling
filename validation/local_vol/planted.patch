@@ -1,0 +1,180 @@
+diff --git a/include/quantModeling/models/equity/path_steps.hpp b/include/quantModeling/models/equity/path_steps.hpp
+index 138dc42d..01edd8ba 100644
+--- a/include/quantModeling/models/equity/path_steps.hpp
++++ b/include/quantModeling/models/equity/path_steps.hpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <vector>
+ 
+ #include "quantModeling/core/platform.hpp"
+@@ -24,6 +25,20 @@
+  * changed no price (the existing tests pin them).
+  */
+ 
++namespace quantModeling
++{
++    /// The planted mistake in force (validation/local_vol/planted.py).
++    inline int planted()
++    {
++        static const int n = []
++        {
++            const char *s = std::getenv("QM_PLANTED");
++            return s ? std::atoi(s) : 0;
++        }();
++        return n;
++    }
++} // namespace quantModeling
++
+ namespace quantModeling::mc
+ {
+ 
+@@ -461,7 +476,7 @@ namespace quantModeling::mc
+         const T sig = local_vol_with_slope(sigma_loc, S, t, slope);
+         const T drift = (r - q - 0.5 * sig * sig) * dt;
+         const T vol_sqrt_dt = sig * sqrt(dt);
+-        const T correction = 0.5 * sig * (S * slope) * dt * (z * z - 1.0);
++        const T correction = (planted() == 9 ? -0.5 : 0.5) * sig * (S * slope) * dt * (z * z - 1.0);
+         S *= exp(drift + vol_sqrt_dt * z + correction);
+         return vol_sqrt_dt * vol_sqrt_dt;
+     }
+diff --git a/src/engines/pde/core/events.cpp b/src/engines/pde/core/events.cpp
+index 93d088e0..c9b135ed 100644
+--- a/src/engines/pde/core/events.cpp
++++ b/src/engines/pde/core/events.cpp
+@@ -1,3 +1,4 @@
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/engines/pde/core/events.hpp"
+ 
+ #include <algorithm>
+@@ -220,7 +221,7 @@ namespace quantModeling::pde
+             if (xi < xl || xi > xu)
+                 ui = ko.rebate;
+             else if (xi == xl || xi == xu)
+-                ui = 0.5 * (ui + ko.rebate);
++                ui = planted() == 6 ? ui : 0.5 * (ui + ko.rebate);
+         }
+     }
+ 
+diff --git a/src/engines/pde/pde_model_1d.cpp b/src/engines/pde/pde_model_1d.cpp
+index e62b4ba9..9cec95ea 100644
+--- a/src/engines/pde/pde_model_1d.cpp
++++ b/src/engines/pde/pde_model_1d.cpp
+@@ -1,3 +1,4 @@
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/engines/pde/pde_model_1d.hpp"
+ 
+ #include <algorithm>
+@@ -52,7 +53,7 @@ namespace quantModeling::pde
+                 const Real sigma = grid_->value_weights(S, t, idx, w, dsdS);
+                 if (!(sigma > Real(1e-6)))
+                     continue; // floored: no sensitivity
+-                const Real sb = ab * sigma;
++                const Real sb = planted() == 10 ? 0.5 * ab : ab * sigma;
+                 sens.vol_parallel += sb;
+                 for (int k = 0; k < 8; ++k)
+                     sens.vol_nodes[static_cast<std::size_t>(idx[k])] += sb * w[k];
+diff --git a/src/engines/pde/pde_solver_1d.cpp b/src/engines/pde/pde_solver_1d.cpp
+index d71d3249..241cd1ca 100644
+--- a/src/engines/pde/pde_solver_1d.cpp
++++ b/src/engines/pde/pde_solver_1d.cpp
+@@ -1,3 +1,4 @@
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/engines/pde/pde_solver_1d.hpp"
+ 
+ #include "quantModeling/engines/pde/core/adjoint.hpp"
+@@ -677,7 +678,8 @@ namespace quantModeling::pde
+                     cuts.push_back({tau_j, false});
+                 jumps.push_back({T - tau_j, right});
+             }
+-            L.set_jumps(std::move(jumps));
++            if (planted() != 5)
++                L.set_jumps(std::move(jumps));
+         }
+         std::sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b)
+                   { return a.tau < b.tau; });
+@@ -739,6 +741,7 @@ namespace quantModeling::pde
+         std::vector<Segment> segments;
+         if (sensitivities != nullptr)
+             segments.reserve(merged.size());
++        bool forgotten = false;
+         for (const Cut &c : merged)
+         {
+             const Time next = c.tau;
+@@ -817,7 +820,7 @@ namespace quantModeling::pde
+                 march(sol.u, tau, next, steps, march_settings, L, restart, every_step,
+                       rec != nullptr ? &rec->tape : nullptr);
+             }
+-            restart = c.event;
++            restart = c.event && planted() != 7;
+             after_exercise_only = c.exercise && !c.monitor && c.dividend < 0;
+             if (c.monitor)
+                 knock_out_on(c);
+@@ -825,7 +828,10 @@ namespace quantModeling::pde
+             {
+                 if (rec != nullptr)
+                     rec->before = sol.u;
+-                exercise->project(sol.u, next);
++                if (planted() == 8 && !forgotten)
++                    forgotten = true;
++                else
++                    exercise->project(sol.u, next);
+             }
+             tau = next;
+         }
+diff --git a/src/market/dupire_from_svi.cpp b/src/market/dupire_from_svi.cpp
+index 4e062537..e1f9ce04 100644
+--- a/src/market/dupire_from_svi.cpp
++++ b/src/market/dupire_from_svi.cpp
+@@ -1,3 +1,4 @@
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/market/dupire_from_svi.hpp"
+ 
+ #include "quantModeling/market/svi.hpp"
+@@ -28,7 +29,7 @@ namespace quantModeling
+ 
+         const Real wp = surface.total_variance_dk(k, T);
+         const Real wpp = surface.total_variance_dk2(k, T);
+-        const Real denom = svi_density_g_from_variance(k, w, wp, wpp);
++        const Real denom = svi_density_g_from_variance(k, w, wp, planted() == 1 ? 0.5 * wpp : wpp);
+ 
+         if (std::fabs(denom) < params.denom_floor)
+             return nan;
+@@ -140,7 +141,7 @@ namespace quantModeling
+                 if (s == 0) // (0, T_1]: T = 0 has no variance to read
+                     T_grid.push_back(b * static_cast<Real>(j + 1) / c);
+                 else if (j == 0) // just past T_{s-1}: the right limit, this segment's dw/dT
+-                    T_grid.push_back(a * (1.0 + 1e-9));
++                    T_grid.push_back(a * (1.0 + (planted() == 3 ? -1e-9 : 1e-9)));
+                 else
+                     T_grid.push_back(a + (b - a) * static_cast<Real>(j) / (c - 1.0));
+             }
+@@ -270,7 +271,7 @@ namespace quantModeling
+             for (std::size_t j = 0; j < n_maturities; ++j)
+             {
+                 const Real T = T_grid[j];
+-                const Real F_T = fwd.forward(T);
++                const Real F_T = planted() == 2 ? spot : fwd.forward(T);
+                 const Real k = std::log(K_grid[i] / F_T);
+                 const std::size_t idx = i * n_maturities + j;
+                 loc_var[idx] = !outside.empty() && outside[idx] ? std::numeric_limits<Real>::quiet_NaN()
+diff --git a/src/market/vol_surface_pipeline.cpp b/src/market/vol_surface_pipeline.cpp
+index f5b318e4..57e6e9c6 100644
+--- a/src/market/vol_surface_pipeline.cpp
++++ b/src/market/vol_surface_pipeline.cpp
+@@ -1,3 +1,4 @@
++#include "quantModeling/models/equity/path_steps.hpp"
+ #include "quantModeling/market/vol_surface_pipeline.hpp"
+ 
+ #include "quantModeling/market/essvi.hpp"
+@@ -199,7 +200,7 @@ namespace quantModeling
+             if (hi > lo)
+                 k_min = lo, k_max = hi;
+             const Real quoted_k_min = k_min;
+-            if (n_strikes >= 2 && essvi_grid_k_min < k_min)
++            if (planted() != 4 && n_strikes >= 2 && essvi_grid_k_min < k_min)
+             {
+                 // Whole steps below the lowest strike, so that the nodes above
+                 // do not move; at most as many as there are above, so that a

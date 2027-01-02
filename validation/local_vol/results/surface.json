@@ -1,0 +1,26 @@
+{
+ "frozen": {
+  "nodes": 3596,
+  "nodes_worst": 6.25609153370732e-07,
+  "past_band": 4504,
+  "past_band_worst": 5.510979450562559e-07,
+  "between_worst": 0.25528655359840224,
+  "between_median": 0.007261718431371411,
+  "between_99": 0.14458346838902456
+ },
+ "rebuilt": {
+  "nodes": 3596,
+  "nodes_worst": 6.902001525865842e-07,
+  "past_band": 4504,
+  "past_band_worst": 5.468137997954869e-07,
+  "between_worst": 0.26429234289569725,
+  "between_median": 0.007226525913747728,
+  "between_99": 0.1392969329992182
+ },
+ "slices_kept": 16,
+ "quotes_worst_bp": 28.05285141210312,
+ "run": {
+  "commit": "1c635320a3",
+  "seconds": 0
+ }
+}

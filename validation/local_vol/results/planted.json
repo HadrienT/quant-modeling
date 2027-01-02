@@ -1,0 +1,1741 @@
+{
+ "limits": {
+  "grid": 0.01,
+  "vanillas": 0.25,
+  "products": 0.3,
+  "average": 0.1,
+  "vega": 1.0,
+  "four": 0.05,
+  "gamma": 0.5
+ },
+ "mistakes": [
+  {
+   "mistake": 0,
+   "label": "none",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.00437593981865958,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023063881591930624,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.001706162704174674,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.008592735874472623,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.04620601430737281,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08539729278066233,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.013575531813486919,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.04995960434496283,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.11731420279900107,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.039977517379242045,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.01981019175156007,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.018178313450974315,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 0.22791509895485262,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.059032517975097676,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -0.0001274951467991059,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.20470468017740018,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.06081014958456876,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 1.8490728507458698e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.0009688573396058331,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337376546349361,
+     "limit": 0.12497529581274111,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 1,
+   "label": "local vol: curvature of the smile counted for half",
+   "seen_by": [
+    "average",
+    "grid",
+    "products",
+    "vanillas",
+    "vega"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 1.0536904719102624,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": 0.10708356289962917,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": 1.4672571341609242,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": 0.052788425359012126,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.7266595071493125,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 2.8233456440068494,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 2.1289040481930286,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 1.2277252349651597,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 3.4560026896454588,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 4.218519135457932,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 2.8968389100727734,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.37142927858616304,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -2.0818834051449784,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 16.747765238404952,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 2.566733820078369,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": 0.9728740041915103,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 12.368801398892003,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -1.2839937839129192,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": -5.5142122270979144e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.001409398281081442,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": 1.6879037558768744,
+     "limit": 0.12530029928833436,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 2,
+   "label": "local vol: strikes measured from the spot, not the forward",
+   "seen_by": [
+    "average",
+    "grid",
+    "products",
+    "vanillas",
+    "vega"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 9.522701685575244,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.08390425520081579,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -1.1380101855596365,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": 0.01502638311904475,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": -1.3693159189352642,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": -4.974473937530291,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": -0.8663810702827401,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": -3.4422204455536978,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": -8.946201883545626,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": -6.2040551842614065,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": -4.86746509449911,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": 2.1279020910368303,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -4.145870481863568,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": -15.158020144339716,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": -4.69016853207966,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -1.9824289797674908,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": -21.751731640878063,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": 3.7567272736707906,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": -0.001381167191532029,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.000642567124541138,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -2.1754990770882614,
+     "limit": 0.12313063186399426,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 3,
+   "label": "local vol: column after an expiry read in the interval before",
+   "seen_by": [
+    "grid",
+    "products",
+    "vanillas",
+    "vega"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 149.62457216406384,
+     "limit": 0.01,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": 0.10857530560288953,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.01062418104347529,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.022754863823294197,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.19259591628250305,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": -0.012020659696617031,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": -0.10336207811375608,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.2615815652784015,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.09782450930521236,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": -0.04609144424104272,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": -0.031164380021976967,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": 0.3808423497653308,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": 0.45982434150226936,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": -1.4330579875111624,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.15979865889458011,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": 0.11332667425544685,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": -0.5200463352672102,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.09632690225801355,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 0.0007156289626237822,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.0008048047493947053,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.10803338045833755,
+     "limit": 0.12650847158565187,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 4,
+   "label": "local vol: grid cut at the lowest quoted strike, flat below",
+   "seen_by": [
+    "vanillas"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.007932251232857013,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023068443663099458,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.00170616271687965,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": -0.1012537419119166,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.03975619551162879,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08526856260491655,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": -0.32451070809196025,
+     "limit": 0.25,
+     "seen": true
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": -0.0147405884786167,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.07711710300066699,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.03996884304685011,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.020039439379459623,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.024504439856443128,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 0.28845563255427464,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.05258487314554117,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -0.04588634142176318,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.20470468017740018,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.06081014957156583,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 1.8839857922614556e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.0009693626375315567,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337578192337446,
+     "limit": 0.12497494672099561,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 5,
+   "label": "equation: local vol not read anew when an expiry is crossed",
+   "seen_by": [],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": 1.2650278921055857e-05,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.018892468966683396,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.0015377200112509648,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.028041165921212752,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.05810239395495387,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08519323247048227,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.04086742953732525,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.0691800373380147,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.12203543349554025,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.040266708626894854,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.01886548757050832,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.01779633247238621,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 0.22731033791765753,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.05977027698202164,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": 0.0017745064777017205,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.20544026990913267,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.06037287628700483,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 0.014406605858546584,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": -2.2693392867978446e-05,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337376546349361,
+     "limit": 0.12497529581274111,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 6,
+   "label": "equation: grid point on the barrier counted as fully alive",
+   "seen_by": [
+    "products",
+    "vega"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.00437593981865958,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023063881591930624,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.001706162704174674,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.008592735874472623,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.04620601430737281,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08539729278066233,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.013575531813486919,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.04995960434496283,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.11731420279900107,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.039977517379242045,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.01981019175156007,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": 0.3290683780665802,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": -1.9007944805358363,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": -0.023444292569081426,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -0.10071094814841786,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": -0.6006099105740361,
+     "limit": 0.3,
+     "seen": true
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.24157522176143686,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 1.8490728507458698e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.020218571823587883,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337376546349361,
+     "limit": 0.12497529581274111,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 7,
+   "label": "equation: no damped step after a barrier or exercise date",
+   "seen_by": [
+    "gamma"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.00437593981865958,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023063881591930624,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.001706162704174674,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.008592735874472623,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.04620601430737281,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08539729278066233,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.013575531813486919,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.04995960434496283,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.11731420279900107,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.03998487754365243,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.019906431332486818,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.018208427776500002,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 0.22898210352575177,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.059115463197109364,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -6.838778332962647e-06,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.2056055412210469,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.06096610915207634,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 8.808361791068364e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 19.43828670808905,
+     "limit": 0.5,
+     "seen": true
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337376546349361,
+     "limit": 0.12497529581274111,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 8,
+   "label": "equation: last exercise date before expiry forgotten",
+   "seen_by": [
+    "four"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.00437593981865958,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023063881591930624,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.001706162704174674,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.008592735874472623,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.04620601430737281,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08539729278066233,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.013575531813486919,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.04995960434496283,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.11731420279900107,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.03846090007345282,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.028512668761749183,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.018178313450974315,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 0.22791509895485262,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.059032517975097676,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -0.0001274951467991059,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.20470468017740018,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.06081014958456876,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": -0.42754403210081904,
+     "limit": 0.05,
+     "seen": true
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.0009688573396058331,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337376546349361,
+     "limit": 0.12497529581274111,
+     "seen": false
+    }
+   ]
+  },
+  {
+   "mistake": 9,
+   "label": "simulation: second-order term with the wrong sign",
+   "seen_by": [
+    "average"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.00437593981865958,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023063881591930624,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.001706162704174674,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.008592735874472623,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.04620601430737281,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08539729278066233,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.013575531813486919,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.04995960434496283,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.11731420279900107,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.039977517379242045,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": -0.01981019175156007,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.018178313450974315,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 0.22791509895485262,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.059032517975097676,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": -0.0001274951467991059,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.20470468017740018,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": -0.06081014958456876,
+     "limit": 1.0,
+     "seen": false
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 1.8490728507458698e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.0009688573396058331,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": 0.7846776519595764,
+     "limit": 0.13028650556420962,
+     "seen": true
+    }
+   ]
+  },
+  {
+   "mistake": 10,
+   "label": "sensitivities: vol's factor lost in the adjoint",
+   "seen_by": [
+    "vega"
+   ],
+   "rows": [
+    {
+     "check": "grid",
+     "what": "nodes, worst",
+     "gap": 6.902001525865842e-07,
+     "limit": 0.01,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 0.25 y",
+     "gap": -0.00437593981865958,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 0.25 y",
+     "gap": -0.023063881591930624,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 0.25 y",
+     "gap": -0.001706162704174674,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 1 y",
+     "gap": 0.008592735874472623,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 1 y",
+     "gap": 0.04620601430737281,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 1 y",
+     "gap": 0.08539729278066233,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "70% at 2 y",
+     "gap": 0.013575531813486919,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "100% at 2 y",
+     "gap": 0.04995960434496283,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "vanillas",
+     "what": "120% at 2 y",
+     "gap": 0.11731420279900107,
+     "limit": 0.25,
+     "seen": false
+    },
+    {
+     "check": "products",
+     "what": "american",
+     "gap": 0.039977517379242045,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "american",
+     "gap": 216.39958078018526,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "up_out",
+     "gap": -0.018178313450974315,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "up_out",
+     "gap": 420.3329654185435,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "down_in",
+     "gap": 0.059032517975097676,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "down_in",
+     "gap": 174.35080819871212,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "products",
+     "what": "touch",
+     "gap": 0.20470468017740018,
+     "limit": 0.3,
+     "seen": false
+    },
+    {
+     "check": "vega",
+     "what": "touch",
+     "gap": 208.99605248568372,
+     "limit": 1.0,
+     "seen": true
+    },
+    {
+     "check": "four",
+     "what": "american, four dates",
+     "gap": 1.8490728507458698e-05,
+     "limit": 0.05,
+     "seen": false
+    },
+    {
+     "check": "gamma",
+     "what": "touch, four dates",
+     "gap": 0.0009688573396058331,
+     "limit": 0.5,
+     "seen": false
+    },
+    {
+     "check": "average",
+     "what": "asian",
+     "gap": -0.07337376546349361,
+     "limit": 0.12497529581274111,
+     "seen": false
+    }
+   ]
+  }
+ ],
+ "run": {
+  "commit": "1c635320a3",
+  "seconds": 0
+ }
+}
