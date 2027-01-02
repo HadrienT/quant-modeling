@@ -836,6 +836,50 @@ must hold nothing else, since the container sees all of it, read only. Empty, th
 is `deploy/no-paper-portfolios` and the page says that nothing was written. As below, a
 folder that is set must exist, and be readable by others (755, the file 644).
 
+## The exotic desk's report
+
+The `/desk` page shows one file, `desk/report.json` on the volume `qm_data`, written by
+`scripts/desk_report.py` (WP 40 section 16). It runs as the Compose service `desk`, in the
+image the site runs but outside its container, twice each morning that follows a session: 08:30 and
+12:30 New York (`deploy/quant-modeling-desk.timer`).
+
+**Before**: data-ingest must compute the vols of each session by itself (its source
+`options-chain-history-iv`, which was run by hand until then), or the report stops at the last
+session computed. It must also have computed every session since January 2024. Its DAG starts paused:
+
+```bash
+cd ~/data-ingest
+docker compose exec airflow-scheduler airflow dags unpause ingest_options_chain_history_iv
+```
+
+Installing (once, needs root), after the deployment that brings the service. Each step
+runs only if the one before succeeded, so the timer starts only after a first good report.
+That first run computes every day since January 2024: allow up to an hour. It can be stopped, and
+resumes where it was.
+
+```bash
+cd ~/quant-modeling-prod &&
+  sudo cp deploy/quant-modeling-desk.{service,timer} /etc/systemd/system/ &&
+  sudo systemctl daemon-reload &&
+  sudo systemctl start quant-modeling-desk.service &&
+  sudo systemctl enable --now quant-modeling-desk.timer
+```
+
+Then check: `sudo journalctl -u quant-modeling-desk.service -n 20` ends with "report of <date> written",
+and an administrator sees the page. Visitors do not until it is shown from the admin panel.
+To undo: `sudo systemctl disable --now quant-modeling-desk.timer`.
+
+| It takes | |
+|---|---|
+| Processor | 8 cores at most, at the lowest useful priority (`nice 15`): a minute or so each morning, up to an hour the first time |
+| Memory | 4 GB at most (the container's limit); no GPU |
+| Disk | about 30 kB a day kept in `desk/days`, 25 MB for three years. Not in the backups: it is computed again from the closes |
+| Database | read only, four connections at most |
+
+A report that is not renewed says so on the page after four days and a half. A new version of the library that
+changes the last day kept, or the last one with an observation date, makes the next run compute
+every day again, as long as the first one. To force it: delete the folder `desk/days` of the volume.
+
 ## Option history: Postgres tables or Parquet files
 
 The backtests of option strategies (`POST /api/backtest/options`) and

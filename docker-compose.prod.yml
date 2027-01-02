@@ -187,6 +187,55 @@ services:
         # filed under the traces' name and Grafana's trace → logs link works.
         labels: "service.name,com.docker.compose.service"
 
+  # The exotic desk's daily report (WP 40 section 16, the /desk page): a run that
+  # ends, outside the site's container so that it takes nothing of its two cores.
+  # Started by deploy/quant-modeling-desk.timer, in the image the site runs; no
+  # `up` starts it. It reads the market database and writes only qm_data's `desk`.
+  desk:
+    image: ghcr.io/hadrient/quant-modeling:${COMMIT_SHA:-latest}
+    profiles: ["desk"]
+    restart: "no"
+    init: true  # a stop reaches Python, which as PID 1 would ignore it
+    command: nice -n 15 python scripts/desk_report.py --workers 8
+    networks:
+      - dataplatform
+    environment:
+      - QM_DATA_DIR=/app/data
+      - QM_OPTION_HISTORY=${QM_OPTION_HISTORY:-postgres}
+      - QM_OPTION_FILES=/data/option-files
+      - PGHOST=${PGHOST:-data-ingest-postgres}
+      - PGPORT=${PGPORT:-5432}
+      - PGDATABASE=${PGDATABASE:-dataingest}
+      - PGUSER=${PGUSER:-dataingest}
+      - PGPASSWORD=${PGPASSWORD:?set PGPASSWORD in .env (same as data-ingest/.env)}
+      # Eight processes: no library adds threads of its own.
+      - OMP_NUM_THREADS=1
+      - OPENBLAS_NUM_THREADS=1
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - qm_data:/app/data
+      - type: bind
+        source: ${QM_OPTION_FILES_DIR:-./deploy/no-option-files}
+        target: /data/option-files
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      disable: true
+    memswap_limit: 4g
+    deploy:
+      resources:
+        limits:
+          cpus: "8.0"
+          memory: 4g
+          pids: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
   # Outbound-only connection to Cloudflare's edge. No inbound port is opened on
   # the host or the router. The tunnel is dashboard-managed: create it in
   # Cloudflare Zero Trust, add the public hostnames there, paste the token into

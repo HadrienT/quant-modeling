@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dump the self-hosted data (accounts, portfolios, trial ledger): the volume
-# `qm_data`, less the GPU kernel cache. Nobody else backs it up.
+# `qm_data`, less the GPU kernel cache and the exotic desk's report. Nobody else backs it up.
 #
 #   scripts/backup_data.sh /mnt/offsite/quant
 #

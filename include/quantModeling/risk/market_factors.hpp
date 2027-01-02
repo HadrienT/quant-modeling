@@ -24,14 +24,19 @@ namespace quantModeling
         RepoRate, ///< An equity's repo rate, flat: it lowers the forward as a dividend yield does.
         FxSpot,   ///< Value of one unit of a currency in the valuation currency.
         ImpliedVolatility,
+        InflationRate,      ///< Continuously compounded zero breakeven rate at a pillar.
+        CrossCurrencyBasis, ///< Zero spread over a currency's curve when funded in another, at a pillar.
+        CommodityForward,   ///< Forward price of a commodity at a pillar.
     };
 
     /// What an implied volatility is of.
     enum class VolatilityOf
     {
-        Equity, ///< Lognormal.
-        Fx,     ///< Lognormal, of a pair of currencies.
-        Rate,   ///< Normal, of a forward swap rate.
+        Equity,    ///< Lognormal.
+        Fx,        ///< Lognormal, of a pair of currencies.
+        Rate,      ///< Normal, of a forward swap rate.
+        Commodity, ///< Lognormal, of a forward price.
+        Credit,    ///< Lognormal, of an issuer's or an index's forward CDS spread.
     };
 
     /// The derivative of a value in one market input.
@@ -41,7 +46,10 @@ namespace quantModeling
         /// The curve, issuer, equity, currency or volatility.
         std::string name;
         /// Zero rates and rate volatilities: the currency. FX volatilities:
-        /// the pair, "EUR_USD". Equity volatilities: the equity.
+        /// the pair, "EUR_USD". Equity, commodity and credit volatilities:
+        /// the equity, the commodity, the issuer. Inflation: the currency. A
+        /// cross-currency basis: its currency, then the one it is over,
+        /// "JPY_USD".
         std::string underlying;
         /// The pillar of a curve or an issuer, the expiry of a volatility.
         Time time = 0.0;
@@ -65,10 +73,11 @@ namespace quantModeling
     {
         enum class Kind
         {
-            Rates,   ///< Every zero rate of a currency, by `size`.
-            Spreads, ///< Every spread of an issuer, by `size`.
-            Equity,  ///< A spot, relative.
-            Fx,      ///< A currency against the valuation currency, relative.
+            Rates,     ///< Every zero rate of a currency, by `size`.
+            Spreads,   ///< Every spread of an issuer, by `size`, below zero included.
+            Equity,    ///< A spot, relative.
+            Fx,        ///< A currency against the valuation currency, relative.
+            Commodity, ///< Every forward price of a commodity, relative.
         };
         Kind kind = Kind::Rates;
         std::string name;

@@ -2899,6 +2899,472 @@
         "title": "DerivativeSpec",
         "type": "object"
       },
+      "DeskBook": {
+        "description": "The ladder under one hedge.",
+        "properties": {
+          "costs": {
+            "description": "Over the sessions shown, holes included.",
+            "title": "Costs",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DeskDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "holes": {
+            "items": {
+              "$ref": "#/components/schemas/DeskHole"
+            },
+            "title": "Holes",
+            "type": "array"
+          },
+          "key": {
+            "enum": [
+              "vega",
+              "spot"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeskTest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: too few days."
+          }
+        },
+        "required": [
+          "key",
+          "days",
+          "holes",
+          "test",
+          "costs"
+        ],
+        "title": "DeskBook",
+        "type": "object"
+      },
+      "DeskDay": {
+        "properties": {
+          "actual": {
+            "title": "Actual",
+            "type": "integer"
+          },
+          "costs": {
+            "description": "Of the trades that set the day's hedge, and of those that close the hedge of a note that ends. Not in the P&L above.",
+            "title": "Costs",
+            "type": "integer"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "explained": {
+            "title": "Explained",
+            "type": "integer"
+          },
+          "hedge_lines_left_out": {
+            "description": "Hedge lines without a quote at both closes: not in the P&L.",
+            "title": "Hedge Lines Left Out",
+            "type": "integer"
+          },
+          "notes": {
+            "description": "Alive over the day.",
+            "title": "Notes",
+            "type": "integer"
+          },
+          "notes_left_out": {
+            "description": "Of them, those the model cannot mark that day: not in the P&L.",
+            "title": "Notes Left Out",
+            "type": "integer"
+          },
+          "one_session": {
+            "description": "False: it spans closes that are missing.",
+            "title": "One Session",
+            "type": "boolean"
+          },
+          "since": {
+            "description": "The close the P&L starts from.",
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/DeskTerms"
+          },
+          "unexplained": {
+            "description": "actual - explained",
+            "title": "Unexplained",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "since",
+          "one_session",
+          "actual",
+          "explained",
+          "unexplained",
+          "terms",
+          "costs",
+          "notes",
+          "notes_left_out",
+          "hedge_lines_left_out"
+        ],
+        "title": "DeskDay",
+        "type": "object"
+      },
+      "DeskEnded": {
+        "description": "A note that ended over the sessions shown.",
+        "properties": {
+          "ended": {
+            "format": "date",
+            "title": "Ended",
+            "type": "string"
+          },
+          "final_cash": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "What the desk is left with, costs included, under each hedge.",
+            "propertyNames": {
+              "enum": [
+                "vega",
+                "spot"
+              ]
+            },
+            "title": "Final Cash",
+            "type": "object"
+          },
+          "issued": {
+            "format": "date",
+            "title": "Issued",
+            "type": "string"
+          },
+          "paid": {
+            "description": "% of the notional.",
+            "title": "Paid",
+            "type": "number"
+          },
+          "recalled": {
+            "title": "Recalled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "issued",
+          "ended",
+          "recalled",
+          "paid",
+          "final_cash"
+        ],
+        "title": "DeskEnded",
+        "type": "object"
+      },
+      "DeskHole": {
+        "description": "A session without a P&L.",
+        "properties": {
+          "costs": {
+            "description": "The hedge is traded all the same.",
+            "title": "Costs",
+            "type": "integer"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_quotes",
+              "model_refused",
+              "poor_fit",
+              "unstable_fit"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "reason",
+          "costs"
+        ],
+        "title": "DeskHole",
+        "type": "object"
+      },
+      "DeskNote": {
+        "description": "A note alive at the last close.",
+        "properties": {
+          "coupon": {
+            "description": "% of the notional, per half-year.",
+            "title": "Coupon",
+            "type": "number"
+          },
+          "ends": {
+            "format": "date",
+            "title": "Ends",
+            "type": "string"
+          },
+          "issued": {
+            "format": "date",
+            "title": "Issued",
+            "type": "string"
+          },
+          "level": {
+            "description": "The index, % of its level at issue, to 0.1. Recalled at 100.",
+            "title": "Level",
+            "type": "number"
+          },
+          "next_observation": {
+            "format": "date",
+            "title": "Next Observation",
+            "type": "string"
+          },
+          "observations_left": {
+            "title": "Observations Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issued",
+          "ends",
+          "next_observation",
+          "observations_left",
+          "coupon",
+          "level"
+        ],
+        "title": "DeskNote",
+        "type": "object"
+      },
+      "DeskReportResponse": {
+        "properties": {
+          "books": {
+            "items": {
+              "$ref": "#/components/schemas/DeskBook"
+            },
+            "title": "Books",
+            "type": "array"
+          },
+          "ended": {
+            "items": {
+              "$ref": "#/components/schemas/DeskEnded"
+            },
+            "title": "Ended",
+            "type": "array"
+          },
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "format": {
+            "const": "quant-modeling.desk.v1",
+            "title": "Format",
+            "type": "string"
+          },
+          "last": {
+            "description": "The last close.",
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          },
+          "late": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the report is not the latest, or None.",
+            "title": "Late"
+          },
+          "methodology": {
+            "items": {
+              "$ref": "#/components/schemas/MethodologySection"
+            },
+            "title": "Methodology",
+            "type": "array"
+          },
+          "not_sold": {
+            "description": "Since the start: months where no coupon made the note worth its notional.",
+            "title": "Not Sold",
+            "type": "integer"
+          },
+          "note_notional": {
+            "title": "Note Notional",
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/DeskNote"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "protection": {
+            "description": "% of the level at issue.",
+            "title": "Protection",
+            "type": "number"
+          },
+          "started": {
+            "description": "The first note was sold after this close.",
+            "format": "date",
+            "title": "Started",
+            "type": "string"
+          },
+          "written_at": {
+            "format": "date-time",
+            "title": "Written At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "written_at",
+          "started",
+          "first",
+          "last",
+          "note_notional",
+          "protection",
+          "books",
+          "notes",
+          "ended",
+          "not_sold",
+          "late",
+          "methodology"
+        ],
+        "title": "DeskReportResponse",
+        "type": "object"
+      },
+      "DeskTerms": {
+        "description": "The explained P&L by cause, dollars.",
+        "properties": {
+          "delta": {
+            "title": "Delta",
+            "type": "integer"
+          },
+          "dividend": {
+            "title": "Dividend",
+            "type": "integer"
+          },
+          "event": {
+            "description": "What an observation date moved beyond the greeks of the day before.",
+            "title": "Event",
+            "type": "integer"
+          },
+          "gamma": {
+            "title": "Gamma",
+            "type": "integer"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "integer"
+          },
+          "theta": {
+            "title": "Theta",
+            "type": "integer"
+          },
+          "vanna": {
+            "title": "Vanna",
+            "type": "integer"
+          },
+          "vega_curvature": {
+            "title": "Vega Curvature",
+            "type": "integer"
+          },
+          "vega_level": {
+            "title": "Vega Level",
+            "type": "integer"
+          },
+          "vega_roll": {
+            "title": "Vega Roll",
+            "type": "integer"
+          },
+          "vega_skew": {
+            "title": "Vega Skew",
+            "type": "integer"
+          },
+          "volga": {
+            "title": "Volga",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "theta",
+          "delta",
+          "gamma",
+          "vega_roll",
+          "vega_level",
+          "vega_skew",
+          "vega_curvature",
+          "vanna",
+          "volga",
+          "rate",
+          "dividend",
+          "event"
+        ],
+        "title": "DeskTerms",
+        "type": "object"
+      },
+      "DeskTest": {
+        "description": "The P&L attribution test of MAR32 over the sessions shown.",
+        "properties": {
+          "correlation": {
+            "description": "Spearman's.",
+            "title": "Correlation",
+            "type": "number"
+          },
+          "days": {
+            "description": "Those of one session, out of the ones shown.",
+            "title": "Days",
+            "type": "integer"
+          },
+          "distance": {
+            "description": "Kolmogorov-Smirnov's.",
+            "title": "Distance",
+            "type": "number"
+          },
+          "max_distance": {
+            "title": "Max Distance",
+            "type": "number"
+          },
+          "min_correlation": {
+            "title": "Min Correlation",
+            "type": "number"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "unexplained_share": {
+            "description": "sd of the unexplained over sd of the actual P&L.",
+            "title": "Unexplained Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "days",
+          "correlation",
+          "min_correlation",
+          "distance",
+          "max_distance",
+          "passed",
+          "unexplained_share"
+        ],
+        "title": "DeskTest",
+        "type": "object"
+      },
       "DispersedForwards": {
         "description": "The days a contract was held, opened or postponed on a forward that\ndata-ingest rejected because the expiry's quotes disagree by more than\ntheir spread.",
         "properties": {
@@ -25317,6 +25783,31 @@
           }
         },
         "summary": "Credit Spreads Overview"
+      }
+    },
+    "/api/desk/report": {
+      "get": {
+        "description": "The daily P&L of a simulated ladder of autocallables, by cause, with what\nthe explain leaves unexplained.",
+        "operationId": "desk_report",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "description": "No report yet, or not one this build reads."
+          }
+        },
+        "summary": "Desk Report",
+        "tags": [
+          "desk"
+        ]
       }
     },
     "/api/frtb/capital": {

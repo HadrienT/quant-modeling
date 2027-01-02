@@ -28,6 +28,7 @@ HIDEABLE_PAGES: tuple[str, ...] = (
     "/market-making",
     "/xva",
     "/frtb",
+    "/desk",
     "/simulation",
     "/portfolio",
     "/backtest",
@@ -38,7 +39,7 @@ HIDEABLE_PAGES: tuple[str, ...] = (
 )
 
 #: Hidden until an administrator shows them: pages delivered but not opened yet.
-HIDDEN_AT_FIRST: tuple[str, ...] = ("/frtb",)
+HIDDEN_AT_FIRST: tuple[str, ...] = ("/frtb", "/desk")
 
 _KEY = "site/pages"
 

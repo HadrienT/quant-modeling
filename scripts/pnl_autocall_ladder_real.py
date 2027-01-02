@@ -52,9 +52,11 @@ import pickle
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -69,6 +71,7 @@ from pnl_explain_study import (  # noqa: E402
     MAX_DISTANCE,
     MIN_CORRELATION,
     PILLARS,
+    TERMS,
     Line,
     attribution,
 )
@@ -176,7 +179,7 @@ def chain(sessions: list[date], days: dict) -> tuple[list[Pair], int]:
                 break
     if not length:
         return [], len(sessions)
-    i = max(length, key=length.get)
+    i = max(length, key=lambda i: (length[i], i))  # as many days: the later close
     pairs = []
     while (p := before[i]) is not None:
         pairs.append(p)
@@ -203,8 +206,9 @@ class Note:
         return f"N{self.first}"
 
     def request(self, i: int, pairs: list[Pair]) -> dict:
-        """The note as the library sees it at the open of pair i, sold."""
-        now = pairs[i].a.as_of
+        """The note as the library sees it at the open of pair i, sold; at the last
+        close when i is one past the pairs."""
+        now = pairs[i].a.as_of if i < len(pairs) else pairs[-1].b.as_of
         left = [t for t in self.dates if t > now]
         return {
             "key": self.key,
@@ -224,10 +228,15 @@ def add_months(d: date, n: int) -> date:
     return min(first + timedelta(days=d.day - 1), following - timedelta(days=1))
 
 
-def issue(pairs: list[Pair]) -> list[Note]:
+#: The close of the first session on or after a date, as far as is known.
+Calendar = Callable[[date], datetime]
+
+
+def issue(pairs: list[Pair], calendar: Calendar | None = None) -> list[Note]:
     """One on the first usable session of each month. An observation falls on the
     first usable session of its date or after; those past the last close keep
-    the calendar's date."""
+    the calendar's date, or with `calendar` the session's, so that the terms of a note
+    do not change when the session comes."""
     closes = [p.b.date for p in pairs]
     notes, month = [], None
     for i, p in enumerate(pairs):
@@ -242,6 +251,12 @@ def issue(pairs: list[Pair]) -> list[Note]:
             if j < len(pairs):
                 observed.append(j)
                 dates.append(pairs[j].b.as_of)
+            elif calendar is not None:
+                # Gone by without a usable close: the next session's, once stored.
+                after = pairs[-1].b
+                if (at := calendar(due)) <= after.as_of:
+                    at = calendar(after.date + timedelta(days=1))
+                dates.append(at)
             else:
                 dates.append(p.a.as_of + (due - d))
         notes.append(Note(i, p.a.spot, observed, dates))
@@ -424,6 +439,9 @@ class Account:
     spreads: dict = field(default_factory=dict)
     seen: Counter = field(default_factory=Counter)
     daily: dict = field(default_factory=dict)  # pair -> (actual, explained)
+    terms: dict = field(default_factory=dict)  # pair -> one amount a term of TERMS
+    out: dict = field(default_factory=dict)  # pair -> hedge lines without a mark
+    spent: Counter = field(default_factory=Counter)  # the costs, by close of a pair
 
     def trade(self, p: Pair, end: str, target: dict) -> None:
         for line in dict.fromkeys([*self.options, *target]):
@@ -431,8 +449,12 @@ class Account:
             c = contract(p, end, line)
             self.note_spread(line, c)
             self.cash -= change * c.price
-            self.costs += abs(change) * self.spreads.get(line, 0.0)
+            self.pay(p, abs(change) * self.spreads.get(line, 0.0))
         self.options = {k: q for k, q in target.items() if q != 0.0}
+
+    def pay(self, p: Pair, cost: float) -> None:
+        self.costs += cost
+        self.spent[p.b.date] += cost
 
     def note_spread(self, line: Listed, c: Contract) -> None:
         if c.half_spread is not None:
@@ -441,14 +463,14 @@ class Account:
     def set_forward(self, p: Pair, end: str, expiry: date | None, q: float) -> None:
         before = self.forward
         if before is not None and (expiry != before[0]):
-            self.costs += FORWARD_COST * abs(before[1]) * forward_price(p, end, before)
+            self.pay(p, FORWARD_COST * abs(before[1]) * forward_price(p, end, before))
             before = None
         if expiry is None:
             self.forward = None
             return
         change = q - (before[1] if before else 0.0)
         self.forward = (expiry, q)
-        self.costs += FORWARD_COST * abs(change) * forward_price(p, end, self.forward)
+        self.pay(p, FORWARD_COST * abs(change) * forward_price(p, end, self.forward))
 
 
 def forward_price(p: Pair, end: str, held: tuple[date, float]) -> float:
@@ -470,9 +492,10 @@ def forward_expiry(p: Pair) -> date | None:
     return next((e for e in both if e.month % 3 == 0), both[0] if both else None)
 
 
-def explained_hedge(p: Pair, account: Account) -> tuple[float, float, int]:
-    """(actual, explained) of the hedge over the pair, by explain_book, over the
-    lines whose expiry is stored at both closes; and how many are not."""
+def explained_hedge(p: Pair, account: Account) -> tuple[float, float, np.ndarray, int]:
+    """(actual, explained, its terms) of the hedge over the pair, by explain_book, over
+    the lines whose expiry is stored at both closes; and how many are not."""
+    nothing = np.zeros(len(TERMS))
     lines = [x for x in account.options if x.expiry in p.a.expiries]
     lines = [x for x in lines if x.expiry in p.b.expiries]
     expiry, q = account.forward or (None, 0.0)
@@ -482,7 +505,7 @@ def explained_hedge(p: Pair, account: Account) -> tuple[float, float, int]:
         expiry = None
     if expiry is None:
         if not lines:
-            return 0.0, 0.0, left_out
+            return 0.0, 0.0, nothing, left_out
         future, q = lines[0].expiry, 0.0
     else:
         future = expiry
@@ -496,13 +519,17 @@ def explained_hedge(p: Pair, account: Account) -> tuple[float, float, int]:
     try:
         answer = qm.explain_book(request)["positions"]
     except qm.InvalidInput:
-        return 0.0, 0.0, left_out + len(lines) + 1
+        return 0.0, 0.0, nothing, left_out + len(lines) + 1
     weights = {x.key: account.options[x] for x in lines} | {"F": q}
     return (
         *(
             sum(w * answer[k][f] for k, w in weights.items()) / MULTIPLIER
             for f in ("actual", "explained")
         ),
+        np.array(
+            [sum(w * answer[k]["terms"][t] for k, w in weights.items()) for t in TERMS]
+        )
+        / MULTIPLIER,
         left_out,
     )
 
@@ -537,7 +564,7 @@ def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Acco
                 here = forward_price(p, "open", (expiry, 0.0)) / p.a.spot
                 account.set_forward(p, "open", expiry, -delta / here)
         # The day.
-        actual, explained, left_out = explained_hedge(p, account)
+        actual, explained, terms, left_out = explained_hedge(p, account)
         account.seen["lines"] += len(account.options) + (account.forward is not None)
         account.seen["left out"] += left_out
         if g is not None and g["marked"]:
@@ -547,6 +574,8 @@ def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Acco
                 g["explained"] + explained,
                 g["explained"] - event + explained,
             )
+            account.terms[i] = np.array([g["terms"][t] for t in TERMS]) + terms
+            account.out[i] = left_out
         grown = math.exp(curve_value(p.open, "rates", CASH_RATE) * p.elapsed)
         account.cash *= grown
         account.costs *= grown
@@ -555,11 +584,13 @@ def run_account(note: Note, hedge: str, pairs: list[Pair], greeks: dict) -> Acco
                 p, "open", account.forward
             )
             account.cash += account.forward[1] * move
-    p = pairs[end]
+    p, spent = pairs[end], Counter(account.spent)
     account.trade(p, "close", {})
     account.set_forward(p, "close", None, 0.0)
     if note.last is not None:
         account.cash -= note.paid
+    else:  # alive: its hedge was sold to value it, not in fact
+        account.spent = spent
     return account
 
 
@@ -637,7 +668,7 @@ def _explain(i: int) -> tuple[int, Explained]:
         try:
             fits = here, misfit(p.close)
             out = qm.explain_notes(requests, p.open, p.close, p.elapsed)
-            on = [n for n in live if n.last != i and i + 1 < len(PAIRS)]
+            on = [n for n in live if n.last != i]
             after = steady(p.close, [n.request(i + 1, PAIRS) for n in on], None)
         except qm.InvalidInput:  # the close's doing, or the next lines raise too
             alone = at_the_open(p, requests)
@@ -661,16 +692,25 @@ def _explain(i: int) -> tuple[int, Explained]:
     return i, Explained(notes, fits, len(keys - (good & after)))
 
 
-def _accounts(k: int) -> dict[str, Account]:
-    return {h: run_account(NOTES[k], h, PAIRS, GREEKS[k]) for h in HEDGES}
+def _accounts(hedges: tuple[str, ...], k: int) -> dict[str, Account]:
+    return {h: run_account(NOTES[k], h, PAIRS, GREEKS[k]) for h in hedges}
 
 
-def replay(sessions: list[date], days: dict, workers: int) -> dict:
+def replay(
+    sessions: list[date],
+    days: dict,
+    workers: int,
+    hedges: tuple[str, ...] = HEDGES,
+    calendar: Calendar | None = None,
+    explain: Callable | None = None,
+) -> dict:
+    """`explain(each)` gives `_explain` of every pair, for a caller that keeps its
+    answers from one run to the next (scripts/desk_report.py)."""
     global PAIRS, NOTES, GREEKS
     PAIRS, skipped = chain(sessions, days)
     if not PAIRS:
         raise RuntimeError("no two usable sessions in a row")
-    NOTES = issue(PAIRS)
+    NOTES = issue(PAIRS, calendar)
 
     def each(job, tasks: list, chunk: int = 1) -> list:
         if workers == 1:
@@ -694,14 +734,16 @@ def replay(sessions: list[date], days: dict, workers: int) -> dict:
     )
     if not over:
         raise RuntimeError("no note is over: nothing to judge")
-    started, fits, refused, misfits, jumps = time.monotonic(), [], 0, [], Counter()
+    started, fits, misfits, jumps = time.monotonic(), [], [], Counter()
+    refused = []
     GREEKS = {k: {} for k in range(len(NOTES))}
     of = {n.key: k for k, n in enumerate(NOTES)}
-    for i, x in each(_explain, list(range(len(PAIRS))), 4):
+    answers = explain(each) if explain else each(_explain, list(range(len(PAIRS))), 4)
+    for i, x in answers:
         for key, g in x.notes.items():
             GREEKS[of[key]][i] = g
         if x.refused:
-            refused += 1
+            refused.append(PAIRS[i].b.date.isoformat())
             continue
         fits.append(max(x.fits))
         if fits[-1] > FIT_LIMIT:
@@ -709,16 +751,17 @@ def replay(sessions: list[date], days: dict, workers: int) -> dict:
         elif x.jumped:
             jumps[PAIRS[i].b.date.isoformat()] = x.jumped
     print(f"notes explained in {time.monotonic() - started:.0f} s", file=sys.stderr)
-    accounts = each(_accounts, list(range(len(NOTES))))
+    accounts = each(partial(_accounts, hedges), list(range(len(NOTES))))
     return {
         "skipped": skipped,
-        "refused": refused,
+        "refused": len(refused),
+        "refused days": refused,
         "misfits": misfits,
         "jumps": dict(jumps),
         "unissued": unissued,
-        "note days": sum(a["spot"].seen["days"] for a in accounts),
-        "ratios of the day before": sum(a["spot"].seen["kept"] for a in accounts),
-        "not hedged": sum(a["spot"].seen["not hedged"] for a in accounts),
+        "note days": sum(a[hedges[0]].seen["days"] for a in accounts),
+        "ratios of the day before": sum(a[hedges[0]].seen["kept"] for a in accounts),
+        "not hedged": sum(a[hedges[0]].seen["not hedged"] for a in accounts),
         "fit_error": [float(np.median(fits)), float(np.max(fits))],
         "accounts": accounts,
         "pairs": PAIRS,
@@ -898,13 +941,14 @@ def report(s: dict) -> str:
 def _load(year: int) -> tuple[list[date], dict]:
     sys.path.insert(0, str(ROOT / "api"))
     import psycopg
-    from app import db
+    from app import db, option_history
 
+    files = option_history.files_root()
     with psycopg.connect(db._dsn()) as conn:
         conn.read_only = True
         conn.execute("SET max_parallel_workers_per_gather = 0")
         return real.read_days(
-            conn, real.source_of(year), date(year, 1, 1), date(year, 12, 31)
+            conn, real.source_of(year), date(year, 1, 1), date(year, 12, 31), files
         )
 
 

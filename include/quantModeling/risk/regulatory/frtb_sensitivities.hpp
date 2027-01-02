@@ -49,6 +49,7 @@ namespace quantModeling::frtb
         };
         std::map<std::string, std::string> equity_buckets; ///< By equity.
         std::map<std::string, Issuer> issuers;             ///< By issuer of the market.
+        std::map<std::string, std::string> commodity_buckets;
     };
 
     /**
@@ -72,8 +73,9 @@ namespace quantModeling::frtb
      *        Art. 325g(1), 325ax(4) to (6)).
      *
      * One factor per currency of rates (every curve of it moved in parallel),
-     * per issuer (every tenor), per equity spot and per foreign currency; none
-     * for repo rates (Art. 325l(8), 325m(3), 325o(4), 325q(3)). In the US that is
+     * per issuer (every tenor), per equity spot, per commodity (every tenor)
+     * and per foreign currency; none for inflation and cross-currency basis
+     * rates, nor for repo rates (Art. 325l(8), 325m(3), 325o(4), 325q(3)). In the US that is
      * the election of § .209(d)(1), one curve per currency, and not the default
      * of one factor per curve (§ .208(b)(3)). A currency that
      * the trade reads through two foreign ones is divided by 1.5: it does not

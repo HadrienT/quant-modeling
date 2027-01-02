@@ -33,6 +33,10 @@
  *    central differences of the converged price in the rate, the carry and
  *    the volatility, as BSAmericanAloEngine: the library has no adjoint of the
  *    exercise boundary.
+ *
+ * An autocallable is a recursion of one-dimensional integrals with the jumps
+ * of each date integrated in closed form, so what is left is smooth and the
+ * tape goes through the quadrature.
  */
 
 namespace quantModeling
@@ -69,6 +73,9 @@ namespace quantModeling
         /// Years of premium a CDS quote accrues over a calendar year: ACT/360,
         /// as the standard contract.
         Real premium_year = 365.0 / 360.0;
+        /// Set by shocked(): its spreads may then be zero or negative, which a
+        /// quote's are refused.
+        bool shocked = false;
     };
 
     struct VolatilityQuote
@@ -80,6 +87,21 @@ namespace quantModeling
         Real level = 0.0;
     };
 
+    /// Forward prices at pillars, linear between two of them and flat outside.
+    struct CommodityQuote
+    {
+        std::string currency;
+        std::vector<Time> times;
+        std::vector<Real> prices;
+    };
+
+    /// What funding in another currency adds to the zero rates of `currency`.
+    struct BasisQuote
+    {
+        ZeroRates spreads;
+        std::string over; ///< The other currency.
+    };
+
     struct TradeMarket
     {
         std::string currency; ///< Of every value.
@@ -88,6 +110,10 @@ namespace quantModeling
         std::map<std::string, Real> fx; ///< One unit of a currency, in `currency`.
         std::map<std::string, IssuerQuote> issuers;
         std::map<std::string, VolatilityQuote> volatilities;
+        /// Zero breakeven rates of a price index, interpolated as a curve.
+        std::map<std::string, ZeroRates> inflation;
+        std::map<std::string, BasisQuote> basis;
+        std::map<std::string, CommodityQuote> commodities;
     };
 
     struct CashTrade
@@ -117,6 +143,53 @@ namespace quantModeling
         std::string equity;
         std::string curve;
         std::string volatility;
+        Real quantity = 0.0;
+        Real strike = 0.0;
+        Time expiry = 0.0;
+        bool is_call = true;
+    };
+
+    /// Black-Scholes on the forward: an index option, or an OTC option that the
+    /// terms make European.
+    struct EuropeanOptionTrade : AmericanOptionTrade
+    {
+    };
+
+    /**
+     * An autocallable note (phoenix, no memory) on one equity, held. At each
+     * observation date the coupon is paid if the spot is at or above
+     * `coupon_barrier`, and the note is repaid at par and stops if it is at or
+     * above `autocall`. At the last date the capital comes back whole from
+     * `protection` up and in proportion S / `initial` under it. The three
+     * levels are fractions of `initial`.
+     *
+     * Black-Scholes with one volatility, quoted at the last observation date.
+     */
+    struct AutocallTrade
+    {
+        std::string equity, curve, volatility;
+        Real notional = 0.0;
+        Real initial = 0.0;
+        Real coupon = 0.0;
+        Real autocall = 1.0, coupon_barrier = 0.0, protection = 0.0;
+        /// (observation, payment), increasing.
+        std::vector<std::pair<Time, Time>> dates;
+    };
+
+    /// quantity (F(expiry) - strike), paid at the expiry.
+    struct CommodityForwardTrade
+    {
+        std::string commodity, curve;
+        Real quantity = 0.0;
+        Real strike = 0.0;
+        Time expiry = 0.0;
+    };
+
+    /// American, on the forward price at the expiry: no carry, so the rate
+    /// enters through the discounting alone.
+    struct CommodityOptionTrade
+    {
+        std::string commodity, curve, volatility;
         Real quantity = 0.0;
         Real strike = 0.0;
         Time expiry = 0.0;
@@ -167,14 +240,84 @@ namespace quantModeling
         CashFlows flows;
     };
 
+    /**
+     * Flows linked to a price index, and fixed ones: an inflation bond (with an
+     * issuer) or swap (without). An indexed flow is an amount at today's index
+     * level, which grows at the breakeven rate until its fixing. No deflation
+     * floor.
+     */
+    struct InflationTrade
+    {
+        struct Flow
+        {
+            Time growth = 0.0; ///< From the last index known to the one of the fixing.
+            Time payment = 0.0;
+            Real amount = 0.0;
+        };
+        std::string currency, curve, inflation, issuer;
+        std::vector<Flow> indexed;
+        CashFlows fixed;
+    };
+
+    /**
+     * A floating rate note with a cap and a floor on its coupon, held. Each
+     * coupon still to fix is notional accrual min(max(F + margin, floor), cap),
+     * on a normal volatility of its own; `known` holds the coupon in progress
+     * and the principal. Discounted on `discount` and the issuer's spread.
+     */
+    struct CollaredNoteTrade
+    {
+        std::string currency, discount, projection, issuer;
+        Real notional = 0.0;
+        Real margin = 0.0, cap = 0.0, floor = 0.0;
+        std::vector<CouponPeriod> coupons;
+        std::vector<std::string> volatilities; ///< One per coupon, at its start.
+        CashFlows known;
+    };
+
+    /**
+     * A cross-currency swap of two compounded overnight legs, the notional of
+     * the foreign one reset at the spot rate at each period's start, seen in
+     * the currency of the constant notional. That leg is worth par at each
+     * start, and so is the foreign one but for the basis b of its currency over
+     * the first: the value is Σ N P(s_i) (e^{-(b(e_i) e_i - b(s_i) s_i)} - 1), for
+     * the receiver of the foreign leg. No exchange rate enters before the first
+     * period starts. The payment lag of two days is left out.
+     */
+    struct ResettingSwapTrade
+    {
+        std::string currency, curve, basis;
+        Real notional = 0.0;
+        bool receive_foreign = true;
+        std::vector<std::pair<Time, Time>> periods; ///< None started.
+    };
+
     struct CdsTrade
     {
         std::string currency, curve, issuer;
         CreditDefaultSwap cds;
     };
 
+    /**
+     * A European option on a CDS, by Black's formula on the forward spread,
+     * with the risky annuity from the expiry as numeraire (O'Kane 2008, ch. 9
+     * and 11). `cds` starts at the expiry (accrual and protection). On an index
+     * (`front_end_protection`) the option does not knock out: a default before
+     * the expiry is settled at it, and raises the forward by its expected loss.
+     * The strike is a spread, exchanged through the forward annuity.
+     */
+    struct CdsOptionTrade
+    {
+        std::string currency, curve, issuer, volatility;
+        CreditDefaultSwap cds; ///< protection_buyer: a payer.
+        Real quantity = 1.0;
+        bool front_end_protection = true;
+    };
+
     using Trade = std::variant<CashTrade, EquityTrade, EquityFutureTrade, AmericanOptionTrade, FxTrade, SwapTrade,
-                               SwaptionTrade, BondTrade, CdsTrade>;
+                               SwaptionTrade, BondTrade, CdsTrade, EuropeanOptionTrade, AutocallTrade,
+                               CommodityForwardTrade, CommodityOptionTrade, InflationTrade, CollaredNoteTrade,
+                               ResettingSwapTrade, CdsOptionTrade>;
 
     /// @throws InvalidInput when the trade names an input the market does not
     ///         have.

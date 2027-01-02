@@ -10,6 +10,7 @@ import {
 	EyeOff,
 	History,
 	Layers,
+	NotebookText,
 	Scale,
 	ShieldAlert,
 	Waves,
@@ -28,6 +29,7 @@ type Feature = {
 		| "/market-making"
 		| "/xva"
 		| "/frtb"
+		| "/desk"
 		| "/simulation"
 		| "/portfolio"
 		| "/backtest"
@@ -79,6 +81,12 @@ const FEATURES: Feature[] = [
 		title: "FRTB",
 		icon: Scale,
 		text: "The market risk capital of a trial portfolio under the standardised approach of Basel, the EU, the UK and the US, charge by charge.",
+	},
+	{
+		to: "/desk",
+		title: "Exotic desk",
+		icon: NotebookText,
+		text: "A simulated ladder of autocallables hedged on real closes: each session's P&L by cause, and what stays unexplained.",
 	},
 	{
 		to: "/visualize",

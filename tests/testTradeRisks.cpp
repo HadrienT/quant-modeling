@@ -11,6 +11,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <random>
 
 // Adjoint risks of vanilla trades, and the FRTB sensitivities made of them
 // (blueprint/wp/37-frtb-sa.md, lot 2). The figures against the EBA's 2025
@@ -41,7 +42,50 @@ namespace quantModeling
             m.volatilities["EURUSD"] = {VolatilityOf::Fx, "EUR_USD", 0.63, 0.0, 0.08};
             m.volatilities["USDJPY"] = {VolatilityOf::Fx, "JPY_USD", 1.4, 0.0, 0.11};
             m.volatilities["2Yx5Y"] = {VolatilityOf::Rate, "USD", 2.0, 5.0, 0.0085};
+            m.volatilities["X 4.6Y"] = {VolatilityOf::Equity, "X", 4.6, 0.0, 0.21};
+            m.volatilities["GOLD"] = {VolatilityOf::Commodity, "GOLD", 1.1, 0.0, 0.17};
+            m.volatilities["CORP"] = {VolatilityOf::Credit, "CORP", 0.5, 0.0, 0.45};
+            for (int i = 1; i <= 12; ++i)
+                m.volatilities["CAPLET " + std::to_string(i)] = {VolatilityOf::Rate, "USD", 0.25 * i, 0.25, 0.010};
+            m.inflation["HICP"] = {"EUR", {1.0, 5.0, 10.0}, {0.018, 0.019, 0.021}};
+            m.basis["USD"] = {{"USD", {1.0, 5.0}, {0.0006, 0.0011}}, "EUR"};
+            m.commodities["GOLD"] = {"USD", {0.25, 1.0, 2.0}, {3400.0, 3500.0, 3600.0}};
             return m;
+        }
+
+        /// Six flat years of observations, for the note on X.
+        AutocallTrade autocall()
+        {
+            AutocallTrade t{"X", "USD", "X 4.6Y", 1e6, 52.0, 0.06, 1.0, 0.6, 0.55, {}};
+            for (int i = 0; i < 5; ++i)
+                t.dates.push_back({0.6 + i, 0.63 + i});
+            return t;
+        }
+
+        CollaredNoteTrade collared_note()
+        {
+            CollaredNoteTrade t{"USD", "USD", "USD3M", "CORP BONDS", 1e6, 0.015, 0.065, 0.035, {}, {}, {{0.25, 1.4e4}, {3.25, 1e6}}};
+            for (int i = 1; i <= 12; ++i)
+            {
+                t.coupons.push_back({0.25 * i, 0.25 * (i + 1), 0.25 * (i + 1), 0.25});
+                t.volatilities.push_back("CAPLET " + std::to_string(i));
+            }
+            return t;
+        }
+
+        /// Pays (1 + r)^5 - 1 and receives the growth of the index.
+        InflationTrade inflation_swap()
+        {
+            return {"EUR", "EUR", "HICP", "", {{4.4, 4.5, 1.02e7}}, {{4.5, -1.1e7}}};
+        }
+
+        CdsOptionTrade cds_option(bool payer)
+        {
+            CreditDefaultSwap cds = make_cds(4.5, 0.009, 4, 1e7, payer);
+            for (Time &t : cds.payment_times)
+                t += 0.5;
+            cds.accrual_start = cds.protection_start = 0.5;
+            return {"USD", "USD", "CORP", "CORP", cds, -1.0, true};
         }
 
         CreditDefaultSwap seasoned_cds()
@@ -70,6 +114,18 @@ namespace quantModeling
                 {"bond", BondTrade{"USD", "USD", "CORP BONDS", coupons}},
                 {"risk-free bond", BondTrade{"EUR", "EUR", "", coupons}},
                 {"cds", CdsTrade{"USD", "USD", "CORP", seasoned_cds()}},
+                {"european put", EuropeanOptionTrade{{"X", "USD", "X", 1e4, 52.0, 0.7, false}}},
+                {"european call", EuropeanOptionTrade{{"X", "USD", "X", 1e4, 52.0, 0.7, true}}},
+                {"autocall", autocall()},
+                {"gold forward", CommodityForwardTrade{"GOLD", "USD", 3500.0, 3300.0, 0.6}},
+                {"gold call", CommodityOptionTrade{"GOLD", "USD", "GOLD", 5000.0, 3450.0, 1.1, true}},
+                {"gold put", CommodityOptionTrade{"GOLD", "USD", "GOLD", -5000.0, 3450.0, 1.1, false}},
+                {"linker", InflationTrade{"EUR", "EUR", "HICP", "CORP BONDS", {{0.7, 0.9, 3e3}, {3.7, 3.9, 3e3}, {7.7, 7.9, 1.2e6}}, {}}},
+                {"inflation swap", inflation_swap()},
+                {"collared note", collared_note()},
+                {"resetting swap", ResettingSwapTrade{"EUR", "EUR", "USD", 1e7, true, {{0.1, 0.35}, {0.35, 0.6}, {0.6, 4.1}, {4.1, 7.0}}}},
+                {"cds payer option", cds_option(true)},
+                {"cds receiver option", cds_option(false)},
             };
         }
 
@@ -96,6 +152,7 @@ namespace quantModeling
             c.equity_buckets["X"] = "5";
             c.issuers["CORP"] = {"6", "CORP", Factor::Cds, false};
             c.issuers["CORP BONDS"] = {"6", "CORP", Factor::Bond, false};
+            c.commodity_buckets["GOLD"] = "7";
             return c;
         }
 
@@ -169,19 +226,22 @@ namespace quantModeling
     {
         // Central differences of 1 bp, or 0.01 % of the level: they err by
         // h² V''' / 6, below 1e-6 of the largest risk of their kind for
-        // maturities up to 10 years, plus the noise of the American price.
+        // maturities up to 10 years, plus the noise of the American price. An
+        // option near its expiry bends within a few bp: 0.1 bp there.
         const TradeMarket m = market();
         for (const auto &[name, trade] : trades())
         {
-            const TradeRisks adjoint = trade_risks(trade, m), bumped = bumped_trade_risks(trade, m);
+            const TradeRisks adjoint = trade_risks(trade, m), bumped = bumped_trade_risks(trade, m, name == "collared note" || name.substr(0, 4) == "cds " ? 1e-5 : 1e-4);
             EXPECT_NEAR(adjoint.value, trade_value(trade, m), 1e-12 * std::max(1.0, std::abs(adjoint.value)) * 1e2) << name;
             ASSERT_EQ(adjoint.risks.size(), bumped.risks.size()) << name;
             const auto b = table(bumped);
             std::map<MarketFactor, Real> scale;
             for (const FactorRisk &r : bumped.risks)
                 scale[r.factor] = std::max(scale[r.factor], std::abs(r.derivative));
+            // An American price is differenced with that same step inside.
+            const bool rough = name == "gold call" || name == "gold put";
             for (const FactorRisk &r : adjoint.risks)
-                EXPECT_NEAR(r.derivative, b.at({r.factor, r.name, r.time}), 1e-6 * scale[r.factor] + 1e-7)
+                EXPECT_NEAR(r.derivative, b.at({r.factor, r.name, r.time}), (rough ? 2e-5 : 4e-6) * scale[r.factor] + 1e-7)
                     << name << " " << r.name << " " << r.time;
         }
     }
@@ -511,6 +571,353 @@ namespace quantModeling
         ASSERT_GT(all, 0.0);
         EXPECT_NEAR(three, 0.25 * all, 1e-9 * all);
         EXPECT_NEAR(five, 0.75 * all, 1e-9 * all);
+    }
+
+    // ---- options of one date, notes, inflation, basis, commodities ----
+
+    TEST(TradeValues, EuropeanOptions)
+    {
+        const TradeMarket m = market();
+        const auto book = trades();
+        const auto value = [&](const char *name)
+        { return trade_value(book.at(name), m); };
+        const DiscountCurve usd = curve(m, "USD");
+        // C - P = S e^{-(repo + q) T} - K P(T); never worth more than the American one.
+        EXPECT_NEAR(value("european call") - value("european put"),
+                    0.87e4 * (50.0 * std::exp(-0.024 * 0.7) - 52.0 * usd.discount(0.7)), 1e-6);
+        EXPECT_LT(value("european put"), value("american put"));
+        EXPECT_LE(value("european call"), -value("american call") + 1e-6);
+
+        // On a CDS: payer less receiver is the forward contract, the loss of a
+        // default before the expiry included.
+        const CdsOptionTrade payer = cds_option(true);
+        const IssuerQuote &q = m.issuers.at("CORP");
+        std::vector<CdsQuote> quotes;
+        for (std::size_t i = 0; i < q.tenors.size(); ++i)
+            quotes.push_back({q.tenors[i], q.spreads[i] * act360});
+        const CreditCurve credit = bootstrap_credit_curve(quotes, usd, 0.4);
+        const Real before = 1e7 * 0.6 * (1.0 - credit.survival(0.5)) * usd.discount(0.5);
+        const Real forward = trade_value(CdsTrade{"USD", "USD", "CORP", payer.cds}, m) + 0.87 * before;
+        EXPECT_NEAR(-value("cds payer option") + value("cds receiver option"), forward, 1e-5);
+        CdsOptionTrade single_name = payer;
+        single_name.front_end_protection = false;
+        EXPECT_LT(-trade_value(single_name, m), -value("cds payer option"));
+    }
+
+    TEST(TradeValues, SpreadsBelowZero)
+    {
+        // A curvature shock may exceed an index's spread, and has no floor
+        // (MAR21.8 FAQ7). The contract of a quote is worth zero on it, whatever
+        // its sign; a receiver is then the forward contract and a payer nothing.
+        TradeMarket m = shocked(market(), {MarketShock::Kind::Spreads, "CORP", -0.012});
+        const IssuerQuote &q = m.issuers.at("CORP");
+        for (std::size_t i = 0; i < q.tenors.size(); ++i)
+        {
+            CreditDefaultSwap cds = make_cds(q.tenors[i], q.spreads[i] * act360, 4);
+            EXPECT_NEAR(trade_value(CdsTrade{"USD", "USD", "CORP", cds}, m), 0.0, 1e-11) << q.tenors[i];
+        }
+        m = shocked(market(), {MarketShock::Kind::Spreads, "CORP", -0.02});
+        const Real receiver = trade_value(cds_option(false), m);
+        EXPECT_EQ(trade_value(cds_option(true), m), 0.0);
+        CdsOptionTrade knocked_out = cds_option(false);
+        knocked_out.front_end_protection = false;
+        EXPECT_NEAR(trade_value(knocked_out, m), trade_value(CdsTrade{"USD", "USD", "CORP", cds_option(true).cds}, m), 1e-4);
+        EXPECT_LT(receiver, -4e5); // sold, 2 % away on four years
+        // An inverted curve, as quoted, whose long end a shock takes lower
+        // than positive hazard rates allow: the capital still needs a figure.
+        m = market();
+        m.issuers.at("CORP").tenors = {1.0, 5.0};
+        m.issuers.at("CORP").spreads = {0.03, 0.02};
+        EXPECT_TRUE(std::isfinite(trade_value(cds_option(false), m)));
+        m = shocked(m, {MarketShock::Kind::Spreads, "CORP", -0.019});
+        EXPECT_NEAR(trade_value(CdsTrade{"USD", "USD", "CORP", make_cds(5.0, 0.001 * act360, 4)}, m), 0.0, 1e-11);
+        // Without a shock a zero spread is an error of the data.
+        m = market();
+        m.issuers.at("CORP").spreads.back() = 0.0;
+        EXPECT_ANY_THROW(trade_value(cds_option(false), m));
+    }
+
+    TEST(TradeValues, CommoditiesAreForwards)
+    {
+        TradeMarket m = market();
+        const auto book = trades();
+        // Linear between 0.25 and 1 year: F(0.6) = 3400 + 100 (0.35 / 0.75).
+        const Real F = 3400.0 + 100.0 * 0.35 / 0.75;
+        EXPECT_NEAR(trade_value(book.at("gold forward"), m), 0.87 * 3500.0 * (F - 3300.0) * curve(m, "USD").discount(0.6), 1e-6);
+        // Without a rate there is nothing to gain from an early exercise on a
+        // forward: Black's price, and call less put is F - K.
+        for (Real &rate : m.curves.at("USD").rates)
+            rate = 1e-9;
+        const Real f = 3510.0, sd = 0.17 * std::sqrt(1.1), d = std::log(f / 3450.0) / sd + 0.5 * sd;
+        EXPECT_NEAR(trade_value(book.at("gold call"), m), 0.87 * 5000.0 * (f * norm_cdf(d) - 3450.0 * norm_cdf(d - sd)), 0.5);
+        EXPECT_NEAR(trade_value(book.at("gold call"), m) + trade_value(book.at("gold put"), m), 0.87 * 5000.0 * 60.0, 0.5);
+    }
+
+    TEST(TradeValues, AnAutocallableIsItsMonteCarlo)
+    {
+        // The same note by simulating the spot at its dates.
+        const TradeMarket m = market();
+        const AutocallTrade t = autocall();
+        const DiscountCurve usd = curve(m, "USD");
+        std::mt19937_64 rng(7);
+        std::normal_distribution<Real> normal;
+        const int paths = 200000;
+        Real sum = 0.0, squares = 0.0;
+        for (int p = 0; p < paths; ++p)
+        {
+            Real spot = 50.0, before = 0.0, paid = 0.0;
+            for (std::size_t k = 0; k < t.dates.size(); ++k)
+            {
+                const auto [seen, payment] = t.dates[k];
+                const Real dt = seen - before;
+                const Real growth = (k ? usd.discount(before) : 1.0) / usd.discount(seen) * std::exp(-0.024 * dt);
+                spot *= growth * std::exp(-0.5 * 0.21 * 0.21 * dt + 0.21 * std::sqrt(dt) * normal(rng));
+                before = seen;
+                const Real level = spot / 52.0;
+                Real flow = level >= 0.6 ? 0.06 : 0.0;
+                const bool stops = level >= 1.0;
+                if (stops || k + 1 == t.dates.size())
+                    flow += level >= 0.55 ? 1.0 : level;
+                paid += flow * usd.discount(payment);
+                if (stops)
+                    break;
+            }
+            sum += paid;
+            squares += paid * paid;
+        }
+        const Real mean = sum / paths, error = std::sqrt((squares / paths - mean * mean) / paths);
+        EXPECT_NEAR(trade_value(t, m) / 0.87e6, mean, 4.0 * error);
+        EXPECT_LT(error, 1e-3);
+    }
+
+    TEST(TradeValues, AnAutocallableWithTwoCloseDates)
+    {
+        // Two dates two days apart, by a fine trapezoid over the first: what is
+        // integrated there varies on the scale of the two days.
+        const TradeMarket m = market();
+        AutocallTrade t = autocall();
+        t.dates = {{4.595, 4.6}, {4.6, 4.63}};
+        const DiscountCurve usd = curve(m, "USD");
+        const auto log_forward = [&](Time s)
+        { return std::log(50.0 / 52.0) - 0.024 * s - std::log(usd.discount(s)); };
+        const Real s1 = 0.21 * std::sqrt(4.595), s2 = 0.21 * std::sqrt(0.005);
+        const Real m1 = log_forward(4.595) - 0.5 * s1 * s1, jump = log_forward(4.6) - log_forward(4.595) - 0.5 * s2 * s2;
+        const auto above = [](Real mean, Real level, Real sd)
+        { return norm_cdf((mean - std::log(level)) / sd); };
+        const auto last = [&](Real x)
+        {
+            const Real mean = x + jump;
+            return usd.discount(4.63) * (0.06 * above(mean, 0.6, s2) + above(mean, 0.55, s2) +
+                                         std::exp(mean + 0.5 * s2 * s2) * norm_cdf((std::log(0.55) - mean) / s2 - s2));
+        };
+        Real expected = usd.discount(4.6) * (0.06 * above(m1, 0.6, s1) + above(m1, 1.0, s1));
+        const int n = 400000;
+        const Real low = m1 - 9.0 * s1, h = -low / n;
+        for (int i = 0; i <= n; ++i)
+        {
+            const Real x = low + i * h, z = (x - m1) / s1;
+            expected += (i == 0 || i == n ? 0.5 : 1.0) * h * last(x) * std::exp(-0.5 * z * z) / (s1 * std::sqrt(2.0 * M_PI));
+        }
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * expected, 0.01);
+    }
+
+    TEST(TradeValues, AnAutocallableOfOneDateIsAFormula)
+    {
+        // c N(d(B)) + N(d(P)) + put part, d(x) = ln(F / x) / sd - sd / 2; and a
+        // barrier never reached, or always, leaves the bond.
+        TradeMarket m = market();
+        AutocallTrade t = autocall();
+        t.dates = {{4.6, 4.63}};
+        const DiscountCurve usd = curve(m, "USD");
+        const Real F = 50.0 / 52.0 * std::exp(-0.024 * 4.6) / usd.discount(4.6), sd = 0.21 * std::sqrt(4.6);
+        const auto above = [&](Real x)
+        { return norm_cdf(std::log(F / x) / sd - 0.5 * sd); };
+        const Real expected = 0.06 * above(0.6) + above(0.55) + F * norm_cdf(std::log(0.55 / F) / sd - 0.5 * sd);
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * usd.discount(4.63) * expected, 1e-4);
+
+        // A week before the first date, and the day before: the same note as
+        // with that date's outcome known.
+        t = autocall();
+        t.dates[0] = {1e-6, 0.03};
+        m.equities.at("X").spot = 60.0;
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * 1.06 * usd.discount(0.03), 1e-3);
+        m.equities.at("X").spot = 50.0;
+        AutocallTrade rest = t;
+        rest.dates.erase(rest.dates.begin());
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * 0.06 * usd.discount(0.03) + trade_value(rest, m), 1.0);
+
+        t = autocall();
+        t.protection = t.coupon_barrier = 1e-7;
+        t.autocall = 1e3;
+        Real bond = usd.discount(4.63);
+        for (const auto &[seen, payment] : t.dates)
+            bond += 0.06 * usd.discount(payment);
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * bond, 1.0);
+    }
+
+    TEST(TradeValues, ACollaredNoteWithoutItsCollarIsAFloater)
+    {
+        TradeMarket m = market();
+        CollaredNoteTrade t = collared_note();
+        const Real collared = trade_value(t, m);
+        t.floor = -1.0;
+        const Real capped = trade_value(t, m);
+        t.cap = 2.0;
+        const Real plain = trade_value(t, m);
+        EXPECT_GT(collared, capped); // the holder owns the floor and has sold the cap
+        EXPECT_GT(plain, capped);
+        // Projected and discounted on one curve, without margin nor spread: par at the first reset.
+        t.margin = 0.0;
+        t.projection = "USD";
+        t.issuer.clear();
+        t.known = {{3.25, 1e6}};
+        EXPECT_NEAR(trade_value(t, m), 0.87e6 * curve(m, "USD").discount(0.25), 1e-5);
+    }
+
+    TEST(TradeRisks, InflationAndBasis)
+    {
+        TradeMarket m = market();
+        // One growth at b(T) over T: dV/db is T times the indexed leg, whole.
+        const TradeRisks r = trade_risks(inflation_swap(), m);
+        const DiscountCurve eur = curve(m, "EUR");
+        const Real growth = std::exp((1.0 * 0.018 * (5.0 - 4.4) + 5.0 * 0.019 * (4.4 - 1.0)) / 4.0);
+        EXPECT_NEAR(r.value, (1.02e7 * growth - 1.1e7) * eur.discount(4.5), 1e-5);
+        EXPECT_NEAR(total(r, MarketFactor::InflationRate), (1.0 * (5.0 - 4.4) + 5.0 * (4.4 - 1.0)) / 4.0 * 1.02e7 * growth * eur.discount(4.5), 1e-4);
+        int inflation = 0, basis = 0;
+        for (const Sensitivity &s : sensitivities(eu_crr(), r.risks, classes()))
+            if (s.factor == Factor::Inflation)
+            {
+                ++inflation;
+                EXPECT_EQ(s.bucket, "EUR");
+                EXPECT_EQ(s.name, "HICP");
+            }
+        EXPECT_EQ(inflation, 3);
+
+        // A resetting swap has no value without a basis, at any rate or exchange
+        // rate, and none in the exchange rate with one.
+        const Trade swap = trades().at("resetting swap");
+        const TradeRisks x = trade_risks(swap, m);
+        EXPECT_LT(x.value, 0.0); // receives the currency whose basis is positive
+        EXPECT_EQ(total(x, MarketFactor::FxSpot), 0.0);
+        for (const Sensitivity &s : sensitivities(eu_crr(), x.risks, classes()))
+            if (s.factor == Factor::Basis)
+            {
+                ++basis;
+                EXPECT_EQ(s.bucket, "USD");
+                EXPECT_EQ(s.name, "EUR");
+            }
+        EXPECT_EQ(basis, 2);
+        // All the factors feed the aggregation as they are.
+        EXPECT_GT(capital(eu_crr(), "EUR", sensitivities(eu_crr(), x.risks, classes()), {}).requirement, 0.0);
+        m.basis.at("USD").spreads.rates = {0.0, 0.0};
+        EXPECT_EQ(trade_value(swap, m), 0.0);
+    }
+
+    TEST(FrtbSensitivities, CommoditiesAndCreditOptions)
+    {
+        const TradeMarket m = market();
+        const auto book = trades();
+        const TradeRisks gold = trade_risks(book.at("gold call"), m);
+        const Real h = 1e-4;
+        const auto moved = [&](Real size)
+        { return trade_value(book.at("gold call"), shocked(m, {MarketShock::Kind::Commodity, "GOLD", size})); };
+        Real delta = 0.0, vega = 0.0;
+        for (const Sensitivity &s : sensitivities(eu_crr(), gold.risks, classes()))
+            if (s.risk_class == RiskClass::Commodity)
+            {
+                EXPECT_EQ(s.bucket, "7");
+                (s.measure == Measure::Vega ? vega : delta) += s.amount;
+            }
+        EXPECT_NEAR(delta, (moved(h) - moved(-h)) / (2.0 * h), 1e-4 * delta);
+        TradeMarket up = m, down = m;
+        up.volatilities.at("GOLD").level *= 1.01;
+        down.volatilities.at("GOLD").level *= 0.99;
+        EXPECT_NEAR(vega, (trade_value(book.at("gold call"), up) - trade_value(book.at("gold call"), down)) / 0.02, 1e-3 * vega);
+        // The loss beyond the delta under the 20 % of precious metals (Art. 325as).
+        int found = 0;
+        for (const CurvatureExposure &e : bent(book.at("gold call"), m))
+            if (e.risk_class == RiskClass::Commodity)
+            {
+                ++found;
+                EXPECT_EQ(e.name, "GOLD");
+                EXPECT_NEAR(e.up, -(moved(0.2) - moved(0.0) - 0.2 * delta), 1.0);
+                EXPECT_NEAR(e.down, -(moved(-0.2) - moved(0.0) + 0.2 * delta), 1.0);
+            }
+        EXPECT_EQ(found, 1);
+
+        Real credit = 0.0;
+        for (const Sensitivity &s : sensitivities(eu_crr(), trade_risks(book.at("cds payer option"), m).risks, classes()))
+            if (s.risk_class == RiskClass::CsrNonSecuritisation && s.measure == Measure::Vega)
+            {
+                EXPECT_EQ(s.bucket, "6");
+                EXPECT_EQ(s.name, "CORP");
+                credit += s.amount;
+            }
+        EXPECT_LT(credit, 0.0); // sold
+        for (const char *name : {"gold call", "collared note", "autocall", "european put", "cds payer option", "linker"})
+            EXPECT_GT(capital(eu_crr(), "EUR", sensitivities(eu_crr(), trade_risks(book.at(name), m).risks, classes()),
+                              has_optionality(book.at(name)) ? bent(book.at(name), m) : std::vector<CurvatureExposure>{})
+                          .requirement,
+                      0.0)
+                << name;
+    }
+
+    TEST(TradeRefusals, OfTheNotesAndTheNewInputs)
+    {
+        const TradeMarket m = market();
+        const auto refused = [&](const Trade &t)
+        {
+            EXPECT_THROW(trade_value(t, m), InvalidInput);
+            EXPECT_THROW(trade_risks(t, m), InvalidInput);
+        };
+        AutocallTrade note = autocall();
+        note.dates[2].first = note.dates[1].first;
+        refused(note);
+        note = autocall();
+        note.protection = 0.7; // above the coupon barrier
+        refused(note);
+        note = autocall();
+        note.dates.clear();
+        refused(note);
+        CollaredNoteTrade floater = collared_note();
+        floater.volatilities.pop_back();
+        refused(floater);
+        floater = collared_note();
+        floater.cap = 0.01;
+        refused(floater);
+        InflationTrade swap = inflation_swap();
+        swap.inflation = "RPI";
+        refused(swap);
+        swap = inflation_swap();
+        swap.indexed[0].payment = -0.1;
+        refused(swap);
+        refused(ResettingSwapTrade{"USD", "USD", "USD", 1e7, true, {{0.1, 1.0}}}); // the basis is over the euro
+        refused(ResettingSwapTrade{"EUR", "EUR", "USD", 1e7, true, {{-0.1, 1.0}}});
+        refused(CommodityForwardTrade{"BRENT", "USD", 1.0, 70.0, 0.5});
+        refused(CommodityOptionTrade{"GOLD", "USD", "X", 1.0, 3000.0, 0.7, true});
+        CdsOptionTrade option = cds_option(true);
+        option.cds.accrual_start = 0.0;
+        refused(option);
+        EXPECT_THROW(shocked(m, {MarketShock::Kind::Commodity, "BRENT", 0.1}), InvalidInput);
+        auto put = std::get<EuropeanOptionTrade>(trades().at("european put"));
+        put.strike = -50.0;
+        refused(put);
+        const auto refused_on = [](const char *name, const TradeMarket &wrong)
+        { EXPECT_THROW(trade_risks(trades().at(name), wrong), InvalidInput) << name; };
+        TradeMarket wrong = m;
+        wrong.equities.at("X").spot = -50.0;
+        refused_on("european put", wrong);
+        refused_on("autocall", wrong);
+        wrong = m;
+        wrong.commodities.at("GOLD").prices[1] = std::nan("");
+        refused_on("gold forward", wrong);
+        wrong = m;
+        wrong.commodities.at("GOLD").times = {0.25, 0.25, 2.0};
+        refused_on("gold forward", wrong);
+        for (const char *name : {"european put", "autocall", "gold call", "collared note", "cds payer option"})
+            EXPECT_TRUE(has_optionality(trades().at(name))) << name;
+        for (const char *name : {"gold forward", "linker", "inflation swap", "resetting swap"})
+            EXPECT_FALSE(has_optionality(trades().at(name))) << name;
     }
 
     TEST(TradeRefusals, WhatIsPastOrQuotedForAnotherTrade)

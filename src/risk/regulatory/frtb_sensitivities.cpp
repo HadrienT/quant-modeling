@@ -32,6 +32,21 @@ namespace quantModeling::frtb
                         s.name = r.underlying;
                         out.push_back(s);
                         break;
+                    case VolatilityOf::Commodity:
+                        s.risk_class = RiskClass::Commodity;
+                        s.bucket = classified(classes.commodity_buckets, r.underlying, "commodity");
+                        s.name = r.underlying;
+                        out.push_back(s);
+                        break;
+                    case VolatilityOf::Credit:
+                    {
+                        const FactorClasses::Issuer &issuer = classified(classes.issuers, r.underlying, "issuer");
+                        s.risk_class = RiskClass::CsrNonSecuritisation;
+                        s.bucket = issuer.bucket;
+                        s.name = issuer.name;
+                        out.push_back(s);
+                        break;
+                    }
                     case VolatilityOf::Fx:
                         s.risk_class = RiskClass::Fx;
                         s.bucket = r.underlying;
@@ -122,6 +137,31 @@ namespace quantModeling::frtb
                 case MarketFactor::ImpliedVolatility:
                     add_vega(out, rules, r, classes);
                     break;
+                case MarketFactor::InflationRate: // one flat factor, no tenor (MAR21.8(2), Art. 325l(5))
+                    s.risk_class = RiskClass::Girr;
+                    s.bucket = r.underlying;
+                    s.factor = Factor::Inflation;
+                    s.amount = r.derivative;
+                    out.push_back(s);
+                    break;
+                case MarketFactor::CrossCurrencyBasis: // the same (MAR21.8(3), Art. 325l(6))
+                    s.risk_class = RiskClass::Girr;
+                    s.bucket = r.underlying.substr(0, r.underlying.find('_'));
+                    s.name = r.underlying.substr(r.underlying.find('_') + 1);
+                    s.factor = Factor::Basis;
+                    s.amount = r.derivative;
+                    out.push_back(s);
+                    break;
+                case MarketFactor::CommodityForward:
+                    s.risk_class = RiskClass::Commodity;
+                    s.bucket = classified(classes.commodity_buckets, r.name, "commodity");
+                    for (const auto &[tenor, share] : assign_to_tenors(rules.commodity.tenors, r.time))
+                    {
+                        s.tenor = tenor;
+                        s.amount = share * r.level * r.derivative;
+                        out.push_back(s);
+                    }
+                    break;
             }
         }
         return out;
@@ -162,6 +202,9 @@ namespace quantModeling::frtb
             else if (r.factor == MarketFactor::EquitySpot)
                 add(MarketShock::Kind::Equity, r.name, RiskClass::Equity,
                     classified(classes.equity_buckets, r.name, "equity"), r.name, r.level * r.derivative);
+            else if (r.factor == MarketFactor::CommodityForward)
+                add(MarketShock::Kind::Commodity, r.name, RiskClass::Commodity,
+                    classified(classes.commodity_buckets, r.name, "commodity"), r.name, r.level * r.derivative);
             else if (r.factor == MarketFactor::FxSpot)
                 add(MarketShock::Kind::Fx, r.name, RiskClass::Fx, r.name, "", r.level * r.derivative);
         }

@@ -745,6 +745,53 @@ namespace quantModeling
         EXPECT_GT(with.npv(), best + 4.0 * with.std_error());
     }
 
+    TEST(CheyetteSv, TheSameEuropeansDoNotMakeTheSameBermudan)
+    {
+        // WP 39 §8: every European the holder gives up has the same price
+        // under a Gaussian model. A volatility that rises with the rate and
+        // forgets fast then makes the payer Bermudan dearer and the receiver
+        // cheaper: no mean reversion of the Gaussian model does both.
+        CheyetteSvParams skew = regime(0.03, 1.0, 1.0, 0.0110, 0.7, 0.0);
+        const CheyetteSvModel model(skew, flat_curve());
+        const std::vector<Time> dates{1.0, 4.0, 8.0};
+        CheyetteSvParams gaussian = regime(0.03, 1.0, 1.0, 0.0110, 0.0, 0.0);
+        gaussian.bucket_ends = {1.0, 4.0};
+        gaussian.alpha.assign(3, 0.0110);
+        gaussian.beta.assign(3, 0.0);
+        gaussian.epsilon.assign(3, 0.0);
+        const InterestRateSwap payer = make_swap(1.0, 9.0, std::expm1(0.025), 1, 1);
+        InterestRateSwap receiver = payer;
+        receiver.payer = false;
+        const auto european = [&](const CheyetteSvModel &m, Time t)
+        { return cheyette_sv_swaptions(payer.tail_from(t), t, {payer.fixed_rate}, m)[0]; };
+        for (std::size_t i = 0; i < dates.size(); ++i)
+        {
+            const Real target = european(model, dates[i]);
+            Real lo = 0.002, hi = 0.04;
+            for (int k = 0; k < 16; ++k)
+            {
+                gaussian.alpha[i] = 0.5 * (lo + hi);
+                (european(CheyetteSvModel(gaussian, flat_curve()), dates[i]) > target ? hi : lo) = gaussian.alpha[i];
+            }
+        }
+        const CheyetteSvModel flat(gaussian, flat_curve());
+        PricingSettings s;
+        s.mc_paths = 1 << 16;
+        s.mc_seed = 5;
+        ThreadPool pool;
+        pool.start(3);
+        const auto gap_bp = [&](const InterestRateSwap &swap, const std::vector<Time> &at)
+        {
+            CheyetteSvSimModel a(model), b(flat);
+            return 1e4 * (simulate_swaption(swap, at, MultiCurve{model.discount(), model.projection()}, a, s, {}, &pool).npv() -
+                          simulate_swaption(swap, at, MultiCurve{flat.discount(), flat.projection()}, b, s, {}, &pool).npv());
+        };
+        for (const Time t : dates)
+            EXPECT_NEAR(gap_bp(payer, {t}), 0.0, 2.0) << t;
+        EXPECT_GT(gap_bp(payer, dates), 15.0);
+        EXPECT_LT(gap_bp(receiver, dates), -15.0);
+    }
+
     TEST(CheyetteSv, FarStrikesHaveAPrice)
     {
         // Up to 33 %, 27 standard deviations: a midpoint rule left at its

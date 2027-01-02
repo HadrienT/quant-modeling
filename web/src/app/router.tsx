@@ -244,6 +244,19 @@ const marketMakingRoute = createRoute({
 	component: MarketMakingPage,
 });
 
+// ── Exotic desk: the evening report (WP 40) ─────────────────────────────
+// A day and a hedge are a link.
+const DeskPage = lazyRouteComponent(() => import("@/features/desk/DeskPage"));
+const deskRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/desk",
+	validateSearch: z.object({
+		day: z.string().date().optional().catch(undefined),
+		hedge: z.enum(["vega", "spot"]).optional().catch(undefined),
+	}).parse,
+	component: DeskPage,
+});
+
 // ── Backtest ─────────────────────────────────────────────────────────────
 // The configuration is one base64 parameter: a backtest is a link.
 const BacktestPage = lazyRouteComponent(
@@ -353,6 +366,7 @@ const routeTree = rootRoute.addChildren([
 	marketMakingRoute,
 	xvaRoute,
 	frtbRoute,
+	deskRoute,
 	priceRoute,
 	simulationRoute,
 	scriptingRoute,
