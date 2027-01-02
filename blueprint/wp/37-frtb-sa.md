@@ -760,7 +760,7 @@ This proves that the figures are those of the texts, not that the readings are t
 
 ### What the page says of itself
 
-The maintainer could not follow the first version, which took the subject as known. Each table now opens with what it shows, each input names its publisher, and a panel says how far the figures can be trusted: five checks, each with its result and **what it leaves open**, then the texts. The panel comes with the list of portfolios (`frtb_text.py`), so it is there when a capital is not, and reading it runs nothing. Its counts (378 of 393, 122 of 151, 24 of 35) are held to those of the comparison tests by `test_the_page_says_what_the_comparisons_found`: a comparison that moves fails that test until the page says so.
+The maintainer could not follow the first version, which took the subject as known. Each table now opens with what it shows, each input names its publisher, and a panel says how far the figures can be trusted: five checks, each with its result and **what it leaves open**, then the texts. The panel comes with the list of portfolios (`frtb_text.py`), so it is there when a capital is not, and reading it runs nothing. Its counts (378 of 393, 122 of 151, 24 of 35) are those the comparison tests record, and `test_the_page_says_what_the_comparisons_found` compares the two: whoever updates a comparison must update the page. Two of them need the local file, which CI does not have, and the other figures of the panel are not tested. A review of the first wording found it too kind: it left out the corrections made once the banks' figures were known, and the two passages both implementations had misread.
 
 ### The event and its replay
 

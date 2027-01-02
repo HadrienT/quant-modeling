@@ -37,7 +37,7 @@ export function MarketTable({ market }: { market: MarketInput[] }) {
 		<DataTable
 			label="Market data read"
 			text={2}
-			intro="Every figure above comes from these inputs, stored in the project's database from the source named. One that is old or stands in for another is marked."
+			intro="The market data behind the figures above, from the project's database, with who publishes it. Data over 7 days old, or a past volatility used for lack of option prices, is marked."
 			head={["Input", "Source", "Value", "Date"]}
 			rows={market.map((m) => ({
 				key: m.label,

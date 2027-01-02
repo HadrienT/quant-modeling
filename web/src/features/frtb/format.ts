@@ -40,7 +40,7 @@ const PROVIDERS: Record<string, string> = {
 	"db:prices.sp500_daily": "Yahoo Finance",
 	"db:prices.dividend_yields": "Yahoo Finance",
 	"db:options.chain_snapshot": "Yahoo Finance, option chain",
-	"db:options.chain_iv": "Computed from the option chain",
+	"db:options.chain_iv": "Computed from Yahoo Finance option chains",
 };
 
 /** The publisher of an input; the table itself where no name is known. */

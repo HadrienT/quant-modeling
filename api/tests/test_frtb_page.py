@@ -363,7 +363,7 @@ def test_the_page_says_what_the_comparisons_found(client):
     ]
     assert sorted(unexplained) == ["3009", "5027"]
     assert "two have none that we found" in sensitivities["limit"]
-    agree = default_risk.SEEN["euro states at their step"][1]
+    agree = default_risk.AGREE["local"]
     assert (
         f"{agree} of {agree + len(default_risk.GAPS)} portfolios" in default["result"]
     )

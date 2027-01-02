@@ -14,7 +14,7 @@ export function ClassTable({ capital: c }: { capital: FrtbCapital }) {
 		<DataTable
 			label="Sensitivities, by risk class"
 			summary={`${binding} correlations`}
-			intro="Where the first charge comes from. Delta: the value moves with rates, spreads or prices. Vega: it moves with volatility. Curvature: what options lose in a large shock beyond their delta. A hedge offsets a position only in part, and the classes add up."
+			intro="Where the first charge comes from. Delta: the charge for moves in rates, spreads, prices or currencies. Vega: for moves in volatility. Curvature: for what options lose in a large shock beyond their delta. A hedge offsets a position only in part, and the classes add up."
 			head={["Risk class", "Delta", "Vega", "Curvature", "Sum"]}
 			rows={rows.map((k) => ({
 				key: k.risk_class,

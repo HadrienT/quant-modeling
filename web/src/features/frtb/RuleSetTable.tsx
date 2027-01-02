@@ -24,7 +24,7 @@ export function RuleSetTable({
 		<DataTable
 			label="Five rule sets"
 			summary="USD"
-			intro="The same portfolio under each text. Only the rules change, so a gap is a choice of the regulator."
+			intro="The same portfolio under each text. Only the rules change, so a gap comes from the texts, or from how we read them."
 			head={["Rule set", "Total", "Sensitivities", "Default", "Gap to Basel"]}
 			rows={capital.map((c) => ({
 				key: c.rules,

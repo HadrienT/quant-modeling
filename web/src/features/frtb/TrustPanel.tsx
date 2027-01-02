@@ -12,7 +12,7 @@ export function TrustPanel({ info }: { info: FrtbPortfolios }) {
 	return (
 		<Card
 			id={TRUST_ID}
-			className="flex min-w-0 scroll-mt-4 flex-col p-0"
+			className="flex min-w-0 scroll-mt-20 flex-col p-0"
 			role="region"
 			aria-label="How far to trust these figures"
 		>
@@ -45,7 +45,7 @@ export function TrustPanel({ info }: { info: FrtbPortfolios }) {
 				<h3 className="text-xs font-medium text-ink-secondary">
 					Texts and evidence
 				</h3>
-				<ul className="grid grid-cols-1 gap-x-6 text-sm sm:grid-cols-2 lg:grid-cols-3">
+				<ul className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2 sm:gap-y-0 lg:grid-cols-3">
 					{info.sources.map((s) => (
 						<li key={s.url}>
 							<a
