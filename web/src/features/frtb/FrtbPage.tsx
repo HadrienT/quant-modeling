@@ -18,7 +18,8 @@ import { CapitalHeadline } from "./CapitalHeadline";
 import { ClassTable, DefaultRiskTable } from "./ChargeTables";
 import { MarketTable, TradesTable } from "./InputTables";
 import { RuleSetTable } from "./RuleSetTable";
-import { TRUST_ID, TrustPanel } from "./TrustPanel";
+import { TRUST_ID } from "./trust";
+import { TrustPanel } from "./TrustPanel";
 
 /**
  * FRTB: the capital a bank would hold for the market risk of a small

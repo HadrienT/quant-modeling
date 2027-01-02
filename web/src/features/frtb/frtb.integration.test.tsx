@@ -81,12 +81,31 @@ describe("the FRTB page", () => {
 		const router = openAt("/frtb");
 		const group = await screen.findByRole("group", { name: "Rule set" });
 		await user.click(within(group).getByRole("button", { name: "US" }));
+		expect(
+			await screen.findByText(/were not compared with the figures of banks/),
+		).toBeInTheDocument();
 		expect(await screen.findByText(/From 01\/01\/2028/)).toBeInTheDocument();
 		expect(row("Default risk", "Corporate")).toHaveTextContent(
 			usd(under("US").default_risk),
 		);
 		expect(router.state.location.search).toEqual({ rules: "US" });
 		expect(runs).toBe(1);
+	});
+
+	it("says which text was compared with banks", async () => {
+		openAt("/frtb?rules=EU");
+		expect(
+			await screen.findByText(/were compared with the figures of real banks/),
+		).toBeInTheDocument();
+		// The panel says the same of every comparison with banks.
+		const withBanks = fixtures.portfolios.checks.filter(
+			(c) =>
+				c.against.toLowerCase().includes("banks,") ||
+				c.against.startsWith("The banks"),
+		);
+		expect(withBanks.map((c) => c.covers)).toEqual(
+			Array(3).fill("EU, without the relief"),
+		);
 	});
 
 	it("says the relief's multiplier where it applies", async () => {

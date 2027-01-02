@@ -2,8 +2,13 @@ import type { FrtbCapital, FrtbResponse } from "@/shared/api";
 import { formatDate, formatDuration, formatFixed } from "@/shared/format";
 import { Card, PanelHeader } from "@/shared/ui";
 import { inForce, usd } from "./format";
+import { TRUST_ID } from "./trust";
 
-/** The total under the chosen text, and the three charges it is the sum of. */
+/**
+ * The total under the chosen text, and the three charges it is the sum of.
+ * Only the EU text, without its relief, was compared with banks (`CHECKS` of
+ * api/app/frtb_text.py).
+ */
 export function CapitalHeadline({
 	capital: c,
 	data,
@@ -45,6 +50,14 @@ export function CapitalHeadline({
 				<p className="text-xs leading-relaxed text-ink-muted">
 					{c.text}.{inForce(c)}
 				</p>
+				<a
+					className="self-start text-xs text-accent hover:underline"
+					href={`#${TRUST_ID}`}
+				>
+					{c.rules === "EU"
+						? "These rules were compared with the figures of real banks"
+						: "These rules were not compared with the figures of banks"}
+				</a>
 			</div>
 		</Card>
 	);

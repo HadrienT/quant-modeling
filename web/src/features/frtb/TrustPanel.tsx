@@ -1,7 +1,6 @@
 import type { FrtbPortfolios } from "@/shared/api";
 import { Badge, Card, PanelHeader } from "@/shared/ui";
-
-export const TRUST_ID = "frtb-trust";
+import { TRUST_ID } from "./trust";
 
 /**
  * Where the figures come from and how far they were checked: one row per
