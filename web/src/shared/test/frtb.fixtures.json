@@ -103,12 +103,12 @@
 			{
 				"label": "10-year swap, fixed rate paid",
 				"terms": "USD 10m against SOFR at 3.780 %",
-				"value": 1.6653345369377348e-09
+				"value": 1.6653345369377348e-9
 			},
 			{
 				"label": "2-year swap, fixed rate received",
 				"terms": "USD 40m against SOFR at 3.450 %",
-				"value": 1.6653345369377348e-09
+				"value": 1.6653345369377348e-9
 			},
 			{
 				"label": "Payer swaption sold",
@@ -626,12 +626,12 @@
 			{
 				"label": "10-year swap, fixed rate paid",
 				"terms": "USD 10m against SOFR at 3.780 %",
-				"value": 1.6653345369377348e-09
+				"value": 1.6653345369377348e-9
 			},
 			{
 				"label": "2-year swap, fixed rate received",
 				"terms": "USD 40m against SOFR at 3.450 %",
-				"value": 1.6653345369377348e-09
+				"value": 1.6653345369377348e-9
 			},
 			{
 				"label": "Payer swaption sold",
