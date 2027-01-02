@@ -21,6 +21,19 @@ export const RISK_CLASS: Record<string, string> = {
 	FX: "Foreign exchange",
 };
 
+/** Who the stored tables of the API (`FrtbMarketInput.source`) come from. */
+export const SOURCE: Record<string, string> = {
+	"db:rates.dtcc_swap_rates": "DTCC, reported trades",
+	"db:rates.dtcc_swaptions": "DTCC, reported trades",
+	"db:macro.fred_series_latest": "FRED, Federal Reserve Bank of St. Louis",
+	"db:macro.intl_rates": "European Central Bank",
+	"db:fx.ecb_reference_rates": "European Central Bank",
+	"db:prices.sp500_daily": "Stored daily closes",
+	"db:prices.dividend_yields": "Stored dividend yields",
+	"db:options.chain_iv": "Computed from stored option quotes",
+	"db:options.chain_snapshot": "Stored option quotes",
+};
+
 /** When the text applies, or nothing where it states no date of its own. */
 export function inForce(c: FrtbCapital): string {
 	if (!c.applies_from) return "";

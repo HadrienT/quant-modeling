@@ -36,6 +36,7 @@ export function RuleSetTable({
 					gap(c, basel),
 				],
 			}))}
+			note="The same trades under each text. A plus means that the text asks for more capital than Basel, the international standard the others start from."
 		/>
 	);
 }

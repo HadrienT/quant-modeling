@@ -34,7 +34,10 @@ export function ClassTable({ capital: c }: { capital: FrtbCapital }) {
 			]}
 			note={
 				<>
-					The largest of three totals is kept:{" "}
+					Delta is the exposure to the quotes, vega to their volatility, and
+					curvature what an option loses in a large move beyond its delta. The
+					classes add up: no text lets one offset another. The sum is made under
+					three sets of correlations and the largest is kept:{" "}
 					{c.scenarios
 						.map((s) => `${s.scenario.toLowerCase()} ${usd(s.total)}`)
 						.join(", ")}
@@ -68,7 +71,7 @@ export function DefaultRiskTable({ capital: c }: { capital: FrtbCapital }) {
 						}))
 					: [{ key: "none", cells: ["No issuer", "0", "0", "—", "0"] }]
 			}
-			note="Net long and net short are the losses and the gains if every issuer defaulted, before the weights. The hedge benefit ratio is the share of the short side that reduces the charge."
+			note="Net long and net short are the losses and the gains if every issuer defaulted, before the weights of their ratings. A position and its hedge on the same issuer are netted first. The hedge benefit ratio is the share of the gains left that reduces the charge."
 		/>
 	);
 }

@@ -1,7 +1,7 @@
 """Router — market risk capital under the FRTB standardised approach
 (blueprint/wp/37-frtb-sa.md §13).
 
-GET  /api/frtb/portfolios   the trial portfolios
+GET  /api/frtb/portfolios   the trial portfolios, and how the figures were checked
 POST /api/frtb/capital      the capital of one, under the five texts
 
 The computation lives in `frtb_capital.py`. Every run emits a `frtb.capital`
@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 
 from .. import compute_slots, db, frtb_book, frtb_capital, frtb_record
 from ..audit import emit
+from ..frtb_evidence import EVIDENCE
 from ..frtb_market import FrtbUnavailable
 from ..frtb_schemas import (
     FrtbPortfolioInfo,
@@ -32,7 +33,8 @@ def frtb_portfolios() -> FrtbPortfoliosResponse:
         portfolios=[
             FrtbPortfolioInfo(id=i, label=p.label, lesson=p.lesson)
             for i, p in frtb_book.PORTFOLIOS.items()
-        ]
+        ],
+        evidence=EVIDENCE,
     )
 
 

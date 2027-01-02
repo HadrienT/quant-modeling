@@ -33,8 +33,35 @@ class FrtbPortfolioInfo(BaseModel):
     lesson: str
 
 
+class FrtbTextCheck(BaseModel):
+    """Where a text is published, and whether banks' own figures exist for it."""
+
+    rules: FrtbRulesId
+    url: str
+    compared: bool
+    statement: str
+
+
+class FrtbCheck(BaseModel):
+    """One comparison the calculation went through."""
+
+    question: str
+    result: str
+    detail: str
+    source: str
+    url: str
+
+
+class FrtbEvidence(BaseModel):
+    texts: List[FrtbTextCheck]
+    checks: List[FrtbCheck]
+    limits: List[str]
+
+
 class FrtbPortfoliosResponse(BaseModel):
     portfolios: List[FrtbPortfolioInfo]
+    #: How far the figures can be trusted: no run is needed to say it.
+    evidence: FrtbEvidence
 
 
 class FrtbTrade(BaseModel):

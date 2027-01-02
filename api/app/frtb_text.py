@@ -61,11 +61,9 @@ METHODOLOGY = [
         "Limits",
         "Securitisations, and indices or funds looked through, are not covered. The "
         "US rule has other components of market risk, which are not here.",
-        "No bank publishes its capital under the UK and US texts: their figures "
-        "were checked against a second, independent implementation, not against a "
-        "supervisor. The aggregation under the EU text was compared with the "
-        "results of the 2025 benchmarking exercise of the EBA. Where a text is "
-        "unclear, the reading taken is written in the project's work package 37.",
+        "How the figures were checked, and against what, is in the panel above. Where "
+        "a text is unclear, the reading taken is written in the project's work "
+        "package 37.",
         "A teaching tool, not a regulatory calculation.",
     ),
 ]

@@ -1,5 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+	type FrtbEvidence,
 	type FrtbResponse,
 	type FrtbRulesId,
 	useFrtbCapital,
@@ -15,7 +16,9 @@ import {
 import { ChartSkeleton, ErrorState } from "@/shared/ui/states";
 import { CapitalHeadline } from "./CapitalHeadline";
 import { ClassTable, DefaultRiskTable } from "./ChargeTables";
+import { EvidencePanel } from "./EvidencePanel";
 import { MarketTable, TradesTable } from "./InputTables";
+import { IntroPanel } from "./IntroPanel";
 import { RuleSetTable } from "./RuleSetTable";
 
 /**
@@ -46,6 +49,7 @@ export default function FrtbPage() {
 					the standardised approach of five texts.
 				</p>
 			</div>
+			<IntroPanel />
 			<Card className="flex flex-col gap-3">
 				<div className="flex flex-wrap gap-x-6 gap-y-3">
 					{options.data && (
@@ -94,7 +98,11 @@ export default function FrtbPage() {
 			{result.error ? (
 				<ErrorState error={result.error} onRetry={() => result.refetch()} />
 			) : result.data?.portfolio === portfolio ? (
-				<FrtbResult data={result.data} rules={rules} />
+				<FrtbResult
+					data={result.data}
+					rules={rules}
+					evidence={options.data?.evidence}
+				/>
 			) : (
 				// The last portfolio's figures, kept for the rule sets only, must
 				// not be read under this one's name.
@@ -107,9 +115,11 @@ export default function FrtbPage() {
 function FrtbResult({
 	data,
 	rules,
+	evidence,
 }: {
 	data: FrtbResponse;
 	rules: FrtbRulesId;
+	evidence?: FrtbEvidence;
 }) {
 	const capital = data.capital.find((c) => c.rules === rules);
 	if (!capital) return null;
@@ -117,11 +127,16 @@ function FrtbResult({
 		<>
 			<WarningList warnings={data.warnings} />
 			<div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-				<CapitalHeadline capital={capital} data={data} />
+				<CapitalHeadline
+					capital={capital}
+					data={data}
+					check={evidence?.texts.find((t) => t.rules === rules)}
+				/>
 				<RuleSetTable capital={data.capital} selected={capital.rules} />
 				<ClassTable capital={capital} />
 				<DefaultRiskTable capital={capital} />
 			</div>
+			{evidence && <EvidencePanel evidence={evidence} />}
 			<TradesTable trades={data.trades} />
 			<MarketTable market={data.market} />
 			<Methodology id="frtb-methodology" sections={data.methodology} />

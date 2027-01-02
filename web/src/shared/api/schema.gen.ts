@@ -4059,6 +4059,22 @@ export interface components {
             total: number;
         };
         /**
+         * FrtbCheck
+         * @description One comparison the calculation went through.
+         */
+        FrtbCheck: {
+            /** Detail */
+            detail: string;
+            /** Question */
+            question: string;
+            /** Result */
+            result: string;
+            /** Source */
+            source: string;
+            /** Url */
+            url: string;
+        };
+        /**
          * FrtbClassCharge
          * @description The charges of one risk class in the binding scenario.
          */
@@ -4087,6 +4103,15 @@ export interface components {
             net_short: number;
             /** Requirement */
             requirement: number;
+        };
+        /** FrtbEvidence */
+        FrtbEvidence: {
+            /** Checks */
+            checks: components["schemas"]["FrtbCheck"][];
+            /** Limits */
+            limits: string[];
+            /** Texts */
+            texts: components["schemas"]["FrtbTextCheck"][];
         };
         /** FrtbMarketInput */
         FrtbMarketInput: {
@@ -4126,6 +4151,7 @@ export interface components {
         };
         /** FrtbPortfoliosResponse */
         FrtbPortfoliosResponse: {
+            evidence: components["schemas"]["FrtbEvidence"];
             /** Portfolios */
             portfolios: components["schemas"]["FrtbPortfolioInfo"][];
         };
@@ -4206,6 +4232,23 @@ export interface components {
             scenario: "LOW" | "MEDIUM" | "HIGH";
             /** Total */
             total: number;
+        };
+        /**
+         * FrtbTextCheck
+         * @description Where a text is published, and whether banks' own figures exist for it.
+         */
+        FrtbTextCheck: {
+            /** Compared */
+            compared: boolean;
+            /**
+             * Rules
+             * @enum {string}
+             */
+            rules: "BASEL" | "EU" | "EU_RELIEF" | "UK" | "US";
+            /** Statement */
+            statement: string;
+            /** Url */
+            url: string;
         };
         /** FrtbTrade */
         FrtbTrade: {

@@ -60,6 +60,8 @@ export type MakerFills = Schemas["MakerFills"];
 export type MakerCalibration = Schemas["MakerCalibration"];
 
 export type FrtbPortfolios = Schemas["FrtbPortfoliosResponse"];
+export type FrtbEvidence = Schemas["FrtbEvidence"];
+export type FrtbTextCheck = Schemas["FrtbTextCheck"];
 export type FrtbRequest = Schemas["FrtbRequest"];
 export type FrtbResponse = Schemas["FrtbResponse"];
 export type FrtbCapital = Schemas["FrtbCapital"];

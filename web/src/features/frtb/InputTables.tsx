@@ -2,7 +2,7 @@ import type { FrtbResponse } from "@/shared/api";
 import { formatDate, formatFixed, ratePct } from "@/shared/format";
 import { Badge } from "@/shared/ui";
 import { DataTable } from "./DataTable";
-import { usd } from "./format";
+import { SOURCE, usd } from "./format";
 
 export function TradesTable({ trades }: { trades: FrtbResponse["trades"] }) {
 	return (
@@ -36,7 +36,8 @@ export function MarketTable({ market }: { market: MarketInput[] }) {
 	return (
 		<DataTable
 			label="Market data read"
-			head={["Input", "Value", "Date"]}
+			text={2}
+			head={["Input", "Source", "Value", "Date"]}
 			rows={market.map((m) => ({
 				key: m.label,
 				cells: [
@@ -44,10 +45,14 @@ export function MarketTable({ market }: { market: MarketInput[] }) {
 						{m.label}
 						{m.status !== "observed" && <Badge>{m.status}</Badge>}
 					</span>,
+					<span key="source" className="text-ink-secondary">
+						{SOURCE[m.source] ?? m.source}
+					</span>,
 					level(m),
 					formatDate(m.as_of),
 				],
 			}))}
+			note="Read from the site's own database, on the last day stored. Data older than ten days is refused."
 		/>
 	);
 }

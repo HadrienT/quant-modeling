@@ -15,7 +15,7 @@ import { SessionProvider } from "@/shared/session";
 import fixtures from "@/shared/test/frtb.fixtures.json";
 import { server } from "@/shared/test/msw-server";
 import { TooltipProvider } from "@/shared/ui";
-import { usd } from "./format";
+import { SOURCE, usd } from "./format";
 import FrtbPage from "./FrtbPage";
 
 /**
@@ -95,6 +95,50 @@ describe("the FRTB page", () => {
 			await screen.findByText("after a multiplier of 0.9"),
 		).toBeInTheDocument();
 		expect(screen.getByText(/then multiplies it by 0.9/)).toBeInTheDocument();
+	});
+
+	it("says for each text whether banks' figures exist, and links to it", async () => {
+		const user = userEvent.setup();
+		openAt("/frtb?rules=EU");
+		expect(await screen.findByText("Compared with banks")).toBeVisible();
+		const group = screen.getByRole("group", { name: "Rule set" });
+		for (const t of fixtures.portfolios.evidence.texts) {
+			const { label, text } = under(t.rules);
+			await user.click(within(group).getByRole("button", { name: label }));
+			expect(await screen.findByText(t.statement)).toBeVisible();
+			expect(screen.getByRole("link", { name: text })).toHaveAttribute(
+				"href",
+				t.url,
+			);
+			expect(screen.queryAllByText("Not compared with banks")).toHaveLength(
+				t.compared ? 0 : 1,
+			);
+		}
+	});
+
+	it("shows what each check found, its source and its limits", async () => {
+		openAt("/frtb");
+		const panel = await screen.findByRole("region", {
+			name: "How far to trust these figures",
+		});
+		const { checks, limits } = fixtures.portfolios.evidence;
+		for (const c of checks)
+			expect(within(panel).getByText(c.result)).toBeVisible();
+		expect(
+			within(panel)
+				.getAllByRole("link")
+				.map((l) => l.getAttribute("href")),
+		).toEqual(checks.map((c) => c.url));
+		for (const l of limits) expect(within(panel).getByText(l)).toBeVisible();
+	});
+
+	it("names who publishes each market input", async () => {
+		openAt("/frtb");
+		await screen.findByRole("table", { name: "Market data read" });
+		for (const m of desk.market)
+			expect(row("Market data read", m.label)).toHaveTextContent(
+				SOURCE[m.source]!,
+			);
 	});
 
 	it("shows a portfolio without an issuer, and zero without a sign", async () => {

@@ -4996,6 +4996,40 @@
         "title": "FrtbCharges",
         "type": "object"
       },
+      "FrtbCheck": {
+        "description": "One comparison the calculation went through.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "result",
+          "detail",
+          "source",
+          "url"
+        ],
+        "title": "FrtbCheck",
+        "type": "object"
+      },
       "FrtbClassCharge": {
         "description": "The charges of one risk class in the binding scenario.",
         "properties": {
@@ -5063,6 +5097,38 @@
           "requirement"
         ],
         "title": "FrtbDefaultBucket",
+        "type": "object"
+      },
+      "FrtbEvidence": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "limits": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "texts": {
+            "items": {
+              "$ref": "#/components/schemas/FrtbTextCheck"
+            },
+            "title": "Texts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "texts",
+          "checks",
+          "limits"
+        ],
+        "title": "FrtbEvidence",
         "type": "object"
       },
       "FrtbMarketInput": {
@@ -5145,6 +5211,9 @@
       },
       "FrtbPortfoliosResponse": {
         "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/FrtbEvidence"
+          },
           "portfolios": {
             "items": {
               "$ref": "#/components/schemas/FrtbPortfolioInfo"
@@ -5154,7 +5223,8 @@
           }
         },
         "required": [
-          "portfolios"
+          "portfolios",
+          "evidence"
         ],
         "title": "FrtbPortfoliosResponse",
         "type": "object"
@@ -5355,6 +5425,42 @@
           "total"
         ],
         "title": "FrtbScenarioTotal",
+        "type": "object"
+      },
+      "FrtbTextCheck": {
+        "description": "Where a text is published, and whether banks' own figures exist for it.",
+        "properties": {
+          "compared": {
+            "title": "Compared",
+            "type": "boolean"
+          },
+          "rules": {
+            "enum": [
+              "BASEL",
+              "EU",
+              "EU_RELIEF",
+              "UK",
+              "US"
+            ],
+            "title": "Rules",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rules",
+          "url",
+          "compared",
+          "statement"
+        ],
+        "title": "FrtbTextCheck",
         "type": "object"
       },
       "FrtbTrade": {
