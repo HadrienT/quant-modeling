@@ -1,0 +1,1064 @@
+blueprint/wp/39-rates-smile.md §8: outputs of qm_bermudan_two_models and of the two Python scripts.
+Speed of the volatility's reversion: 0.05, 0.3, 1, 2 = half-lives of 21, 3.6, 1.1, 0.5 years.
+
+### swaption_smile_dtcc.py 2026-09-20 2026-12-30
+1253 straddles at the money, 127 single options away from it
+vols of T into 10 - T, bp: [98.9 99.9 99.8 99.4 98.8 98.2 97.4 96.3 94.3]
+smile b0, b1, c: [0.0232 0.0853 0.0499] +- [0.0051 0.01   0.0049]
+mean reversion 0.0255, fit 2.2 bp rms
+
+### gap 0.05 8
+volatility's reversion x 0.05
+  bucket 0: alpha 0.010636 beta +0.0438 epsilon 0.4153
+  bucket 1: alpha 0.010867 beta +0.2953 epsilon 0.0010
+  bucket 2: alpha 0.011038 beta +0.1736 epsilon 0.0010
+  bucket 3: alpha 0.011210 beta +0.0990 epsilon 0.0675
+  bucket 4: alpha 0.010630 beta +0.0429 epsilon 0.0010
+payer struck at 4.902 %
+  best European                             348.75 +- 0.16
+  Hull-White                                484.60 +- 0.25
+  smile: gap                                  4.25 +- 0.16
+  smile: of which its rule                   11.54 +- 0.30
+receiver struck at 4.902 %
+  best European                             347.66 +- 0.22
+  Hull-White                                463.17 +- 0.29
+  smile: gap                                  3.27 +- 0.22
+  smile: of which its rule                   12.98 +- 0.12
+
+### gap 0.3 8
+volatility's reversion x 0.30
+  bucket 0: alpha 0.010566 beta +0.0449 epsilon 0.5239
+  bucket 1: alpha 0.011044 beta +0.3575 epsilon 0.0010
+  bucket 2: alpha 0.011564 beta +0.1500 epsilon 0.0010
+  bucket 3: alpha 0.011116 beta +0.2800 epsilon 0.5082
+  bucket 4: alpha 0.011353 beta +0.1208 epsilon 0.0010
+payer struck at 4.902 %
+  best European                             348.82 +- 0.16
+  Hull-White                                484.16 +- 0.21
+  smile: gap                                 10.75 +- 0.16
+  smile: of which its rule                    9.33 +- 0.21
+receiver struck at 4.902 %
+  best European                             347.79 +- 0.26
+  Hull-White                                462.72 +- 0.37
+  smile: gap                                 -4.67 +- 0.20
+  smile: of which its rule                   10.42 +- 0.12
+
+### gap 1 8
+volatility's reversion x 1.00
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 4.902 %
+  best European                             348.62 +- 0.33
+  Hull-White                                484.27 +- 0.27
+  smile: gap                                 20.79 +- 0.16
+  smile: of which its rule                    5.12 +- 0.19
+receiver struck at 4.902 %
+  best European                             347.25 +- 0.40
+  Hull-White                                462.57 +- 0.50
+  smile: gap                                -14.63 +- 0.18
+  smile: of which its rule                    6.19 +- 0.08
+
+### gap 2 8
+volatility's reversion x 2.00
+  bucket 0: alpha 0.010697 beta +0.0648 epsilon 0.9579
+  bucket 1: alpha 0.011743 beta +0.5730 epsilon 0.8772
+  bucket 2: alpha 0.011675 beta +0.7615 epsilon 1.5116
+  bucket 3: alpha 0.012859 beta +1.0380 epsilon 1.3500
+  bucket 4: alpha 0.012047 beta +1.0782 epsilon 2.3578
+payer struck at 4.902 %
+  best European                             348.57 +- 0.41
+  Hull-White                                483.67 +- 0.31
+  smile: gap                                 27.05 +- 0.19
+  smile: of which its rule                    3.15 +- 0.11
+receiver struck at 4.902 %
+  best European                             347.04 +- 0.51
+  Hull-White                                461.74 +- 0.63
+  smile: gap                                -20.29 +- 0.21
+  smile: of which its rule                    3.60 +- 0.05
+
+### parts 0.05 4 100000 (fitted in the same run)
+fits: 68 s and 166 s
+volatility's reversion x 0.05: fit rmse 0.71 bp, worst 1.65
+  bucket 0: alpha 0.010636 beta +0.0438 epsilon 0.4153
+  bucket 1: alpha 0.010867 beta +0.2953 epsilon 0.0010
+  bucket 2: alpha 0.011038 beta +0.1736 epsilon 0.0010
+  bucket 3: alpha 0.011210 beta +0.0990 epsilon 0.0675
+  bucket 4: alpha 0.010630 beta +0.0429 epsilon 0.0010
+payer struck at 4.902 %
+  best European                         349.27 +- 0.25
+  Hull-White                            485.26 +- 0.30
+  smile: gap                              4.27 +- 0.49
+  smile: of which its rule               11.30 +- 0.40
+  smile: overlap 1, 5 less HW's, %       -2.05 +- 0.09
+  smile: overlap 1, 9 less HW's, %       -1.51 +- 0.06
+  skew: gap                               2.41 +- 0.25
+  skew: of which its rule                 1.86 +- 0.25
+  skew: overlap 1, 5 less HW's, %        -2.14 +- 0.02
+  skew: overlap 1, 9 less HW's, %        -1.54 +- 0.02
+  curvature: gap                          1.69 +- 0.20
+  curvature: of which its rule           10.60 +- 0.05
+  curvature: overlap 1, 5 less HW's, %      0.02 +- 0.10
+  curvature: overlap 1, 9 less HW's, %     -0.05 +- 0.08
+  neither: gap                            0.00 +- 0.04
+  neither: of which its rule              0.00 +- 0.04
+  neither: overlap 1, 5 less HW's, %      0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %      0.00 +- 0.00
+receiver struck at 4.902 %
+  best European                         346.93 +- 0.13
+  Hull-White                            462.07 +- 0.34
+  smile: gap                              3.58 +- 0.35
+  smile: of which its rule               12.86 +- 0.27
+  smile: overlap 1, 5 less HW's, %        2.26 +- 0.03
+  smile: overlap 1, 9 less HW's, %        1.66 +- 0.03
+  skew: gap                               2.71 +- 0.15
+  skew: of which its rule                 1.81 +- 0.12
+  skew: overlap 1, 5 less HW's, %         2.15 +- 0.05
+  skew: overlap 1, 9 less HW's, %         1.58 +- 0.04
+  curvature: gap                          0.52 +- 0.27
+  curvature: of which its rule            9.89 +- 0.35
+  curvature: overlap 1, 5 less HW's, %      0.04 +- 0.03
+  curvature: overlap 1, 9 less HW's, %     -0.04 +- 0.10
+  neither: gap                           -0.12 +- 0.09
+  neither: of which its rule             -0.12 +- 0.09
+  neither: overlap 1, 5 less HW's, %      0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %      0.00 +- 0.00
+
+### parts 0.3 4 100000 (fitted in the same run)
+fits: 42 s and 114 s
+volatility's reversion x 0.30: fit rmse 0.55 bp, worst 1.18
+  bucket 0: alpha 0.010566 beta +0.0449 epsilon 0.5239
+  bucket 1: alpha 0.011044 beta +0.3575 epsilon 0.0010
+  bucket 2: alpha 0.011564 beta +0.1500 epsilon 0.0010
+  bucket 3: alpha 0.011116 beta +0.2800 epsilon 0.5082
+  bucket 4: alpha 0.011353 beta +0.1208 epsilon 0.0010
+payer struck at 4.902 %
+  best European                         349.42 +- 0.25
+  Hull-White                            484.71 +- 0.29
+  smile: gap                             11.15 +- 0.57
+  smile: of which its rule                9.10 +- 0.27
+  smile: overlap 1, 5 less HW's, %       -2.45 +- 0.08
+  smile: overlap 1, 9 less HW's, %       -2.03 +- 0.06
+  skew: gap                              10.87 +- 0.26
+  skew: of which its rule                 1.66 +- 0.26
+  skew: overlap 1, 5 less HW's, %        -2.66 +- 0.03
+  skew: overlap 1, 9 less HW's, %        -2.18 +- 0.02
+  curvature: gap                          0.99 +- 0.42
+  curvature: of which its rule            8.63 +- 0.08
+  curvature: overlap 1, 5 less HW's, %      0.04 +- 0.08
+  curvature: overlap 1, 9 less HW's, %     -0.06 +- 0.06
+  neither: gap                            0.05 +- 0.04
+  neither: of which its rule              0.05 +- 0.04
+  neither: overlap 1, 5 less HW's, %      0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %      0.00 +- 0.00
+receiver struck at 4.902 %
+  best European                         346.99 +- 0.08
+  Hull-White                            461.55 +- 0.47
+  smile: gap                             -4.61 +- 0.17
+  smile: of which its rule               10.17 +- 0.25
+  smile: overlap 1, 5 less HW's, %        2.70 +- 0.04
+  smile: overlap 1, 9 less HW's, %        2.25 +- 0.01
+  skew: gap                              -5.40 +- 0.13
+  skew: of which its rule                 1.61 +- 0.13
+  skew: overlap 1, 5 less HW's, %         2.71 +- 0.05
+  skew: overlap 1, 9 less HW's, %         2.35 +- 0.03
+  curvature: gap                         -0.05 +- 0.21
+  curvature: of which its rule            7.92 +- 0.36
+  curvature: overlap 1, 5 less HW's, %      0.09 +- 0.03
+  curvature: overlap 1, 9 less HW's, %      0.04 +- 0.10
+  neither: gap                           -0.04 +- 0.02
+  neither: of which its rule             -0.04 +- 0.02
+  neither: overlap 1, 5 less HW's, %      0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %      0.00 +- 0.00
+
+### parts 1 4 100000 (fitted in the same run)
+fits: 54 s and 182 s
+volatility's reversion x 1.00: fit rmse 0.42 bp, worst 0.95
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 4.902 %
+  best European                         349.23 +- 0.51
+  Hull-White                            485.14 +- 0.16
+  smile: gap                             21.03 +- 0.44
+  smile: of which its rule                4.83 +- 0.21
+  smile: overlap 1, 5 less HW's, %       -2.64 +- 0.12
+  smile: overlap 1, 9 less HW's, %       -2.31 +- 0.08
+  skew: gap                              24.64 +- 0.21
+  skew: of which its rule                 0.46 +- 0.11
+  skew: overlap 1, 5 less HW's, %        -3.28 +- 0.05
+  skew: overlap 1, 9 less HW's, %        -2.76 +- 0.03
+  curvature: gap                          0.50 +- 0.45
+  curvature: of which its rule            5.46 +- 0.22
+  curvature: overlap 1, 5 less HW's, %      0.12 +- 0.10
+  curvature: overlap 1, 9 less HW's, %     -0.04 +- 0.11
+  neither: gap                           -0.02 +- 0.07
+  neither: of which its rule             -0.02 +- 0.07
+  neither: overlap 1, 5 less HW's, %      0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %      0.00 +- 0.00
+receiver struck at 4.902 %
+  best European                         346.38 +- 0.63
+  Hull-White                            460.98 +- 0.55
+  smile: gap                            -13.97 +- 0.31
+  smile: of which its rule                6.12 +- 0.23
+  smile: overlap 1, 5 less HW's, %        2.98 +- 0.06
+  smile: overlap 1, 9 less HW's, %        2.54 +- 0.04
+  skew: gap                             -18.77 +- 0.21
+  skew: of which its rule                 0.86 +- 0.10
+  skew: overlap 1, 5 less HW's, %         3.37 +- 0.05
+  skew: overlap 1, 9 less HW's, %         3.06 +- 0.01
+  curvature: gap                          1.02 +- 0.39
+  curvature: of which its rule            5.08 +- 0.31
+  curvature: overlap 1, 5 less HW's, %      0.07 +- 0.01
+  curvature: overlap 1, 9 less HW's, %     -0.03 +- 0.08
+  neither: gap                           -0.09 +- 0.05
+  neither: of which its rule             -0.09 +- 0.05
+  neither: overlap 1, 5 less HW's, %      0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %      0.00 +- 0.00
+
+### parts 2 4 100000 (fitted in the same run)
+fits: 35 s and 122 s
+volatility's reversion x 2.00: fit rmse 0.45 bp, worst 1.06
+  bucket 0: alpha 0.010697 beta +0.0648 epsilon 0.9579
+  bucket 1: alpha 0.011743 beta +0.5730 epsilon 0.8772
+  bucket 2: alpha 0.011675 beta +0.7615 epsilon 1.5116
+  bucket 3: alpha 0.012859 beta +1.0380 epsilon 1.3500
+  bucket 4: alpha 0.012047 beta +1.0782 epsilon 2.3578
+payer struck at 4.902 %
+  best European                         349.11 +- 0.63
+  Hull-White                            484.36 +- 0.21
+  smile: gap                             27.76 +- 0.79
+  smile: of which its rule                3.35 +- 0.18
+  smile: overlap 1, 5 less HW's, %       -2.74 +- 0.04
+  smile: overlap 1, 9 less HW's, %       -2.38 +- 0.05
+  skew: gap                              33.63 +- 0.44
+  skew: of which its rule                 0.31 +- 0.14
+  skew: overlap 1, 5 less HW's, %        -3.67 +- 0.09
+  skew: overlap 1, 9 less HW's, %        -2.92 +- 0.06
+  curvature: gap                          0.98 +- 0.74
+  curvature: of which its rule            3.34 +- 0.16
+  curvature: overlap 1, 5 less HW's, %      0.16 +- 0.09
+  curvature: overlap 1, 9 less HW's, %     -0.08 +- 0.08
+  neither: gap                            0.08 +- 0.05
+  neither: of which its rule              0.08 +- 0.05
+  neither: overlap 1, 5 less HW's, %     -0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %     -0.00 +- 0.00
+receiver struck at 4.902 %
+  best European                         346.22 +- 0.87
+  Hull-White                            460.04 +- 0.73
+  smile: gap                            -19.43 +- 0.35
+  smile: of which its rule                3.56 +- 0.11
+  smile: overlap 1, 5 less HW's, %        3.08 +- 0.06
+  smile: overlap 1, 9 less HW's, %        2.60 +- 0.06
+  skew: gap                             -28.46 +- 0.18
+  skew: of which its rule                 0.64 +- 0.05
+  skew: overlap 1, 5 less HW's, %         3.78 +- 0.05
+  skew: overlap 1, 9 less HW's, %         3.28 +- 0.02
+  curvature: gap                          2.50 +- 0.46
+  curvature: of which its rule            2.83 +- 0.25
+  curvature: overlap 1, 5 less HW's, %     -0.02 +- 0.03
+  curvature: overlap 1, 9 less HW's, %     -0.12 +- 0.04
+  neither: gap                           -0.06 +- 0.04
+  neither: of which its rule             -0.06 +- 0.04
+  neither: overlap 1, 5 less HW's, %     -0.00 +- 0.00
+  neither: overlap 1, 9 less HW's, %     -0.00 +- 0.00
+
+### dates 0.05 1
+volatility's reversion x 0.05
+  bucket 0: alpha 0.010636 beta +0.0438 epsilon 0.4153
+  bucket 1: alpha 0.010867 beta +0.2953 epsilon 0.0010
+  bucket 2: alpha 0.011038 beta +0.1736 epsilon 0.0010
+  bucket 3: alpha 0.011210 beta +0.0990 epsilon 0.0675
+  bucket 4: alpha 0.010630 beta +0.0429 epsilon 0.0010
+payer struck at 4.902 %
+  best European                         348.91
+  Hull-White                            485.02
+  smile: gap                              5.02
+  smile: of which its rule               12.67
+  date 1: exercised, %, HW               13.14
+  date 1: exercised, %, smile less HW     -0.16
+  date 1: value, smile less HW            6.91
+  overlap 1,2                             1.92
+  overlap 1,3                             1.44
+  overlap 1,4                             1.31
+  overlap 1,5                             1.21
+  overlap 1,6                             1.14
+  overlap 1,7                             1.10
+  overlap 1,8                             1.04
+  overlap 1,9                             1.06
+  date 2: exercised, %, HW               14.39
+  date 2: exercised, %, smile less HW     -1.85
+  date 2: value, smile less HW            0.17
+  overlap 2,3                             2.04
+  overlap 2,4                             2.53
+  overlap 2,5                             2.56
+  overlap 2,6                             2.67
+  overlap 2,7                             2.73
+  overlap 2,8                             2.53
+  overlap 2,9                             2.55
+  date 3: exercised, %, HW               10.54
+  date 3: exercised, %, smile less HW     -1.59
+  date 3: value, smile less HW           -3.93
+  overlap 3,4                             1.62
+  overlap 3,5                             1.68
+  overlap 3,6                             1.91
+  overlap 3,7                             2.01
+  overlap 3,8                             1.70
+  overlap 3,9                             1.70
+  date 4: exercised, %, HW                8.10
+  date 4: exercised, %, smile less HW     -1.29
+  date 4: value, smile less HW           -5.32
+  overlap 4,5                             0.69
+  overlap 4,6                             0.92
+  overlap 4,7                             0.94
+  overlap 4,8                             0.66
+  overlap 4,9                             0.72
+  date 5: exercised, %, HW                7.31
+  date 5: exercised, %, smile less HW     -0.95
+  date 5: value, smile less HW           -3.50
+  overlap 5,6                             0.19
+  overlap 5,7                             0.19
+  overlap 5,8                            -0.07
+  overlap 5,9                            -0.04
+  date 6: exercised, %, HW                5.40
+  date 6: exercised, %, smile less HW     -0.47
+  date 6: value, smile less HW           -1.61
+  overlap 6,7                            -0.11
+  overlap 6,8                            -0.41
+  overlap 6,9                            -0.44
+  date 7: exercised, %, HW                4.27
+  date 7: exercised, %, smile less HW     -0.14
+  date 7: value, smile less HW           -0.59
+  overlap 7,8                            -0.57
+  overlap 7,9                            -0.67
+  date 8: exercised, %, HW                4.80
+  date 8: exercised, %, smile less HW      0.43
+  date 8: value, smile less HW            0.18
+  overlap 8,9                            -0.23
+  date 9: exercised, %, HW                3.99
+  date 9: exercised, %, smile less HW      0.60
+  date 9: value, smile less HW            0.02
+receiver struck at 4.902 %
+  best European                         347.13
+  Hull-White                            462.71
+  smile: gap                              3.29
+  smile: of which its rule               13.01
+  date 1: exercised, %, HW               11.82
+  date 1: exercised, %, smile less HW     -0.61
+  date 1: value, smile less HW           -3.39
+  overlap 1,2                             0.13
+  overlap 1,3                             0.77
+  overlap 1,4                             1.07
+  overlap 1,5                             1.19
+  overlap 1,6                             1.19
+  overlap 1,7                             1.29
+  overlap 1,8                             1.26
+  overlap 1,9                             1.21
+  date 2: exercised, %, HW               13.47
+  date 2: exercised, %, smile less HW     -0.62
+  date 2: value, smile less HW          -13.46
+  overlap 2,3                            -2.26
+  overlap 2,4                            -2.02
+  overlap 2,5                            -1.90
+  overlap 2,6                            -2.08
+  overlap 2,7                            -2.18
+  overlap 2,8                            -2.34
+  overlap 2,9                            -2.36
+  date 3: exercised, %, HW                9.65
+  date 3: exercised, %, smile less HW      0.30
+  date 3: value, smile less HW           -3.63
+  overlap 3,4                            -2.49
+  overlap 3,5                            -2.42
+  overlap 3,6                            -2.60
+  overlap 3,7                            -2.75
+  overlap 3,8                            -3.10
+  overlap 3,9                            -3.11
+  date 4: exercised, %, HW                7.57
+  date 4: exercised, %, smile less HW      1.23
+  date 4: value, smile less HW            3.68
+  overlap 4,5                            -1.51
+  overlap 4,6                            -1.73
+  overlap 4,7                            -1.93
+  overlap 4,8                            -2.40
+  overlap 4,9                            -2.49
+  date 5: exercised, %, HW                5.39
+  date 5: exercised, %, smile less HW      0.92
+  date 5: value, smile less HW            2.77
+  overlap 5,6                            -1.23
+  overlap 5,7                            -1.45
+  overlap 5,8                            -1.96
+  overlap 5,9                            -2.00
+  date 6: exercised, %, HW                4.11
+  date 6: exercised, %, smile less HW      0.89
+  date 6: value, smile less HW            2.24
+  overlap 6,7                            -0.68
+  overlap 6,8                            -1.26
+  overlap 6,9                            -1.32
+  date 7: exercised, %, HW                3.84
+  date 7: exercised, %, smile less HW      0.85
+  date 7: value, smile less HW            1.30
+  overlap 7,8                            -0.71
+  overlap 7,9                            -0.69
+  date 8: exercised, %, HW                2.53
+  date 8: exercised, %, smile less HW      0.55
+  date 8: value, smile less HW            0.65
+  overlap 8,9                            -0.13
+  date 9: exercised, %, HW                3.08
+  date 9: exercised, %, smile less HW      0.48
+  date 9: value, smile less HW            0.12
+
+### dates 0.3 1
+volatility's reversion x 0.30
+  bucket 0: alpha 0.010566 beta +0.0449 epsilon 0.5239
+  bucket 1: alpha 0.011044 beta +0.3575 epsilon 0.0010
+  bucket 2: alpha 0.011564 beta +0.1500 epsilon 0.0010
+  bucket 3: alpha 0.011116 beta +0.2800 epsilon 0.5082
+  bucket 4: alpha 0.011353 beta +0.1208 epsilon 0.0010
+payer struck at 4.902 %
+  best European                         348.99
+  Hull-White                            484.29
+  smile: gap                             11.00
+  smile: of which its rule               10.11
+  date 1: exercised, %, HW               13.04
+  date 1: exercised, %, smile less HW     -0.28
+  date 1: value, smile less HW            7.59
+  overlap 1,2                             2.02
+  overlap 1,3                             1.48
+  overlap 1,4                             1.23
+  overlap 1,5                             0.97
+  overlap 1,6                             0.75
+  overlap 1,7                             0.61
+  overlap 1,8                             0.51
+  overlap 1,9                             0.42
+  date 2: exercised, %, HW               14.24
+  date 2: exercised, %, smile less HW     -2.02
+  date 2: value, smile less HW            0.40
+  overlap 2,3                             2.13
+  overlap 2,4                             2.22
+  overlap 2,5                             1.79
+  overlap 2,6                             1.49
+  overlap 2,7                             1.21
+  overlap 2,8                             0.79
+  overlap 2,9                             0.48
+  date 3: exercised, %, HW               10.79
+  date 3: exercised, %, smile less HW     -1.54
+  date 3: value, smile less HW           -4.64
+  overlap 3,4                             1.04
+  overlap 3,5                             0.48
+  overlap 3,6                             0.16
+  overlap 3,7                            -0.15
+  overlap 3,8                            -0.63
+  overlap 3,9                            -0.98
+  date 4: exercised, %, HW                7.92
+  date 4: exercised, %, smile less HW     -1.19
+  date 4: value, smile less HW           -1.92
+  overlap 4,5                             0.71
+  overlap 4,6                             0.47
+  overlap 4,7                             0.07
+  overlap 4,8                            -0.54
+  overlap 4,9                            -0.87
+  date 5: exercised, %, HW                7.37
+  date 5: exercised, %, smile less HW     -1.25
+  date 5: value, smile less HW           -1.24
+  overlap 5,6                             0.48
+  overlap 5,7                             0.16
+  overlap 5,8                            -0.43
+  overlap 5,9                            -0.83
+  date 6: exercised, %, HW                5.66
+  date 6: exercised, %, smile less HW     -0.78
+  date 6: value, smile less HW           -0.94
+  overlap 6,7                            -0.24
+  overlap 6,8                            -0.86
+  overlap 6,9                            -1.28
+  date 7: exercised, %, HW                4.16
+  date 7: exercised, %, smile less HW     -0.05
+  date 7: value, smile less HW            0.47
+  overlap 7,8                            -0.68
+  overlap 7,9                            -1.05
+  date 8: exercised, %, HW                4.71
+  date 8: exercised, %, smile less HW      0.61
+  date 8: value, smile less HW            0.88
+  overlap 8,9                            -0.35
+  date 9: exercised, %, HW                3.99
+  date 9: exercised, %, smile less HW      0.80
+  date 9: value, smile less HW            0.30
+receiver struck at 4.902 %
+  best European                         347.14
+  Hull-White                            462.33
+  smile: gap                             -4.60
+  smile: of which its rule               10.92
+  date 1: exercised, %, HW               11.72
+  date 1: exercised, %, smile less HW     -0.73
+  date 1: value, smile less HW           -2.30
+  overlap 1,2                             0.61
+  overlap 1,3                             1.09
+  overlap 1,4                             1.29
+  overlap 1,5                             1.45
+  overlap 1,6                             1.40
+  overlap 1,7                             1.43
+  overlap 1,8                             1.31
+  overlap 1,9                             1.13
+  date 2: exercised, %, HW               13.33
+  date 2: exercised, %, smile less HW     -0.93
+  date 2: value, smile less HW          -16.90
+  overlap 2,3                            -2.70
+  overlap 2,4                            -2.24
+  overlap 2,5                            -1.75
+  overlap 2,6                            -1.63
+  overlap 2,7                            -1.61
+  overlap 2,8                            -1.61
+  overlap 2,9                            -1.55
+  date 3: exercised, %, HW                9.86
+  date 3: exercised, %, smile less HW      0.62
+  date 3: value, smile less HW           -1.61
+  overlap 3,4                            -1.97
+  overlap 3,5                            -1.21
+  overlap 3,6                            -0.91
+  overlap 3,7                            -0.83
+  overlap 3,8                            -0.94
+  overlap 3,9                            -0.82
+  date 4: exercised, %, HW                7.45
+  date 4: exercised, %, smile less HW      1.16
+  date 4: value, smile less HW            2.05
+  overlap 4,5                            -1.10
+  overlap 4,6                            -0.82
+  overlap 4,7                            -0.68
+  overlap 4,8                            -0.88
+  overlap 4,9                            -0.81
+  date 5: exercised, %, HW                5.38
+  date 5: exercised, %, smile less HW      0.47
+  date 5: value, smile less HW            0.71
+  overlap 5,6                            -0.82
+  overlap 5,7                            -0.79
+  overlap 5,8                            -1.10
+  overlap 5,9                            -0.90
+  date 6: exercised, %, HW                4.35
+  date 6: exercised, %, smile less HW      0.60
+  date 6: value, smile less HW            1.22
+  overlap 6,7                            -0.49
+  overlap 6,8                            -0.74
+  overlap 6,9                            -0.41
+  date 7: exercised, %, HW                3.83
+  date 7: exercised, %, smile less HW      0.89
+  date 7: value, smile less HW            0.92
+  overlap 7,8                            -0.50
+  overlap 7,9                            -0.11
+  date 8: exercised, %, HW                2.47
+  date 8: exercised, %, smile less HW      0.52
+  date 8: value, smile less HW            0.38
+  overlap 8,9                             0.02
+  date 9: exercised, %, HW                3.06
+  date 9: exercised, %, smile less HW      0.57
+  date 9: value, smile less HW            0.00
+
+### dates 1 1
+volatility's reversion x 1.00
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 4.902 %
+  best European                         349.34
+  Hull-White                            485.08
+  smile: gap                             20.63
+  smile: of which its rule                5.57
+  date 1: exercised, %, HW               12.76
+  date 1: exercised, %, smile less HW     -0.44
+  date 1: value, smile less HW            8.39
+  overlap 1,2                             2.16
+  overlap 1,3                             1.38
+  overlap 1,4                             0.95
+  overlap 1,5                             0.59
+  overlap 1,6                             0.34
+  overlap 1,7                             0.21
+  overlap 1,8                             0.04
+  overlap 1,9                             0.00
+  date 2: exercised, %, HW               14.29
+  date 2: exercised, %, smile less HW     -2.04
+  date 2: value, smile less HW            0.49
+  overlap 2,3                             1.91
+  overlap 2,4                             1.25
+  overlap 2,5                             0.42
+  overlap 2,6                            -0.18
+  overlap 2,7                            -0.47
+  overlap 2,8                            -0.75
+  overlap 2,9                            -0.99
+  date 3: exercised, %, HW               10.83
+  date 3: exercised, %, smile less HW     -1.89
+  date 3: value, smile less HW           -1.83
+  overlap 3,4                             1.00
+  overlap 3,5                             0.07
+  overlap 3,6                            -0.75
+  overlap 3,7                            -1.10
+  overlap 3,8                            -1.57
+  overlap 3,9                            -1.97
+  date 4: exercised, %, HW                8.19
+  date 4: exercised, %, smile less HW     -1.55
+  date 4: value, smile less HW            0.33
+  overlap 4,5                             0.24
+  overlap 4,6                            -0.52
+  overlap 4,7                            -1.12
+  overlap 4,8                            -1.80
+  overlap 4,9                            -2.29
+  date 5: exercised, %, HW                7.12
+  date 5: exercised, %, smile less HW     -1.05
+  date 5: value, smile less HW            1.78
+  overlap 5,6                             0.07
+  overlap 5,7                            -0.65
+  overlap 5,8                            -1.53
+  overlap 5,9                            -2.17
+  date 6: exercised, %, HW                5.85
+  date 6: exercised, %, smile less HW     -1.03
+  date 6: value, smile less HW            1.77
+  overlap 6,7                            -0.17
+  overlap 6,8                            -1.18
+  overlap 6,9                            -1.92
+  date 7: exercised, %, HW                4.35
+  date 7: exercised, %, smile less HW     -0.71
+  date 7: value, smile less HW            1.62
+  overlap 7,8                            -0.67
+  overlap 7,9                            -1.32
+  date 8: exercised, %, HW                4.57
+  date 8: exercised, %, smile less HW      0.08
+  date 8: value, smile less HW            1.68
+  overlap 8,9                            -0.56
+  date 9: exercised, %, HW                3.76
+  date 9: exercised, %, smile less HW      0.36
+  date 9: value, smile less HW            0.83
+receiver struck at 4.902 %
+  best European                         346.96
+  Hull-White                            462.26
+  smile: gap                            -14.70
+  smile: of which its rule                6.19
+  date 1: exercised, %, HW               11.50
+  date 1: exercised, %, smile less HW     -0.87
+  date 1: value, smile less HW           -1.05
+  overlap 1,2                             0.78
+  overlap 1,3                             1.06
+  overlap 1,4                             1.03
+  overlap 1,5                             1.06
+  overlap 1,6                             0.93
+  overlap 1,7                             0.88
+  overlap 1,8                             0.76
+  overlap 1,9                             0.65
+  date 2: exercised, %, HW               13.41
+  date 2: exercised, %, smile less HW     -1.01
+  date 2: value, smile less HW          -18.15
+  overlap 2,3                            -2.20
+  overlap 2,4                            -1.32
+  overlap 2,5                            -0.88
+  overlap 2,6                            -0.69
+  overlap 2,7                            -0.79
+  overlap 2,8                            -0.84
+  overlap 2,9                            -0.86
+  date 3: exercised, %, HW                9.85
+  date 3: exercised, %, smile less HW      0.42
+  date 3: value, smile less HW           -3.38
+  overlap 3,4                            -1.28
+  overlap 3,5                            -0.39
+  overlap 3,6                             0.21
+  overlap 3,7                             0.43
+  overlap 3,8                             0.50
+  overlap 3,9                             0.63
+  date 4: exercised, %, HW                7.69
+  date 4: exercised, %, smile less HW      1.06
+  date 4: value, smile less HW            0.84
+  overlap 4,5                            -0.65
+  overlap 4,6                             0.29
+  overlap 4,7                             0.89
+  overlap 4,8                             0.96
+  overlap 4,9                             1.21
+  date 5: exercised, %, HW                5.09
+  date 5: exercised, %, smile less HW      0.71
+  date 5: value, smile less HW            0.26
+  overlap 5,6                             0.27
+  overlap 5,7                             1.09
+  overlap 5,8                             1.27
+  overlap 5,9                             1.69
+  date 6: exercised, %, HW                4.55
+  date 6: exercised, %, smile less HW      0.48
+  date 6: value, smile less HW            0.32
+  overlap 6,7                             0.61
+  overlap 6,8                             0.87
+  overlap 6,9                             1.52
+  date 7: exercised, %, HW                3.96
+  date 7: exercised, %, smile less HW      0.40
+  date 7: value, smile less HW            0.15
+  overlap 7,8                             0.23
+  overlap 7,9                             1.06
+  date 8: exercised, %, HW                2.34
+  date 8: exercised, %, smile less HW     -0.11
+  date 8: value, smile less HW            0.15
+  overlap 8,9                             0.72
+  date 9: exercised, %, HW                2.87
+  date 9: exercised, %, smile less HW      0.23
+  date 9: value, smile less HW           -0.03
+
+### dates 2 1
+volatility's reversion x 2.00
+  bucket 0: alpha 0.010697 beta +0.0648 epsilon 0.9579
+  bucket 1: alpha 0.011743 beta +0.5730 epsilon 0.8772
+  bucket 2: alpha 0.011675 beta +0.7615 epsilon 1.5116
+  bucket 3: alpha 0.012859 beta +1.0380 epsilon 1.3500
+  bucket 4: alpha 0.012047 beta +1.0782 epsilon 2.3578
+payer struck at 4.902 %
+  best European                         349.20
+  Hull-White                            484.30
+  smile: gap                             26.81
+  smile: of which its rule                2.92
+  date 1: exercised, %, HW               12.65
+  date 1: exercised, %, smile less HW     -0.45
+  date 1: value, smile less HW            9.04
+  overlap 1,2                             2.14
+  overlap 1,3                             1.28
+  overlap 1,4                             0.76
+  overlap 1,5                             0.39
+  overlap 1,6                             0.17
+  overlap 1,7                             0.07
+  overlap 1,8                            -0.06
+  overlap 1,9                            -0.14
+  date 2: exercised, %, HW               14.43
+  date 2: exercised, %, smile less HW     -2.13
+  date 2: value, smile less HW            0.64
+  overlap 2,3                             1.65
+  overlap 2,4                             0.77
+  overlap 2,5                            -0.09
+  overlap 2,6                            -0.62
+  overlap 2,7                            -0.86
+  overlap 2,8                            -1.12
+  overlap 2,9                            -1.34
+  date 3: exercised, %, HW               10.81
+  date 3: exercised, %, smile less HW     -2.38
+  date 3: value, smile less HW           -1.05
+  overlap 3,4                             0.65
+  overlap 3,5                            -0.41
+  overlap 3,6                            -1.25
+  overlap 3,7                            -1.64
+  overlap 3,8                            -2.10
+  overlap 3,9                            -2.53
+  date 4: exercised, %, HW                8.14
+  date 4: exercised, %, smile less HW     -1.97
+  date 4: value, smile less HW            2.11
+  overlap 4,5                            -0.01
+  overlap 4,6                            -0.97
+  overlap 4,7                            -1.62
+  overlap 4,8                            -2.38
+  overlap 4,9                            -2.91
+  date 5: exercised, %, HW                7.29
+  date 5: exercised, %, smile less HW     -1.43
+  date 5: value, smile less HW            3.51
+  overlap 5,6                            -0.20
+  overlap 5,7                            -1.11
+  overlap 5,8                            -2.02
+  overlap 5,9                            -2.79
+  date 6: exercised, %, HW                5.79
+  date 6: exercised, %, smile less HW     -1.20
+  date 6: value, smile less HW            3.20
+  overlap 6,7                            -0.47
+  overlap 6,8                            -1.66
+  overlap 6,9                            -2.64
+  date 7: exercised, %, HW                4.11
+  date 7: exercised, %, smile less HW     -0.68
+  date 7: value, smile less HW            2.69
+  overlap 7,8                            -0.88
+  overlap 7,9                            -1.80
+  date 8: exercised, %, HW                4.63
+  date 8: exercised, %, smile less HW      0.18
+  date 8: value, smile less HW            2.55
+  overlap 8,9                            -0.90
+  date 9: exercised, %, HW                3.88
+  date 9: exercised, %, smile less HW      0.39
+  date 9: value, smile less HW            1.21
+receiver struck at 4.902 %
+  best European                         347.36
+  Hull-White                            461.97
+  smile: gap                            -20.61
+  smile: of which its rule                3.56
+  date 1: exercised, %, HW               11.40
+  date 1: exercised, %, smile less HW     -0.93
+  date 1: value, smile less HW           -0.62
+  overlap 1,2                             0.67
+  overlap 1,3                             0.85
+  overlap 1,4                             0.80
+  overlap 1,5                             0.76
+  overlap 1,6                             0.75
+  overlap 1,7                             0.66
+  overlap 1,8                             0.52
+  overlap 1,9                             0.45
+  date 2: exercised, %, HW               13.55
+  date 2: exercised, %, smile less HW     -0.95
+  date 2: value, smile less HW          -17.90
+  overlap 2,3                            -1.61
+  overlap 2,4                            -0.50
+  overlap 2,5                            -0.14
+  overlap 2,6                             0.02
+  overlap 2,7                            -0.18
+  overlap 2,8                            -0.19
+  overlap 2,9                            -0.25
+  date 3: exercised, %, HW                9.88
+  date 3: exercised, %, smile less HW      0.18
+  date 3: value, smile less HW           -4.74
+  overlap 3,4                            -0.53
+  overlap 3,5                             0.44
+  overlap 3,6                             0.88
+  overlap 3,7                             1.01
+  overlap 3,8                             0.97
+  overlap 3,9                             1.07
+  date 4: exercised, %, HW                7.66
+  date 4: exercised, %, smile less HW      0.88
+  date 4: value, smile less HW           -1.12
+  overlap 4,5                             0.12
+  overlap 4,6                             1.18
+  overlap 4,7                             1.63
+  overlap 4,8                             1.66
+  overlap 4,9                             1.87
+  date 5: exercised, %, HW                5.17
+  date 5: exercised, %, smile less HW      0.64
+  date 5: value, smile less HW           -0.37
+  overlap 5,6                             0.99
+  overlap 5,7                             1.89
+  overlap 5,8                             2.04
+  overlap 5,9                             2.54
+  date 6: exercised, %, HW                4.57
+  date 6: exercised, %, smile less HW      0.42
+  date 6: value, smile less HW            0.14
+  overlap 6,7                             1.23
+  overlap 6,8                             1.58
+  overlap 6,9                             2.32
+  date 7: exercised, %, HW                3.74
+  date 7: exercised, %, smile less HW      0.42
+  date 7: value, smile less HW            0.17
+  overlap 7,8                             0.61
+  overlap 7,9                             1.68
+  date 8: exercised, %, HW                2.31
+  date 8: exercised, %, smile less HW     -0.00
+  date 8: value, smile less HW            0.26
+  overlap 8,9                             1.11
+  date 9: exercised, %, HW                3.01
+  date 9: exercised, %, smile less HW      0.47
+  date 9: value, smile less HW            0.02
+
+### dual 0.05 1 100000
+volatility's reversion x 0.05
+  bucket 0: alpha 0.010636 beta +0.0438 epsilon 0.4153
+  bucket 1: alpha 0.010867 beta +0.2953 epsilon 0.0010
+  bucket 2: alpha 0.011038 beta +0.1736 epsilon 0.0010
+  bucket 3: alpha 0.011210 beta +0.0990 epsilon 0.0675
+  bucket 4: alpha 0.010630 beta +0.0429 epsilon 0.0010
+payer struck at 4.902 %
+  best European                             348.65
+  Hull-White                                484.75
+  smile: gap                                  5.23
+  smile: of which its rule                   12.03
+  duality gap                                 0.46
+receiver struck at 4.902 %
+  best European                             347.19
+  Hull-White                                462.81
+  smile: gap                                  3.00
+  smile: of which its rule                   13.18
+  duality gap                                 0.34
+
+### dual 1 1 100000
+volatility's reversion x 1.00
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 4.902 %
+  best European                             348.49
+  Hull-White                                485.18
+  smile: gap                                 21.39
+  smile: of which its rule                    5.48
+  duality gap                                 0.79
+receiver struck at 4.902 %
+  best European                             347.35
+  Hull-White                                462.39
+  smile: gap                                -14.07
+  smile: of which its rule                    5.80
+  duality gap                                 0.55
+
+### dual 2 1 100000
+volatility's reversion x 2.00
+  bucket 0: alpha 0.010697 beta +0.0648 epsilon 0.9579
+  bucket 1: alpha 0.011743 beta +0.5730 epsilon 0.8772
+  bucket 2: alpha 0.011675 beta +0.7615 epsilon 1.5116
+  bucket 3: alpha 0.012859 beta +1.0380 epsilon 1.3500
+  bucket 4: alpha 0.012047 beta +1.0782 epsilon 2.3578
+payer struck at 4.902 %
+  best European                             348.37
+  Hull-White                                484.66
+  smile: gap                                 28.43
+  smile: of which its rule                    3.55
+  duality gap                                 1.13
+receiver struck at 4.902 %
+  best European                             347.48
+  Hull-White                                461.72
+  smile: gap                                -19.63
+  smile: of which its rule                    3.37
+  duality gap                                 0.71
+
+### reversion 1 2 100000
+volatility's reversion x 1.00
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 4.902 %
+  best European                             349.50 +- 1.02
+  Hull-White                                485.37 +- 0.19
+  smile: gap                                 20.68 +- 0.71
+  smile: of which its rule                    5.05 +- 0.43
+  Hull-White, one sigma on European 1       486.51 +- 0.28
+  Hull-White, one sigma on European 5       487.60 +- 0.63
+  Hull-White, a = -0.020                    463.53 +- 0.15
+  Hull-White, a = 0.0000                    473.10 +- 0.17
+  Hull-White, a = 0.0100                    477.91 +- 0.18
+  Hull-White, a = 0.0400                    492.36 +- 0.20
+  Hull-White, a = 0.0600                    502.00 +- 0.22
+  Hull-White, a = 0.0800                    511.65 +- 0.24
+  Hull-White, a = 0.1000                    521.27 +- 0.25
+receiver struck at 4.902 %
+  best European                             346.60 +- 0.75
+  Hull-White                                461.67 +- 0.72
+  smile: gap                                -14.36 +- 0.30
+  smile: of which its rule                    5.83 +- 0.02
+  Hull-White, one sigma on European 1       463.55 +- 0.08
+  Hull-White, one sigma on European 5       461.65 +- 1.37
+  Hull-White, a = -0.020                    442.99 +- 0.71
+  Hull-White, a = 0.0000                    451.15 +- 0.71
+  Hull-White, a = 0.0100                    455.26 +- 0.71
+  Hull-White, a = 0.0400                    467.70 +- 0.72
+  Hull-White, a = 0.0600                    476.04 +- 0.73
+  Hull-White, a = 0.0800                    484.41 +- 0.74
+  Hull-White, a = 0.1000                    492.77 +- 0.75
+
+### gap 0.05 4 200000 2 -0.01
+volatility's reversion x 0.05
+  bucket 0: alpha 0.010636 beta +0.0438 epsilon 0.4153
+  bucket 1: alpha 0.010867 beta +0.2953 epsilon 0.0010
+  bucket 2: alpha 0.011038 beta +0.1736 epsilon 0.0010
+  bucket 3: alpha 0.011210 beta +0.0990 epsilon 0.0675
+  bucket 4: alpha 0.010630 beta +0.0429 epsilon 0.0010
+payer struck at 3.902 %
+  best European                             740.92 +- 0.11
+  Hull-White                                854.65 +- 0.17
+  smile: gap                                  8.31 +- 0.39
+  smile: of which its rule                   15.43 +- 0.32
+receiver struck at 3.902 %
+  best European                             146.65 +- 0.15
+  Hull-White                                212.78 +- 0.11
+  smile: gap                                  2.83 +- 0.17
+  smile: of which its rule                    6.25 +- 0.24
+
+### gap 0.05 4 200000 2 0.01
+volatility's reversion x 0.05
+  bucket 0: alpha 0.010636 beta +0.0438 epsilon 0.4153
+  bucket 1: alpha 0.010867 beta +0.2953 epsilon 0.0010
+  bucket 2: alpha 0.011038 beta +0.1736 epsilon 0.0010
+  bucket 3: alpha 0.011210 beta +0.0990 epsilon 0.0675
+  bucket 4: alpha 0.010630 beta +0.0429 epsilon 0.0010
+payer struck at 5.902 %
+  best European                             193.22 +- 0.09
+  Hull-White                                285.77 +- 0.09
+  smile: gap                                  0.41 +- 0.10
+  smile: of which its rule                    6.41 +- 0.17
+receiver struck at 5.902 %
+  best European                             750.23 +- 0.12
+  Hull-White                                878.44 +- 0.18
+  smile: gap                                 -0.26 +- 0.37
+  smile: of which its rule                   14.22 +- 0.29
+
+### gap 1 4 200000 2 -0.01
+volatility's reversion x 1.00
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 3.902 %
+  best European                             743.00 +- 0.16
+  Hull-White                                856.35 +- 0.39
+  smile: gap                                 11.88 +- 0.51
+  smile: of which its rule                    7.38 +- 0.26
+receiver struck at 3.902 %
+  best European                             146.78 +- 0.35
+  Hull-White                                212.97 +- 0.34
+  smile: gap                                 -4.63 +- 0.14
+  smile: of which its rule                    3.82 +- 0.16
+
+### gap 1 4 200000 2 0.01
+volatility's reversion x 1.00
+  bucket 0: alpha 0.010570 beta +0.0531 epsilon 0.7277
+  bucket 1: alpha 0.011495 beta +0.4408 epsilon 0.4214
+  bucket 2: alpha 0.011486 beta +0.4142 epsilon 0.8279
+  bucket 3: alpha 0.012106 beta +0.5293 epsilon 0.6528
+  bucket 4: alpha 0.011203 beta +0.5373 epsilon 1.3020
+payer struck at 5.902 %
+  best European                             193.27 +- 0.24
+  Hull-White                                286.48 +- 0.31
+  smile: gap                                 18.23 +- 0.21
+  smile: of which its rule                    3.00 +- 0.20
+receiver struck at 5.902 %
+  best European                             751.88 +- 0.17
+  Hull-White                                879.20 +- 0.63
+  smile: gap                                -24.63 +- 0.59
+  smile: of which its rule                    7.20 +- 0.34
+
+### gap 2 4 200000 2 -0.01
+volatility's reversion x 2.00
+  bucket 0: alpha 0.010697 beta +0.0648 epsilon 0.9579
+  bucket 1: alpha 0.011743 beta +0.5730 epsilon 0.8772
+  bucket 2: alpha 0.011675 beta +0.7615 epsilon 1.5116
+  bucket 3: alpha 0.012859 beta +1.0380 epsilon 1.3500
+  bucket 4: alpha 0.012047 beta +1.0782 epsilon 2.3578
+payer struck at 3.902 %
+  best European                             743.31 +- 0.18
+  Hull-White                                856.19 +- 0.53
+  smile: gap                                 12.48 +- 0.61
+  smile: of which its rule                    3.65 +- 0.30
+receiver struck at 3.902 %
+  best European                             146.02 +- 0.52
+  Hull-White                                211.89 +- 0.55
+  smile: gap                                 -7.26 +- 0.16
+  smile: of which its rule                    2.46 +- 0.07
+
+### gap 2 4 200000 2 0.01
+volatility's reversion x 2.00
+  bucket 0: alpha 0.010697 beta +0.0648 epsilon 0.9579
+  bucket 1: alpha 0.011743 beta +0.5730 epsilon 0.8772
+  bucket 2: alpha 0.011675 beta +0.7615 epsilon 1.5116
+  bucket 3: alpha 0.012859 beta +1.0380 epsilon 1.3500
+  bucket 4: alpha 0.012047 beta +1.0782 epsilon 2.3578
+payer struck at 5.902 %
+  best European                             192.89 +- 0.32
+  Hull-White                                285.78 +- 0.41
+  smile: gap                                 24.07 +- 0.10
+  smile: of which its rule                    1.92 +- 0.14
+receiver struck at 5.902 %
+  best European                             752.07 +- 0.18
+  Hull-White                                878.59 +- 0.89
+  smile: gap                                -32.54 +- 0.62
+  smile: of which its rule                    4.48 +- 0.20
+
+### bermudan_two_models_check.py, speed 1
+payer: Hull-White        485.83 +- 0.39
+payer: smile             506.48 +- 0.45
+payer: gap                20.65 +- 0.29
+receiver: Hull-White     463.62 +- 0.36
+receiver: smile          449.14 +- 0.24
+receiver: gap            -14.48 +- 0.21
+
+### bermudan_two_models_check.py, speed 0.05
+payer: Hull-White        485.19 +- 0.40
+payer: smile             489.23 +- 0.45
+payer: gap                 4.05 +- 0.25
+receiver: Hull-White     463.00 +- 0.40
+receiver: smile          465.90 +- 0.33
+receiver: gap              2.90 +- 0.24
