@@ -23,8 +23,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import BinaryIO
 
-#: The GPU kernels: a cache, filled again from the image and by compiling.
-LEFT_OUT = {"kernels"}
+#: The GPU kernels: a cache, filled again from the image and by compiling. The exotic
+#: desk's report and the days it keeps: computed again from the stored closes.
+LEFT_OUT = {"kernels", "desk"}
 DATABASE = ".sqlite3"
 #: SQLite's side files, already in the copy, and writes not finished yet.
 PARTIAL = (f"{DATABASE}-wal", f"{DATABASE}-shm", f"{DATABASE}-journal", ".tmp")

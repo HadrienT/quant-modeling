@@ -146,5 +146,7 @@ export const queryKeys = {
 		adminPages: () => ["site", "pages", "admin"] as const,
 		/** quant-trading's paper portfolios (administrators only) */
 		paper: () => ["site", "paper"] as const,
+		/** the exotic desk's evening report */
+		desk: () => ["site", "desk"] as const,
 	},
 } as const;

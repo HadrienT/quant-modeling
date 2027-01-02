@@ -1,0 +1,14 @@
+# One run of the exotic desk's report (the /desk page). Driven by the .timer.
+# Install and check: deploy/RUNBOOK.md, "The exotic desk's report".
+
+[Unit]
+Description=quant-modeling exotic desk report
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/hadriensuper/quant-modeling-prod
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --profile desk run --rm --no-deps -T desk
+# The first run computes three years of days; the others, one or two.
+TimeoutStartSec=3h

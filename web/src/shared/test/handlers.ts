@@ -2,6 +2,7 @@ import { HttpResponse, http } from "msw";
 import * as fx from "./fixtures";
 import backtest from "./backtest.fixtures.json";
 import rates from "./rates.fixtures.json";
+import desk from "./desk.fixtures.json";
 import frtb from "./frtb.fixtures.json";
 import maker from "./market-making.fixtures.json";
 import xva from "./xva.fixtures.json";
@@ -119,6 +120,7 @@ export const handlers = [
 	http.get("*/api/market-making/calibration", () =>
 		HttpResponse.json(maker.calibration),
 	),
+	http.get("*/api/desk/report", () => HttpResponse.json(desk)),
 	http.get("*/api/frtb/portfolios", () => HttpResponse.json(frtb.portfolios)),
 	http.post("*/api/frtb/capital", async ({ request }) => {
 		const body = (await request.json()) as { portfolio?: string };

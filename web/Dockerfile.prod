@@ -146,6 +146,9 @@ RUN python -m pip install --root-user-action=ignore --force-reinstall --no-deps 
     && python -c "import quantbacktest; print('quantbacktest', quantbacktest.build_info())"
 
 COPY --chown=quant:quant api ./api
+# The exotic desk's daily report: the service `desk` of docker-compose.prod.yml.
+COPY --chown=quant:quant scripts/desk_report.py scripts/pnl_autocall_ladder_real.py \
+    scripts/pnl_explain_real.py scripts/pnl_explain_study.py ./scripts/
 # The Pricing page's GPU kernels (stage 1c, issue #560): read when the kernel
 # cache on the data volume lacks one, and copied there.
 COPY --from=kernel-builder /app/kernels /app/kernels
